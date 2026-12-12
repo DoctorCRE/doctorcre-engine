@@ -16,6 +16,8 @@ Clicking a day chooses it and the reading pane beside the grid lists every event
 
 **List** is a week strip of seven dates over that week's agenda, grouped by day: the time, the title, the record and a `Critical date` tag where it applies. On a phone a long title takes two lines. Tapping an event opens its details in a bottom sheet. On a phone the Filter menu also holds the owner scope, and on screens narrower than 360px it holds Month, Week and List too. Month and Week read as rows by day.
 
+**Ask Doc** opens beside the calendar or over the phone sheet. The partner can review the day or selected event with the question before sending. Choosing a critical date links its deal. Closing the details or changing days clears that selection.
+
 Keep the chosen day and the last successful result after a failed refresh and offer Retry. A signed-out view clears private data. Dates with an unreadable day stay reachable from the band rather than being assigned a day.
 
 ## Critical dates

@@ -1,8 +1,15 @@
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type CSSProperties, type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { z } from "zod";
 import {
   type AskDocSkill,
   type CommandCenter,
@@ -15,13 +22,6 @@ import {
   type StepView,
   type TrackPhase,
 } from "./deal-command-center-model.ts";
-import { deviceTextDraft, docQuestionDraft } from "./device-text.ts";
-import { DocMarkdown, sourceLinks } from "./doc-markdown.tsx";
-
-/** Types a question into Ask Doc's composer under the deal, for the partner to send. */
-export function writeDealQuestion(actor: string, dealId: string, question: string) {
-  docQuestionDraft(actor, dealId).write(question);
-}
 
 /** The Deal Detail handlers the Command Center calls; the page owns every write and dialog. */
 export type CommandCenterPorts = {
@@ -32,7 +32,7 @@ export type CommandCenterPorts = {
   reviewSuggestions(): void;
   /** Present only where call review is available. */
   reviewCalls?: () => void;
-  /** A skill opens Ask Doc itself; any other question opens Doc beside the deal, sent at once only when `send` is set. */
+  /** Only the Ask form submits directly. Shortcuts leave their prompt in the composer. */
   askDoc(prompt: string, options?: { skill?: AskDocSkill; send?: boolean }): void;
   addNote(): void;
   parkDeal(): void;
@@ -807,22 +807,23 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
 }
 
 /** Ask Doc in place: a question that fits the deal waits typed in, and asking opens Doc beside the deal. */
-function AskDocBox({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+function AskDocBox({ prompt, askDoc }: { prompt: string; askDoc: CommandCenterPorts["askDoc"] }) {
+  const field = useId();
   const [draft, setDraft] = useState<string | null>(null);
-  const question = draft ?? view.askPrompt;
+  const question = draft ?? prompt;
   const ask = (event: FormEvent) => {
     event.preventDefault();
     const text = question.trim();
     if (!text) return;
-    ports.askDoc(text, { send: true });
+    askDoc(text, { send: true });
     setDraft(null);
   };
   return (
     <form className="dcc-ask" onSubmit={ask}>
-      <label htmlFor="dcc-ask-question">Ask Doc about this deal</label>
+      <label htmlFor={field}>Ask Doc about this deal</label>
       <div className="dcc-ask-row">
         <textarea
-          id="dcc-ask-question"
+          id={field}
           rows={2}
           value={question}
           maxLength={2000}
@@ -831,7 +832,7 @@ function AskDocBox({ view, ports }: { view: CommandCenter; ports: CommandCenterP
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
+            if (!event.repeat) event.currentTarget.form?.requestSubmit();
           }}
         />
         <button className="btn" type="submit" disabled={!question.trim()}>
@@ -841,6 +842,19 @@ function AskDocBox({ view, ports }: { view: CommandCenter; ports: CommandCenterP
       </div>
     </form>
   );
+}
+
+/** Keep a draft through board refreshes and reset it when the selected deal changes. */
+export function mountDealPaneAsk() {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  return {
+    host,
+    update(key: string, prompt: string, askDoc: CommandCenterPorts["askDoc"]) {
+      flushSync(() => root.render(<AskDocBox key={key} prompt={prompt} askDoc={askDoc} />));
+    },
+    dispose: () => root.unmount(),
+  };
 }
 
 function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
@@ -854,7 +868,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
     <aside className="dcc-col" aria-label="Deal context">
       <section className="dcc-panel dcc-quick" aria-label="Quick actions">
         <div className="dcc-quick-grid">
-          <AskDocBox view={view} ports={ports} />
+          <AskDocBox prompt={view.askPrompt} askDoc={ports.askDoc} />
           {view.askDoc.map(({ label, prompt, skill }) =>
             chip(
               "spark",
@@ -948,288 +962,6 @@ export function mountDealCommandCenter(host: HTMLElement, ports: CommandCenterPo
     },
     dispose() {
       root.unmount();
-    },
-  };
-}
-
-const docApi = "/api/engine/doc";
-
-/** The page's signed-in fetch, its partner, and whether Ask Doc links keep the live mode. */
-export type DealDocPorts = {
-  request(path: string, init?: RequestInit): Promise<Response>;
-  actor(): string | null;
-  live: boolean;
-  onClose(): void;
-};
-export type DealDocAsk = { deal: { id: string; name: string }; question: string; send: boolean; key: number };
-
-const turn = z.object({
-  id: z.string(),
-  question: z.string(),
-  state: z.enum(["queued", "working", "waiting", "failed", "answered", "cancelled"]),
-  answer: z
-    .object({
-      text: z.string().nullable(),
-      sources: z.array(z.object({ href: z.string().nullable().catch(null) })).catch([]),
-      proposal: z.unknown().optional(),
-    })
-    .loose()
-    .nullable()
-    .catch(null),
-  confirmation: z.unknown().optional(),
-  email_draft: z.unknown().optional(),
-  approval: z.unknown().optional(),
-  progress: z.object({ text: z.string() }).loose().nullish(),
-  failure_reason: z.string().nullish(),
-  waiting_reason: z.string().nullish(),
-});
-type Turn = z.infer<typeof turn>;
-const conversation = z.object({ turns: z.array(turn) });
-const sent = z.object({ conversation_id: z.string(), turn });
-
-class ChatGone extends Error {}
-
-async function docJson<T>(ports: DealDocPorts, path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
-  const response = await ports.request(docApi + path, init);
-  if (response.status === 404) throw new ChatGone();
-  if (!response.ok) throw Error(`Doc request failed (${response.status})`);
-  return schema.parse(await response.json());
-}
-
-const working = (turns: readonly Turn[]) => turns.some(({ state }) => state === "queued" || state === "working");
-/** The deal's open Doc chat on this device, so asking again continues it. */
-const dealChat = (actor: string, deal: string) => deviceTextDraft(actor, "deal-doc-chat", deal);
-
-function fullHref(deal: string, chat: string | null, live: boolean) {
-  const query = new URLSearchParams(chat ? { id: chat } : { deal });
-  if (live) query.set("mode", "live");
-  return `/doc-chats?${query}`;
-}
-
-/** Whether Doc left something only the full Ask Doc screen can finish, such as a proposal or a draft to review. */
-const needsFullScreen = (entry: Turn) =>
-  Boolean(entry.answer?.proposal || entry.confirmation || entry.email_draft || entry.approval);
-
-function turnStatus(entry: Turn) {
-  if (entry.state === "failed") return entry.failure_reason || "Doc couldn’t answer. Ask again.";
-  if (entry.state === "cancelled") return "Stopped.";
-  if (entry.state === "waiting") return entry.waiting_reason || "Doc is waiting. Open Ask Doc.";
-  return entry.progress?.text || "Doc is working…";
-}
-
-function TurnView({ entry, href }: { entry: Turn; href: string }) {
-  const text = entry.answer?.text?.trim();
-  return (
-    <li className="ddp-turn" data-state={entry.state}>
-      <p className="ddp-question">{entry.question}</p>
-      {entry.state === "answered" ? (
-        <div className="ddp-answer">
-          {text ? (
-            <DocMarkdown text={text} allowedExternalUrls={sourceLinks(entry.answer?.sources ?? [])} />
-          ) : (
-            <p>Doc answered without text.</p>
-          )}
-          {needsFullScreen(entry) && (
-            <a className="ddp-finish" href={href}>
-              Review in Ask Doc
-            </a>
-          )}
-        </div>
-      ) : (
-        <p className="ddp-status" role="status">
-          {turnStatus(entry)}
-        </p>
-      )}
-    </li>
-  );
-}
-
-function DealDocPanel({ ask, ports }: { ask: DealDocAsk; ports: DealDocPorts }) {
-  const { deal } = ask;
-  const actor = ports.actor() ?? "";
-  const [chat, setChat] = useState(() => dealChat(actor, deal.id).read() || null);
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState("");
-  const box = useRef<HTMLTextAreaElement>(null);
-  const list = useRef<HTMLOListElement>(null);
-  const queries = useQueryClient();
-  const remember = (id: string | null) => {
-    dealChat(actor, deal.id).write(id ?? "");
-    setChat(id);
-  };
-  const read = useQuery({
-    queryKey: ["deal-doc-chat", chat],
-    enabled: chat !== null,
-    queryFn: async ({ signal }) => {
-      try {
-        return (await docJson(ports, `/conversations/${encodeURIComponent(chat ?? "")}`, conversation, { signal }))
-          .turns;
-      } catch (error) {
-        if (error instanceof ChatGone) remember(null);
-        throw error;
-      }
-    },
-    // eslint-disable-next-line no-restricted-syntax -- Reads the one open chat every two seconds only while Doc is still answering; Query clears it on close.
-    refetchInterval: (query) => (working(query.state.data ?? []) ? 2000 : false),
-  });
-  const turns = chat ? (read.data ?? []) : [];
-  const href = fullHref(deal.id, chat, ports.live);
-
-  async function send(question: string) {
-    const text = question.trim();
-    if (!text || sending) return;
-    setSending(true);
-    setProblem("");
-    try {
-      const body = {
-        idempotency_key: crypto.randomUUID(),
-        question: text,
-        context: { kind: "deal", id: deal.id },
-        ...(chat && { conversation_id: chat }),
-      };
-      const result = await docJson(ports, "/turns", sent, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      setDraft("");
-      queries.setQueryData(["deal-doc-chat", result.conversation_id], (rows: Turn[] | undefined) => [
-        ...(result.conversation_id === chat ? (rows ?? turns) : []),
-        result.turn,
-      ]);
-      remember(result.conversation_id);
-    } catch {
-      setDraft(text);
-      setProblem("Doc couldn’t take that question. Try again, or open Ask Doc.");
-    } finally {
-      setSending(false);
-    }
-  }
-
-  // A new ask from the deal page either sends at once or waits typed in the box; each ask runs once, by its number.
-  const handled = useRef(0);
-  useEffect(() => {
-    if (handled.current === ask.key) return;
-    handled.current = ask.key;
-    if (ask.send) void send(ask.question);
-    else {
-      setDraft(ask.question);
-      box.current?.focus();
-    }
-  });
-
-  // A new turn, not a reread of the same ones, brings the newest into view.
-  const count = turns.length;
-  useEffect(() => {
-    if (count) list.current?.lastElementChild?.scrollIntoView({ block: "end" });
-  }, [count]);
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void send(draft);
-  };
-  // The full screen opens with whatever is typed here still typed in.
-  const popOut = () => {
-    if (actor && draft.trim()) docQuestionDraft(actor, chat ?? deal.id).write(draft);
-  };
-
-  return (
-    <>
-      <header className="ddp-head">
-        <div>
-          <h2 id="dealDocPanelTitle">Ask Doc</h2>
-          <p className="ddp-deal">About {deal.name}</p>
-        </div>
-        <div className="ddp-tools">
-          {chat && (
-            <button className="btn btn-quiet" type="button" onClick={() => remember(null)}>
-              New chat
-            </button>
-          )}
-          <a className="btn btn-quiet" href={href} onClick={popOut}>
-            Open full Ask Doc
-          </a>
-          <button className="btn btn-quiet" type="button" onClick={ports.onClose}>
-            Close
-          </button>
-        </div>
-      </header>
-      <div className="ddp-body">
-        {turns.length > 0 ? (
-          <ol className="ddp-turns" ref={list} aria-label="This chat">
-            {turns.map((entry) => (
-              <TurnView key={entry.id} entry={entry} href={href} />
-            ))}
-          </ol>
-        ) : read.isFetching ? (
-          <p className="ddp-note" role="status">
-            Opening your chat about this deal…
-          </p>
-        ) : read.isError && chat ? (
-          <p className="ddp-note" role="status">
-            Couldn’t open the last chat. Ask again or open Ask Doc.
-          </p>
-        ) : null}
-      </div>
-      <form className="ddp-composer" onSubmit={submit}>
-        <label htmlFor="dealDocQuestion">Question for Doc about this deal</label>
-        <textarea
-          id="dealDocQuestion"
-          ref={box}
-          rows={2}
-          maxLength={10000}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void send(draft);
-            }
-          }}
-        />
-        {problem && (
-          <p className="ddp-problem" role="alert">
-            {problem}
-          </p>
-        )}
-        <button className="btn btn-primary" type="submit" disabled={sending || !draft.trim()}>
-          {sending ? "Asking…" : "Ask"}
-        </button>
-      </form>
-    </>
-  );
-}
-
-/** Doc beside the deal: the page stays put while the partner asks, and the full Ask Doc screen is one link away. */
-export function mountDealDocPanel(host: HTMLElement, ports: DealDocPorts) {
-  const root = createRoot(host);
-  const queries = new QueryClient({
-    defaultOptions: {
-      queries: {
-        gcTime: 0,
-        // eslint-disable-next-line no-restricted-syntax -- The panel's own two-second read while Doc answers is its only automatic read; Query retries are off.
-        retry: false,
-        refetchOnWindowFocus: false,
-      },
-    },
-  });
-  let asked = 0;
-  return {
-    open(deal: DealDocAsk["deal"], question: string, send: boolean) {
-      asked += 1;
-      const ask = { deal, question, send, key: asked };
-      flushSync(() =>
-        root.render(
-          <QueryClientProvider client={queries}>
-            <DealDocPanel key={deal.id} ask={ask} ports={ports} />
-          </QueryClientProvider>,
-        ),
-      );
-    },
-    dispose() {
-      root.unmount();
-      queries.clear();
     },
   };
 }

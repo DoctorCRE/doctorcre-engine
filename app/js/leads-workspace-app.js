@@ -1,3 +1,4 @@
+import { openDoc } from "./ui-doc-companion.generated.js";
 import { dom } from "./ui-dom.generated.js";
 import { filedSendOutcome } from "./ui-send-outcome.generated.js";
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
@@ -381,33 +382,39 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
 
   async function openOutreach(id) {
-    if (!state.identityReady || outreach?.pending || !UUID.test(id)) return;
+    if (!state.identityReady || outreach?.pending || state.detail?.id !== id) return;
+    // A migrated lead's board address can differ from the party Doc reads.
+    const party = state.detail.party_id ?? id;
+    if (!UUID.test(party)) return;
     const actor = state.actor;
     const session = privateSession();
     if (!session) return;
     const attempt = { id, pending: true };
     outreach = attempt;
     paintOutreach();
-    const idempotency_key = outreachKeys.get(id) ?? win.crypto.randomUUID();
-    outreachKeys.set(id, idempotency_key);
+    const idempotency_key = outreachKeys.get(party) ?? win.crypto.randomUUID();
+    outreachKeys.set(party, idempotency_key);
     const signal = AbortSignal.timeout(12_000);
     try {
       const verified = await session.verify({ fresh: true, waitForBudget: true });
       if (verified.actor.slug !== actor || outreach !== attempt) throw new Error("Lead session changed");
-      const response = await session.fetch(`/api/engine/doc/skill-sessions/lead/${id}/lead_outreach`, {
+      const response = await session.fetch(`/api/engine/doc/skill-sessions/lead/${party}/lead_outreach`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idempotency_key }), signal,
       }, { waitForBudget: true });
       if (!response.ok) throw new Error("Lead outreach unavailable");
       const result = await response.json();
       if (result?.skill !== "lead_outreach" || result.record?.ref?.kind !== "lead" ||
-          result.record.ref.id !== id || typeof result.conversation_id !== "string" || !UUID.test(result.conversation_id))
+          result.record.ref.id !== party || typeof result.conversation_id !== "string" || !UUID.test(result.conversation_id))
         throw new Error("Outreach response does not match this lead");
       const current = await session.verify({ fresh: true, waitForBudget: true });
       if (outreach !== attempt || current.actor.slug !== actor || state.actor !== actor || !state.identityReady)
         throw new Error("Lead session changed");
       const query = new URLSearchParams({ chat: result.conversation_id });
       if (new URLSearchParams(win.location.search).get("mode") === "live") query.set("mode", "live");
-      win.location.assign(`/doc-chats?${query}`);
+      outreach = null;
+      paintOutreach();
+      if (state.detail?.id === id && (state.detail.party_id ?? id) === party)
+        openDoc(`/doc-chats?${query}`, { label: leadTitle(state.detail) });
     } catch {
       if (outreach === attempt) {
         attempt.pending = false;
@@ -1274,8 +1281,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     ] : []));
   }
   function paintPaneDoc(detail) {
-    $("leadPaneDoc").replaceChildren(fragment(detail && docResults(detail.doc_results) ||
-      el("p", { "class": "empty" }, detail ? "Doc has nothing on this lead yet." : "")));
+    const lead = detail?.party_id ?? detail?.id;
+    $("leadPaneDoc").replaceChildren(fragment(detail ? [
+      docResults(detail.doc_results),
+      el("a", { "class": "v2-btn v2-btn--secondary", "href": `/doc-chats?${new URLSearchParams({ lead })}` }, "Ask Doc about this lead"),
+    ] : []));
   }
 
   function paintDetail(detail, intent = null) {

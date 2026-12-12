@@ -1,0 +1,342 @@
+export type DocFocus = {
+  key: string;
+  label: string;
+  href: string;
+  suggestions: { label: string; question: string }[];
+};
+type Options = { question?: string; send?: boolean; label?: string };
+type ShowDoc = (href: string, options?: Options) => void;
+let show: ShowDoc | undefined;
+let selected: DocFocus | undefined;
+let onSelection: (() => void) | undefined;
+
+// A mounted detail can provide a narrower, already-authorized selection than its page.
+export function setDocFocus(focus: DocFocus) {
+  selected = focus;
+  onSelection?.();
+  return () => {
+    if (selected !== focus) return;
+    selected = undefined;
+    onSelection?.();
+  };
+}
+
+// The shell owns one companion. Standalone surfaces and modified link clicks keep the real destination.
+export function openDoc(href: string, options?: Options) {
+  if (show) return show(href, options);
+  const url = new URL(href, location.href);
+  openFallback(url, options);
+}
+
+function openFallback(url: URL, options?: Options) {
+  if (options?.question) url.hash = new URLSearchParams({ question: options.question }).toString();
+  location.assign(url.href);
+}
+
+export function docLaunch(request: URL, focus: DocFocus, options?: Options) {
+  const explicit = new URL(request);
+  explicit.searchParams.delete("mode");
+  const ambient = !explicit.search && !explicit.hash && !options;
+  const url = ambient ? new URL(focus.href, request) : new URL(request);
+  if (request.searchParams.get("mode") === "live") url.searchParams.set("mode", "live");
+  const matches = ambient || (focus.href !== "/doc-chats" && focus.href === explicit.pathname + explicit.search);
+  return {
+    url,
+    ambient,
+    originKey: focus.key,
+    label: options?.label ?? (matches ? focus.label : undefined),
+    suggestions: matches ? focus.suggestions : [],
+    question: options?.question?.trim(),
+    send: options?.send,
+  };
+}
+
+export function fullDocHref(
+  url: URL,
+  chat: string | null,
+  current?: { removedQuote?: boolean; workspace?: string | undefined },
+) {
+  const params = chat ? new URLSearchParams({ chat }) : new URLSearchParams(url.search);
+  if (url.searchParams.get("mode") === "live") params.set("mode", "live");
+  const hash = new URLSearchParams(chat ? "" : url.hash.slice(1));
+  hash.delete("question");
+  hash.delete("home");
+  if (!chat && current?.removedQuote) {
+    params.delete("email");
+    for (const key of ["quote", "sender", "subject", "source_href"]) hash.delete(key);
+  }
+  if (!chat && current?.workspace) hash.set("workspace", current.workspace);
+  return `/doc-chats${params.size ? `?${params}` : ""}${hash.size ? `#${hash}` : ""}`;
+}
+
+export type DocPanel = {
+  launch: ReturnType<typeof docLaunch>;
+  current: DocFocus;
+  visible: boolean;
+  close(): void;
+  resume(): void;
+  received(href: string): void;
+  start(): void;
+  state(state: { clean: boolean; working: boolean; answered: string; files: boolean }): void;
+};
+
+function loadStyle(root: Document) {
+  const link = root.createElement("link");
+  link.rel = "stylesheet";
+  link.href = "/css/doc-chats.css";
+  const ready = new Promise<void>((resolve, reject) => {
+    link.onload = () => resolve();
+    link.onerror = () => {
+      link.remove();
+      reject(Error("Could not load Ask Doc styles"));
+    };
+  });
+  root.head.append(link);
+  return ready;
+}
+
+type ChatView = { update(key: number, panel: DocPanel): void; dispose(): void };
+
+export function mountDocCompanion(
+  root: Document,
+  pageFocus: () => DocFocus,
+  subscribe: (changed: () => void) => () => void,
+  load: () => Promise<{ mountCompanionChat(host: HTMLDialogElement): ChatView }>,
+) {
+  const focus = () => selected ?? pageFocus();
+  const host = root.createElement("dialog");
+  host.setAttribute("closedby", "closerequest");
+  host.id = "docCompanion";
+  host.setAttribute("aria-label", "Ask Doc");
+  const links = root.querySelectorAll<HTMLAnchorElement>('a:is(.app-shell-nav-row,.app-phone-tab)[href="/doc-chats"]');
+  const phone = matchMedia("(max-width: 1000px), (pointer: coarse) and (max-width: 1023px)");
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  let view: ChatView | undefined;
+  let ready: Promise<unknown> | undefined;
+  let active: DocPanel["launch"] | undefined;
+  let opener: HTMLElement | null = null;
+  let unsubscribe: (() => void) | undefined;
+  let generation = 0;
+  let clean = false;
+  let files = false;
+  let working = false;
+  let answered = "";
+  let unread = false;
+
+  function reflect() {
+    const docked = host.open && !host.matches(":modal");
+    root.documentElement.toggleAttribute("data-doc-open", docked);
+    root.documentElement.toggleAttribute("data-deal-doc-panel", docked && location.pathname === "/deals");
+    for (const link of links) {
+      link.setAttribute("aria-expanded", String(host.open));
+      link.setAttribute("aria-haspopup", "dialog");
+      link.setAttribute("aria-keyshortcuts", "Alt+J");
+      link.title = unread ? "Answer ready" : working ? "Doc is working" : "Ask Doc (Alt+J)";
+      link.toggleAttribute("data-doc-answer", unread);
+      link.toggleAttribute("data-doc-working", working);
+    }
+  }
+
+  function render(current = focus()) {
+    if (!active || !view) return;
+    view.update(generation, {
+      launch: active,
+      current,
+      visible: host.open,
+      close,
+      resume,
+      received(href) {
+        if (signal.aborted || !active) return;
+        active = {
+          ...active,
+          url: new URL(href, location.href),
+          ambient: false,
+          suggestions: [],
+          question: undefined,
+          send: undefined,
+        };
+        generation++;
+        files = false;
+        clean = false;
+        render();
+      },
+      start: () => void open("/doc-chats", undefined, true),
+      state(next) {
+        if (active?.ambient && next.clean && !clean && active.originKey !== focus().key) onSelection?.();
+        clean = next.clean;
+        files = next.files;
+        if (!host.open && next.answered && next.answered !== answered && working) unread = true;
+        working = next.working;
+        answered = next.answered;
+        reflect();
+      },
+    });
+  }
+
+  function close() {
+    if (!host.open) return;
+    host.close();
+    unsubscribe?.();
+    unsubscribe = undefined;
+    onSelection = undefined;
+    render();
+    reflect();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    else root.getElementById("askDocLink")?.focus({ preventScroll: true });
+  }
+
+  function resume(focusComposer = true, replacing = false) {
+    if (signal.aborted) return;
+    if (focusComposer && host.open && !host.matches(":modal") && root.querySelector("dialog:modal")) {
+      host.close();
+      host.showModal();
+    }
+    if (!host.open) {
+      if (!host.isConnected) root.body.append(host);
+      if (phone.matches || root.querySelector("dialog:modal")) host.showModal();
+      else host.show();
+      unread = false;
+      subscribeToFocus();
+    }
+    reflect();
+    render();
+    if (!focusComposer) return;
+    const field = replacing ? null : host.querySelector<HTMLElement>("#docQuestion:enabled");
+    (field ?? host).focus({ preventScroll: true });
+  }
+
+  function subscribeToFocus() {
+    let scheduled = false;
+    const changed = () => {
+      if (scheduled) return;
+      scheduled = true;
+      // eslint-disable-next-line no-restricted-syntax -- Coalesce selection cleanup and replacement once per render and stop when the companion closes.
+      queueMicrotask(() => {
+        scheduled = false;
+        if (signal.aborted || !host.open || !active) return;
+        const current = focus();
+        if (active.ambient && clean && active.originKey !== current.key) {
+          void open("/doc-chats", undefined, true, false);
+        } else {
+          if (active.ambient && current.key === active.originKey) active.suggestions = current.suggestions;
+          render(current);
+        }
+      });
+    };
+    onSelection = changed;
+    unsubscribe = subscribe(changed);
+  }
+
+  async function open(href: string, options?: Options, fresh = false, focusComposer = true) {
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin || url.pathname !== "/doc-chats" || signal.aborted) return;
+    if (!host.contains(root.activeElement) && root.activeElement instanceof HTMLElement) opener = root.activeElement;
+    if (new URLSearchParams(location.search).get("mode") === "live") url.searchParams.set("mode", "live");
+    const launch = docLaunch(url, focus(), options);
+    if (!fresh && launch.ambient && active && (!clean || launch.originKey === active.originKey)) return resume();
+    if (files && !window.confirm("Leave the files attached to this question behind?")) return;
+    const ticket = ++generation;
+    if (!view) {
+      try {
+        ready ??= loadStyle(root);
+        const [module] = await Promise.all([load(), ready]);
+        if (signal.aborted || ticket !== generation) return;
+        view = module.mountCompanionChat(host);
+        host.addEventListener("keydown", closeOnEscape);
+      } catch {
+        ready = undefined;
+        if (!signal.aborted && ticket === generation) openFallback(url, options);
+        return;
+      }
+    }
+    active = launch;
+    clean = false;
+    files = false;
+    working = false;
+    unread = false;
+    answered = "";
+    resume(focusComposer, true);
+  }
+
+  show = (href, options) => void open(href, options);
+  reflect();
+  root.addEventListener(
+    "click",
+    (event) => {
+      if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+        return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (
+        !link ||
+        link.hasAttribute("download") ||
+        link.hasAttribute("data-doc-full") ||
+        (link.target && link.target !== "_self")
+      )
+        return;
+      if (link.origin !== location.origin || link.pathname !== "/doc-chats") return;
+      event.preventDefault();
+      void open(link.href, undefined, host.contains(link));
+    },
+    { signal },
+  );
+  root.addEventListener(
+    "keydown",
+    (event) => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        !event.altKey ||
+        event.code !== "KeyJ" ||
+        (event.target instanceof Element && event.target.closest("input,textarea,select,[contenteditable]"))
+      )
+        return;
+      event.preventDefault();
+      void open("/doc-chats");
+    },
+    { signal },
+  );
+  host.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  function closeOnEscape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || host.querySelector("dialog[open]"))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const drawer = host.querySelector<HTMLButtonElement>(".doc-chat__scrim");
+    if (drawer) drawer.click();
+    else close();
+  }
+  phone.addEventListener(
+    "change",
+    () => {
+      if (!host.open) return;
+      close();
+      resume();
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "doctorcre-session-invalidated",
+    () => {
+      lifetime.abort();
+      unsubscribe?.();
+      onSelection = undefined;
+      selected = undefined;
+      show = undefined;
+      host.close();
+      working = false;
+      unread = false;
+      reflect();
+      view?.dispose();
+      host.remove();
+    },
+    { once: true },
+  );
+}

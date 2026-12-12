@@ -2240,6 +2240,7 @@ function Inbox({
       <MoveFocus
         key={move.id}
         move={move}
+        selected={moveId === move.id}
         phone={phone}
         locked={openingLocked}
         close={closeSheet}

@@ -165,7 +165,7 @@
   .invoice-header-actions > .invoice-tabs > .v2-tab { padding-inline: var(--space-2); }
 }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
-  .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
+  :root:not([data-doc-open]) .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
     margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
   }
   .invoice-summary { align-items: end; column-gap: var(--space-7); }
@@ -265,6 +265,16 @@
     margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
   }
 }
+#invoiceDetail { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+#invoiceAskDoc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-block-start: 1px solid var(--line-1);
+}
+#invoiceDetail.v2-sheet #invoiceAskDoc { padding-inline: var(--space-4); }
+#invoiceDetail.v2-sheet #invoiceAskDoc > * { min-block-size: 44px; }
 #invoiceDetail.v2-pane {
   block-size: 100%;
   inline-size: 400px;
@@ -316,6 +326,29 @@
 .invoice-payment-actions { display: flex; gap: var(--space-2); }
 #invoiceInstallment :is(details:not([open]), summary) { display: none; }
 #invoiceInstallment .commission-installment-form label { display: grid; gap: var(--space-1); }
+
+/* Leave room for the aging controls and search when Doc shares the screen. */
+html[data-doc-open] .invoices-page #appLayout { container: docked-invoices / inline-size; }
+html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 400px); }
+@container docked-invoices (max-width: 640px) {
+  .invoices-page #appSheet { --topbar-height: 80px; }
+  .invoices-page #appTopbar { flex-wrap: wrap; gap: var(--space-1); padding-block: var(--space-1); }
+  .invoices-page #appActionsSlot:has(.invoice-header-actions) { flex-basis: 100%; }
+}
+@container docked-invoices (max-width: 550px) {
+  .invoice-ledger:has(#invoiceDetail) .invoice-list { display: none; }
+  #invoicePaneHost { grid-column: 1 / -1; }
+  html[data-doc-open] #invoiceDetail.v2-pane { inline-size: 100%; }
+}
+@container (max-width: 590px) {
+  html[data-doc-open] .invoice-summary { grid-template-columns: minmax(0, 1fr); }
+  html[data-doc-open] .invoice-age.v2-btn { padding-inline: var(--space-1); }
+  html[data-doc-open] .invoice-age-label { gap: var(--space-1); }
+}
+@container (max-width: 410px) {
+  html[data-doc-open] .invoice-aging { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html[data-doc-open] .invoice-summary { row-gap: 0; padding-inline: var(--space-3); }
+}
 
 @container (max-width: 510px) {
   .invoice-summary { grid-template-columns: minmax(0, 1fr); }

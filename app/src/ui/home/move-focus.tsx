@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { openDoc, setDocFocus } from "../doc-companion.ts";
 import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
@@ -21,6 +22,8 @@ function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   }
   return undefined;
 }
+
+const conversationHref = (id: string) => `/doc-chats?chat=${encodeURIComponent(id)}`;
 
 function MoveDoc({
   move,
@@ -54,17 +57,20 @@ function MoveDoc({
     const text = question.trim();
     if (!text || answer.isPending || answer.data) return;
     if (!scope || !request) {
-      location.assign(askDocHref(move.title, text));
+      openDoc(askDocHref(move.title, text), { label: move.record ?? move.title });
       return;
     }
     if (attempt.current?.question !== text) attempt.current = { question: text, key: crypto.randomUUID() };
-    answer.mutate({ request, scope, ...attempt.current });
+    answer.mutate(
+      { request, scope, ...attempt.current },
+      { onSuccess: (id) => openDoc(conversationHref(id), { label: move.record ?? move.title }) },
+    );
   }
 
   if (answer.data)
     return (
       <div className="home-ask-doc">
-        <a className="v2-btn v2-btn--secondary" href={`/doc-chats?chat=${encodeURIComponent(answer.data)}`}>
+        <a className="v2-btn v2-btn--secondary" href={conversationHref(answer.data)}>
           Open conversation
         </a>
       </div>
@@ -116,6 +122,7 @@ function MoveDoc({
 
 export function MoveFocus({
   move,
+  selected,
   phone,
   close,
   locked,
@@ -125,6 +132,7 @@ export function MoveFocus({
   children,
 }: {
   move: HomeMove;
+  selected: boolean;
   phone: boolean;
   close: () => void;
   locked: boolean;
@@ -222,6 +230,25 @@ export function MoveFocus({
   }, [move.title, move.category, move.record, move.status, record.facts, phone]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
+  const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
+  const suggestion = askDocSuggestion(move);
+  useLayoutEffect(() => {
+    if (!selected) return;
+    const label =
+      move.kind === "prep"
+        ? "Prepare for this meeting"
+        : move.kind === "date"
+          ? "Check this deadline"
+          : move.filter === "email"
+            ? "Draft a reply"
+            : "Draft a follow-up";
+    return setDocFocus({
+      key: `move:${move.id}`,
+      label: move.title,
+      href,
+      suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
+    });
+  }, [selected, href, move.id, move.title, move.kind, move.filter, suggestion]);
   return (
     <div className="home-focus-host" ref={anchor}>
       {createPortal(children, details)}

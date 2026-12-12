@@ -7,6 +7,7 @@ import {
   leadProfileHref,
   leadTime,
   playLabels,
+  useLeadDocFocus,
   useLeadMutation,
   useLeadRead,
   verticalLabels,
@@ -331,6 +332,7 @@ function ProfileView({
   onSaved: () => void;
   mode: string;
 }) {
+  useLeadDocFocus(profile);
   const location = [profile.city, profile.county && `${profile.county} County`, profile.state]
     .filter(Boolean)
     .join(" · ");

@@ -100,12 +100,7 @@ const firstInvoiceRow = (page: Page) => page.getByRole("button", { name: /Demo H
 // The invoice opens in the pane, or in a bottom sheet on a phone.
 const invoicePane = (page: Page) =>
   page.getByRole("complementary", { name: invoiceName }).or(page.getByRole("dialog", { name: invoiceName }));
-// Open Doc waits on the invoice pane's Doc tab.
-async function invoiceDocLink(page: Page) {
-  const pane = invoicePane(page);
-  await pane.getByRole("button", { name: "Doc", exact: true }).click({ timeout: 5000 });
-  return pane.getByRole("link", { name: "Open Doc", exact: true });
-}
+const askInvoice = (page: Page) => invoicePane(page).getByRole("button", { name: "Ask Doc", exact: true });
 const invoicePath = "/api/engine/invoices";
 const paymentPath = invoicePath + "/mark-paid";
 const fitPath = "/api/engine/client-fit";
@@ -1027,59 +1022,75 @@ test("engine sign-in opens invoices and records a payment with the invoice switc
 });
 
 for (const width of [390, 1440]) {
-  test(`Open Doc on the invoice pane's Doc tab starts a chat about the invoice at ${width}px`, async (t) => {
+  test(`Ask Doc keeps the invoice, its reminder and the draft in place at ${width}px`, async (t) => {
     const { context, server } = await app(t, { width });
     const page = await context.newPage();
     await page.setViewportSize({ width, height: 420 });
-    await page.goto(server.origin + "/invoices?mode=live");
-    await firstInvoiceRow(page).click({ timeout: 5000 });
-    const openDoc = await invoiceDocLink(page);
-    await openDoc.waitFor({ timeout: 5000 });
-    const [link, close] = await Promise.all([
-      openDoc.boundingBox(),
-      invoicePane(page).getByRole("button", { name: "Close invoice", exact: true }).boundingBox(),
-    ]);
-    assert.ok(link && close && link.x >= 0 && link.x + link.width <= width, "Open Doc shows whole beside Close");
-
-    await openDoc.click();
-    await page.getByRole("heading", { name: "Ask Doc", exact: true }).waitFor();
-    const invoice = page.getByRole("link", { name: "Open invoice", exact: true });
-    assert.equal(await invoice.getAttribute("href"), `/invoices?invoice=${invoiceId}`);
-    const question = page.getByLabel("Question for Doc");
-    const prefill = "About the installment 1 invoice for $12,500.00 due Oct 20, 2026 (unpaid): ";
-    assert.equal(await question.inputValue(), prefill);
+    const url = server.origin + "/invoices?mode=live";
+    await page.goto(url);
+    await firstInvoiceRow(page).click();
+    const pane = invoicePane(page);
+    const companion = page.locator("#docCompanion");
+    const question = companion.getByLabel("Question for Doc");
+    const subject = "the installment 1 invoice for $12,500.00 due Oct 20, 2026 (unpaid)";
+    const reminder = `Draft a payment reminder for ${subject}.`;
+    let writes = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/engine/doc/turns" && request.method() === "POST") writes++;
+    });
+    await pane.getByRole("link", { name: "Draft reminder" }).click();
+    await expect(question).toHaveValue(reminder, { timeout: WAIT_MS });
+    await expect(companion.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      `/invoices?invoice=${invoiceId}`,
+    );
+    assert.equal(page.url(), url);
+    await companion.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(pane).toBeVisible();
+    const inline = pane.getByRole("textbox", { name: "Ask Doc about this invoice" });
+    await inline.fill("When was this sent?");
+    await inline.press("Enter");
+    const prefill = `About ${subject}: When was this sent?`;
+    await expect(question).toHaveValue(prefill, { timeout: WAIT_MS });
+    await question.fill("");
+    await expect(companion.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+    const editedQuestion = prefill + " Link the email.";
+    await question.fill(editedQuestion);
+    await question.press("Escape");
+    await expect(pane).toBeVisible();
+    await askInvoice(page).click();
+    await expect(question).toHaveValue(editedQuestion, { timeout: WAIT_MS });
+    assert.equal(writes, 0);
+    assert.equal(page.url(), url);
 
     const second = await context.newPage();
     await second.goto(`${server.origin}/invoices?mode=live&invoice=${secondInvoiceId}`);
-    await (await invoiceDocLink(second)).click();
-    await second.getByRole("link", { name: "Open invoice", exact: true }).waitFor();
-    assert.equal(
-      await second.getByLabel("Question for Doc").inputValue(),
+    await askInvoice(second).click();
+    await expect(second.getByLabel("Question for Doc")).toHaveValue(
       "About the installment 2 invoice for $7,500.00 due Oct 25, 2026 (paid): ",
+      { timeout: WAIT_MS },
     );
 
-    await question.fill("");
-    assert.ok(await page.getByRole("button", { name: "Send", exact: true }).isDisabled());
-    await page.reload();
-    await invoice.waitFor();
-    assert.equal(await question.inputValue(), "");
-    const editedQuestion = prefill + "When was this sent?";
-    await question.fill(editedQuestion);
     const sent = page.waitForRequest(
       (request) => new URL(request.url()).pathname === "/api/engine/doc/turns" && request.method() === "POST",
     );
-    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await companion.getByRole("button", { name: "Send", exact: true }).click();
     const ask = (await sent).postDataJSON();
     assert.deepEqual(ask.context, { kind: "deal", id: dealId });
     assert.equal(ask.question, editedQuestion);
-    await page.getByText("Doc isn't set up on your Mac yet.", { exact: true }).waitFor();
+    await companion.getByText("Doc isn't set up on your Mac yet.", { exact: true }).waitFor();
+    assert.equal(page.url(), url);
+    assert.equal(writes, 1);
+    await companion.getByRole("link", { name: "Open full Ask Doc" }).click();
+    await page.waitForURL("**/doc-chats?chat=10000000-0000-4000-8000-000000000001*");
   });
 
   test(`The visible Doc question can use all 4,000 characters at ${width}px`, async (t) => {
     const { context, server } = await app(t, { width });
     const page = await context.newPage();
     await page.goto(`${server.origin}/invoices?mode=live&invoice=${invoiceId}`);
-    await (await invoiceDocLink(page)).click();
+    await askInvoice(page).click();
+    await expect(page.getByLabel("Question for Doc")).toBeEditable({ timeout: WAIT_MS });
     const question = page.getByLabel("Question for Doc");
     const send = page.getByRole("button", { name: "Send", exact: true });
     const maximum = "a".repeat(3999) + "😊";
@@ -1097,6 +1108,35 @@ for (const width of [390, 1440]) {
     assert.equal((await sent).postDataJSON().question, maximum);
   });
 }
+
+test("Ask Doc follows a deliberately selected invoice and clears it on close", async (t) => {
+  const { context, server } = await app(t, { width: 1440 });
+  const page = await context.newPage();
+  await page.goto(server.origin + "/invoices?mode=live");
+  await page.locator("#invoiceDetail").waitFor();
+  const doc = page.locator("#docCompanion");
+  const link = page.locator("#askDocLink");
+  await link.click();
+  await expect(doc.getByRole("button", { name: "Check payment updates" })).toBeVisible({ timeout: WAIT_MS });
+  for (const width of [1024, 1360, 1440]) {
+    await page.setViewportSize({ width, height: 768 });
+    const lastBucket = await page.locator("#invoiceAging button").last().boundingBox();
+    const details = await page.locator("#invoiceDetail").boundingBox();
+    assert.ok(
+      lastBucket && details && lastBucket.x + lastBucket.width <= details.x,
+      "Aging controls fit beside invoice details",
+    );
+  }
+  await firstInvoiceRow(page).click();
+  await doc.getByRole("button", { name: "Draft a reminder" }).click();
+  await expect(doc.getByLabel("Question for Doc")).toHaveValue(
+    /Draft a payment reminder for the installment 1 invoice/,
+  );
+  await doc.getByLabel("Question for Doc").fill("");
+  await invoicePane(page).getByRole("button", { name: "Close invoice" }).click();
+  await expect(doc.getByRole("button", { name: "Check payment updates" })).toBeVisible({ timeout: WAIT_MS });
+  await expect(doc.getByRole("link", { name: "Open invoice" })).toHaveCount(0);
+});
 
 test("engine sign-in shows historical client fit with the charts switch off", async (t) => {
   const { context, server, partnerReads, carrTools, setUnavailable } = await app(t);

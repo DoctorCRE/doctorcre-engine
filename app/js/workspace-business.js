@@ -1,3 +1,4 @@
+import { openDoc } from "./ui-doc-companion.generated.js";
 import { dom as createDom, sameChildren } from "./ui-dom.generated.js";
 import { mountPartyStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspace-app.js";
@@ -82,7 +83,6 @@ const dom = {
   list: document.querySelector("#recordList"),
   panel: document.querySelector("#recordPanel"),
   sheet: document.querySelector("#recordSheet"),
-  panelTabs: document.querySelector("#recordTabs"),
   panelOpen: document.querySelector("#recordOpen"),
   panelScroll: document.querySelector("#recordScroll"),
   panelTitle: document.querySelector("#recordTitle"),
@@ -693,7 +693,8 @@ async function launchVendorEmail() {
     const result = response.ok && vendorOutreachSession.safeParse(body).data;
     if (!result || result.record.ref.id !== action.vendorId || !result.conversation_id)
       throw new Error("Vendor outreach unavailable");
-    location.assign(outreachHref(result.conversation_id));
+    setPanelStatus("");
+    openDoc(outreachHref(result.conversation_id), { label: result.record.label });
   } catch {
     if (current()) setPanelStatus("Couldn’t open Ask Doc. Try again.");
   } finally {
@@ -1769,39 +1770,34 @@ function renderRecordPanel() {
 
 const paneButton = (label, attrs = {}) => el("button", { "type": "button", "class": "v2-btn v2-btn--secondary", ...attrs }, label);
 
-const docHref = (question) =>
-  `/doc-chats${new URLSearchParams(location.search).get("mode") === "live" ? "?mode=live" : ""}#${new URLSearchParams({ question })}`;
+/** Client questions carry a party ID. Vendor links start outreach, so a general question names the vendor in the editable text. */
+function docHref(question, record) {
+  const params = new URLSearchParams();
+  if (view.dataset === "clients") params.set("client", record.party_id ?? record.id);
+  if (new URLSearchParams(location.search).get("mode") === "live") params.set("mode", "live");
+  return `/doc-chats${params.size ? `?${params}` : ""}#${new URLSearchParams({ question })}`;
+}
 
-/** A vendor's Ask Doc sits under its details with a question already typed; Doc opens with it, ready to send. */
-function vendorAskDocHtml(name) {
-  return el("form", { "class": "vendor-ask-doc", "data-ask-doc": "", "aria-labelledby": "vendorAskDocTitle" },
-    el("h3", { "id": "vendorAskDocTitle" }, "Ask Doc"),
-    el("label", { "class": "visually-hidden", "for": "vendorAskDocQuestion" }, `Question for Doc about ${name}`),
-    el("textarea", { "class": "v2-field", "id": "vendorAskDocQuestion", "name": "question", "rows": "3", "maxlength": "2000", "required": "" },
-      `Catch me up on ${name}: recent deals, notes and outreach.`),
+function recordAskDoc(name) {
+  const prompt = view.dataset === "clients"
+    ? `What did we last promise ${name}? Check recent emails and notes.`
+    : `Catch me up on ${name}: recent deals, notes and outreach.`;
+  return el("form", { "class": "record-ask-doc", "data-ask-doc": "", "aria-labelledby": "recordAskDocTitle" },
+    el("h3", { "id": "recordAskDocTitle" }, "Ask Doc"),
+    el("label", { "class": "visually-hidden", "for": "recordAskDocQuestion" }, `Question for Doc about ${name}`),
+    el("textarea", { "class": "v2-field", "id": "recordAskDocQuestion", "name": "question", "rows": "3", "maxlength": "2000", "required": "" }, prompt),
     el("button", { "type": "submit", "class": "v2-btn v2-btn--primary" }, "Ask Doc"));
 }
 
-/**
- * The band's Open goes to the record's full page, Doc asks about it, and the
- * action bar reaches its email and its note form. An action this record cannot
- * take yet stays in place, disabled, so the bar never shifts between records.
- */
+/** Keep details, Doc and the same record actions together on the pane, page and phone sheet. */
 function paintPaneChrome(record) {
   dom.panelOpen.href = viewHref(view.query, view.recordId, { recordView: "page" });
   dom.panelOpen.hidden = view.recordView === "page";
-  // A vendor asks Doc under its details; a client's Doc tab shows only its own part of the body, and no action bar.
-  const vendor = view.dataset === "vendors";
-  dom.panelTabs.hidden = vendor;
-  dom.panel.dataset.recordTab = vendor ? "details" : dom.panelTabs.querySelector('[aria-pressed="true"]').dataset.recordTab;
   const name = record ? withoutRecordCodes(record.name) : "";
   // A question being typed survives the record's redraws.
-  const docKey = record ? `${view.dataset}:${record.id}:${name}` : "";
+  const docKey = record ? `${view.dataset}:${record.party_id ?? record.id}:${name}` : "";
   if (dom.panelDoc.dataset.docKey !== docKey) {
-    dom.panelDoc.replaceChildren(fragment(!record ? [] : vendor ? vendorAskDocHtml(name) : [
-      el("p", null, `Ask Doc about ${name}.`),
-      el("a", { "class": "v2-btn v2-btn--secondary", "href": docHref(`About ${name}: `) }, "Open Doc"),
-    ]));
+    dom.panelDoc.replaceChildren(fragment(record ? recordAskDoc(name) : []));
     dom.panelDoc.dataset.docKey = docKey;
   }
   const outreach = record && dom.panelBody.querySelector("[data-launch-vendor-email]");
@@ -1816,12 +1812,6 @@ function paintPaneChrome(record) {
   ];
   const content = fragment(actions);
   if (!sameChildren(dom.panelFooter, content)) dom.panelFooter.replaceChildren(content);
-}
-
-function showRecordTab(tab) {
-  for (const button of dom.panelTabs.querySelectorAll("[data-record-tab]")) button.setAttribute("aria-pressed", String(button.dataset.recordTab === tab));
-  paintPaneChrome(view.record.status === "ready" ? view.record.payload?.record : null);
-  dom.panelScroll.scrollTop = 0;
 }
 
 // Log a call and Add note open the record's own note form, a call starting its line for the partner.
@@ -2499,14 +2489,14 @@ function wireControls() {
   });
 
   dom.panelClose?.addEventListener("click", () => closeRecord());
-  dom.panelTabs.addEventListener("click", (event) => {
-    const tab = event.target.closest("[data-record-tab]")?.dataset.recordTab;
-    if (tab) showRecordTab(tab);
-  });
   dom.panelDoc.addEventListener("submit", (event) => {
     event.preventDefault();
     const question = event.target.elements.question?.value.trim();
-    if (question) location.assign(docHref(question));
+    const record = view.record.payload?.record;
+    if (!question || !record || record.id !== view.recordId) return;
+    const label = withoutRecordCodes(record.name);
+    const text = view.dataset === "vendors" && !question.includes(label) ? `About "${label}": ${question}` : question;
+    openDoc(docHref(text, record), { label });
   });
   dom.panelFooter.addEventListener("click", (event) => {
     const note = event.target.closest("[data-pane-note]");

@@ -63,6 +63,9 @@ async function openBoard(page: Page, view: "board" | "list" | "national" = "boar
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
         if (path === "/auth/session") return Response.json(session);
+        if (path === "/api/engine/doc/link") return Response.json({ status: "ready" });
+        if (path === "/api/engine/doc/conversations") return Response.json({ conversations: [], next_before: null });
+        if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
         return path.endsWith("/prospects")
           ? Response.json({ count: board.prospects.length, prospects: board.prospects })
           : Response.json({
@@ -545,6 +548,53 @@ test("the reading pane starts off, then selects a card on click and opens it on 
   await page.keyboard.press("Enter");
   await page.locator("#recordPanel:not([hidden])").waitFor();
   assert.equal(new URL(page.url()).searchParams.get("deal"), id, "Enter opens the deal page");
+});
+
+test("Ask Doc on the board follows the selected card and keeps the board in place", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const server = await openBoard(page);
+  t.after(() => server.close());
+  const url = page.url();
+  await page.locator("#paneToggle").click();
+  const pane = page.locator("#dealPane");
+  const doc = page.locator("#docCompanion");
+  const link = doc.getByRole("link", { name: "Open full Ask Doc" });
+  const scope = async () => new URL((await link.getAttribute("href")) ?? "", url).searchParams.get("deal");
+  await page.locator("#askDocLink").click();
+  await link.waitFor();
+  assert.equal(await scope(), null, "the automatic first card is not a choice of context");
+  await doc.getByRole("button", { name: "Close", exact: true }).click();
+  const card = page.locator('.kanban-column[data-column="research"] .kanban-card').first();
+  const id = await card.getAttribute("data-id");
+  await card.locator(".v2-card-title").click();
+  await pane.getByRole("textbox", { name: "Ask Doc about this deal" }).waitFor();
+  assert.equal(await pane.getByRole("button", { name: "Doc", exact: true }).count(), 0);
+  await page.locator("#askDocLink").click();
+  await doc.locator(".doc-chat__linked-record").waitFor();
+  assert.equal(await scope(), id);
+  await doc.getByRole("button", { name: "Close", exact: true }).click();
+  const question = "What should I ask the owner next?";
+  const requests: unknown[] = [];
+  await page.route(/\/api\/engine\/doc\/turns(?:\?|$)/, async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ status: 503 });
+  });
+  const box = pane.getByRole("textbox", { name: "Ask Doc about this deal" });
+  await box.fill(question);
+  await box.press("Enter");
+  await doc.getByText("The question couldn’t be sent.", { exact: false }).waitFor();
+  assert.equal(requests.length, 1);
+  assert.partialDeepStrictEqual(requests[0], { question, context: { kind: "deal", id } });
+  assert.equal(page.url(), url);
+  assert.equal(await pane.isVisible(), true);
+  await doc.getByRole("button", { name: "Close", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pane.waitFor({ state: "hidden" });
+  await card.locator(".v2-card-title").click();
+  await page.locator("#recordPanel:not([hidden])").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("deal"), id);
 });
 
 test("the board scrolls with no visible bar and a faint thumb shows only while a column scrolls", async (t) => {

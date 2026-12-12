@@ -1,3 +1,5 @@
+import { mountDocCompanion } from './ui-doc-companion.generated.js';
+import { currentDocFocus, pageDocContext } from './doc-context.js';
 import { createQuickAddButton, mountQuickAdd, openQuickAddDealForm, quickAddDeals, quickAddParty, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { isTextEntry } from './ui-keyboard-input.generated.js';
 import { mountKeyboardShortcuts, mountSingleKeySetting } from './ui-keyboard-shortcuts.generated.js';
@@ -105,6 +107,11 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const location = globalThis.location;
   const host = mountNavigation(root, pathname, { location });
   if (!host) return;
+  if (privateSession() && pageDocContext && !root.querySelector('.doc-chat-page') && pathname !== '/doc-chats') {
+    mountDocCompanion(root, currentDocFocus, listener => pageDocContext.subscribe(snapshot => {
+      if (snapshot.state !== "updating") listener();
+    }), () => import('./ui-doc-chat.generated.js'));
+  }
   const engineSignIn = root.documentElement.dataset.partnerSignIn === 'engine';
   if (engineSignIn) {
     const scope = new URL('/tours/', location.href);
@@ -118,7 +125,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const warnRecents = () => console.warn('Could not record recent workspace destinations.');
   // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
   const track = () => root.defaultView.requestAnimationFrame(() => {
-    void Promise.all([history(), import('./doc-context.js')]).then(([{ rememberAddress, rememberDestination }, { pageDocContext }]) => {
+    void history().then(({ rememberAddress, rememberDestination }) => {
       if (retired) return;
       rememberAddress(location.href);
       pageDocContext?.subscribe(snapshot => {

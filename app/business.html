@@ -85,12 +85,8 @@
       </div>
 
       <!-- One record pane: docked beside the table, and moved into the bottom sheet below on a phone. -->
-      <aside class="v2-pane directory-pane" id="recordPanel" aria-labelledby="recordTitle" data-record-tab="details" hidden>
+      <aside class="v2-pane directory-pane" id="recordPanel" aria-labelledby="recordTitle" hidden>
         <header class="v2-pane-band">
-          <div id="recordTabs" class="v2-segmented" role="group" aria-label="Record view">
-            <button class="v2-segment" type="button" data-record-tab="details" aria-pressed="true">Details</button>
-            <button class="v2-segment" type="button" data-record-tab="doc" aria-pressed="false">Doc</button>
-          </div>
           <a class="v2-btn v2-btn--quiet" id="recordOpen" href="/clients">Open</a>
           <button type="button" class="v2-btn v2-btn--quiet panel-more" id="recordMore" popovertarget="recordActions" aria-controls="recordActions" aria-expanded="false" aria-label="Record actions">Actions</button>
           <div class="v2-popover record-panel-actions" id="recordActions" popover></div>

@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect, type Locator } from "@playwright/test";
 import { zipSync } from "fflate";
-import { pausedClock } from "./browser-harness.mjs";
+import { animationsSettled, pausedClock } from "./browser-harness.mjs";
 import {
   answeredTurn,
   confirmationPath,
@@ -1434,7 +1434,7 @@ for (const [width, theme, conflict, unavailable] of [
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const revision = page.getByRole("textbox", { name: field === "subject" ? "Subject" : "Reply", exact: true });
     await expect(revision).toHaveValue(proposed);
-    await expect(page.getByRole("button", { name: "Send reply", exact: true })).toHaveCount(0);
+    await expect(page.locator("#docCompanion").getByRole("button", { name: "Send reply", exact: true })).toHaveCount(0);
     await fits();
     await revision.fill(edited);
     const save = page.getByRole("button", { name: "Confirm", exact: true });
@@ -2554,14 +2554,14 @@ for (const width of [1440, 1280, 390]) {
   for (const theme of ["light", "dark"]) {
     test(`Reach out edits and files on the exact lead at ${width}px in ${theme}`, async (t) => {
       const name = "Dr. Example Outreach";
-      const first = lead(1, { doctor_name: name, owner: "joe" });
-      const second = lead(2, { doctor_name: name, owner: "joe" });
+      const first = { ...lead(1, { doctor_name: name, owner: "joe" }), party_id: otherId };
+      const second = { ...lead(2, { doctor_name: name, owner: "joe" }), party_id: editedChatId };
       const leads = [first, second];
       const chat = { ...conversation, title: "Reach out for this lead" };
       const skillTitle = `Reach out for ${name}`;
-      const skill = { kind: "lead", id: first.id, skill: "lead_outreach" };
-      const source = { ref: { kind: "lead", id: first.id }, label: name, href: `/leads?lead=${first.id}` };
-      let draft = { ...newEmailCard(), target_kind: "lead", target_id: first.id };
+      const skill = { kind: "lead", id: first.party_id, skill: "lead_outreach" };
+      const source = { ref: { kind: "lead", id: first.party_id }, label: name, href: `/leads?lead=${first.party_id}` };
+      let draft = { ...newEmailCard(), target_kind: "lead", target_id: first.party_id };
       let filing: { leadId: string; subject: string; body: string } | undefined;
       const launchKeys: string[] = [];
       const checkRetry = width === 390 && theme === "dark";
@@ -2580,10 +2580,11 @@ for (const width of [1440, 1280, 390]) {
           }
           if (pathname === "/api/engine/leads") {
             const result = { ...workspace(), leads };
-            const exact = leads.find((row) => row.id === searchParams.get("lead_id"));
+            const requested = searchParams.get("lead_id");
+            const exact = leads.find((row) => row.id === requested || row.party_id === requested);
             if (!exact) return Response.json(result);
             const filed =
-              filing?.leadId === exact.id
+              filing?.leadId === exact.party_id
                 ? [
                     {
                       id: emailAttemptIds[0],
@@ -2601,7 +2602,7 @@ for (const width of [1440, 1280, 390]) {
                     },
                   ]
                 : [];
-            return Response.json({ ...result, detail: { ...detail(exact), correspondence: filed } });
+            return Response.json({ ...result, detail: { ...detail(exact), id: requested, correspondence: filed } });
           }
           if (pathname === "/api/engine/home/inbox") {
             const empty = { count: 0, items: [] };
@@ -2646,7 +2647,7 @@ for (const width of [1440, 1280, 390]) {
             );
           }
           if (pathname.includes("/skill-sessions/")) {
-            assert.equal(pathname, `/api/engine/doc/skill-sessions/lead/${first.id}/lead_outreach`);
+            assert.equal(pathname, `/api/engine/doc/skill-sessions/lead/${first.party_id}/lead_outreach`);
             if (request.method === "POST") {
               assert.equal(request.headers.get("x-carr-csrf"), "joe-test");
               const { idempotency_key, ...rest } = await request.json();
@@ -2657,7 +2658,7 @@ for (const width of [1440, 1280, 390]) {
                 return Response.json({
                   skill: skill.skill,
                   title: skillTitle,
-                  record: { ...source, ref: { kind: "lead", id: second.id } },
+                  record: { ...source, ref: { kind: "lead", id: second.party_id } },
                   conversation_id: chat.id,
                   state: "working",
                   completed_at: null,
@@ -2761,8 +2762,13 @@ for (const width of [1440, 1280, 390]) {
         assert.equal(new URL(page.url()).pathname, "/leads");
         await reach.click();
       }
-      await expect(page).toHaveURL(new RegExp(`/doc-chats\\?chat=${chat.id}`));
-      await expect(page.locator("#docTitle")).toContainText(skillTitle);
+      const companion = page.locator("#docCompanion");
+      await expect(companion.getByRole("link", { name: "Open full Ask Doc" })).toHaveAttribute(
+        "href",
+        new RegExp(`chat=${chat.id}`),
+      );
+      assert.equal(new URL(page.url()).pathname, "/leads");
+      await expect(companion).toContainText(skillTitle);
       await expect(page.getByRole("link", { name: `Started from ${name}` })).toHaveAttribute("href", source.href);
       if (checkRetry) assert.deepEqual(launchKeys, [launchKeys[0], launchKeys[0]]);
       const card = page.getByRole("region", { name: "Email draft" });
@@ -2774,6 +2780,7 @@ for (const width of [1440, 1280, 390]) {
       await subject.fill(edited.subject);
       await body.fill(edited.body);
       if (width === 390) {
+        await animationsSettled(page);
         for (const control of [to, subject, body, approve]) {
           const box = await control.boundingBox();
           assert.ok(box && box.height >= 44 && box.width >= 44);
@@ -3072,8 +3079,20 @@ for (const width of [1440, 1280, 390]) {
       if (width === 390)
         await expect.poll(async () => (await launch.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
       assert.ok(await fits());
+      const companion = page.locator("#docCompanion");
+      const fullChat = companion.getByRole("link", { name: "Open full Ask Doc" });
+      const ask = vendor.getByRole("form", { name: "Ask Doc" });
+      await ask.getByRole("textbox").fill("What have we worked on together?");
+      await ask.getByRole("button", { name: "Ask Doc" }).click();
+      await expect(companion.locator("#docQuestion")).toHaveValue(`About "${name}": What have we worked on together?`);
+      assert.equal(new URL(page.url()).pathname, "/vendors");
+      assert.equal(launches, 0, "a question does not start email outreach");
+      await page.keyboard.press("Escape");
+      await expect(companion).toBeHidden();
+      await expect(ask.getByRole("textbox")).toHaveValue("What have we worked on together?");
       await launch.click();
-      await expect(page).toHaveURL(new RegExp(`/doc-chats\\?chat=${id}`));
+      await expect(fullChat).toHaveAttribute("href", new RegExp(`chat=${id}`));
+      assert.equal(new URL(page.url()).pathname, "/vendors");
       for (const [active, label] of [
         ["working", /Working/],
         ["idle", /^Draft email$/],
@@ -3084,10 +3103,11 @@ for (const width of [1440, 1280, 390]) {
         await page.goto(origin + detailHref);
         await page.reload();
         await vendor.getByRole("link", { name: label }).click();
-        await expect(page).toHaveURL(new RegExp(`/doc-chats\\?chat=${id}`));
+        await expect(fullChat).toHaveAttribute("href", new RegExp(`chat=${id}`));
+        assert.equal(new URL(page.url()).pathname, "/vendors");
       }
       assert.equal(launches, 1);
-      await expect(page.locator("#docTitle")).toContainText(title);
+      await expect(companion).toContainText(title);
       const card = page.getByRole("region", { name: "Email draft" });
       const ada = card.getByText("Example Ada", { exact: true });
       const jo = card.getByText("Example Jo", { exact: true });

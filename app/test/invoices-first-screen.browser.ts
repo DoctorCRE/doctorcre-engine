@@ -461,8 +461,14 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
     await sheet.locator("#invoiceDetailTitle").textContent(),
   );
   await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
-  await sheet.getByRole("button", { name: "Doc", exact: true }).click();
-  assert.match((await sheet.getByRole("link", { name: "Open Doc" }).getAttribute("href")) ?? "", /#question=/);
+  assert.equal(await sheet.getByRole("button", { name: "Doc", exact: true }).count(), 0);
+  const ask = sheet.getByRole("form", { name: "Ask Doc" });
+  for (const control of await ask.locator("input,button").all()) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390);
+  }
+  assert.ok(await ask.getByRole("textbox", { name: "Ask Doc about this invoice" }).isVisible());
+  assert.ok(await ask.getByRole("button", { name: "Ask Doc" }).isVisible());
   await sheet.getByRole("button", { name: "Close invoice" }).click();
   assert.equal(
     await page

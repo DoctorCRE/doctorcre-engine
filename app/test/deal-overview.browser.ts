@@ -1373,29 +1373,32 @@ async function openDealWithDocSkills(
   return { page, origin, launches, states, turns };
 }
 
-test("Deal Overview types each Ask Doc chip's request into Doc beside the deal or the skill's Ask Doc, and starts nothing", async (t) => {
+test("Deal Overview opens every Doc request beside the deal and waits for Enter", async (t) => {
   const { page, origin, launches, turns } = await openDealWithDocSkills(t, docSkillFixtures);
   const dealPage = `${origin}/deals?mode=live&deal=${dealId}`;
   const actions = page.getByRole("region", { name: "Quick actions" });
-  const panel = page.getByRole("complementary", { name: "Ask Doc" });
+  const panel = page.locator("#docCompanion");
   for (const [chip, prompt] of [
     ["Next move", "What should I do next on this deal?"],
     ["Call prep", "Prep me for my next call on this deal."],
-  ] as const) {
-    await actions.getByRole("button", { name: chip, exact: true }).click();
-    await expect(panel.getByLabel("Question for Doc about this deal")).toHaveValue(prompt);
-    await panel.getByRole("button", { name: "Close" }).click();
-    await expect(panel).toBeHidden();
-  }
-  for (const [chip, prompt] of [
     ["Update portal", "Draft a client portal update for this deal."],
     ["New email", "Draft an email for this deal."],
   ] as const) {
     await actions.getByRole("button", { name: chip, exact: true }).click();
-    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
-    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
-    await page.goto(dealPage);
+    await expect(panel.getByLabel("Question for Doc")).toHaveValue(prompt);
+    await expect(page).toHaveURL(dealPage);
+    await panel.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(panel).toBeHidden();
   }
+  const question = panel.getByLabel("Question for Doc");
+  const draft = "Who else needs to review this offer?";
+  await actions.getByRole("button", { name: "Next move", exact: true }).click();
+  await question.fill(draft);
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await actions.getByRole("button", { name: "Call prep", exact: true }).click();
+  await expect(question).toHaveValue(draft);
+  await panel.getByRole("button", { name: "Replace draft with suggested question" }).click();
+  await expect(question).toHaveValue("Prep me for my next call on this deal.");
   assert.deepEqual(launches, [], "no chip starts a skill without Enter");
   assert.deepEqual(turns, [], "no chip asks Doc without Enter");
 });
@@ -1407,7 +1410,7 @@ test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", asyn
     .getByRole("region", { name: "Quick actions" })
     .getByRole("button", { name: "Update portal", exact: true })
     .click({ timeout: 5000 });
-  const question = page.getByLabel("Question for Doc");
+  const question = page.locator("#docCompanion").getByLabel("Question for Doc");
   await expect(question).toHaveValue(prompt);
   await question.press("Enter");
   await expect.poll(() => turns.length).toBe(1);
@@ -1426,8 +1429,9 @@ for (const [tab, name] of [
     await page.getByRole("tab", { name, exact: true }).click();
     if (tab === "tours") await expect(panel.getByRole("button", { name: "Plan tour" })).toBeVisible();
     await panel.getByRole("link", { name: action, exact: true }).click({ timeout: 5000 });
-    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
-    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
+    const doc = page.locator("#docCompanion");
+    await expect(doc.getByLabel("Question for Doc")).toHaveValue(prompt);
+    await expect(panel).toBeVisible();
     for (const [state, label] of [
       ["working", "Started"],
       ["waiting_on_you", "Needs your input"],
@@ -1436,8 +1440,12 @@ for (const [tab, name] of [
       states.set(skill, state);
       await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=${tab}`);
       await panel.getByRole("link", { name: `${action} · ${label}`, exact: true }).click({ timeout: 5000 });
-      await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
-      await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
+      await expect(doc.getByText(`Exact ${title} chat`)).toBeVisible();
+      await expect(doc.getByRole("link", { name: "Open full Ask Doc" })).toHaveAttribute(
+        "href",
+        new RegExp(`chat=${chat}`),
+      );
+      await expect(panel).toBeVisible();
     }
     await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
     states.set(skill, "waiting_on_you");

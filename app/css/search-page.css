@@ -1,7 +1,7 @@
 /*
  * Search (docs/screens/search.md): the v2 skeleton. The toolbar is the page's band (the query field, record-type
  * pills and the count); results are two-line rows grouped by record type under quiet sticky headings; a selected
- * result docks in the 400px Details | Doc pane, or opens a bottom sheet on a phone. Saved views sit along the foot.
+ * result docks in the 400px pane or opens a bottom sheet on a phone. Saved views sit along the foot.
  */
 .search-page { min-inline-size: 0; }
 /* The toolbar takes the band's row, so the shell's empty band is not drawn above it. */
@@ -124,15 +124,15 @@
 .search-deal-links a:hover { color: var(--fg-1); }
 .search-deal-links a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
-/* The pane: Details | Doc, Open and Close in its band; facts, then the record's linked deals. */
+/* Ask Doc stays below the scrolling facts and linked deals. */
 .search-pane .v2-pane-band { gap: var(--space-1); padding-inline: var(--space-5) var(--space-3); }
-.search-pane .v2-segmented { margin: 0; border: 0; }
+.search-pane .v2-pane-actions { flex-wrap: nowrap; }
+.search-pane .v2-field { flex: 1; }
 .search-pane .v2-pane-body { overflow-wrap: anywhere; }
 .search-pane .v2-pane-title:focus { outline: none; }
 .search-pane-heading { margin: var(--space-4) 0 var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .search-pane-deals { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 .search-pane-deals a { display: inline-flex; align-items: center; min-block-size: var(--touch); color: var(--fg-1); }
-.search-pane-note { margin: 0; color: var(--fg-2); }
 
 /* Saved views along the foot: what is saved, then a name and Save; Reset clears them. */
 .search-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2) var(--space-4) var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }

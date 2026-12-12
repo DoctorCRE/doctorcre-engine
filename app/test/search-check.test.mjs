@@ -628,7 +628,7 @@ const answers = (query) => ({
 const idle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Mount the real Search page markup in jsdom with a stub client. */
-async function mountSearchPage(t, { storage = mapStorage(), storageError } = {}) {
+async function mountSearchPage(t, { storage = mapStorage(), storageError, results = answers } = {}) {
   const html = await readFile(new URL("../search.html", import.meta.url), "utf8");
   const dom = new JSDOM(html, { url: "https://app.doctorcre.com/search" });
   const keys = ["document", "window", "history", "location", ...(storageError ? ["localStorage"] : [])];
@@ -643,7 +643,7 @@ async function mountSearchPage(t, { storage = mapStorage(), storageError } = {})
     dom.window.close();
   });
   const sent = [];
-  const client = { selfActor: "joe", find: async (args) => { sent.push(args.query ?? args); return answers(String(args.query ?? "")); } };
+  const client = { selfActor: "joe", find: async (args) => { sent.push(args.query ?? args); return results(String(args.query ?? "")); } };
   const { mountSearch } = await import("../js/search.js");
   const mounted = mountSearch(storageError ? { client } : { client, storage });
   await idle();
@@ -656,6 +656,39 @@ async function mountSearchPage(t, { storage = mapStorage(), storageError } = {})
   const chips = () => [...document.querySelectorAll("#recentSearches [data-recent]")].map((node) => node.textContent);
   return { document, dom, search, chips, sent, storage, mounted };
 }
+
+test("Search keeps the facts and question together and uses the chosen record only", async (t) => {
+  const id = "12345678-1234-4567-8901-123456789abc";
+  const leadParty = "22345678-1234-4567-8901-123456789abc";
+  const party = { id, kind:"company", name:"Demo Practice", city:null, lead_id:null, roles:["client"], deals:[] };
+  const results = () => ({schema_version:"search.v1",
+    parties:[party, {...party,id:"02345678-1234-4567-8901-123456789abc",roles:["vendor"],name:"Demo & Co"},
+      {...party,id:leadParty,lead_id:"32345678-1234-4567-8901-123456789abc",roles:["lead"],name:"Demo Lead"}],
+    deals:[{id,name:"Demo Lease",phase:"research",owner:"joe"}]});
+  const {document, dom, search} = await mountSearchPage(t, {results});
+  await search("Demo");
+  const select = group => document.querySelector(`[data-group="${group}"] h3 a`)
+    .dispatchEvent(new dom.window.MouseEvent("click",{detail:1,bubbles:true,cancelable:true}));
+  const input = () => document.querySelector("#searchPane input");
+  const link = () => new URL(document.querySelector("#searchPane form a").href);
+  select("clients");
+  assert.equal(document.getElementById("searchPaneTitle").textContent,"Demo Practice");
+  assert.equal(link().search, `?client=${id}`);
+  input().value = "Who signed & when?";
+  input().dispatchEvent(new dom.window.Event("input"));
+  assert.equal(new URLSearchParams(link().hash.slice(1)).get("question"), "Who signed & when?");
+  assert.equal(link().search, `?client=${id}`);
+  select("deals");
+  assert.equal(input().value, "");
+  assert.equal(link().search, `?deal=${id}`);
+  select("leads");
+  assert.equal(link().search, `?lead=${leadParty}`);
+  select("vendors");
+  assert.equal(link().search, "");
+  assert.match(new URLSearchParams(link().hash.slice(1)).get("question"), /Demo & Co/);
+  select("clients");
+  assert.equal(input().value, "Who signed & when?");
+});
 
 test("each search adds a chip, newest first, and shows at most five", async (t) => {
   const page = await mountSearchPage(t);

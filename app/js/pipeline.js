@@ -28,7 +28,8 @@ import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { foldEmailBody } from './ui-email-fold.generated.js';
 import { mountActivityEmailQuote, openActivityFind, renderDealActivity, renderOverviewNoteForm, showActivityFilter } from './ui-deal-activity.generated.js';
 import { filedSendOutcome } from './ui-send-outcome.generated.js';
-import { mountDealCommandCenter, mountDealDocPanel, writeDealQuestion } from './ui-deal-command-center.generated.js';
+import { mountDealCommandCenter, mountDealPaneAsk } from './ui-deal-command-center.generated.js';
+import { openDoc } from './ui-doc-companion.generated.js';
 import { dealInvoiceSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
 import { dealVendorNodes } from './deal-vendors.js';
 import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
@@ -80,7 +81,7 @@ import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { mountVisibilityPoll } from './visibility-poll.mjs';
 import { mountDealsBoardControls } from './ui-deals-board-controls.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
-import { pageScroller } from './touch-layout.js';
+import { pageScroller, TOUCH_LAYOUT } from './touch-layout.js';
 
 
 const $ = (id) => document.getElementById(id);
@@ -137,6 +138,7 @@ const state = {
   /** The reading pane beside the board: off by default, remembered per partner. */
   paneOn: false,
   selected: null,
+  pickedForDoc: null,
   closedDeals: null,
   lostDeals: null,
   parkedOpen: false,
@@ -884,6 +886,7 @@ function mountBoardControls() {
   });
 }
 
+const compactBoard = globalThis.matchMedia?.(TOUCH_LAYOUT);
 const paneKey = actor => `dealroom-pane:${actor}`;
 function readPanePreference(actor) {
   try { return Boolean(actor) && localStorage.getItem(paneKey(actor)) === 'on'; }
@@ -903,6 +906,7 @@ function setPane(on) {
 }
 function selectCard(id) {
   state.selected = id;
+  state.pickedForDoc = id;
   for (const card of $('kanban').querySelectorAll('.kanban-card.v2-card')) {
     const on = card.dataset.id === id;
     card.classList.toggle('is-selected', on);
@@ -933,6 +937,16 @@ function dealRecord(deal) {
       { label: 'Last contact', value: formatCalendarDate(deal.last_touch) || 'Not recorded' },
     ],
     openHref: `/deals?deal=${encodeURIComponent(deal.id)}`,
+    renderDetails(body) {
+      const prompt = parked ? 'What would make this deal worth reopening?'
+        : step.day && step.day < businessDay() ? 'What is blocking the overdue step?'
+        : 'What should I do next on this deal?';
+      paneAsk ??= mountDealPaneAsk();
+      paneAsk.update(`${state.selfActor}:${deal.id}`, prompt, (question, options) => {
+        if (!state.panelDeal && state.selected === deal.id) askDocAboutDeal(question, options, deal);
+      });
+      body.append(paneAsk.host);
+    },
     actions: { secondary: [
       { label: 'Open deal', run: () => { void openWorkspace(deal.id, $('kanban').querySelector(`.kanban-card[data-id="${CSS.escape(deal.id)}"]`)); } },
       { label: 'Move phase', disabled: parked, run: () => openMoveMenu(deal.id, [...$('dealPane').querySelectorAll('.v2-pane-actions button')].find(control => control.textContent === 'Move phase')) },
@@ -940,17 +954,28 @@ function dealRecord(deal) {
     ] },
   };
 }
+let paneAsk;
 function renderPane() {
   const host = $('dealPane');
   const deal = state.deals.get(state.selected);
-  const shown = state.paneOn && state.view === 'board' && state.boardRead;
+  const shown = state.paneOn && !compactBoard?.matches && state.view === 'board' && state.boardRead;
   host.hidden = !shown;
+  if (!shown || !deal) {
+    paneAsk?.dispose();
+    paneAsk = null;
+  }
+  // The board highlights a default card. Only a deliberate pick changes the shell's Doc context.
+  if (!shown || !deal || state.pickedForDoc !== deal.id) state.pickedForDoc = null;
+  if (!state.panelDeal) selectDocRecord('deal', state.pickedForDoc);
   if (!shown) { host.replaceChildren(); return; }
   if (!deal) {
     host.replaceChildren(el("p", { "class": "deals-pane-empty" }, "No deals match this view."));
     return;
   }
-  host.replaceChildren(recordPane({ record: dealRecord(deal), onClose: () => setPane(false) }));
+  const active = document.activeElement;
+  const editing = paneAsk?.host.contains(active);
+  host.replaceChildren(recordPane({ record: dealRecord(deal), docTab: false, onClose: () => setPane(false) }));
+  if (editing && active.isConnected) active.focus({ preventScroll: true });
 }
 // A non-drag way to move a card (WCAG 2.5.7): choose the phase, then confirm it in the move dialog.
 function openMoveMenu(dealId, anchor) {
@@ -1134,6 +1159,7 @@ function applyBoardSnapshot(board, { ticket }) {
   bindDraftActor(state.selfActor);
   if (actorChanged || saveSwitchChanged) automaticPhase.clear();
   if (actorChanged) {
+    state.pickedForDoc = null;
     pageDocContext?.clear();
     const contextRead = pageDocContext?.begin('getBoard');
     pageDocContext?.finish(contextRead, board);
@@ -1141,7 +1167,6 @@ function applyBoardSnapshot(board, { ticket }) {
     state.panelDetail = null;
     dealPlan?.dispose(); dealPlan = null;
     disposeOverviewPanels();
-    closeDealDocPanel();
     disposeActivityAttribution();
     disposePanelCallReview();
     disposePanelEmailFollowups();
@@ -2021,7 +2046,7 @@ function refusePanelDetail(error) {
   state.panelDetail = null;
   closeWorkflowTodo?.(); closeWorkflowTodo = null;
   disposeOverviewPanels();
-  closeDealDocPanel();
+  pageDocContext?.clear();
   dealDocumentsPanel?.dispose(); dealDocumentsPanel = null;
   dealToursPanel?.dispose(); dealToursPanel = null;
   bindDraftActor(null);
@@ -2544,51 +2569,12 @@ function showOverviewDialog(dialog) {
   dialog.showModal();
   if (dialog.contains($('panelBody').querySelector('.deal-path'))) revealCurrentPhase();
 }
-// Ask Doc opens with the request typed under the deal, so nothing is sent until the partner presses Enter.
-function askDocAboutDeal(prompt, skill) {
-  closeDealDocPanel();
-  const deal = state.panelDeal;
-  if (!deal) return;
-  if (state.selfActor) writeDealQuestion(state.selfActor, deal, prompt);
-  const params = new URLSearchParams({ deal });
+function askDocAboutDeal(question, { skill, send = false } = {}, deal = state.panelDetail?.deal) {
+  if (!deal || deal.id !== (state.panelDeal ?? state.selected)) return;
+  const params = new URLSearchParams({ deal: deal.id });
   if (skill) params.set('skill', skill);
   if (new URLSearchParams(location.search).get('mode') === 'live') params.set('mode', 'live');
-  location.assign(`/doc-chats?${params}`);
-}
-// Doc opens beside the deal so the partner never leaves it; a skill still needs the full Ask Doc screen.
-let dealDocPanel = null;
-const dealDocHost = () => document.getElementById('dealDocPanel');
-function closeDealDocPanel({ focus = false } = {}) {
-  const host = dealDocHost();
-  if (!host || host.hidden) return;
-  host.hidden = true;
-  delete document.documentElement.dataset.dealDocPanel;
-  if (focus) $('dealCommandCenter')?.querySelector('#dcc-ask-question')?.focus();
-}
-function openDealDocPanel(prompt, send) {
-  const deal = state.panelDetail?.deal;
-  if (!deal) return;
-  let host = dealDocHost();
-  if (!host) {
-    host = document.createElement('aside');
-    host.id = 'dealDocPanel';
-    host.className = 'deal-doc-panel';
-    host.setAttribute('aria-labelledby', 'dealDocPanelTitle');
-    host.hidden = true;
-    host.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) closeDealDocPanel({ focus: true });
-    });
-    document.body.append(host);
-  }
-  dealDocPanel ??= mountDealDocPanel(host, {
-    request: sessionFetch,
-    actor: () => state.selfActor,
-    live: new URLSearchParams(location.search).get('mode') === 'live',
-    onClose: () => closeDealDocPanel({ focus: true }),
-  });
-  host.hidden = false;
-  document.documentElement.dataset.dealDocPanel = '';
-  dealDocPanel.open({ id: deal.id, name: dealTitle(deal) }, prompt, send);
+  openDoc(`/doc-chats?${params}`, { question, send, label: dealTitle(deal) });
 }
 function openWorkspaceTab(id) {
   selectWorkspaceTab(id);
@@ -2608,7 +2594,7 @@ function commandCenterPorts(engineMode) {
       if (isWorkflowTodo(state.panelDetail, target.id)) return void showWorkflowTodo(target.id, focusedOpener());
       openWorkspaceTab('plan');
     },
-    askDoc: (prompt, { skill, send = false } = {}) => skill ? askDocAboutDeal(prompt, skill) : openDealDocPanel(prompt, send),
+    askDoc: askDocAboutDeal,
     parkDeal() {
       const revive = $('panelBody').querySelector('[data-detail-read="parked"] [data-revive]');
       if (revive) return revive.focus();
@@ -4067,7 +4053,7 @@ function paintPanel(detail) {
       await session.verify({ fresh: true });
       return response;
     };
-    dealSkillsPanel = mountDealSkills(websiteSkills, { dealId: detail.deal.id, actor: () => state.selfActor }, () => Boolean(state.panelDetail?.deal.client_portal_url), docRequest);
+    dealSkillsPanel = mountDealSkills(websiteSkills, detail.deal.id, () => Boolean(state.panelDetail?.deal.client_portal_url), docRequest);
   }
   loadSuggestionEmails(detail);
   readProposalAsks(detail);
@@ -4273,7 +4259,6 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   if (!fromHistory && dealToursPanel && !await dealToursPanel.confirmLeave()) return;
   dealPlan?.dispose(); dealPlan = null;
   disposeOverviewPanels();
-  if (dealId !== state.panelDeal) closeDealDocPanel();
   dealDocumentsPanel?.dispose(); dealDocumentsPanel = null;
   dealToursPanel?.dispose(); dealToursPanel = null;
   closeFiledDocumentText();
@@ -4388,7 +4373,6 @@ async function closeWorkspace({ fromHistory = false } = {}) {
   if (!fromHistory && dealToursPanel && !await dealToursPanel.confirmLeave()) return;
   dealPlan?.dispose(); dealPlan = null;
   disposeOverviewPanels();
-  closeDealDocPanel();
   dealDocumentsPanel?.dispose(); dealDocumentsPanel = null;
   dealToursPanel?.dispose(); dealToursPanel = null;
   if (!fromHistory && history.state?.doctorcreDealWorkspace) { history.back(); return; }
@@ -4397,7 +4381,7 @@ async function closeWorkspace({ fromHistory = false } = {}) {
     if (origin) { returnToDealsPage(origin); return; }
   }
   closeActivityFind?.();
-  selectDocRecord('deal', null);
+  selectDocRecord('deal', state.pickedForDoc);
   pageDocContext?.release('getDeal');
   ++panelReadSequence;
   const id = state.panelReturnTo;
@@ -4718,7 +4702,7 @@ function wire() {
     if (event.target.closest('[data-path-cancel]')) { closePathQuestion(); return; }
     // Deal-open buttons carry a deal ID; ui-sdk triggers use an empty data-open state flag.
     // With the pane on, a pointer click selects a board card; Enter, a double-click or Open deal opens it.
-    const picked = state.paneOn && state.view === 'board' && event.detail !== 0 && $('kanban').contains(event.target)
+    const picked = !$('dealPane').hidden && state.view === 'board' && event.detail !== 0 && $('kanban').contains(event.target)
       && !event.target.closest('a, input, select, [data-undo-phase], [data-collapse-stage]') && event.target.closest('.kanban-card');
     if (picked && state.deals.has(picked.dataset.id) && picked.dataset.dragging !== 'true') { selectCard(picked.dataset.id); return; }
     const open = event.target.closest('button[data-open]');
@@ -4879,6 +4863,7 @@ function wire() {
     try { await state.boardSync.refreshBoard({ reason: 'retry-history' }); }
     finally { button.disabled = false; }
   });
+  compactBoard?.addEventListener('change', renderPane);
   $('paneToggle').addEventListener('click', () => setPane(!state.paneOn));
   $('dealPane').addEventListener('click', event => {
     const link = event.target.closest('a[href^="/deals?deal="]');
@@ -5085,11 +5070,11 @@ async function boot() {
   let requestedAdd = takeQuickAdd(incomingScope.get('deal'));
   window.addEventListener('doctorcre-session-invalidated', () => {
     requestedAdd = null;
+    compactBoard?.removeEventListener('change', renderPane);
+    paneAsk?.dispose(); paneAsk = null;
     quickAddDeals.forms = undefined;
     closeActivityFind?.();
     disposeOverviewPanels();
-    closeDealDocPanel();
-    dealDocPanel?.dispose(); dealDocPanel = null;
   }, { once: true });
   state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountDock();

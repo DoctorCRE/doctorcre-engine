@@ -6,6 +6,7 @@ import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { answeredTurn, conversation, docSocket } from "./doc-chat-fixture.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -57,6 +58,7 @@ async function openHomePage(
   options: {
     viewport?: { width: number; height: number };
     theme?: "light" | "dark";
+    liveDoc?: boolean;
     draft?: DraftFixture;
     thread?: {
       activity_id: string;
@@ -314,9 +316,10 @@ async function openHomePage(
     });
   });
 
+  const live = options.liveDoc ? await docSocket(page) : undefined;
   await page.goto(`${appOrigin}/`);
   await page.locator("#homeRoot[data-home-ready]").waitFor();
-  return { page, draft, getUpdatesCountCalls: () => updatesCountCalls };
+  return { page, draft, live, getUpdatesCountCalls: () => updatesCountCalls };
 }
 
 async function selectSubstringInLocator(page: Page, selector: string, substring: string) {
@@ -359,8 +362,106 @@ test("Home lists no Updates destination and reads no Updates count", async (t) =
   assert.equal(getUpdatesCountCalls(), 0);
 });
 
-test("#1730 selecting text in the second same-subject email quotes into reply and hands off exact span to Doc", async (t) => {
-  const { page } = await openHomePage(t);
+test("Ask Doc on Home respects modified clicks and keeps drafts and arriving answers across Escape", async (t) => {
+  const { page, live } = await openHomePage(t, { liveDoc: true });
+  assert.ok(live);
+  const home = page.url();
+  const link = page.locator("#askDocLink");
+  const companion = page.locator("dialog#docCompanion");
+  const question = companion.getByLabel("Question for Doc");
+  const sent: Record<string, unknown>[] = [];
+  const draft = answeredTurn.question;
+  const answer = () => ({ ...answeredTurn, question: draft, idempotency_key: sent[0]?.idempotency_key });
+  await page.route("**/api/engine/doc/conversations*", (route) =>
+    route.fulfill({
+      json: {
+        conversations: [{ ...conversation, id: id(701), title: "Review lease terms", state: "waiting_ok" }],
+        next_before: null,
+      },
+    }),
+  );
+  await page.route(`**/api/engine/doc/conversations/${conversation.id}*`, (route) =>
+    route.fulfill({ json: { conversation, turns: [answer()], child_jobs: [] } }),
+  );
+  const reads: string[] = [];
+  await page.route(`**/api/engine/doc/conversations/${conversation.id}/seen`, (route) => {
+    reads.push(route.request().method());
+    return route.fulfill({ json: { id: conversation.id } });
+  });
+  await page.route("**/api/engine/doc/shares*", (route) => route.fulfill({ json: { shares: [] } }));
+  await page.route("**/api/engine/doc/turns*", (route) => {
+    sent.push(asRecord(route.request().postDataJSON()));
+    return route.fulfill({
+      status: 202,
+      json: { conversation_id: conversation.id, turn: { ...answer(), state: "working", answer: null } },
+    });
+  });
+  await expect(link).toHaveAttribute("href", "/doc-chats");
+  // Observe the browser's default action after the shell handlers, then suppress opening a real tab.
+  const intercepted = await link.evaluate((anchor) => {
+    const prevented: boolean[] = [];
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      window.addEventListener(
+        "click",
+        (event) => {
+          prevented.push(event.defaultPrevented);
+          event.preventDefault();
+        },
+        { once: true },
+      );
+      anchor.dispatchEvent(new MouseEvent("click", { ...modifier, bubbles: true, cancelable: true }));
+    }
+    return prevented;
+  });
+  assert.deepEqual(intercepted, [false, false]);
+  await expect(companion).toBeHidden();
+
+  await link.click();
+  await expect(question).toBeEditable();
+  await expect(companion.getByRole("link", { name: "Needs review · Review lease terms" })).toHaveAttribute(
+    "href",
+    `/doc-chats?chat=${id(701)}`,
+  );
+  await companion.getByRole("button", { name: "Recent chats" }).click();
+  await companion.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(companion).toBeHidden();
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(link).not.toBeFocused();
+  await link.click();
+  await page.keyboard.press("Escape");
+  await companion.getByRole("button", { name: "Plan my day" }).click();
+  await expect(question).toHaveValue(/tackle first today/);
+  await question.fill(draft);
+  await question.press("Escape");
+  await expect(companion).toBeHidden();
+  await expect(page.getByRole("region", { name: "Your Moves", exact: true })).toBeVisible();
+  await link.click();
+  await expect(question).toBeVisible();
+  await expect(question).toHaveValue(draft);
+  assert.equal(page.url(), home);
+  assert.equal(sent.length, 0);
+  await expect(companion.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+  await question.press("Enter");
+  await expect(companion.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+  await expect(link).toHaveAttribute("title", "Doc is working");
+  await question.press("Escape");
+  await expect(companion).toBeHidden();
+  await live.notice();
+  await expect(link).toHaveAttribute("title", "Answer ready");
+  assert.deepEqual(reads, []);
+  await link.click();
+  await expect(companion.getByText(answeredTurn.answer.text)).toBeVisible();
+  await expect(link).not.toHaveAttribute("title", "Answer ready");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.question, draft);
+  assert.equal(page.url(), home);
+  await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
+  await expect(companion).toBeHidden();
+});
+
+test("#1730 a phone reply keeps its edits while Doc answers about the exact quote in a second same-subject email", async (t) => {
+  const { page } = await openHomePage(t, { viewport: { width: 390, height: 844 } });
   await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
   const dialog = page.locator(".home-focus-host");
   await dialog.getByText("Second email body: Landlord offers $45/SF TI allowance 🏢.").waitFor();
@@ -393,10 +494,9 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
   assert.equal(parsedDocUrl.searchParams.get("deal"), dealId);
   assert.equal(parsedDocUrl.searchParams.has("quote"), false);
 
-  // Set up Doc API mocks and navigate via the Ask Doc link.
+  const home = page.url();
   const postedAsks: Record<string, unknown>[] = [];
   const convId = id(901);
-  const turnId = id(902);
   let turnContextResponse: Record<string, unknown> = {
     kind: "email",
     id: secondEmailId,
@@ -417,27 +517,33 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
       json: { choice: { first: { provider: "claude", model: "sonnet", effort: "medium" }, second: null } },
     }),
   );
+  function turn(body: Record<string, unknown>, index: number) {
+    return {
+      id: id(902 + index),
+      position: index + 1,
+      created_at: "2026-12-01T16:00:00.000Z",
+      question: body.question,
+      idempotency_key: body.idempotency_key,
+      context: index === 0 ? turnContextResponse : null,
+      draft_review: null,
+      state: "answered",
+      answer: {
+        kind: "answer",
+        text: index === 0 ? "Yes, counter at $50/SF." : "That adds $5/SF.",
+        sources: [],
+        proposal: null,
+      },
+      confirmation: null,
+      waiting_reason: null,
+    };
+  }
   await page.route("**/api/engine/doc/conversations**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith(`/${convId}`)) {
       return route.fulfill({
         json: {
           conversation: { id: convId, title: "LOI Terms Update", created_at: "2026-12-01T16:00:00.000Z" },
-          turns: [
-            {
-              id: turnId,
-              position: 1,
-              created_at: "2026-12-01T16:00:00.000Z",
-              question: "Should we counter on TI?",
-              idempotency_key: id(903),
-              context: turnContextResponse,
-              draft_review: null,
-              state: "answered",
-              answer: { kind: "answer", text: "Yes, counter at $50/SF.", sources: [], proposal: null },
-              confirmation: null,
-              waiting_reason: null,
-            },
-          ],
+          turns: postedAsks.map(turn),
           child_jobs: [],
         },
       });
@@ -450,37 +556,22 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
     postedAsks.push(body);
     return route.fulfill({
       status: 202,
-      json: {
-        conversation_id: convId,
-        turn: {
-          id: turnId,
-          position: 1,
-          created_at: "2026-12-01T16:00:00.000Z",
-          question: body.question,
-          idempotency_key: body.idempotency_key,
-          context: turnContextResponse,
-          draft_review: null,
-          state: "answered",
-          answer: { kind: "answer", text: "Yes, counter at $50/SF.", sources: [], proposal: null },
-          confirmation: null,
-          waiting_reason: null,
-        },
-      },
+      json: { conversation_id: convId, turn: turn(body, postedAsks.length - 1) },
     });
   });
 
   await askDoc.click();
-  await page.waitForURL("**/doc-chats*");
-  const composerQuote = page.getByRole("region", { name: "Quoted email", exact: true });
-  await composerQuote.waitFor();
-  assert.ok((await composerQuote.textContent())?.includes(quote));
+  const companion = page.locator("dialog#docCompanion");
+  await expect(companion.getByRole("region", { name: "Quoted email", exact: true })).toContainText(quote);
+  assert.equal(page.url(), home);
+  assert.equal(postedAsks.length, 0);
 
-  const questionInput = page.getByLabel("Question for Doc");
+  const questionInput = companion.getByLabel("Question for Doc");
   assert.equal(await questionInput.inputValue(), "");
   await questionInput.fill("Should we counter on TI?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await companion.getByRole("button", { name: "Send", exact: true }).click();
 
-  await page.getByText("Yes, counter at $50/SF.").waitFor();
+  await companion.getByText("Yes, counter at $50/SF.").waitFor();
   assert.equal(postedAsks.length, 1);
   assert.equal(postedAsks[0]?.question, "Should we counter on TI?");
   assert.deepEqual(postedAsks[0]?.context, {
@@ -491,14 +582,32 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
   });
 
   // Projected source chip returns to exact message and shows exact quote.
-  const sourceLink = page.getByRole("link", { name: /LOI Terms Update/ });
+  const sourceLink = companion.getByRole("link", { name: /LOI Terms Update/ });
   await sourceLink.waitFor();
   assert.equal(await sourceLink.getAttribute("href"), `/deals?deal=${dealId}&email=${secondEmailId}`);
-  await page.getByText(quote, { exact: true }).waitFor();
+  await companion.getByText(quote, { exact: true }).waitFor();
+  await questionInput.fill("How much more is that?");
+  await companion.getByRole("button", { name: "Send", exact: true }).click();
+  await companion.getByText("That adds $5/SF.").waitFor();
+  assert.equal(postedAsks.length, 2);
+  assert.equal(postedAsks[1]?.conversation_id, convId);
+  assert.equal(postedAsks[1]?.context, undefined);
+  assert.equal(page.url(), home);
+  const full = await companion.getByRole("link", { name: "Open full Ask Doc" }).getAttribute("href");
+  assert.ok(full);
+  const chat = new URL(full, home);
+  assert.equal(chat.pathname, "/doc-chats");
+  assert.equal(chat.searchParams.get("chat"), convId);
+  assert.equal(chat.hash, "");
+  await questionInput.press("Escape");
+  await expect(companion).toBeHidden();
+  await expect(bodyField).toBeVisible();
+  await expect(bodyField).toHaveValue(bodyValue);
+  assert.equal(page.url(), home);
 
   // Access removed: Engine returns { kind: "email", unavailable: true } -> no quote text or link leaked.
   turnContextResponse = { kind: "email", unavailable: true };
-  await page.reload();
+  await page.goto(chat.href);
   await page.getByText("Quoted email unavailable.").waitFor();
   assert.equal(await page.getByText(quote, { exact: true }).count(), 0);
 });
