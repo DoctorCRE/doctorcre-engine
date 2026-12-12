@@ -691,6 +691,7 @@ test("native capture review and draft approval work with only a PartnerApp sessi
 	assert.equal(
 		(
 			await postCapture("/candidates", {
+				consent: "all_participants",
 				transfer_hash,
 				candidates: [
 					{
@@ -709,6 +710,7 @@ test("native capture review and draft approval work with only a PartnerApp sessi
 	assert.equal(
 		(
 			await postCapture("/report", {
+				consent: "all_participants",
 				transfer_hash,
 				deal_ids: [deal],
 				summary: "Example native call.",

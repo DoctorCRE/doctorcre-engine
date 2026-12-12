@@ -71,7 +71,17 @@ class Companion:
         if (method, path.path) in {("GET", "/api/state"), ("POST", "/api/start"), ("POST", "/api/stop")}:
             if not self.recorder:
                 raise CaptureError("Recorder control is unavailable.")
-            return self.recorder(method, path.path, body, origin)
+            if path.path != "/api/start":
+                return self.recorder(method, path.path, body, origin)
+            if body.get("consent_confirmed") is not True or body.get("consent") != "all_participants":
+                raise CaptureError("Confirm everyone agreed to recording and a recap before starting.")
+            result = self.recorder(method, path.path, {k: v for k, v in body.items() if k != "consent"}, origin)
+            if result.get("state") == "recording" and result.get("session"):
+                capture = self.capture(result["session"])
+                with capture.locked() as state:
+                    state["consent"] = body["consent"]
+                    replace_private(capture.state_path, state)
+            return result
         if method == "GET" and path.path == "/api/engine-capture/status":
             return self.capture(parse_qs(path.query).get("session", [""])[0]).status()
         if method != "POST":

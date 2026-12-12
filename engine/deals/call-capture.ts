@@ -65,6 +65,7 @@ const candidate = z.discriminatedUnion("kind", [
 	}),
 ]);
 const uploadInput = z.strictObject({
+	consent: z.literal("all_participants"),
 	transfer_hash: hash,
 	candidates: z
 		.array(candidate)
@@ -388,6 +389,10 @@ async function fileReport(
 					return { body: await reportReceipt(tx, source, activity, deals) };
 				},
 		async () => {
+			if (input.consent !== "all_participants")
+				throw new SaveRefusal(
+					new Refusal(422, "invalid_field_value", { fields: ["consent"] }),
+				);
 			const {
 				rows: [scope],
 			} = await sql<{ scoped: boolean }>`select
@@ -415,7 +420,7 @@ async function fileReport(
 		filed_deal_ids = ${deals}::uuid[] where source_session_id = ${source}`.execute(
 				tx,
 			);
-			if (input.consent === "all_participants" && purposes)
+			if (purposes)
 				await sql`
 			insert into call_purpose (activity_id, deal_id, todo_key, participant_party_ids)
 			select ${activity_id}, deal_id, todo_key, participant_party_ids from ${purposes}
