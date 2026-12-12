@@ -784,7 +784,7 @@ for (const width of [1440, 1280, 390]) {
           contact: { ...contact, email: null, company: contact.name, location: null },
           why: "90-day vendor cadence.",
         }),
-        step,
+        { ...step, party_id: id(71), task_category: "Deals", contact },
       ]);
       const actor = theme === "light" ? PARTNERS[0] : PARTNERS[1];
       const page = await openHome(t, width, 844, [], [], { ...home, reminders, inbox: group([]) }, undefined, {
@@ -860,6 +860,7 @@ for (const width of [1440, 1280, 390]) {
       if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
       await rows.last().click();
       await expect(draft).toHaveCount(0);
+      await expect(pane.locator(".home-focus-context")).toHaveText(step.context_label);
       await expect(pane.getByText("Why now", { exact: true })).toBeVisible();
     });
   }

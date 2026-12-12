@@ -437,6 +437,7 @@ test("Home separates vendor introductions from cultivation and keeps other work 
 				prospect: false,
 				source_ref: null,
 				deal_id: null,
+				building_deal_id: null,
 				party_id: null,
 			}),
 			category,
@@ -451,6 +452,7 @@ test("Home recognizes party and source metadata when the instruction is just a c
 		has_vendor_role: false,
 		party_id: randomUUID(),
 		deal_id: null,
+		building_deal_id: null,
 		source_ref: null,
 		prospect: false,
 	};
@@ -463,5 +465,34 @@ test("Home recognizes party and source metadata when the instruction is just a c
 	assert.equal(
 		homeTaskCategory({ ...step, has_vendor_role: true }),
 		"Vendor Nurture",
+	);
+});
+
+test("Home keeps a vendor's deal work in Deals unless the step names a vendor hunt", () => {
+	const step = {
+		what: "Send parking study to landlord",
+		has_vendor_role: true,
+		party_id: randomUUID(),
+		deal_id: randomUUID(),
+		building_deal_id: null,
+		source_ref: null,
+		prospect: false,
+	};
+	assert.equal(homeTaskCategory(step), "Deals");
+	assert.equal(
+		homeTaskCategory({ ...step, what: "First contact with landlord" }),
+		"Deals",
+	);
+	assert.equal(
+		homeTaskCategory({
+			...step,
+			deal_id: null,
+			building_deal_id: step.deal_id,
+		}),
+		"Deals",
+	);
+	assert.equal(
+		homeTaskCategory({ ...step, source_ref: "vendor_hunt_2" }),
+		"Vendor Hunt",
 	);
 });

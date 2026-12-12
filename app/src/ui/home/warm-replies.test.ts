@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { transformSync } from "esbuild";
 import type { HomeWarmReply } from "../../../../shared/home.ts";
-import { homeReminderDashboard } from "../../../test/fixtures/home-reminder.ts";
+import { homeReminder, homeReminderDashboard } from "../../../test/fixtures/home-reminder.ts";
 
 const uiSource = new URL("../", import.meta.url).href;
 const hook = registerHooks({
@@ -23,6 +23,7 @@ const hook = registerHooks({
   },
 });
 const { readDashboard } = await import("./dashboard-read.ts");
+const { parseEngineDashboardCard } = await import("./inbox.tsx");
 const { moveMatches, queueMoves } = await import("./move-queue.ts");
 test.after(() => hook.deregister());
 
@@ -36,6 +37,30 @@ const reply: HomeWarmReply = {
   touch: 2,
   open_url: "/leads/00000000-0000-4000-8000-000000000002",
 };
+
+test("deal work and other non-outreach tasks keep their action without a check-in draft", () => {
+  const title = "Send parking study to landlord";
+  const item = parseEngineDashboardCard({ ...homeReminder, party_id: reply.party_id, title }, {});
+  const contact = {
+    name: "Example Landlord",
+    kind: "company",
+    email: "landlord@example.test",
+    company: null,
+    vertical: null,
+    location: null,
+  } as const;
+  for (const [taskCategory, deal_id, open_url] of [
+    ["Deals", item.deal_id, item.open_url],
+    ["Vendor Hunt", item.deal_id, item.open_url],
+    ["Vendor Hunt", null, item.open_url],
+    ["Marketing", null, null],
+    ["Knowledge", null, null],
+  ] as const) {
+    const reminders = [{ ...item, deal_id, open_url, taskCategory, contact }];
+    const [move] = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+    assert.partialDeepStrictEqual(move, { category: taskCategory, title, record: homeReminder.context_label, contact: null });
+  }
+});
 
 test("Today projects warm replies from Home v6 without interrupting the other dashboard cards", async (t) => {
   let payload: object = {

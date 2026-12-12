@@ -1691,6 +1691,8 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 			('${hunt}', '${person}', '${owner}', 'First contact — practice-management lane (vendor hunt #2). These firms hear about expansions early.'),
 			('${lunch}', '${company}', '${owner}', 'Relationship touch — Meridian Dental Advisors. 90-day vendor cadence. Ask about a coaching lunch.');
 		update next_step set what = 'Check the lease. Confirm the revised term with the team.' where id = '${action}';
+		update next_step set call_contact_party_id = '${person}', item_title = null,
+			what = 'Send parking study to landlord. Confirm receipt tomorrow.' where id = '${followUp}';
 		commit;`);
 	const response = await request(
 		user,
@@ -1731,4 +1733,11 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 	assert.equal(card(action)?.task_category, "Deals");
 	assert.equal(card(action)?.title, "Check the lease");
 	assert.match(String(card(action)?.why), /Confirm the revised term/);
+	assert.partialDeepStrictEqual(card(followUp), {
+		task_category: "Deals",
+		title: "Send parking study to landlord",
+		context_label: "Example Dental, Springfield",
+		contact: null,
+	});
+	assert.match(String(card(followUp)?.why), /Confirm receipt tomorrow/);
 });
