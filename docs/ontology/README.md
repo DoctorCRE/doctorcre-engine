@@ -1,6 +1,6 @@
 # One shared map of our records
 
-Joe and Dell can see which deals count as open, ask Doc which listing agents are recorded on an exact deal, and follow the answer back to the records and the definitions it used. Home and the Deals board keep their current counts, and Doc uses the same definition for the scope you ask about. On a reply draft, Ask Doc shows the evidence, why Doc prepared it, who confirmed it, and what the save returned.
+Joe and Dell can see which deals count as open, ask Doc which listing agents are recorded on an exact deal, and follow the answer back to the records and the definitions it used. Monday review, the Deals board and Doc use the same approved definition for each requested scope. The Active tile on Home counts only non-parked local deals from Research onward. On a reply draft, Ask Doc shows the evidence, why Doc prepared it, who confirmed it, and what the save returned.
 
 The ontology gives business names to our records, defines how they connect, and names the reads that answer questions about them. The definitions are approved rows in the same Postgres database. The existing deal, party, activity, and other business rows are the instances of those definitions. The engine serves approved terms and authorized paths to the screens, Doc, and background jobs.
 
@@ -20,7 +20,7 @@ The approved new-database design remains the foundation and is built as planned.
 
 ## Questions for the owner
 
-1. What should Joe and Dell see first? Start with **Open deals** and a **What counts?** link on the Deals board. Use the same definition in Home and Doc with the existing headline rules for each scope.
+1. Where should the app explain **Open deals**? The signed-in definition and count are available through the [Engine reads](model.md#first-metric-definitions). The original **What counts?** link was a design proposal.
 2. For **Closed this quarter**, which dates and missing records count? Recommend won deals by recorded closing date, using the Central calendar quarter containing the requested business day and today's date in `America/Chicago` when omitted. Report undated won deals separately.
 3. For **Commission earned**, whose share, which period, and what happens when facts are missing? Recommend the signed-in partner's share on closed deals, or the share of an explicit authorized beneficiary for a job. Use recorded closing date and the requested period, with the current Central quarter as the proposed default. Report undated closings and eligible closed deals lacking an amount separately, including deals with no commission row. Keep partial payments in receipt reporting.
 4. Who can approve a shared definition? Let either partner approve the business meaning after a technical review of its database link or read. Put meaning changes in a new revision, with the old one available for citations under current access. The owner approved the [first successor approval procedure](delivery.md#approve-successor-definitions) and [historical access rule](../doc-harness/questions.md#q16-historical-definition-access).

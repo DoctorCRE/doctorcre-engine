@@ -26,6 +26,7 @@ import {
 import {
 	assertDraftReadable,
 	docEvidenceAccess,
+	needsDocEvidenceAccess,
 	replyBasis,
 	replyTarget,
 } from "./doc-reply-evidence.ts";
@@ -238,6 +239,11 @@ export async function confirmDocSave(
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
 			if (turn.confirmation_key) return fail(409, "already_confirmed");
+			if (
+				needsDocEvidenceAccess(turn.answer) &&
+				!(await docEvidenceAccess(tx, turn.owner_user_id, turn)).safe
+			)
+				return fail(404, "not_found");
 			const markConfirmed = async () => {
 				await sql`update doc_turn set confirmation_key = ${idempotency_key}
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER}`.execute(tx);
@@ -337,8 +343,6 @@ export async function confirmDocSave(
 					await saveDocRecord(tx, turn.answer, edits, idempotency_key),
 				);
 			if (proposal.kind === "reply_draft") {
-				const access = await docEvidenceAccess(tx, turn.owner_user_id, turn);
-				if (!access.safe) return fail(404, "not_found");
 				const { subject, body } = readDocEdits(revisionEdits, edits);
 				// The draft's origin trigger checks the turn's key before the insert.
 				await markConfirmed();

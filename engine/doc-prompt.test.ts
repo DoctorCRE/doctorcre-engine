@@ -253,6 +253,10 @@ test("Doc keeps deal follow-ups within four combined reads", () => {
 		prompt,
 		/Skip optional guidance if four calls are already spent or a referenced email is unavailable/,
 	);
+	assert.match(
+		prompt,
+		/Use read_guidance when relevant even if read_playbook returns no match/,
+	);
 });
 
 test("Doc retries unavailable ontology reads and explains when the records cannot answer", () => {
@@ -263,6 +267,8 @@ test("Doc retries unavailable ontology reads and explains when the records canno
 		prompt,
 		/read with paths or read_metric misses or returns unavailable[^\n]*look again with a corrected path, record, or scope while read slots remain[^\n]*unsuccessful reads toward the sixteen-call record limit/,
 	);
+	assert.match(prompt, /Copy the returned statement as its own sentence/);
+	assert.match(prompt, /Cite the deal and each matching relationship/);
 	assert.match(
 		prompt,
 		/published map cannot answer[^\n]*read limit[^\n]*"I can't answer that from our records"[^\n]*without guessing[^\n]*Cite every verified read you used/,

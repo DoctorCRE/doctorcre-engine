@@ -4,7 +4,15 @@ set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
 
 create or replace view next_partner.ontology_connections with (security_barrier = true) as
-	select publication.key as release, publication.active,
+	select publication.key as release,
+		publication.active and not exists (select from ontology_retired_member dead
+			join ontology_release_revision m on m.release_key = dead.release_key
+			join ontology_relationship r on (r.kind, r.key, r.version) = (m.kind, m.key, m.version)
+			where dead.release_key = publication.key and (
+				dead.kind = 'relationship' and dead.key = r.key or
+				dead.kind = 'rule' and dead.key = r.rule_key or
+				dead.kind = 'concept' and dead.key in (r.source_key, r.target_key)
+			)) as active,
 		coalesce((
 			select jsonb_agg(to_jsonb(connection) order by connection.key collate "C", connection.revision)
 			from (
