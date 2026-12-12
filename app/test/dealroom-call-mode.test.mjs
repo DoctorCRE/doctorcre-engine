@@ -260,7 +260,7 @@ test("a Start press without the consent box ticked records nothing", async () =>
     assert.equal(await controller.handleClick(pressed), true);
     assert.deepEqual(requests, [], `${mode}: no request without consent`);
     assert.equal(calls.getCallContext.length, 0);
-    assert.match(calls.toasts.at(-1), /everyone has been told/);
+    assert.match(calls.toasts.at(-1), /everyone agreed to recording and a recap/);
     assert.equal(doc.getElementById("callModeConsent").focused, 1, "focus goes to the consent box");
   }
 });
@@ -278,7 +278,7 @@ test("Start with consent records once, sends consent_confirmed, then asks again 
   await controller.handleClick(doc.querySelector('[data-call-mode-start="other_call"]'));
   const starts = requests.filter((r) => r.url.endsWith("/api/start"));
   assert.equal(starts.length, 1);
-  assert.deepEqual(starts[0].body, { mode: "other_call", consent_confirmed: true });
+  assert.deepEqual(starts[0].body, { mode: "other_call", consent_confirmed: true, consent: "all_participants" });
   assert.equal(starts[0].headers[Object.keys(CALL_MODE_HEADER)[0]], CALL_MODE_HEADER["X-CARR-Call-Mode"],
     "the companion's non-simple header is sent, so no other site's form can start a recording");
   assert.equal(calls.publishCallContext.length, 0, "another call carries no weekly deal context");
@@ -810,7 +810,7 @@ test("the shipped Deal Room carries Call Mode: button, consent, both call kinds,
   assert.match(recorder.textContent, /^Call recorder\s*Connected$/);
   assert.match(html, /<dialog id="callModeDialog"[^>]*aria-labelledby="callModeTitle"/);
   assert.match(html, /<input type="checkbox" id="callModeConsent">/, "consent is an unticked checkbox");
-  assert.match(html, /I have told everyone on this call that it will be recorded\./);
+  assert.match(html, /Everyone on this call agreed to recording and a recap\./);
   assert.match(html, /data-call-mode-start="weekly_deal_call">Start weekly Joe \+ Dell deal call</);
   assert.match(html, /data-call-mode-start="other_call">Start another call</);
   assert.match(html, /id="callModeStop" hidden>Stop and process</);

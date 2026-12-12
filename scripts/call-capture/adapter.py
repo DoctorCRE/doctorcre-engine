@@ -137,6 +137,10 @@ class Capture:
                 state["about_nothing"] = True
                 replace_private(self.state_path, state)
             return {"engine_call": {"outcome": "about_nothing"}}
+        # Consent comes from the start of this recording, never the transcript or model.
+        consent = read(self.state_path, {}).get("consent")
+        if consent != "all_participants":
+            raise CaptureError("Recording consent is unavailable. Log manual notes on the deal.")
         narrative = report["report"]
         sections = [narrative.get("summary", "").strip()]
         for field in ("decisions", "open_questions"):
@@ -149,9 +153,9 @@ class Capture:
                 raise CaptureError("A finished call cannot change its deal scope.")
             claim = state["claim"]
             path = self.path(state)
-            self.jobs(path + "/candidates", claim, {"transfer_hash": transfer_hash, "candidates": items})
+            self.jobs(path + "/candidates", claim, {"transfer_hash": transfer_hash, "candidates": items, "consent": consent})
             receipt = self.jobs(path + "/report", claim, {
-                "transfer_hash": transfer_hash, "deal_ids": deal_ids, "summary": summary,
+                "transfer_hash": transfer_hash, "deal_ids": deal_ids, "summary": summary, "consent": consent,
             })
             if receipt.get("source_session_id") != state["source"] or not receipt.get("activity_id"):
                 raise CaptureError("Engine call receipt did not match.")

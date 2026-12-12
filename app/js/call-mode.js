@@ -1133,7 +1133,7 @@ export function createCallMode(deps) {
     if (!CALL_MODES.includes(mode) || (engineSaves && mode === 'weekly_deal_call')) return false;
     const consent = $('#callModeConsent');
     if (!consent?.checked) {
-      toast('Confirm that everyone has been told before recording.');
+      toast('Confirm everyone agreed to recording and a recap before starting.');
       consent?.focus?.();
       return false;
     }
@@ -1144,7 +1144,7 @@ export function createCallMode(deps) {
     if (button) button.disabled = true;
     try {
       if (await reconcileRecorder()) return false;
-      state.callMode = await api('start', { mode, consent_confirmed: true });
+      state.callMode = await api('start', { mode, consent_confirmed: true, consent: 'all_participants' });
       stopPolling();
       state.postCall = idlePostCall();
       render();
