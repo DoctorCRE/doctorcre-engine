@@ -126,6 +126,7 @@ async function term({
 	observed = checked + 100,
 	workflow = null,
 	supersedes = null,
+	topic = "deal_follow_up",
 }: {
 	item?: string;
 	version?: number;
@@ -142,6 +143,7 @@ async function term({
 	observed?: number | null;
 	workflow?: string | null;
 	supersedes?: string | null;
+	topic?: string;
 }) {
 	await db.query("begin");
 	try {
@@ -193,10 +195,11 @@ async function term({
 				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, $2, $3)",
 				[item, version, supersedes],
 			);
-		await db.query(
-			"insert into knowledge_revision_topic values ($1, $2, 'deal_follow_up')",
-			[item, version],
-		);
+		await db.query("insert into knowledge_revision_topic values ($1, $2, $3)", [
+			item,
+			version,
+			topic,
+		]);
 		if (state !== "draft")
 			await db.query(
 				"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
@@ -1640,6 +1643,53 @@ test("a shared revision with one shared locator and one Joe-only email is refuse
 	await answer(await approve("dell"));
 });
 
+test("a shared Marketing proposal with mixed evidence is refused by the Knowledge and Marketing approval routes until both partners can see it", async () => {
+	const email = await joeOnlyEmail();
+	const { item } = await term({
+		title: "Example mixed evidence Marketing playbook",
+		notes: "Example notes",
+		kind: "company_rule",
+		topic: "marketing_playbook",
+		alsoActivity: email,
+	});
+	const today = await businessDay();
+	const approveInKnowledge = (user: "joe" | "dell") =>
+		request(`${knowledge}/${item}/1/decision`, user, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		});
+	const approveInMarketing = (user: "joe" | "dell") =>
+		request(`marketing/brain/${item}/1/decision`, user, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+		});
+	for (const approve of [approveInKnowledge, approveInMarketing])
+		for (const user of ["dell", "joe"] as const)
+			assert.partialDeepStrictEqual(await answer(await approve(user), 422), {
+				error: "knowledge_source_unavailable",
+			});
+	const waiting = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(waiting.revision.status, "proposed");
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
+		commit;
+	`);
+	await answer(await approveInMarketing("dell"));
+	const approved = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(approved.revision.status, "approved");
+});
+
 test("the shared evidence check installs the same on an upgraded database and replays", async () => {
 	const migration = await readSchema("add-knowledge-shared-evidence-check.sql");
 	const definition = async () => {
@@ -1719,6 +1769,22 @@ test("each kind of due guidance gets its own recheck question that names the sou
 		[{ kind: "lender_term", loan_program: "Example Program" }, "lender"],
 		[{ topics: topics("vendor_relationships") }, "vendor"],
 		[{ kind: "market_observation", measure: "asking_rent" }, "market"],
+		[
+			{
+				kind: "market_observation",
+				measure: "asking_rent",
+				topics: topics("financing"),
+			},
+			"market",
+		],
+		[
+			{
+				kind: "market_observation",
+				measure: "asking_rent",
+				topics: topics("vendor_relationships"),
+			},
+			"market",
+		],
 		[
 			{
 				kind: "market_observation",

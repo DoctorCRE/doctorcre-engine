@@ -43,7 +43,7 @@ export function knowledgeSources(
 }
 
 // A definer check, because the approving partner's own reads hide single-partner sources.
-async function sharedEvidenceMissing(
+export async function requireSharedEvidence(
 	tx: Transaction<DB>,
 	{ item_id, version }: KnowledgeRevisionKey,
 ) {
@@ -52,7 +52,8 @@ async function sharedEvidenceMissing(
 	} = await sql<{ missing: boolean }>`
 		select knowledge_shared_evidence_missing(${item_id}::uuid, ${version}) as missing
 	`.execute(tx);
-	return check?.missing === true;
+	if (check?.missing === true)
+		throw new SaveRefusal(new Refusal(422, "knowledge_source_unavailable"));
 }
 
 export type Categorized = Pick<
@@ -569,13 +570,8 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 				const conflict = () =>
 					new SaveRefusal(new Refusal(409, "version_conflict"));
 				if (saved.status !== from) throw conflict();
-				if (
-					request.decision === "approve" &&
-					(await sharedEvidenceMissing(tx, request))
-				)
-					throw new SaveRefusal(
-						new Refusal(422, "knowledge_source_unavailable"),
-					);
+				if (request.decision === "approve")
+					await requireSharedEvidence(tx, request);
 				await sql`select decide_knowledge_revision(
 				${request.item_id}::uuid, ${request.version}, ${from}, ${to},
 				${request.effective_on}::date, ${request.last_checked_on}::date

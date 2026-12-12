@@ -4,6 +4,7 @@ import { z } from "zod";
 import { Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { sqlState } from "../failure.ts";
+import { requireSharedEvidence } from "../knowledge/review.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -235,6 +236,7 @@ async function transition(
 	from: "draft" | "proposed",
 	to: "proposed" | "approved" | "declined" | "retired",
 ) {
+	if (to === "approved") await requireSharedEvidence(tx, { item_id, version });
 	const day =
 		to === "approved" || to === "retired"
 			? sql`knowledge_business_day()`

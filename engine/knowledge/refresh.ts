@@ -20,11 +20,11 @@ import {
 } from "./review.ts";
 
 export function recheckFocus(row: Categorized): KnowledgeRecheckFocus {
+	if (row.kind === "market_observation") return "market";
 	const { category_group } = knowledgeCategoryOf(row);
 	if (category_group === "Vendor")
 		return row.kind === "lender_term" || row.loan_program ? "lender" : "vendor";
-	if (category_group === "Markets" || row.kind === "market_observation")
-		return "market";
+	if (category_group === "Markets") return "market";
 	return row.measure ? "term" : "office";
 }
 
