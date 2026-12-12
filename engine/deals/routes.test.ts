@@ -853,7 +853,7 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 		),
 	);
 	assert.equal(missing.status, 404);
-	assert.deepEqual(overviewCalls, [8, 8, 7, 7]);
+	assert.deepEqual(overviewCalls, [7, 7, 6, 6]);
 });
 
 test("both partners get the published Local Deals count with the team board rows", async (t) => {

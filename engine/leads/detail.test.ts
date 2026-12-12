@@ -659,10 +659,10 @@ test("lead detail reads its board facts with its history and Doc storage check",
 				: page.error,
 		]),
 		[
-			[200, 11, ["Example note", []]],
-			[200, 11, ["Example note", []]],
-			[200, 11, [null, []]],
-			[404, 8, "not_found"],
+			[200, 10, ["Example note", []]],
+			[200, 10, ["Example note", []]],
+			[200, 10, [null, []]],
+			[404, 7, "not_found"],
 		],
 	);
 });

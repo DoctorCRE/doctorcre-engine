@@ -498,13 +498,13 @@ test("vendor lists and drawers read each partner's ownership without a second vi
 		owned,
 	});
 	assert.deepEqual(answers, [
-		found(9, false, true),
-		found(9, true, false),
-		found(9, true, true, true),
-		found(9, true, true),
-		found(9, true),
-		found(9, false),
-		found(9, true),
-		{ status: 404, calls: 7, owned: { error: "RECORD_NOT_FOUND" } },
+		found(8, false, true),
+		found(8, true, false),
+		found(8, true, true, true),
+		found(8, true, true),
+		found(8, true),
+		found(8, false),
+		found(8, true),
+		{ status: 404, calls: 6, owned: { error: "RECORD_NOT_FOUND" } },
 	]);
 });

@@ -29,6 +29,14 @@ const modes = {
 	},
 } as const;
 
+type ReadContext = { time_zone: string; id?: string | null };
+
+const protectedRead = sql<ReadContext>`
+	select set_config('TimeZone', 'UTC', true) as time_zone
+	where current_schema() = 'next_partner'
+		and to_regclass('next_partner.activity') is not null
+`;
+
 const phonePushSources = new Set([
 	"home_update",
 	"deal",
@@ -40,10 +48,19 @@ const phonePushSources = new Set([
 	"lease_option",
 ]);
 
-export async function nextTransaction<T>(
+export function nextTransaction<T>(
 	connectionString: string,
 	mode: keyof typeof modes,
 	run: (db: Transaction<DB>) => Promise<T>,
+): Promise<T> {
+	return runNextTransaction(connectionString, mode, (tx) => run(tx));
+}
+
+async function runNextTransaction<T>(
+	connectionString: string,
+	mode: keyof typeof modes,
+	run: (db: Transaction<DB>, userId: string | undefined) => Promise<T>,
+	slug?: string,
 ): Promise<T> {
 	const db = connect<DB>(connectionString);
 	const settings = modes[mode];
@@ -54,16 +71,24 @@ export async function nextTransaction<T>(
 		.setAccessMode(settings.access)
 		.execute(async (tx) => {
 			await settings.setup.execute(tx);
+			let userId: string | undefined;
 			if (mode === "read") {
+				const setup =
+					slug === undefined
+						? protectedRead
+						: sql<ReadContext>`
+						with viewer as (select id from app_user where slug = ${slug}),
+							reader as (${protectedRead})
+						select reader.time_zone, viewer.id,
+							set_config('engine.user_id', coalesce(viewer.id::text, ''), true)
+						from reader
+						left join viewer on true
+					`;
 				const {
-					rows: [schema],
-				} = await sql<{ protected: boolean }>`
-						select current_schema() = 'next_partner'
-							and to_regclass('next_partner.activity') is not null as protected,
-							set_config('TimeZone', 'UTC', true)
-					`.execute(tx);
-				if (!schema?.protected)
-					throw new Error("Protected reader schema is unavailable");
+					rows: [context],
+				} = await setup.execute(tx);
+				if (!context) throw new Error("Protected reader schema is unavailable");
+				userId = context.id ?? undefined;
 			}
 			const start = live?.LIVE_CHANNEL
 				? await tx
@@ -71,7 +96,7 @@ export async function nextTransaction<T>(
 						.select(({ fn }) => fn.max<string | null>("id").as("id"))
 						.executeTakeFirstOrThrow()
 				: undefined;
-			const result = await run(tx);
+			const result = await run(tx, userId);
 			return {
 				result,
 				changes: start ? await collectChanges(tx, start.id ?? "0") : [],
@@ -136,14 +161,5 @@ export function nextPartnerRead<T>(
 	slug: string,
 	run: (db: Transaction<DB>, userId: string | undefined) => Promise<T>,
 ): Promise<T> {
-	return nextTransaction(connectionString, "read", async (tx) => {
-		const {
-			rows: [viewer],
-		} = await sql<{ id: string | null }>`
-			with viewer as (select id from app_user where slug = ${slug})
-			select (select id from viewer) as id,
-				set_config('engine.user_id', coalesce((select id::text from viewer), ''), true)
-		`.execute(tx);
-		return run(tx, viewer?.id ?? undefined);
-	});
+	return runNextTransaction(connectionString, "read", run, slug);
 }
