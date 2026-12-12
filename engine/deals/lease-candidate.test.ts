@@ -288,6 +288,9 @@ test("execution requires an execution date and two signed blocks", () => {
 	assert.equal(effective.executed, false);
 	for (const placeholder of [
 		"TBD",
+		"TBD, Manager",
+		"/s/ N.A., DDS",
+		"Example Signer, Pending",
 		"[Signature]",
 		"____",
 		"N/A",
@@ -303,6 +306,18 @@ test("execution requires an execution date and two signed blocks", () => {
 		);
 		assert.equal(unsigned.executed, false, placeholder);
 		assert.equal(unsigned.savable, false, placeholder);
+	}
+});
+
+test("named signatures can include credentials and corporate titles", () => {
+	for (const suffix of ["DDS", "MD", "its Member", "Managing Partner", "Jr."]) {
+		const candidate = parsedLease(
+			signed
+				.replace("Example Signer", "Jane Roe, Manager")
+				.replace("Example Doctor", `/s/ Jane Doe, ${suffix}`),
+		);
+		assert.equal(candidate.executed, true, suffix);
+		assert.equal(candidate.savable, true, suffix);
 	}
 });
 
@@ -333,14 +348,77 @@ test("amendment titles do not authorize a base lease", () => {
 	}
 });
 
+for (const [field, value, text, quote = text] of [
+	[
+		"executed_on",
+		"2026-10-15",
+		"Lease Date: October 15, 2026",
+		"October 15, 2026",
+	],
+	[
+		"executed_on",
+		"2026-10-15",
+		"made and entered into as of October 15, 2026",
+		"October 15, 2026",
+	],
+	["expiration_on", "2036-12-31", "expires on 12/31/2036."],
+	["rent_per_sf_yr", "32.50", "$32.50 per rentable square foot per annum"],
+	["rent_per_sf_yr", "32.50", "The rate is $32.50/RSF/yr.", "$32.50"],
+	["nnn_per_sf_yr", "4.50", "Expenses are $4.50 PSF annually."],
+	["term_months", "120", "ten (10) years"],
+	["term_months", "60", "for five years from delivery"],
+	["rent_days_after_delivery", "45", "forty-five days after delivery"],
+	[
+		"premises_address",
+		"100 Example Way",
+		"located at 100 EXAMPLE Way, Suite 210",
+	],
+	["suite_label", "210", "The leased space is in suite 210."],
+] as const) {
+	test(`structured ${field} is supported by ${text}`, () => {
+		const start = text.indexOf(quote);
+		const citation = {
+			page: 0,
+			start,
+			end: start + quote.length,
+			method: "structured_extraction",
+		} as const;
+		const candidate = leaseCandidateOf({
+			document_id,
+			sha256,
+			pages: [text],
+			readings: [{ field, value, ...citation }],
+		});
+		assert.deepEqual(candidate.terms[field], {
+			status: "found",
+			value,
+			citations: [citation],
+		});
+	});
+}
+
 test("a citation must support the field, normalized value and units", () => {
 	const rent = "Base rent: $32.50 per square foot per year";
 	for (const [field, value, text, quote = text] of [
 		["term_months", "999", "LEASE"],
 		["term_months", "10", "Term: 10 years"],
+		["term_months", "10", "ten (10) years"],
+		["term_months", "60", "five months"],
 		["term_months", "999", "Parking: 999", "999"],
 		["term_months", "999", "Suite: 999", "999"],
 		["rent_per_sf_yr", "34", rent],
+		["rent_per_sf_yr", "3200", "$3200 per month"],
+		["rent_per_sf_yr", "3200", "$3200"],
+		["rent_per_sf_yr", "3200", "$3200 per month and $32.50/SF/yr", "$3200"],
+		["rent_per_sf_yr", "32.50", "$32.50\nper SF per year", "$32.50"],
+		[
+			"executed_on",
+			"2026-10-15",
+			"Effective Date: October 15, 2026",
+			"October 15, 2026",
+		],
+		["executed_on", "2026-10-15", "Lease Date: October 16, 2026"],
+		["suite_label", "21", "Suite 210"],
 		["rent_per_sf_yr", "32.50", rent, "Base rent: $32.50"],
 		["nnn_per_sf_yr", "3200", "NNN: $3200 per month"],
 		["document_type", "lease", "FIRST AMENDMENT TO LEASE", "LEASE"],
