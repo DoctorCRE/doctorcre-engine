@@ -130,7 +130,10 @@ import {
 	claudeResource,
 	type OwnClaudeEnv,
 } from "./own-claude/routes.ts";
-import { contactEnrichment } from "./parties/contact-enrichment.ts";
+import {
+	contactEnrichment,
+	partyContactChannels,
+} from "./parties/contact-enrichment.ts";
 import { introductions } from "./parties/introductions.ts";
 import { partyLinks } from "./parties/links.ts";
 import { partyRoles } from "./parties/roles.ts";
@@ -290,6 +293,7 @@ partnerApi.route("/api/engine", callCaptureReview);
 partnerApi.route("/api/engine", leadChanges);
 partnerApi.route("/api/engine", partySearch);
 partnerApi.route("/api/engine", parties);
+partnerApi.route("/api/engine", partyContactChannels);
 partnerApi.route("/api/engine", partyRoles);
 partnerApi.route("/api/engine", corporateVendorPromotion);
 partnerApi.route("/api/engine", partyLinks);

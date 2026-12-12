@@ -330,13 +330,25 @@ export const parties = new Hono<NextSaveEnv>()
 		const party_id = c.req.param("party");
 		if (!isUuid(party_id)) return refuse(c, new Refusal(404, "not_found"));
 		return answerNextRead(c, "read-party", async (db) => {
-			const contact = await contactOf(db, party_id);
+			// A link kept from before a reviewed merge reads as the party it merged into.
+			const merged = await db
+				.selectFrom("merged_party")
+				.select("survivor_id")
+				.where("id", "=", party_id)
+				.executeTakeFirst();
+			const id = merged?.survivor_id ?? party_id;
+			const contact = await contactOf(db, id);
 			if (!contact) return new Refusal(404, "not_found");
 			const [client, vendor] = await Promise.all([
-				clientRead(db, party_id),
-				vendorRead(db, party_id),
+				clientRead(db, id),
+				vendorRead(db, id),
 			]);
-			return { ...contact, client: client ?? null, vendor: vendor ?? null };
+			return {
+				...contact,
+				client: client ?? null,
+				vendor: vendor ?? null,
+				...(merged && { merged_from: party_id }),
+			};
 		});
 	})
 	.post("/parties", (c) =>

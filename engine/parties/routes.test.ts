@@ -358,3 +358,39 @@ test("a copied record with a blank name can be named, and an unknown one is not 
 		404,
 	);
 });
+
+test("a merged-away id still reads as the surviving party, which keeps its holds, roles, office and history", async () => {
+	const duplicate = randomUUID();
+	const survivor = randomUUID();
+	const office = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${duplicate}', 'person', 'Example Duplicate'), ('${survivor}', 'person', 'Example Survivor'),
+			('${office}', 'company', 'Example Office');
+		insert into role (slug, label) values ('lender', 'Lender') on conflict do nothing;
+		insert into party_role (party_id, role) values ('${duplicate}', 'lender');
+		insert into do_not_contact (party_id, reason) values ('${duplicate}', 'Asked to pause');
+		insert into party_company (person_id, company_id, title) values ('${duplicate}', '${office}', 'Office manager');
+		commit;`);
+	assert.equal((await read(duplicate))[0], 200);
+	await db.query(`begin; set local engine.job = 'old_system';
+		select merge_party('${duplicate}', '${survivor}'); commit;`);
+	const [status, answer] = await read(duplicate);
+	assert.equal(status, 200, JSON.stringify(answer));
+	assert.partialDeepStrictEqual(answer, {
+		party_id: survivor,
+		name: "Example Survivor",
+		merged_from: duplicate,
+		company: { company_id: office, title: "Office manager" },
+	});
+	assert.equal((await read(survivor))[1].merged_from, undefined);
+	const { rows } = await db.query(
+		`select (select reason from do_not_contact where party_id = $1) as hold,
+			(select array_agg(role) from party_role where party_id = $1) as roles,
+			(select count(*)::int from change where merge_of = $2) as moves`,
+		[survivor, duplicate],
+	);
+	assert.equal(rows[0].hold, "Asked to pause");
+	assert.deepEqual(rows[0].roles, ["lender"]);
+	assert.ok(rows[0].moves > 0);
+});
