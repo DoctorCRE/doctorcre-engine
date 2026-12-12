@@ -177,9 +177,9 @@ body[data-record-view="page"] #recordScroll > * { max-inline-size: 72rem; }
 body[data-directory-view="meetings"] :is(.result-column, .directory-band > :not(#scopeSwitch)) { display: none; }
 body:not([data-directory-view="meetings"]) .vendor-meetings-host { display: none; }
 /* Closing anniversaries reads its own table, so only the tabs stay above it: the empty bar and its row go. */
-body[data-directory-tab="anniversaries"] :is(.directory-band, #recordPaneToggle) { visibility: hidden; }
-body[data-directory-tab="anniversaries"] #appSheet > .app-layout-tabbar:not(:has(#directoryTabs)) { display: none; }
-body[data-directory-tab="anniversaries"] #appLayout > #appSheet:not(:has(.app-layout-tabbar #directoryTabs)) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
+body:is([data-directory-tab="anniversaries"], [data-directory-tab="renewals"]) :is(.directory-band, #recordPaneToggle) { visibility: hidden; }
+body:is([data-directory-tab="anniversaries"], [data-directory-tab="renewals"]) #appSheet > .app-layout-tabbar:not(:has(#directoryTabs)) { display: none; }
+body:is([data-directory-tab="anniversaries"], [data-directory-tab="renewals"]) #appLayout > #appSheet:not(:has(.app-layout-tabbar #directoryTabs)) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
 
 /* A client tile's strip and words: open deals, past clients, then the rest; each word's mark repeats its segment's fill. */
 [data-client-stage="open_deal"] { --rel: var(--ok); }
@@ -272,7 +272,7 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   html:has(> body.directory-page) { scroll-padding-block: calc(52px + 32px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .directory-page #appToolsSlot { max-block-size: none; }
   #recordPaneToggle, #addRecord { display: none; }
-  /* The tabs take the bar's whole first line, all four whole in one row at 390px; the band's controls wrap below them.
+  /* The tabs take the bar's whole first line, sliding sideways when needed; the band's controls wrap below them.
      A narrower phone slides the row, and the chosen tab is slid into view. */
   .directory-page #appSheet > .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; padding-block: var(--space-1); }
   .directory-page #appSheet > .app-layout-tabbar > :is(#appTabsSlot, #appToolsSlot) { flex: 1 1 100%; max-block-size: none; }
@@ -280,7 +280,7 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .directory-page #appTabsSlot > .directory-tabs { flex: 1; gap: var(--space-1); padding: 0; }
   body[data-directory="vendors"] #appTabsSlot > .directory-tabs { gap: var(--space-2); }
   .directory-page #appTabsSlot .v2-tab { min-block-size: 44px; padding-inline: 6px; font-size: calc(var(--font-size-body) - 1px); }
-  body[data-directory-tab="anniversaries"].directory-page #appToolsSlot { display: none; }
+  body:is([data-directory-tab="anniversaries"], [data-directory-tab="renewals"]).directory-page #appToolsSlot { display: none; }
   /* Owner and the count, then search and Filter, then Group by under its label; each control keeps one line. */
   .directory-page #appToolsSlot > .directory-band {
     display: grid;

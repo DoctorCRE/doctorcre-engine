@@ -32,6 +32,44 @@ const renewalOf = (
 			.limit(1),
 	).as("renewed_by");
 
+// lease_ending keeps the latest amendment and removes leases already replaced
+// by a signed successor. An open renewal still needs the partner's attention.
+export function leaseDecisions(db: Transaction<DB>, asOf = new Date()) {
+	const today = sql<string>`(${asOf.toISOString()}::timestamptz at time zone 'America/Chicago')::date`;
+	const notice = db
+		.selectFrom("lease_option as o")
+		.select("o.notice_on")
+		.where("o.kind", "=", "renewal")
+		.where("o.notice_on", ">=", today)
+		.where("o.lease_version_id", "=", sql<string>`l.id`)
+		.orderBy("o.notice_on")
+		.limit(1);
+	const decision = sql<string>`coalesce(upcoming.notice_on, l.expiration_on)`;
+	return db
+		.selectFrom("lease_ending as l")
+		.leftJoinLateral(notice.as("upcoming"), (join) => join.onTrue())
+		.innerJoin("party as tenant", "tenant.id", "l.party_id")
+		.innerJoin("party_role as r", (join) =>
+			join.onRef("r.party_id", "=", "l.party_id").on("r.role", "=", "client"),
+		)
+		.innerJoin("property as p", "p.id", "l.property_id")
+		.select([
+			"l.lease_id",
+			"l.id as lease_version_id",
+			"l.expiration_on",
+			"tenant.id as tenant_party_id",
+			"tenant.name as tenant_name",
+			"p.address",
+			"upcoming.notice_on",
+			sql<number>`${decision} - ${today}`.as("days_left"),
+		])
+		.select((eb) => renewalOf(db, eb.ref("l.lease_id")))
+		.where("l.expiration_on", ">=", today)
+		.where(decision, "<=", sql<string>`${today} + interval '24 months'`)
+		.orderBy(decision)
+		.orderBy("l.lease_id");
+}
+
 export const clientLeases = new Hono<DatabaseEnv>()
 	.get("/clients/:client/leases", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
@@ -57,6 +95,22 @@ export const clientLeases = new Hono<DatabaseEnv>()
 				.orderBy("l.id")
 				.execute(),
 		);
+	})
+	.get("/lease-decisions", async (c): Promise<Response> => {
+		const params = new URL(c.req.url).searchParams;
+		const invalid = checkFields(params, ["lease_id"]);
+		if (invalid) return refuse(c, invalid);
+		const lease = params.get("lease_id");
+		if (lease !== null && !isUuid(lease))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["lease_id"] }),
+			);
+		c.header("Cache-Control", "private, no-store");
+		return answerNextRead(c, "read-client-leases", (db) => {
+			const query = leaseDecisions(db);
+			return (lease ? query.where("l.lease_id", "=", lease) : query).execute();
+		});
 	})
 	.get("/leases-ending", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);

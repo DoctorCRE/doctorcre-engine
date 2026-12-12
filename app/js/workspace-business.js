@@ -78,6 +78,7 @@ const dom = {
   listRegion: document.querySelector("#listRegion"),
   vendorTiles: document.querySelector("#vendorTiles"),
   vendorScope: document.querySelector("#vendorScope"),
+  renewals: document.querySelector("#clientRenewals"),
   anniversaries: document.querySelector("#clientAnniversaries"),
   list: document.querySelector("#recordList"),
   panel: document.querySelector("#recordPanel"),
@@ -484,6 +485,7 @@ function renderTabs() {
       tab("Active", { "data-tab-status": "active_deal" }, !query.tab && query.status === "active_deal"),
       tab("Past", { "data-tab-status": "past_client" }, !query.tab && query.status === "past_client"),
       tab("Closing anniversaries", { "data-tab-anniversaries": "" }, query.tab === "anniversaries"),
+      tab("Renewals", { "data-tab-renewals": "" }, query.tab === "renewals"),
     ]
     : [
       tab("Categories", { "data-tab-categories": "" }, !meetings),
@@ -1138,15 +1140,36 @@ async function loadMore() {
 }
 
 
+let unmountRenewals;
+async function showRenewals() {
+  try {
+    const { mountClientRenewals } = await import("./ui-client-anniversaries.generated.js");
+    if (!dom.renewals.hidden && !unmountRenewals && !view.signedOut) unmountRenewals = mountClientRenewals(dom.renewals, sessionFetch);
+  } catch (error) {
+    reportDirectoryFailure("open renewals", error);
+    dom.renewals.textContent = "Couldn’t load renewals. Reload Clients to try again.";
+  }
+}
+
 function renderList() {
   const { dataset, list, query } = view;
   renderVendorTerritories();
   const anniversaries = query.tab === "anniversaries" && !view.signedOut;
+  const renewals = query.tab === "renewals" && !view.signedOut;
   const tiles = showsTiles(query) && !view.signedOut;
-  document.body.dataset.directoryTab = anniversaries ? "anniversaries" : tiles ? "tiles" : "list";
-  dom.listRegion.hidden = anniversaries || tiles;
+  document.body.dataset.directoryTab = anniversaries || renewals ? query.tab : tiles ? "tiles" : "list";
+  dom.listRegion.hidden = anniversaries || renewals || tiles;
+  dom.renewals.hidden = !renewals;
   dom.anniversaries.hidden = !anniversaries;
   dom.vendorTiles.hidden = !tiles;
+  if (renewals) {
+    dom.summary.textContent = "";
+    dom.observedAt.textContent = "";
+    renderNotices([]);
+    return void showRenewals();
+  }
+  unmountRenewals?.();
+  unmountRenewals = null;
   if (anniversaries) {
     dom.summary.textContent = "";
     renderNotices([]);
@@ -2343,6 +2366,7 @@ function wireControls() {
     if (document.body.dataset.directoryView === "meetings") showDirectoryView("list");
     const base = { ...view.query, page: 1 };
     if ("tabStatus" in tab.dataset) return navigate(viewHref({ ...base, tab: "", status: tab.dataset.tabStatus }));
+    if ("tabRenewals" in tab.dataset) return navigate(viewHref({ ...base, tab: "renewals" }));
     if ("tabAnniversaries" in tab.dataset) return navigate(viewHref({ ...base, tab: "anniversaries" }));
     if ("tabCategories" in tab.dataset) navigate(viewHref(tilesPlace()));
   });
