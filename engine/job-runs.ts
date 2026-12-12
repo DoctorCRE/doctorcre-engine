@@ -99,7 +99,7 @@ export const jobRuns = new Hono<WriterEnv>().get("/job-runs", async (c) => {
 	}
 });
 
-jobRuns.get("/job-runs/sources", (c) => {
+jobRuns.get("/job-runs/sources", async (c) => {
 	c.header("Cache-Control", "private, no-store");
 	const invalid = checkFields(new URL(c.req.url).searchParams, []);
 	if (invalid) return refuse(c, invalid);
