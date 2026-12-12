@@ -10,6 +10,7 @@ import {
 } from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { claimDocWork, finishDocTurn } from "./doc-queue.ts";
+import { claimGuidance, currentProposalGuidance } from "./doc-task-guidance.ts";
 import { validateDocAnswer } from "./doc-tools.ts";
 import { copyTest } from "./test-copy.ts";
 
@@ -118,7 +119,9 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 		"insert into app_user (id, slug, is_account_partner) values ($1, 'joe', true)",
 		[owner],
 	);
+	await db.query("insert into phase values ('negotiation','Negotiation')");
 	await db.query(`insert into knowledge_topic (slug, label) values
+		('prospecting', 'Prospecting'),
 		('doc_behavior', 'Doc behavior'), ('example_practice', 'Example Practice')
 		on conflict (slug) do nothing`);
 	await db.query("commit");
@@ -183,6 +186,7 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 			await save({ knowledge_kind: "lesson" });
 			await save({ knowledge_kind: "doctrine" });
 			await save({ topics: ["example_practice"] });
+			await save({ scopes: [{ phase: "negotiation" }] });
 			for (const [item, topic, status] of [
 				[outdated, "example_practice", "approved"],
 				[archived, "doc_behavior", "retired"],
@@ -220,6 +224,43 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 	const read = () =>
 		docLinkOwnerTransaction(connectionString, owner, readDocStandingGuidance);
 	assert.deepEqual(await read(), expected);
+	await docLinkOwnerTransaction(connectionString, owner, async (tx) => {
+		const context = { kind: "lead", id: randomUUID(), skill: "lead_outreach" };
+		const read = () => claimGuidance(tx, context);
+		assert.equal(
+			(await claimGuidance(tx, { kind: "lead", id: context.id })).packet
+				.task_guidance,
+			undefined,
+		);
+		assert.equal((await read()).packet.task_guidance?.status, "missing");
+		const addBook = () =>
+			saveKnowledgeDraftConfirmation(
+				tx,
+				{ ...coaching, knowledge_kind: "playbook", topics: ["prospecting"] },
+				"approve_live",
+				undefined,
+			);
+		const first = await addBook();
+		const { packet, digest } = await read();
+		assert.equal(packet.task_guidance?.status, "current");
+		assert.equal(packet.task_guidance?.guidance[0]?.item_id, first.item_id);
+		assert.equal(packet.task_guidance?.guidance[0]?.source_ids.length, 1);
+		const check = () =>
+			currentProposalGuidance(
+				tx,
+				randomUUID(),
+				context,
+				{ kind: "note" },
+				digest,
+			);
+		assert.ok(await check());
+		await addBook();
+		assert.equal(await check(), false);
+		const tied = (await read()).packet.task_guidance;
+		assert.equal(tied?.status, "ambiguous");
+		assert.equal(tied?.choices.length, 2);
+		assert.deepEqual(tied?.guidance, []);
+	});
 	const measured = await docLinkOwnerTransaction(
 		connectionString,
 		owner,

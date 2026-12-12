@@ -185,7 +185,7 @@ async function matchingRevisions(
 	db: Transaction<DB>,
 	filters: Filters,
 	workflow: Workflow | null,
-	playbook: boolean,
+	playbook: boolean | "task",
 ) {
 	const {
 		topic = null,
@@ -231,7 +231,10 @@ async function matchingRevisions(
 		cross join lateral (
 			select array_agg(t.topic order by t.topic collate "C") as topics from knowledge_revision_topic t
 			where (t.item_id, t.version) = (r.item_id, r.version)
-				and (${topic}::text is null or t.topic = ${topic})
+				and (${topic}::text is null or t.topic = ${topic} or (
+					${playbook === "task" && !!deal_id} and t.topic = 'doc_behavior' and i.kind <> 'playbook'
+					and exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+				))
 			having count(*) > 0
 		) topics
 		left join lateral (
@@ -243,7 +246,8 @@ async function matchingRevisions(
 			select ${sourcedRevisionFields}, topics.topics, r.vendor_party_id, r.loan_program,
 				coalesce(scope.rank, ${globalScopeRank}) as rank, ${overrides} as overrides
 		) revision
-		where case when ${playbook} then i.kind = 'playbook'
+		where case when ${playbook === "task"} then i.kind in ('playbook', 'company_rule', 'procedure', 'doctrine', 'rubric', 'rule_of_thumb')
+			when ${playbook === true} then i.kind = 'playbook'
 			else i.kind not in ('playbook', 'workflow', 'lesson') end
 		order by topics.topics[1] collate "C", r.title collate "C", r.item_id
 	`.execute(db);
@@ -683,6 +687,10 @@ export async function readDocStandingGuidance(tx: Transaction<DB>) {
 		from knowledge_item i
 		cross join lateral live_knowledge_revision(i.id) r
 		where i.kind in ('company_rule', 'procedure', 'playbook', 'rule_of_thumb')
+			and r.last_checked_on + 365 > knowledge_business_day()
+			and not exists (
+				select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+			)
 			and exists (
 				select from knowledge_revision_topic t
 				where (t.item_id, t.version, t.topic) = (r.item_id, r.version, 'doc_behavior')
@@ -691,6 +699,71 @@ export async function readDocStandingGuidance(tx: Transaction<DB>) {
 		limit 20
 	`.execute(tx);
 	return rows;
+}
+
+export async function readTaskGuidance(
+	tx: Transaction<DB>,
+	topic: string,
+	deal_id?: string,
+) {
+	const filters = { topic, deal_id };
+	const { items, scope_needs_review } = await matchingRevisions(
+		tx,
+		filters,
+		null,
+		"task",
+	);
+	const playbooks = items.filter(({ kind }) => kind === "playbook");
+	const best = playbooks.map(rankOf).sort().at(-1);
+	const top = playbooks.filter((item) => rankOf(item) === best);
+	const eligible = items.filter(
+		(item) => item.kind !== "playbook" || (top.length === 1 && top[0] === item),
+	);
+	const current = eligible.filter((item) => !item.freshness.stale);
+	let status = "current";
+	if (scope_needs_review) status = "review";
+	else if (top.length > 1) status = "ambiguous";
+	else if (current.length !== eligible.length) status = "stale";
+	else if (current.length > 10) status = "narrow";
+	else if (!current.length) status = "missing";
+	return {
+		topic,
+		deal_id,
+		status,
+		choices:
+			top.length > 1
+				? top.map(({ item_id, version, title }) => ({
+						item_id,
+						version,
+						title,
+					}))
+				: [],
+		guidance: current
+			.slice(0, 10)
+			.map(
+				({
+					item_id,
+					version,
+					title,
+					notes,
+					kind,
+					sources,
+					last_checked_on,
+					measure,
+					amount,
+					unit,
+				}) => ({
+					item_id,
+					version,
+					title,
+					notes,
+					kind,
+					last_checked_on,
+					...(measure && { measure, amount, unit }),
+					source_ids: sources.map(({ id }) => id),
+				}),
+			),
+	};
 }
 
 export async function readDocKnowledge(

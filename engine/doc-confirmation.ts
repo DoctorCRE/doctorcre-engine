@@ -39,6 +39,7 @@ import {
 	skillEdits,
 	storeDocSkillFile,
 } from "./doc-skill-results.ts";
+import { currentProposalGuidance } from "./doc-task-guidance.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -238,6 +239,19 @@ export async function confirmDocSave(
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
 			if (turn.confirmation_key) return fail(409, "already_confirmed");
+			if (
+				turn.state === "answered" &&
+				isArguments(turn.answer) &&
+				isArguments(turn.answer.proposal) &&
+				!(await currentProposalGuidance(
+					tx,
+					turn_id,
+					withoutKnowledgeDraftContext(turn.context),
+					turn.answer.proposal,
+					turn.answer.guidance_digest,
+				))
+			)
+				return fail(409, "guidance_changed");
 			const markConfirmed = async () => {
 				await sql`update doc_turn set confirmation_key = ${idempotency_key}
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER}`.execute(tx);

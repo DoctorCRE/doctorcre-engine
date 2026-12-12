@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { validateDocEmail } from "./doc-email.ts";
 import { normalizeDocSavePlan } from "./doc-record-save.ts";
 import {
+	approveContinuityKnowledge,
 	connectionString,
 	db,
 	docClientRequest,
@@ -146,6 +147,70 @@ test("a plan saves and edits markers verbatim and approval freezes a copy only a
 	const { rows } = await copies(turn);
 	assert.equal(rows.length, 1);
 	assert.partialDeepStrictEqual(rows[0]?.manifest, filled);
+});
+
+test("replacing guidance after a proposal blocks approval without freezing any email copies", async () => {
+	const target = await dealWithContact(
+		"review@example.test",
+		"Example Revision",
+	);
+	const { turn, conversation } = await answeredTurn({
+		kind: "new_email",
+		target,
+		...fields,
+	});
+	const item = randomUUID();
+	await db.query(
+		"begin; set local engine.job = 'old_system'; insert into knowledge_topic values ('negotiation','Negotiation') on conflict do nothing; commit",
+	);
+	await approveContinuityKnowledge(item, 1);
+	await db.query(
+		"insert into doc_knowledge_revision (turn_id,item_id,version) values ($1,$2,1)",
+		[turn, item],
+	);
+	await db.query(
+		`insert into doc_email_draft (id, owner_user_id, conversation_id, target_kind, target_id, recipients, subject, body)
+		values ($1,$2,$3,'deal',$4,$5,$6,$7)`,
+		[
+			turn,
+			owner,
+			conversation,
+			target.ref.id,
+			fields.recipients,
+			fields.subject,
+			fields.body,
+		],
+	);
+	await db.query(
+		`insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer)
+		values (gen_random_uuid(),$1,$2,2,gen_random_uuid(),'example','Revise only the subject',$3,'answered',$4)`,
+		[
+			conversation,
+			owner,
+			{
+				kind: "deal",
+				id: target.ref.id,
+				skill: "requirement_email",
+				email_revision: { draft_id: turn, version: 1, fields: ["subject"] },
+			},
+			{
+				kind: "answer",
+				text: "Revised subject",
+				proposal: { kind: "new_email_revision", subject: "Revised terms" },
+			},
+		],
+	);
+	await approveContinuityKnowledge(item, 2);
+	const [status, result] = await post(`email-drafts/${turn}/approval`, {
+		...fields,
+		subject: "Revised terms",
+		body: "Review the terms.",
+		version: 1,
+	});
+	assert.equal(status, 409);
+	assert.equal(result.error, "guidance_changed");
+	assert.equal((await docState(turn)).approval_id, null);
+	assert.equal((await copies(turn)).rowCount, 0);
 });
 
 test("unavailable clause comments still block both deal draft edits and approvals", async () => {

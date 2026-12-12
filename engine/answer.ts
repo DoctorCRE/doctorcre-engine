@@ -97,6 +97,7 @@ const HINTS = {
 	turn_superseded: "Reopen the chat and retry only its latest question.",
 	no_proposal: "Choose a Doc reply with a save proposal.",
 	target_changed: "Open the record again or ask Doc for a fresh proposal.",
+	guidance_changed: "Ask Doc for a fresh proposal using the current guidance.",
 	doc_approval_unavailable: "Doc approvals are temporarily unavailable.",
 	doc_approval_decided: "This Doc action has already been decided.",
 	doc_approval_expired: "Doc lost this turn; ask again",
