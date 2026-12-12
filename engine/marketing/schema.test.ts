@@ -128,9 +128,11 @@ test("the queue review migration matches the fresh schema and repeats as a no-op
 	try {
 		await setup();
 		const fresh = await catalog(db);
+		await db.query("alter table post drop column guidance_hash");
 		await db.query(beforeQueueReview);
 		assert.notDeepEqual(await catalog(db), fresh);
 		await db.query(migration);
+		await db.query(await readSchema("add-marketing-guidance.sql"));
 		assert.deepEqual(await catalog(db), fresh);
 		await db.query(migration);
 		assert.deepEqual(await catalog(db), fresh);
@@ -148,6 +150,7 @@ test("the direct publishing migration matches the fresh schema and rolls back a 
 		// Recreate the pre-migration shape without relying on Git history in CI.
 		await db.query(`
 			${beforeQueueReview}
+			alter table post drop column guidance_hash;
 			drop table brand_term;
 			drop trigger post_blotato_before_engine_publishes_from on post;
 			drop trigger social_account_one_publisher on social_account;
@@ -161,6 +164,7 @@ test("the direct publishing migration matches the fresh schema and rolls back a 
 		`);
 		await db.query(migration);
 		await db.query(await readSchema("add-marketing-queue-review.sql"));
+		await db.query(await readSchema("add-marketing-guidance.sql"));
 		assert.deepEqual(await catalog(db), fresh);
 		await assert.rejects(db.query(migration), { code: "42701" });
 		await assert.rejects(db.query("select 1"), { code: "25P02" });

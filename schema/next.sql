@@ -13308,7 +13308,6 @@ end $$;
 revoke execute on function marketing_week(uuid,date) from public;
 grant execute on function marketing_week(uuid,date) to engine, engine_reader;
 -- Older drafts have no recorded guidance. New Studio drafts pin the account and its applicable evidence.
-alter table post add column if not exists guidance_hash text check (guidance_hash ~ '^[0-9a-f]{64}$');
 
 create or replace function marketing_guidance(account uuid) returns jsonb
 language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
@@ -13371,6 +13370,7 @@ grant execute on function post_day_7(timestamptz) to engine_reader;
 -- A partner can pause a post or ask for a slide to be redrawn; either keeps it drafted until a partner approves it again.
 alter table post add column paused_at timestamptz,
 	add constraint post_paused_is_drafted check (paused_at is null or status = 'drafted');
+alter table post add column if not exists guidance_hash text check (guidance_hash ~ '^[0-9a-f]{64}$');
 
 create table post_visual_revision (
 	id uuid primary key default gen_random_uuid(),
