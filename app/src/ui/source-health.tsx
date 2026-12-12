@@ -102,7 +102,7 @@ function Health({ request }: { request: typeof fetch }) {
       </div>
       {report && (
         <>
-          {(Object.keys(sources) as (keyof Sources)[]).map((key) => {
+          {sourceHealth.shape.sources.keyof().options.map((key) => {
             const [name, measure, recover] = sources[key];
             const { status, last_success_at: last, oldest_unresolved_at: oldest } = report.sources[key];
             return (
