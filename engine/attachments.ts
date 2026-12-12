@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
-import { revisionCandidate } from "../shared/document-intake.ts";
+import {
+	documentKindFromName,
+	revisionCandidate,
+} from "../shared/document-intake.ts";
 import type {
 	DocumentTextRequest,
 	FiledDocumentReceipt,
@@ -466,10 +469,16 @@ attachmentFiles.get("/documents/:id", async (c) => {
 
 async function tieAttachment(
 	tx: Transaction<DB>,
-	fields: StoredFile & DealVersion,
+	given: StoredFile & DealVersion,
 	activityId: string | undefined,
 	upload: UploadCheck,
 ) {
+	// Studio sends every mail attachment as "other", so the name decides its kind.
+	const fields = {
+		...given,
+		kind:
+			given.kind === "other" ? documentKindFromName(given.name) : given.kind,
+	};
 	const filed = await lockedDealFiles(tx, fields.deal_id, fields.sha256);
 	const prior = await filed
 		.select(["id as document_id", "supersedes_id"])

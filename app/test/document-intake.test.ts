@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  currentVersions,
   documentKindFromName,
   documentLineage,
   localFileBytes,
@@ -49,6 +50,17 @@ test("a changed file replaces the one current version of its lineage", () => {
   assert.equal(revisionCandidate({ name: "image001.png", kind: "other" }, filed), undefined);
   const twoHeads = [...filed, { id: "lease-copy", name: "Synthetic Lease copy.pdf", kind: "lease", version: 2 }];
   assert.equal(revisionCandidate({ name: "Synthetic Lease v3.pdf", kind: "lease" }, twoHeads), undefined);
+});
+
+test("a replaced version is never the one a changed file replaces", () => {
+  const filed = [
+    { id: "lease-2", name: "Synthetic Executed Agreement.pdf", kind: "lease", version: 2, supersedes_id: "lease-1" },
+    { id: "lease-1", name: "Synthetic Lease.pdf", kind: "lease", version: 1, supersedes_id: null },
+  ];
+  assert.deepEqual(currentVersions(filed).map(({ id }) => id), ["lease-2"]);
+  assert.equal(revisionCandidate({ name: "Synthetic Lease v3.pdf", kind: "lease" }, filed), undefined);
+  const separate = [...filed, { id: "lease-b", name: "Synthetic Lease copy.pdf", kind: "lease", version: 1 }];
+  assert.equal(revisionCandidate({ name: "Synthetic Lease v3.pdf", kind: "lease" }, separate)?.id, "lease-b");
 });
 
 test("a cloud-only placeholder never yields bytes to read or file", async () => {

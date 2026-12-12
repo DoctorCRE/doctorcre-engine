@@ -46,7 +46,16 @@ type FiledVersion = {
 	name: string;
 	kind: string | null;
 	version: number;
+	supersedes_id?: string | null;
 };
+
+/** The versions no later version replaces. */
+export function currentVersions<
+	T extends Pick<FiledVersion, "id" | "supersedes_id">,
+>(filed: T[]) {
+	const replaced = new Set(filed.map(({ supersedes_id }) => supersedes_id));
+	return filed.filter(({ id }) => !replaced.has(id));
+}
 
 /** The one current filing a changed file of this kind and lineage would replace. */
 export function revisionCandidate(
@@ -56,7 +65,7 @@ export function revisionCandidate(
 	const lineage = documentLineage(file.name);
 	// "Other" is the catch-all, so a shared name there (image001.png) says nothing about lineage.
 	if (!lineage || file.kind === "other") return;
-	const matches = filed.filter(
+	const matches = currentVersions(filed).filter(
 		(document) =>
 			document.kind === file.kind && documentLineage(document.name) === lineage,
 	);

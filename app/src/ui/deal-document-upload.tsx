@@ -1,5 +1,6 @@
 import { type FormEvent, type RefObject, useId, useRef, useState } from "react";
 import {
+  currentVersions,
   type DocumentKind,
   documentKindFromName,
   documentKinds,
@@ -8,7 +9,14 @@ import {
 } from "../../../shared/document-intake.ts";
 import type { FiledDocumentReceipt } from "../../../shared/documents.ts";
 
-type DealDocument = { id: string; name: string; kind: string | null; version: number; content_type?: string };
+type DealDocument = {
+  id: string;
+  name: string;
+  kind: string | null;
+  version: number;
+  supersedes_id?: string | null;
+  content_type?: string;
+};
 type Selection = { file: File; kind: DocumentKind; replaces: string };
 type Attempt = Selection & { key: string };
 export type DealDocumentUploadProps = {
@@ -112,7 +120,7 @@ export function DealDocumentUpload(
   const { fileInput } = props;
   const fileHint = useId();
   const chosen = useId();
-  const candidates = props.documents.filter((document) => document.kind === kind);
+  const candidates = currentVersions(props.documents).filter((document) => document.kind === kind);
   function choose() {
     const name = fileInput.current?.files?.[0]?.name ?? "";
     setFileName(name);
