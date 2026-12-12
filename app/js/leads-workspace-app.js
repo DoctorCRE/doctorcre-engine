@@ -460,17 +460,19 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       editable ? "" : el("p", { "class": "lead-source" }, readOnlyMessage),
     );
   }
-  // A phone, List and a chosen stage show one grouped list; each row opens the lead, and Claim stays beside it.
   // As on a card, an unclaimed lead shows Claim or the Unclaimed tag, never both.
-  function row(lead, stage, attentionBadge) {
+  function row(lead, attentionBadge, stageName = "") {
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
-    const claim = stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "";
+    const claim = normalizedStage(lead) === LANE_STAGES[0][0] ? claimButton(el, lead) : "";
     return el("li", { "class": "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
         "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
         el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(attentionBadge), source ? el("span", { "class": "lead-source" }, source) : ""),
+        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` },
+          stageName ? el("span", { "class": "lead-row-stage" }, stageName) : "",
+          lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(),
+          leadStatus(attentionBadge), source ? el("span", { "class": "lead-source" }, source) : ""),
       ),
       selectionControl(lead),
       claim,
@@ -521,7 +523,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const rows = shown.filter(({ lead }) => normalizedStage(lead) === key);
     return rows.length ? el("section", { "class": "lead-group", "data-stage": key, "aria-labelledby": `group-${key}` },
       el("h2", { "class": "lead-group-heading", "id": `group-${key}` }, text, " ", el("span", { "class": "v2-count" }, rows.length)),
-      el("ul", { "class": "lead-rows", "role": "list" }, rows.map(({ lead, attention }) => row(lead, key, attention.badge))),
+      el("ul", { "class": "lead-rows", "role": "list" }, rows.map(({ lead, attention }) => row(lead, attention.badge))),
     ) : "";
   }
   const listView = () => state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
@@ -563,7 +565,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       const ordered = shown.map(lead => ({ lead, attention: attentionById.get(lead.id) }))
         .sort(({ attention: a }, { attention: b }) => a.priority - b.priority || a.commitment.localeCompare(b.commitment));
       if (listView()) {
-        board.replaceChildren(fragment(el("div", { "class": "lead-list" }, FILTER_STAGES.map(([key, text]) => stageGroup(ordered, key, text)))));
+        const list = state.filters.quiet
+          ? el("ul", { "class": "lead-rows", "role": "list" }, ordered.map(({ lead, attention }) =>
+              row(lead, attention.badge, stageLabel(normalizedStage(lead)))))
+          : FILTER_STAGES.map(([key, text]) => stageGroup(ordered, key, text));
+        board.replaceChildren(fragment(el("div", { "class": "lead-list" }, list)));
       } else {
         board.replaceChildren(fragment(el("div", { "class": "stage-columns" }, LANE_STAGES.map(([key, text]) => stageLane(ordered, key, text)))));
       }
