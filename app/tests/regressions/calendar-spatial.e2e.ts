@@ -141,7 +141,8 @@ test("B8 Calendar fills a computer screen without scrolling, with a day docked b
       expect(open.pane?.modal, report).toBe(false);
       expect(open.pane?.corner ?? Number.POSITIVE_INFINITY, report).toBeLessThanOrEqual(1.5);
       expect(open.pane?.seam ?? 0, report).toBe(1);
-      expect(open.pane?.width ?? 0, report).toBe(400);
+      expect(open.pane?.width ?? 0, report).toBe(328);
+      if (viewport.width === 1440) expect(open.board?.[2] ?? 0, report).toBeGreaterThanOrEqual(840);
       // The calendar keeps the larger share beside the pane.
       expect(open.board?.[2] ?? 0, report).toBeGreaterThan(open.pane?.width ?? 0);
     }
@@ -259,6 +260,10 @@ function calendarContrast(browser: Browser) {
       ratio(channels(getComputedStyle(node).backgroundColor), backdrop(node.parentElement));
     const marks: (readonly [string, number])[] = [
       ...pick('.cal-day-num[data-today="true"]').map((node) => ["today mark", fill(node)] as const),
+      ...pick('.cal-day[aria-selected="true"] .cal-day-num:not([data-today="true"])').map((node) => {
+        const color = getComputedStyle(node).boxShadow.match(/(?:rgba?|color)\([^)]+\)/)?.[0];
+        return ["chosen mark", color ? ratio(channels(color), backdrop(node)) : 0] as const;
+      }),
       ...pick(".cal-glyph").map((node) => ["kind mark", fill(node)] as const),
       [
         "focus ring",
@@ -307,6 +312,16 @@ for (const [theme, assist] of [
         expect(result.text, `${view} ${moment}: text under 4.5:1`).toEqual([]);
         expect(result.marks, `${view} ${moment}: marks under 3:1`).toEqual([]);
         for (const name of result.measured) measured.add(name);
+      }
+      if (view === "month") {
+        if (await isPhone(browser))
+          await browser.locator("#dayPanel").getByRole("button", { name: "Close day" }).click();
+        await browser.locator('#calGrid .cal-day-open[data-select-day="2026-12-04"]').click();
+        await settled(browser);
+        const chosen = await calendarContrast(browser);
+        expect(chosen.measured).toContain("chosen mark");
+        expect(chosen.marks, "chosen day: marks under 3:1").toEqual([]);
+        expect(chosen.text, "chosen day: text under 4.5:1").toEqual([]);
       }
     }
     expect([...measured], "the marks were measured").toEqual(
