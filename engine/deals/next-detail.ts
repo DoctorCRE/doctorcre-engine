@@ -45,6 +45,7 @@ import {
 } from "../old-record-names.ts";
 import { asText } from "../reader.ts";
 import { checklistType } from "./checklist.ts";
+import { readContractReview } from "./contract-review.ts";
 import { buildDealSummaryBrief, noteDigests } from "./deal-summary.ts";
 import { invoiceOf } from "./invoice.ts";
 import {
@@ -471,7 +472,12 @@ export async function readNextDealPage(
 ) {
 	const read = await readDealTimeline(db, deal, userId, true);
 	if (!read) return notFound;
-	const page = { ...read.timeline, proposal_ball_holders: read.holders };
+	const review = await readContractReview(db, userId, read.timeline);
+	const page = {
+		...read.timeline,
+		plan: { ...read.timeline.plan, ...(review && { contract_review: review }) },
+		proposal_ball_holders: read.holders,
+	};
 	return page satisfies NextDealTimeline;
 }
 
