@@ -155,11 +155,29 @@ leadManagementJobs.get("/lead-radar/email-checks/pending", async (c) => {
 		order by coalesce(created.changed_at, e.changed_at) desc, created.id desc nulls last, e.id desc limit ${limit}
 	`
 			: sql<{ email: string }>`
-		select distinct btrim(${sourceEmail}) as email from candidate c
-		where c.status = 'unreviewed' and btrim(${sourceEmail}) like '%@%'
-			and btrim(${sourceEmail}) !~ '[[:space:]]'
-			and not exists (select from candidate_email_check e where e.email = btrim(${sourceEmail})
-				and e.status <> 'unverified')
+		with worked_addresses as (
+			-- Choose the address used by enrollment before excluding personal email.
+			select distinct on (r.party_id) a.address::text as email, a.label
+			from party_role r join party_email a on a.party_id = r.party_id
+			where r.role = 'lead' and r.stage <> 'archived' and r.lead_client_id is null
+				and not exists (select from party_role c where c.party_id = r.party_id and c.role = 'client')
+				and not exists (select from deal_party d where d.party_id = r.party_id
+					and d.role in ('client', 'client_contact'))
+			order by r.party_id, a.is_primary desc, a.address
+		), addresses as (
+			select btrim(${sourceEmail}) as email from candidate c where c.status = 'unreviewed'
+			union
+			select email from worked_addresses where label = 'work'
+		)
+		select a.email from addresses a
+		where a.email like '%@%' and a.email !~ '[[:space:]]'
+			and not exists (select from candidate_email_check ch where ch.email = a.email and ch.status <> 'unverified')
+			and not exists (select from party_email e join active_do_not_contact d on d.party_id = e.party_id
+				where e.address = a.email)
+			and not exists (select from lead_sequence_enrollment e where e.recipient_email = a.email
+				and e.status in ('draft_batch', 'active', 'stopped_dnc'))
+			and not exists (select from candidate c where btrim(${sourceEmail}) = a.email
+				and c.status = 'suppressed' and c.reason = 'do_not_contact')
 		order by email limit ${limit}
 	`
 		).execute(tx),
