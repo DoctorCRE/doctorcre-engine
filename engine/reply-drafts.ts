@@ -41,6 +41,11 @@ import { stampNextSave } from "./next-save.ts";
 import { defaultPartnerTimeZone } from "./preferences.ts";
 import { resolveReplySchedule } from "./reply-schedule.ts";
 import {
+	type ReplySenderBindings,
+	replySender,
+	senderHold,
+} from "./reply-sender.ts";
+import {
 	type Fitted,
 	fit,
 	isChangeId,
@@ -53,6 +58,12 @@ import {
 } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
+
+type ReplyEnv = AttachmentEnv & { Bindings: ReplySenderBindings };
+async function requireSender(env: ReplySenderBindings, mailboxUserId: string) {
+	const hold = await senderHold(env, mailboxUserId);
+	if (hold) fail(hold);
+}
 
 const text = { subject: isText, body: isText };
 export const replacedDraftReason =
@@ -379,7 +390,7 @@ function savePendingDraft(
 	);
 }
 
-export const replyDrafts = new Hono<AttachmentEnv>().post(
+export const replyDrafts = new Hono<ReplyEnv>().post(
 	"/reply-drafts/:id/submission",
 	async (c) => {
 		const response = await answerNextSave(
@@ -481,6 +492,11 @@ export const replyDrafts = new Hono<AttachmentEnv>().post(
 );
 
 replyDrafts
+	.get("/reply-drafts/sender", (c) =>
+		answerNextRead(c, "read-reply-draft", (_, userId) =>
+			replySender(c.env, userId),
+		),
+	)
 	.get("/reply-drafts/:id/schedule-preview", async (c) => {
 		const id = c.req.param("id");
 		if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
@@ -501,6 +517,8 @@ replyDrafts
 			if (!draft) return new Refusal(404, "not_found");
 			if (draft.owner_user_id !== userId)
 				return new Refusal(403, "not_mailbox_owner");
+			const hold = await senderHold(c.env, userId);
+			if (hold) return hold;
 			const preference = await db
 				.selectFrom("user_preference")
 				.select("time_zone")
@@ -654,6 +672,7 @@ replyDrafts
 			}
 			return {
 				...detail,
+				managed_sender: await replySender(c.env, userId),
 				attachments,
 				...(release && { release }),
 				...(send_outcome && { send_outcome }),
@@ -670,7 +689,7 @@ replyDrafts
 	.post("/reply-drafts/:id/send-now", (c) => changeSchedule(c, "send-now"))
 	.post("/reply-drafts/:id/cancel", (c) => changeSchedule(c, "cancel"));
 
-export const replyJobs = new Hono<AttachmentEnv>()
+export const replyJobs = new Hono<ReplyEnv>()
 	.post("/reply-drafts", async (c) => {
 		const response = await answerNextSave(
 			c,
@@ -1098,7 +1117,7 @@ async function approveRelease(
 	tx: Transaction<DB>,
 	draft: LockedDraft,
 	request: Fitted<typeof submission>,
-	env: AttachmentEnv["Bindings"],
+	env: ReplyEnv["Bindings"],
 ) {
 	const scheduled_for =
 		request.scheduled_for && new Date(request.scheduled_for).toISOString();
@@ -1117,6 +1136,7 @@ async function approveRelease(
 		draft.owner_user_id,
 		request.document_ids,
 	);
+	await requireSender(env, draft.owner_user_id);
 	return freezeRelease(tx, draft, request, review, {
 		attachments,
 		...(scheduled_for && { scheduled_for }),
@@ -1142,7 +1162,7 @@ function releaseRequest<S extends Shape>(
 const mailboxLock = (tx: Transaction<DB>, mailbox: string) =>
 	sql`select lock_reply_sent_mailbox(${mailbox}::uuid)`.execute(tx);
 
-function saveRetry(c: Context<AttachmentEnv>) {
+function saveRetry(c: Context<ReplyEnv>) {
 	return answerNextSave(
 		c,
 		"reply-release-retry",
@@ -1220,6 +1240,7 @@ function saveRetry(c: Context<AttachmentEnv>) {
 			const review = await checkReview(tx, draft, request.review_activity_id);
 			if (review instanceof Refusal) return fail(review);
 			const attachments = await checkFrozenAttachments(tx, c.env, release);
+			await requireSender(c.env, draft.owner_user_id);
 			return freezeRelease(
 				tx,
 				draft,
@@ -1295,7 +1316,7 @@ function closeForReview(tx: Transaction<DB>, draft: LockedDraft) {
 }
 
 async function changeSchedule(
-	c: Context<AttachmentEnv>,
+	c: Context<ReplyEnv>,
 	action: "send-now" | "cancel",
 ) {
 	const response = await answerNextSave(
@@ -1368,6 +1389,7 @@ async function changeSchedule(
 					throw new Error("Blocking reply metadata missing");
 				return { ...refusal, reason, blocked_activity_id, blocked_at };
 			}
+			await requireSender(c.env, draft.owner_user_id);
 			if (!release.due)
 				await changeRelease(tx, draft)
 					.set({ ready_at: sql<string>`least(ready_at, clock_timestamp())` })
@@ -1412,7 +1434,7 @@ async function changeSchedule(
 	});
 }
 
-async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
+async function fetchReleaseAttachment(c: Context<ReplyEnv>) {
 	const { id, document } = c.req.param();
 	if (!isUuid(id) || !isUuid(document))
 		return refuse(c, new Refusal(404, "not_found"));
@@ -1476,7 +1498,7 @@ async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
 	}
 }
 
-function claimRelease(c: Context<AttachmentEnv>) {
+function claimRelease(c: Context<ReplyEnv>) {
 	return answerNextSave(
 		c,
 		"reply-release-claim",
@@ -1506,6 +1528,7 @@ function claimRelease(c: Context<AttachmentEnv>) {
 					.execute();
 				return { outcome: "failed" };
 			}
+			if (!("doc" in draft)) await requireSender(c.env, draft.owner_user_id);
 			const lease = await changeRelease(tx, draft)
 				.set({
 					claim_token: crypto.randomUUID(),
@@ -1527,7 +1550,7 @@ function claimRelease(c: Context<AttachmentEnv>) {
 	);
 }
 
-async function dispatchRelease(c: Context<AttachmentEnv>) {
+async function dispatchRelease(c: Context<ReplyEnv>) {
 	const body: unknown = await c.req.json().catch(() => undefined);
 	if (!isArguments(body)) return refuse(c, new Refusal(400, "invalid_json"));
 	const request = releaseRequest(
@@ -1595,6 +1618,7 @@ async function dispatchRelease(c: Context<AttachmentEnv>) {
 						await closeForReview(tx, draft);
 						return review;
 					}
+					await requireSender(c.env, draft.owner_user_id);
 				}
 				const fenced = await changeRelease(tx, draft)
 					.set({

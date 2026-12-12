@@ -399,6 +399,7 @@ const busyHome = {
   ]),
 };
 const busyReplyRead = {
+  managed_sender: { state: "ready", sender: "reply@example.test" },
   draft_id: busyReplyId,
   version: 1,
   status: "pending",

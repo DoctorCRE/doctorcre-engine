@@ -43,6 +43,7 @@ import {
 	setup,
 	type ToolResult,
 } from "./test-doc-mcp.ts";
+import { exampleReplySender } from "./test-worker.ts";
 import worker, { partnerApp } from "./worker.ts";
 
 const cash = randomUUID();
@@ -487,6 +488,7 @@ function browser(
 		},
 		{
 			...env(),
+			OUTLOOK_REPLY_SENDER: exampleReplySender,
 			...bindings,
 			PARTNER_AUTH_DATABASE: { connectionString },
 			PARTNER_APP_ORIGIN: origin,

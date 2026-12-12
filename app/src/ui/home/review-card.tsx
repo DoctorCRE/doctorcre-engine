@@ -30,7 +30,7 @@ import {
   type Snapshot,
   type TaskReceipt,
 } from "./inbox";
-import { attachmentUnavailableMessage, postScheduleAction, scheduleErrorText } from "./reply-schedule.ts";
+import { attachmentUnavailableMessage, postScheduleAction, replySender, scheduleErrorText } from "./reply-schedule.ts";
 import { ScheduledSendStatus, SendLaterPicker } from "./reply-schedule-panel.tsx";
 import { type Operation, reviewError } from "./review";
 import { sourceExcerptText } from "./source-excerpt.ts";
@@ -797,6 +797,27 @@ export function ReviewCard<Item extends ReviewItem>({
         return;
       }
       if (request.verb === "submit-email-draft" || request.verb === "retry-engine-home-draft") {
+        if (
+          detail.kind === "reply_draft" &&
+          object(error) &&
+          object(error.payload) &&
+          error.payload.error === "managed_transport_unavailable"
+        ) {
+          const managedSender = replySender({ state: error.payload.reason });
+          setState({
+            phase: "ready",
+            review: {
+              ...detail,
+              managedSender,
+              operations: detail.operations.filter(
+                (op) => op.verb !== "submit-email-draft" || !("delivery_contract" in op.args),
+              ),
+            },
+          });
+          setMessage("Delivery is unavailable. Your reply is still open for review.");
+          setScheduleOpen(false);
+          return;
+        }
         const version = request.args.base_version;
         const evidence = refusedReplyEvidence(error, version);
         if (evidence) {
@@ -944,6 +965,11 @@ export function ReviewCard<Item extends ReviewItem>({
       }
       const status = object(error) && typeof error.status === "number" ? error.status : 0;
       const payload = object(error) ? error.payload : null;
+      if (object(payload) && payload.error === "managed_transport_unavailable") {
+        setState({ phase: "ready", review: { ...savedDraft, managedSender: replySender({ state: payload.reason }) } });
+        setMessage("");
+        return;
+      }
       const classified = scheduleErrorText(status, payload, savedDraft.attachments);
       if (classified.kind === "conflict") {
         setState({ phase: "conflict", review: savedDraft, message: classified.message });
@@ -1323,12 +1349,28 @@ export function ReviewCard<Item extends ReviewItem>({
                     {!evidence.activityId && <p>The evidence needed to send this reply is unavailable.</p>}
                   </section>
                 )}
+                {review.managedSender &&
+                  (canEditDraft ||
+                    evidence ||
+                    delivery?.retry_eligible ||
+                    review.schedule?.kind === "waiting" ||
+                    review.schedule?.kind === "releasing") && (
+                    <p role="status">
+                      {review.managedSender.message}
+                      {!review.managedSender.ready &&
+                        canEditDraft &&
+                        (review.operations.some((op) => op.verb === "submit-email-draft")
+                          ? " Send reply uses the existing mailbox outbox."
+                          : " Your draft is saved. You can still edit it.")}
+                    </p>
+                  )}
                 {review.statusMessage && !evidence ? (
                   <p role="status">{review.statusMessage}</p>
                 ) : (
                   !delivery &&
                   !evidence &&
                   (!review.schedule || review.schedule.kind === "none") &&
+                  (!review.recipients || review.managedSender?.ready !== false) &&
                   !review.operations.some((op) => op.verb === "submit-email-draft") && (
                     <p>
                       Sending unavailable:{" "}
@@ -1472,15 +1514,19 @@ export function ReviewCard<Item extends ReviewItem>({
                 Edit
               </button>
             )}
-            {!readOnly && delivery?.outcome === "failed" && delivery.retry_eligible && delivery.attempt_id && (
-              <button
-                type="button"
-                disabled={!editable || Boolean(evidence && !evidence.activityId)}
-                onClick={sendAgain}
-              >
-                Send again
-              </button>
-            )}
+            {!readOnly &&
+              delivery?.outcome === "failed" &&
+              delivery.retry_eligible &&
+              delivery.attempt_id &&
+              savedDraft?.managedSender?.ready && (
+                <button
+                  type="button"
+                  disabled={!editable || Boolean(evidence && !evidence.activityId)}
+                  onClick={sendAgain}
+                >
+                  Send again
+                </button>
+              )}
             {operations?.map((op) => {
               const startDraftEdit = item.engine_marks && op.verb === "edit-email-draft" && !editingDraft && !staleEdit;
               return (
@@ -1519,6 +1565,7 @@ export function ReviewCard<Item extends ReviewItem>({
             {engineReply &&
               !readOnly &&
               savedDraft?.draftId &&
+              savedDraft.managedSender?.ready &&
               (!savedDraft.schedule || savedDraft.schedule.kind === "none") &&
               operations?.some((op) => op.verb === "submit-email-draft") && (
                 <button
@@ -1535,6 +1582,7 @@ export function ReviewCard<Item extends ReviewItem>({
             engineReply &&
             !readOnly &&
             savedDraft?.draftId &&
+            savedDraft.managedSender?.ready &&
             operations?.find((op) => op.verb === "submit-email-draft") && (
               <SendLaterPicker
                 draftId={savedDraft.draftId}
@@ -1554,6 +1602,7 @@ export function ReviewCard<Item extends ReviewItem>({
           {savedDraft?.schedule && savedDraft.schedule.kind !== "none" && (
             <ScheduledSendStatus
               schedule={savedDraft.schedule}
+              senderReady={Boolean(savedDraft.managedSender?.ready)}
               timeZone={scheduleZone}
               busy={waiting || scheduleBusy}
               canControl={allowScheduleActions && state.phase !== "conflict" && state.phase !== "uncertain"}

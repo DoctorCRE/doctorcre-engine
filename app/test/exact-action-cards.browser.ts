@@ -19,6 +19,7 @@ async function fixture() {
   const item = `reply_draft:${target.id}`;
   const cardPath = `/api/engine/home/cards/${item}`;
   const draft = {
+    managed_sender: { state: "ready", sender: "reply@example.test" },
     draft_id: target.id,
     version: 2,
     status: "pending",

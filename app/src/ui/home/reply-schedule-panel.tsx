@@ -8,6 +8,7 @@ import {
   formatScheduledTime,
   parseReplyRelease,
   postScheduleAction,
+  replySender,
   type ScheduleChoice,
   type ScheduleFetch,
   type SchedulePreview,
@@ -148,6 +149,7 @@ export function ScheduledSendStatus({
   timeZone,
   busy,
   canControl,
+  senderReady,
   onSendNow,
   onCancel,
 }: {
@@ -155,6 +157,7 @@ export function ScheduledSendStatus({
   timeZone?: string | undefined;
   busy: boolean;
   canControl: boolean;
+  senderReady: boolean;
   onSendNow: () => void;
   onCancel: () => void;
 }) {
@@ -163,11 +166,11 @@ export function ScheduledSendStatus({
     <section className="home-scheduled-status" aria-label="Scheduled send">
       <p role="status">
         Scheduled for {formatted}
-        {schedule.kind === "releasing" ? " · Sending now" : ""}
+        {senderReady && schedule.kind === "releasing" ? " · Sending now" : ""}
       </p>
       {canControl && (schedule.kind === "waiting" || schedule.kind === "releasing") && (
         <div className="inbox-actions">
-          {schedule.kind === "waiting" && (
+          {senderReady && schedule.kind === "waiting" && (
             <button type="button" className="btn btn-primary inbox-primary" disabled={busy} onClick={onSendNow}>
               Send now
             </button>
@@ -191,6 +194,7 @@ type DocReplyDraftSummary = Readonly<{
   cc: string | null;
   attachments: readonly { id: string; name: string }[];
   schedule: ScheduleState;
+  sender: ReturnType<typeof replySender>;
   reviewEvidence: ReplyEvidence | null;
 }>;
 
@@ -233,9 +237,32 @@ function parseDocReplyDraft(value: unknown, expectedId: string): DocReplyDraftSu
     to: typeof value.to === "string" ? value.to : null,
     cc: typeof value.cc === "string" ? value.cc : null,
     attachments,
+    sender: replySender(value.managed_sender),
     schedule: deriveScheduleState(parseReplyRelease(value.release)),
     reviewEvidence: parseDraftReviewEvidence(value),
   };
+}
+
+function schedulePreviewState(
+  draft: DocReplyDraftSummary,
+  refusedEvidence: { version: number; evidence: ReplyEvidence } | null,
+  conflict: boolean,
+  status: string | null,
+) {
+  const activeEvidence =
+    refusedEvidence && refusedEvidence.version === draft.version ? refusedEvidence.evidence : draft.reviewEvidence;
+  const canSchedule =
+    draft.sender.ready &&
+    (draft.status === "pending" || Boolean(activeEvidence?.activityId)) &&
+    Boolean(draft.to && draft.cc) &&
+    draft.schedule.kind === "none";
+  const show =
+    activeEvidence ||
+    conflict ||
+    status ||
+    draft.schedule.kind !== "none" ||
+    (draft.status === "pending" && draft.to && draft.cc);
+  return { show, activeEvidence, canSchedule };
 }
 
 export function DocReplySchedulePreview({
@@ -291,13 +318,27 @@ export function DocReplySchedulePreview({
   }, [load, revisionKey]);
 
   if (!draft) return null;
-  const activeEvidence =
-    refusedEvidence && refusedEvidence.version === draft.version ? refusedEvidence.evidence : draft.reviewEvidence;
-  const canSchedule =
-    (draft.status === "pending" || Boolean(activeEvidence?.activityId)) &&
-    Boolean(draft.to && draft.cc) &&
-    draft.schedule.kind === "none";
-  if (!canSchedule && draft.schedule.kind === "none" && !activeEvidence && !conflict && !status) return null;
+  const { show, activeEvidence, canSchedule } = schedulePreviewState(draft, refusedEvidence, conflict, status);
+  if (!show) return null;
+
+  async function handleRefusal(current: DocReplyDraftSummary, code: number, payload: unknown) {
+    if (isRecord(payload) && payload.error === "managed_transport_unavailable") {
+      setScheduleOpen(false);
+      setDraft({ ...current, sender: replySender({ state: payload.reason }) });
+      return;
+    }
+    const classified = scheduleErrorText(code, payload, current.attachments);
+    if (classified.kind === "review_required") {
+      const evidence = refusedReplyEvidence({ payload }, current.version);
+      if (evidence) setRefusedEvidence({ version: current.version, evidence });
+      setConflict(true);
+      setStatus(classified.message);
+      await load(undefined, { keepConflict: true });
+      return;
+    }
+    setConflict(classified.kind === "conflict");
+    setStatus(classified.message);
+  }
 
   async function approveScheduled(preview: SchedulePreview) {
     if (!draft?.to || !draft.cc || busy) return;
@@ -323,17 +364,7 @@ export function DocReplySchedulePreview({
       });
       const payload = await readAppResponseJson(response, "Could not read the scheduled reply submission response.");
       if (!response.ok) {
-        const classified = scheduleErrorText(response.status, payload, draft.attachments);
-        if (classified.kind === "review_required") {
-          const hm12 = refusedReplyEvidence({ payload }, draft.version);
-          if (hm12) setRefusedEvidence({ version: draft.version, evidence: hm12 });
-          setConflict(true);
-          setStatus(classified.message);
-          await load(undefined, { keepConflict: true });
-          return;
-        }
-        setConflict(classified.kind === "conflict");
-        setStatus(classified.message);
+        await handleRefusal(draft, response.status, payload);
         return;
       }
       setRefusedEvidence(null);
@@ -372,23 +403,13 @@ export function DocReplySchedulePreview({
     } catch (caught: unknown) {
       const code = isRecord(caught) && typeof caught.status === "number" ? caught.status : 0;
       const payload = isRecord(caught) ? caught.payload : null;
-      const classified = scheduleErrorText(code, payload, draft.attachments);
-      if (classified.kind === "review_required") {
-        const hm12 = refusedReplyEvidence(caught, draft.version);
-        if (hm12) setRefusedEvidence({ version: draft.version, evidence: hm12 });
-        setConflict(true);
-        setStatus(classified.message);
-        await load(undefined, { keepConflict: true });
-        return;
-      }
-      setConflict(classified.kind === "conflict");
-      setStatus(classified.message);
+      await handleRefusal(draft, code, payload);
     } finally {
       setBusy(false);
     }
   }
 
-  const showReload = conflict || Boolean(activeEvidence);
+  const showReload = conflict || Boolean(activeEvidence) || !draft.sender.ready;
 
   return (
     <section className="doc-chat__proposal" aria-label="Reply draft preview">
@@ -409,6 +430,7 @@ export function DocReplySchedulePreview({
           {activeEvidence.body && <blockquote>{sourceExcerptText(activeEvidence.body)}</blockquote>}
         </section>
       )}
+      {draft.schedule.kind !== "dispatched" && <p role="status">{draft.sender.message}</p>}
       {canSchedule && (
         <div className="doc-chat__waiting-actions">
           <button
@@ -434,6 +456,7 @@ export function DocReplySchedulePreview({
       {draft.schedule.kind !== "none" && (
         <ScheduledSendStatus
           schedule={draft.schedule}
+          senderReady={draft.sender.ready}
           timeZone={timeZone}
           busy={busy}
           canControl={!conflict}

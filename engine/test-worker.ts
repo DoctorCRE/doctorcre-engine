@@ -50,13 +50,28 @@ fixture.use(
 fixture.route("/", partnerApi);
 fixture.notFound((c) => c.json({ error: "not_found" }, 404));
 
+export const exampleReplySender = {
+	async profiles(mailbox_user_id: string) {
+		return [
+			{
+				mailbox_user_id,
+				sender: "reply@example.test",
+				saved_item_verified: true,
+				sent_copy_verified: true,
+				checked_at: new Date().toISOString(),
+				valid_until: new Date(Date.now() + 60_000).toISOString(),
+			},
+		];
+	},
+};
+
 export default {
 	request(path: string, init?: RequestInit, env?: object) {
 		const pathname = new URL(path, "https://engine.example.test").pathname;
 		return (pathname.startsWith("/api/engine/") ? fixture : worker).request(
 			path,
 			init,
-			env,
+			{ OUTLOOK_REPLY_SENDER: exampleReplySender, ...env },
 		);
 	},
 };

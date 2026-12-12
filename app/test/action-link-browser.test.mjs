@@ -7,6 +7,7 @@ import oldReply from './fixtures/action-link-reply.v2.json' with { type: 'json' 
 import { homeReminder } from './fixtures/home-reminder.ts';
 
 const draft = {
+  managed_sender: { state: 'ready', sender: 'reply@example.test' },
   draft_id: '66666666-6666-4666-8666-666666666666', version: 2, status: 'pending',
   subject: 'Re: Demo floor plan', body: 'Here is the updated sample floor plan.',
   to: 'sender@example.test', cc: 'partner@example.test', attachments: [],
