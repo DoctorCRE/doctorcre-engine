@@ -80,25 +80,31 @@ const shared = meeting(
 	[{ name: "Sam Shared", email: "sam.shared@example.test" }],
 );
 
-const agenda = (...items: object[]) =>
+const agenda = (observedAt: string, ...items: object[]) =>
 	JSON.stringify({
 		schema: "carr-calendar-agenda.v1",
-		observed_at: central("13", "08:00"),
+		observed_at: observedAt,
 		warnings: [],
 		follow_up_reviews: [],
 		items,
 	});
-async function storeAgenda(user: string, ...items: object[]) {
+async function storeAgendaObservedAt(
+	user: string,
+	observedAt: string,
+	...items: object[]
+) {
 	await db.query(
 		"begin; select set_config('engine.job', 'mail_capture', true)",
 	);
 	await db.query(
 		`insert into calendar_agenda (user_id, observed_at, snapshot) values ($1, $2, $3)
 		on conflict (user_id) do update set snapshot = excluded.snapshot`,
-		[user, central("13", "08:00"), agenda(...items)],
+		[user, observedAt, agenda(observedAt, ...items)],
 	);
 	await db.query("commit");
 }
+const storeAgenda = (user: string, ...items: object[]) =>
+	storeAgendaObservedAt(user, central("13", "08:00"), ...items);
 
 before(async () => {
 	await setup();
@@ -309,6 +315,30 @@ test("an overdue check-in covered by tomorrow's meeting stays in Your Moves tagg
 		[checkIn],
 	);
 	assert.deepEqual(rows, [{ status: "open" }]);
+});
+
+test("a stale or future calendar snapshot preps no meeting and covers no step", async (t) => {
+	t.after(() => storeAgenda(joe, intro, morning, visit, shared));
+	for (const [label, observedAt] of [
+		["observed more than 18 hours ago", central("12", "20:00")],
+		["observed after now", central("13", "16:00")],
+	] as const) {
+		await t.test(label, async () => {
+			await storeAgendaObservedAt(
+				joe,
+				observedAt,
+				intro,
+				morning,
+				visit,
+				shared,
+			);
+			const { body } = await inbox(joe, afternoon);
+			assert.deepEqual(body.meeting_preps, []);
+			assert.ok(
+				body.reminders.items.every((card) => !("covered_by_meeting" in card)),
+			);
+		});
+	}
 });
 
 test("a step due after the meeting is not a talking point", async () => {
