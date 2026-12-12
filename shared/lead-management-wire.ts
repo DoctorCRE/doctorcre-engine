@@ -287,6 +287,7 @@ export type LeadEnrolledBy = {
 
 export type LeadProfileV2 = Omit<LeadProfile, "schema_version"> & {
 	schema_version: typeof LEAD_PROFILE_V2_VERSION;
+	can_convert?: boolean;
 	enrolled_by: LeadEnrolledBy | null;
 };
 

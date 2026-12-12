@@ -15,10 +15,12 @@ import { Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import { failureKind } from "../failure.ts";
+import { stopLeadOutreach } from "../lead-management/campaigns.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave, userId } from "../next-save.ts";
+import { checkConversion } from "../prospects/conversion.ts";
 import {
 	conversionStages,
 	isActiveProspect,
@@ -91,6 +93,7 @@ const isPartyKind = (value: unknown): value is "person" | "company" =>
 const CONVERT_PROSPECT = {
 	...DEAL_OPENING,
 	prospect_id: isUuid,
+	seen_prospect_change_id: optional(isChangeId),
 	client_id: optional(isUuid),
 	client: optional(
 		fitting({ name: isStoredText, kind: isPartyKind, how_found: isStoredText }),
@@ -259,6 +262,7 @@ async function convertProspect(
 	const existingClient = "client_id" in request ? request.client_id : undefined;
 	const lead = await lockLead(tx, prospect_id, existingClient);
 	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
+	await checkConversion(tx, request, lead?.lead_client_id ?? null);
 
 	const client_id =
 		"client" in request
@@ -297,6 +301,7 @@ async function convertProspect(
 				changed_at: sql<string>`now()`,
 			})
 			.execute();
+	await stopLeadOutreach(tx, prospect_id, client_id);
 	await carryReview(tx, prospect_id, added.deal_id);
 	return added;
 }

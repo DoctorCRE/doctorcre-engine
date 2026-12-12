@@ -621,9 +621,9 @@ function nextDealSave(verb, args) {
   if (!isUuid(idempotency_key)) return null;
   const post = (path, body) => ({ path: '/api/engine' + path, body: { idempotency_key, ...body } });
   if (verb === 'new-deal') {
-    const { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id } = args;
+    const { name, client_id, prospect_id, seen_prospect_change_id, owner, phase, kind, reason, market_id, renews_lease_id } = args;
     if (!isUuid(client_id) || (prospect_id !== undefined && !isUuid(prospect_id))) return null;
-    return post('/deals', { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id });
+    return post('/deals', { name, client_id, prospect_id, seen_prospect_change_id, owner, phase, kind, reason, market_id, renews_lease_id });
   }
   if (verb === 'create-national-market-deal') {
     const { account_client_id, market_id, name, owner, phase, reason, client_id, new_location, market_agent_id } = args;

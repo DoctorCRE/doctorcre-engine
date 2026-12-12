@@ -7,6 +7,7 @@ import {
 } from "../../shared/lead-management.ts";
 import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
+import { conversionStages } from "../prospects/membership.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -28,10 +29,12 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 		lease_estimate_source: string | null;
 		segment: string | null;
 		how_found: string | null;
+		can_convert: boolean;
 		created_at: string;
 	}>`
 		select p.id, p.name, p.city, p.npi, p.how_found, p.created_at,
-			r.estimated_lease_on::text, r.lease_estimate_source, r.segment
+			r.estimated_lease_on::text, r.lease_estimate_source, r.segment,
+			(r.stage in (${sql.join(conversionStages)}) and not exists(select from deal_party dp where dp.party_id = p.id)) as can_convert
 		from party p join party_role r on r.party_id = p.id and r.role = 'lead'
 		where p.id = coalesce((select survivor_id from merged_party where id = ${id}), ${id}::uuid)
 		limit 1
@@ -280,6 +283,7 @@ export async function leadProfile(
 	tx: Transaction<DB>,
 	id: string,
 	contract?: string,
+	conversion = false,
 ) {
 	const resolved = await resolveProfileRecords(tx, id);
 	if (!resolved) return null;
@@ -349,5 +353,6 @@ export async function leadProfile(
 		...profile,
 		schema_version: LEAD_PROFILE_V2_VERSION,
 		enrolled_by: enrolled_by ?? null,
+		...(conversion && { can_convert: party?.can_convert === true }),
 	});
 }

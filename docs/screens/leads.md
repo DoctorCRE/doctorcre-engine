@@ -41,3 +41,7 @@ A marketing inquiry from a new contact appears in **New**, unclaimed. The card's
 The lead's details show inquiries newest first above captured correspondence. For a known contact, they show any submitted email or phone that differs from the saved details.
 
 Open **Inquiries** in the band to review unseen submissions beside the board. Each row opens the lead, the known contact, or the records that matched by email or phone. **Mark seen** clears the inquiry from the tray and keeps it in the lead's history. [Marketing lead capture](../marketing-lead-capture/screen.md)
+
+### Convert a qualified prospect
+
+An eligible profile opens the conversion review. Check the linked client, practice, timing and submitted inquiry against the current record. A changed role or matching client name can require a fresh selection. Conversion stops related active outreach and cancels pending sends. A retry after a note failure keeps the new deal.

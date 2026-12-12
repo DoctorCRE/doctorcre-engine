@@ -170,6 +170,15 @@ test("partner hub imports CoStar, filters candidates, logs visits, and follows t
 	assert.deepEqual(fromCandidate, fromParty);
 	assert.equal(fromParty.party_id, first.party_id);
 	assert.equal(fromParty.estimated_lease_on, "2028-05-01");
+	assert.equal("can_convert" in fromParty, false);
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await partner(
+				`/profile/${first.party_id}?contract=lead-profile.v2&conversion=1`,
+			),
+		),
+		{ can_convert: false },
+	);
 	assert.equal(fromParty.phones[0], "+18505550101");
 	assert.equal(fromParty.provenance.promotion?.changed_by_user_id, owner);
 	assert.equal(fromParty.provenance.signals.length, 1);

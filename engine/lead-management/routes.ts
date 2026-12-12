@@ -143,7 +143,10 @@ leadManagement.get("/lead-management/profile/:id", (c) => {
 	const contract = z
 		.literal(LEAD_PROFILE_V2_VERSION)
 		.safeParse(c.req.query("contract"));
-	return read(c, (tx) => leadProfile(tx, id, contract.data));
+	const conversion = z.literal("1").safeParse(c.req.query("conversion"));
+	return read(c, (tx) =>
+		leadProfile(tx, id, contract.data, conversion.success),
+	);
 });
 
 leadManagement.get("/lead-management/sops", (c) => c.json(leadSops));

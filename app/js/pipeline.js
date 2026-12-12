@@ -425,6 +425,7 @@ async function submitDeal(event) {
       errorBox.textContent = 'Choose a client from the matches.'; errorBox.focus(); return;
     }
     dealCreation = {...args, client_id, prospect_id: prospectConversion?.prospect.party_id,
+      seen_prospect_change_id: prospectConversion?.prospect.review?.changeId,
       kind:kind || undefined, reason:reason || undefined, renews_lease_id,
       lane:'territory', next_deal_save:nextDealCreation, idempotency_key:uuidv4()};
   }
@@ -459,7 +460,9 @@ async function submitDeal(event) {
         subject_not_found: `There’s no client named “${request.client}”. ${clientOptions}`,
         not_a_client: `“${request.client}” is not an existing client. ${clientOptions}`,
         needs_disambiguation: 'More than one client matches. Use the client reference.',
-        deal_name_exists: 'A deal with this name already exists. Use a distinct name.',
+        deal_name_exists: 'A deal with this name already exists. Open it or enter a distinct name for another location.',
+        version_conflict: 'The lead changed. Reopen it to review the latest facts.',
+        link_conflict: 'Use the client already linked to this lead.',
       };
       errorBox.textContent = error.creationHint || ((request.next_deal_save || error.payload?.error === 'reload_deals') && error.payload?.hint)
         || reasons[error.payload?.error] || 'Deal creation was refused. Check the client, name, type, and stage.';
