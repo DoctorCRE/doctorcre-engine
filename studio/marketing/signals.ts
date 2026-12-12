@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
+import { platform } from "../../shared/marketing-guidance.ts";
 import { centralDate } from "./intake.ts";
 
 const text = z.string().trim().min(1);
@@ -298,7 +299,9 @@ export const presentation = z.enum([
 	"photo_frame",
 ]);
 type Presentation = z.infer<typeof presentation>;
-export const platform = z.enum(["linkedin", "instagram", "facebook", "x"]);
+
+export { platform };
+
 type Platform = z.infer<typeof platform>;
 
 const hookArchetypes = [

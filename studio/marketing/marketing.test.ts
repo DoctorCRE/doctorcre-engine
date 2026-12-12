@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
+import { scopeKnowledgeForSlot } from "../../shared/marketing-guidance.ts";
 import { intakeClient } from "./intake.ts";
 import {
 	classifyBrowserError,
@@ -29,7 +30,7 @@ import {
 	type TerritorySignal,
 	territorySignal,
 } from "./signals.ts";
-import { draft, scopeKnowledgeForSlot, slot, weeklyContent } from "./weekly.ts";
+import { draft, slot, weeklyContent } from "./weekly.ts";
 
 const origin = "https://example.invalid";
 const instant = new Date("2026-12-03T12:30:00Z");
@@ -465,6 +466,8 @@ const spike = {
 	month: "2026-12",
 	signal: "negotiation",
 };
+const guidance = (entries: unknown[] = [], shared = false) =>
+	Response.json({ hash: "f".repeat(64), shared, entries });
 const brief = {
 	posts: [],
 	day_7: {},
@@ -526,6 +529,8 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 		);
 		assert.equal(request?.redirect, "error");
 		switch (path) {
+			case `/intake/marketing-guidance?owner=partner_a&account=${planned.social_account_id}&platform=linkedin&format=document`:
+				return guidance();
 			case "/intake/marketing-week?owner=partner_a&week=2026-11-30":
 				return Response.json(brief);
 			case "/intake/marketing-spikes?since=2026-11-19":
@@ -617,6 +622,7 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 		"/intake/marketing-week?owner=partner_a&week=2026-11-30",
 		"/intake/marketing-spikes?since=2026-11-19",
 		"/intake/territory-signals?since=2026-11-19&owner=partner_a",
+		`/intake/marketing-guidance?owner=partner_a&account=${planned.social_account_id}&platform=linkedin&format=document`,
 		"/intake/media?name=slides.pdf",
 		"/intake/posts",
 	]);
@@ -661,6 +667,8 @@ test("a short caption with a declared numbered link passes writing checks and au
 	const text = `${caption} {{link1}}`;
 	const fetcher: typeof fetch = async (url, request) => {
 		switch (new URL(String(url)).pathname) {
+			case "/intake/marketing-guidance":
+				return guidance();
 			case "/intake/marketing-week":
 				return Response.json(brief);
 			case "/intake/marketing-spikes":
@@ -841,6 +849,18 @@ test("a weekly roster drafts with isolated knowledge and reports all failed part
 	const intake = intakeClient(env, async (input, request) => {
 		const url = new URL(String(input));
 		switch (url.pathname) {
+			case "/intake/marketing-guidance":
+				return guidance(
+					[
+						...configs.knowledge,
+						...configs.partners.flatMap((p) =>
+							p.owner === url.searchParams.get("owner") ? p.knowledge : [],
+						),
+					].filter(
+						(item) =>
+							!item.owner || item.owner === url.searchParams.get("owner"),
+					),
+				);
 			case "/intake/marketing-week":
 				weekCalls.push(url.search);
 				return Response.json(brief);
@@ -1299,6 +1319,8 @@ test("weekly X photo drafts use fresh radar, partner feedback and cited visuals,
 	const saved: ReturnType<typeof body>[] = [];
 	const intake = intakeClient(env, async (input, request) => {
 		switch (new URL(String(input)).pathname) {
+			case "/intake/marketing-guidance":
+				return guidance();
 			case "/intake/marketing-week":
 				return Response.json({
 					...brief,
@@ -1527,6 +1549,8 @@ test("later weekly drafts skip signals cited by a paraphrased earlier draft", as
 	};
 	const intake = intakeClient(env, async (input, request) => {
 		switch (new URL(String(input)).pathname) {
+			case "/intake/marketing-guidance":
+				return guidance();
 			case "/intake/marketing-week":
 				return Response.json(brief);
 			case "/intake/marketing-spikes":
@@ -1749,6 +1773,8 @@ if (mode === "external" || mode === "territory") {
 	const submitted: ReturnType<typeof body>[] = [];
 	const intake = intakeClient(env, async (input, request) => {
 		switch (new URL(String(input)).pathname) {
+			case "/intake/marketing-guidance":
+				return guidance();
 			case "/intake/marketing-week":
 				return Response.json(brief);
 			case "/intake/marketing-spikes":
@@ -1829,12 +1855,16 @@ function draftingIntake(
 	weekly: object = brief,
 	monthHistory: unknown[] = [],
 	radar: TerritorySignal[] = [],
+	entries: unknown[] = [],
+	shared = false,
 ) {
 	const submissions: ReturnType<typeof body>[] = [];
 	const radarReads: string[] = [];
 	const intake = intakeClient(env, async (input, request) => {
 		const url = new URL(String(input));
 		switch (url.pathname) {
+			case "/intake/marketing-guidance":
+				return guidance(entries, shared);
 			case "/intake/marketing-week":
 				return Response.json(weekly);
 			case "/intake/marketing-spikes":
@@ -2103,11 +2133,16 @@ test("approved knowledge is sliced by job, channel, media, and partner before Do
 		}),
 		[dm],
 	);
-	const { intake } = draftingIntake({
-		...brief,
-		fuel,
-		lessons: { ...brief.lessons, revisions: [paid, general, ...learnings] },
-	});
+	const { intake } = draftingIntake(
+		{
+			...brief,
+			fuel,
+			lessons: { ...brief.lessons, revisions: [paid, general, ...learnings] },
+		},
+		[],
+		[],
+		[...fuel, ...knowledge, ...learnings],
+	);
 	await weeklyContent(
 		intake,
 		{
@@ -2531,4 +2566,81 @@ test("prepared Instagram carousels save without slide headline findings", async 
 	assert.equal(attempts, 1);
 	assert.equal(submissions.length, 1);
 	assert.deepEqual(submissions[0]?.approval_reasons, []);
+});
+
+test("stale owner plan entries and old lessons cannot override the current account guidance", async () => {
+	const current = {
+		item_id: id(456),
+		title: "Current claim",
+		notes: "Use a sourced claim.",
+		version: 2,
+		status: "approved" as const,
+		topic: "marketing_claims" as const,
+	};
+	const stale = { ...current, version: 1, notes: "Past direction" };
+	const removed = { ...stale, item_id: id(457) };
+	const { intake, submissions } = draftingIntake(
+		{
+			...brief,
+			fuel: [stale, removed],
+			lessons: { ...brief.lessons, revisions: [removed, stale] },
+		},
+		[],
+		[],
+		[current],
+	);
+	await weeklyContent(
+		intake,
+		{
+			...weeklyPlan,
+			slots: [{ ...planned, format: "text", template: undefined }],
+			knowledge: [stale, removed],
+		},
+		{
+			...cleanAdapters,
+			doc: async ({ context }) => {
+				assert.deepEqual(context.knowledge, [current]);
+				assert.deepEqual(context.brief.fuel, []);
+				assert.deepEqual(context.brief.lessons.revisions, []);
+				return shortDraft;
+			},
+		},
+	);
+	assert.equal(submissions[0]?.guidance_hash, "f".repeat(64));
+});
+
+test("company drafting excludes the weekly owner's private editing and voice history", async () => {
+	const { intake } = draftingIntake(
+		{
+			...brief,
+			lessons: {
+				...brief.lessons,
+				edits: [{ before: "Previous", after: "Private" }],
+				visual_revision_notes: ["Private revision"],
+			},
+		},
+		[],
+		[],
+		[],
+		true,
+	);
+	await weeklyContent(
+		intake,
+		{
+			...weeklyPlan,
+			slots: [{ ...planned, format: "text", template: undefined }],
+			exemplars: [{ platform: "linkedin", post: "Private exemplar" }],
+		},
+		{
+			...cleanAdapters,
+			doc: async ({ context }) => {
+				assert.deepEqual(context.exemplars, []);
+				assert.deepEqual(context.voice, []);
+				assert.deepEqual(context.recent_edits, []);
+				assert.deepEqual(context.visual_revision_notes, []);
+				assert.deepEqual(context.brief.lessons.edits, []);
+				return shortDraft;
+			},
+		},
+	);
 });

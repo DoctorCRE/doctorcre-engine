@@ -89,7 +89,7 @@ before(async () => {
 			('${id(3)}', 'company', 'Example Dental', 'marketing_post');
 		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true), ('${id(2)}', 'partner_b', true);
 		insert into social_account (id, platform, owner_party_id, handle, engine_publishes_from) values
-			('${id(4)}', 'linkedin', '${id(1)}', 'example-linkedin', '-infinity'),
+			('${id(4)}', 'linkedin', '${id(1)}', 'example-linkedin', '2024-01-01T00:00:00Z'),
 			('${id(5)}', 'facebook', '${id(2)}', 'example-facebook', '-infinity'),
 			('${id(6)}', 'facebook', '${id(3)}', 'example-company-facebook', '-infinity'),
 			('${id(7)}', 'facebook', '${id(3)}', 'example-company-second-page', '-infinity');
@@ -161,7 +161,7 @@ before(async () => {
 			insert into knowledge_source (item_id, version, locator)
 			values ('${id(fuel)}', 1, 'https://example.invalid/playbook');
 			select decide_knowledge_revision('${id(fuel)}', 1, 'draft', 'proposed');
-			select decide_knowledge_revision('${id(fuel)}', 1, 'proposed', 'approved', '2025-01-01', '2025-01-01');
+			select decide_knowledge_revision('${id(fuel)}', 1, 'proposed', 'approved', '2025-01-01', knowledge_business_day() - ${fuel === 31 ? 0 : 365});
 			-- MK-14 produces these proposals when the review slice is integrated.
 			set constraints all immediate;
 			alter table knowledge_revision disable trigger guard_knowledge_revision;
@@ -370,4 +370,77 @@ test("LinkedIn freshness is scoped to the partner, and only global Meta refreshe
 	} finally {
 		await db.query("rollback");
 	}
+});
+
+test("draft guidance is current for the exact social account and owner, independent of the requested week", async () => {
+	const { intake } = await import("../post-intake.ts");
+	const get = (account: number, owner = "partner_a") =>
+		intake.request(
+			`/marketing-guidance?owner=${owner}&account=${id(account)}&platform=${account === 4 ? "linkedin" : "facebook"}&format=text`,
+			{},
+			bindings,
+		);
+	const personal = await get(4);
+	assert.equal(personal.status, 200);
+	const result = z.object({
+		entries: z.array(revision),
+		shared: z.boolean(),
+		hash: z.hash("sha256"),
+	});
+	const mine = result.parse(await personal.json());
+	assert.deepEqual(
+		mine.entries.map((entry) => entry.item_id),
+		[id(31)],
+	);
+	assert.equal(mine.shared, false);
+	assert.equal((await get(5)).status, 403);
+	const overdue = result.parse(await (await get(5, "partner_b")).json());
+	assert.deepEqual(overdue.entries, []);
+	const company = result.parse(await (await get(6)).json());
+	assert.deepEqual(company.entries, []);
+	assert.equal(company.shared, true);
+	assert.notEqual(company.hash, mine.hash);
+});
+
+test("intake needs the actual Studio fingerprint when approved guidance applies", async () => {
+	const { intake } = await import("../post-intake.ts");
+	const post = {
+		id: id(997),
+		social_account_id: id(4),
+		format: "text",
+		scheduled_at: "2030-02-06T15:00:00Z",
+		media: [],
+		text: "Check the lease before selecting a site.",
+		approval_reasons: ["quality_warning"],
+	};
+	const save = (guidance_hash?: string) =>
+		intake.request(
+			"/posts",
+			{
+				method: "POST",
+				body: JSON.stringify({ ...post, guidance_hash }),
+				headers: { "Content-Type": "application/json" },
+			},
+			bindings,
+		);
+	for (const missing of [undefined, "a".repeat(64)]) {
+		const response = await save(missing);
+		assert.equal(response.status, 409, await response.clone().text());
+		assert.deepEqual(await response.json(), { error: "guidance_changed" });
+	}
+	const response = await intake.request(
+		`/marketing-guidance?owner=partner_a&account=${id(4)}&platform=linkedin&format=text`,
+		{},
+		bindings,
+	);
+	const { hash } = z
+		.object({ hash: z.hash("sha256") })
+		.parse(await response.json());
+	const saved = await save(hash);
+	assert.equal(saved.status, 201, await saved.clone().text());
+	assert.deepEqual(
+		(await db.query("select guidance_hash from post where id=$1", [post.id]))
+			.rows,
+		[{ guidance_hash: hash }],
+	);
 });

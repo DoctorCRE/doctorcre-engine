@@ -39,6 +39,7 @@ const checkLabels: Record<string, string> = {
 const refusals: Record<string, string> = {
   version_conflict:
     "This post changed while you were editing. Your text is kept. Save again to replace the new version.",
+  guidance_changed: "The guidance for this post changed. Cancel it and prepare a fresh draft.",
   review_closed: "The review window has closed for this post.",
   already_final: "This post is already final.",
   not_your_account: "Only the account owner can change this post.",

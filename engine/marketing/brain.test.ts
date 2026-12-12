@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
+import { intake } from "../post-intake.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApi } from "../worker.ts";
@@ -167,7 +168,7 @@ test("invalid Marketing Brain write inputs never open the database", async () =>
 });
 
 describe("brain on the partner door", () => {
-	const { db, setup, cleanup, request } = doorTest();
+	const { db, connectionString, setup, cleanup, request } = doorTest();
 	const read = (user: string) =>
 		request({ user }, `${path}?week=${week}`, { method: "GET" });
 	const write = (suffix: string, body: object, user = "partner_a") =>
@@ -630,6 +631,25 @@ describe("brain on the partner door", () => {
 		assert.deepEqual(body.averages, before.averages);
 	});
 
+	test("the drafting account sees the effective revision without future, expired, proposed or other-owner rules", async () => {
+		await db.query("begin; set local engine.job = 'intake'");
+		try {
+			const { rows } = await db.query(
+				"select item_id, version from jsonb_to_recordset(marketing_guidance($1)) as r(item_id uuid, version integer) order by item_id",
+				[id(4)],
+			);
+			assert.deepEqual(
+				rows,
+				[41, 42, 43, 44, 45, 48].map((n) => ({
+					item_id: id(n),
+					version: n === 41 ? 2 : 1,
+				})),
+			);
+		} finally {
+			await db.query("rollback");
+		}
+	});
+
 	test("brain selects eligible revisions and PostgreSQL RLS limits each partner to their own voice", async () => {
 		const { rows } = await db.query(`
 			select knowledge_business_day()::text as today, (knowledge_business_day() - 2)::text as earlier
@@ -847,6 +867,123 @@ describe("brain on the partner door", () => {
 					.knowledge.some((row) => row.item_id === item_id),
 				shared,
 			);
+		}
+	});
+
+	test("a Brain claim rule reaches the drafting guidance and stales a pinned draft when added, edited or retired", async () => {
+		const post = id(400);
+		const asJob = async (statement: string, values: string[]) => {
+			await db.query("begin; set local engine.job = 'old_system'");
+			try {
+				await db.query(statement, values);
+				await db.query("commit");
+			} catch (error) {
+				await db.query("rollback");
+				throw error;
+			}
+		};
+		const guidance = async () => {
+			const response = await intake.request(
+				`/marketing-guidance?post_id=${post}`,
+				{},
+				{ DATABASE_WRITER: { connectionString } },
+			);
+			return { status: response.status, body: await response.json() };
+		};
+		const pin = async () => {
+			const response = await intake.request(
+				`/marketing-guidance?owner=partner_a&account=${id(4)}&platform=linkedin&format=text`,
+				{},
+				{ DATABASE_WRITER: { connectionString } },
+			);
+			const { hash, entries } = z
+				.object({
+					hash: z.hash("sha256"),
+					entries: z.array(z.object({ item_id: z.string() })),
+				})
+				.parse(await response.json());
+			await asJob("update post set guidance_hash = $2 where id = $1", [
+				post,
+				hash,
+			]);
+			return entries.map(({ item_id }) => item_id);
+		};
+		await asJob(
+			`insert into post (id, social_account_id, platform, format, status, external_publisher, approval_reasons, scheduled_at)
+			values ($1, $2, 'linkedin', 'text', 'drafted', 'blotato', array['quality_warning'], now() + interval '2 hours')`,
+			[post, id(4)],
+		);
+		await pin();
+		assert.equal((await guidance()).status, 200);
+
+		const created = await write("/rules", {
+			idempotency_key: id(401),
+			topic: "marketing_claims",
+			title: "Example claim rule",
+			notes: "Example claim text",
+		});
+		assert.equal(created.status, 201);
+		const { item_id } = z
+			.object({ item_id: z.uuid() })
+			.parse(await created.json());
+		assert.deepEqual(await guidance(), {
+			status: 409,
+			body: { error: "guidance_changed" },
+		});
+		assert.ok((await pin()).includes(item_id));
+		assert.equal((await guidance()).status, 200);
+
+		assert.equal(
+			(await edit(item_id, 402, 1, "Example edited claim rule")).status,
+			200,
+		);
+		assert.equal((await guidance()).status, 409);
+		assert.ok((await pin()).includes(item_id));
+
+		assert.equal((await decide(item_id, 403, 2, "retire")).status, 200);
+		assert.equal((await guidance()).status, 409);
+		assert.equal((await pin()).includes(item_id), false);
+	});
+
+	test("guidance leaves out company rules scoped to some deal kinds or to any other selector", async () => {
+		const scoped = async (n: number, selectors: string) => {
+			const item = id(n);
+			await db.query(`begin; set local engine.user_id = '${id(1)}';
+				insert into knowledge_item (id, kind) values ('${item}', 'company_rule');
+				insert into knowledge_revision (item_id, title, notes, gate_on) values
+					('${item}', 'Example scoped claim', 'Example notes', array['marketing_post']);
+				insert into knowledge_revision_topic (item_id, version, topic) values ('${item}', 1, 'marketing_claims');
+				${selectors}
+				insert into knowledge_source (item_id, version, locator) values ('${item}', 1, 'Example source');
+				select decide_knowledge_revision('${item}', 1, 'draft', 'proposed');
+				select decide_knowledge_revision('${item}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+				commit`);
+			return item;
+		};
+		const some = await scoped(
+			404,
+			`insert into knowledge_scope (item_id, version, deal_kind) values ('${id(404)}', 1, 'lease');`,
+		);
+		const every = await scoped(
+			405,
+			`insert into knowledge_scope (item_id, version, deal_kind) select '${id(405)}', 1, slug from deal_kind;`,
+		);
+		const narrowed = await scoped(
+			406,
+			`insert into knowledge_scope (item_id, version, deal_kind, concept) select '${id(406)}', 1, slug, 'renewal_posture' from deal_kind;`,
+		);
+		await db.query("begin; set local engine.job = 'intake'");
+		try {
+			const { rows } = await db.query(
+				"select item_id from jsonb_to_recordset(marketing_guidance($1)) as r(item_id uuid)",
+				[id(4)],
+			);
+			const found = rows.map(({ item_id }) => item_id);
+			assert.equal(found.includes(every), true);
+			assert.equal(found.includes(some), false);
+			assert.equal(found.includes(narrowed), false);
+		} finally {
+			await db.query("rollback");
 		}
 	});
 
