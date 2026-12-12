@@ -42,6 +42,8 @@
 
 **Contact holds and external IDs belong to the party.** The same person or firm retains contact authority and external identity across lead, client and vendor contexts. A provider identifier can support a match without establishing a franchise relationship.
 
+**A signature adds a channel, and only a partner changes the primary (2026-12-12, #2915).** Mail adds an evidenced channel beside the verified ones. A partner names the person, label and primary before a primary changes. A work number can serve several people without merging them. A personal address or number belongs to one. A merged-away ID reads as the party it merged into.
+
 **Territories describe service coverage.** Compose territories from geographic pieces the partners can review. A vendor can serve several markets without having a property or practice located in each. A territory expresses the offer of service, a market names a place for brokerage work, and a transaction supplies evidence about a specific property. Do not derive one from the name of another. [Markets and territories](new-database.md#markets-and-territories)
 
 **A confirmed duplicate merge leaves one identity.** Move the relationships and remove the duplicate when they can be made coherent. If two histories conflict, let the partner settle identity before choosing what survives.
