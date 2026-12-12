@@ -10,6 +10,7 @@ import type {
 	KnowledgeList,
 	KnowledgeRevision,
 	KnowledgeRevisionDetail,
+	KnowledgeRevisionKey,
 } from "../../shared/knowledge.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
@@ -41,7 +42,31 @@ export function knowledgeSources(
 		.orderBy("source.id");
 }
 
-type Categorized = Pick<
+// Shared evidence is a source every partner can open, whatever the viewer sees.
+export const sourceUnshared = sql<boolean>`exists (
+	select from app_user u where u.is_account_partner
+		and not knowledge_source_accessible_to(u.id, source.activity_id, source.document_id, source.deal_id)
+)`;
+
+async function sharedEvidenceMissing(
+	tx: Transaction<DB>,
+	{ item_id, version }: KnowledgeRevisionKey,
+) {
+	const {
+		rows: [check],
+	} = await sql<{ missing: boolean }>`
+		select item.private_to_user_id is null and (
+			not exists (select from knowledge_source source
+				where (source.item_id, source.version) = (${item_id}::uuid, ${version}))
+			or exists (select from knowledge_source source
+				where (source.item_id, source.version) = (${item_id}::uuid, ${version}) and ${sourceUnshared})
+		) as missing
+		from knowledge_item item where item.id = ${item_id}::uuid
+	`.execute(tx);
+	return check?.missing === true;
+}
+
+export type Categorized = Pick<
 	KnowledgeRevision,
 	"kind" | "measure" | "vendor_party_id" | "loan_program"
 > & {
@@ -343,7 +368,7 @@ function reviewRows(
 		`);
 }
 
-function staleRevisions(db: Transaction<DB>) {
+export function staleRevisions(db: Transaction<DB>) {
 	return db
 		.selectFrom(reviewRows(db).as("review"))
 		.where("review.current", "=", true)
@@ -555,6 +580,13 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 				const conflict = () =>
 					new SaveRefusal(new Refusal(409, "version_conflict"));
 				if (saved.status !== from) throw conflict();
+				if (
+					request.decision === "approve" &&
+					(await sharedEvidenceMissing(tx, request))
+				)
+					throw new SaveRefusal(
+						new Refusal(422, "knowledge_source_unavailable"),
+					);
 				await sql`select decide_knowledge_revision(
 				${request.item_id}::uuid, ${request.version}, ${from}, ${to},
 				${request.effective_on}::date, ${request.last_checked_on}::date
