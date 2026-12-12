@@ -385,3 +385,63 @@ test("the router queue ranks where a brand's third-site email could be filed and
 	assert.equal(queued?.filing_review, true);
 	assert.deepEqual(queued?.deals, []);
 });
+
+test("the router queue ranks filing choices from what the sender wrote, not signatures or quoted history", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const [owner, contact, deal, property, signed, split, quoted, routine] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	const mail = (id: string, body: string, authored: string | null) => `
+		insert into activity (id, kind, happened_at) values ('${id}', 'email', now() - interval '1 hour');
+		insert into email (activity_id, message_id, sender, subject, body, authored, history)
+		values ('${id}', '<${id}@example.test>', 'contact@example.net', 'Update', '${body}',
+			${authored === null ? "null" : `'${authored}'`}, ${authored === null ? "null" : "'quoted'"});
+		insert into email_mailbox (activity_id, user_id) values ('${id}', '${owner}');
+		insert into activity_about (activity_id, party_id) values ('${id}', '${contact}');`;
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example Partner'), ('${contact}', 'person', 'Example Contact');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'example', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Elm Deal', '${owner}');
+		insert into property (id, address) values ('${property}', '12 Elm Street, Springfield');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
+		${mail(signed, "Thanks for the update on 12 Elm St.\n-- \nJane Doe\n500 Congress Ave, Suite 400", null)}
+		${mail(split, "Thanks for the update on 12 Elm St.\n> Our office is at 700 Birch Road", "Thanks for the update on 12 Elm St.")}
+		${mail(quoted, "Thanks for the update on 12 Elm St.\n\nOn Mon, Dec 1, 2026, Example Partner wrote:\n> Our office is at 700 Birch Road", null)}
+		${mail(routine, "Sounds good, thanks.", null)}
+		commit;`);
+	const [status, answer] = await save(
+		{ job: "mail_capture", for_user: "example" },
+		"router-queue",
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(answer));
+	const queued = new Map(
+		(
+			answer.emails as {
+				activity_id: string;
+				filing_choices: { kind: string; id: string | null }[];
+				filing_review: boolean;
+			}[]
+		).map((email) => [email.activity_id, email]),
+	);
+	for (const id of [signed, split, quoted]) {
+		assert.deepEqual(
+			queued.get(id)?.filing_choices.map(({ kind, id }) => [kind, id]),
+			[["deal", deal]],
+		);
+		assert.equal(queued.get(id)?.filing_review, false);
+	}
+	assert.deepEqual(queued.get(routine)?.filing_choices, []);
+	assert.equal(queued.get(routine)?.filing_review, false);
+});

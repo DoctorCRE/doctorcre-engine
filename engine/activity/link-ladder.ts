@@ -145,17 +145,27 @@ const STREET_TYPES: Record<string, string> = {
 	pl: "place",
 	hwy: "highway",
 };
+const anyCase = (word: string) =>
+	[...word]
+		.map((letter) => `[${letter.toLowerCase()}${letter.toUpperCase()}]`)
+		.join("");
 const STREET_TYPE_WORDS = [
 	...Object.keys(STREET_TYPES),
 	...Object.values(STREET_TYPES),
 	"way",
-].join("|");
+]
+	.map(anyCase)
+	.join("|");
+// A street name starts with a capital or digit, so "2 pm CT" and "10 years in place" are not addresses.
+const STREET_NAME_WORD = `(?!(?:${anyCase("am")}|${anyCase("pm")})\\b)[A-Z0-9][A-Za-z0-9'.]*`;
 const STREET_ADDRESS = new RegExp(
-	`\\b\\d{1,6}\\s+(?:[A-Za-z0-9'.]+\\s+){1,3}?(?:${STREET_TYPE_WORDS})\\b`,
-	"gi",
+	`\\b\\d{1,6}\\s+(?:${STREET_NAME_WORD}\\s+){1,3}?(?:${STREET_TYPE_WORDS})\\b`,
+	"g",
 );
+const UNIT_DESIGNATOR =
+	/\s+(?:(?:suite|ste|unit|apt|floor|fl|bldg|building)\b|#).*$/i;
 const LEGAL_SUFFIX =
-	/\b(?:llc|inc|corp|co|ltd|pllc|pc|pa|lp|group|partners)\b/g;
+	/\b(?:llc|inc|corp|co|ltd|pllc|pc|pa|lp|group|partners)\b/gi;
 const ADDRESS_SCORE = 3;
 const NAME_SCORE = 1;
 const NEW_SITE_SCORE = 2;
@@ -169,7 +179,7 @@ const words = (text: string) =>
 
 function normalizedStreet(address: string) {
 	const [street = ""] = address.split(",");
-	return words(street)
+	return words(street.replace(UNIT_DESIGNATOR, ""))
 		.map((word) => STREET_TYPES[word] ?? word)
 		.join(" ");
 }
@@ -287,15 +297,6 @@ export function rankFilingChoices({
 		...leads.flatMap((lead) => recordChoice("lead", lead, passages)),
 		...newSiteChoices(passages, new Set(deals.flatMap(streetsOf))),
 	];
-	const [first] = passages;
-	if (!choices.length && first)
-		choices.push({
-			kind: "new_engagement",
-			id: null,
-			name: "New engagement",
-			passage: first,
-			score: 0,
-		});
 	return choices
 		.map((choice, index) => ({ choice, index }))
 		.sort(

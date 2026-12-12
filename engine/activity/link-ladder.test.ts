@@ -266,15 +266,71 @@ test("a brand with two locations and a third proposed site files nothing automat
 	assert.equal(needsFilingReview(choices), true);
 });
 
-test("a request nobody has served offers only a new engagement with its first passage", () => {
+test("mail that names no site or brand offers no choice and needs no review", () => {
+	for (const text of [
+		"Hello. We are opening a clinic and need a broker.",
+		"Thanks, sounds good.",
+		"Call me at 2 pm CT or 3 PM CT. We have 2 options on the way and 10 years in place.",
+	]) {
+		const choices = rankFilingChoices({ text, ...franchise });
+		assert.deepEqual(choices, [], text);
+		assert.equal(needsFilingReview(choices), false, text);
+	}
+});
+
+test("a capitalized legal suffix on a record is dropped before matching its name", () => {
 	const choices = rankFilingChoices({
-		text: "Hello. We are opening a clinic and need a broker.",
-		...franchise,
+		text: "Acme Dental wants an update.\nOak Title can close early.\nBright Smiles asked for the lead.",
+		deals: [
+			{
+				deal_id: "00000000-0000-4000-8000-0000000000b1",
+				name: "Cedar Project",
+				client_name: "Acme Dental LLC",
+				properties: [],
+			},
+		],
+		vendors: [{ id: "v1", name: "Oak Title Co" }],
+		leads: [{ id: "l1", name: "Bright Smiles Inc" }],
 	});
 	assert.deepEqual(
-		choices.map(({ kind, passage }) => [kind, passage]),
-		[["new_engagement", "Hello."]],
+		choices.map(({ kind, id }) => [kind, id]),
+		[
+			["deal", "00000000-0000-4000-8000-0000000000b1"],
+			["vendor", "v1"],
+			["lead", "l1"],
+		],
 	);
+	assert.equal(needsFilingReview(choices), false);
+});
+
+test("a deal address with a suite matches the street the email names", () => {
+	for (const address of [
+		"100 Oak Blvd Suite 200, Springfield, TX",
+		"100 Oak Blvd Ste 5, Springfield, TX",
+		"100 Oak Blvd #7",
+		"100 Oak Blvd Unit B",
+		"100 Oak Blvd Floor 3",
+	]) {
+		const choices = rankFilingChoices({
+			text: "Please confirm 100 Oak Boulevard is on the schedule.",
+			deals: [
+				{
+					deal_id: "00000000-0000-4000-8000-0000000000c1",
+					name: "Example Oak Deal",
+					client_name: null,
+					properties: [{ address, name: null }],
+				},
+			],
+			vendors: [],
+			leads: [],
+		});
+		assert.deepEqual(
+			choices.map(({ kind, score }) => [kind, score]),
+			[["deal", 3]],
+			address,
+		);
+		assert.equal(needsFilingReview(choices), false, address);
+	}
 });
 
 test("a single known site is a clear match and needs no review", () => {

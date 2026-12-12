@@ -473,7 +473,7 @@ const inlineHistory = new RegExp(
 	].join("|"),
 );
 
-function beforeEmailHistory(body: string) {
+export function beforeEmailHistory(body: string) {
 	const normalized = body.replace(/\u00a0/g, " ");
 	const cut = normalized.search(inlineHistory);
 	const recent = cut < 0 ? normalized : normalized.slice(0, cut);

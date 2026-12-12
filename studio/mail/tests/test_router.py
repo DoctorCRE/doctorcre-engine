@@ -213,6 +213,34 @@ class NewEngagementTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assertEqual(writes(self.third_site(**fields), owned(), proposals=[]), [])
 
+    def test_a_routine_email_with_no_site_files_nothing_and_proposes_no_new_deal(self):
+        mail = {**email(), "filing_choices": [], "filing_review": False}
+        self.assertEqual(writes(mail, owned(parties=[CLIENT]), proposals=[]), [])
+
+    def test_a_clear_single_deal_email_that_omits_its_address_still_files_directly(self):
+        mail = {**email(), "filing_choices": [], "filing_review": False}
+        [(path, request)] = writes(mail, owned(parties=[CLIENT]), proposals=[FILE_ROW])
+        self.assertEqual((path, request["about"]), (ABOUT_PATH, [{"deal_id": DEAL}]))
+
+    def test_a_rechecked_email_offers_no_new_engagement(self):
+        output = {"proposals": [], "reconciliations": [], "todo_results": []}
+        mail = self.third_site()
+        self.assertEqual(len(list(proposed_writes(CONFIG, mail, {}, TODAY, output))), 1)
+        self.assertEqual(list(proposed_writes(CONFIG, mail, {}, TODAY, output, recheck=True)), [])
+
+    def test_a_reply_in_a_deal_conversation_that_raises_a_competing_site_is_never_filed_by_thread(self):
+        prior = {**email(), "activity_id": OTHER_STEP, "deal_id": DEAL, "conversation_id": "example-thread",
+                 "happened_at": "2026-12-01T15:00:00+00:00"}
+        for review, expected in ((False, [ABOUT_PATH]), (True, [])):
+            with self.subTest(filing_review=review):
+                mail = {**self.third_site(filing_review=review), "mailbox_user": CONFIG.owner,
+                        "conversation_id": "example-thread", "thread": [prior]}
+                door = Engine(**{"/jobs/router-queue?days=3&limit=200": {
+                    "emails": [mail], "open_deals": list(owned().values())},
+                    ABOUT_PATH: {"about": [{"deal_id": DEAL}]}, "/jobs/proposals": {}})
+                self.assertTrue(route(CONFIG, {}, lambda: None, door, lambda *_: {"proposals": []}, NOW))
+                self.assertEqual([path for _, path, _ in door.calls if path == ABOUT_PATH], expected)
+
     def test_a_partner_copied_without_a_to_line_gets_no_reply_or_step(self):
         mail = email(to=(), cc=(ACCOUNT,), deal=DEAL)
         self.assertEqual(writes(mail, owned()), [])

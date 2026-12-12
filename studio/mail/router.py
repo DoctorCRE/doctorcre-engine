@@ -628,7 +628,7 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         seen.add(kind)
         request.setdefault("idempotency_key", key("studio-mail-router", event, kind, request.get("deal_id", "")))
         yield endpoint, request
-    yield from new_engagement_write(mail, event, partner_sent or outgoing, seen)
+    yield from new_engagement_write(mail, event, partner_sent or outgoing or recheck, seen)
     if not mail.get("several_deals"):
         yield from workflow_results(mail, result_deal, open_deals, output.get("todo_results", []))
     yield from contact_enrichments(mail, result_deal, open_deals, output.get("contact_updates", []),
@@ -673,7 +673,8 @@ def route(config, state, save, door, model, now, clock=monotonic):
             filing = f"/jobs/activities/{ident}/about"
             inherited = False
             try:
-                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans):
+                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans
+                                       or filing_review(mail)):
                     prior = thread_predecessor(mail, deals)
                     if prior:
                         target = prior["deal_id"]
