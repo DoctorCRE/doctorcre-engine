@@ -7,6 +7,7 @@ type Sync = {
   run_on: string;
   finished_at: string;
   outcome: string;
+  error?: string | null;
   owner: Owner | null;
 };
 type Post = Parameters<typeof postFocus>[0] & {
@@ -141,6 +142,7 @@ export function teamSnapshot({
         (top, { best }) => Math.max(top ?? best.engagement_per_view, best.engagement_per_view),
         null,
       );
+    const linkedinSync = isCompany(partner) ? null : syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id });
     return {
       owner_id: partner.id,
       name: partner.name,
@@ -150,9 +152,8 @@ export function teamSnapshot({
       published: owned.filter((post) => postFocus(post) === "published").length,
       next_auto_publish_at: nextAutoPublish(owned, now)?.scheduled_at ?? null,
       ...coverage(owned, ownedAccounts),
-      linkedin_sync: isCompany(partner)
-        ? null
-        : (syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id })?.outcome ?? "no_run"),
+      linkedin_sync: isCompany(partner) ? null : (linkedinSync?.outcome ?? "no_run"),
+      linkedin_sync_error: linkedinSync?.error ?? null,
       day_7_measured: measured,
       day_7_missing: day7.length - measured,
       best_engagement_per_view: best,

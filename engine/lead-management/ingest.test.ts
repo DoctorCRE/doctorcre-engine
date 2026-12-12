@@ -231,6 +231,7 @@ test("ingest serializes replay, preserves decisions and provenance, and suppress
 			).rows[0]?.id,
 			items_new: 0,
 			items_updated: 1,
+			items_unmatched: 0,
 			signals_added: 1,
 			replayed: false,
 		},
@@ -319,5 +320,74 @@ test("ingest serializes replay, preserves decisions and provenance, and suppress
 			})
 		).status,
 		400,
+	);
+});
+
+test("match-only evidence joins by NPI without replacing saved facts or inserting strangers", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	await database.db.query(`
+		set engine.job = 'lead_radar';
+		insert into candidate (source, source_key, source_row, name, qualification)
+		values ('nppes-weekly', 'known-npi', '{"pool":{"npi":"1234567893"},"city":"Example City"}', 'Example Existing', 'Example');
+	`);
+	const app = new Hono<NextSaveEnv>()
+		.use("*", jobStamp)
+		.route("/jobs", leadManagementJobs);
+	const {
+		items: [item],
+	} = payload;
+	assert.ok(item);
+	const response = await app.request(
+		"/jobs/lead-radar/ingest",
+		{
+			method: "POST",
+			headers: {
+				"Engine-Job": "lead_radar",
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				...payload,
+				source_id: "pecos-quarterly",
+				items: [
+					{
+						...item,
+						source_key: "known",
+						match_only: true,
+						source_row: { npi: "1234567893", city: "Different City" },
+					},
+					{
+						...item,
+						source_key: "unknown",
+						match_only: true,
+						source_row: { npi: "0000000000" },
+					},
+				],
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString: database.connectionString } },
+	);
+	assert.equal(response.status, 200, await response.clone().text());
+	assert.partialDeepStrictEqual(await response.json(), {
+		items_new: 0,
+		items_updated: 0,
+		signals_added: 1,
+		items_unmatched: 1,
+	});
+	assert.deepEqual(
+		(
+			await database.db.query(`
+		select c.source_key, c.city, s.source_id from candidate c
+		left join candidate_signal s on s.candidate_id = c.id
+	`)
+		).rows,
+		[
+			{
+				source_key: "known-npi",
+				city: "Example City",
+				source_id: "pecos-quarterly",
+			},
+		],
 	);
 });

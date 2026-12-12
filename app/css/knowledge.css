@@ -42,6 +42,9 @@
 }
 .workflow-card::backdrop { background-color: var(--scrim); }
 .workflow-card header { display: flex; align-items: start; justify-content: space-between; gap: var(--space-2); }
+.workflow-card .workflow-detail { white-space: pre-line; }
+.workflow-card .workflow-meta { color: var(--fg-3); font-size: var(--font-size-small); }
+.workflow-card .workflow-evidence { display: grid; gap: var(--space-2); padding: 0; list-style: none; }
 .workflow-card article { border-block-start: 1px solid var(--line-1); padding-block: var(--space-2); }
 .loan-programs ul { padding: 0; list-style: none; }
 .loan-programs li { padding-block: var(--space-1); }
@@ -61,6 +64,8 @@
   cursor: pointer;
 }
 .workflow-open span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-open:has(.workflow-result) { flex-wrap: wrap; }
+.workflow-result { flex-basis: 100%; color: var(--fg-3); font-size: var(--font-size-small); text-align: start; }
 .workflow-open small { color: var(--fg-2); }
 @media (pointer: coarse) {
   :is(.workflow-card, .knowledge) :is(button, input, select, textarea, summary),

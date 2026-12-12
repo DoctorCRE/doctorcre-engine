@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { PHASES } from "./deal-plan-model.ts";
+import { businessDay } from "../../js/business-date.js";
+import { type EvidenceItem, PHASES, partner, proofRecordLabel } from "./deal-plan-model.ts";
 import {
   type KnowledgeSource,
   KnowledgeSources,
@@ -42,7 +43,12 @@ type Todo = {
   notes?: string | null;
   completion_mode?: "partner_checked" | "evidence";
   evidence_ref: string | null;
+  evidence_items?: EvidenceItem[];
   finished_on: string | null;
+  result_summary?: string | null;
+  result_detail?: string | null;
+  result_by?: string | null;
+  result_at?: string | null;
   skip_reason?: string | null;
   guidance?: Guidance[];
 };
@@ -71,6 +77,7 @@ const historyDate = new Intl.DateTimeFormat("en-US", {
   dateStyle: "long",
   timeStyle: "short",
 });
+const resultDate = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", dateStyle: "medium" });
 type Detail = {
   deal: { id: string; client_id?: string | null };
   next_deal_saves?: boolean;
@@ -161,6 +168,123 @@ function TodoHistoryView({ entries }: { entries: TodoHistory[] }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+function TodoResult({ todo }: { todo: Todo }) {
+  const { result_summary, result_detail, result_at, result_by } = todo;
+  const by = result_by === "mail_capture" ? "From email" : (partner(result_by ?? null) ?? words(result_by));
+  const date = result_at ? resultDate.format(new Date(result_at)) : "";
+  const meta = [by, date].filter(Boolean).join(" · ");
+  return (
+    <section aria-labelledby="workflowResult">
+      <h3 id="workflowResult">Result</h3>
+      {result_summary && <p className="workflow-summary">{result_summary}</p>}
+      {result_detail && <p className="workflow-detail">{result_detail}</p>}
+      {meta && <p className="workflow-meta">{meta}</p>}
+    </section>
+  );
+}
+
+function TodoEvidence({ items, reference }: { items: readonly EvidenceItem[]; reference: string | null }) {
+  if (!items.length) return reference ? <p>{reference}</p> : null;
+  const evidence = new Map<string, EvidenceItem>();
+  for (const item of items) {
+    const key = `${item.source_kind}:${item.source_id}`;
+    if (!evidence.has(key)) evidence.set(key, item);
+  }
+  const today = businessDay();
+  return (
+    <>
+      <h3>Evidence</h3>
+      <ul className="workflow-evidence">
+        {[...evidence].map(([key, item]) => (
+          <li key={key}>
+            <span className="workflow-meta">{proofRecordLabel(item, today)}</span> {item.detail}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+type ResultDraft = { summary: string; detail: string };
+type ResultChanges = Pick<Todo, "result_summary" | "result_detail">;
+
+export function resultChanges(saved: ResultChanges, draft: ResultDraft): ResultChanges {
+  const changes: ResultChanges = {};
+  for (const [key, value] of [
+    ["result_summary", draft.summary],
+    ["result_detail", draft.detail],
+  ] as const) {
+    const next = value.trim();
+    if (next !== (saved[key]?.trim() ?? "")) changes[key] = next || null;
+  }
+  return changes;
+}
+
+function ResultForm({
+  todo,
+  hasResult,
+  canComplete,
+  busy,
+  save,
+  cancel,
+}: {
+  todo: Todo;
+  hasResult: boolean;
+  canComplete: boolean;
+  busy: boolean;
+  save: (changes: ResultChanges, complete: boolean) => void;
+  cancel: () => void;
+}) {
+  const [summary, setSummary] = useState(todo.result_summary ?? "");
+  const [detail, setDetail] = useState(todo.result_detail ?? "");
+  const disabled = busy || (!hasResult && !summary.trim() && !detail.trim());
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const changes = resultChanges(todo, { summary, detail });
+    if (!Object.keys(changes).length) return cancel();
+    const { nativeEvent } = event;
+    save(changes, nativeEvent instanceof SubmitEvent && nativeEvent.submitter?.getAttribute("value") === "complete");
+  }
+
+  return (
+    <form className="knowledge-form" aria-label="Result" onSubmit={submit}>
+      <label className="wide">
+        Summary
+        <input
+          name="summary"
+          value={summary}
+          disabled={busy}
+          onChange={(event) => setSummary(event.currentTarget.value)}
+        />
+      </label>
+      <label className="wide">
+        Details
+        <textarea
+          name="detail"
+          rows={4}
+          value={detail}
+          disabled={busy}
+          onChange={(event) => setDetail(event.currentTarget.value)}
+        />
+      </label>
+      <div className="knowledge-actions">
+        <button className="btn btn-primary" type="submit" disabled={disabled}>
+          Save result
+        </button>
+        {canComplete && !hasResult && (
+          <button className="btn" type="submit" value="complete" disabled={disabled}>
+            Save and complete
+          </button>
+        )}
+        <button className="btn" type="button" disabled={busy} onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -312,6 +436,7 @@ function WorkflowDialog(props: Props) {
   const [selected, select] = useState("item" in props ? props.item : "");
   const [override, editOverride] = useState<string | null>(null);
   const [skip, editSkip] = useState(false);
+  const [result, editResult] = useState(false);
   const [add, editAdd] = useState(false);
   const [draft, setDraft] = useState<{ item_id: string; version: number } | null>(null);
   const [message, setMessage] = useState("");
@@ -341,10 +466,13 @@ function WorkflowDialog(props: Props) {
   const items = detail?.checklist?.phases.flatMap((phase) => phase.items.filter((todo) => todo.position != null)) ?? [];
   const todo = items.find((item) => item.id === selected);
   const done = todo?.status === "complete" || todo?.status === "received";
+  const canComplete = !done && todo?.completion_mode === "partner_checked";
+  const hasResult = Boolean(todo?.result_summary || todo?.result_detail);
   const canWrite = current && detail?.next_deal_saves === true;
   const canManageTodo = canWrite && !isClient && todo != null;
   const reset = () => {
     editSkip(false);
+    editResult(false);
     editOverride(null);
     setMessage("");
   };
@@ -375,7 +503,7 @@ function WorkflowDialog(props: Props) {
     }
   }
 
-  const progress = (action: "skip" | "complete" | "reopen", args: object, label: string) => {
+  const progress = (action: "skip" | "complete" | "reopen" | "result", args: object, label: string) => {
     if (!todo) return;
     void save(async () => {
       await props.ports.saveWorkflowTodo(props.deal, todo.id, action, args);
@@ -490,8 +618,9 @@ function WorkflowDialog(props: Props) {
             {done ? "Complete" : todo.status === "skipped" ? "Skipped" : "To do"}
             {todo.finished_on && ` · ${knowledgeDate(todo.finished_on)}`}
           </p>
+          {hasResult && <TodoResult todo={todo} />}
+          <TodoEvidence items={todo.evidence_items ?? []} reference={todo.evidence_ref} />
           {todo.skip_reason && <p>Skip reason · {todo.skip_reason}</p>}
-          {todo.evidence_ref && <p>{todo.evidence_ref}</p>}
           {todo.notes && <p>{todo.notes}</p>}
           {!isClient && (
             <TodoHistoryView
@@ -500,7 +629,7 @@ function WorkflowDialog(props: Props) {
           )}
           {canManageTodo && (
             <div className="knowledge-actions">
-              {!done && todo.completion_mode === "partner_checked" && (
+              {canComplete && (
                 <button
                   className="btn"
                   type="button"
@@ -510,6 +639,11 @@ function WorkflowDialog(props: Props) {
                   }
                 >
                   Mark complete
+                </button>
+              )}
+              {!result && (
+                <button className="btn" type="button" disabled={busy} onClick={() => editResult(true)}>
+                  {hasResult ? "Edit result" : "Add result"}
                 </button>
               )}
               {!done && !todo.skip_reason && !skip && (
@@ -528,6 +662,24 @@ function WorkflowDialog(props: Props) {
                 </button>
               )}
             </div>
+          )}
+          {result && (
+            <ResultForm
+              todo={todo}
+              hasResult={hasResult}
+              canComplete={canComplete}
+              busy={busy}
+              cancel={() => editResult(false)}
+              save={(changes, complete) =>
+                complete
+                  ? progress(
+                      "complete",
+                      { workflow_id: workflow.id, version: workflow.version, ...changes },
+                      "To-do completed.",
+                    )
+                  : progress("result", changes, "Result saved.")
+              }
+            />
           )}
           {skip && (
             <form className="knowledge-form" onSubmit={skipTodo}>
@@ -613,6 +765,8 @@ export function openWorkflowTodo(opener: HTMLElement, props: Omit<Props, "close"
       root.unmount();
       dialog.remove();
       if (opener.isConnected) opener.focus();
+      else if ("item" in props)
+        document.querySelector<HTMLElement>(`[data-workflow-todo="${CSS.escape(props.item)}"]`)?.focus();
     },
     { once: true },
   );

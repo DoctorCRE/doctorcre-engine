@@ -1,10 +1,14 @@
 import { z } from "zod";
-import type { EmailCheckStatus } from "../../shared/lead-management.ts";
+import {
+	EMAIL_VERIFIER_PROVIDERS,
+	type EmailCheckStatus,
+	type EmailVerifierProvider,
+} from "../../shared/lead-management-wire.ts";
 
 export type EmailCheck = {
 	email: string;
 	status: Exclude<EmailCheckStatus, "unverified">;
-	provider: string;
+	provider: EmailVerifierProvider;
 	checked_at: string;
 	mx_host: string | null;
 	reason: string | null;
@@ -69,15 +73,19 @@ function validSyntax(email: string) {
 	);
 }
 
+export function isRoleAddress(email: string) {
+	return ROLE_LOCAL_PARTS.has(email.split("@")[0] ?? "");
+}
+
 type Hygiene = Pick<EmailCheck, "status" | "reason">;
 
 // Free checks that run before any paid or network lookup.
 function hygiene(email: string): Hygiene | null {
 	if (!validSyntax(email)) return { status: "invalid", reason: "syntax" };
-	const [local = "", domain = ""] = email.split("@");
+	const [, domain = ""] = email.split("@");
 	if (DISPOSABLE_DOMAINS.has(domain))
 		return { status: "invalid", reason: "disposable_domain" };
-	if (ROLE_LOCAL_PARTS.has(local))
+	if (isRoleAddress(email))
 		return { status: "role_address", reason: "role_address" };
 	return null;
 }
@@ -117,7 +125,11 @@ export class LocalMxVerifier implements EmailVerifier {
 
 	async verify(input: string): Promise<EmailCheck | null> {
 		const email = input.trim().toLowerCase();
-		const checked = { email, provider: "local-mx", mx_host: null };
+		const checked = {
+			email,
+			provider: "local-mx",
+			mx_host: null,
+		} satisfies Pick<EmailCheck, "email" | "provider" | "mx_host">;
 		const checked_at = new Date(this.#now()).toISOString();
 		const early = hygiene(email);
 		if (early) return { ...checked, ...early, checked_at };
@@ -135,11 +147,9 @@ export class LocalMxVerifier implements EmailVerifier {
 	}
 }
 
-const HTTP_VERIFY_PROVIDERS = [
-	"millionverifier",
-	"neverbounce",
-	"zerobounce",
-] as const;
+const HTTP_VERIFY_PROVIDERS = EMAIL_VERIFIER_PROVIDERS.filter(
+	(provider) => provider !== "local-mx",
+);
 export type HttpVerifyProvider = (typeof HTTP_VERIFY_PROVIDERS)[number];
 
 type Verdict = Hygiene | null;

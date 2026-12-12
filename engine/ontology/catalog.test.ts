@@ -30,6 +30,20 @@ before(async () => {
 			next.lead_sequence_step, next.lead_sequence,
 			next.candidate_email_check, next.candidate_signal,
 			next.lead_radar_run, next.lead_radar_source;
+		alter table next.candidate
+			drop column if exists play_category,
+			drop column if exists vertical,
+			drop column if exists action_channel,
+			drop column if exists county,
+			drop column if exists state,
+			drop column if exists city;
+		drop function if exists next.candidate_action_channel(jsonb, date),
+			next.candidate_play(jsonb, date),
+			next.candidate_vertical(jsonb),
+			next.candidate_county(jsonb),
+			next.candidate_state(jsonb),
+			next.candidate_city(jsonb),
+			next.candidate_field(jsonb, text[]);
 		delete from next.change where changed_by_job in ('lead_radar', 'lead_outreach');
 		delete from next.job where slug in ('territory_radar', 'territory_radar_mail', 'lead_radar', 'lead_outreach');
 		drop index next.doc_turn_question_trgm, next.doc_turn_answer_text_trgm;

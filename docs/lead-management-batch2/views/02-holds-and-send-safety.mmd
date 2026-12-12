@@ -1,0 +1,38 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	accTitle: One partner per doctor and safe sending
+	preview(["Partner previews a weekly outreach batch"])
+	held{{"Is the other partner already holding this doctor?"}}
+	excluded(["Row shows Held by the other partner and is left out"])
+	draft["Draft holds the doctor for this partner"]
+	lapse(["A draft left unapproved for a day lapses so nobody is blocked"])
+	approve["Partner approves the batch"]
+	verify{{"Paid mailbox check finds the address bad?"}}
+	stopbad(["Outreach stops before anything sends"])
+	send["Outlook sends Touch 1 at a staggered time"]
+	window{{"Reply or bounce lands before the send is confirmed?"}}
+	caught(["Reply or bounce still stops the sequence and no Touch 2 goes out"])
+	normal(["Sequence continues and stops on any later reply"])
+
+	preview --> held
+	held -.->|"Yes"| excluded
+	held -->|"No"| draft
+	draft -.->|"Not approved in a day"| lapse
+	draft --> approve
+	approve --> verify
+	verify -.->|"Bad address"| stopbad
+	verify -->|"Good or not yet checked"| send
+	send --> window
+	window -->|"Yes"| caught
+	window -->|"No"| normal
+
+	class preview,excluded,lapse,stopbad,caught,normal terminal
+	class draft,approve stage
+	class send step
+	class held,verify,window gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

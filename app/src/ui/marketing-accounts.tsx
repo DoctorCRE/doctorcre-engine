@@ -128,7 +128,7 @@ function Syncs({
             <span className="marketing-row-title">{label}</span>
             <span className="marketing-muted">{pulls[source]}</span>
             <span className="marketing-badges">
-              <BadgeView badge={syncBadge(source, sync?.outcome)} />
+              <BadgeView badge={syncBadge(source, sync?.outcome, sync?.error)} />
               {stale.includes(source) && <BadgeView badge={{ tone: "warn", label: "No stats pulled in 48 hours" }} />}
               {sync && <span className="marketing-muted">{lastPulled(dateLabel(sync.run_on, today))}</span>}
             </span>

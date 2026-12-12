@@ -4,15 +4,21 @@ import {
   ACTION_CHANNELS,
   type ActionChannel,
   EMAIL_CHECK_STATUSES,
+  EMAIL_VERIFIER_PROVIDERS,
   type EmailCheckStatus,
+  type EmailVerifierSummary,
+  LEAD_CAMPAIGN_SCORECARD_VERSION,
   LEAD_HUB_CATEGORIES_VERSION,
   LEAD_PLAY_CATEGORIES,
+  LEAD_PROFILE_V2_VERSION,
   LEAD_PROFILE_VERSION,
   LEAD_SOPS_VERSION,
   LEAD_VERTICALS,
+  type LeadCampaignScorecard,
+  type LeadEnrolledBy,
   type LeadHubCategories,
   type LeadPlayCategory,
-  type LeadProfile,
+  type LeadProfileV2,
   type LeadSops,
   type LeadVertical,
   OUTREACH_HARD_CAP,
@@ -51,8 +57,12 @@ const leadHubCategoriesSchema: z.ZodType<LeadHubCategories> = z.strictObject({
   associate_verticals: z.array(z.strictObject({ vertical: leadVerticalSchema, ...tileCounts })),
 });
 
-const leadProfileSchema: z.ZodType<LeadProfile> = z.strictObject({
-  schema_version: z.literal(LEAD_PROFILE_VERSION),
+const enrolledBy: z.ZodType<LeadEnrolledBy> = z.strictObject({
+  first_name: text,
+  status: z.enum(["draft", "active"]),
+});
+
+const leadProfileFields = z.strictObject({
   id,
   candidate_id: id.nullable(),
   party_id: id.nullable(),
@@ -143,6 +153,15 @@ const leadProfileSchema: z.ZodType<LeadProfile> = z.strictObject({
   ),
 });
 
+const leadProfileV2Schema: z.ZodType<LeadProfileV2> = leadProfileFields.extend({
+  schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
+  enrolled_by: enrolledBy.nullable().default(null),
+});
+const leadProfileV1Schema = leadProfileFields
+  .extend({ schema_version: z.literal(LEAD_PROFILE_VERSION) })
+  .transform((profile) => ({ ...profile, enrolled_by: null }));
+const leadProfileSchema = z.union([leadProfileV2Schema, leadProfileV1Schema]);
+
 const leadSopsSchema: z.ZodType<LeadSops> = z.strictObject({
   schema_version: z.literal(LEAD_SOPS_VERSION),
   sops: z.array(
@@ -188,6 +207,7 @@ const candidateSchema = z.object({
   vertical: leadVerticalSchema,
   action_channel: actionChannelSchema,
   email_status: emailCheckStatusSchema,
+  enrolled_by: enrolledBy.nullable().default(null),
 });
 const candidatePage = z.object({ candidates: z.array(candidateSchema), next_cursor: z.string().nullable() });
 export type Candidate = z.infer<typeof candidateSchema>;
@@ -251,12 +271,44 @@ const enrollmentPreview = z.object({
       step_order: z.number(),
       subject: z.string(),
       body: z.string(),
+      email_status: emailCheckStatusSchema.default("unverified"),
     }),
   ),
-  excluded: z.array(z.object({ candidate_id: z.uuid(), reason: z.string() })),
+  excluded: z.array(z.object({ candidate_id: id, reason: z.string(), first_name: text.nullish() })),
 });
 export type EnrollmentPreview = z.infer<typeof enrollmentPreview>;
 
+const scorecardCounts = {
+  enrolled: count,
+  sent: count,
+  replied: count,
+  positive: count,
+  bounced: count,
+  promoted: count,
+  deals_opened: count,
+};
+const campaignScorecard: z.ZodType<LeadCampaignScorecard> = z.strictObject({
+  schema_version: z.literal(LEAD_CAMPAIGN_SCORECARD_VERSION),
+  sequences: z.array(
+    z.strictObject({
+      sequence_id: id,
+      slug: text,
+      name: text,
+      totals: z.strictObject(scorecardCounts),
+      touches: z.array(z.strictObject({ step_order: z.int().positive(), ...scorecardCounts })),
+    }),
+  ),
+  by_play: z.array(z.strictObject({ play_category: leadPlayCategorySchema, ...scorecardCounts })),
+  by_vertical: z.array(z.strictObject({ vertical: leadVerticalSchema, ...scorecardCounts })),
+  by_county: z.array(z.strictObject({ county: text, ...scorecardCounts })),
+  generated_at: timestamp,
+});
+
+const verifierSummary: z.ZodType<EmailVerifierSummary> = z.object({
+  provider: z.enum(EMAIL_VERIFIER_PROVIDERS).nullable().catch(null),
+  paid: z.boolean(),
+  last_checked_at: timestamp.nullable(),
+});
 const sourceHealth = z.object({
   sources: z.array(
     z.object({
@@ -279,9 +331,14 @@ const sourceHealth = z.object({
     }),
   ),
   email_checks: z.partialRecord(emailCheckStatusSchema, z.number()),
+  verifier: verifierSummary.nullish(),
 });
 
 const importReceipt = z.object({ items_new: z.number(), items_updated: z.number(), signals_added: z.number() });
+const floridaImportReceipt = z.object({ read: count, kept: count, skipped: count });
+const floridaFileTooLarge = "This file exceeds 8 MB. Choose a smaller file.";
+
+const leadErrorCode = z.object({ error: z.string() });
 
 type WalkIn = {
   visited_at: string;
@@ -306,6 +363,20 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     if (response.ok) return response;
     if (response.status === 401 || response.status === 403) throw new Error("Sign in again to continue.");
     if (response.status === 404) throw new Error("The requested lead information is unavailable.");
+    if (path === "/imports/fl-doh" && response.status === 413) throw new Error(floridaFileTooLarge);
+    if (response.status === 409 || (path === "/imports/fl-doh" && response.status === 400)) {
+      const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
+      if (refusal.success) {
+        switch (refusal.data.error) {
+          case "held_by_partner":
+            throw new Error("Another partner is already working this lead. Refresh the preview.");
+          case "batch_superseded":
+            throw new Error("A newer draft replaced this batch. Preview the batch again.");
+          case "invalid_csv":
+            throw new Error("This file could not be read. Choose a Florida licensure CSV or TSV file.");
+        }
+      }
+    }
     if (response.status === 409) throw new Error("This record changed. Refresh and try again.");
     if (response.status === 400 || response.status === 422)
       throw new Error("The Engine declined this request. Check the selections and try again.");
@@ -322,12 +393,21 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       body: JSON.stringify(payload),
     });
   }
+  async function upload(path: string, file: File, contentType: string) {
+    return send(path, {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body: await file.text(),
+    });
+  }
   return {
     categories: (signal: AbortSignal) => read("/categories", leadHubCategoriesSchema, signal),
     candidates: (params: URLSearchParams, signal: AbortSignal) => read(`/candidates?${params}`, candidatePage, signal),
-    profile: (id: string, signal: AbortSignal) => read(`/profile/${encodeURIComponent(id)}`, leadProfileSchema, signal),
+    profile: (id: string, signal: AbortSignal) =>
+      read(`/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}`, leadProfileSchema, signal),
     sops: (signal: AbortSignal) => read("/sops", leadSopsSchema, signal),
     sources: (signal: AbortSignal) => read("/sources", sourceHealth, signal),
+    scorecard: (signal: AbortSignal) => read("/campaigns/scorecard", campaignScorecard, signal),
     sequences: (signal: AbortSignal) => read("/sequences", sequenceList, signal),
     outreachControl: (signal: AbortSignal) => read("/outreach/control", outreachControl, signal),
     outreachQueue: (signal: AbortSignal) => read("/outreach/queue", outreachQueue, signal),
@@ -362,12 +442,13 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
         .parse(await response.json());
     },
     async importCoStar(file: File) {
-      const response = await send("/imports/costar", {
-        method: "POST",
-        headers: { "content-type": "text/csv" },
-        body: await file.text(),
-      });
+      const response = await upload("/imports/costar", file, "text/csv");
       return importReceipt.parse(await response.json());
+    },
+    async importFloridaLicensure(file: File) {
+      if (file.size > 8 * 1024 * 1024) throw new Error(floridaFileTooLarge);
+      const response = await upload("/imports/fl-doh", file, "text/plain");
+      return floridaImportReceipt.parse(await response.json());
     },
   };
 }
@@ -481,6 +562,21 @@ export const emailLabels: Record<EmailCheckStatus, string> = {
   role_address: "Role address",
   invalid: "Invalid",
 };
+
+export function verifierLabel(verifier: EmailVerifierSummary | null | undefined) {
+  switch (verifier?.provider) {
+    case "local-mx":
+      return "Local mail-server check";
+    case "millionverifier":
+      return "Paid check: MillionVerifier";
+    case "neverbounce":
+      return "Paid check: NeverBounce";
+    case "zerobounce":
+      return "Paid check: ZeroBounce";
+    default:
+      return verifier?.last_checked_at ? "Email check provider unavailable" : "No email checks recorded.";
+  }
+}
 
 const centralDateTime = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",

@@ -12,7 +12,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
-import type { HomeQuietFollowUp, MeetingPrepBrief } from "../../../../shared/home.ts";
+import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import type { DocLinkRequest } from "../doc-link";
@@ -75,7 +75,15 @@ import { LeadBoardSnapshot } from "./lead-snapshot.tsx";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { MoveFocus } from "./move-focus.tsx";
-import { type HomeMove, type MoveFilter, moveGroups, moveMatches, queueMoves } from "./move-queue.ts";
+import {
+  type HomeMove,
+  type MoveFilter,
+  moveGroups,
+  moveMatches,
+  type QueueMove,
+  queueMoves,
+  type WarmReplyMove,
+} from "./move-queue.ts";
 import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
@@ -119,6 +127,9 @@ const liveTileKeys = [
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
 const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
+const EMPTY_WARM_REPLIES: readonly HomeWarmReply[] = [];
+const snapshotWarmReplies = (snapshot: InboxSnapshot | undefined) =>
+  snapshot && "warm_replies" in snapshot ? snapshot.warm_replies : EMPTY_WARM_REPLIES;
 const EMPTY_PREPS: readonly MeetingPrepBrief[] = [];
 const snapshotPreps = (snapshot: InboxSnapshot | undefined) =>
   snapshot && "meeting_preps" in snapshot ? snapshot.meeting_preps : EMPTY_PREPS;
@@ -553,6 +564,59 @@ function moveRecord(move: HomeMove, today: string, headerRecord: string | null) 
   };
 }
 
+function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: boolean; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (phone) dialog.current?.showModal();
+  }, [phone]);
+  const content = (
+    <>
+      <header className="v2-pane-band v2-pane-band--controls">
+        {move.record && <span className="home-focus-context">{move.record}</span>}
+        {phone && (
+          <button className="v2-btn v2-btn--quiet" type="button" onClick={close} aria-label="Close">
+            Close
+          </button>
+        )}
+      </header>
+      <div className="v2-pane-body">
+        <div className="v2-pane-eyebrow">
+          <span className="v2-tag" data-status={move.status}>
+            {move.category}
+          </span>
+        </div>
+        <h2 className="v2-pane-title">{move.title}</h2>
+        <dl className="v2-pane-facts">
+          {move.facts.map(({ label, value }) => (
+            <div className="home-warm-reply-fact" key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <footer className="v2-pane-actions">
+        <a className="v2-btn v2-btn--primary" href={move.openHref}>
+          Open
+        </a>
+      </footer>
+    </>
+  );
+  return (
+    <div className="home-focus-host">
+      {phone ? (
+        <dialog ref={dialog} className="v2-sheet" onClose={close} aria-label={move.title}>
+          {content}
+        </dialog>
+      ) : (
+        <aside className="v2-pane" aria-label={move.title}>
+          {content}
+        </aside>
+      )}
+    </div>
+  );
+}
+
 function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || blocksShortcut(event.nativeEvent)) return false;
   const key = event.key.toLowerCase();
@@ -745,6 +809,7 @@ function Inbox({
         meetingDay,
         partner,
         snapshotPreps(snapshot),
+        snapshotWarmReplies(snapshot),
       ).filter((move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"));
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
@@ -1307,6 +1372,7 @@ function Inbox({
     meetingDay,
     partner,
     meetingPreps,
+    snapshotWarmReplies(query.data),
   );
   const filteredMoves = moves.filter((move) => moveMatches(move, filter));
   const visibleMoves = filteredMoves.filter((move) => waitingOpen || move.group !== "Waiting");
@@ -2100,7 +2166,7 @@ function Inbox({
     }
   });
 
-  function selectMove(move: HomeMove, opener: HTMLElement, keyboard: boolean) {
+  function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
     focusDetails.current = keyboard && !phone;
     setMoveId(move.id);
@@ -2114,7 +2180,7 @@ function Inbox({
     }
   }
   const stepsOnly = filteredMoves.every((move) => move.category === "Step");
-  function renderMove(move: HomeMove) {
+  function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
@@ -2140,7 +2206,9 @@ function Inbox({
       </div>
     );
   }
-  function renderMoveFocus(move: HomeMove) {
+  function renderMoveFocus(move: QueueMove) {
+    if (move.kind === "warm_reply")
+      return <WarmReplyFocus key={move.id} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
     const record = moveRecord(move, today, move.record);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;

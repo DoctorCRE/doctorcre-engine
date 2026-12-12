@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Lead Management System — Batch 2</title>
+	<script>
+		(() => {
+			const asked = new URLSearchParams(window.location.search).get("theme");
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = asked === "light" || asked === "dark" ? asked : dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939; --muted-ink: #435d6f; --line: #cbd9e2; --page: #ffffff; --panel: #f4f8fb; --card: #f8fbfd;
+			--canvas-dot: #d9e4eb; --diagram: #ffffff; --diagram-filter: none; --button: #ffffff; --hover: #e7f1f7;
+			--link: #184f68; --focus: #196482;
+			font-family: system-ui, sans-serif; color: var(--ink);
+		}
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5; --muted-ink: #b5c7d3; --line: #3b4f60; --page: #141d27; --panel: #1b2733; --card: #1b2733;
+			--canvas-dot: #2a3a48; --diagram: #141d27; --diagram-filter: invert(0.9) hue-rotate(180deg); --button: #22313f;
+			--hover: #2b3e4f; --link: #a7d8f1; --focus: #a7d8f1;
+		}
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1240px; margin: 0 auto; }
+		header.page { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header.page p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 68ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; }
+		nav.sections { align-self: start; position: sticky; top: 16px; display: grid; gap: 6px; }
+		nav.sections a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav.sections a[aria-current="location"], nav.sections a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 560px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; margin: 10px 0 0; }
+		.decisions li { margin-top: 6px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; color: var(--muted-ink); }
+		footer a { margin-right: 12px; }
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav.sections { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav.sections a { border: 1px solid var(--line); }
+			.canvas { height: 440px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header class="page">
+			<h1>Lead Management System — Batch 2</h1>
+			<p>Widens prospect capture with new Medicare enrollments, new Florida practice filings and Florida license files, finds public practice emails on doctors' own websites, and shows which plays turn emails into deals. Warm replies land on Home, Doc can search the prospect reservoir, and Joe and Dell can never email the same doctor.</p>
+		</header>
+		<div class="layout">
+			<nav class="sections" aria-label="Drawing sections">
+				<a href="#capture" aria-current="location">1. New Capture &amp; Contacts</a>
+				<a href="#holds">2. One Partner per Doctor</a>
+				<a href="#results">3. Results &amp; Warm Replies</a>
+				<a href="#decisions">Decisions &amp; Questions</a>
+			</nav>
+			<div>
+				<section class="view" id="capture">
+					<h2>1. New Capture Lanes &amp; Practice Contacts</h2>
+					<p>Three new public sources and the weekly provider registry feed the reservoir, and the Studio finds a usable practice email for doctors who arrive without one.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Capture and contacts diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-capture-and-contacts.svg" alt="Each quarter's new Medicare enrollments, each weekday's new Florida business filings, partner-dropped Florida license exports and the weekly provider registry are checked for our territory and a healthcare practice; law firms, other regions and inactive filings are left out. A doctor already in the reservoir gains the new evidence with no duplicate, and a new doctor is sorted by play, specialty and county. A doctor without an email gets a careful read of the practice website; a found email is checked and the doctor becomes ready for outreach, while a doctor with none stays a walk-in or website lead.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>New Medicare enrollees appear each quarter, new Panhandle dental, medical and eye practices appear within a business day of filing, and a Florida license file you export drops straight into Leads → Sources. Doctors with only a website gain a public practice email on their own.</p></article>
+						<article><h3>Why it matters</h3><p>You hear about new associates, startups and group moves while they are still deciding where to practice, and fewer prospects need manual email research before they can join a campaign.</p></article>
+						<article><h3>How edge cases are protected</h3><p>The first Medicare run only adds evidence to doctors you already have, so it cannot flood the reservoir. Law and accounting firms stay out. The website check stops at any bot check, skips generic inbox addresses, and never uses clinical-messaging addresses for outreach.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="holds" hidden>
+					<h2>2. One Partner per Doctor &amp; Safe Sending</h2>
+					<p>A doctor drafted or enrolled by one partner is held for that partner, and a reply or bounce that arrives in the seconds before Outlook confirms a send still stops the sequence.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Holds and send safety diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-holds-and-send-safety.svg" alt="When a partner previews a weekly batch, any doctor the other partner already holds is left out and shown as held by that partner. The rest become a draft held for this partner; a draft left unapproved for a day lapses. After approval, a paid mailbox check that finds a bad address stops outreach before anything sends. Outlook sends Touch 1 at a staggered time, and a reply or bounce that lands before the send is confirmed still stops the sequence so no Touch 2 goes out.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Each preview row says whether the address is verified, and a doctor the other partner is working shows "Held by Dell" or "Held by Joe". Categories and the Lead Profile show who has a doctor enrolled or drafted.</p></article>
+						<article><h3>Why it matters</h3><p>A doctor never gets two cold emails from the same brokerage, and an instant bounce always counts toward the automatic pause that protects your mailbox's reputation.</p></article>
+						<article><h3>How edge cases are protected</h3><p>An abandoned preview cannot block the other partner for more than a day. A reply that lands while a send is still being confirmed stops Touch 2, and a bad address found after enrollment never sits waiting to send.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="results" hidden>
+					<h2>3. Results, Warm Replies &amp; Ask Doc</h2>
+					<p>Every send is counted all-time per touch, positive replies come to Home until you follow up, and Doc can answer questions about the reservoir.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Results and warm replies diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-results-and-warm-replies.svg" alt="Outreach sends, replies, bounces, promotions and new deals are counted per touch, and the Campaigns scorecard shows which play, touch and county turn emails into deals. A positive human reply moves the doctor to Engaged and shows as a warm reply on Home Today until the partner logs a call, email or note, for up to thirty days. Separately, a partner can ask Doc how many prospects match a play, specialty and county and get the count with up to twenty-five linked profiles, never an email or phone number.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Leads → Campaigns gains an all-time scorecard with Sent, Replied, Positive, Bounced, Promoted and Deals opened for each touch, broken down by play, specialty and county. A doctor who answers warmly appears on your Home Today list with one tap to their profile.</p></article>
+						<article><h3>Why it matters</h3><p>You can see which plays and counties are worth the next batch, and a warm doctor reply never sits unseen while you are working deals.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Each partner sees only their own warm replies, and a card leaves once you log any follow-up. Doc's reservoir search only reads, links to profiles and never shows an email address or phone number.</p></article>
+					</div>
+				</section>
+
+				<section class="view decisions" id="decisions" hidden>
+					<h2>Decisions &amp; Open Questions</h2>
+					<h3>Settled Decisions</h3>
+					<ul>
+						<li>"Do it all": build every Batch 2 capability in one batch — new capture sources with the Florida license drop-in, practice email finding with paid-check readiness, Doc's reservoir search, the scorecard with warm replies on Home, the three safety fixes from Batch 1 review, and one partner per doctor.</li>
+						<li>A human reply still stops the sequence and moves the doctor to Engaged on the sending partner's board.</li>
+						<li>Outbound doctors are never cold-phoned. A lease renewal without email stays an in-person walk-in.</li>
+					</ul>
+					<h3>Choices This Drawing Makes (you can overrule any)</h3>
+					<ul>
+						<li>A prospect's play, specialty and county are worked out once by the database and kept current, so Categories and lists load fast and two copies of the rules can never disagree.</li>
+						<li>Medicare adds only doctors new since the previous quarter, which keeps about 190,000 existing Florida and Alabama enrollments out of the reservoir.</li>
+						<li>A new Florida filing named only "PLLC" or "PA" counts only beside a healthcare word or credential, so law and accounting firms stay out.</li>
+						<li>Clinical-messaging addresses from the provider registry are never used as outreach email. Only the practice's public website is kept.</li>
+						<li>A hold covers drafts as well as active outreach, and any draft older than a day lapses.</li>
+						<li>The Florida filings login stays on the Mac Studio, never in the code.</li>
+					</ul>
+					<h3>Questions with Recommended Answers</h3>
+					<ul>
+						<li><strong>Paid mailbox check before Touch 1:</strong> Add a MillionVerifier key so only enrolled recipients (about 25–50 a week) get a paid check, for well under $1 a month, instead of relying on bounces in Week 1. <em>Recommended: Yes, turn it on.</em></li>
+						<li><strong>Dell's mailbox during rollout:</strong> Keep outreach Joe-only for the first week, then install Dell's outbox from the new guide in about 15 minutes when Dell is ready. <em>Recommended: Joe-only first.</em></li>
+						<li><strong>How often to collect new Florida filings:</strong> Daily, Monday to Saturday at 7 a.m., so new practices appear within a business day, rather than once a week. <em>Recommended: Daily.</em></li>
+					</ul>
+				</section>
+
+				<footer>
+					<a href="README.md">Engineering drawing</a>
+					<a href="flows.md">Flows</a>
+					<a href="current-state.md">Current state</a>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+					<a href="verification.md">Verification</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		// The Progress Board frames this page and sends its theme. Standalone, the page follows the system theme.
+		const askedTheme = new URLSearchParams(window.location.search).get("theme");
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else if (askedTheme !== "light" && askedTheme !== "dark") {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+			canvas.tabIndex = 0;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(1, (canvas.clientWidth - 24) / diagram.naturalWidth, (canvas.clientHeight - 24) / diagram.naturalHeight);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+		for (const view of document.querySelectorAll(".view")) if (view.querySelector(".canvas")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav.sections a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) link.setAttribute("aria-current", "location");
+				else link.removeAttribute("aria-current");
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+</body>
+</html>

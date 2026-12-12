@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { promisify } from "node:util";
 import { loadNextSection } from "../../scripts/test-database.ts";
+import { LEAD_RADAR_SOURCE_IDS } from "../../shared/lead-management-wire.ts";
 import { copyTest } from "../test-copy.ts";
 
 const tables = [
@@ -64,7 +65,7 @@ async function seedPartner() {
 
 async function seedRows() {
 	const { rows: sources } = await db.query(
-		"select id, enabled from lead_radar_source order by id",
+		"select id, enabled, adapter, cadence from lead_radar_source order by id",
 	);
 	const { rows: sequences } = await db.query(`
 		select s.slug, count(step.id)::int as steps
@@ -74,7 +75,7 @@ async function seedRows() {
 	return { sources, sequences };
 }
 
-function priorSchema() {
+function priorSchema(commit: string) {
 	const git = (...args: string[]) =>
 		execFileSync("git", args, {
 			cwd: fileURLToPath(new URL("../../", import.meta.url)),
@@ -83,10 +84,7 @@ function priorSchema() {
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 	try {
-		return git(
-			"show",
-			"03265a063dda169bee6dfad46c1052c5a6550c01:schema/next.sql",
-		);
+		return git("show", `${commit}:schema/next.sql`);
 	} catch (error) {
 		// CI shards can have only the commit under test.
 		if (git("rev-parse", "--is-shallow-repository").trim() !== "true")
@@ -95,13 +93,44 @@ function priorSchema() {
 	}
 }
 
-test("fresh Lead Management installation seeds four sources and five multi-touch sequences", async () => {
+test("fresh Lead Management installation seeds six enabled sources and five multi-touch sequences", async () => {
 	const { sources, sequences } = await seedRows();
+	assert.deepEqual(
+		sources.map(({ id }) => id),
+		LEAD_RADAR_SOURCE_IDS.toSorted(),
+	);
 	assert.deepEqual(sources, [
-		{ id: "costar-lease-csv", enabled: true },
-		{ id: "fl-doh-licensure", enabled: false },
-		{ id: "nppes-weekly", enabled: true },
-		{ id: "pecos-quarterly", enabled: false },
+		{
+			id: "costar-lease-csv",
+			enabled: true,
+			adapter: "costar-csv",
+			cadence: "manual",
+		},
+		{
+			id: "fl-doh-licensure",
+			enabled: true,
+			adapter: "fl-doh-licensure",
+			cadence: "manual",
+		},
+		{ id: "nppes-weekly", enabled: true, adapter: "nppes", cadence: "weekly" },
+		{
+			id: "pecos-quarterly",
+			enabled: true,
+			adapter: "pecos",
+			cadence: "quarterly",
+		},
+		{
+			id: "practice-website",
+			enabled: true,
+			adapter: "enrich-contact",
+			cadence: "daily",
+		},
+		{
+			id: "sunbiz-fl-daily",
+			enabled: true,
+			adapter: "sunbiz",
+			cadence: "daily",
+		},
 	]);
 	assert.deepEqual(sequences, [
 		{ slug: "dental-opto-associates", steps: 3 },
@@ -121,7 +150,7 @@ test("fresh Lead Management installation seeds four sources and five multi-touch
 });
 
 test("migration installs on the prior schema and reruns without replacing partner edits", async () => {
-	const schema = priorSchema();
+	const schema = priorSchema("03265a063dda169bee6dfad46c1052c5a6550c01");
 	const template = process.env.TEST_SNAPSHOT;
 	assert.ok(template, "Run npm run check");
 	const prior = schema === undefined ? copyTest() : copyTest({ template });
@@ -144,7 +173,7 @@ test("migration installs on the prior schema and reruns without replacing partne
 				drop table lead_radar_run, lead_radar_source;
 				delete from change where table_name in ('lead_sequence', 'lead_sequence_step');
 				delete from job where slug in ('lead_radar', 'lead_outreach');
-				drop index candidate_status_source, candidate_email, candidate_status_segment, candidate_status_vertical;
+				drop index if exists candidate_status_source, candidate_email, candidate_status_segment, candidate_status_vertical;
 			`);
 		} else {
 			await loadNextSection(prior.connectionString, schema);
@@ -322,3 +351,481 @@ test("engine_reader can read all ten tables and cannot insert or update any", ()
 			});
 		}
 	}));
+
+const classificationFixtures = [
+	{
+		source_key: "pool",
+		source_row: {
+			specialty: "Orthodontist",
+			city: "\u00a0Example City\t",
+			pool: {
+				vertical: "medical",
+				segment: "T1",
+				city: "Ignored",
+				county: "Example COUNTY",
+				practice_state: " Florida ",
+			},
+		},
+	},
+	{
+		source_key: "original",
+		source_row: {
+			email: 42,
+			state: " \uFEFF",
+			city: [],
+			pool: { county: " ", email_address: " PERSON+LEASE@EXAMPLE.TEST " },
+			row: {
+				city: "Example Town",
+				state: "ALABAMA",
+				county: "Other County County",
+				specialty: "Optometrist",
+				segment_play: "post-sale",
+			},
+		},
+	},
+	{
+		source_key: "alias-order",
+		source_row: {
+			email: "not-an-email",
+			email_address: "ignored@example.test",
+			state: "FL",
+			previous_state: "Florida",
+			play: "startup",
+			segment: "out-of-state",
+			vertical: "other",
+			specialty: "Dental",
+		},
+	},
+	{
+		source_key: "relocating",
+		source_row: {
+			play_category: "associate",
+			state: "FL",
+			from_state: "Alabama",
+			taxonomy_label: "Advanced Practice Registered Nurse",
+		},
+	},
+	{
+		source_key: "owner",
+		source_row: {
+			occupancy: "owner_occupier",
+			vertical: "Physician",
+			email: ".invalid@example.test",
+		},
+	},
+	{
+		source_key: "lease",
+		estimated_lease_on: "2027-01-01",
+		source_row: { vertical: "Physical Therapist" },
+	},
+	{
+		source_key: "institutional",
+		source_row: {
+			segment: "institutional",
+			address: "Example Building",
+			specialty: "Chiropractor",
+		},
+	},
+	{
+		source_key: "credentials",
+		source_row: {
+			segment: "New formations",
+			specialty: "DPM",
+			email: "DPM@example.test",
+		},
+	},
+	{
+		source_key: "priority",
+		source_row: {
+			segment: "exit associate T2",
+			specialty: "Psychologist and PT",
+			row: { email: "ignored@example.test" },
+			address: "bad@example",
+		},
+	},
+	{
+		source_key: "unicode",
+		source_row: {
+			segment: "New-practice",
+			specialty: "DVM",
+			state: "Straße",
+			city: " \u202fExample City\u3000",
+			email: "K@example.test",
+		},
+	},
+	{ source_key: "unknown", source_row: { pool: [1, 2], row: false } },
+	{
+		source_key: "word-boundaries",
+		source_row: {
+			segment: "notassociate start_ups2",
+			specialty: "medical",
+			address: "user@a.example.test",
+		},
+	},
+];
+
+async function insertClassificationFixtures(client: typeof db) {
+	await client.query("select set_config('engine.job', 'lead_radar', true)");
+	await client.query(
+		`
+		insert into candidate (source, source_key, source_row, name, qualification, estimated_lease_on, lease_estimate_source)
+		select 'nppes-weekly', source_key, source_row, 'Example Prospect', 'Example qualification',
+			estimated_lease_on, case when estimated_lease_on is not null then 'Example estimate' end
+		from jsonb_to_recordset($1::jsonb) as f(source_key text, source_row jsonb, estimated_lease_on date)
+	`,
+		[JSON.stringify(classificationFixtures)],
+	);
+}
+
+const expectedClassification: Record<
+	string,
+	{
+		play_category: string;
+		vertical: string;
+		action_channel: string;
+		county: string | null;
+		state: string | null;
+		city: string | null;
+	}
+> = {
+	pool: {
+		play_category: "lease_renewal",
+		vertical: "dental",
+		action_channel: "walk_in",
+		county: "Example",
+		state: "FL",
+		city: "Example City",
+	},
+	original: {
+		play_category: "transition",
+		vertical: "optometry",
+		action_channel: "email",
+		county: "Other County",
+		state: "AL",
+		city: "Example Town",
+	},
+	"alias-order": {
+		play_category: "startup",
+		vertical: "other",
+		action_channel: "research",
+		county: null,
+		state: "FL",
+		city: null,
+	},
+	relocating: {
+		play_category: "relocating",
+		vertical: "aprn",
+		action_channel: "research",
+		county: null,
+		state: "FL",
+		city: null,
+	},
+	owner: {
+		play_category: "expansion",
+		vertical: "medical",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	lease: {
+		play_category: "lease_renewal",
+		vertical: "therapy",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	institutional: {
+		play_category: "expansion",
+		vertical: "chiropractic",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	credentials: {
+		play_category: "startup",
+		vertical: "podiatry",
+		action_channel: "email",
+		county: null,
+		state: null,
+		city: null,
+	},
+	priority: {
+		play_category: "lease_renewal",
+		vertical: "behavioral",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	unicode: {
+		play_category: "startup",
+		vertical: "veterinary",
+		action_channel: "email",
+		county: null,
+		state: "STRASSE",
+		city: "Example City",
+	},
+	unknown: {
+		play_category: "unclassified",
+		vertical: "other",
+		action_channel: "research",
+		county: null,
+		state: null,
+		city: null,
+	},
+	"word-boundaries": {
+		play_category: "unclassified",
+		vertical: "medical",
+		action_channel: "email",
+		county: null,
+		state: null,
+		city: null,
+	},
+};
+
+async function checkClassification(
+	client: typeof db,
+	overrides: Partial<typeof expectedClassification> = {},
+) {
+	const { rows } = await client.query<{
+		source_key: string;
+		play_category: string;
+		vertical: string;
+		action_channel: string;
+		county: string | null;
+		state: string | null;
+		city: string | null;
+	}>(`
+		select source_key, play_category, vertical, action_channel, county, state, city
+		from candidate order by source_key
+	`);
+	assert.equal(rows.length, classificationFixtures.length);
+	for (const { source_key, ...stored } of rows) {
+		const expected =
+			overrides[source_key] ?? expectedClassification[source_key];
+		assert.ok(expected, source_key);
+		assert.deepEqual(stored, expected, source_key);
+	}
+}
+
+test("fresh generated classification agrees with Batch 1 and refreshes when source facts change", () =>
+	rolledBack(async () => {
+		await db.query("set local role engine");
+		await insertClassificationFixtures(db);
+		await checkClassification(db);
+		await db.query(`
+			update candidate set source_row = source_row || '{"email":"refreshed@example.test","state":"Florida","vertical":"veterinary"}'
+			where source_key = 'unknown'
+		`);
+		await checkClassification(db, {
+			unknown: {
+				play_category: "unclassified",
+				vertical: "veterinary",
+				action_channel: "email",
+				county: null,
+				state: "FL",
+				city: null,
+			},
+		});
+	}));
+
+async function batch2Catalog(client: typeof db) {
+	const { rows: indexes } = await client.query(`
+		select i.relname, pg_get_indexdef(i.oid) as definition, x.indisvalid, x.indisready
+		from pg_index x join pg_class i on i.oid = x.indexrelid
+		where x.indrelid in ('candidate'::regclass, 'lead_sequence_enrollment'::regclass)
+		order by i.relname
+	`);
+	assert.ok(
+		indexes.every(({ indisvalid, indisready }) => indisvalid && indisready),
+	);
+	for (const name of [
+		"candidate_email",
+		"candidate_reservoir_play",
+		"candidate_reservoir_channel",
+		"candidate_reservoir_place",
+		"candidate_reservoir_lease",
+		"candidate_npi",
+		"lead_sequence_enrollment_held_email",
+		"lead_sequence_enrollment_held_candidate",
+	])
+		assert.ok(
+			indexes.some(({ relname }) => relname === name),
+			name,
+		);
+	for (const name of [
+		"candidate_status_segment",
+		"candidate_status_vertical",
+		"lead_sequence_enrollment_active_email",
+	])
+		assert.ok(!indexes.some(({ relname }) => relname === name), name);
+	const { rows: definitions } = await client.query(`
+		select attname, attgenerated, pg_get_expr(d.adbin, d.adrelid) as expression
+		from pg_attribute a join pg_attrdef d on (d.adrelid, d.adnum) = (a.attrelid, a.attnum)
+		where a.attrelid = 'candidate'::regclass and attgenerated = 's'
+		order by attname
+	`);
+	assert.deepEqual(
+		definitions.map(({ attname }) => attname),
+		[
+			"action_channel",
+			"city",
+			"county",
+			"lead_role",
+			"play_category",
+			"state",
+			"vertical",
+		],
+	);
+	const { rows: constraints } = await client.query(`
+		select conname, pg_get_constraintdef(oid) as definition from pg_constraint
+		where conrelid in ('candidate'::regclass, 'lead_radar_source'::regclass, 'lead_sequence_enrollment'::regclass)
+		order by conname
+	`);
+	const { rows: sources } = await client.query(
+		"select * from lead_radar_source order by id",
+	);
+	return { indexes, definitions, constraints, sources };
+}
+
+async function seedBatch1Holds(client: typeof db) {
+	await client.query(`
+		select set_config('engine.user_id', '${partner}', true), set_config('engine.job', '', true);
+		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'example-partner', true);
+
+		alter table lead_sequence_enrollment disable trigger stamp_change;
+		with fixtures (slot, candidate, address, status, approved, changed) as (values
+			(1, 'pool', 'first', 'active', '2026-01-01', '2026-01-01'),
+			(2, 'pool', 'second', 'active', '2026-01-02', '2026-01-02'),
+			(3, 'owner', 'first', 'draft_batch', null, '2026-01-04'),
+			(4, 'owner', 'owner', 'draft_batch', null, '2026-01-03'),
+			(5, 'lease', 'repeat', 'draft_batch', null, '2026-01-03'),
+			(6, 'lease', 'repeat', 'draft_batch', null, '2026-01-02'),
+			(7, null, 'party-first', 'draft_batch', null, '2026-01-01'),
+			(8, null, 'party-second', 'draft_batch', null, '2026-01-01')
+		)
+		insert into lead_sequence_enrollment (id, sequence_id, candidate_id, party_id,
+			owner_user_id, recipient_email, status, approved_by_user_id, approved_at, batch_id,
+			changed_by_user_id, changed_at)
+		select ('00000000-0000-4000-8000-00000000270' || f.slot)::uuid, s.id, c.id,
+			case when f.candidate is null then '${partner}'::uuid end,
+			'${partner}', f.address || '@example.test', f.status,
+			case when f.approved is not null then '${partner}'::uuid end,
+			f.approved::timestamptz, gen_random_uuid(), '${partner}', f.changed::timestamptz
+		from fixtures f
+		left join candidate c on c.source_key = f.candidate
+		cross join lead_sequence s
+		where s.slug = 'startup-practices';
+		alter table lead_sequence_enrollment enable trigger stamp_change;
+
+		insert into lead_outreach_send (enrollment_id, step_order, owner_user_id, recipient_email,
+			subject, body, scheduled_for, body_sha256, status)
+		select e.id, touch, e.owner_user_id, e.recipient_email, 'Example', 'Example', now(), repeat('a', 64),
+			case touch when 1 then 'queued' else 'dispatched' end
+		from lead_sequence_enrollment e cross join generate_series(1, 2) as touch
+		where e.status = 'active';
+	`);
+}
+
+async function holdState(client: typeof db) {
+	const { rows: holds } = await client.query(`
+		select right(id::text, 1) as slot, status, stop_reason, changed_by_job, stopped_at is not null as stopped
+		from lead_sequence_enrollment order by id
+	`);
+	const { rows: sends } = await client.query(`
+		select right(enrollment_id::text, 1) as slot, step_order, status
+		from lead_outreach_send order by enrollment_id, step_order
+	`);
+	return { holds, sends };
+}
+
+test("Batch 2 migrates existing candidates and overlapping holds, and replay leaves them in place", async (t) => {
+	const schema = priorSchema("d59fd577a842e1039567d063ef69f018afec8aa7");
+	if (schema === undefined)
+		return t.skip("Batch 1 pin is unavailable in this shallow checkout");
+	const template = process.env.TEST_SNAPSHOT;
+	assert.ok(template, "Run npm run check");
+	const prior = copyTest({ template });
+	const apply = () =>
+		promisify(execFile)("psql", [
+			"-X",
+			"-v",
+			"ON_ERROR_STOP=1",
+			"-f",
+			fileURLToPath(
+				new URL("../../schema/add-lead-management-batch2.sql", import.meta.url),
+			),
+			prior.connectionString,
+		]);
+	await prior.setup();
+	try {
+		await loadNextSection(prior.connectionString, schema);
+		await prior.db.query("begin");
+		await insertClassificationFixtures(prior.db);
+		await seedBatch1Holds(prior.db);
+		await prior.db.query("commit");
+		await apply();
+
+		await checkClassification(prior.db);
+		assert.deepEqual(await batch2Catalog(prior.db), await batch2Catalog(db));
+		const state = await holdState(prior.db);
+		assert.deepEqual(
+			state.holds.map(
+				({ slot, status, stop_reason, changed_by_job, stopped }) => [
+					slot,
+					status,
+					stop_reason,
+					changed_by_job,
+					stopped,
+				],
+			),
+			[
+				["1", "active", null, null, false],
+				["2", "stopped_manual", "held_by_partner", "lead_outreach", true],
+				["3", "stopped_manual", "draft_superseded", "lead_outreach", true],
+				["4", "draft_batch", null, null, false],
+				["5", "draft_batch", null, null, false],
+				["6", "stopped_manual", "draft_superseded", "lead_outreach", true],
+				["7", "draft_batch", null, null, false],
+				["8", "draft_batch", null, null, false],
+			],
+		);
+		assert.deepEqual(state.sends, [
+			{ slot: "1", step_order: 1, status: "queued" },
+			{ slot: "1", step_order: 2, status: "dispatched" },
+			{ slot: "2", step_order: 1, status: "cancelled" },
+			{ slot: "2", step_order: 2, status: "dispatched" },
+		]);
+		await apply();
+		assert.deepEqual(await holdState(prior.db), state);
+		assert.deepEqual(await batch2Catalog(prior.db), await batch2Catalog(db));
+
+		await prior.db.query(
+			"select set_config('engine.job', 'lead_outreach', false)",
+		);
+		const duplicate = (candidate: string, recipient_email: string) =>
+			prior.db.query(
+				`
+			insert into lead_sequence_enrollment (sequence_id, candidate_id, owner_user_id, recipient_email, batch_id)
+			select e.sequence_id, c.id, e.owner_user_id, $2, gen_random_uuid()
+			from lead_sequence_enrollment e cross join candidate c
+			where e.recipient_email = 'first@example.test' and e.status = 'active' and c.source_key = $1
+		`,
+				[candidate, recipient_email],
+			);
+		await assert.rejects(duplicate("original", "first@example.test"), {
+			code: "23505",
+			constraint: "lead_sequence_enrollment_held_email",
+		});
+		await assert.rejects(duplicate("pool", "new@example.test"), {
+			code: "23505",
+			constraint: "lead_sequence_enrollment_held_candidate",
+		});
+	} finally {
+		await prior.cleanup();
+	}
+});

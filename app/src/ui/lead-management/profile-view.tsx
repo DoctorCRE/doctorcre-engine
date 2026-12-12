@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useId, useState } from "react";
-import type { EmailCheckStatus, LeadProfile } from "../../../../shared/lead-management-wire.ts";
+import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
 import {
   channelLabels,
   emailLabels,
@@ -27,6 +27,15 @@ export function EmailBadge({ status }: { status: EmailCheckStatus }) {
   return (
     <span className="v2-tag" data-status={tone[status]}>
       {emailLabels[status]}
+    </span>
+  );
+}
+
+export function EnrollmentBadge({ enrollment }: { enrollment: LeadEnrolledBy | null }) {
+  if (!enrollment) return null;
+  return (
+    <span className="v2-tag lead-management-enrollment">
+      {enrollment.status === "active" ? "Enrolled by" : "Draft by"} {enrollment.first_name}
     </span>
   );
 }
@@ -318,7 +327,7 @@ function ProfileView({
   refresh,
   mode,
 }: {
-  profile: LeadProfile;
+  profile: Awaited<ReturnType<LeadClient["profile"]>>;
   client: LeadClient;
   refresh: () => void;
   mode: string;
@@ -333,6 +342,7 @@ function ProfileView({
       <header className="lead-management-form">
         <div className="lead-management-actions">
           <span className="v2-tag">{profile.party_id ? "Worked lead" : "Prospect"}</span>
+          <EnrollmentBadge enrollment={profile.enrolled_by} />
           {profile.do_not_contact && (
             <span className="v2-tag" data-status="danger">
               Do not contact

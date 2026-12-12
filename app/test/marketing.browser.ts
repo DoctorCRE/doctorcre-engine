@@ -3944,6 +3944,47 @@ for (const layout of viewports)
     assert.equal(await bandWarning(page).count(), 1, "a broken account outranks a stale source");
   });
 
+for (const [error, label, notice] of [
+  [
+    "chrome_js_disabled",
+    "Chrome setting off",
+    "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your day-7 numbers keep syncing.",
+  ],
+  [
+    "chrome_unavailable",
+    "Chrome unavailable",
+    "Chrome wasn't available on the office Mac, so your LinkedIn stats pull stopped.",
+  ],
+  ["chrome_timeout", "Chrome timed out", "Chrome timed out on the office Mac, so your LinkedIn stats pull stopped."],
+  [
+    "page_changed",
+    "LinkedIn layout changed",
+    "LinkedIn changed its layout, so the LinkedIn stats pull stopped (page changed).",
+  ],
+] as const) {
+  test(`LinkedIn ${error} is described in the summary, Accounts and day 7`, async (t) => {
+    const engine = controlRoomEngine();
+    engine.syncs = [{ ...sync("linkedin_chrome", "failed"), error }];
+    const page = await openMarketing(t, viewports[0], engine, "");
+    await workspace(page).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("region", { name: "This week" }).getByText(label, { exact: true }).waitFor();
+    await page.getByRole("tab", { name: "Accounts", exact: true }).click();
+    await syncsRegion(page).getByText(label, { exact: true }).waitFor();
+    await openView(page, "LinkedIn day 7");
+    await page.getByText(notice, { exact: true }).waitFor();
+    await page.getByRole("tab", { name: "Queue", exact: true }).click();
+    await choosePartner(page, "All");
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("region", { name: "Team snapshot" })
+      .locator("tbody tr")
+      .filter({ hasText: ownerA.name })
+      .getByText(label, { exact: true })
+      .waitFor();
+  });
+}
+
 test("Accounts lists every partner's LinkedIn sync for All partners", async (t) => {
   const engine = freshEngine();
   engine.syncs = [

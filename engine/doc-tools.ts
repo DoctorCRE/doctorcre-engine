@@ -110,6 +110,10 @@ import {
 	type TemplateTarget,
 	templateDraftInput,
 } from "./email-templates/draft.ts";
+import {
+	reservoirSearchInput,
+	searchLeadReservoir,
+} from "./lead-management/doc-tool.ts";
 import { readNextLeadDocumentText } from "./leads/detail.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -2780,6 +2784,16 @@ export function registerDocTools(
 				},
 				{ optional: true },
 			),
+	);
+	server.registerTool(
+		"search_lead_reservoir",
+		{
+			description:
+				"Count and find unreviewed lead candidates by play, specialty, geography, and outreach readiness. Returns up to 25 lead links.",
+			inputSchema: reservoirSearchInput,
+			annotations: { readOnlyHint: true },
+		},
+		(input) => read((db) => searchLeadReservoir(db, input), { optional: true }),
 	);
 	server.registerTool(
 		"propose_save",

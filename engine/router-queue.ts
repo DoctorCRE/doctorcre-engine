@@ -56,9 +56,29 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
 						throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
 					const { rows } = await sql<{
 						answer: JsonObject;
-					}>`with open_deals as (
+					}>`with participant_emails as (
+    select party_id, jsonb_agg(address order by address) as emails from party_email
+    where party_id in (select party_id from deal_party) group by party_id
+   ), participant_phones as (
+    select party_id, jsonb_agg(distinct number order by number) as phones from party_phone
+    where party_id in (select party_id from deal_party) group by party_id
+   ), deal_participants as (
+    select dp.deal_id, jsonb_agg(jsonb_build_object('party_id', p.id, 'name', p.name, 'role', dp.role,
+     'emails', coalesce(pe.emails, '[]'), 'phones', coalesce(pp.phones, '[]')) order by p.id, dp.role) as participants
+    from deal_party dp join party p on p.id = dp.party_id
+    left join participant_emails pe on pe.party_id = p.id
+    left join participant_phones pp on pp.party_id = p.id
+    group by dp.deal_id
+   ), open_deals as (
     select d.id as deal_id, d.name, ph.phase, d.kind, cl.party_id as client_party_id, cl.name as client_name,
-     prop.address as property, m.name as city, d.owner_user_id,
+     prop.properties->0->>'address' as property, coalesce(prop.properties, '[]') as properties,
+     coalesce((select jsonb_agg(jsonb_build_object('round', o.round, 'property_id', o.property_id,
+      'from_party_id', o.from_party_id, 'status', o.status, 'offered_at', o.offered_at) order by o.round)
+      from offer o where o.deal_id = d.id), '[]') as offers,
+     coalesce((select jsonb_agg(jsonb_build_object('planned_on', t.planned_on, 'cancelled_at', t.cancelled_at,
+      'completed', t.completed_activity_id is not null) order by t.planned_on, t.id)
+      from tour_plan t where t.deal_id = d.id), '[]') as tour_plans,
+     m.name as city, d.owner_user_id,
      d.owner_user_id = ${user.id}::uuid as owned_by_mailbox_user, d.parked_at is not null as parked,
      case when ${jobSlug} = 'mail_capture' then coalesce((select jsonb_agg(to_jsonb(todo))
       from next.router_deal_workflow_todos(d.id) todo), '[]') else '[]'::jsonb end as workflow_todos,
@@ -66,13 +86,14 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
       select dp.party_id from deal_party dp where dp.deal_id = d.id
       union select pc.company_id from deal_party dp join party_company pc on pc.person_id = dp.party_id and pc.ended_on is null
       where dp.deal_id = d.id) linked), '[]') as party_ids,
-     coalesce((select jsonb_agg(jsonb_build_object('party_id', p.id, 'name', p.name, 'role', dp.role) order by p.id, dp.role)
-      from deal_party dp join party p on p.id = dp.party_id where dp.deal_id = d.id), '[]') as participants
+     coalesce(participants.participants, '[]') as participants
     from deal d left join market m on m.id = d.market_id left join lateral (select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1) ph on true
+    left join deal_participants participants on participants.deal_id = d.id
     left join lateral (select p.id as party_id, p.name from deal_party dp join party p on p.id = dp.party_id
       where dp.deal_id = d.id and dp.role = 'client' order by p.id limit 1) cl on true
-    left join lateral (select p.address from deal_property dp join property p on p.id = dp.property_id
-      where dp.deal_id = d.id order by dp.created_at, p.id limit 1) prop on true
+    left join lateral (select jsonb_agg(jsonb_build_object('property_id', p.id, 'address', p.address, 'name', p.name)
+      order by dp.created_at, p.id) as properties from deal_property dp join property p on p.id = dp.property_id
+      where dp.deal_id = d.id) prop on true
     where coalesce(ph.phase, '') not in ('closed', 'dead')
    ), queued_mail as (
     select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body

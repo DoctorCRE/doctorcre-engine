@@ -3,7 +3,19 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { LEAD_CAMPAIGNS_VERSION } from "../../shared/lead-management.ts";
+import { parseCoStar } from "../../shared/costar-csv.ts";
+import { parseFlDohLicenses } from "../../shared/fl-doh-csv.ts";
+import {
+	LEAD_CAMPAIGNS_VERSION,
+	LEAD_RADAR_BATCH_LIMIT,
+	LEAD_RADAR_INGEST_VERSION,
+	type LeadRadarIngest,
+} from "../../shared/lead-management.ts";
+import {
+	EMAIL_VERIFIER_PROVIDERS,
+	type EmailVerifierProvider,
+	LEAD_PROFILE_V2_VERSION,
+} from "../../shared/lead-management-wire.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { failureKind } from "../failure.ts";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
@@ -28,7 +40,6 @@ import {
 	candidateQuery,
 	candidates,
 	categories,
-	coStarBatch,
 	declineCandidate,
 	logWalkIn,
 	markProfileDnc,
@@ -41,6 +52,7 @@ import {
 	radarSources,
 } from "./ingest.ts";
 import { leadProfile } from "./profile.ts";
+import { campaignScorecard } from "./scorecard.ts";
 import { leadSops } from "./sops.ts";
 
 type LeadContext = Context<WriterEnv>;
@@ -128,13 +140,16 @@ leadManagement.get("/lead-management/candidates", async (c) => {
 });
 leadManagement.get("/lead-management/profile/:id", (c) => {
 	const id = profileId(c);
-	return read(c, (tx) => leadProfile(tx, id));
+	const contract = z
+		.literal(LEAD_PROFILE_V2_VERSION)
+		.safeParse(c.req.query("contract"));
+	return read(c, (tx) => leadProfile(tx, id, contract.data));
 });
 
 leadManagement.get("/lead-management/sops", (c) => c.json(leadSops));
 leadManagement.get("/lead-management/sources", (c) =>
 	read(c, async (tx) => {
-		const [sources, runs, emailChecks] = await Promise.all([
+		const [sources, runs, emailChecks, verifier] = await Promise.all([
 			radarSources(tx, false),
 			sql<{
 				id: string;
@@ -153,8 +168,22 @@ leadManagement.get("/lead-management/sources", (c) =>
 			}>`select status, count(*)::int from candidate_email_check group by status limit 20`.execute(
 				tx,
 			),
+			sql<{ provider: EmailVerifierProvider; checked_at: string }>`
+				select provider, checked_at from candidate_email_check
+				where provider = any(${[...EMAIL_VERIFIER_PROVIDERS]}::text[])
+				order by checked_at desc, email limit 1
+			`
+				.execute(tx)
+				.then(({ rows }) => rows[0]),
 		]);
 		return {
+			verifier: verifier
+				? {
+						provider: verifier.provider,
+						paid: verifier.provider !== "local-mx",
+						last_checked_at: radarTimestamp(verifier.checked_at),
+					}
+				: null,
 			sources: sources.map((source) => ({
 				...source,
 				last_ok_at: source.last_ok_at && radarTimestamp(source.last_ok_at),
@@ -206,20 +235,91 @@ leadManagement.post(
 	withBody(walkInSchema, logWalkIn),
 );
 
+function parseImport<T>(
+	csv: string,
+	now: Date,
+	parse: (text: string, asOf: Date) => T,
+): T {
+	if (csv.includes("\0")) throw new LeadManagementError(400, "invalid_csv");
+	try {
+		return parse(csv, now);
+	} catch (error) {
+		if (error instanceof Error && error.message === "invalid_csv")
+			throw new LeadManagementError(400, "invalid_csv");
+		throw error;
+	}
+}
+
+function ingestImport(
+	tx: Transaction<DB>,
+	source_id: string,
+	items: LeadRadarIngest["items"],
+	now: Date,
+	requestHash: string,
+) {
+	return ingestLeadRadar(
+		tx,
+		{
+			schema_version: LEAD_RADAR_INGEST_VERSION,
+			run_key: crypto.randomUUID(),
+			source_id,
+			started_at: now.toISOString(),
+			finished_at: now.toISOString(),
+			items,
+		},
+		requestHash,
+	);
+}
+
 leadManagement.post(
 	"/lead-management/imports/costar",
-	bodyLimit({ maxSize: 2 * 1024 * 1024 }),
+	bodyLimit({
+		maxSize: 2 * 1024 * 1024,
+		onError: (c) => c.text("Payload Too Large", 413),
+	}),
 	async (c) => {
 		const csv = await c.req.text();
-		if (csv.includes("\0")) return c.json({ error: "invalid_csv" }, 400);
-		const batch = coStarBatch(csv);
-		return write(c, (tx) =>
-			ingestLeadRadar(
-				tx,
-				batch,
-				createHash("sha256").update(csv).digest("hex"),
-			),
-		);
+		const now = new Date();
+		const { items, skipped } = parseImport(csv, now, parseCoStar);
+		const hash = createHash("sha256").update(csv).digest("hex");
+		return write(c, async (tx) => ({
+			...(await ingestImport(tx, "costar-lease-csv", items, now, hash)),
+			skipped,
+		}));
+	},
+);
+
+leadManagement.post(
+	"/lead-management/imports/fl-doh",
+	bodyLimit({
+		maxSize: 8 * 1024 * 1024,
+		onError: (c) => c.text("Payload Too Large", 413),
+	}),
+	async (c) => {
+		const csv = await c.req.text();
+		const now = new Date();
+		const { items, ...counts } = parseImport(csv, now, parseFlDohLicenses);
+		if (!items.length) return c.json({ runs: [], ...counts });
+		const hash = createHash("sha256").update(csv).digest("hex");
+		return write(c, async (tx) => {
+			const runs = [];
+			for (
+				let offset = 0;
+				offset < items.length;
+				offset += LEAD_RADAR_BATCH_LIMIT
+			) {
+				runs.push(
+					await ingestImport(
+						tx,
+						"fl-doh-licensure",
+						items.slice(offset, offset + LEAD_RADAR_BATCH_LIMIT),
+						now,
+						hash,
+					),
+				);
+			}
+			return { runs, ...counts };
+		});
 	},
 );
 
@@ -232,6 +332,9 @@ leadManagement.get("/lead-management/sequences", (c) =>
 leadManagement.post(
 	"/lead-management/sequences",
 	withBody(sequenceEditSchema, (tx, _owner, input) => editSequence(tx, input)),
+);
+leadManagement.get("/lead-management/campaigns/scorecard", (c) =>
+	read(c, campaignScorecard),
 );
 leadManagement.post(
 	"/lead-management/campaigns/enroll",

@@ -60,6 +60,16 @@ test("a sign-in notice reaches only its own partner", () => {
   assert.equal(syncNoticeFor({ syncs, partners: partnerBView, view: { kind: "mine" } }), "needs_sign_in");
 });
 
+test("the team snapshot carries each failed LinkedIn sync error", () => {
+  for (const error of ["chrome_js_disabled", "chrome_unavailable", "chrome_timeout", "page_changed"]) {
+    const failed = { ...syncs[0], outcome: "failed", error };
+    const [row] = teamSnapshot({ ...state, partners: [partners[0]], syncs: [failed] });
+    assert.equal(row?.linkedin_sync, "failed");
+    assert.equal(row?.linkedin_sync_error, error);
+    assert.equal(syncNoticeFor({ syncs: [failed], partners, view: { kind: "mine" } }), "page_changed");
+  }
+});
+
 test("an ownerless LinkedIn row never shows in Mine or an owner view", () => {
   const ownerless = syncs.filter((sync: { owner: unknown }) => sync.owner === null);
   assert.equal(syncNoticeFor({ syncs: ownerless, partners, view: { kind: "mine" } }), "none");
@@ -89,6 +99,7 @@ test("the team snapshot lists every owner in Engine order with drawn counts", ()
     accounts_total: accounts[0],
     accounts_with_posts: accounts[1],
     linkedin_sync,
+    linkedin_sync_error: owner === 93 ? "selector_missing" : null,
     day_7_measured: day7[0],
     day_7_missing: day7[1],
     best_engagement_per_view: best,

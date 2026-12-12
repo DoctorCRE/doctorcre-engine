@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
+import { parseCoStar } from "../../shared/costar-csv.ts";
+import { csvRows } from "../../shared/csv.ts";
 import { leadRadarIngestSchema } from "../../shared/lead-management.ts";
-import { csvRows, readCostarCsv } from "./costar-csv.ts";
 import {
 	NPPES_INDEX_URL,
 	readNppesZip,
@@ -224,6 +225,16 @@ const nppesZip = zip({
 	"npidata_pfile_20261123-20261129_fileheader.csv": NPPES_COLUMNS.join(","),
 	"npidata_pfile_20261123-20261129.csv": nppesCsv,
 	"othername_pfile_20261123-20261129.csv": "NPI\n",
+	"endpoint_pfile_20261123-20261129_fileheader.csv":
+		"NPI,Endpoint Type,Endpoint",
+	"endpoint_pfile_20261123-20261129.csv": [
+		"NPI,Endpoint Type,Endpoint",
+		"1000000001,FHIR,https://api.smile.example.test/r4/",
+		"1000000001,REST,https://smile.example.test/api/v1",
+		"1000000001,OTHERS,https://smile.example.test",
+		"1000000001,OTHERS,https://later.example.test",
+		"1000000002,DIRECT,synthetic@direct.example.test",
+	].join("\n"),
 });
 
 const index = `<html><body>
@@ -277,6 +288,11 @@ test("NPPES weekly keeps new Panhandle and South Alabama providers", () => {
 	assert.equal(items[0]?.name, "Example Smile Studio, PLLC");
 	assert.equal(items[1]?.name, "Avery Sample, OD");
 	assert.deepEqual(items[1]?.signals[0]?.signal_date, "2026-11-27");
+	assert.equal(items[0]?.source_row.website_url, "https://smile.example.test/");
+	assert.equal(items[1]?.source_row.website_url, undefined);
+	assert.equal(items[1]?.source_row.email, undefined);
+	assert.equal(items[1]?.signals[0]?.payload.direct_address_present, true);
+	assert.doesNotMatch(JSON.stringify(items), /synthetic@direct/);
 });
 
 test("CSV rows keep quoted commas, quotes and line breaks", () => {
@@ -287,19 +303,19 @@ test("CSV rows keep quoted commas, quotes and line breaks", () => {
 			["line\nbreak", "", ""],
 		],
 	);
-	assert.throws(() => [...csvRows('"open')], /unterminated/);
+	assert.throws(() => [...csvRows('"open')], /invalid_csv/);
 });
 
 const costar = `Tenant Name,Address,Suite,City,State,Zip,Email,Lease Expiration,Occupancy Type
 "Example ""Smile"" Studio, PLLC",100 Example Ave,200,Pensacola,FL,32501,Office@Example.test,08/2027,Tenant
 Example Eye Care,200 Sample St,,Mobile,AL,36608,,2028-03-15,
 Example Owner Clinic,300 Sample Rd,,Daphne,AL,36526,owner@example.test,Dec 2029,Owner Occupied
-Example Medical Center,400 Sample Blvd,,Mobile,AL,36617,not-an-email,12/31/2026,
-Missing Address Dental,,,Pensacola,FL,32501,,08/2027,
+Example Hospital,400 Sample Blvd,,Mobile,AL,36617,not-an-email,12/31/2026,
+Unreadable Lease Dental,,,Pensacola,FL,32501,,unknown,
 `;
 
 test("CoStar CSV estimates lease months and routes no-email rows to walk-ins", () => {
-	const { items, skipped } = readCostarCsv(costar, new Date(NOW));
+	const { items, skipped } = parseCoStar(costar, new Date(NOW));
 	assert.equal(skipped, 1);
 	assert.deepEqual(
 		items.map((item) => [
@@ -319,7 +335,7 @@ test("CoStar CSV estimates lease months and routes no-email rows to walk-ins", (
 				"lease_renewal",
 				"tenant",
 				"email",
-				"office@example.test",
+				"Office@Example.test",
 			],
 			[
 				"Example Eye Care",
@@ -340,13 +356,13 @@ test("CoStar CSV estimates lease months and routes no-email rows to walk-ins", (
 				"owner@example.test",
 			],
 			[
-				"Example Medical Center",
+				"Example Hospital",
 				"2026-12-01",
 				"T1",
 				"lease_renewal",
 				"institutional",
 				"walk_in",
-				null,
+				"not-an-email",
 			],
 		],
 	);
@@ -579,6 +595,26 @@ test("weekly run ingests NPPES rows and resends the same run_key after a transie
 	const batch = leadRadarIngestSchema.parse(posts[0]?.body);
 	assert.equal(batch.source_id, "nppes-weekly");
 	assert.equal(batch.items.length, 3);
+});
+
+test("CoStar CLI posts the shared parser's byte-equivalent items and skips an unreadable lease", async () => {
+	const { requests, fetcher } = studio({
+		"/jobs/lead-radar/ingest": () => Response.json({ id: "synthetic" }),
+	});
+	const result = await runCostarImport({
+		env: ENV,
+		csv: costar,
+		fetcher,
+		now: () => NOW,
+		sleep: async () => assert.fail("unexpected retry"),
+	});
+	const expected = parseCoStar(costar, new Date(NOW));
+	const posted = leadRadarIngestSchema.parse(requests[0]?.body);
+	assert.deepEqual(
+		posted.items,
+		expected.items.map((item) => ({ ...item, match_only: false })),
+	);
+	assert.equal(result.skipped, 1);
 });
 
 test("a refused ingest is not retried", async () => {

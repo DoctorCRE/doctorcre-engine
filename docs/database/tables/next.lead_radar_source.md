@@ -22,19 +22,19 @@
 
 ## Constraints
 
-| Name                                      | Type        | Definition                                                                         |
-| ----------------------------------------- | ----------- | ---------------------------------------------------------------------------------- |
-| lead_radar_source_adapter_not_null        | n           | NOT NULL adapter                                                                   |
-| lead_radar_source_cadence_check           | CHECK       | CHECK ((cadence = ANY (ARRAY['weekly'::text, 'quarterly'::text, 'manual'::text]))) |
-| lead_radar_source_cadence_not_null        | n           | NOT NULL cadence                                                                   |
-| lead_radar_source_enabled_not_null        | n           | NOT NULL enabled                                                                   |
-| lead_radar_source_id_not_null             | n           | NOT NULL id                                                                        |
-| lead_radar_source_items_last_run_check    | CHECK       | CHECK ((items_last_run >= 0))                                                      |
-| lead_radar_source_items_last_run_not_null | n           | NOT NULL items_last_run                                                            |
-| lead_radar_source_last_run_fkey           | FOREIGN KEY | FOREIGN KEY (last_run_id) REFERENCES lead_radar_run(id)                            |
-| lead_radar_source_last_status_check       | CHECK       | CHECK ((last_status = ANY (ARRAY['ok'::text, 'failed'::text, 'skipped'::text])))   |
-| lead_radar_source_name_not_null           | n           | NOT NULL name                                                                      |
-| lead_radar_source_pkey                    | PRIMARY KEY | PRIMARY KEY (id)                                                                   |
+| Name                                      | Type        | Definition                                                                                        |
+| ----------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------- |
+| lead_radar_source_adapter_not_null        | n           | NOT NULL adapter                                                                                  |
+| lead_radar_source_cadence_check           | CHECK       | CHECK ((cadence = ANY (ARRAY['daily'::text, 'weekly'::text, 'quarterly'::text, 'manual'::text]))) |
+| lead_radar_source_cadence_not_null        | n           | NOT NULL cadence                                                                                  |
+| lead_radar_source_enabled_not_null        | n           | NOT NULL enabled                                                                                  |
+| lead_radar_source_id_not_null             | n           | NOT NULL id                                                                                       |
+| lead_radar_source_items_last_run_check    | CHECK       | CHECK ((items_last_run >= 0))                                                                     |
+| lead_radar_source_items_last_run_not_null | n           | NOT NULL items_last_run                                                                           |
+| lead_radar_source_last_run_fkey           | FOREIGN KEY | FOREIGN KEY (last_run_id) REFERENCES lead_radar_run(id)                                           |
+| lead_radar_source_last_status_check       | CHECK       | CHECK ((last_status = ANY (ARRAY['ok'::text, 'failed'::text, 'skipped'::text])))                  |
+| lead_radar_source_name_not_null           | n           | NOT NULL name                                                                                     |
+| lead_radar_source_pkey                    | PRIMARY KEY | PRIMARY KEY (id)                                                                                  |
 
 ## Indexes
 

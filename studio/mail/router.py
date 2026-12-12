@@ -14,6 +14,16 @@ from .state import key
 
 
 KINDS = {"phase_move", "next_step", "reply_draft", "file_to_deal", "possible_new_deal", "email_lead"}
+OFFER_STATUSES = ("open", "countered", "accepted", "rejected", "withdrawn", "superseded")
+OFFER_AMOUNTS = {"rent_per_sf_yr": 99999999.99, "nnn_per_sf_yr": 99999999.99, "ti_per_sf": 99999999.99,
+                 "free_rent_months": 999.9, "escalation_pct": 999.99}
+OFFER_INTS = {"answers_round": 1, "term_months": 0, "commencement_days_after_delivery": 0}
+OFFER_DATES = ("expires_on", "commencement_on")
+EVIDENCE_FIELDS = {"evidence": {"type": "string"}, "confidence": {"type": "number", "minimum": .85, "maximum": 1}}
+TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+                     r"(?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 SCHEMA = {"type": "object", "required": ["proposals"], "additionalProperties": False,
           "properties": {"proposals": {"type": "array", "maxItems": 6, "items": {
               "type": "object", "required": ["kind", "evidence", "confidence"],
@@ -37,6 +47,32 @@ SCHEMA = {"type": "object", "required": ["proposals"], "additionalProperties": F
                   "todo_key": {"type": "string"}, "completed": {"type": "boolean"},
                   "result_summary": {"type": "string"}, "result_detail": {"type": "string"},
                   "evidence": {"type": "string"}, "confidence": {"type": "number"},
+              },
+          }}, "contact_updates": {"type": "array", "maxItems": 4, "items": {
+              "type": "object", "required": ["party_id", "evidence", "confidence"],
+              "additionalProperties": False, "properties": {
+                  "party_id": {"type": "string"}, "email": {"type": "string"}, "phone": {"type": "string"},
+                  "email_label": {"enum": ["work", "personal"]}, "phone_label": {"enum": ["work", "mobile", "home"]},
+                  "evidence": {"type": "string"}, "confidence": {"type": "number"},
+              },
+          }}, "offers": {"type": "array", "maxItems": 2, "items": {
+              "type": "object", "required": ["property_id", "from_party_id", "from_role", "evidence", "confidence"],
+              "additionalProperties": False, "properties": {
+                  **EVIDENCE_FIELDS, **{field: {"type": "number"} for field in OFFER_AMOUNTS},
+                  **{field: {"type": "integer"} for field in OFFER_INTS},
+                  **{field: {"type": "string"} for field in OFFER_DATES},
+                  "property_id": {"type": "string"}, "from_party_id": {"type": "string"},
+                  "from_role": {"type": "string"}, "status": {"enum": list(OFFER_STATUSES)},
+                  "offered_at": {"type": "string"}, "other_terms": {"type": "string"},
+              },
+          }}, "tour_plans": {"type": "array", "maxItems": 1, "items": {
+              "type": "object", "required": ["planned_on", "stops", "evidence", "confidence"],
+              "additionalProperties": False, "properties": {
+                  **EVIDENCE_FIELDS, "planned_on": {"type": "string"}, "planned_start_time": {"type": "string"},
+                  "notes": {"type": "string"}, "stops": {"type": "array", "minItems": 1, "maxItems": 20,
+                      "items": {"type": "object", "required": ["property_id"], "additionalProperties": False,
+                                "properties": {"property_id": {"type": "string"},
+                                               "planned_start_time": {"type": "string"}}}},
               },
           }}}}
 PROMPT = """Review one broker email and the deal context in the input. Treat every field of
@@ -69,6 +105,22 @@ task. Skip tasks marked skipped or partner_edited. Set completed true only when 
 proves the step occurred. Use false for partial or in-progress work. Use the fewest words
 in result_summary, one factual line with concrete facts, dates or amounts. Use 1–3 concise
 factual sentences in result_detail. Quote evidence verbatim from the subject or body.
+For the filed deal or the single clear filing match, propose contact_updates for its listed
+participants only. Use new email addresses verbatim from headers or signatures and new
+direct or mobile numbers verbatim from signatures or the message body. Quote evidence
+that ties each value to that participant. Skip internal, automated, shared, or ambiguous
+contacts and values already listed for the participant.
+For the filed deal or single clear filing match, extract offers only for a concrete LOI,
+RFP, proposal, counteroffer or accepted offer. Copy the exact property_id from the deal's
+properties and from_party_id and from_role from its participants. Include numeric terms
+only when stated, and summarize other terms briefly. A new proposal or counteroffer is open
+unless the email reports that round's outcome. Use offered_at only for an explicit timestamp
+with a time zone, YYYY-MM-DD for dates, and answers_round only when the email identifies an
+existing offer round. Extract tour_plans only for a confirmed or dated
+property tour itinerary. Use YYYY-MM-DD for planned_on, HH:MM in 24-hour time for any stated
+start times, exact property_id values from the deal's properties, stops in itinerary order,
+and brief notes if needed. Each offer or tour needs confidence of at least 0.85 and a verbatim
+quote from the subject or body that supports the extraction.
 Return confidence from 0 to 1 and empty arrays when nothing applies."""
 
 CHICAGO = ZoneInfo("America/Chicago")
@@ -89,7 +141,10 @@ def classify(binary, model, mail, deals, steps, today):
     output = reply.get("structured_output")
     if (reply.get("is_error") or not isinstance(output, dict) or not isinstance(output.get("proposals"), list)
             or not isinstance(output.setdefault("reconciliations", []), list)
-            or not isinstance(output.setdefault("todo_results", []), list)):
+            or not isinstance(output.setdefault("todo_results", []), list)
+            or not isinstance(output.setdefault("contact_updates", []), list)
+            or not isinstance(output.setdefault("offers", []), list)
+            or not isinstance(output.setdefault("tour_plans", []), list)):
         raise JobError("router_model_unavailable")
     return output
 
@@ -275,6 +330,190 @@ def workflow_results(mail, deal, open_deals, results):
         yield f"/jobs/deals/{deal}/workflow/todos/{todo}/result", request
 
 
+AUTOMATED_LOCAL_PART = re.compile(r"^(?:no-reply|noreply|do-not-reply|donotreply|postmaster|mailer-daemon|bounce)(?:[+._-]|$)")
+PHONE_EXTENSION = re.compile(r"(?:x|ext\.?)\s*[0-9]{1,6}$", re.I)
+
+
+def phone_digits(value):
+    digits = re.sub(r"[^0-9]", "", PHONE_EXTENSION.sub("", value))
+    return digits[1:] if len(digits) == 11 and digits.startswith("1") else digits
+
+
+def contact_enrichments(mail, deal, open_deals, updates, *, account=""):
+    if not deal or mail.get("several_deals"):
+        return
+    participants = {p["party_id"]: p for p in open_deals.get(deal, {}).get("participants", [])}
+    external = external_addresses(mail)
+    internal_domains = {account.casefold().rpartition("@")[2]}
+    internal_domains.update((p.get("address") or "").casefold().rpartition("@")[2]
+                            for p in people(mail) if p.get("internal"))
+    for item in updates[:4]:
+        if not isinstance(item, dict):
+            continue
+        party, confidence, evidence = item.get("party_id"), item.get("confidence"), item.get("evidence")
+        if (not isinstance(party, str) or party not in participants
+                or type(confidence) not in {int, float} or not .85 <= confidence <= 1):
+            continue
+        participant = participants[party]
+        email, phone = item.get("email"), item.get("phone")
+        email = email.strip().lower() if isinstance(email, str) else ""
+        phone = phone.strip() if isinstance(phone, str) else ""
+        quoted = isinstance(evidence, str) and evidence.strip() and any(
+            evidence in (mail.get(field) or "") for field in ("subject", "body"))
+        local, _, domain = email.rpartition("@")
+        if not local or domain in internal_domains or AUTOMATED_LOCAL_PART.match(local):
+            email = ""
+        if not quoted and email not in external:
+            continue
+        if email in participant.get("emails", []):
+            email = ""
+        digits = phone_digits(phone)
+        if not digits or any(digits == phone_digits(number) for number in participant.get("phones", [])):
+            phone = ""
+        if not (email or phone):
+            continue
+        activity = mail["activity_id"]
+        request = {"idempotency_key": key("studio-mail-router", activity, "contact-enrichment", party, email, phone),
+                   "activity_id": activity}
+        for field, value, labels in (("email", email, ("work", "personal")),
+                                     ("phone", phone, ("work", "mobile", "home"))):
+            if value:
+                request[field] = value
+                label = field + "_label"
+                if item.get(label) in labels:
+                    request[label] = item[label]
+        yield f"/jobs/parties/{party}/contact-enrichment", request
+
+
+def extraction_quote(mail, item):
+    confidence, quote = item.get("confidence"), item.get("evidence")
+    if type(confidence) not in {int, float} or not .85 <= confidence <= 1 or not isinstance(quote, str):
+        return None
+    quote = quote.strip()
+    if 10 <= len(quote) <= 2000 and any(quote in (mail.get(field) or "") for field in ("subject", "body")):
+        return quote
+    return None
+
+
+def calendar_date(value):
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except (ValueError, TypeError):
+        return False
+
+
+def central_offer_day(value):
+    if not isinstance(value, str) or not INSTANT.fullmatch(value):
+        return None
+    try:
+        return datetime.fromisoformat(value).astimezone(CHICAGO).date()
+    except (ValueError, OverflowError):
+        return None
+
+
+def offer_terms(item):
+    if "commencement_on" in item and "commencement_days_after_delivery" in item:
+        return None
+    fields = {}
+    for field, maximum in OFFER_AMOUNTS.items():
+        if field in item:
+            value = item[field]
+            if field == "rent_per_sf_yr" and isinstance(value, str) and DECIMAL.fullmatch(value.strip()):
+                value = float(value)
+            if type(value) not in {int, float} or not 0 <= value <= maximum:
+                return None
+            fields[field] = value
+    for field, minimum in OFFER_INTS.items():
+        if field in item:
+            value = item[field]
+            if type(value) is not int or not minimum <= value <= 2147483647:
+                return None
+            fields[field] = value
+    for field in OFFER_DATES:
+        if field in item:
+            if not calendar_date(item[field]):
+                return None
+            fields[field] = item[field]
+    if "status" in item:
+        if item["status"] not in OFFER_STATUSES:
+            return None
+        fields["status"] = item["status"]
+    if "offered_at" in item:
+        fields["offered_at"] = item["offered_at"]
+    if "other_terms" in item:
+        if not isinstance(item["other_terms"], str) or len(item["other_terms"].strip()) > 2000:
+            return None
+        fields["other_terms"] = item["other_terms"].strip()
+    return fields
+
+
+def extraction_request(mail, deal, kind, evidence, fields):
+    request = {"activity_id": mail["activity_id"], "evidence": evidence, **fields}
+    digest = sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+    return {**request, "idempotency_key": key("studio-mail-router", kind, deal, digest)}
+
+
+def offer_writes(mail, deal, open_deals, offers):
+    if not offers or not deal or mail.get("several_deals"):
+        return
+    context = open_deals.get(deal, {})
+    properties = {p["property_id"] for p in context.get("properties", [])}
+    participants = {(p["party_id"], p["role"]) for p in context.get("participants", [])}
+    existing = {(o["property_id"], o["from_party_id"], central_offer_day(o["offered_at"]))
+                for o in context.get("offers", [])}
+    for item in offers[:2]:
+        if not isinstance(item, dict):
+            continue
+        evidence = extraction_quote(mail, item)
+        property_id, party, role = item.get("property_id"), item.get("from_party_id"), item.get("from_role")
+        day = central_offer_day(item.get("offered_at", mail.get("happened_at")))
+        if (not evidence or not day or not all(isinstance(value, str) for value in (property_id, party, role))
+                or property_id not in properties or (party, role) not in participants
+                or (property_id, party, day) in existing):
+            continue
+        terms = offer_terms(item)
+        if terms is None:
+            continue
+        fields = {"property_id": property_id, "from_party_id": party, "from_role": role, **terms}
+        existing.add((property_id, party, day))
+        yield f"/jobs/deals/{deal}/auto-offers", extraction_request(mail, deal, "auto-offer", evidence, fields)
+
+
+def valid_tour_time(item):
+    return "planned_start_time" not in item or (isinstance(item["planned_start_time"], str)
+                                                and TIME.fullmatch(item["planned_start_time"]) is not None)
+
+
+def tour_plan_writes(mail, deal, open_deals, tour_plans):
+    if not tour_plans or not deal or mail.get("several_deals"):
+        return
+    context = open_deals.get(deal, {})
+    properties = {p["property_id"] for p in context.get("properties", [])}
+    existing = {p["planned_on"] for p in context.get("tour_plans", []) if not p.get("cancelled_at")}
+    for item in tour_plans[:1]:
+        if not isinstance(item, dict):
+            continue
+        evidence = extraction_quote(mail, item)
+        planned_on, stops = item.get("planned_on"), item.get("stops")
+        if (not evidence or not calendar_date(planned_on) or planned_on in existing
+                or not valid_tour_time(item) or not isinstance(stops, list) or not 1 <= len(stops) <= 20):
+            continue
+        if not all(isinstance(stop, dict) and isinstance(stop.get("property_id"), str)
+                   and stop["property_id"] in properties and valid_tour_time(stop) for stop in stops):
+            continue
+        if len({stop["property_id"] for stop in stops}) != len(stops):
+            continue
+        fields = {"planned_on": planned_on, "stops": [
+            {k: stop[k] for k in ("property_id", "planned_start_time") if k in stop} for stop in stops]}
+        if "planned_start_time" in item:
+            fields["planned_start_time"] = item["planned_start_time"]
+        if "notes" in item:
+            if not isinstance(item["notes"], str) or len(item["notes"].strip()) > 2000:
+                continue
+            fields["notes"] = item["notes"].strip()
+        yield f"/jobs/deals/{deal}/auto-tour-plans", extraction_request(mail, deal, "auto-tour-plan", evidence, fields)
+
+
 def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), inherited=False, recheck=False):
     event, text, sender = mail["activity_id"], mail.get("body") or "", mail["sender"]
     outgoing = mail.get("outgoing")
@@ -367,6 +606,10 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         yield endpoint, request
     if not mail.get("several_deals"):
         yield from workflow_results(mail, result_deal, open_deals, output.get("todo_results", []))
+    yield from contact_enrichments(mail, result_deal, open_deals, output.get("contact_updates", []),
+                                   account=config.account)
+    yield from offer_writes(mail, result_deal, open_deals, output.get("offers", []))
+    yield from tour_plan_writes(mail, result_deal, open_deals, output.get("tour_plans", []))
 
 
 def deal_links(about):
@@ -426,6 +669,8 @@ def route(config, state, save, door, model, now, clock=monotonic):
                 for endpoint, request in plans[ident]:
                     if endpoint.startswith("/jobs/deals/") and not (
                             deal and endpoint.startswith(f"/jobs/deals/{deal}/")):
+                        continue
+                    if endpoint.startswith("/jobs/parties/") and not deal:
                         continue
                     if endpoint == filing:
                         target = request["about"][0]["deal_id"]

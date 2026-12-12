@@ -48,6 +48,14 @@ test("the router queue names the records on open steps, including closed deals a
 		insert into deal (id, name, owner_user_id) values
 			('${openDeal}', 'Example Open Deal', '${owner}'),
 			('${closedDeal}', 'Example Closed Deal', '${owner}');
+		insert into role (slug, label) values ('vendor', 'Vendor'), ('attorney', 'Attorney');
+		insert into deal_party (deal_id, party_id, role) values
+			('${openDeal}', '${party}', 'vendor'), ('${openDeal}', '${owner}', 'attorney');
+		insert into party_email (party_id, address, label) values
+			('${party}', 'work@example.net', 'work'), ('${party}', 'other@example.net', 'personal');
+		insert into party_phone (party_id, number, extension, label) values
+			('${party}', '+12025550102', null, 'work'), ('${party}', '+12025550101', null, 'mobile'),
+			('${party}', '+12025550101', '2', 'work');
 		insert into phase (slug, label) values ('closed', 'Closed');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${closedDeal}', '2026-01-01', 'closed');
 		insert into next_step (owner_party_id, deal_id, party_id, what, due_on, created_at) values
@@ -65,7 +73,27 @@ test("the router queue names the records on open steps, including closed deals a
 	assert.equal(status, 200, JSON.stringify(body));
 	assert.ok(Array.isArray(body.open_deals));
 	assert.equal(body.open_deals.length, 1);
-	assert.partialDeepStrictEqual(body.open_deals, [{ deal_id: openDeal }]);
+	assert.partialDeepStrictEqual(body.open_deals, [
+		{
+			deal_id: openDeal,
+			participants: [
+				{
+					party_id: party,
+					name: "Example Contact",
+					role: "vendor",
+					emails: ["other@example.net", "work@example.net"],
+					phones: ["+12025550101", "+12025550102"],
+				},
+				{
+					party_id: owner,
+					name: "Example Partner",
+					role: "attorney",
+					emails: [],
+					phones: [],
+				},
+			].sort((a, b) => a.party_id.localeCompare(b.party_id)),
+		},
+	]);
 	assert.partialDeepStrictEqual(body.open_steps, [
 		{
 			deal_id: openDeal,
@@ -148,4 +176,101 @@ test("the mail router queue includes applicable workflow to-dos and preserved pr
 			],
 		},
 	]);
+});
+
+test("the router queue includes sorted properties, offer rounds and tour outcomes on open deals", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID();
+	const deal = randomUUID();
+	const empty = randomUUID();
+	const closed = randomUUID();
+	const meeting = randomUUID();
+	const first = randomUUID();
+	const second = randomUUID();
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${owner}', 'example');
+		insert into deal (id, name, owner_user_id) values
+			('${deal}', 'Example Deal', '${owner}'), ('${empty}', 'Example Empty Deal', '${owner}'),
+			('${closed}', 'Example Closed Deal', '${owner}');
+		insert into phase (slug, label) values ('closed', 'Closed');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${closed}', '2026-09-01T12:00:00Z', 'closed');
+		insert into role (slug, label) values ('attorney', 'Attorney');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${owner}', 'attorney');
+		insert into property (id, address, name) values
+			('${second}', '2 Example Way', null), ('${first}', '1 Example Way', 'Example Center');
+		insert into deal_property (deal_id, property_id, created_at) values
+			('${deal}', '${second}', '2026-09-02'), ('${deal}', '${first}', '2026-09-01'),
+			('${closed}', '${second}', '2026-09-01');
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status) values
+			('${deal}', '${second}', 2, '${owner}', 'attorney', '2026-09-04T12:00:00Z', 'accepted'),
+			('${deal}', '${first}', 1, '${owner}', 'attorney', '2026-09-03T12:00:00Z', 'rejected');
+		insert into activity (id, kind, happened_at) values ('${meeting}', 'meeting', '2026-09-05T12:00:00Z');
+		insert into activity_about (activity_id, deal_id) values ('${meeting}', '${deal}');
+		with plans as (
+			insert into tour_plan (deal_id, planned_on) values
+				('${deal}', '2026-09-06'), ('${deal}', '2026-09-05'), ('${closed}', '2026-09-07')
+			returning id
+		) insert into tour_stop (tour_plan_id, property_id, position) select id, '${second}', 1 from plans;
+		update tour_plan set completed_activity_id = '${meeting}' where planned_on = '2026-09-05';
+		update tour_plan set cancelled_at = '2026-09-06T12:00:00Z' where planned_on = '2026-09-06';
+	`);
+	const [status, body] = await save(
+		{ job: "mail_capture", for_user: "example" },
+		"router-queue",
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(body));
+	assert.partialDeepStrictEqual(
+		body.open_deals,
+		[
+			{
+				deal_id: deal,
+				property: "1 Example Way",
+				properties: [
+					{
+						property_id: first,
+						address: "1 Example Way",
+						name: "Example Center",
+					},
+					{ property_id: second, address: "2 Example Way", name: null },
+				],
+				offers: [
+					{
+						round: 1,
+						property_id: first,
+						from_party_id: owner,
+						status: "rejected",
+						offered_at: "2026-09-03T12:00:00+00:00",
+					},
+					{
+						round: 2,
+						property_id: second,
+						from_party_id: owner,
+						status: "accepted",
+						offered_at: "2026-09-04T12:00:00+00:00",
+					},
+				],
+				tour_plans: [
+					{ planned_on: "2026-09-05", cancelled_at: null, completed: true },
+					{
+						planned_on: "2026-09-06",
+						cancelled_at: "2026-09-06T12:00:00+00:00",
+						completed: false,
+					},
+				],
+			},
+			{
+				deal_id: empty,
+				property: null,
+				properties: [],
+				offers: [],
+				tour_plans: [],
+			},
+		].sort((a, b) => a.deal_id.localeCompare(b.deal_id)),
+	);
 });

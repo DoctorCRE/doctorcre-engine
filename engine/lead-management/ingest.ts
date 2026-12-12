@@ -75,7 +75,7 @@ export function radarSources(tx: Transaction<DB>, enabledOnly: boolean) {
 	}>`
 		select id, name, adapter, enabled, cadence, last_run_id, last_status,
 			last_ok_at, items_last_run from lead_radar_source
-		where ${enabledOnly ? sql`enabled` : sql`true`} order by id
+		where ${enabledOnly ? sql`enabled` : sql`true`} order by id limit 100
 	`
 		.execute(tx)
 		.then(({ rows }) => rows);
@@ -96,7 +96,7 @@ function captureRows(batch: LeadRadarIngest) {
 		const source_key = input.source_key.trim();
 		const prior = normalized.get(source_key);
 		normalized.set(source_key, {
-			...input,
+			...(input.match_only && prior && !prior.match_only ? prior : input),
 			source_key,
 			signals: [...(prior?.signals ?? []), ...input.signals],
 		});
@@ -136,7 +136,7 @@ const inputRows = (rows: ReturnType<typeof captureRows>) => sql`
 	jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
 	as i(source_key text, source_row jsonb, name text, qualification text,
 		estimated_lease_on date, lease_estimate_source text, email text, phone text,
-		phone_digits text, address text, npi text, signals jsonb)`;
+		phone_digits text, address text, npi text, match_only boolean, signals jsonb)`;
 
 const existingAddress = sql`lower(btrim(coalesce(
 	c.source_row->>'street_address',
@@ -155,11 +155,17 @@ const existingPhoneDigits = sql`regexp_replace(coalesce(
 ), '\\D', '', 'g')`;
 
 const candidateMatch = (sourceId: string) => sql`
-	select c.id as existing_id, (c.source = ${sourceId} and c.source_key = i.source_key) as same_source
-	from candidate c
-	where (c.source = ${sourceId} and c.source_key = i.source_key)
-		or (
-			c.source <> ${sourceId}
+	select target.id as existing_id, exact.id is not distinct from target.id as same_source
+	from (values ((
+		select c.id from candidate c
+		where c.source = ${sourceId} and c.source_key = i.source_key limit 1
+	))) exact(id)
+	cross join lateral (values (coalesce(exact.id, (
+		select c.id from candidate c
+		where coalesce(c.source_row->>'npi', c.source_row#>>'{pool,npi}') = i.npi
+		order by c.created_at asc, c.id asc limit 1
+	), (
+		select c.id from candidate c where c.source <> ${sourceId}
 			and lower(btrim(c.name)) = lower(btrim(i.name))
 			and (
 				(i.address is not null and i.address <> '' and ${existingAddress} = i.address)
@@ -167,8 +173,9 @@ const candidateMatch = (sourceId: string) => sql`
 				or (i.phone_digits is not null and length(i.phone_digits) >= 10
 					and right(${existingPhoneDigits}, 10) = right(i.phone_digits, 10))
 			)
-		)
-	order by (c.source = ${sourceId} and c.source_key = i.source_key) desc, c.created_at asc, c.id asc
+		order by c.created_at asc, c.id asc limit 1
+	)))) target(id)
+	where target.id is not null
 	limit 1`;
 
 export async function ingestLeadRadar(
@@ -181,29 +188,41 @@ export async function ingestLeadRadar(
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`lead radar ${batch.run_key}`}, 0))`.execute(
 		tx,
 	);
+	const rows = captureRows(batch);
 	const prior = (
 		await sql<Run>`
-		select ${runColumns} from lead_radar_run where run_key = ${batch.run_key}
+		select ${runColumns} from lead_radar_run where run_key = ${batch.run_key} limit 1
 	`.execute(tx)
 	).rows[0];
 	if (prior) {
 		const { request_sha256, ...receipt } = prior;
 		if (request_sha256 !== requestHash)
 			throw new LeadManagementError(409, "run_conflict");
-		return { ...receipt, replayed: true };
+		const {
+			rows: [unmatched],
+		} = await sql<{ items_unmatched: number }>`
+			select count(*)::int as items_unmatched from ${inputRows(rows)}
+			where i.match_only and not exists (${candidateMatch(batch.source_id)})
+		`.execute(tx);
+		return {
+			...receipt,
+			items_unmatched: unmatched?.items_unmatched ?? 0,
+			replayed: true,
+		};
 	}
 
 	const source =
-		await sql`select id from lead_radar_source where id = ${batch.source_id} and enabled`.execute(
+		await sql`select id from lead_radar_source where id = ${batch.source_id} and enabled limit 1`.execute(
 			tx,
 		);
 	if (!source.rows.length) throw new LeadManagementError(422, "unknown_source");
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`lead radar source ${batch.source_id}`}, 0))`.execute(
 		tx,
 	);
-	const rows = captureRows(batch);
 	const counts = (
-		await sql<Pick<Run, "items_new" | "items_updated">>`
+		await sql<
+			Omit<Run, "run_id" | "request_sha256"> & { items_unmatched: number }
+		>`
 		with facts as (
 			select i.*, match.match_reason as reason, dup.existing_id, dup.same_source
 			from ${inputRows(rows)}
@@ -224,9 +243,9 @@ export async function ingestLeadRadar(
 				estimated_lease_on, lease_estimate_source, status, reason)
 			select ${batch.source_id}, source_key, source_row, name, qualification,
 				estimated_lease_on, lease_estimate_source, case when reason is null then 'unreviewed' else 'suppressed' end, reason
-			from facts where existing_id is null order by source_key
+			from facts where existing_id is null and match_only is not true order by source_key
 			on conflict (source, source_key) do nothing
-			returning source_key
+			returning id, source_key
 		), updated as (
 			update candidate c set
 				source_row = case when f.same_source then f.source_row else c.source_row || jsonb_strip_nulls(f.source_row) end,
@@ -236,28 +255,30 @@ export async function ingestLeadRadar(
 				lease_estimate_source = coalesce(f.lease_estimate_source, c.lease_estimate_source),
 				status = case when f.reason is null then 'unreviewed' else 'suppressed' end,
 				reason = f.reason
-			from facts f where c.id = f.existing_id and c.status = 'unreviewed'
+			from facts f where c.id = f.existing_id and c.status = 'unreviewed' and f.match_only is not true
 			returning c.id
+		), signalled as (
+			insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
+			select coalesce(f.existing_id, n.id), ${batch.source_id}, s.signal_kind, s.signal_date, s.summary, s.source_url, s.payload
+			from facts f left join inserted n on n.source_key = f.source_key
+			cross join lateral jsonb_to_recordset(f.signals)
+				as s(signal_kind text, signal_date date, summary text, source_url text, payload jsonb)
+			where coalesce(f.existing_id, n.id) is not null
+			on conflict do nothing
+			returning 1
 		)
 		select (select count(*)::int from inserted) as items_new,
-			(select count(*)::int from updated) as items_updated
+			(select count(*)::int from updated) as items_updated,
+			(select count(*)::int from signalled) as signals_added,
+			(select count(*)::int from facts where match_only and existing_id is null) as items_unmatched
 	`.execute(tx)
 	).rows[0];
-	const signals = await sql`
-		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
-		select target.existing_id, ${batch.source_id}, s.signal_kind, s.signal_date, s.summary, s.source_url, s.payload
-		from ${inputRows(rows)}
-		join lateral (${candidateMatch(batch.source_id)}) target on true
-		cross join lateral jsonb_to_recordset(i.signals)
-			as s(signal_kind text, signal_date date, summary text, source_url text, payload jsonb)
-		on conflict do nothing
-	`.execute(tx);
 	const receipt = (
 		await sql<Run>`
 		insert into lead_radar_run (run_key, source_id, request_sha256, started_at, finished_at,
 			items_new, items_updated, signals_added)
 		values (${batch.run_key}, ${batch.source_id}, ${requestHash}, ${batch.started_at}, ${batch.finished_at},
-			${counts?.items_new ?? 0}, ${counts?.items_updated ?? 0}, ${Number(signals.numAffectedRows ?? 0)})
+			${counts?.items_new ?? 0}, ${counts?.items_updated ?? 0}, ${counts?.signals_added ?? 0})
 		on conflict (run_key) do nothing
 		returning ${runColumns}
 	`.execute(tx)
@@ -269,7 +290,11 @@ export async function ingestLeadRadar(
 		where id = ${batch.source_id} and (last_ok_at is null or last_ok_at <= ${batch.finished_at})`.execute(
 		tx,
 	);
-	return { ...result, replayed: false };
+	return {
+		...result,
+		items_unmatched: counts?.items_unmatched ?? 0,
+		replayed: false,
+	};
 }
 
 const emailCheck = z
@@ -294,20 +319,3 @@ const emailCheck = z
 export const emailChecksSchema = z.strictObject({
 	checks: z.array(emailCheck).max(LEAD_RADAR_BATCH_LIMIT),
 });
-
-export async function saveEmailChecks(
-	tx: Transaction<DB>,
-	{ checks }: z.infer<typeof emailChecksSchema>,
-) {
-	const result = await sql`
-		insert into candidate_email_check (email, status, provider, checked_at, mx_host, reason)
-		select distinct on (email) email, status, provider, checked_at, mx_host, reason
-		from jsonb_to_recordset(${JSON.stringify(checks)}::jsonb)
-			as c(email text, status text, provider text, checked_at timestamptz, mx_host text, reason text)
-		order by email, checked_at desc, status, provider, mx_host, reason
-		on conflict (email) do update set status = excluded.status, provider = excluded.provider,
-			checked_at = excluded.checked_at, mx_host = excluded.mx_host, reason = excluded.reason
-		where candidate_email_check.checked_at <= excluded.checked_at
-	`.execute(tx);
-	return { updated: Number(result.numAffectedRows ?? 0) };
-}
