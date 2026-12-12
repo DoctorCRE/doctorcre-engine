@@ -10,6 +10,7 @@ export function routeLeads(
     getQuiet?: () => unknown;
     getReasons?: (args: unknown) => unknown;
     getDetail?: (row: ReturnType<typeof lead> | undefined, args: { correspondence_cursor?: unknown }) => unknown;
+    saveLead?: (leadId: string, args: Record<string, unknown>) => Response | Promise<Response>;
   },
 ): Promise<void>;
 
