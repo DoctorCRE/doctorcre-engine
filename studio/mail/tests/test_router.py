@@ -152,6 +152,81 @@ class DealFilingTests(unittest.TestCase):
             "thread": [{**prior, "conversation_id": None}]}, owned()))
 
 
+SITE = "Example Smiles would also like a third location at 300 Cedar Road next spring."
+THIRD_SITE_BODY = f"Thanks for the update on 12 Elm St. {SITE}"
+SITE_CHOICES = [
+    {"kind": "deal", "id": DEAL, "name": "Example Smiles - Elm Street", "passage": "Thanks for the update on 12 Elm St.", "score": 3},
+    {"kind": "new_engagement", "id": None, "name": "300 Cedar Road", "passage": SITE, "score": 2},
+]
+
+
+class NewEngagementTests(unittest.TestCase):
+    def third_site(self, **fields):
+        return {**email(body=THIRD_SITE_BODY), "filing_choices": SITE_CHOICES, "filing_review": True, **fields}
+
+    def test_a_clear_deal_match_with_a_new_site_goes_to_review_with_the_exact_passage(self):
+        row = {**FILE_ROW, "evidence": THIRD_SITE_BODY}
+        rows = writes(self.third_site(), owned(parties=[CLIENT]), proposals=[row])
+        self.assertEqual([(path, body["kind"], body.get("deal_id"), body["evidence"]) for path, body in rows],
+                         [("/jobs/proposals", "file_to_deal", DEAL, THIRD_SITE_BODY),
+                          ("/jobs/proposals", "possible_new_deal", None, SITE)])
+
+    def test_the_same_deal_match_without_competing_choices_still_files_directly(self):
+        mail = self.third_site(filing_choices=SITE_CHOICES[:1], filing_review=False)
+        [(path, _)] = writes(mail, owned(parties=[CLIENT]), proposals=[{**FILE_ROW, "evidence": THIRD_SITE_BODY}])
+        self.assertEqual(path, ABOUT_PATH)
+
+    def test_two_competing_deals_never_file_directly(self):
+        choices = [SITE_CHOICES[0], {**SITE_CHOICES[0], "id": STEP, "score": 3}]
+        rows = writes(self.third_site(filing_choices=choices), owned(parties=[CLIENT]),
+                      proposals=[{**FILE_ROW, "evidence": THIRD_SITE_BODY}])
+        self.assertEqual([path for path, _ in rows], ["/jobs/proposals"])
+
+    def test_the_new_engagement_replays_with_one_key_per_passage(self):
+        first = writes(self.third_site(), {}, proposals=[])
+        self.assertEqual(first, writes(self.third_site(), {}, proposals=[]))
+        [(_, request)] = first
+        other = SITE.replace("300 Cedar Road", "9 Birch Road")
+        [(_, changed)] = writes(self.third_site(filing_choices=[{**SITE_CHOICES[1], "passage": other}],
+                                                body=other), {}, proposals=[])
+        self.assertNotEqual(request["idempotency_key"], changed["idempotency_key"])
+
+    def test_a_replay_after_lost_state_posts_the_same_prospect_request(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        mail = {**self.third_site(), "mailbox_user": CONFIG.owner}
+        posted = []
+        for _ in range(2):
+            door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())},
+                             "/jobs/proposals": lambda payload: Reply(200, {})})
+            self.assertTrue(route(CONFIG, {}, lambda: None, door, lambda *_: {"proposals": []}, NOW))
+            posted.append([payload for _, path, payload in door.calls if path == "/jobs/proposals"])
+        self.assertEqual(len(posted[0]), 1)
+        self.assertEqual(posted[0], posted[1])
+
+    def test_a_model_suggested_new_deal_is_not_duplicated(self):
+        row = {"kind": "possible_new_deal", "evidence": SITE, "confidence": .9}
+        rows = writes(self.third_site(), {}, proposals=[row])
+        self.assertEqual(kinds(rows), ["possible_new_deal"])
+
+    def test_sent_mail_and_filed_mail_offer_no_new_engagement(self):
+        for fields in ({"outgoing": True}, {"deal_id": DEAL}, {"several_deals": True}, {"lead_source": True}):
+            with self.subTest(fields=fields):
+                self.assertEqual(writes(self.third_site(**fields), owned(), proposals=[]), [])
+
+    def test_a_partner_copied_without_a_to_line_gets_no_reply_or_step(self):
+        mail = email(to=(), cc=(ACCOUNT,), deal=DEAL)
+        self.assertEqual(writes(mail, owned()), [])
+
+    def test_thread_siblings_stay_separate_when_the_thread_names_two_deals(self):
+        prior = {**email(), "activity_id": OTHER_STEP, "deal_id": DEAL, "conversation_id": "example-thread",
+                 "happened_at": "2026-12-01T15:00:00+00:00"}
+        elsewhere = {**prior, "activity_id": STEP, "deal_id": CLIENT}
+        mail = {**email(), "conversation_id": "example-thread", "thread": [prior, elsewhere]}
+        deals = {**owned(), **owned(deal=CLIENT)}
+        self.assertIsNone(thread_predecessor(mail, deals))
+        self.assertEqual(thread_predecessor({**mail, "thread": [prior]}, deals), prior)
+
+
 class WorkflowResultTests(unittest.TestCase):
     def setUp(self):
         self.deals = owned(mine=False)

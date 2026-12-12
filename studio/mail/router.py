@@ -226,15 +226,27 @@ def has_competing_open_deal(mail, open_deals, target_deal):
                for deal_id, deal in open_deals.items())
 
 
+def filing_review(mail):
+    return bool(mail.get("filing_review"))
+
+
+def new_engagement(mail):
+    return next((c for c in mail.get("filing_choices") or [] if c.get("kind") == "new_engagement"), None)
+
+
 def to_addresses(mail):
     return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "to"]
+
+
+def cc_addresses(mail):
+    return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "cc"]
 
 
 def home_refusals(config, mail, open_deals, open_steps, settled):
     to = to_addresses(mail)
     alone = to == [config.account]
     sender = (mail["sender"].get("address") or "").casefold()
-    copied = to and config.account not in to
+    copied = config.account not in to and (to or config.account in cc_addresses(mail))
     partner_led = mail["sender"].get("internal") and sender != config.account and not alone
     if not mail.get("outgoing") and (copied or partner_led):
         return {"next_step", "reply_draft"}
@@ -514,6 +526,17 @@ def tour_plan_writes(mail, deal, open_deals, tour_plans):
         yield f"/jobs/deals/{deal}/auto-tour-plans", extraction_request(mail, deal, "auto-tour-plan", evidence, fields)
 
 
+def new_engagement_write(mail, event, sent, seen):
+    choice = new_engagement(mail)
+    passage = (choice or {}).get("passage")
+    if (not passage or sent or "possible_new_deal" in seen or mail.get("deal_id") or mail.get("several_deals")
+            or mail.get("lead_source") or passage not in f"{mail.get('subject') or ''}\n{mail.get('body') or ''}"):
+        return
+    digest = sha256(passage.encode()).hexdigest()
+    yield "/jobs/proposals", {"activity_id": event, "evidence": passage[:2000], "kind": "possible_new_deal",
+                              "idempotency_key": key("studio-mail-router", event, "new-engagement", digest)}
+
+
 def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), inherited=False, recheck=False):
     event, text, sender = mail["activity_id"], mail.get("body") or "", mail["sender"]
     outgoing = mail.get("outgoing")
@@ -587,7 +610,8 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
                 and item.get("deal_id") in open_deals and item["deal_id"] not in mail.get("suppressed_deal_ids", [])):
             target_deal = item["deal_id"]
             high_confidence = confidence >= .85
-            if high_confidence and not has_competing_open_deal(mail, open_deals, target_deal):
+            if (high_confidence and not filing_review(mail)
+                    and not has_competing_open_deal(mail, open_deals, target_deal)):
                 result_deal = target_deal
                 seen.add(kind)
                 yield f"/jobs/activities/{event}/about", {
@@ -604,6 +628,7 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         seen.add(kind)
         request.setdefault("idempotency_key", key("studio-mail-router", event, kind, request.get("deal_id", "")))
         yield endpoint, request
+    yield from new_engagement_write(mail, event, partner_sent or outgoing, seen)
     if not mail.get("several_deals"):
         yield from workflow_results(mail, result_deal, open_deals, output.get("todo_results", []))
     yield from contact_enrichments(mail, result_deal, open_deals, output.get("contact_updates", []),

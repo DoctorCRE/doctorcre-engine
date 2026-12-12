@@ -1,8 +1,13 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql } from "kysely";
 import { z } from "zod";
+import {
+	needsFilingReview,
+	rankFilingChoices,
+} from "./activity/link-ladder.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
+import { sourceInMailbox } from "./home-email-thread.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import { isUuid } from "./request-shape.ts";
@@ -17,6 +22,42 @@ const queueQuery = z.strictObject({
 	limit: pagingNumber.pipe(z.int().min(1).max(200)).default(25),
 	after: z.string().refine(isUuid).optional(),
 });
+
+const queuedDeals = z.array(
+	z.object({
+		deal_id: z.string(),
+		name: z.string(),
+		client_name: z.string().nullable(),
+		properties: z.array(
+			z.object({ address: z.string().nullable(), name: z.string().nullable() }),
+		),
+	}),
+);
+const queuedText = z.object({ subject: z.string(), body: z.string() });
+
+// Ranked places to file each email, so a router that cannot pick one never files by guess.
+function withFilingChoices(answer: JsonObject): JsonObject {
+	const deals = queuedDeals.safeParse(answer.open_deals);
+	if (!deals.success || !Array.isArray(answer.emails)) return answer;
+	return {
+		...answer,
+		emails: answer.emails.map((email) => {
+			const text = queuedText.safeParse(email);
+			if (!text.success || typeof email !== "object" || !email) return email;
+			const filing_choices = rankFilingChoices({
+				text: `${text.data.subject}\n${text.data.body}`,
+				deals: deals.data,
+				vendors: [],
+				leads: [],
+			});
+			return {
+				...email,
+				filing_choices,
+				filing_review: needsFilingReview(filing_choices),
+			};
+		}),
+	};
+}
 
 export const routerQueue = new Hono<NextSaveEnv>().get(
 	"/router-queue",
@@ -110,6 +151,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     from activity old join email prior on prior.activity_id = old.id
     join activity_about aa on aa.activity_id = old.id and aa.deal_id is not null
     join page current_mail on old.happened_at < current_mail.happened_at
+     and ${sourceInMailbox(sql.ref("old.id"), user.id)}
      and (prior.conversation_id = current_mail.conversation_id or
       (prior.conversation_id is null and current_mail.conversation_id is null
        and old.happened_at >= current_mail.happened_at - interval '30 days'
@@ -170,7 +212,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     'next_cursor', case when (select count(*) from queued_mail) > ${limit} then (select id from page order by happened_at desc, id desc limit 1) end) as answer`.execute(
 						tx,
 					);
-					return rows[0]?.answer ?? {};
+					return withFilingChoices(rows[0]?.answer ?? {});
 				}),
 			);
 		} catch (error) {

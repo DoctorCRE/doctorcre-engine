@@ -117,3 +117,198 @@ export function linkLadder({
 				rule: compound.length ? "compound" : "client",
 			};
 }
+
+type FilingDealOption = {
+	deal_id: string;
+	name: string;
+	client_name: string | null;
+	properties: { address: string | null; name: string | null }[];
+};
+type FilingNamedRecord = { id: string; name: string };
+export type FilingChoice = {
+	kind: "deal" | "vendor" | "lead" | "new_engagement";
+	id: string | null;
+	name: string;
+	passage: string;
+	score: number;
+};
+
+const STREET_TYPES: Record<string, string> = {
+	st: "street",
+	ave: "avenue",
+	rd: "road",
+	blvd: "boulevard",
+	dr: "drive",
+	ln: "lane",
+	pkwy: "parkway",
+	ct: "court",
+	pl: "place",
+	hwy: "highway",
+};
+const STREET_TYPE_WORDS = [
+	...Object.keys(STREET_TYPES),
+	...Object.values(STREET_TYPES),
+	"way",
+].join("|");
+const STREET_ADDRESS = new RegExp(
+	`\\b\\d{1,6}\\s+(?:[A-Za-z0-9'.]+\\s+){1,3}?(?:${STREET_TYPE_WORDS})\\b`,
+	"gi",
+);
+const LEGAL_SUFFIX =
+	/\b(?:llc|inc|corp|co|ltd|pllc|pc|pa|lp|group|partners)\b/g;
+const ADDRESS_SCORE = 3;
+const NAME_SCORE = 1;
+const NEW_SITE_SCORE = 2;
+
+const words = (text: string) =>
+	text
+		.toLowerCase()
+		.replace(/[^a-z0-9\s]/g, " ")
+		.split(/\s+/)
+		.filter(Boolean);
+
+function normalizedStreet(address: string) {
+	const [street = ""] = address.split(",");
+	return words(street)
+		.map((word) => STREET_TYPES[word] ?? word)
+		.join(" ");
+}
+
+// A brand reads the same with or without its legal suffix or a trailing site name.
+function brandAliases(name: string | null) {
+	if (!name) return [];
+	const [brand = ""] = name.split(/\s+[-–—]\s+/);
+	return [
+		...new Set(
+			[name, brand].map((alias) =>
+				words(alias.replace(LEGAL_SUFFIX, " ")).join(" "),
+			),
+		),
+	].filter((alias) => alias.length >= 4);
+}
+
+function passagesOf(text: string) {
+	return text
+		.split(/(?<=[.!?])\s+|\n+/)
+		.map((passage) => passage.trim())
+		.filter(Boolean);
+}
+
+const mentions = (passage: string, alias: string) =>
+	` ${words(passage).join(" ")} `.includes(` ${alias} `);
+const streetsIn = (passage: string) =>
+	[...passage.matchAll(STREET_ADDRESS)].map(([address]) =>
+		normalizedStreet(address),
+	);
+
+// The first passage with the highest score, or null when none scores.
+function strongest(passages: string[], score: (passage: string) => number) {
+	let found: { passage: string; score: number } | null = null;
+	for (const passage of passages) {
+		const points = score(passage);
+		if (points > (found?.score ?? 0)) found = { passage, score: points };
+	}
+	return found;
+}
+
+const nameScore = (aliases: string[]) => (passage: string) =>
+	aliases.some((alias) => mentions(passage, alias)) ? NAME_SCORE : 0;
+
+const streetsOf = (deal: FilingDealOption) =>
+	deal.properties.flatMap(({ address }) =>
+		address ? [normalizedStreet(address)] : [],
+	);
+
+function dealChoice(deal: FilingDealOption, passages: string[]) {
+	const streets = streetsOf(deal);
+	const top =
+		strongest(passages, (passage) =>
+			streetsIn(passage).some((street) => streets.includes(street))
+				? ADDRESS_SCORE
+				: 0,
+		) ??
+		strongest(
+			passages,
+			nameScore([
+				...brandAliases(deal.client_name),
+				...brandAliases(deal.name),
+			]),
+		);
+	return top
+		? [{ kind: "deal", id: deal.deal_id, name: deal.name, ...top } as const]
+		: [];
+}
+
+function recordChoice(
+	kind: "vendor" | "lead",
+	record: FilingNamedRecord,
+	passages: string[],
+) {
+	const found = strongest(passages, nameScore(brandAliases(record.name)));
+	return found ? [{ kind, id: record.id, name: record.name, ...found }] : [];
+}
+
+function newSiteChoices(passages: string[], known: Set<string>) {
+	const seen = new Set(known);
+	return passages.flatMap((passage) =>
+		[...passage.matchAll(STREET_ADDRESS)].flatMap(([address]) => {
+			const street = normalizedStreet(address);
+			if (seen.has(street)) return [];
+			seen.add(street);
+			return [
+				{
+					kind: "new_engagement",
+					id: null,
+					name: address,
+					passage,
+					score: NEW_SITE_SCORE,
+				} as const,
+			];
+		}),
+	);
+}
+
+// Ranks where one email could be filed. Nothing here files automatically.
+export function rankFilingChoices({
+	text,
+	deals,
+	vendors,
+	leads,
+}: {
+	text: string;
+	deals: FilingDealOption[];
+	vendors: FilingNamedRecord[];
+	leads: FilingNamedRecord[];
+}): FilingChoice[] {
+	const passages = passagesOf(text);
+	const choices: FilingChoice[] = [
+		...deals.flatMap((deal) => dealChoice(deal, passages)),
+		...vendors.flatMap((vendor) => recordChoice("vendor", vendor, passages)),
+		...leads.flatMap((lead) => recordChoice("lead", lead, passages)),
+		...newSiteChoices(passages, new Set(deals.flatMap(streetsOf))),
+	];
+	const [first] = passages;
+	if (!choices.length && first)
+		choices.push({
+			kind: "new_engagement",
+			id: null,
+			name: "New engagement",
+			passage: first,
+			score: 0,
+		});
+	return choices
+		.map((choice, index) => ({ choice, index }))
+		.sort(
+			(a, b) =>
+				b.choice.score - a.choice.score ||
+				passages.indexOf(a.choice.passage) -
+					passages.indexOf(b.choice.passage) ||
+				a.index - b.index,
+		)
+		.map(({ choice }) => choice);
+}
+
+// Competing locations, or a site no open deal covers, always go to a person.
+export const needsFilingReview = (choices: FilingChoice[]) =>
+	choices.some(({ kind }) => kind === "new_engagement") ||
+	choices.filter(({ kind }) => kind === "deal").length > 1;
