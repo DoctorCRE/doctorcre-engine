@@ -202,7 +202,8 @@ function parseDetail(value: Record<string, unknown>) {
   });
   const dropped = value.state === "dropped" ? parseDrop(value.dropped) : null;
   const completed = value.completed_follow_up == null ? null : parseStep(value.completed_follow_up);
-  return { ...parseProspect(value), notes, dropped, completed };
+  const stage = typeof value.stage === "string" ? value.stage : null;
+  return { ...parseProspect(value), notes, dropped, completed, stage };
 }
 
 function parseDrop(value: unknown) {
@@ -213,7 +214,7 @@ function parseDrop(value: unknown) {
 
 type Detail = ReturnType<typeof parseDetail>;
 function refreshNotes(current: Detail, incoming: Detail): Detail {
-  if (Boolean(current.dropped) !== Boolean(incoming.dropped)) return incoming;
+  if (current.stage !== incoming.stage || Boolean(current.dropped) !== Boolean(incoming.dropped)) return incoming;
   // Keep the edit versions from the opened prospect until an explicit reload or save.
   return { ...current, notes: incoming.notes, latest_note: incoming.latest_note, dropped: incoming.dropped };
 }
@@ -326,15 +327,17 @@ function ProspectDetail({
   const linkedStep = useRef<HTMLLIElement>(null);
   const [revision, update] = useState(0);
   const detailPath = `${prospectsPath}/${id}`;
+  const [initialReadPath] = useState(() => (convert ? `${detailPath}?convert=1` : detailPath));
   const { value: row, unavailable } = useProspectRead(
     client.prospectRequest,
-    stepId && uuid.test(stepId) ? `${detailPath}?step=${stepId}` : detailPath,
+    stepId && uuid.test(stepId) ? `${detailPath}?step=${stepId}` : initialReadPath,
     revision,
     parseDetail,
     refreshNotes,
   );
   const loaded = row !== undefined;
   const canSave = filters.canSave && !row?.dropped;
+  const canManage = canSave && row?.stage !== "qualified";
   const followUpsInView = row?.completed ? [row.completed, ...row.follow_ups] : (row?.follow_ups ?? []);
   useEffect(() => {
     dialog.current?.showModal();
@@ -351,6 +354,7 @@ function ProspectDetail({
     converting.current = false;
     const url = new URL(location.href);
     url.searchParams.delete("convert");
+    if (row.stage === "qualified") url.searchParams.delete("prospect");
     history.replaceState(history.state, "", url);
     turnIntoDeal(row);
   }, [row, canSave, filters.actor, turnIntoDeal]);
@@ -383,7 +387,7 @@ function ProspectDetail({
         {row && (
           <>
             {row.dropped && <p>{dropCaption(row.dropped)}</p>}
-            {canSave && <ProspectNote id={id} client={client} saved={saved} />}
+            {canManage && <ProspectNote id={id} client={client} saved={saved} />}
             <p>
               How found ·{" "}
               {row.how_found && Object.hasOwn(howFound, row.how_found) ? howFound[row.how_found] : "Unknown"}
@@ -415,7 +419,7 @@ function ProspectDetail({
             ) : (
               <p>No follow-up set</p>
             )}
-            {canSave && filters.actor && (
+            {canManage && filters.actor && (
               <ProspectFollowUp
                 id={id}
                 client={client}
@@ -424,7 +428,7 @@ function ProspectDetail({
                 reload={reload}
               />
             )}
-            {canSave && filters.actor && (
+            {canManage && filters.actor && (
               <ManageProspect
                 row={row}
                 actor={filters.actor}

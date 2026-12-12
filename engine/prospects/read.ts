@@ -13,6 +13,7 @@ import {
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../request-shape.ts";
 import { type StepOrigin, selectStepsWithOrigin } from "../step-origin.ts";
+import { conversionStages, prospectStages } from "./membership.ts";
 
 type Note = {
 	activity_id: string;
@@ -38,6 +39,7 @@ export type FollowUp = StepOrigin & {
 type Prospect = {
 	party_id: string;
 	name: string;
+	stage: string;
 	kind: "person" | "company";
 	how_found: string;
 	owner: string | null;
@@ -50,9 +52,6 @@ type Prospect = {
 	dropped: Drop | null;
 };
 
-const isProspect = sql<boolean>`r.stage = 'opportunity'
-	and not exists (select from deal_party d where d.party_id = r.party_id)`;
-
 export function prospectQuery(
 	db: Transaction<DB>,
 	{
@@ -60,13 +59,17 @@ export function prospectQuery(
 		owner = "all",
 		includeDropped = false,
 		stepId = null,
+		stages = prospectStages,
 	}: {
 		partyId?: string | null;
 		owner?: string;
 		includeDropped?: boolean;
 		stepId?: string | null;
+		stages?: readonly string[];
 	} = {},
 ) {
+	const isProspect = sql<boolean>`r.stage in (${sql.join(stages)})
+		and not exists (select from deal_party d where d.party_id = r.party_id)`;
 	const qualifies = includeDropped
 		? sql<boolean>`(${isProspect} or archive.changed_at is not null)`
 		: isProspect;
@@ -102,7 +105,7 @@ export function prospectQuery(
 			? sql`null::jsonb`
 			: sql`(select to_jsonb(s) from (${steps.where("s.id", "=", stepId).where("s.status", "=", "done")}) s)`;
 	return sql<Prospect>`
-		select p.id as party_id, p.name, p.kind, p.how_found, owner.slug as owner,
+		select p.id as party_id, p.name, p.kind, p.how_found, r.stage, owner.slug as owner,
 			r.needs_attention, coalesce(history.change_id, 0)::float8 as change_id,
 			notes.items as notes, follow_ups.items as follow_ups, history.entered_at,
 			${completed} as completed_follow_up,
@@ -169,6 +172,7 @@ const prospectCard =
 		completed_follow_up: _completedFollowUp,
 		entered_at: _enteredAt,
 		dropped: _drop,
+		stage: _stage,
 		...prospect
 	}: Prospect) => {
 		const note = notes[0];
@@ -206,14 +210,14 @@ export const prospectReads = new Hono<DatabaseEnv>()
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["party_id"] }),
 			);
-		const [stepId = null, ...extra] = new URL(c.req.url).searchParams.getAll(
-			"step",
-		);
+		const params = new URL(c.req.url).searchParams;
+		const [stepId = null, ...extra] = params.getAll("step");
 		if (stepId !== null && (extra.length || !isUuid(stepId)))
 			return refuse(
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["step"] }),
 			);
+		const convert = stepId === null && params.get("convert") === "1";
 		return answerNextRead(c, "read-prospects", async (db) => {
 			const {
 				rows: [row],
@@ -221,12 +225,14 @@ export const prospectReads = new Hono<DatabaseEnv>()
 				partyId,
 				includeDropped: true,
 				stepId,
+				stages: convert ? conversionStages : prospectStages,
 			}).execute(db);
 			if (!row) return new Refusal(404, "not_found");
 			const names = await followUpNames(db, [row]);
 			const completed = row.completed_follow_up;
 			return {
 				...prospectCard(names)(row),
+				...(convert && { stage: row.stage }),
 				notes: row.notes,
 				...(stepId !== null && {
 					completed_follow_up: completed && titled(names)(completed),

@@ -46,7 +46,7 @@ before(async () => {
 			('${oldest}', 'lead', 'opportunity', null, false, '2024-01-01'),
 			('${recentlyMoved}', 'lead', 'qualified', null, false, '2001-01-01'),
 			('${onDeal}', 'lead', 'opportunity', null, false, '2024-01-01'),
-			('${qualified}', 'lead', 'qualified', null, false, '2024-01-01');
+			('${qualified}', 'lead', 'qualified', '${dellId}', false, '2024-01-01');
 		update party_role set stage = 'opportunity' where party_id = '${recentlyMoved}' and role = 'lead';
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joeId}');
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${onDeal}', 'client_contact');
@@ -61,7 +61,7 @@ before(async () => {
 		insert into activity (id, kind, from_party_id, happened_at, summary) values
 			('${note}', 'note', '${dellId}', '2024-02-01', E'Newest note\\nMore text'),
 			('${olderNote}', 'note', '${joeId}', '2023-11-30', 'Older note');
-		insert into activity_about (activity_id, party_id) values ('${note}', '${earlier}'), ('${olderNote}', '${earlier}'), ('${note}', '${newest}'), ('${olderNote}', '${newest}');
+		insert into activity_about (activity_id, party_id) values ('${note}', '${earlier}'), ('${olderNote}', '${earlier}'), ('${note}', '${newest}'), ('${olderNote}', '${newest}'), ('${note}', '${qualified}'), ('${olderNote}', '${qualified}');
 		with imported as (
 			insert into activity (kind, happened_at, summary) values
 				('note', '2024-02-03', 'roster L-101'),
@@ -103,6 +103,40 @@ function steps(prospect: unknown) {
 	assert.ok(Array.isArray(followUps));
 	return followUps.map((step) => field(step, "what"));
 }
+
+test("the Leads conversion read prefills a Qualified lead without opening it to prospect management", async () => {
+	const path = `prospects/${qualified}`;
+	const read = (path: string) => request(joe, path, { method: "GET" });
+	assert.equal((await read(path)).status, 404);
+	const response = await read(`${path}?convert=1`);
+	assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(await response.json(), {
+		stage: "qualified",
+		party_id: qualified,
+		name: "Example Person",
+		owner: "dell",
+		latest_note: {
+			summary: "Newest note\nMore text",
+			by: "dell",
+			at: "2024-02-01T00:00:00+00:00",
+		},
+	});
+	assert.equal((await read(`prospects/${earlier}?convert=1`)).status, 200);
+	assert.equal((await read(`prospects/${onDeal}?convert=1`)).status, 404);
+	for (const [action, fields] of [
+		[
+			"changes",
+			{ seen_change_id: 0, fields: { owner: "joe", needs_attention: true } },
+		],
+		["drop", { reason: "Example reason" }],
+	] as const) {
+		const [status, answer] = await save(joe, `${path}/${action}`, {
+			idempotency_key: randomUUID(),
+			...fields,
+		});
+		assert.deepEqual([status, answer.error], [409, "not_a_prospect"]);
+	}
+});
 
 test("lane includes only eligible leads and orders attention, follow-up date, then newest", async () => {
 	for (const [filter, expected] of [
