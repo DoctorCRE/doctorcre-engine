@@ -196,39 +196,45 @@ function phoneInBody(body: string, number: string) {
 	);
 }
 
+function evidenceOf(candidate: Candidate, { body, header_matches }: Source) {
+	if (candidate.channel === "phone")
+		return phoneInBody(body, candidate.value) ? "body" : "none";
+	if (header_matches) return "header";
+	return body.toLowerCase().match(bodyAddress)?.includes(candidate.value)
+		? "body"
+		: "none";
+}
+
+function verdictOf(
+	candidate: Candidate,
+	state: ContactState | undefined,
+	evidence: Evidence,
+): Verdict {
+	if (!state?.valid) return "invalid";
+	if (
+		state.internal ||
+		(candidate.channel === "email" && automatedSender.test(candidate.value))
+	)
+		return "internal_or_automated";
+	if (evidence === "none") return "not_in_email";
+	if (state.other_party) return "held_by_other_party";
+	return state.already_present ? "already_present" : "new";
+}
+
 // What the mail says about a channel and what the records already hold, with nothing changed.
 async function assess(
 	tx: Transaction<DB>,
 	party_id: string,
 	candidate: Candidate,
-	{ body, header_matches }: Source,
+	source: Source,
 ) {
-	const isEmail = candidate.channel === "email";
-	const state = isEmail
-		? await emailState(tx, party_id, candidate.value)
-		: await phoneState(tx, party_id, candidate);
-	const evidence: Evidence = !isEmail
-		? phoneInBody(body, candidate.value)
-			? "body"
-			: "none"
-		: header_matches
-			? "header"
-			: body.toLowerCase().match(bodyAddress)?.includes(candidate.value)
-				? "body"
-				: "none";
-	const verdict: Verdict = !state?.valid
-		? "invalid"
-		: state.internal || (isEmail && automatedSender.test(candidate.value))
-			? "internal_or_automated"
-			: evidence === "none"
-				? "not_in_email"
-				: state.other_party
-					? "held_by_other_party"
-					: state.already_present
-						? "already_present"
-						: "new";
+	const state =
+		candidate.channel === "email"
+			? await emailState(tx, party_id, candidate.value)
+			: await phoneState(tx, party_id, candidate);
+	const evidence = evidenceOf(candidate, source);
 	return {
-		verdict,
+		verdict: verdictOf(candidate, state, evidence),
 		evidence,
 		has_primary: state?.has_primary ?? false,
 		present: state?.already_present ?? false,
@@ -526,6 +532,7 @@ const holders = (
 		)
 		.orderBy("name")
 		.orderBy("id")
+		.limit(10)
 		.execute();
 
 async function reviewChannels(
