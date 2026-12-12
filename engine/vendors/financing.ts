@@ -47,7 +47,7 @@ export type Referral = {
 	confirmed: boolean;
 };
 
-export const RECONFIRM_WITH_LENDER =
+const RECONFIRM_WITH_LENDER =
 	"Dated lender terms. Do not quote any figure as current. Ask the lender to reconfirm them.";
 export const NO_COMMITMENT =
 	"Sourced program terms are not a commitment to lend. Do not tell the client financing is approved, committed or assured.";
@@ -64,7 +64,7 @@ const INTRODUCTION_REVIEW =
 	"Draft each specialist introduction on its own. A partner approves it before it is sent.";
 
 // A term never checked has no date to stand on, so it is as dated as one past its check.
-export const isDatedTerm = ({ freshness }: Pick<LenderTerm, "freshness">) =>
+const isDatedTerm = ({ freshness }: Pick<LenderTerm, "freshness">) =>
 	freshness === null || freshness.stale;
 
 export function withDatedTermsWithheld<T extends Figures>(
@@ -106,7 +106,7 @@ function sizeFit(dealValue: number | null, current: LenderTerm[]): Fit {
 const marketFit = (market: LenderCandidate["market"]): Fit =>
 	market === "inside" ? "match" : market === "outside" ? "mismatch" : "unknown";
 
-export type LenderProgram<T> = {
+type LenderProgram<T> = {
 	loan_program: string;
 	terms: T[];
 	reconfirm: string | null;

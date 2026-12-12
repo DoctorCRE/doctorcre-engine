@@ -323,7 +323,10 @@ async function dealFinancing(
 	const { need, candidates, referrals } = await readFinancingContext(db, deal);
 	const { items } = await matchingRevisions(db, { deal_id: deal }, null, false);
 	const terms = items.filter(({ kind }) => kind === "lender_term");
-	const brief = financingBrief(matchLenders(need, candidates, terms), referrals);
+	const brief = financingBrief(
+		matchLenders(need, candidates, terms),
+		referrals,
+	);
 	return {
 		...brief,
 		lenders: brief.lenders.map((lender) => ({
@@ -790,7 +793,9 @@ export async function readDocKnowledge(
 			scope_needs_review,
 			...(deal &&
 				filters.topic === "financing" &&
-				!query.cursor && { financing: await dealFinancing(db, deal, remember) }),
+				!query.cursor && {
+					financing: await dealFinancing(db, deal, remember),
+				}),
 		};
 	}
 

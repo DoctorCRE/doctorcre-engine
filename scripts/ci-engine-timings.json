@@ -331,6 +331,7 @@
 		"engine/uptime/worker.test.ts": 49,
 		"engine/vendors/corporate.test.ts": 1942,
 		"engine/vendors/email-thread.test.ts": 315,
+		"engine/vendors/financing.test.ts": 150,
 		"engine/vendors/meetings.test.ts": 689,
 		"engine/vendors/next-read.test.ts": 916,
 		"engine/vendors/read.test.ts": 1857,

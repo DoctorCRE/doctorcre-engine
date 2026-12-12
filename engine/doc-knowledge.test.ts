@@ -589,7 +589,10 @@ test("Doc never quotes a dated or expired lender program and asks for a reconfir
 		topicSlug: "financing",
 	});
 	const { credential } = await issue(owner);
-	const request = send(credential, await claim(owner, { kind: "deal", id: deal }));
+	const request = send(
+		credential,
+		await claim(owner, { kind: "deal", id: deal }),
+	);
 	const { items, unavailable_ids } = await tool(
 		request,
 		"read_knowledge_items",
@@ -600,7 +603,8 @@ test("Doc never quotes a dated or expired lender program and asks for a reconfir
 		item_id: dated.id,
 		amount: null,
 		notes: null,
-		reconfirm: "Dated lender terms. Do not quote any figure as current. Ask the lender to reconfirm them.",
+		reconfirm:
+			"Dated lender terms. Do not quote any figure as current. Ask the lender to reconfirm them.",
 	});
 	const { result, text } = await financingOf(request);
 	assert.equal(result.financing.status, "lenders_matched");
@@ -614,7 +618,10 @@ test("Doc never quotes a dated or expired lender program and asks for a reconfir
 
 test("Doc asks to verify financing when no lender matches and never assumes cash", async () => {
 	const { credential } = await issue(owner);
-	const request = send(credential, await claim(owner, { kind: "deal", id: deal }));
+	const request = send(
+		credential,
+		await claim(owner, { kind: "deal", id: deal }),
+	);
 	const { result } = await financingOf(request);
 	assert.partialDeepStrictEqual(result.financing, {
 		status: "verify_financing",
@@ -622,7 +629,11 @@ test("Doc asks to verify financing when no lender matches and never assumes cash
 			"No lender is matched to this deal. Verify how the client will finance the purchase. Do not assume an all-cash purchase.",
 		],
 		lenders: [],
-		pfs_request: { template_key: "financials", channel: "secure_exchange", review: "partner" },
+		pfs_request: {
+			template_key: "financials",
+			channel: "secure_exchange",
+			review: "partner",
+		},
 	});
 });
 
@@ -642,9 +653,76 @@ test("Doc keeps another client's lender terms and name out of financing", async 
 		clientScope: rival,
 	});
 	const { credential } = await issue(owner);
-	const request = send(credential, await claim(owner, { kind: "deal", id: deal }));
+	const request = send(
+		credential,
+		await claim(owner, { kind: "deal", id: deal }),
+	);
 	const { result, text } = await financingOf(request);
 	assert.deepEqual(result.financing.lenders[0].programs[0].terms, []);
-	for (const leaked of [private_term.id, "250000", "Example Rival Clinic", rival])
+	for (const leaked of [
+		private_term.id,
+		"250000",
+		"Example Rival Clinic",
+		rival,
+	])
 		assert.equal(text.includes(leaked), false, leaked);
+});
+
+test("Doc matches lenders to the client's vertical and lists recorded introductions", async () => {
+	await seedLender();
+	const {
+		rows: [first, second],
+	} = await db.query<{ label: string }>(
+		"select label from practice_type order by slug limit 2",
+	);
+	assert.ok(first && second);
+	const mismatch = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into client_vertical (party_id, vertical) values ('${client}', '${first.label}');
+		insert into vendor_vertical (party_id, vertical) values ('${vendor}', '${first.label}');
+		insert into party (id, kind, name, how_found) values ('${mismatch}', 'company', 'Example Mismatch Bank', 'referral');
+		insert into party_role (party_id, role) values ('${mismatch}', 'vendor');
+		insert into vendor_loan_program (party_id, loan_program) values ('${mismatch}', 'Other Program');
+		insert into vendor_vertical (party_id, vertical) values ('${mismatch}', '${second.label}');
+		insert into introduction (vendor_id, made_by, introduced_party_id, introduced_on, deal_id)
+		values ('${vendor}', 'vendor', '${client}', current_date, '${deal}');
+		commit;
+	`);
+	const current = await revision({
+		kind: "lender_term",
+		topicSlug: "financing",
+	});
+	const { credential } = await issue(owner);
+	const request = send(
+		credential,
+		await claim(owner, { kind: "deal", id: deal }),
+	);
+	const { result } = await financingOf(request);
+	assert.deepEqual(
+		result.financing.lenders.map(({ name }: { name: string }) => name),
+		["Example Lender"],
+	);
+	assert.partialDeepStrictEqual(result.financing.lenders[0].programs, [
+		{
+			loan_program: "Example Program",
+			reconfirm: null,
+			terms: [
+				{
+					item_id: current.id,
+					amount: "250000",
+					evidence: { source: `knowledge:${current.id}:1` },
+				},
+			],
+		},
+	]);
+	assert.deepEqual(result.financing.lenders[0].fit, {
+		vertical: "match",
+		geography: "unknown",
+		size: "unknown",
+	});
+	assert.partialDeepStrictEqual(result.financing.introductions, [
+		{ vendor_id: vendor, name: "Example Lender", standing: "introduced" },
+	]);
 });
