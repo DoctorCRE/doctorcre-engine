@@ -439,7 +439,7 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
     line: parseFloat(getComputedStyle(node).lineHeight),
   }));
   assert.equal(order.height, order.line, "the order note takes one line on a phone");
-  assert.ok(layout.firstRow.top - order.height <= 412, `first row starts at ${layout.firstRow.top}px`);
+  assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
   assert.ok(layout.segments.every(({ box }) => box.height >= 44));

@@ -184,7 +184,7 @@
   clip-path: none;
 }
 #invoiceOrder {
-  margin: 0 var(--space-5);
+  margin: var(--space-1) var(--space-5);
   color: var(--fg-3);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
@@ -383,7 +383,7 @@
   #invoicePhoneTabs { padding-inline: var(--space-4); border-block-end: 1px solid var(--line-1); }
   .invoice-workspace { block-size: auto; }
   .invoice-ledger { display: block; }
-  #invoiceOrder { margin-inline: var(--space-4); }
+  #invoiceOrder { margin: var(--space-2) var(--space-4); }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }
   .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
   .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: var(--space-2) var(--space-4); }
