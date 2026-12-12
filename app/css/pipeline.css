@@ -501,6 +501,19 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 #panelTitle:focus { outline: none; }
 /* The deal's name is the page title, beside the way back to Deals. */
 .workspace-open .deal-crumb h1 { min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+#previewDealPortal { flex: none; white-space: nowrap; font-size: var(--font-size-body); }
+#previewDealPortal:focus-visible { outline-offset: -2px; }
+#previewDealPortal .portal-short { display: none; }
+@media (max-width: 650px) {
+  #previewDealPortal { flex-direction: column; gap: 2px; inline-size: 44px; min-block-size: 44px; padding: 0; }
+  #previewDealPortal span:first-of-type { display: none; }
+  #previewDealPortal .portal-short { display: inline; font-size: var(--font-size-small); line-height: 1.2; }
+}
+.deal-overview-dialog:has([data-preview-contact]) { max-inline-size: 26rem; }
+.deal-overview-dialog:has([data-preview-contact]) .dialog-body { gap: var(--space-1); padding: var(--space-2); }
+.deal-overview-dialog:has([data-preview-contact]) .v2-menu-item { display: grid; justify-content: stretch; gap: var(--space-1); text-align: start; overflow-wrap: anywhere; padding-block: var(--space-2); }
+.deal-overview-dialog:has([data-preview-contact]) small { font-size: var(--font-size-small); color: var(--fg-2); font-weight: var(--font-weight-regular); }
+
 /* The deal page band: the tabs, then the facts, on the sheet with one hairline under it. */
 /* The tabs start on the content's left edge. */
 .deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); min-block-size: 40px; padding: var(--space-1) 0; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }

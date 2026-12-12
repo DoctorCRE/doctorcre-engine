@@ -279,8 +279,15 @@ test("legacy parity is exact, private to partners, and releases only after Match
 	});
 	assert.equal((await inspect(deal, 2, { decision: "try" })).status, 400);
 	assert.equal((await open(website)).status, 404);
+	const published = async () => {
+		const home = await open(`/deals/${deal}`);
+		return (await home.json<{ deal: { has_website: boolean } }>()).deal
+			.has_website;
+	};
+	assert.equal(await published(), false);
 	const approved = await inspect(deal, 2, { decision: "matches" });
 	assert.equal(approved.status, 200, await approved.clone().text());
+	assert.equal(await published(), true);
 	const { href } = await approved.json<{ href: string }>();
 	assert.match(href, /^\/w\/[\da-f-]{36}$/);
 	assert.deepEqual(
@@ -350,6 +357,7 @@ test("legacy parity is exact, private to partners, and releases only after Match
 			preview: true,
 			name: "Example Contact",
 			app_origin: partnerOrigin,
+			deals: [{ id: deal, has_website: true }],
 		},
 	});
 	const reactionRows = await portalTransaction(

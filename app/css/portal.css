@@ -1,211 +1,473 @@
 @import url("/css/scroll-motion.css");
 
+* { box-sizing: border-box; }
 body {
+  --gutter: clamp(16px, 4vw, 32px);
+  --page-width: 70rem;
+  --tint: color-mix(in srgb, var(--accent) 11%, var(--surface-1));
   margin: 0;
   background: var(--ground);
   color: var(--fg);
-  font: var(--font-weight-regular) 1rem / 1.55 var(--font-text);
-}
-
-.portal-card,
-.portal-content {
-  box-sizing: border-box;
-  padding: clamp(1rem, 5vw, 2rem);
-  margin-inline: auto;
-}
-
-.portal-card {
-  max-width: 30rem;
-  margin-block: clamp(1rem, 9vh, 6rem);
-  background: var(--surface-1);
-  border: 1px solid var(--hairline-strong);
-  border-radius: 1rem;
-}
-
-.portal-content {
-  max-width: 64rem;
-}
-
-.portal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: .75rem clamp(1rem, 5vw, 2rem);
-  gap: 1rem;
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--hairline);
-}
-
-.portal-brand {
-  color: var(--fg);
-  font-weight: var(--font-weight-strong);
-  margin-block: 0;
-}
-
-h1 {
-  font-size: var(--font-size-4);
-  line-height: 1.2;
-  margin: .5rem 0 1.25rem;
-}
-
-.portal-card form:not([hidden]) {
-  display: grid;
-  gap: .75rem;
-}
-
-input, button, a {
-  box-sizing: border-box;
-  font: inherit;
-}
-
-input[type="email"], button, .portal-primary, .portal-header a {
-  min-height: 44px;
-}
-
-input[type="email"], button, .portal-primary {
-  padding: .5rem .75rem;
-  border: 1px solid var(--hairline-strong);
-  border-radius: .45rem;
-  background: var(--surface-2);
-  color: var(--fg);
-}
-
-button, .portal-primary {
-  cursor: pointer;
-  font-weight: var(--font-weight-strong);
-}
-
-.portal-primary, .portal-header a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.portal-primary {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
-  text-decoration: none;
-}
-
-.portal-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
-:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 3px;
-}
-
-button:disabled {
-  opacity: .55;
-  cursor: default;
-}
-
-#portal-status:empty {
-  display: none;
-}
-
-#portal-retry p {
-  color: var(--fg-muted);
-}
-
-.portal-content a:not(.portal-primary),
-.portal-deal-switcher a,
-.portal-preview-banner a {
-  color: var(--fg);
-}
-
-.portal-preview-banner {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: .25rem 1rem;
-  padding: .75rem clamp(1rem, 5vw, 2rem);
-  color: var(--fg);
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--hairline-strong);
-}
-
-.portal-preview-banner p,
-.portal-thread p {
-  margin-block: 0;
-}
-
-.portal-deal-switcher {
-  max-width: 64rem;
-  margin-inline: auto;
-  padding-inline: clamp(1rem, 5vw, 2rem);
-}
-
-.portal-deal-switcher ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  list-style: none;
-  padding: 0;
-}
-
-/* On a phone the deals sit in one row that slides sideways. */
-@media (max-width: 40rem) {
-  .portal-deal-switcher ul {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .portal-deal-switcher li {
-    flex: none;
-  }
-}
-
-.portal-deal-switcher a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding-inline: .75rem;
-}
-
-.portal-deal-switcher [aria-current="page"] {
-  background: var(--surface-2);
-  border-radius: .45rem;
-  font-weight: var(--font-weight-strong);
-}
-
-.portal-thread {
-  display: grid;
-  gap: .75rem;
-  list-style: none;
-  padding: 0;
-}
-
-.portal-thread li,
-.portal-content form:has(#portal-message-body) {
-  display: grid;
-  gap: .5rem;
-  padding: 1rem;
-  background: var(--surface-1);
-  border: 1px solid var(--hairline-strong);
-  border-radius: .45rem;
+  font: var(--font-weight-regular) var(--font-size-body) / 1.5 var(--font-text);
+  letter-spacing: var(--tracking-body);
   overflow-wrap: anywhere;
 }
 
-#portal-message-body {
-  box-sizing: border-box;
-  width: 100%;
-  padding: .75rem;
+h1, h2, h3, p, ul, ol, dl, dd, fieldset { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1, h2, h3, strong, .step-title { font-weight: var(--font-weight-strong); line-height: 1.35; }
+h1, .step-title { font-size: var(--font-size-figure); letter-spacing: var(--tracking-figure); }
+h1 { margin-bottom: 20px; }
+h2 { font-size: var(--font-size-title); }
+h3 { font-size: inherit; }
+a { color: inherit; text-underline-offset: .2em; }
+a:hover, summary:hover { color: var(--accent-ink); }
+svg { flex-shrink: 0; }
+small, .muted, .portal-name, .step-meta, .portal-back, .portal-thread li p:first-child {
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+}
+a, button, summary { transition: background-color var(--duration-hover), color var(--duration-hover); }
+:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+button, input, textarea {
+  min-width: 0;
   font: inherit;
-  color: var(--fg);
   background: var(--surface-2);
+  color: var(--fg);
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-2);
+  padding: 8px 12px;
+}
+label, summary, legend { font-weight: var(--font-weight-medium); }
+input, textarea { width: 100%; }
+textarea { display: block; resize: vertical; }
+label :is(textarea, input) { margin-top: 4px; }
+button, .portal-primary, summary { cursor: pointer; }
+button, .portal-primary, .portal-brand, .portal-back, summary, .portal-deal-switcher a, .portal-preview-banner a {
+  min-height: 44px;
+}
+button, .portal-primary {
   border: 1px solid var(--hairline-strong);
-  border-radius: .45rem;
-  resize: vertical;
+  font-weight: var(--font-weight-medium);
+  border-radius: var(--radius-2);
+}
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled, input:disabled, textarea:disabled { cursor: default; opacity: .72; }
+.portal-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+  text-decoration: none;
+  font-weight: var(--font-weight-strong);
+}
+.portal-primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
+summary { padding-block: 12px; }
+fieldset { border: none; min-inline-size: 0; }
+legend { padding: 0; }
+[role="status"]:empty { display: none; }
+
+.portal-width, .portal-content, .portal-deal-switcher {
+  width: min(100%, var(--page-width));
+  padding-inline: var(--gutter);
+  margin-inline: auto;
+}
+.portal-card, .portal-panel, .deal-status > section, .portal-step, .portal-content article,
+.portal-content form[data-portal-message], .portal-thread li, .portal-content .empty-state {
+  background: var(--surface-1);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--radius-4);
+  padding: var(--space-5);
+}
+.portal-card {
+  width: min(100% - 32px, 28rem);
+  margin: clamp(16px, 10vh, 96px) auto;
+  padding: var(--gutter);
+  box-shadow: var(--shadow-raised);
+}
+.portal-card h1 { margin: 24px 0 12px; }
+.portal-card form:not([hidden]), #portal-retry { margin-top: 16px; }
+.portal-card form:not([hidden]) { display: grid; gap: 12px; }
+.portal-card p:not(.portal-brand) { margin-block: 12px; font-size: var(--font-size-body); }
+#portal-retry p { color: var(--fg-muted); }
+.portal-card input { min-height: 44px; }
+
+/* The client and preview share one set of navigation links at every width. */
+.portal-header, .portal-sections { border-bottom: 1px solid var(--hairline); background: var(--surface-1); }
+.portal-header .portal-width, .portal-preview-banner .portal-width, .portal-brand,
+.portal-sections .portal-width, .portal-sections a, .portal-deal-switcher ul, .portal-deal-switcher a,
+.portal-back, .step-meta, .step-meta span, .portal-step h2, #portal-dates, .deal-links a, .section-symbol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.portal-header .portal-width { min-height: 60px; gap: 16px; }
+.portal-header button { background: transparent; min-height: max(32px, var(--touch)); padding-block: 4px; white-space: nowrap; }
+.portal-brand {
+  margin-right: auto;
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  text-decoration: none;
+  letter-spacing: var(--tracking-figure);
+  white-space: nowrap;
+}
+.portal-brand::before {
+  content: "";
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: url("/public-shell/icons/dealroom.svg") center / cover;
+}
+.portal-brand span {
+  font-size: var(--font-size-body);
+  font-weight: 400;
+  color: var(--fg-muted);
+  letter-spacing: var(--tracking-body);
+  padding-left: 16px;
+  margin-left: 8px;
+  border-left: 1px solid var(--hairline-strong);
+}
+.portal-name { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.portal-preview-banner {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: var(--tint);
+  color: var(--accent-ink);
+  font-size: var(--font-size-small);
+}
+.portal-preview-banner .portal-width { min-height: 44px; }
+.portal-preview-banner span { border-left: 1px solid currentColor; padding-left: 8px; white-space: nowrap; }
+.portal-preview-banner a { margin-left: auto; display: inline-flex; align-items: center; white-space: nowrap; }
+.portal-preview-banner a:hover { color: var(--fg); }
+.portal-sections .portal-width { gap: 24px; }
+.portal-sections a {
+  text-decoration: none;
+  color: var(--fg-muted);
+  position: relative;
+  min-height: 48px;
+  font-weight: 500;
+}
+.portal-sections a:hover, .portal-sections [aria-current] { color: var(--fg); }
+.portal-sections a[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  border-radius: var(--radius-round);
+  background: var(--accent-mark);
+}
+.portal-sections a[aria-current] svg { color: var(--accent-ink); }
+.portal-sections .compact { display: none; }
+.portal-deal-switcher ul { padding: 8px 4px; overflow-x: auto; }
+.portal-deal-switcher li { flex: none; max-width: 100%; }
+.portal-deal-switcher a { padding: 8px 16px; border-radius: var(--radius-2); }
+.portal-deal-switcher [aria-current] { text-decoration: none; background: var(--surface-1); font-weight: 600; }
+.portal-content .portal-deal-switcher { padding: 0; }
+.portal-content .portal-deal-switcher ul {
+  display: grid;
+  padding: 0;
+  gap: 12px;
+  overflow: visible;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+.portal-content .portal-deal-switcher a {
+  min-height: 68px;
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-3);
+  font-size: var(--font-size-title);
+  text-decoration: none;
+  font-weight: 500;
+}
+.portal-content .portal-deal-switcher a::after { content: "→"; margin-left: auto; }
+.closed-notice { margin-bottom: 20px; color: var(--fg-muted); }
+.portal-back { width: fit-content; margin-top: -12px; text-decoration: none; }
+.portal-back::before { content: "←"; }
+.portal-content { padding-block: 28px 48px; }
+@media (min-width: 761px) and (min-height: 460px) {
+  .portal-page { display: flex; flex-direction: column; height: 100dvh; }
+  .portal-page > :not(main) { flex: none; }
+  .portal-content { overflow-y: auto; overscroll-behavior: contain; }
 }
 
-.portal-content img {
-  max-width: 100%;
-  height: auto;
+/* Deal home */
+.portal-dashboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.portal-step {
+  grid-column: 1 / -1;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 28px 38% 28px 28px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface-1));
+}
+.portal-step::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: 40%;
+  background: var(--accent-ink);
+  opacity: .52;
+  mask: url("/portal/clinic.svg") no-repeat center right / contain;
+}
+.portal-step h2 { color: var(--accent-ink); font-size: var(--font-size-body); }
+.step-title { margin-top: 12px; }
+.step-meta { margin-top: 8px; gap: 4px 20px; flex-wrap: wrap; font-size: var(--font-size-body); }
+.step-meta svg { width: 16px; height: 16px; }
+.portal-step .portal-primary { margin-top: 20px; }
+.portal-step .portal-primary svg { width: 18px; }
+.deal-status { display: grid; gap: 20px; grid-column: 2; grid-row: 2; }
+.deal-status p { margin-top: 12px; }
+.deal-status p.muted { margin-top: 4px; }
+.portal-phase { font-size: var(--font-size-title); font-weight: 500; }
+.portal-phase::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 10px 1px 3px;
+  background: var(--ok);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 14%, transparent);
+  border-radius: 50%;
+}
+.deal-status ul { margin-top: 12px; }
+.deal-status li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding-block: 12px; }
+.deal-status li + li, .deal-links li + li, .shared-files li + li { border-top: 1px solid var(--hairline); }
+.deal-status li:last-child { padding-bottom: 0; }
+.deal-status time { color: var(--fg-muted); }
+.deal-links { margin: 8px -12px -12px; }
+.deal-links li, .shared-files li { margin-inline: 12px; }
+.deal-links a {
+  gap: 12px;
+  margin-inline: -12px;
+  min-height: 60px;
+  padding: 10px 12px;
+  border-radius: var(--radius-3);
+  color: var(--fg-muted);
+  text-decoration: none;
+}
+.deal-links a:hover { background: var(--hover); color: var(--fg); }
+.section-symbol {
+  background: var(--fill);
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-3);
+}
+.section-name { margin-right: auto; font-weight: 500; color: var(--fg); }
+.section-name small { display: block; font-weight: 400; }
+.portal-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 4px 8px;
+  color: var(--accent-ink);
+  background: var(--tint);
+  border-radius: var(--radius-2);
+  font-size: var(--font-size-small);
+  font-weight: 500;
+}
+
+/* Requests and shared documents */
+.portal-documents, .portal-conversation, .shortlist, .portal-tours, .site-properties {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.portal-documents section, .portal-content article, .portal-tours h2, .request-title,
+.portal-content form[data-portal-message], .preview-composer, .portal-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.portal-content article { gap: 8px; }
+.request-title, .portal-tours h2 { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.request-title { justify-content: space-between; }
+.request-title h3 { font-size: var(--font-size-title); }
+[data-portal-upload] {
+  margin-top: 8px;
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  flex-wrap: wrap;
+}
+[data-portal-upload] label { font-size: var(--font-size-small); color: var(--fg-muted); min-width: 0; flex: 1 1 200px; }
+input[type="file"] { padding: 4px; min-height: 44px; border-style: dashed; }
+input::file-selector-button {
+  border: none;
+  border-radius: var(--radius-1);
+  padding: 8px;
+  background: var(--fill);
+  font: inherit;
+  color: var(--fg);
+  margin-right: 8px;
+  cursor: pointer;
+}
+input::file-selector-button:hover { background: var(--pressed); }
+.shared-files.portal-panel { padding: 4px 12px; }
+.shared-files li {
+  display: grid;
+  position: relative;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  column-gap: 12px;
+  padding-block: 12px;
+}
+.shared-files .section-symbol, .shared-files li > svg { grid-row: 1 / 3; }
+.shared-files li > svg { grid-column: 3; color: var(--fg-muted); }
+.shared-files a {
+  text-decoration: none;
+  font-weight: 500;
+}
+.shared-files a::after { content: ""; position: absolute; inset: 0 -12px; border-radius: var(--radius-2); }
+.shared-files a:hover::after { background: var(--hover); }
+.shared-files img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+
+/* Shared properties and tour stops */
+.portal-content .portal-media { width: 100%; order: -1; margin-bottom: 8px; border-radius: var(--radius-3); }
+.portal-media img { width: 100%; max-height: 18rem; object-fit: contain; }
+.space-cost, .site-properties dl, .shortlist form, .portal-tours form {
+  border-top: 1px solid var(--hairline);
+  padding-top: 16px;
+  margin-top: 8px;
+}
+.space-cost strong { font-size: var(--font-size-figure); }
+.space-cost p { margin-top: 4px; }
+.shortlist fieldset { padding-top: 8px; }
+.reactions { display: flex; gap: 8px; flex-wrap: wrap; }
+.reactions button { flex: 1; white-space: nowrap; }
+.reactions button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+details p + p, .portal-content article > ul > li + li { margin-top: 12px; }
+.portal-content article > ul { font-size: var(--font-size-small); color: var(--fg-muted); }
+.site-properties li { align-self: stretch; }
+.site-properties article { height: 100%; }
+.site-properties dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; }
+.site-properties dl:empty { display: none; }
+.site-properties dt { color: var(--fg-muted); }
+.site-properties dd { font-weight: 500; }
+.portal-tours ol { counter-reset: stop; }
+.portal-tours ol li { position: relative; padding: 8px 0 0 40px; }
+.portal-tours ol li::before {
+  counter-increment: stop;
+  content: counter(stop);
+  position: absolute;
+  left: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--fill);
+  width: 28px;
+  height: 28px;
+  font-weight: 600;
+}
+.portal-tours ol li + li { border-top: 1px solid var(--hairline); padding-top: 16px; }
+.portal-tours strong { display: block; }
+.portal-tours ol a { display: inline-flex; align-items: center; min-height: 44px; }
+.portal-tours details { margin-bottom: 8px; }
+.portal-tours button { margin: 4px 4px 4px 0; }
+
+/* Messages */
+.portal-conversation { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+.portal-thread { gap: 16px; }
+.portal-thread li { padding: 16px; }
+.portal-thread li p:first-child { margin-bottom: 8px; }
+.portal-thread li strong { color: var(--fg); }
+.portal-thread li time { display: block; margin-top: 2px; }
+.portal-thread p strong + strong { color: var(--accent-ink); }
+.portal-thread li.broker { margin-right: 8%; border-bottom-left-radius: var(--radius-1); }
+.portal-thread li.client { margin-left: 8%; border-bottom-right-radius: var(--radius-1); background: var(--tint); }
+#portal-message-thread .portal-badge { margin-bottom: 12px; }
+.portal-conversation > :last-child { position: sticky; top: 8px; }
+.preview-composer .muted {
+  border-radius: var(--radius-2);
+  border: 1px solid var(--field-border);
+  padding: 8px 12px;
+  min-height: calc(4.5 * var(--font-size-body) + 18px);
+}
+
+@media (max-width: 940px) {
+  .portal-sections .portal-width { justify-content: space-between; gap: 8px; }
+  .portal-sections a { gap: 4px; }
+}
+@media (max-width: 760px) {
+  .portal-page:has(.portal-sections) { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  html { scroll-padding-block: 72px calc(72px + env(safe-area-inset-bottom)); }
+  .portal-header .portal-width { min-height: 56px; gap: 8px; }
+  .portal-header button { min-height: 44px; border-color: transparent; background: none; padding-inline: 4px; }
+  .portal-header .portal-brand span, .portal-sections .wide { display: none; }
+  .portal-preview-banner .portal-width { padding-block: 4px; gap: 4px 8px; flex-wrap: wrap; }
+  .portal-preview-banner strong { flex: 1 1 140px; }
+  .portal-preview-banner span { border: 0; padding: 0; }
+  .portal-preview-banner a { text-decoration: underline; }
+  .portal-sections {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--z-sticky);
+    border-top: 1px solid var(--hairline-strong);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .portal-sections .portal-width { gap: 0; padding: 0 4px; }
+  .portal-sections a {
+    min-width: 44px;
+    min-height: 60px;
+    flex: 1 1 auto;
+    justify-content: center;
+    flex-direction: column;
+    font-size: var(--font-size-small);
+    gap: 4px;
+  }
+  .portal-sections a[aria-current]::after { inset: 0 12px auto; }
+  .portal-sections .compact { display: inline; }
+  .portal-content { padding-block: 20px 28px; }
+  .portal-panel, .deal-status > section, .portal-step, .portal-content article,
+  .portal-content form[data-portal-message], .portal-content .empty-state { padding: 16px; }
+  .portal-dashboard, .portal-documents, .shortlist, .portal-tours, .site-properties, .portal-conversation {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .portal-step { padding: 20px 16px; }
+  .portal-step::before { display: none; }
+  .step-title { font-size: var(--font-size-title); }
+  .step-meta { font-size: var(--font-size-small); }
+  .deal-status { grid-row: auto; grid-column: 1; gap: 16px; }
+  .deal-status section:first-child { display: flex; align-items: baseline; gap: 8px 16px; flex-wrap: wrap; }
+  .deal-status section:first-child p { margin-top: 0; }
+  .deal-status section:first-child h2 { margin-right: auto; }
+  .deal-links a { padding-inline: 8px; gap: 8px; margin-inline: -8px; min-height: 64px; }
+  .deal-links .portal-badge { flex-shrink: 0; }
+  .portal-conversation > :last-child { position: static; }
+  .portal-badge { font-size: var(--font-size-small); }
+}
+@media (max-width: 420px) {
+  .portal-name { display: none; }
+  .portal-preview-banner .portal-width { display: grid; grid-template-columns: 1fr auto; }
+  .portal-preview-banner svg { display: none; }
+  .portal-preview-banner strong { grid-row: 1 / 3; }
+  .portal-preview-banner span { margin-left: auto; }
+  .portal-preview-banner a { min-height: 32px; }
+  .portal-step .portal-primary { width: 100%; }
+  .deal-links .section-symbol { width: 28px; height: 28px; }
+  .deal-links .section-symbol svg { width: 16px; }
+  .deal-links .portal-badge { padding-inline: 4px; }
+  .reactions button { padding-inline: 6px; }
+  .portal-tours button { width: 100%; }
+}
+@media (max-width: 360px) {
+  .portal-sections a { font-size: 12px; }
+  .deal-links a > svg { display: none; }
 }

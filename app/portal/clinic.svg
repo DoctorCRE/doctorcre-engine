@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 210" fill="none" stroke="#000" stroke-linejoin="round">
+  <defs>
+    <g id="bay">
+      <path d="M0 0H22V30H0Z" fill="#000" fill-opacity=".09"/>
+      <path d="M2 30V2H22M11 2V30M2 9H22" stroke-width=".65"/>
+    </g>
+    <g id="floor">
+      <use href="#bay"/><use href="#bay" x="26"/><use href="#bay" x="52"/><use href="#bay" x="78"/>
+    </g>
+    <g id="tree">
+      <path d="M0 0V-43M0-21l9-9M0-15l-13-12M0-32l-6-7"/>
+      <path d="M-7-10q-20-2-12-20-5-8 4-14-1-9 10-10 8-18 18 3 10 2 6 16 14 18-7 24Q8-8-7-10Z" fill="#000" fill-opacity=".05"/>
+    </g>
+  </defs>
+  <g stroke-width=".7" opacity=".52">
+    <path d="M0 194h460M44 189h388M68 201h243M125 105V51h64V30h53V17h10v16M331 82V53h34v-9h20v69M384 69h47v80M34 152V89h46v37M69 78h113M152 38h109M216 0v210M332 13v190M452 131H318M290 195h198"/>
+    <circle cx="124" cy="100" r="62"/>
+  </g>
+  <path d="M74 184V72l145-39 115 35v33M219 33v153M74 80l145-38 115 33M74 115l145-26 115 25M74 152l145-19 24 4M82 183V81" stroke-width="1.5"/>
+  <g transform="matrix(1.25 -.27 0 1.14 88 81)"><use href="#floor"/></g>
+  <g transform="matrix(1.25 -.18 0 1.14 88 119)"><use href="#floor"/></g>
+  <g transform="matrix(1.25 -.09 0 1.14 88 157)"><use href="#floor"/></g>
+  <g transform="matrix(1 .26 0 1.15 226 49)"><use href="#floor"/></g>
+  <path d="M228 135V98l96 21M244 189v-76l47-8 114 18v64M291 105v84M244 137l47-4 114 11M251 188v-47l33-3v50m-16-49v49M291 113l114 16M304 120v10m7-9v10m7-9v10"/>
+  <g transform="matrix(.98 .068 0 1.24 299 140)"><use href="#floor"/></g>
+  <path d="M229 142l56-5 23 2-9 6-70 3ZM233 148v40m60-42v43m-65 3h86m-69 4h52M117 187l119-2 191 4" stroke-width="1.5"/>
+  <use href="#tree" x="47" y="191"/><use href="#tree" x="96" y="192"/>
+  <use href="#tree" x="394" y="194"/><use href="#tree" x="427" y="188"/>
+</svg>
