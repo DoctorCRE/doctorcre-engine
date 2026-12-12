@@ -18,6 +18,10 @@ Clicking a day chooses it and the reading pane beside the grid lists every event
 
 Keep the chosen day and the last successful result after a failed refresh and offer Retry. A signed-out view clears private data. Dates with an unreadable day stay reachable from the band rather than being assigned a day.
 
+## Meeting prep on Home
+
+A current Outlook meeting linked to one open deal shows Central time, the partner’s recorded meeting outcomes from the last 30 days, and confirmed open deadlines overdue or due in the next 14 days. Prep flags changed times, calendar overlaps and missing information. An invitation cannot establish another attendee’s availability. A cancelled or superseded occurrence cannot cover a reminder. Booking and invitations stay in Outlook.
+
 ## Critical dates
 
 Open a proposal on its deal to confirm or resolve it. Calendar labels proposals and counts them in the period's events.

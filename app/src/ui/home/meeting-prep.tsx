@@ -30,6 +30,29 @@ export function MeetingPrepDetails({ prep }: { prep: MeetingPrepBrief }) {
   return (
     <div className="home-meeting-prep">
       <p className="home-prep-summary">{prep.summary}</p>
+      <PrepSection title="Check before the meeting">
+        {(prep.checks ?? []).map((check) => (
+          <li key={check}>{check}</li>
+        ))}
+      </PrepSection>
+      <PrepSection title="Confirmed deadlines">
+        {(prep.deadlines ?? []).map(({ id, label, due_on }) => (
+          <li key={id}>
+            <p>
+              <a href={`/deals?${new URLSearchParams({ deal: prep.deal_id, critical_date: id })}`}>{label}</a>
+            </p>
+            <PrepDate at={due_on} due />
+          </li>
+        ))}
+      </PrepSection>
+      <PrepSection title="Recorded meeting outcomes">
+        {(prep.meeting_outcomes ?? []).map(({ activity_id, at, text }) => (
+          <li key={activity_id}>
+            <p>{text}</p>
+            <PrepDate at={at} />
+          </li>
+        ))}
+      </PrepSection>
       <PrepSection title="Talking points">
         {prep.talking_points.map(({ step_id, what, due_on }) => (
           <li key={step_id}>

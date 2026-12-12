@@ -80,25 +80,31 @@ const shared = meeting(
 	[{ name: "Sam Shared", email: "sam.shared@example.test" }],
 );
 
-const agenda = (...items: object[]) =>
+const agenda = (observedAt: string, ...items: object[]) =>
 	JSON.stringify({
 		schema: "carr-calendar-agenda.v1",
-		observed_at: central("13", "08:00"),
+		observed_at: observedAt,
 		warnings: [],
 		follow_up_reviews: [],
 		items,
 	});
-async function storeAgenda(user: string, ...items: object[]) {
+async function storeAgendaObservedAt(
+	user: string,
+	observedAt: string,
+	...items: object[]
+) {
 	await db.query(
 		"begin; select set_config('engine.job', 'mail_capture', true)",
 	);
 	await db.query(
 		`insert into calendar_agenda (user_id, observed_at, snapshot) values ($1, $2, $3)
 		on conflict (user_id) do update set snapshot = excluded.snapshot`,
-		[user, central("13", "08:00"), agenda(...items)],
+		[user, observedAt, agenda(observedAt, ...items)],
 	);
 	await db.query("commit");
 }
+const storeAgenda = (user: string, ...items: object[]) =>
+	storeAgendaObservedAt(user, central("13", "08:00"), ...items);
 
 before(async () => {
 	await setup();
@@ -311,6 +317,30 @@ test("an overdue check-in covered by tomorrow's meeting stays in Your Moves tagg
 	assert.deepEqual(rows, [{ status: "open" }]);
 });
 
+test("a stale or future calendar snapshot preps no meeting and covers no step", async (t) => {
+	t.after(() => storeAgenda(joe, intro, morning, visit, shared));
+	for (const [label, observedAt] of [
+		["observed more than 18 hours ago", central("12", "20:00")],
+		["observed after now", central("13", "16:00")],
+	] as const) {
+		await t.test(label, async () => {
+			await storeAgendaObservedAt(
+				joe,
+				observedAt,
+				intro,
+				morning,
+				visit,
+				shared,
+			);
+			const { body } = await inbox(joe, afternoon);
+			assert.deepEqual(body.meeting_preps, []);
+			assert.ok(
+				body.reminders.items.every((card) => !("covered_by_meeting" in card)),
+			);
+		});
+	}
+});
+
 test("a step due after the meeting is not a talking point", async () => {
 	const due = (day: string) =>
 		db.query(`begin; select set_config('engine.job', 'old_system', true);
@@ -327,6 +357,77 @@ test("a step due after the meeting is not a talking point", async () => {
 		);
 	} finally {
 		await due("2026-01-10");
+	}
+});
+
+test("cancelled or moved occurrences cannot hide steps, and a second mailbox cannot change the brief", async () => {
+	try {
+		await asOldStep(`insert into calendar_occurrence (user_id, key, revision, status, starts_at, ends_at, observed_at)
+			values ('${dell}', '${visit.key}', 2, 'cancelled', '${visit.start}', '${visit.end}', '${central("13", "08:00")}')`);
+		assert.equal((await inbox(joe, afternoon)).body.meeting_preps?.length, 1);
+		await asOldStep(`insert into calendar_occurrence (user_id, key, revision, status, starts_at, ends_at, observed_at)
+			values ('${joe}', '${visit.key}', 2, 'cancelled', '${visit.start}', '${visit.end}', '${central("13", "08:00")}')`);
+		const { body } = await inbox(joe, afternoon);
+		assert.deepEqual(body.meeting_preps, []);
+		assert.ok(
+			body.reminders.items.every((card) => !("covered_by_meeting" in card)),
+		);
+		await asOldStep(`update calendar_occurrence set status = 'moved', starts_at = starts_at + interval '10 minutes'
+			where user_id = '${joe}' and key = '${visit.key}'`);
+		assert.deepEqual((await inbox(joe, afternoon)).body.meeting_preps, []);
+		await storeAgenda(joe, { ...visit, start: "2026-01-14T11:10:00-05:00" });
+		const [rescheduled] =
+			(await inbox(joe, afternoon)).body.meeting_preps ?? [];
+		assert.equal(rescheduled?.start_at, central("14", "10:10"));
+		assert.ok(rescheduled?.summary.includes("10:10 AM Central"));
+	} finally {
+		await asOldStep(
+			`delete from calendar_occurrence where key = '${visit.key}'`,
+		);
+		await storeAgenda(joe, intro, morning, visit, shared);
+	}
+});
+
+test("the current occurrence shows confirmed deadlines, private recorded outcomes and calendar uncertainty", async () => {
+	const overlap = meeting(
+		"14",
+		"10:55",
+		"11:30",
+		"Private calendar title",
+		"a000000000000054",
+		[],
+	);
+	await storeAgenda(joe, { ...visit, time_changed: true }, overlap);
+	try {
+		await db.query(`begin; set local engine.user_id = '${joe}';
+			insert into activity (id, kind, happened_at, summary, calendar_review_key, calendar_review_user_id)
+			values ('${id(70)}', 'meeting', '2026-01-09T19:00Z', 'Chose the corner suite.', '1000000000000001', '${joe}');
+			insert into activity_about (activity_id, deal_id) values ('${id(70)}', '${deal}');
+			set local engine.user_id = '${dell}';
+			insert into activity (id, kind, happened_at, summary, calendar_review_key, calendar_review_user_id)
+			values ('${id(71)}', 'meeting', '2026-01-10T19:00Z', 'Other private decision', '1000000000000002', '${dell}');
+			insert into activity_about (activity_id, deal_id) values ('${id(71)}', '${deal}');
+			insert into critical_date (id, deal_id, kind, due_on, source) values
+				('${id(72)}', '${deal}', 'loi_expiry', '2026-01-15', 'Example contract'),
+				('${id(73)}', '${deal}', 'rent_start', '2026-01-14', 'Unconfirmed source');
+			update critical_date set status = 'open' where id = '${id(72)}';
+			update critical_date set confirmed_at = '2026-01-12T17:30Z' where id = '${id(72)}';
+			commit;`);
+		const [prep] = (await inbox(joe, afternoon)).body.meeting_preps ?? [];
+		assert.ok(prep);
+		assert.deepEqual(prep.deadlines, [
+			{ id: id(72), label: "LOI expiry", due_on: "2026-01-15" },
+		]);
+		assert.equal(prep.meeting_outcomes?.[0]?.text, "Chose the corner suite.");
+		assert.equal(prep.meeting_outcomes?.length, 1);
+		assert.ok(prep.checks?.some((text) => text.includes("overlap")));
+		assert.ok(prep.checks?.some((text) => text.includes("changed")));
+		assert.ok(prep.checks?.some((text) => text.includes("availability")));
+		assert.ok(!JSON.stringify(prep).includes("Private calendar title"));
+		assert.ok(!JSON.stringify(prep).includes("Other private decision"));
+	} finally {
+		await db.query("rollback");
+		await storeAgenda(joe, intro, morning, visit, shared);
 	}
 });
 
