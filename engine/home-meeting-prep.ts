@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import type { CoveredByMeeting, MeetingPrepBrief } from "../shared/home.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
+import { criticalDateLabel } from "./deals/checklist.ts";
 import {
 	datedPartnerSteps,
 	homeDisplayText,
@@ -15,12 +16,21 @@ type DealMatch = Record<"email", string> &
 	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
 		parked: boolean | null;
 	};
+type Occurrence = {
+	key: string;
+	status: string;
+	starts_at: string;
+	ends_at: string;
+	observed_at: string;
+};
 type Context = {
 	deal_id: string;
 	phase: string | null;
 	tours: { at: string; stops: string | null }[];
 	emails: MeetingPrepBrief["recent_emails"];
 	notes: MeetingPrepBrief["recent_notes"];
+	outcomes: NonNullable<MeetingPrepBrief["meeting_outcomes"]>;
+	deadlines: { id: string; kind: string; due_on: string }[];
 	properties: MeetingPrepBrief["properties"];
 	steps: (MeetingPrepBrief["talking_points"][number] & { deal_id: string })[];
 };
@@ -64,6 +74,7 @@ const emailsOf = (meeting: Meeting) =>
 export function prepMeetings(snapshot: unknown, at: string) {
 	const now = Date.parse(at);
 	const section = meetingsFromSnapshot(snapshot, new Date(now), {
+		currentOnly: true,
 		fromMs: now - 14 * DAY_MS,
 		untilMs: now + 7 * DAY_MS,
 		reviews: false,
@@ -93,11 +104,14 @@ async function readContext(
 	db: Transaction<DB>,
 	userId: string,
 	dealIds: string[],
+	keys: string[],
 	at: string,
 ) {
 	const ids = sql`${dealIds}::uuid[]`;
 	const now = sql`${at}::timestamptz`;
-	const { rows } = await sql<Context & { viewer_emails: string[] }>`
+	const { rows } = await sql<
+		Context & { viewer_emails: string[]; occurrences: Occurrence[] }
+	>`
 		with picked as (select unnest(${ids}) as deal_id),
 		tours as (
 			select t.deal_id, t.planned_on,
@@ -156,6 +170,26 @@ async function readContext(
 			coalesce(t.items, '[]') as tours, coalesce(m.items, '[]') as emails,
 			coalesce(n.items, '[]') as notes, coalesce(p.items, '[]') as properties,
 			coalesce(s.items, '[]') as steps,
+			coalesce((select jsonb_agg(event order by event.at desc, event.activity_id) from (
+				select a.id as activity_id, a.happened_at as at, a.summary as text
+				from activity_about ab join activity a on a.id = ab.activity_id
+				where ab.deal_id = picked.deal_id and a.kind = 'meeting' and a.summary ~ '\\S'
+					and a.changed_by_user_id = ${userId}::uuid and a.changed_by_job is null
+					and (a.calendar_review_user_id is null or a.calendar_review_user_id = ${userId}::uuid)
+					and a.happened_at between ${now} - interval '30 days' and ${now}
+					and not exists (select from activity_about other
+						where other.activity_id = a.id and other.deal_id <> ab.deal_id)
+				order by a.happened_at desc, a.id limit ${SHOWN}
+			) event), '[]') as outcomes,
+			coalesce((select jsonb_agg(deadline order by deadline.due_on, deadline.id) from (
+				select cd.id, cd.kind, cd.due_on
+				from critical_date cd
+				where cd.deal_id = picked.deal_id and cd.status = 'open' and cd.confirmed_at <= ${now}
+					and isfinite(cd.due_on) and cd.due_on <= (${now} at time zone 'America/Chicago')::date + 14
+				order by cd.due_on, cd.id
+			) deadline), '[]') as deadlines,
+			coalesce((select jsonb_agg(o) from calendar_occurrence o
+				where o.user_id = ${userId}::uuid and o.key = any(${keys}::text[])), '[]') as occurrences,
 			array(select pe.address::text from party_email pe where pe.party_id = ${userId}::uuid) as viewer_emails
 		from picked
 		left join deal_state state on state.deal_id = picked.deal_id and state.deal_id = any(${ids})
@@ -192,6 +226,7 @@ async function readContext(
 	return {
 		contexts: new Map(rows.map((row) => [row.deal_id, row])),
 		viewer: new Set(rows[0]?.viewer_emails.map(lower)),
+		occurrences: new Map(rows[0]?.occurrences.map((row) => [row.key, row])),
 	};
 }
 
@@ -221,7 +256,7 @@ function prepSummary(
 		.filter((person) => person.name && !viewer.has(lower(person.email)))
 		.map((person) => person.name);
 	const phase = brief.phase ? ` (${brief.phase})` : "";
-	const opening = `${brief.subject} is ${phrase} at ${centralTime.format(new Date(brief.start_at))}${
+	const opening = `${brief.subject} is ${phrase} at ${centralTime.format(new Date(brief.start_at))} Central${
 		guests.length ? ` with ${guests.join(", ")}` : ""
 	} on ${brief.deal_name}${phase}.`;
 	const [tour] = tours;
@@ -259,6 +294,47 @@ export function linkMeetings(upcoming: Meeting[], matches: DealMatch[]) {
 	});
 }
 
+function currentOccurrence(
+	meeting: Meeting,
+	occurrence: Occurrence,
+	at: string,
+) {
+	return (
+		occurrence.status !== "cancelled" &&
+		Date.parse(occurrence.starts_at) === Date.parse(meeting.start) &&
+		Date.parse(occurrence.ends_at) === Date.parse(meeting.end) &&
+		Date.parse(occurrence.observed_at) <= Date.parse(at)
+	);
+}
+
+function prepChecks(
+	meeting: Meeting,
+	occurrence: Occurrence | undefined,
+	context: Context,
+) {
+	const checks = [];
+	if (
+		meeting.conflict ||
+		meeting.time_changed ||
+		occurrence?.status === "moved"
+	)
+		checks.push(
+			"The meeting time changed or Outlook copies disagree. Check the current invitation.",
+		);
+	if (meeting.schedule_conflict)
+		checks.push(
+			"Your calendar shows an overlap. Confirm the timing in Outlook.",
+		);
+	if (!meeting.location)
+		checks.push("No location or joining link is recorded.");
+	if (!context.outcomes.length)
+		checks.push("No meeting outcome recorded by you in the last 30 days.");
+	if (!context.deadlines.length)
+		checks.push("No confirmed deadlines are overdue or due within 14 days.");
+	checks.push("Other attendees’ availability is unknown.");
+	return checks;
+}
+
 export async function readMeetingPreps(
 	db: Transaction<DB>,
 	userId: string,
@@ -269,13 +345,24 @@ export async function readMeetingPreps(
 ): Promise<MeetingPreps> {
 	if (!linked.length) return noPreps;
 	const dealIds = [...new Set(linked.map(({ deal }) => deal.deal_id))];
-	const { contexts, viewer } = await readContext(db, userId, dealIds, at);
+	const keys = linked.flatMap(({ meeting }) => meeting.key ?? []);
+	const { contexts, viewer, occurrences } = await readContext(
+		db,
+		userId,
+		dealIds,
+		keys,
+		at,
+	);
 	const today = dayOf(at);
 	const covered = new Map<string, CoveredByMeeting>();
-	const briefs = linked.map(({ meeting, deal }) => {
+	const briefs: MeetingPrepBrief[] = [];
+	for (const { meeting, deal } of linked) {
+		const occurrence = meeting.key ? occurrences.get(meeting.key) : undefined;
+		if (occurrence && !currentOccurrence(meeting, occurrence, at)) continue;
 		const context = contexts.get(deal.deal_id);
+		if (!context) continue;
 		const meetingDay = dayOf(meeting.start);
-		const talking_points = (context?.steps ?? [])
+		const talking_points = context.steps
 			.filter((step) => step.due_on <= meetingDay && !covered.has(step.step_id))
 			.map(({ step_id, what, due_on }) => {
 				covered.set(step_id, {
@@ -291,7 +378,7 @@ export async function readMeetingPreps(
 				row.deal_id === deal.deal_id ? [row.email] : [],
 			),
 		);
-		const tours = context?.tours ?? [];
+		const tours = context.tours;
 		const recent_events = [
 			...tours.map((tour) => ({
 				kind: "tour" as const,
@@ -323,15 +410,25 @@ export async function readMeetingPreps(
 			attendees: [...people.values()],
 			deal_id: deal.deal_id,
 			deal_name: deal.deal_name,
-			phase: context?.phase ?? null,
+			phase: context.phase,
 			client_name: deal.client_name,
 			recent_events,
-			recent_emails: context?.emails ?? [],
-			recent_notes: context?.notes ?? [],
-			properties: context?.properties ?? [],
+			recent_emails: context.emails,
+			recent_notes: context.notes,
+			properties: context.properties,
 			talking_points,
+			meeting_outcomes: context.outcomes,
+			deadlines: context.deadlines.map(({ id, kind, due_on }) => ({
+				id,
+				label: criticalDateLabel(kind),
+				due_on,
+			})),
+			checks: prepChecks(meeting, occurrence, context),
 		};
-		return { ...brief, summary: prepSummary(brief, phrase, tours, viewer) };
-	});
+		briefs.push({
+			...brief,
+			summary: prepSummary(brief, phrase, tours, viewer),
+		});
+	}
 	return { briefs, covered };
 }

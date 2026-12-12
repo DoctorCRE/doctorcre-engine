@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { transformSync } from "esbuild";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { askDocSuggestion } from "../src/ui/home/ask-doc.ts";
 import { coveredByMeeting, coveredReminder, meetingPrep } from "./fixtures/home-meeting-prep.ts";
 import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
@@ -26,7 +28,25 @@ const hook = registerHooks({
 const { readDashboard } = await import("../src/ui/home/dashboard-read.ts");
 const { parseEngineDashboardCard } = await import("../src/ui/home/inbox.tsx");
 const { queueMoves } = await import("../src/ui/home/move-queue.ts");
+const { MeetingPrepDetails } = await import("../src/ui/home/meeting-prep.tsx");
 test.after(() => hook.deregister());
+
+test("meeting prep shows the recorded outcome, confirmed deadline and calendar limitations without booking", () => {
+  const prep = {
+    ...meetingPrep,
+    meeting_outcomes: [{ activity_id: "meeting-1", at: "2026-11-26T01:00:00Z", text: "Chose the corner suite." }],
+    deadlines: [{ id: "date-1", label: "LOI expiry", due_on: "2026-11-28" }],
+    checks: ["Check availability in Outlook."],
+  };
+  const html = renderToStaticMarkup(createElement(MeetingPrepDetails, { prep }));
+  assert.match(html, /Chose the corner suite/);
+  assert.match(html, /Nov 25/);
+  assert.match(html, /LOI expiry/);
+  assert.match(html, /critical_date=date-1/);
+  assert.match(html, /Due Nov 28/);
+  assert.match(html, /Check availability/);
+  assert.doesNotMatch(html, /<button|mailto:|outlook\.office/);
+});
 
 test("dashboard cards recognize a covering meeting, including an unkeyed meeting", () => {
   for (const key of [coveredByMeeting.key, null]) {
@@ -96,6 +116,13 @@ test("a dashboard read keeps valid briefs and cards when optional briefs are mal
   for (const fields of [
     {},
     { meeting_preps: { ...meetingPrep } },
+    {
+      meeting_preps: [
+        { ...meetingPrep, checks: [null] },
+        { ...meetingPrep, deadlines: [{ due_on: "soon" }] },
+        { ...meetingPrep, meeting_outcomes: [false] },
+      ],
+    },
     { meeting_preps: [null, ...Object.entries(invalid).map(([key, value]) => ({ ...meetingPrep, [key]: value }))] },
     { meeting_preps: [meetingPrep, { ...meetingPrep, attendees: [null] }, sparse] },
   ]) {
