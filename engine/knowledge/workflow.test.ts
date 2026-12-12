@@ -728,6 +728,28 @@ test("the database validates results and exposes them only to a direct partner",
 	}
 });
 
+const proofAs = async (deal: string, user: string) => {
+	const response = await request(
+		{ user },
+		`deals/${deal}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const detail = await response.json();
+	assert.ok(isArguments(detail));
+	const board = await request({ user }, `deals/${deal}/workflow-playbook`, {
+		method: "GET",
+	});
+	assert.equal(board.status, 200);
+	// Activity has its own shared filing rules. No private source may leak through the playbook.
+	return JSON.stringify({
+		checklist: detail.checklist,
+		plan: detail.plan,
+		graph: await board.json(),
+	});
+};
+
 test("the mail job saves partial and dated results, replays, and retains the first completion", async () => {
 	const job = { job: "mail_capture", for_user: "joe" };
 	const todo = "requirements";
@@ -794,34 +816,11 @@ test("the mail job saves partial and dated results, replays, and retains the fir
 		completed_at: completedAt,
 		result_summary: completion.result_summary,
 	});
-	const proof = async (user: string) => {
-		const response = await request(
-			{ user },
-			`deals/${refusalDeal}`,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
-		);
-		assert.equal(response.status, 200);
-		const detail = await response.json();
-		assert.ok(isArguments(detail));
-		const board = await request(
-			{ user },
-			`deals/${refusalDeal}/workflow-playbook`,
-			{ method: "GET" },
-		);
-		assert.equal(board.status, 200);
-		// Activity has its own shared filing rules. No private source may leak through the playbook.
-		return JSON.stringify({
-			checklist: detail.checklist,
-			plan: detail.plan,
-			graph: await board.json(),
-		});
-	};
-	const mine = await proof("joe");
+	const mine = await proofAs(refusalDeal, "joe");
 	assert.ok(mine.includes(evidence));
 	assert.ok(mine.includes("workflow_email"));
 	assert.ok(mine.includes("mail_reported"));
-	const other = await proof("dell");
+	const other = await proofAs(refusalDeal, "dell");
 	assert.ok(!other.includes(evidence) && !other.includes(id(952)));
 	assert.deepEqual(
 		await jobSave(job, path, { ...completion, idempotency_key: randomUUID() }),
@@ -935,6 +934,145 @@ test("the mail job preserves skipped and partner-edited tasks and refuses inappl
 			JSON.stringify(invalid),
 		);
 	}
+});
+
+test("the mail door refuses a request from before the source fields and saves nothing", async () => {
+	const job = { job: "mail_capture", for_user: "joe" };
+	const todo = "loi_submission";
+	const read = async () =>
+		(
+			await db.query(
+				"select * from deal_todo_progress where deal_id = $1 and todo_key = $2",
+				[refusalDeal, todo],
+			)
+		).rows;
+	const before = await read();
+	const [status, body] = await jobSave(
+		job,
+		todoPath(refusalDeal, todo, "result").slice(1),
+		{
+			idempotency_key: randomUUID(),
+			result_summary: "Letter sent",
+			result_detail: "The example letter of intent was sent.",
+			completed: true,
+			completed_on: "2026-07-03",
+		},
+	);
+	assert.equal(status, 400);
+	assert.partialDeepStrictEqual(body, {
+		error: "missing_required",
+		fields: ["activity_id", "workflow_id", "version", "evidence"],
+	});
+	assert.deepEqual(await read(), before);
+});
+
+test("the mail job keeps the verbatim quote out of shared result text for the other partner and after unfiling", async () => {
+	const job = { job: "mail_capture", for_user: "joe" };
+	const todo = "market_survey";
+	const path = todoPath(refusalDeal, todo, "result").slice(1);
+	for (const fields of [
+		{ result_detail: evidence },
+		{ result_summary: evidence },
+		{ result_detail: `The email said "${evidence}" and little else.` },
+		{ result_summary: evidence.toUpperCase() },
+	]) {
+		const [status, body] = await jobSave(job, path, {
+			...mail(951),
+			idempotency_key: randomUUID(),
+			result_summary: "Requirements confirmed",
+			result_detail: "The example practice finished its requirements.",
+			...fields,
+		});
+		assert.equal(status, 422, JSON.stringify(fields));
+		assert.partialDeepStrictEqual(body, {
+			error: "invalid_field_value",
+			fields: ["result_summary", "result_detail"],
+		});
+	}
+	assert.equal(
+		(
+			await db.query(
+				"select count(*)::int as n from deal_todo_progress where deal_id = $1 and todo_key = $2",
+				[refusalDeal, todo],
+			)
+		).rows[0].n,
+		0,
+	);
+	const [saved] = await jobSave(job, path, {
+		...mail(951),
+		idempotency_key: randomUUID(),
+		result_summary: "Requirements confirmed",
+		result_detail: "The example practice finished its requirements.",
+	});
+	assert.equal(saved, 200);
+	const refile =
+		"update activity_about set deal_id = $2 where activity_id = $1";
+	await db.query(refile, [id(951), fallbackDeal]);
+	try {
+		assert.ok(
+			!(await proofAs(refusalDeal, "dell")).includes(evidence),
+			"dell after unfiling",
+		);
+	} finally {
+		await db.query(refile, [id(951), refusalDeal]);
+	}
+	assert.ok(!(await proofAs(refusalDeal, "dell")).includes(evidence), "dell");
+});
+
+test("a mail report keeps conflicting invoice dates visible on the live playbook", async () => {
+	const job = { job: "mail_capture", for_user: "joe" };
+	const todo = "invoice_recorded";
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into commission (deal_id) values ('${resultsDeal}');
+		insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${resultsDeal}', '2026-06-01');
+		insert into commission_payment (id, deal_id, amount, invoiced_on)
+			values ('${id(970)}', '${resultsDeal}', 500, '2026-06-09');
+		commit;`);
+	const status = async () => {
+		const response = await request(
+			partner,
+			`deals/${resultsDeal}/workflow-playbook`,
+			{ method: "GET" },
+		);
+		assert.equal(response.status, 200);
+		const { deal } = (await response.json()) as {
+			deal: {
+				progress: Record<
+					string,
+					{
+						status: string;
+						settlement?: { state: string };
+						mail_proof?: object[];
+					}
+				>;
+			};
+		};
+		return deal.progress[todo];
+	};
+	const before = await status();
+	assert.equal(before?.status, "open");
+	assert.equal(before?.settlement?.state, "conflict");
+	const [saved] = await jobSave(
+		job,
+		todoPath(resultsDeal, todo, "result").slice(1),
+		{
+			...mail(954),
+			idempotency_key: randomUUID(),
+			result_summary: "Invoice sent",
+			result_detail: "The example invoice went to the practice.",
+			completed: true,
+			completed_on: "2026-07-03",
+		},
+	);
+	assert.equal(saved, 200);
+	const after = await status();
+	assert.equal(after?.status, "open");
+	assert.equal(after?.settlement?.state, "conflict");
+	assert.equal(after?.mail_proof?.length, 1);
+	const detail = await proofAs(resultsDeal, "joe");
+	assert.ok(detail.includes('"state":"conflict"'));
+	assert.ok(!detail.includes("mail_reported"));
 });
 
 test("the result migration adds the columns to an existing workflow and can run twice", async () => {

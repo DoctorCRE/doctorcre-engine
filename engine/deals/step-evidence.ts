@@ -118,13 +118,18 @@ function settle(
 			by: progress.by,
 			skip_reason: progress.skip_reason,
 		};
-	if (progress?.completed_on != null)
-		return progress.by === "mail_capture"
-			? { state: "mail_reported" }
-			: { state: "partner_checked", by: progress.by };
-
 	const rule = rules.get(todo);
-	if (!rule) return { state: "open" };
+	const proved = rule && proveFrom(rule, evidence);
+	if (progress?.completed_on != null) {
+		if (progress.by !== "mail_capture")
+			return { state: "partner_checked", by: progress.by };
+		// A mail report is supporting history while the records still disagree.
+		return proved?.state === "conflict" ? proved : { state: "mail_reported" };
+	}
+	return proved ?? { state: "open" };
+}
+
+function proveFrom(rule: EvidenceRule, evidence: EvidenceRow[]): Settlement {
 	const sources = evidence
 		.filter((row) => rule.sourceKinds.includes(row.source_kind))
 		.map(({ source_kind, source_id, occurred_on }) => ({

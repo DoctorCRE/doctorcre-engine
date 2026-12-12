@@ -93,12 +93,25 @@ type AutomaticTodoResult = DealTodo & {
 	completed_on?: string;
 };
 
+const flat = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
+
 async function verifyTodoSource(
 	tx: Transaction<DB>,
 	request: AutomaticTodoResult,
 ) {
 	const { deal_id, todo_key, activity_id, evidence, workflow_id, version } =
 		request;
+	// The exact words stay private to the mailbox, never in the shared result.
+	if (
+		[request.result_summary, request.result_detail].some((text) =>
+			flat(text).includes(flat(evidence)),
+		)
+	)
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", {
+				fields: ["result_summary", "result_detail"],
+			}),
+		);
 	const deal = await tx
 		.selectFrom("deal")
 		.select("id")

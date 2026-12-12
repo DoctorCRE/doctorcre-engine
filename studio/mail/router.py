@@ -104,7 +104,8 @@ todo_results entry whenever the email gives concrete evidence of progress on an 
 task. Skip tasks marked skipped or partner_edited. Set completed true only when the email
 proves the step occurred. Use false for partial or in-progress work. Use the fewest words
 in result_summary, one factual line with concrete facts, dates or amounts. Use 1–3 concise
-factual sentences in result_detail. Quote evidence verbatim from the subject or body.
+factual sentences in result_detail. Quote evidence verbatim from the subject or body in the
+evidence field only; paraphrase it in result_summary and result_detail.
 For the filed deal or the single clear filing match, propose contact_updates for its listed
 participants only. Use new email addresses verbatim from headers or signatures and new
 direct or mobile numbers verbatim from signatures or the message body. Quote evidence
@@ -331,6 +332,19 @@ def workflow_results(mail, deal, open_deals, results):
             request["completed_on"] = datetime.fromisoformat(mail["happened_at"]).astimezone(CHICAGO).date().isoformat()
         del tasks[todo]
         yield f"/jobs/deals/{deal}/workflow/todos/{todo}/result", request
+
+
+def is_result(endpoint):
+    return endpoint.startswith("/jobs/deals/") and endpoint.endswith("/result") and "/workflow/todos/" in endpoint
+
+
+def old_plan(plan):
+    """A pending result saved before its source fields existed would be refused, so classify the mail again."""
+    return any(is_result(endpoint) and "evidence" not in request for endpoint, request in plan)
+
+
+class VersionMismatch(JobError):
+    pass
 
 
 AUTOMATED_LOCAL_PART = re.compile(r"^(?:no-reply|noreply|do-not-reply|donotreply|postmaster|mailer-daemon|bounce)(?:[+._-]|$)")
@@ -663,6 +677,8 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         inherited = reply.ok and deal_links(reply.body.get("about", [])) == {target}
                         deal = target if inherited else None
                 context = {**mail, "deal_id": deal, "deal": deals.get(deal), "several_deals": len(linked) > 1}
+                if ident in plans and old_plan(plans[ident]):
+                    del plans[ident]
                 if ident not in plans:
                     today = now.astimezone(config.timezone).date()
                     output = model(context, list(deals.values()), relevant_steps(context, deals, open_steps), today)
@@ -682,8 +698,14 @@ def route(config, state, save, door, model, now, clock=monotonic):
                     reply = door("POST", endpoint, request)
                     if reply.retry:
                         raise JobError("router_write_unanswered")
+                    if is_result(endpoint) and reply.status == 400:
+                        raise VersionMismatch("router_result_shape_refused")
                     if endpoint == filing and reply.ok and deal_links(reply.body.get("about", [])) == {target}:
                         deal = target
+            except VersionMismatch:
+                failed = True
+                save()
+                continue
             except (OSError, ValueError, JobError, subprocess.SubprocessError):
                 failed = True
                 attempts[ident] = attempts.get(ident, 0) + 1
