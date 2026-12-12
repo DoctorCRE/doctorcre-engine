@@ -770,6 +770,10 @@ export async function readDocKnowledge(
 			: -1;
 		if (query.cursor && (page?.signature !== signature || after < 0))
 			return { status: "restart" };
+		const financing =
+			deal && filters.topic === "financing" && !query.cursor
+				? await dealFinancing(db, deal, remember)
+				: null;
 		const visible = items.slice(after + 1, after + 11);
 		const last = visible.at(-1);
 		const next_cursor =
@@ -791,11 +795,7 @@ export async function readDocKnowledge(
 			})),
 			next_cursor,
 			scope_needs_review,
-			...(deal &&
-				filters.topic === "financing" &&
-				!query.cursor && {
-					financing: await dealFinancing(db, deal, remember),
-				}),
+			financing: financing ?? undefined,
 		};
 	}
 
