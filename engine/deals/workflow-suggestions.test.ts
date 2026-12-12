@@ -726,8 +726,15 @@ test("a keyed suggestion that becomes ineligible leaves pending reads and is ret
 });
 
 test("a newer executed lease withdraws only its finished suggestion and names the proof", async () => {
-	const [signed, unsigned, advanced, client, property, file, leaseId] =
-		Array.from({ length: 7 }, randomUUID);
+	const [signed, unsigned, advanced, client, property, file, leaseId] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
 	await asPartnerA(`
 		insert into phase (slug, label) values ('closing', 'Closing'), ('legal', 'Legal') on conflict do nothing;
 		insert into deal (id, name, kind, owner_user_id) values
