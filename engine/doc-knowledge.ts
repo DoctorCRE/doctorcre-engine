@@ -17,6 +17,12 @@ import {
 import type { DB } from "./next-database.d.ts";
 import { sortedHash } from "./save.ts";
 import { UUID } from "./uuid.ts";
+import {
+	financingBrief,
+	matchLenders,
+	readFinancingContext,
+	withDatedTermsWithheld,
+} from "./vendors/financing.ts";
 
 const key = z
 	.string()
@@ -296,15 +302,43 @@ function evidenceDetails(
 }
 
 function withEvidence(
-	{ rank: _rank, overrides: _overrides, ...revision }: Revision,
+	{ rank: _rank, overrides: _overrides, ...stored }: Revision,
 	remember: (record: KnowledgeEvidence) => unknown,
 ) {
+	const revision = withDatedTermsWithheld(stored);
 	const details = evidenceDetails(revision);
 	return {
 		...revision,
 		sources: rememberSources(revision, remember),
 		...details,
 		evidence: remember({ ...evidenceFor(revision), ...details }),
+	};
+}
+
+async function dealFinancing(
+	db: Transaction<DB>,
+	deal: string,
+	remember: (record: KnowledgeEvidence) => unknown,
+) {
+	const { need, candidates, introductions } = await readFinancingContext(
+		db,
+		deal,
+	);
+	const { items } = await matchingRevisions(db, { deal_id: deal }, null, false);
+	const terms = items.filter(({ kind }) => kind === "lender_term");
+	const brief = financingBrief(
+		matchLenders(need, candidates, terms),
+		introductions,
+	);
+	return {
+		...brief,
+		lenders: brief.lenders.map((lender) => ({
+			...lender,
+			programs: lender.programs.map((program) => ({
+				...program,
+				terms: program.terms.map((term) => withEvidence(term, remember)),
+			})),
+		})),
 	};
 }
 
@@ -388,7 +422,8 @@ export async function readKnowledgeItems(
 		cross join lateral (select ${sourcedRevisionFields}) revision
 		order by requested.position
 	`.execute(db);
-	const items = rows.map(({ item: revision }) => {
+	const items = rows.map(({ item: stored }) => {
+		const revision = withDatedTermsWithheld(stored);
 		const details = evidenceDetails(revision);
 		return {
 			...revision,
@@ -738,6 +773,10 @@ export async function readDocKnowledge(
 			: -1;
 		if (query.cursor && (page?.signature !== signature || after < 0))
 			return { status: "restart" };
+		const financing =
+			deal && filters.topic === "financing" && !query.cursor
+				? await dealFinancing(db, deal, remember)
+				: null;
 		const visible = items.slice(after + 1, after + 11);
 		const last = visible.at(-1);
 		const next_cursor =
@@ -759,6 +798,7 @@ export async function readDocKnowledge(
 			})),
 			next_cursor,
 			scope_needs_review,
+			financing: financing ?? undefined,
 		};
 	}
 
