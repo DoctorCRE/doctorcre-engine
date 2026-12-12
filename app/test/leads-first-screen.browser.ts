@@ -4,8 +4,8 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
-import { routeLeads } from "./leads-browser-fixture.mjs";
-import { lead, workspace } from "./leads-workspace-fixture.mjs";
+import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
+import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
 
 const stages = ["new", "qualified", "outreach_active", "engaged", "nurture_drip", "opportunity"];
 const cities = [
@@ -89,6 +89,79 @@ const screen = (page: Page) =>
   });
 
 const laneStages = stages.filter((stage) => stage !== "nurture_drip");
+
+test("Fresh inquiries reach the first five in every Leads lane", async (t) => {
+  const { browser, page } = await openBoard(1440, 900, () => {
+    const board = fullBoard(laneStages);
+    board.leads = board.leads.map((lead, index) => board.leads[index + 1]?.stage === lead.stage
+      ? lead : { ...lead, doctor_name: `Zinnia ${lead.stage} practice`, new_inquiry: true });
+    return board;
+  });
+  t.after(() => browser.close());
+  for (const stage of laneStages) {
+    const lane = page.locator(`.stage-column[data-stage="${stage}"]`);
+    await expect(lane.locator(".lead-card")).toHaveCount(5);
+    await expect(lane.locator("[data-lead-name]").first()).toHaveText(`Zinnia ${stage} practice`);
+    await expect(lane.getByText("New inquiry", { exact: true })).toHaveCount(1);
+  }
+});
+
+for (const width of [1440, 390])
+  test(`Needs attention matches the worked lead scope at ${width}px`, async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: "UTC" });
+    await page.clock.setFixedTime(new Date("2026-12-12T05:59:59Z"));
+    await routeLeads(page, {
+      getBoard: () => ({ ...workspace(), leads: [
+        lead(1, { doctor_name: "Aspen Practice" }),
+        lead(2, { doctor_name: "Birch Practice", next_action_date: "2026-12-12" }),
+        lead(3, { doctor_name: "Cedar Practice" }),
+        lead(4, { doctor_name: "Dogwood Practice" }),
+        lead(5, { doctor_name: "Elm Practice" }),
+        lead(6, { doctor_name: "Hawthorn Practice", next_action_date: "2026-12-11" }),
+        lead(7, { doctor_name: "Iris Practice", next_action_date: "2026-12-11" }),
+        lead(8, { doctor_name: "Willow Practice", new_from_email: true }),
+        lead(9, { doctor_name: "Yarrow Practice", next_action_date: "2026-12-08", owner: "example-partner" }),
+        lead(10, { doctor_name: "Zinnia Practice", new_inquiry: true, new_from_email: true }),
+        lead(11, { doctor_name: "Nurture Practice", stage: "nurture_drip", new_inquiry: true }),
+      ] }),
+      getQuiet: () => ({ ...emptyQuietFollowUps(), proposals: [1, 10].map((n) => ({
+        subject_type: "lead", subject_id: id(n), ref: `L-${n}`, name: `Example ${n}`,
+        basis: "last_contact", anchor_on: "2026-10-01", due_on: "2026-11-15", days_overdue: 26,
+      })) }),
+    });
+    await page.goto("http://localhost/leads");
+    const attention = page.locator("#quietFilter");
+    const rows = page.locator("#leadBoard [data-lead-name]");
+    const prioritized = ["Zinnia", "Willow", "Yarrow", "Hawthorn", "Iris"].map((name) => `${name} Practice`);
+    await expect(attention).toHaveAccessibleName("Needs attention, 6");
+    await expect(page.locator(`#leadBoard [data-lead-id="${id(10)}"] .lead-badge`)).toHaveText("Follow-up late");
+    await expect(page.locator(`#leadBoard [data-lead-id="${id(6)}"] .lead-badge`)).toHaveText("Next step due today");
+    if (width === 1440) {
+      await expect(rows).toHaveText(prioritized);
+      await page.locator("#leadView").getByRole("button", { name: "List" }).click();
+      await expect(attention).toHaveAccessibleName("Needs attention, 7");
+      await page.locator("#leadView").getByRole("button", { name: "Board" }).click();
+    } else {
+      await expect(rows).toHaveText([...prioritized, "Aspen Practice", "Birch Practice", "Cedar Practice", "Dogwood Practice", "Elm Practice"]);
+    }
+    await attention.click();
+    await expect(page.locator("#leadCount")).toHaveText("6 leads");
+    await expect(rows).toHaveText(width === 1440 ? prioritized : [...prioritized, "Aspen Practice"]);
+    await chooseFilter(page, "owner", "unclaimed");
+    await page.locator("#leadSearch").fill("Birch");
+    await expect(attention).toHaveAccessibleName("Needs attention, 0");
+    await page.clock.setFixedTime(new Date("2026-12-12T06:00:00Z"));
+    await page.locator("#leadSearch").fill("Birch Practice");
+    await expect(attention).toHaveAccessibleName("Needs attention, 1");
+    await expect(rows).toHaveText(["Birch Practice"]);
+    await page.locator("#leadSearch").fill("");
+    await page.getByRole("button", { name: "1 in Nurture" }).click();
+    await expect(attention).toHaveAccessibleName("Needs attention, 1");
+    await expect(rows).toHaveText(["Nurture Practice"]);
+    if (width === 1440) assert.equal((await screen(page)).pageScroll, 0);
+  });
 
 for (const [width, height] of [
   [1280, 800],
