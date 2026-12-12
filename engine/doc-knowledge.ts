@@ -149,7 +149,13 @@ export const matchingDealScope = sql`${matchingKnowledgeTraits()}
 	and (s.market_city is null or market_town_current(s.market_id, s.market_city))
 	and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)`;
 
-const scopeRank = sql`array[(s.deal_id is not null)::int, (s.client_party_id is not null)::int,
+export const matchingDealGuidance = sql`${matchingDealScope}
+	and (s.phase is null or s.phase = (${phaseOfDeal}))
+	and (s.concept is null or exists (
+		select from deal_active_concepts(traits.deal_id) active where active.concept = s.concept
+	))`;
+
+export const scopeRank = sql`array[(s.deal_id is not null)::int, (s.client_party_id is not null)::int,
 	(s.concept is not null)::int, (s.phase is not null)::int, (s.practice_type is not null)::int,
 	(s.practice_stage is not null)::int, (s.market_city is not null)::int, (s.market_id is not null)::int,
 	(s.deal_kind is not null)::int]`;
@@ -197,11 +203,6 @@ async function matchingRevisions(
 		? dealKnowledgeTraits(sql.val(deal_id))
 		: sql`select null::uuid as deal_id, ${deal_kind}::text as deal_kind,
 			null::uuid as client_party_id, ${practice_type}::text as practice_type, null::text as practice_stage`;
-	const matches = sql`${matchingDealScope}
-		and (s.phase is null or s.phase = (${phaseOfDeal}))
-		and (s.concept is null or exists (
-			select from deal_active_concepts(traits.deal_id) active where active.concept = s.concept
-		))`;
 	const overrides =
 		workflow && !playbook
 			? sql`(select coalesce(jsonb_agg(to_jsonb(exception) ||
@@ -209,7 +210,7 @@ async function matchingRevisions(
 			from (
 				select distinct s.todo_key from knowledge_scope s
 				where (s.item_id, s.version) = (r.item_id, r.version)
-					and s.todo_key is not null and ${matches}
+					and s.todo_key is not null and ${matchingDealGuidance}
 			) placement
 			cross join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception)`
 			: sql`'[]'::jsonb`;
@@ -222,7 +223,7 @@ async function matchingRevisions(
 		) then to_jsonb(revision) end as revision,
 		exists (
 			select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
-				and s.deal_id = traits.deal_id and (${matches}) is not true
+				and s.deal_id = traits.deal_id and (${matchingDealGuidance}) is not true
 		) as needs_review
 		from knowledge_item i
 		cross join lateral live_knowledge_revision(i.id) r
@@ -236,7 +237,7 @@ async function matchingRevisions(
 		) topics
 		left join lateral (
 			select ${scopeRank} as rank
-			from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version) and ${matches}
+			from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version) and ${matchingDealGuidance}
 			order by rank desc limit 1
 		) scope on true
 		cross join lateral (

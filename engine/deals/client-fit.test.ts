@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
 import worker from "../test-worker.ts";
+import {
+	type FeasibilityBenchmark,
+	type FeasibilityInputs,
+	feasibilityBrief,
+	readPracticeFeasibility,
+} from "./client-fit.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const id = (n: number) =>
@@ -116,9 +125,9 @@ before(async () => {
 });
 after(cleanup);
 
-const get = (query = "", url = connectionString) =>
+const get = (query = "", url = connectionString, path = "client-fit") =>
 	worker.request(
-		`https://app.example.test/api/engine/client-fit${query}`,
+		`https://app.example.test/api/engine/${path}${query}`,
 		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
 			DATABASE: { connectionString: url },
@@ -279,4 +288,386 @@ test("Client Fit returns 1,000 groups and refuses 1,001", async (t) => {
 	assert.partialDeepStrictEqual(await overLimit.json(), {
 		error: "unhandled_verb_failure",
 	});
+});
+
+const benchmark = (
+	overrides: Partial<FeasibilityBenchmark> = {},
+): FeasibilityBenchmark => ({
+	item_id: id(901),
+	version: 2,
+	kind: "rule_of_thumb",
+	title: "Example dental space per operatory",
+	notes: null,
+	measure: "space_per_operatory",
+	unit: "square_feet_per_operatory",
+	amount: "300",
+	upper_amount: "350",
+	denominator: null,
+	denominator_unit: null,
+	ratio: null,
+	age_band: null,
+	effective_on: "2026-01-05",
+	last_checked_on: "2026-06-01",
+	expires_on: null,
+	sources: [],
+	observed_on: "2026-05-20",
+	freshness: { due_on: "2027-06-01", stale: false },
+	territory: "Example Metro",
+	...overrides,
+});
+
+const observation = (
+	measure: "population" | "practice_count",
+	amount: string,
+): FeasibilityBenchmark => ({
+	...benchmark(),
+	item_id: id(measure === "population" ? 902 : 903),
+	version: 1,
+	kind: "market_observation",
+	title: `Example ${measure}`,
+	measure,
+	unit: measure === "population" ? "people" : "practice_locations",
+	amount,
+	upper_amount: null,
+	territory: "Example Metro · Example Oak",
+});
+
+const startup = (
+	overrides: Partial<FeasibilityInputs> = {},
+): FeasibilityInputs => ({
+	practice_type: "example_dental",
+	practice_stage: "example_startup",
+	territory: "Example Metro · Example Oak",
+	counts: { operatory: 6 },
+	budget_usd: 750000,
+	target_opening_on: "2027-09-01",
+	space_needs: [],
+	benchmarks: [benchmark()],
+	population: observation("population", "48000"),
+	practices: observation("practice_count", "12"),
+	unreadable: [],
+	...overrides,
+});
+
+const area = (brief: ReturnType<typeof feasibilityBrief>) =>
+	brief.figures.find(({ measure }) => measure === "practice_area");
+
+test("a six-operatory startup shows a traceable size range from approved inputs", () => {
+	const brief = feasibilityBrief(startup());
+	assert.deepEqual(area(brief), {
+		measure: "practice_area",
+		label: "Example dental space per operatory",
+		formula: "6 operatories × 300–350 square feet per operatory",
+		unit: "square_feet",
+		territory: "Example Metro",
+		basis: [
+			{
+				item_id: id(901),
+				version: 2,
+				title: "Example dental space per operatory",
+				territory: "Example Metro",
+				effective_on: "2026-01-05",
+				last_checked_on: "2026-06-01",
+				observed_on: "2026-05-20",
+				due_on: "2027-06-01",
+			},
+		],
+		status: "ranged",
+		low: 1800,
+		high: 2100,
+		unknowns: [],
+	});
+	assert.partialDeepStrictEqual(
+		brief.figures.find(({ measure }) => measure === "people_per_practice"),
+		{
+			formula: "48000 people ÷ 12 example_dental practice locations",
+			unit: "people_per_practice_location",
+			territory: "Example Metro · Example Oak",
+			status: "ranged",
+			low: 4000,
+			high: 4000,
+		},
+	);
+	assert.deepEqual(brief.questions, []);
+});
+
+test("a stale benchmark never produces a precise recommendation", () => {
+	const stale = benchmark({
+		freshness: { due_on: "2026-06-01", stale: true },
+	});
+	const brief = feasibilityBrief(
+		startup({
+			benchmarks: [stale],
+			population: {
+				...observation("population", "48000"),
+				freshness: stale.freshness,
+			},
+		}),
+	);
+	for (const figure of brief.figures) {
+		assert.notEqual(figure.status, "ranged", figure.measure);
+		assert.equal("low" in figure || "high" in figure, false, figure.measure);
+	}
+	assert.equal(area(brief)?.status, "stale");
+	assert.ok(
+		brief.research.some((line) =>
+			line.includes("due for review on 2026-06-01"),
+		),
+		brief.research.join("\n"),
+	);
+});
+
+test("a wrong unit never produces a precise recommendation", () => {
+	for (const inputs of [
+		startup({
+			benchmarks: [benchmark({ unit: "square_meters_per_operatory" })],
+		}),
+		startup({ counts: { exam_room: 6 } }),
+		startup({
+			practices: { ...observation("practice_count", "12"), unit: "people" },
+		}),
+	]) {
+		const brief = feasibilityBrief(inputs);
+		const mismatched = brief.figures.filter(
+			({ status }) => status === "unit_mismatch",
+		);
+		assert.equal(mismatched.length, 1, JSON.stringify(brief.figures));
+		assert.equal("low" in (mismatched[0] ?? {}), false);
+		assert.ok(brief.research.length > 0);
+	}
+});
+
+test("missing counts become questions, never guessed sizes", () => {
+	const brief = feasibilityBrief(
+		startup({
+			counts: {},
+			budget_usd: null,
+			target_opening_on: null,
+			practice_stage: null,
+		}),
+	);
+	assert.partialDeepStrictEqual(area(brief), {
+		formula: "? operatories × 300–350 square feet per operatory",
+		status: "unknown",
+		unknowns: ["Operatory count is not recorded."],
+	});
+	assert.equal("low" in (area(brief) ?? {}), false);
+	assert.deepEqual(brief.questions, [
+		"What stage is the practice in?",
+		"How many operatories will the practice need?",
+		"What is the opening budget?",
+		"When does the practice want to open?",
+	]);
+});
+
+test("a recorded space need outside the benchmark range is flagged for research", () => {
+	const brief = feasibilityBrief(
+		startup({
+			space_needs: [
+				{ name: "Example fitting suite", min_sf: 1900, max_sf: 2200 },
+				{ name: "Example oversized suite", min_sf: 2500, max_sf: null },
+			],
+		}),
+	);
+	assert.deepEqual(brief.research, [
+		"Recorded space need Example oversized suite (2500–? square feet) falls outside Example dental space per operatory (1800–2100). Confirm the requirements.",
+	]);
+});
+
+test("the feasibility brief reads approved benchmarks, market counts and the client's recorded counts", async (t) => {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const joe = id(801);
+	const client = id(802);
+	const metro = id(803);
+	const deal = id(804);
+	await door.db.query(`
+		set engine.job = 'old_system';
+		insert into how_found values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${joe}', 'person', 'Example Joe', null), ('${client}', 'company', 'Example Startup Practice', 'referral');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into practice_type (slug, label, healthcare) values ('example_dental', 'Example Dental', true);
+		insert into practice_stage (slug, label) values ('example_startup', 'Example startup');
+		insert into party_role (party_id, role, practice_stage) values ('${client}', 'client', 'example_startup');
+		insert into client_vertical (party_id, vertical) values ('${client}', 'Example Dental');
+		insert into market (id, name) values ('${metro}', 'Example Metro');
+		insert into market_county (market_id, county_fips) values ('${metro}', '01001');
+		insert into deal (id, name, market_id, owner_user_id) values ('${deal}', 'Example Startup Lease', '${metro}', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
+		insert into space_need (deal_id, name, min_sf, max_sf) values ('${deal}', 'Example suite', 1900, 2200);
+		with research as (
+			insert into client_research (party_id, kind, source, found, observed_at)
+			values ('${client}', 'practice_profile', 'Example intake call', true, now()) returning id
+		)
+		insert into client_research_fact (research_id, field, value)
+		select id, field, value::jsonb from research cross join (values
+			('operatories', '6'), ('exam_rooms', '"six"'), ('opening_budget_usd', '750000'),
+			('target_opening_on', '"2027-09-01"')
+		) fact(field, value);
+		set engine.job = '';
+		set engine.user_id = '${joe}';
+	`);
+	const approve = async (
+		title: string,
+		kind: "rule_of_thumb" | "market_observation",
+		value: [string, string, number, number | null],
+		scope: [string | null, string | null],
+		checked: string | null,
+	) => {
+		const item = randomUUID();
+		await door.db.query(
+			"insert into knowledge_item (id, kind) values ($1, $2)",
+			[item, kind],
+		);
+		await door.db.query(
+			"insert into knowledge_revision (item_id, title, measure, unit, amount, upper_amount) values ($1, $2, $3, $4, $5, $6)",
+			[item, title, ...value],
+		);
+		await door.db.query(
+			"insert into knowledge_scope (item_id, version, market_id, practice_type) values ($1, 1, $2, $3)",
+			[item, ...scope],
+		);
+		await door.db.query(
+			"insert into knowledge_source (item_id, version, locator, observed_on) values ($1, 1, 'Example published survey', coalesce($2::date, knowledge_business_day()))",
+			[item, checked],
+		);
+		await door.db.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'deal_workflow')",
+			[item],
+		);
+		await door.db.query(
+			"select decide_knowledge_revision($1, 1, 'draft', 'proposed', null, null)",
+			[item],
+		);
+		await door.db.query(
+			"select decide_knowledge_revision($1, 1, 'proposed', 'approved', day, day) from coalesce($2::date, knowledge_business_day()) day",
+			[item, checked],
+		);
+	};
+	const perOperatory = ["space_per_operatory", "square_feet_per_operatory"];
+	await approve(
+		"Example current guide",
+		"rule_of_thumb",
+		[...perOperatory, 300, 350] as [string, string, number, number],
+		[null, "example_dental"],
+		null,
+	);
+	await approve(
+		"Example older guide",
+		"rule_of_thumb",
+		[...perOperatory, 250, null] as [string, string, number, null],
+		[null, "example_dental"],
+		"2000-01-03",
+	);
+	await approve(
+		"Example metro population",
+		"market_observation",
+		["population", "people", 48000, null],
+		[metro, null],
+		null,
+	);
+	await approve(
+		"Example metro dental count",
+		"market_observation",
+		["practice_count", "practice_locations", 12, null],
+		[metro, "example_dental"],
+		null,
+	);
+
+	const brief = await nextPartnerRead(door.readerUrl, "joe", (tx) =>
+		readPracticeFeasibility(tx, deal),
+	);
+	assert.ok(brief);
+	assert.partialDeepStrictEqual(brief, {
+		practice: {
+			practice_type: "example_dental",
+			practice_stage: "example_startup",
+		},
+		territory: "Example Metro",
+		inputs: {
+			counts: { operatory: 6 },
+			budget_usd: 750000,
+			target_opening_on: "2027-09-01",
+			space_needs: [{ name: "Example suite", min_sf: 1900, max_sf: 2200 }],
+		},
+		questions: [],
+		research: [
+			"Example older guide was due for review on 2001-01-02. Recheck it before quoting a number.",
+			"The recorded exam_rooms is not a usable value.",
+		],
+	});
+	assert.deepEqual(
+		brief.figures.map(({ measure, label, status, territory, formula }) => ({
+			measure,
+			label,
+			status,
+			territory,
+			formula,
+		})),
+		[
+			{
+				measure: "practice_area",
+				label: "Example current guide",
+				status: "ranged",
+				territory: "All markets",
+				formula: "6 operatories × 300–350 square feet per operatory",
+			},
+			{
+				measure: "practice_area",
+				label: "Example older guide",
+				status: "stale",
+				territory: "All markets",
+				formula: "6 operatories × 250 square feet per operatory",
+			},
+			{
+				measure: "people_per_practice",
+				label: "People per example_dental practice location",
+				status: "ranged",
+				territory: "Example Metro",
+				formula: "48000 people ÷ 12 example_dental practice locations",
+			},
+			{
+				measure: "build_out_cost",
+				label: "Build-out cost",
+				status: "unknown",
+				territory: "Example Metro",
+				formula: "square feet × build-out cost per square foot",
+			},
+			{
+				measure: "equipment_cost",
+				label: "Equipment cost",
+				status: "unknown",
+				territory: "Example Metro",
+				formula: "operatories × equipment cost per operatory",
+			},
+		],
+	);
+	assert.partialDeepStrictEqual(brief.figures[0], { low: 1800, high: 2100 });
+	assert.equal("low" in (brief.figures[1] ?? {}), false);
+	assert.partialDeepStrictEqual(brief.figures[1]?.basis, [
+		{ effective_on: "2000-01-03", last_checked_on: "2000-01-03" },
+	]);
+});
+
+test("the feasibility route refuses a missing or malformed deal and an unknown one", async () => {
+	const answers = await Promise.all(
+		["", "?deal_id=example", `?deal_id=${id(999)}`].map(async (query) => {
+			const response = await get(
+				query,
+				connectionString,
+				"practice-feasibility",
+			);
+			const body: unknown = await response.json();
+			assert.ok(isArguments(body));
+			return [response.status, body.error];
+		}),
+	);
+	assert.deepEqual(answers, [
+		[400, "missing_required"],
+		[400, "invalid_field_value"],
+		[404, "not_found"],
+	]);
 });
