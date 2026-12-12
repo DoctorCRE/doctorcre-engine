@@ -321,10 +321,8 @@ test("check passes a merge-queue-verified main push only when every suite job sk
 		"ENGINE_STATIC",
 		"FORMAL",
 		"ENGINE",
-		"APP_STATIC",
+		"APP_CHECKS",
 		"APP_PRIVACY",
-		"APP_UNIT",
-		"APP_BUILD",
 		"APP_BROWSER",
 	];
 	const status = (overrides: Record<string, string>) =>

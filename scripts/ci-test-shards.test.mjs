@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { regressionFiles } from "./ci-test-selection.mjs";
-import { balance, engineFiles, matrices } from "./ci-test-shards.mjs";
+import audit from "../.perf-audit.json" with { type: "json" };
+import { regressionFiles, selectTests } from "./ci-test-selection.mjs";
+import {
+	appBrowserShards,
+	balance,
+	browserFiles,
+	engineFiles,
+	matrices,
+	mergeGroupJobCount,
+} from "./ci-test-shards.mjs";
 
 test("heaviest files go first and ties have a stable order", () => {
 	const timings = { a: 7, b: 5, c: 3, d: 1 };
@@ -45,8 +53,14 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		[...unit, ...native.flatMap(({ files }) => files)].sort(),
 		[...new Set([...unit, ...originalBrowser])].sort(),
 	);
+	assert.equal(native.length, 9);
+	assert.deepEqual(
+		browser.filter(({ files }) => !files).map(({ lane }) => lane),
+		["journeys", "performance"],
+	);
 	for (const shard of native) {
-		assert.ok(shard.wallMilliseconds <= 200_000, shard.wallMilliseconds);
+		assert.equal(shard.workers, 4);
+		assert.deepEqual(shard.files, shard.files.toSorted());
 	}
 });
 
@@ -75,49 +89,116 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
-test("covers each regression file or all of its case slices on each target", () => {
-	const { browser } = matrices();
-	const shards = browser.filter(({ lane }) => lane === "regressions");
-	const targets = [
-		"app-desktop-dark",
-		"app-desktop-light",
-		"app-phone-dark",
-		"app-phone-light",
-	];
-	assert.deepEqual([...new Set(shards.map(({ target }) => target))], targets);
-	assert.equal(new Set(shards.map(({ shard }) => shard)).size, shards.length);
-	for (const { browsers, files, shard, target, wallMilliseconds } of shards) {
-		assert.equal(browsers, "chromium");
-		assert.ok(files.length);
-		const budget = target.startsWith("app-phone-") ? 210_000 : 220_000;
-		assert.ok(
-			wallMilliseconds <= budget,
-			`Regression shard ${shard} (${target}) estimates ${wallMilliseconds} ms, above the ${budget} ms budget`,
-		);
-	}
-	for (const target of targets) {
-		const jobs = shards.filter((shard) => shard.target === target);
+test("PR edits cannot replace the required check and only drafts skip the shards", () => {
+	const workflow = readFileSync(".github/workflows/check.yml", "utf8");
+	assert.equal(
+		workflow.match(/pull_request:\n +types: \[(.+)\]/)?.[1],
+		"opened, synchronize, reopened, ready_for_review",
+	);
+	assert.doesNotMatch(workflow, /\bedited\b|github\.event\.changes\.base/);
+	assert.match(
+		workflow,
+		/changes:\n +needs: queued\n +if: .*&& !github\.event\.pull_request\.draft }}/,
+	);
+	assert.match(
+		workflow,
+		/name: \$\{\{ github\.event\.pull_request\.draft && 'pr-body' \|\| 'check' }}/,
+	);
+	assert.match(
+		workflow,
+		/Require all applicable jobs to pass\n +if: \$\{\{ !github\.event\.pull_request\.draft }}/,
+	);
+});
+
+for (const event of ["pull_request", "merge_group", "push"]) {
+	test(`${event} runs each file once per selected target within both job and time budgets`, () => {
+		const selected = selectTests({
+			event,
+			changes: null,
+			browser: browserFiles(),
+		});
+		const { engine, browser } = matrices(selected);
+		const targets =
+			event === "pull_request"
+				? ["app-desktop-dark", "app-phone-light"]
+				: [
+						"app-desktop-dark",
+						"app-desktop-light",
+						"app-phone-dark",
+						"app-phone-light",
+					];
+		const native = browser.filter(({ lane }) => lane === "shard");
 		assert.deepEqual(
-			[...new Set(jobs.flatMap(({ files }) => files))].sort(),
-			regressionFiles(),
+			native.flatMap(({ files }) => files).sort(),
+			browserFiles(),
 		);
-		for (const file of regressionFiles()) {
-			const matching = jobs.filter(({ files }) => files.includes(file));
-			const slices = matching.map(({ testShard }) => testShard);
-			if (slices[0] === undefined) {
-				assert.deepEqual(slices, [undefined], file);
-			} else {
-				assert.ok(
-					matching.every(({ files }) => files.length === 1),
-					file,
-				);
-				assert.deepEqual(
-					slices,
-					slices.map((_, index) => `${index + 1}/${slices.length}`),
-					file,
-				);
-			}
+		const shards = browser.filter(({ lane }) => lane === "regressions");
+		assert.deepEqual([...new Set(shards.map(({ target }) => target))], targets);
+		assert.equal(new Set(shards.map(({ shard }) => shard)).size, shards.length);
+		for (const target of targets) {
+			const jobs = shards.filter((job) => job.target === target);
+			assert.ok(
+				jobs.every(
+					(job) =>
+						job.browsers === "chromium" &&
+						job.files.length &&
+						job.testShard === undefined,
+				),
+			);
+			assert.deepEqual(
+				jobs.flatMap(({ files }) => files).sort(),
+				regressionFiles(),
+			);
 		}
-	}
-	assert.ok(shards.some(({ testShard }) => testShard));
+		const { maxBrowserWallMs, maxBrowserJobs, maxMergeGroupJobs } =
+			audit.shards;
+		for (const job of [...native, ...shards]) {
+			assert.ok(
+				job.wallMilliseconds <= maxBrowserWallMs,
+				`${job.lane} ${job.shard} estimates ${job.wallMilliseconds} ms`,
+			);
+		}
+		assert.ok(
+			browser.length <= maxBrowserJobs,
+			`${browser.length} browser jobs`,
+		);
+		if (event === "merge_group") {
+			assert.deepEqual(browser, appBrowserShards());
+			const count = mergeGroupJobCount(
+				process.cwd(),
+				engine.length,
+				browser.length,
+			);
+			assert.ok(count <= maxMergeGroupJobs, `${count} merge group jobs`);
+		}
+	});
+}
+
+test("one new regression file fits the merge group without retuning budgets", () => {
+	const { engine, browser } = matrices({
+		regressions: [...regressionFiles(), "tests/regressions/new.e2e.ts"],
+	});
+	const { maxBrowserWallMs, maxBrowserJobs, maxMergeGroupJobs } = audit.shards;
+	assert.ok(browser.length <= maxBrowserJobs);
+	assert.ok(
+		mergeGroupJobCount(process.cwd(), engine.length, browser.length) <=
+			maxMergeGroupJobs,
+	);
+	for (const job of browser.filter(({ lane }) => lane === "regressions"))
+		assert.ok(
+			job.wallMilliseconds <= maxBrowserWallMs,
+			`${job.target} estimates ${job.wallMilliseconds} ms`,
+		);
+});
+
+test("desktop light splits the spatial suites that timed out together", () => {
+	const slow = ["charts", "marketing", "doc-chats"].map(
+		(name) => `tests/regressions/${name}-spatial.e2e.ts`,
+	);
+	const jobs = matrices().browser.filter(
+		({ target }) => target === "app-desktop-light",
+	);
+	assert.ok(
+		jobs.every(({ files }) => !slow.every((file) => files.includes(file))),
+	);
 });
