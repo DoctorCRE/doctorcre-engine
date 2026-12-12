@@ -11,7 +11,6 @@ button, input { font: inherit; }
 
 .brand { display: flex; align-items: center; gap: var(--space-2); min-width: max-content; text-decoration: none; font: var(--font-weight-strong) var(--font-size-body)/1 var(--font-text); }
 .brand small { display: block; margin-top: var(--space-1); color: var(--fg-muted); font: var(--font-weight-regular) var(--font-size-small) var(--font-text); }
-.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); color: var(--fg); font: var(--font-weight-strong) var(--font-size-title) var(--font-text); }
 
 .shell { width: min(1400px, 100%); margin: 0 auto; padding: var(--space-6) max(var(--space-4), 4vw) var(--space-7); }
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-6); margin-bottom: var(--space-6); }
