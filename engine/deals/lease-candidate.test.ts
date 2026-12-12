@@ -22,9 +22,9 @@ test("lease.executed_candidate preserves both cited rent values and ignores conf
 	const structured = {
 		field: "rent_per_sf_yr",
 		value: "34.00",
-		page: 1,
-		start: 70,
-		end: 87,
+		page: 3,
+		start: 0,
+		end: 30,
 		method: "structured_extraction",
 	} as const;
 	const readings = [...leaseReadingsOf(pages), structured];
@@ -46,12 +46,12 @@ test("lease.executed_candidate preserves both cited rent values and ignores conf
 				values: [
 					{
 						value: "32.50",
-						citations: [{ page: 1, start: 81, end: 87, method: "pdf_text" }],
+						citations: [{ page: 1, start: 81, end: 112, method: "pdf_text" }],
 					},
 					{
 						value: "34.00",
 						citations: [
-							{ page: 1, start: 70, end: 87, method: "structured_extraction" },
+							{ page: 3, start: 0, end: 30, method: "structured_extraction" },
 						],
 					},
 				],
@@ -65,8 +65,8 @@ test("lease.executed_candidate preserves both cited rent values and ignores conf
 		savable: false,
 	});
 	assert.equal(
-		pages[1]?.slice(structured.start, structured.end),
-		"Base Rent: $32.50",
+		pages[3]?.slice(structured.start, structured.end),
+		"Base annual rent: $34.00/SF/yr",
 	);
 	assert.deepEqual(
 		leaseCandidateOf({
@@ -147,8 +147,8 @@ test("field validation drops bad source ranges and values and merges equal readi
 		status: "found",
 		value: "32.50",
 		citations: [
-			{ page: 1, start: 81, end: 87, method: "pdf_text" },
-			{ page: 1, start: 70, end: 87, method: "structured_extraction" },
+			{ page: 1, start: 81, end: 112, method: "pdf_text" },
+			{ page: 1, start: 70, end: 112, method: "structured_extraction" },
 		],
 	});
 	assert.equal(candidate.savable, false);
@@ -186,7 +186,7 @@ test("the parser reads rent commencement, NNN, term and numbered options", () =>
 		[
 			["rent_starts_on", "2027-02-01", null, "02/01/2027"],
 			["term_months", "120", null, "10 years"],
-			["nnn_per_sf_yr", "4.50", null, "$4.50"],
+			["nnn_per_sf_yr", "4.50", null, "$4.50 per square foot per year"],
 			["option_kind", "renewal", 1, "Renewal"],
 			["option_notice_on", "2036-09-30", 1, "2036-09-30"],
 			[
@@ -230,7 +230,10 @@ test("execution requires both signatures and chronology is checked", () => {
 		pages: invalid,
 		readings: leaseReadingsOf(invalid),
 	});
-	assert.deepEqual(result.problems, ["dates_out_of_order"]);
+	assert.deepEqual(result.problems, [
+		"document_not_lease",
+		"dates_out_of_order",
+	]);
 	assert.equal(result.executed, true);
 	const tenantOnly = [...pages.slice(0, 2), ...draft.slice(1)];
 	assert.equal(
@@ -246,6 +249,121 @@ test("execution requires both signatures and chronology is checked", () => {
 		leaseReadingsOf(["TENANT: Example Tenant\nBy: ______\nNext line"]),
 		[],
 	);
+});
+
+function parsedLease(text: string) {
+	const pages = [text];
+	return leaseCandidateOf({
+		document_id,
+		sha256,
+		pages,
+		readings: leaseReadingsOf(pages),
+	});
+}
+
+const signed = [
+	"LEASE",
+	"Date of Execution: 2026-10-15",
+	"Commencement Date: 2027-01-01",
+	"Expiration Date: 2036-12-31",
+	"Base rent: $32.50/SF/yr",
+	"LANDLORD: Example Owner",
+	"By: Example Signer",
+	"TENANT: Example Tenant",
+	"By: Example Doctor",
+].join("\n");
+
+test("execution requires an execution date and two signed blocks", () => {
+	const candidate = parsedLease(signed);
+	assert.equal(candidate.savable, true);
+	assert.equal(candidate.executed, true);
+	assert.partialDeepStrictEqual(candidate.terms.rent_per_sf_yr, {
+		status: "found",
+		value: "32.50",
+	});
+	const effective = parsedLease(
+		signed.replace("Date of Execution", "Effective Date"),
+	);
+	assert.deepEqual(effective.terms.executed_on, { status: "missing" });
+	assert.equal(effective.executed, false);
+	for (const placeholder of [
+		"TBD",
+		"[Signature]",
+		"____",
+		"N/A",
+		"Pending",
+		"/s/ TBD",
+		"To be signed",
+	]) {
+		const unsigned = parsedLease(
+			signed.replace("By: Example Doctor", `By: ${placeholder}`),
+		);
+		assert.equal(unsigned.executed, false, placeholder);
+		assert.equal(unsigned.savable, false, placeholder);
+	}
+});
+
+test("monthly, total and ambiguous charges do not supply annual rates per square foot", () => {
+	for (const amount of [
+		"$3200 per month",
+		"$3200",
+		"$3200 per year",
+		"$20/SF",
+		"$20/SF/mo",
+	]) {
+		assert.deepEqual(
+			leaseReadingsOf([`Base rent: ${amount}\nNNN: ${amount}`]),
+			[],
+		);
+	}
+});
+
+test("amendment titles do not authorize a base lease", () => {
+	for (const title of [
+		"FIRST AMENDMENT TO LEASE",
+		"AMENDMENT",
+		"AMENDMENT\nLEASE",
+	]) {
+		const candidate = parsedLease(signed.replace("LEASE", title));
+		assert.equal(candidate.document_type, "other");
+		assert.equal(candidate.savable, false);
+	}
+});
+
+test("a citation must support the field, normalized value and units", () => {
+	const pages = [
+		"LEASE",
+		"Term: 10 years",
+		"📄",
+		"Base rent: $32.50 per square foot per year",
+		"NNN: $3200 per month",
+	];
+	const reading = {
+		field: "term_months",
+		value: "999",
+		page: 0,
+		start: 0,
+		end: 5,
+		method: "structured_extraction",
+	} as const;
+	const candidate = leaseCandidateOf({
+		document_id,
+		sha256,
+		pages,
+		readings: [
+			reading,
+			{ ...reading, page: 1, end: 14, value: "10" },
+			{ ...reading, page: 2, end: 1 },
+			{ ...reading, page: 3, end: 42, field: "rent_per_sf_yr", value: "34" },
+			{ ...reading, page: 3, end: 17, field: "rent_per_sf_yr", value: "32.50" },
+			{ ...reading, page: 4, end: 20, field: "nnn_per_sf_yr", value: "3200" },
+		],
+	});
+	assert.deepEqual(candidate.terms.term_months, { status: "missing" });
+	assert.deepEqual(candidate.terms.rent_per_sf_yr, { status: "missing" });
+	assert.deepEqual(candidate.terms.nnn_per_sf_yr, { status: "missing" });
+	assert.ok(candidate.problems.includes("citation_out_of_range"));
+	assert.ok(candidate.problems.includes("term_months_invalid"));
 });
 
 test("lease.target resolves its exact suite or returns deal properties in order", () => {

@@ -635,6 +635,19 @@ test("rejects mismatched extraction, hash, range, split UTF-16 surrogate pairs, 
 	assert.equal(splitEndStatus, 400);
 	assert.equal(splitEndBody.error, "invalid_field_value");
 
+	const [cutStatus, cutBody] = await save(joe, commentsPath, {
+		...key(),
+		content_hash: docHash,
+		extraction_id: firstExtractionId,
+		page: 2,
+		start: emojiStart,
+		end: emojiStart + 1,
+		quote: "📄",
+		comment: "Incomplete selection",
+	});
+	assert.equal(cutStatus, 422);
+	assert.deepEqual(cutBody.fields, ["start", "end"]);
+
 	const [splitStartStatus, splitStartBody] = await save(joe, commentsPath, {
 		...key(),
 		content_hash: docHash,
