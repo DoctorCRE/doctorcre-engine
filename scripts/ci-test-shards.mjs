@@ -70,15 +70,17 @@ function queuedWallMilliseconds(files, timings, workers) {
 }
 
 function nativeShards(files, timings) {
-	return balance(files, timings, 30)
-		.filter((shard) => shard.files.length)
-		.map(({ files }, index) => ({
+	const workers = 3;
+	return balanceByWallTime(files, timings, 6, workers).map(
+		({ files, wallMilliseconds }, index) => ({
 			lane: "shard",
 			shard: index + 1,
 			files,
-			wallMilliseconds: 10_000 + queuedWallMilliseconds(files, timings, 2),
+			workers,
+			wallMilliseconds: 10_000 + wallMilliseconds,
 			browsers: "chromium webkit",
-		}));
+		}),
+	);
 }
 
 function balanceByWallTime(files, timings, count, workers) {
@@ -108,44 +110,30 @@ function balanceByWallTime(files, timings, count, workers) {
 	}
 	return buckets
 		.filter(({ files }) => files.length)
-		.map(({ files }) => ({
-			files,
-			// e2e queues file-target units in collection order.
-			wallMilliseconds: queuedWallMilliseconds(
-				files.toSorted(),
-				timings,
-				workers,
-			),
-		}));
+		.map(({ files }) => {
+			// Node and e2e both queue files in path order.
+			files.sort();
+			return {
+				files,
+				wallMilliseconds: queuedWallMilliseconds(files, timings, workers),
+			};
+		});
 }
 
 function regressionShards(files, timings) {
-	const jobs = regressionTargets.flatMap(({ name: target, width }) => {
+	const jobs = regressionTargets.flatMap(({ name: target }) => {
 		const samples = timings[target];
-		const slices = files.flatMap((file) => {
-			const sample = samples[file];
-			if (!Array.isArray(sample)) return [];
-			return sample.map((wallMilliseconds, index) => ({
-				files: [file],
-				testShard: `${index + 1}/${sample.length}`,
-				wallMilliseconds,
-			}));
-		});
-		const wholeFiles = files.filter((file) => !Array.isArray(samples[file]));
-		const wholeFileTimings = Object.fromEntries(
-			Object.entries(samples).filter(([, sample]) => !Array.isArray(sample)),
-		);
-		const bucketCount = Math.min(
-			width === 390 ? 3 : 4,
-			Math.ceil(wholeFiles.length / regressionWorkers),
-		);
-		const buckets = balanceByWallTime(
-			wholeFiles,
-			wholeFileTimings,
-			bucketCount,
+		const wall = queuedWallMilliseconds(
+			files.toSorted(),
+			samples,
 			regressionWorkers,
 		);
-		return [...slices, ...buckets].map((job) => ({ ...job, target }));
+		return balanceByWallTime(
+			files,
+			samples,
+			wall > 400_000 ? 2 : 1,
+			regressionWorkers,
+		).map((job) => ({ ...job, target }));
 	});
 	return jobs.map((job, index) => ({
 		...job,
@@ -160,6 +148,7 @@ export function appBrowserShards({
 	root = process.cwd(),
 	browser = browserFiles(root),
 	regressions = regressionFiles(root),
+	screen,
 } = {}) {
 	const nativeTimings = timing(
 		root,
@@ -177,17 +166,22 @@ export function appBrowserShards({
 	})) {
 		if (
 			!samples ||
-			Object.values(samples)
-				.flat()
-				.some((ms) => !Number.isSafeInteger(ms) || ms < 0)
+			Object.values(samples).some((ms) => !Number.isSafeInteger(ms) || ms < 0)
 		) {
 			throw new Error(`Invalid ${lane} test timings`);
 		}
 	}
-	return [
+	const shards = [
 		...nativeShards(browser, nativeTimings),
 		...regressionShards(regressions, regressionTimings),
 	];
+	if (!screen)
+		shards.push(
+			{ lane: "journeys", browsers: "chromium" },
+			{ lane: "performance", browsers: "chromium webkit" },
+			{ lane: "live", browsers: "chromium" },
+		);
+	return shards;
 }
 
 export function matrices({
@@ -202,16 +196,7 @@ export function matrices({
 	);
 	return {
 		engine: balance(engine, engineTimings, 4, [typeCheckWeight]),
-		browser: [
-			...appBrowserShards({ browser, regressions }),
-			...(screen
-				? []
-				: [
-						{ lane: "journeys", browsers: "chromium" },
-						{ lane: "performance", browsers: "chromium webkit" },
-						{ lane: "live", browsers: "chromium" },
-					]),
-		],
+		browser: appBrowserShards({ browser, regressions, screen }),
 	};
 }
 

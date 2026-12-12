@@ -3,7 +3,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
   merge_group:
-    types: [checks_requested]
+    types: [checks_requested, destroyed]
   push:
     branches: [main]
 permissions:
@@ -11,8 +11,9 @@ permissions:
 env:
   NODE_COMPILE_CACHE: ${{ github.workspace }}/out/node-compile-cache
 concurrency:
-  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Editing a description must never cancel the tests for its commit.
+  group: check-${{ github.event_name }}-${{ github.event.action == 'edited' && !github.event.changes.base && 'body-' || '' }}${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.event.action == 'destroyed') }}
 jobs:
   queued:
     if: github.event_name == 'push'
@@ -46,7 +47,7 @@ jobs:
 
   changes:
     needs: queued
-    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' }}
+    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' && github.event.action != 'destroyed' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.shards.outputs.app }}
@@ -67,8 +68,8 @@ jobs:
         run: node scripts/ci-test-shards.mjs
 
   engine-static:
-    needs: queued
-    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -115,11 +116,6 @@ jobs:
       - run: node --test scripts/database-check.test.ts
       - run: node --test scripts/formal-check.test.ts
       - run: node --test scripts/test-strength.test.ts
-      - name: Check plain-English PR explanation
-        if: github.event_name == 'pull_request'
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: node scripts/check-pr-body.ts
       - run: npm run build
       - name: Check Worker size and test shard balance
         run: node scripts/perf-probe/perf-probe.mjs --dir . --mode fast --out out/perf-fast-report.json --markdown out/perf-fast-summary.md
@@ -135,8 +131,8 @@ jobs:
           python3 -m unittest discover -s studio/mail/tests
 
   formal:
-    needs: queued
-    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -153,7 +149,8 @@ jobs:
         run: node scripts/formal-check.ts --download
 
   test-strength:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' && (needs.changes.outputs.app == 'true' || needs.changes.outputs.run_engine == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     continue-on-error: true
@@ -420,12 +417,12 @@ jobs:
         run: npm run build
       - name: Run native browser shard
         if: matrix.lane == 'shard' && matrix.files[0]
-        timeout-minutes: 5
+        timeout-minutes: 15
         run: |
           npm run pretest
           mkdir -p out/browser-results
           mapfile -t -d '' files < <(jq -j '.[] + "\u0000"' <<< "$TEST_FILES")
-          node --test --test-concurrency=2 --test-timeout=180000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=out/browser-results/junit.xml -- "${files[@]}"
+          node --test --test-concurrency=${{ matrix.workers }} --test-timeout=180000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=out/browser-results/junit.xml -- "${files[@]}"
       - name: Require critical scenarios in their native shard
         if: always() && matrix.lane == 'shard' && matrix.files[0]
         run: python3 scripts/browser-results.py out/browser-results/junit.xml --files "$TEST_FILES"
@@ -480,16 +477,13 @@ jobs:
           retention-days: 2
       - name: Run e2e regressions
         if: matrix.lane == 'regressions'
-        timeout-minutes: 5
+        timeout-minutes: 12
         env:
           E2E_TELEMETRY_DISABLED: "1"
           E2E_TARGET: ${{ matrix.target }}
-          E2E_TEST_SHARD: ${{ matrix.testShard }}
         run: |
           mapfile -t -d '' files < <(jq -j '.[] + "\u0000"' <<< "$TEST_FILES")
-          args=(--config e2e.regressions.config.ts --target "$E2E_TARGET")
-          if [[ -n "$E2E_TEST_SHARD" ]]; then args+=(--shard "$E2E_TEST_SHARD"); fi
-          node_modules/.bin/e2e run "${args[@]}" -- "${files[@]}"
+          node_modules/.bin/e2e run --config e2e.regressions.config.ts --target "$E2E_TARGET" -- "${files[@]}"
       - if: failure() && matrix.lane == 'regressions'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -533,7 +527,11 @@ jobs:
           retention-days: 2
 
   check:
-    if: always()
+    name: ${{ (github.event.pull_request.draft || (github.event.action == 'edited' && !github.event.changes.base)) && 'pr-body' || 'check' }}
+    if: always() && github.event.action != 'destroyed'
+    permissions:
+      contents: read
+      pull-requests: read
     needs:
       [
         queued,
@@ -550,6 +548,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Require all applicable jobs to pass
+        if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
         env:
           QUEUED: ${{ needs.queued.result }}
           VERIFIED: ${{ needs.queued.outputs.verified }}
@@ -596,3 +595,24 @@ jobs:
           else
             test "$APP_PRIVACY" = skipped
           fi
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .node-version
+            scripts/check-pr-body.ts
+      - if: github.event_name == 'pull_request'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      # Rerunning a failed check replays the old event, even after the body was fixed.
+      - name: Check plain-English PR explanation
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+        run: |
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""')
+          PR_BODY="$PR_BODY" node scripts/check-pr-body.ts

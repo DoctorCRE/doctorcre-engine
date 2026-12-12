@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { regressionFiles } from "./ci-test-selection.mjs";
-import { balance, engineFiles, matrices } from "./ci-test-shards.mjs";
+import {
+	appBrowserShards,
+	balance,
+	engineFiles,
+	matrices,
+} from "./ci-test-shards.mjs";
 
 test("heaviest files go first and ties have a stable order", () => {
 	const timings = { a: 7, b: 5, c: 3, d: 1 };
@@ -45,8 +50,15 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		[...unit, ...native.flatMap(({ files }) => files)].sort(),
 		[...new Set([...unit, ...originalBrowser])].sort(),
 	);
+	assert.equal(native.length, 6);
+	assert.deepEqual(
+		browser.filter(({ files }) => !files).map(({ lane }) => lane),
+		["journeys", "performance", "live"],
+	);
 	for (const shard of native) {
-		assert.ok(shard.wallMilliseconds <= 200_000, shard.wallMilliseconds);
+		assert.equal(shard.workers, 3);
+		assert.deepEqual(shard.files, shard.files.toSorted());
+		assert.ok(shard.wallMilliseconds <= 420_000, shard.wallMilliseconds);
 	}
 });
 
@@ -75,7 +87,7 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
-test("covers each regression file or all of its case slices on each target", () => {
+test("runs every whole regression file once per target within the browser job budget", () => {
 	const { browser } = matrices();
 	const shards = browser.filter(({ lane }) => lane === "regressions");
 	const targets = [
@@ -89,35 +101,35 @@ test("covers each regression file or all of its case slices on each target", () 
 	for (const { browsers, files, shard, target, wallMilliseconds } of shards) {
 		assert.equal(browsers, "chromium");
 		assert.ok(files.length);
-		const budget = target.startsWith("app-phone-") ? 210_000 : 220_000;
+		const budget = 420_000;
 		assert.ok(
 			wallMilliseconds <= budget,
 			`Regression shard ${shard} (${target}) estimates ${wallMilliseconds} ms, above the ${budget} ms budget`,
 		);
 	}
+	assert.deepEqual(browser, appBrowserShards());
+	assert.ok(
+		browser.length <= 16,
+		`Expected at most 16 browser jobs, got ${browser.length}`,
+	);
+	assert.ok(shards.every(({ testShard }) => testShard === undefined));
 	for (const target of targets) {
 		const jobs = shards.filter((shard) => shard.target === target);
 		assert.deepEqual(
-			[...new Set(jobs.flatMap(({ files }) => files))].sort(),
+			jobs.flatMap(({ files }) => files).sort(),
 			regressionFiles(),
 		);
-		for (const file of regressionFiles()) {
-			const matching = jobs.filter(({ files }) => files.includes(file));
-			const slices = matching.map(({ testShard }) => testShard);
-			if (slices[0] === undefined) {
-				assert.deepEqual(slices, [undefined], file);
-			} else {
-				assert.ok(
-					matching.every(({ files }) => files.length === 1),
-					file,
-				);
-				assert.deepEqual(
-					slices,
-					slices.map((_, index) => `${index + 1}/${slices.length}`),
-					file,
-				);
-			}
-		}
 	}
-	assert.ok(shards.some(({ testShard }) => testShard));
+});
+
+test("desktop light splits the spatial suites that timed out together", () => {
+	const slow = ["charts", "marketing", "doc-chats"].map(
+		(name) => `tests/regressions/${name}-spatial.e2e.ts`,
+	);
+	const jobs = matrices().browser.filter(
+		({ target }) => target === "app-desktop-light",
+	);
+	assert.ok(
+		jobs.every(({ files }) => !slow.every((file) => files.includes(file))),
+	);
 });

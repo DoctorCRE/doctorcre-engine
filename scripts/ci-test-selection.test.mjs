@@ -125,13 +125,13 @@ test("single-screen paths select the owning specs for each supported screen", ()
 			({ lane }) => lane === "regressions",
 		);
 		assert.ok(
-			jobs.every(({ wallMilliseconds }) => wallMilliseconds <= 220_000),
+			jobs.every(({ wallMilliseconds }) => wallMilliseconds <= 420_000),
 		);
 		for (const target of new Set(jobs.map((job) => job.target))) {
 			const files = jobs
 				.filter((job) => job.target === target)
 				.flatMap((job) => job.files);
-			assert.deepEqual([...new Set(files)].sort(), selected.regressions);
+			assert.deepEqual(files.sort(), selected.regressions);
 		}
 	}
 });
@@ -166,6 +166,21 @@ test("Doc selects both chat suites and gives each its own native shard", () => {
 	assert.notEqual(shards[0][0].shard, shards[1][0].shard);
 });
 
+test("an Engine change alongside a single screen keeps all Engine tests and that screen's App checks", () => {
+	const screen = edit("app/css/leads.css");
+	const event = "pull_request";
+	const changes = [screen, edit("engine/core.ts"), edit("docs/system.md")];
+	const selected = selectTests({ event, changes });
+	assert.deepEqual(selected, selectTests({ event, changes: [screen] }));
+	assert.ok(
+		selected.regressions.includes(
+			"tests/regressions/lead-prospect-list.e2e.ts",
+		),
+	);
+	assert.equal(runApp(event, changes), true);
+	assert.equal(runEngine(event, changes), true);
+});
+
 test("shared, uncertain and mixed-scope PRs keep all browser and regression files", () => {
 	const cases = [
 		".github/workflows/check.yml",
@@ -183,7 +198,18 @@ test("shared, uncertain and mixed-scope PRs keep all browser and regression file
 		"app/css/unknown.css",
 		"engine/deal/price.ts",
 	].map((path) => [edit(path)]);
-	cases.push([edit("app/css/home-dashboard.css"), edit("app/css/leads.css")]);
+	for (const path of [
+		"app/css/leads.css",
+		"shared/types.ts",
+		"app/src/ui/unknown.ts",
+		"scripts/ci-test-shards.mjs",
+	]) {
+		cases.push([edit("app/css/home-dashboard.css"), edit(path)]);
+	}
+	cases.push([
+		edit("app/css/home-dashboard.css"),
+		{ status: "D", path: "engine/deleted.ts" },
+	]);
 	for (const changes of cases) {
 		const path = changes.map((change) => change.path).join(", ");
 		const selected = selectTests({ event: "pull_request", changes });

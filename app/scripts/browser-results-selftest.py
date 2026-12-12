@@ -31,11 +31,11 @@ class ResultsTest(unittest.TestCase):
                 source += (change(body) if change else body) + '\n'
             (self.root / file).write_text(source + '\n});\n')
 
-    def run_node(self, files, timeout=60):
+    def run_node(self, files, timeout=60, workers=3):
         output = self.root / 'junit.xml'
         env = dict(os.environ)
         env.pop('NODE_TEST_CONTEXT', None)
-        run = subprocess.run(['node', '--test', '--test-concurrency=2',
+        run = subprocess.run(['node', '--test', f'--test-concurrency={workers}',
                               '--test-timeout=180000', '--test-reporter=junit',
                               f'--test-reporter-destination={output}', *files],
                              cwd=self.root, env=env, capture_output=True, timeout=timeout)
@@ -142,7 +142,7 @@ class ResultsTest(unittest.TestCase):
         shards = json.loads(next(line.removeprefix('browser=') for line in plan.splitlines()
                                  if line.startswith('browser=')))['include']
         for shard in (entry for entry in shards if entry['lane'] == 'shard'):
-            run, output = self.run_node(shard['files'])
+            run, output = self.run_node(shard['files'], workers=shard['workers'])
             self.assertEqual(run.returncode, 0, run.stderr)
             names = [e.get('name') for e in results.ET.parse(output).iter('testcase')]
             self.assertCountEqual(names, shard['files'])
