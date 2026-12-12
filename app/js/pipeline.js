@@ -5003,7 +5003,8 @@ function wire() {
         return;
       }
       const args = { deal:id, seen_change_id:state.panelDetail.deal.seen, critical_date_id:date,
-        ...(decision !== 'confirm' && {resolution:decision, reason}) };
+        ...(decision !== 'confirm' && {resolution:decision, reason}),
+        ...(decision === 'dropped' && e.target.dataset.proposal === 'true' && {expected_status:'proposed'}) };
       await runFollowUp(`critical-date:${id}:${date}`, {
         verb:decision === 'confirm' ? 'confirm-critical-date' : 'resolve-critical-date', args, summary:'Critical date',
       });

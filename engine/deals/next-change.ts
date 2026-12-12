@@ -12,6 +12,7 @@ import type {
 	MarketDealRequest,
 } from "../../shared/deals.ts";
 import { Refusal, refuse } from "../answer.ts";
+import { proposeRenewalDates } from "./date-review.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import { failureKind } from "../failure.ts";
@@ -341,6 +342,7 @@ export async function addDeal(
 	if (!added) throw new Error("Deal insert returned no id");
 	const { deal_id } = added;
 	if (isProspect) await carryReview(tx, client_id, deal_id);
+	if (renews_lease_id) await proposeRenewalDates(tx, deal_id);
 	const phase_changed_at = await movePhase(tx, deal_id, {
 		from: null,
 		to: phase,
@@ -394,6 +396,7 @@ export async function changeDeal(
 			.set(fields)
 			.where("id", "=", deal_id)
 			.execute();
+	if (fields.renews_lease_id) await proposeRenewalDates(tx, deal_id);
 	return {
 		deal_id,
 		...(await seenAnswer(tx, "deal", deal_id, seen, unseen)),

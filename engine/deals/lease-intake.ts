@@ -493,7 +493,10 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 			)
 			.execute();
 
-	await sql`select propose_critical_dates(${deal_id}::uuid)`.execute(tx);
+	await sql`select propose_critical_dates(id) from deal
+		where id = ${deal_id}::uuid or renews_lease_id = ${lease_id}::uuid`.execute(
+		tx,
+	);
 	const proposed = await tx
 		.selectFrom("critical_date")
 		.select(["kind", sql<string>`due_on::text`.as("due_on")])

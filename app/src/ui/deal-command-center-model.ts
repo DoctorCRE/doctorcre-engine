@@ -492,7 +492,7 @@ function criticalDates(plan: Plan | null, today: string): CriticalDateView[] {
       const days = daysUntil(row.on, today);
       return {
         id: row.id,
-        label: row.label,
+        label: row.review_reason ? `${row.label} · Review` : row.status === "proposed" ? `${row.label} · Proposed` : row.label,
         when: dayText(row.on, today),
         relative: relativeDays(days),
         urgency: days < 0 ? "overdue" : days <= SOON_DAYS ? "soon" : null,
