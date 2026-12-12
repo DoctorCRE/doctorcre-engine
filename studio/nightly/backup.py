@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from uuid import uuid4
@@ -68,9 +69,12 @@ def without_pg():
     return {key: value for key, value in os.environ.items() if not key.startswith("PG")}
 
 
-def verify(artifact: Path, identity: Path, port: int, user: str, assertions: Path):
+def verify(artifact: Path, identity: Path, port: int, user: str, assertions: Path,
+           *, template: str = "template0"):
     if not 1 <= port <= 65535:
         raise ValueError("invalid local PostgreSQL port")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", template):
+        raise ValueError("invalid local PostgreSQL template")
     env = without_pg()
     env.update(PGHOST="127.0.0.1", PGPORT=str(port), PGUSER=user, PGCONNECT_TIMEOUT="5",
                PGDATABASE="postgres")
@@ -81,12 +85,15 @@ def verify(artifact: Path, identity: Path, port: int, user: str, assertions: Pat
         execute(["age", "--decrypt", "--identity", str(identity), str(artifact.resolve())],
                 output=archive)
         archive.seek(0)
-        execute([*psql, "-c", f'CREATE DATABASE "{db}" TEMPLATE template0'], env=env, timeout=30)
+        execute([*psql, "-c", f'CREATE DATABASE "{db}" TEMPLATE "{template}"'], env=env, timeout=30)
         try:
             restore_env = {**env, "PGDATABASE": db}
+            restore = ["pg_restore", "--no-password", "--dbname", db, "--no-owner", "--no-privileges",
+                       "--single-transaction"]
             # A schema-scoped dump of public recreates the schema present in template0.
-            execute(["pg_restore", "--no-password", "--dbname", db, "--no-owner", "--no-privileges",
-                     "--clean", "--if-exists", "--single-transaction"], env=restore_env, stdin=archive)
+            if template == "template0":
+                restore.extend(["--clean", "--if-exists"])
+            execute(restore, env=restore_env, stdin=archive)
             result = execute([*psql, "--single-transaction", "-f", str(assertions.resolve())],
                              env={**restore_env, "PGOPTIONS": "-c default_transaction_read_only=on"},
                              output=subprocess.PIPE, timeout=60)
@@ -107,6 +114,8 @@ def main():
     verify_cmd.add_argument("--port", required=True, type=int)
     verify_cmd.add_argument("--user", required=True)
     verify_cmd.add_argument("--assertions", required=True, type=Path)
+    verify_cmd.add_argument("--template", default="template0",
+                            help="local template database with trusted empty prerequisites (default: template0)")
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -116,7 +125,8 @@ def main():
                           dict(os.environ), database_url=database_url)
             print(json.dumps({"status": "encrypted", "bytes": size}))
             return 0
-        valid = verify(args.artifact, args.identity, args.port, args.user, args.assertions)
+        valid = verify(args.artifact, args.identity, args.port, args.user, args.assertions,
+                       template=args.template)
         print(json.dumps({"status": "verified" if valid else "assertions_failed"}))
         return int(not valid)
     except BackupError as error:
