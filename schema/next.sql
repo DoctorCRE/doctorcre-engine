@@ -3790,17 +3790,25 @@ create constraint trigger commission_ladder_holds after update of owner_user_id 
 -- A user's lifetime count orders currently closed deals by the start of their current closure.
 create view commission_split as
 with closed as (
-	select d.id as deal_id, row_number() over (partition by d.owner_user_id order by closure.happened_at, d.id) as number
+	select d.id as deal_id, row_number() over (partition by d.owner_user_id
+		order by coalesce(imported.closed_on::timestamp at time zone 'America/Chicago', closure.happened_at), d.id) as number
 	from deal d
+	left join imported_deal_board imported on imported.deal_id = d.id
+		and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
+		and not exists (
+			select from deal_phase_change where deal_id = d.id and phase not in ('closed', 'invoiced')
+				and happened_at > coalesce(imported.phase_at, '-infinity')
+		)
 	left join lateral (
 		select happened_at from deal_phase_change where deal_id = d.id and phase <> 'closed'
 		order by happened_at desc limit 1
 	) last_nonclosed on true
-	cross join lateral (
+	left join lateral (
 		select happened_at from deal_phase_change where deal_id = d.id and phase = 'closed'
 			and (last_nonclosed.happened_at is null or happened_at > last_nonclosed.happened_at)
 		order by happened_at limit 1
-	) closure
+	) closure on true
+	where imported.closed_on is not null or closure.happened_at is not null
 ),
 users as (
 	select m.deal_id, d.owner_user_id, ladder.partner_user_id,

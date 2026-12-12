@@ -54,6 +54,8 @@
 
 **Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct. The ladder ranks each currently closed deal from the start of its current closure. [Commission rules](new-database.md#commissions)
 
+**Count won Invoiced imports from their recorded closing day.** Use midnight Central for the ladder. Applying or undoing an installment keeps that place until the deal reopens or is lost. [Commission rules](new-database.md#commissions)
+
 **Use the full deal name on its board card.** The name identifies the actual deal the partner is choosing. Keep a separate compact label only where the specific surface has an approved need.
 
 **Monday review covers the whole week.** Keep work in its review week when it closes or is dropped during that week. The review is shared by both partners and stays in place while a partner opens an individual record.
