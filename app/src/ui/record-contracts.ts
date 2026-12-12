@@ -1,3 +1,5 @@
+export { renderBillingReview } from "./billing-review.ts";
+
 import type { InvoicePaidReceipt, InvoiceTracker } from "../../../shared/invoices.ts";
 import { LEAD_WORKSPACE_VERSION, type LeadWorkspace, type NextLeadWorkspaceRow } from "../../../shared/leads.ts";
 

@@ -19,6 +19,7 @@
 		"engine/attention-os-schema.test.ts": 13687,
 		"engine/attention-sweeps.test.ts": 13902,
 		"engine/backfill-party-links.test.ts": 870,
+		"engine/billing-review.test.ts": 700,
 		"engine/cadence.property.test.ts": 1848,
 		"engine/cadence.test.ts": 1291,
 		"engine/calendar/meetings.test.ts": 18,

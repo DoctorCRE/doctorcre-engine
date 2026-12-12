@@ -6,7 +6,7 @@ import { mountLiveRefresh as subscribeLive } from './ui-live-channel.generated.j
 import { mountCommissionInstallment } from './ui-commission-installment.generated.js';
 import { button, icon, pane, popover, sheet, tag } from './ui-primitives.generated.js';
 import { TOUCH_LAYOUT } from './touch-layout.js';
-import { readInvoicePayment } from './ui-record-contracts.generated.js';
+import { readInvoicePayment, renderBillingReview } from './ui-record-contracts.generated.js';
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
@@ -65,7 +65,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   function withEntry(tracker, id, entry) {
     const entries = tracker.entries.filter(row => row.commission_id !== id);
     if (entry) entries.push(entry);
-    return { ...tracker, entries };
+    return { ...tracker, entries, billing_review: undefined };
   }
   function entriesByCommissionId(tracker) {
     return new Map(tracker?.entries.filter(row => row.commission_id).map(row => [row.commission_id, row]));
@@ -99,6 +99,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (!projected) throw new Error('Invalid invoice snapshot');
     snapshot = next;
     rows = projected;
+    renderBillingReview($('billingReview'), snapshot);
   }
   const pageParams = new URL(window.location.href).searchParams;
   const requested = pageParams.get('invoice');
@@ -246,6 +247,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (asked) scope = asked.national ? 'national' : 'local';
     renderFilters();
     if (!rows) {
+      renderBillingReview($('billingReview'), null);
       renderSummary([]);
       visible = [];
       toggle.disabled = true;
@@ -563,6 +565,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       $('invoiceNotice').hidden = true;
       render();
     }catch(error){if(disposed||signal?.aborted)return;$('invoiceNotice').hidden=false;
+      renderBillingReview($('billingReview'), null);
       const signedOut=[401,403].includes(error?.status);
       const returnTo = invoiceReturnPath(pageParams) ?? '/invoices';
       $('invoiceNotice').replaceChildren(signedOut
