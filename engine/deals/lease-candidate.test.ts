@@ -294,6 +294,9 @@ test("execution requires an execution date and two signed blocks", () => {
 		"Pending",
 		"/s/ TBD",
 		"To be signed",
+		"Not signed",
+		"Signature pending",
+		"Placeholder",
 	]) {
 		const unsigned = parsedLease(
 			signed.replace("By: Example Doctor", `By: ${placeholder}`),
@@ -331,39 +334,64 @@ test("amendment titles do not authorize a base lease", () => {
 });
 
 test("a citation must support the field, normalized value and units", () => {
-	const pages = [
-		"LEASE",
-		"Term: 10 years",
-		"📄",
-		"Base rent: $32.50 per square foot per year",
-		"NNN: $3200 per month",
-	];
+	const rent = "Base rent: $32.50 per square foot per year";
+	for (const [field, value, text, quote = text] of [
+		["term_months", "999", "LEASE"],
+		["term_months", "10", "Term: 10 years"],
+		["term_months", "999", "Parking: 999", "999"],
+		["term_months", "999", "Suite: 999", "999"],
+		["rent_per_sf_yr", "34", rent],
+		["rent_per_sf_yr", "32.50", rent, "Base rent: $32.50"],
+		["nnn_per_sf_yr", "3200", "NNN: $3200 per month"],
+		["document_type", "lease", "FIRST AMENDMENT TO LEASE", "LEASE"],
+		["expiration_on", "2026-01-01", "Effective Date: 2026-01-01", "2026-01-01"],
+		["option_kind", "renewal", "Option 1 Kind: Renewal"],
+	] as const) {
+		const start = text.indexOf(quote);
+		const candidate = leaseCandidateOf({
+			document_id,
+			sha256,
+			pages: [text],
+			readings: [
+				{
+					field,
+					value,
+					page: 0,
+					start,
+					end: start + quote.length,
+					method: "structured_extraction",
+					option_number: field === "option_kind" ? 2 : undefined,
+				},
+			],
+		});
+		assert.ok(candidate.problems.includes(`${field}_invalid`), text);
+		if (field === "document_type")
+			assert.equal(candidate.document_type, "other");
+		else if (field === "option_kind") assert.deepEqual(candidate.options, []);
+		else assert.deepEqual(candidate.terms[field], { status: "missing" });
+	}
+});
+
+test("lease evidence rejects a split UTF-16 character at either boundary", () => {
 	const reading = {
 		field: "term_months",
-		value: "999",
+		value: "12",
 		page: 0,
-		start: 0,
-		end: 5,
 		method: "structured_extraction",
 	} as const;
-	const candidate = leaseCandidateOf({
-		document_id,
-		sha256,
-		pages,
-		readings: [
-			reading,
-			{ ...reading, page: 1, end: 14, value: "10" },
-			{ ...reading, page: 2, end: 1 },
-			{ ...reading, page: 3, end: 42, field: "rent_per_sf_yr", value: "34" },
-			{ ...reading, page: 3, end: 17, field: "rent_per_sf_yr", value: "32.50" },
-			{ ...reading, page: 4, end: 20, field: "nnn_per_sf_yr", value: "3200" },
-		],
-	});
-	assert.deepEqual(candidate.terms.term_months, { status: "missing" });
-	assert.deepEqual(candidate.terms.rent_per_sf_yr, { status: "missing" });
-	assert.deepEqual(candidate.terms.nnn_per_sf_yr, { status: "missing" });
-	assert.ok(candidate.problems.includes("citation_out_of_range"));
-	assert.ok(candidate.problems.includes("term_months_invalid"));
+	for (const [start, end] of [
+		[0, 1],
+		[1, 2],
+	] as const) {
+		const candidate = leaseCandidateOf({
+			document_id,
+			sha256,
+			pages: ["📄"],
+			readings: [{ ...reading, start, end }],
+		});
+		assert.ok(candidate.problems.includes("citation_out_of_range"));
+		assert.deepEqual(candidate.terms.term_months, { status: "missing" });
+	}
 });
 
 test("lease.target resolves its exact suite or returns deal properties in order", () => {

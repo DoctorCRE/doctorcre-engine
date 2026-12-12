@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isCalendarDate } from "../calendar-date.ts";
+import { groundField } from "./evidence-grounding.ts";
 
 const termFields = [
 	"executed_on",
@@ -129,8 +130,8 @@ const values: Record<LeaseField, (value: string) => string | undefined> = {
 	option_terms: storedText,
 };
 
-const labels = new Map<string, LeaseField>([
-	["effective date", "executed_on"],
+const labels = new Map<string, TermField>([
+	["execution date", "executed_on"],
 	["date of execution", "executed_on"],
 	["commencement date", "commencement_on"],
 	["expiration date", "expiration_on"],
@@ -151,24 +152,37 @@ const optionLabels = new Map<string, OptionField>([
 	["terms", "option_terms"],
 ]);
 const title =
-	/^[ \t]*(LEASE(?: AGREEMENT)?|AMENDMENT|LETTER OF INTENT)[ \t]*\r?$/dgim;
+	/^[ \t]*(LEASE(?: AGREEMENT)?|(?:[A-Z]+[ \t]+)?AMENDMENT(?:[ \t]+TO[ \t]+LEASE(?: AGREEMENT)?)?|LETTER OF INTENT)[ \t]*\r?$/dgim;
 const signature =
 	/^[ \t]*((LANDLORD|TENANT):[^\r\n]*\r?\n[ \t]*By:[ \t]*([^\r\n]*?))[ \t]*\r?$/dgim;
 const labeled = /^[ \t]*([^:\s][^:\r\n]*):[ \t]*([^\r\n]*?)[ \t]*\r?$/dgim;
+
+function namedSignature(text: string) {
+	const name = text.replace(/^\/s\/[ \t]*/i, "").trim();
+	if (!/^\p{L}[\p{L}\p{M}.'’ -]+$/u.test(name)) return false;
+	const words = name.toLowerCase().replaceAll(".", "").replace(/ +/g, " ");
+	return !/\b(?:tbd|tba|pending|placeholder|unsigned|none|not signed|not applicable|to be|signature|sign here|print name)\b|^(?:na|name|x+)$/.test(
+		words,
+	);
+}
 
 export function leaseReadingsOf(pages: readonly string[]): LeaseReading[] {
 	return pages.flatMap((text, page) => {
 		const readings: LeaseReading[] = [];
 		for (const match of text.matchAll(title)) {
+			const heading = match[1]?.toUpperCase();
 			const value =
-				match[1]?.toUpperCase() === "LETTER OF INTENT" ? "loi" : "lease";
+				heading === "LETTER OF INTENT"
+					? "loi"
+					: heading?.includes("AMENDMENT")
+						? "other"
+						: "lease";
 			const span = match.indices?.[1];
 			if (span) readings.push(pdfReading("document_type", value, page, span));
 		}
 		for (const match of text.matchAll(signature)) {
 			const span = match.indices?.[1];
-			const signer = match[3]?.replace(/^\/s\/[ \t]*/i, "");
-			if (span && match[2] && signer && /[\p{L}\p{N}]/u.test(signer))
+			if (span && match[2] && match[3] && namedSignature(match[3]))
 				readings.push(
 					pdfReading("signature", match[2].toLowerCase(), page, span),
 				);
@@ -203,7 +217,7 @@ function labeledReading(
 	text: string,
 	page: number,
 	span: [number, number],
-) {
+): LeaseReading | undefined {
 	const option = /^option (\d+) (kind|notice date|notice|terms)$/.exec(label);
 	if (option) {
 		const field = optionLabels.get(option[2] ?? "");
@@ -213,8 +227,16 @@ function labeledReading(
 			return { ...pdfReading(field, value, page, span), option_number: number };
 		return;
 	}
-	let field = labels.get(label);
-	if (!field) return;
+	const field = labels.get(label);
+	if (field) return termReading(field, text, page, span);
+}
+
+function termReading(
+	field: TermField,
+	text: string,
+	page: number,
+	span: [number, number],
+) {
 	let raw = text;
 	if (field === "rent_starts_on" || field === "rent_days_after_delivery") {
 		const days = /^(\d+)(?: days? after delivery)?$/i.exec(text);
@@ -231,10 +253,12 @@ function labeledReading(
 		);
 	}
 	if (field === "rent_per_sf_yr" || field === "nnn_per_sf_yr") {
-		const amount = /^\$?(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?=$|[ \t])/.exec(text);
+		const amount =
+			/^\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:[ \t]*\/[ \t]*|[ \t]+per[ \t]+)(?:sf|square foot)(?:[ \t]*\/[ \t]*|[ \t]+per[ \t]+)(?:yr|year)$/i.exec(
+				text,
+			);
 		if (!amount?.[1]) return;
 		raw = amount[1].replaceAll(",", "");
-		span = [span[0], span[0] + amount[0].length];
 	}
 	const value = values[field](raw);
 	if (value !== undefined) return pdfReading(field, value, page, span);
@@ -243,16 +267,50 @@ function labeledReading(
 const validOptionNumber = (value: number | undefined): value is number =>
 	value !== undefined && Number.isInteger(value) && value > 0 && value <= 32767;
 
-function citedOn(pages: readonly string[], { page, start, end }: Citation) {
-	const text = Number.isInteger(page) ? pages[page] : undefined;
-	return (
-		text !== undefined &&
-		Number.isInteger(start) &&
-		Number.isInteger(end) &&
-		start >= 0 &&
-		start < end &&
-		end <= text.length
-	);
+const structuredLabels = new Map<string, TermField>([
+	["lease end", "expiration_on"],
+	["base annual rent", "rent_per_sf_yr"],
+]);
+
+function citedTerm(line: string, offset: number, reading: LeaseReading) {
+	const { field, page, option_number } = reading;
+	const [match] = line.matchAll(labeled);
+	if (!match) {
+		if (line.slice(0, offset).trim()) return;
+		if (
+			field === "rent_per_sf_yr" ||
+			field === "nnn_per_sf_yr" ||
+			(field === "term_months" && /(?:months?|years?)$/i.test(line.trim()))
+		)
+			return termReading(field, line.trim(), page, [offset, line.length])
+				?.value;
+		return;
+	}
+	const span = match.indices?.[2];
+	if (!span || span[0] < offset || match[0] !== line || !match[1] || !match[2])
+		return;
+	const label = match[1].trimEnd().toLowerCase();
+	const alternative = structuredLabels.get(label);
+	const source = alternative
+		? termReading(alternative, match[2], page, span)
+		: labeledReading(label, match[2], page, span);
+	if (source?.field === field && source.option_number === option_number)
+		return source.value;
+}
+
+function supportedReading(text: string, quote: string, reading: LeaseReading) {
+	const { field, start, end } = reading;
+	const prefix = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+	if (!/^[ \t]*(?:\r?\n|$)/.test(text.slice(end))) return;
+	if (field !== "document_type" && field !== "signature")
+		return citedTerm(prefix + quote, prefix.length, reading);
+	if (prefix.trim()) return;
+	const [source] = leaseReadingsOf([quote]);
+	if (
+		source?.field === field &&
+		source.end - source.start === quote.trim().length
+	)
+		return source.value;
 }
 
 const foundValue = (field: FieldValue) =>
@@ -278,29 +336,31 @@ export function leaseCandidateFromSources(
 	const termsGroup: Group = new Map();
 	const optionGroups = new Map<number, Group>();
 	for (const { pages, readings } of sources) {
-		for (const {
-			field,
-			value,
-			option_number,
-			page,
-			start,
-			end,
-			method,
-		} of readings) {
+		for (const reading of readings) {
+			const { field, value, option_number, page, start, end, method } = reading;
 			const citation = { page, start, end, method };
-			if (!citedOn(pages, citation)) {
+			const text = pages[page];
+			const evidence = groundField(text, citation, (quote) => {
+				const parsed = values[field](value.trim());
+				if (
+					text !== undefined &&
+					parsed === supportedReading(text, quote, reading)
+				)
+					return parsed;
+			});
+			if (evidence.status === "abstained") {
 				problems.add("citation_out_of_range");
 				continue;
 			}
-			const parsed = values[field](value.trim());
 			const isOption = field.startsWith("option_");
 			if (
-				parsed === undefined ||
+				evidence.status === "needs_review" ||
 				(isOption && !validOptionNumber(option_number))
 			) {
 				problems.add(`${field}_invalid`);
 				continue;
 			}
+			const parsed = evidence.value;
 			let group = termsGroup;
 			if (isOption && option_number !== undefined) {
 				group = optionGroups.get(option_number) ?? new Map();
