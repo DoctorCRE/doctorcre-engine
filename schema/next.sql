@@ -8370,12 +8370,13 @@ begin
 			using errcode = 'check_violation', constraint = 'proposal_withdrawal_actor';
 	end if;
 	new.decided_at := clock_timestamp();
-	new.withdrawn_reason := 'To-do is no longer eligible for this deal';
+	new.withdrawn_reason := coalesce(new.withdrawn_reason, 'To-do is no longer eligible for this deal');
 	return new;
 end $$;
 
-create trigger withdraw_workflow_suggestion before insert or update of status on proposal
+create trigger withdraw_workflow_suggestion before insert or update of status, withdrawn_reason on proposal
 	for each row when (new.status = 'withdrawn') execute function withdraw_workflow_suggestion();
+grant update (withdrawn_reason) on proposal to engine;
 
 create view workflow_suggestion as
 	select id, deal_id, todo_key, status, what, evidence, due_on, created_at
