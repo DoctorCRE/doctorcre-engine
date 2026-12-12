@@ -222,13 +222,14 @@ test('opening a card preserves its section, count and keyboard focus', async t =
   const { page } = await open(t);
   const section = page.locator('section[aria-label="Inbox"]');
   const link = section.locator('[data-inbox-row="a"] h3 a');
+  const heading = page.getByRole('heading', { name: /^Needs your attention/ });
   await link.focus();
-  const count = await section.locator('h2 span').textContent();
+  const count = await heading.textContent();
   await page.keyboard.press('Enter');
   const details = section.getByRole('region', { name: 'Details for Synthetic a', exact: true });
   await details.getByRole('button', { name: 'Close', exact: true }).click();
   assert.equal(await section.locator('[data-inbox-row="a"]').count(), 1);
-  assert.equal(await section.locator('h2 span').textContent(), count);
+  assert.equal(await heading.textContent(), count);
   assert.equal(await link.evaluate(node => node === document.activeElement), true);
 });
 
