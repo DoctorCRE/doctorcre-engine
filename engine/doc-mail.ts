@@ -91,6 +91,12 @@ export async function readDocMailPriorities(
 	);
 }
 
+export type DocMailExcerpt = { body: string; body_truncated?: true };
+export const docMailExcerpt = sql<DocMailExcerpt>`jsonb_strip_nulls(jsonb_build_object(
+	'body', left(e.body, 2000),
+	'body_truncated', case when char_length(e.body) > 2000 then true end
+))`;
+
 function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
 	return db
 		.selectFrom("email as e")
@@ -108,7 +114,7 @@ function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
 				"subject",
 			),
 			isoMillis(sql.ref("a.happened_at")).as("happened_at"),
-			sql<string>`left(e.body, 2000)`.as("body"),
+			docMailExcerpt.as("excerpt"),
 		]);
 }
 
@@ -276,9 +282,11 @@ export async function readDocMail(
 			sender_name,
 			happened_at,
 		}));
+	const { excerpt, ...message } = facts;
 	return {
 		record: mailSource(activityId, facts.subject, itemId),
-		...facts,
+		...message,
+		...excerpt,
 		...(otherMessages?.length && { other_messages: otherMessages }),
 	};
 }
@@ -347,7 +355,8 @@ export async function readDocFiling(
 		)
 		.executeTakeFirst();
 	if (!facts) return null;
-	const { filings, body, ...message } = facts;
+	const { filings, excerpt, ...message } = facts;
+	const { body, ...truncation } = excerpt;
 	const reviews = filings
 		.filter(({ status }) => status === "pending")
 		.map(({ status, scope, evidence, ...review }) => ({
@@ -377,7 +386,7 @@ export async function readDocFiling(
 		record,
 		status: reviews.length ? "pending" : settled,
 		...message,
-		...(reviews.length && { excerpt: body }),
+		...(reviews.length && { excerpt: body, ...truncation }),
 		reviews,
 	};
 }

@@ -533,6 +533,7 @@ test("A shared copy keeps its own view while the sidebar searches and shows arch
   await expect.poll(() => names(page)).toEqual(["Which example clinics are open?"]);
   await expect(page.getByRole("region", { name: "Shared conversation" })).toBeVisible();
   await expect(page.getByLabel("Question for Doc")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Flag mistake" })).toHaveCount(0);
   assert.deepEqual(errors, []);
 });
 

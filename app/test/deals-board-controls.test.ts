@@ -229,6 +229,7 @@ test("the Deals band changes view, owner, attention, filters and lanes in one cl
   const attention = host.querySelector<HTMLButtonElement>("#attentionToggle");
   assert.ok(attention);
   assert.match(attention.textContent ?? "", /^Needs attention 5$/);
+  assert.ok(attention.querySelector('.deals-icon svg[aria-hidden="true"]'));
   await flush(() => attention.click());
   assert.equal(attention.getAttribute("aria-pressed"), "true");
 

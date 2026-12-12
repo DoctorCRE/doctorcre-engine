@@ -139,9 +139,11 @@ function Track({
           aria-controls="dcc-playbook"
           style={{
             ...phaseStyle(phase.key),
-            ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
+            ...(phase.todoProgress.total
+              ? { "--dcc-progress": String(phase.todoProgress.done / phase.todoProgress.total) }
+              : {}),
           }}
-          data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
+          data-progress={phase.state === "active" && !phase.todoProgress.total ? "none" : undefined}
           title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
           onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
         >
@@ -149,15 +151,17 @@ function Track({
           <span className="dcc-phase-name">{phase.name}</span>
           {phase.meta && (
             <span className="dcc-phase-meta">
-              {phase.state === "done" && (
-                <span className="dcc-check" aria-hidden="true">
-                  ✓{" "}
-                </span>
-              )}
               {phase.meta.split(" · ").map((part, index) => (
                 <Fragment key={part}>
                   {index > 0 && <span className="dcc-phase-sep"> · </span>}
-                  <span className="dcc-phase-part">{part}</span>
+                  <span className="dcc-phase-part">
+                    {index === 0 && phase.state === "done" && (
+                      <span className="dcc-check" aria-hidden="true">
+                        ✓{" "}
+                      </span>
+                    )}
+                    {part}
+                  </span>
                 </Fragment>
               ))}
             </span>
@@ -193,38 +197,40 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           )}
         </div>
         <dl className="dcc-lines">
-          <div>
-            <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
-            <dd>
-              {nextSteps.length ? (
-                <ul>
-                  {nextSteps.map((step) => (
-                    <li key={step.title}>
-                      <span className="dcc-next-title" title={step.title}>
-                        {step.title}
-                      </span>
-                      {step.who && (
-                        <>
-                          <span className="sr-only"> · </span>
-                          <span
-                            className="dcc-next-who"
-                            data-soon={(step.soon && !step.overdue) || undefined}
-                            data-overdue={step.overdue || undefined}
-                          >
-                            {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
-                            {step.overdue && <span className="sr-only">Overdue, </span>}
-                            {step.who}
-                          </span>
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="dcc-quiet">No open step</span>
-              )}
-            </dd>
-          </div>
+          {nextSteps !== null && (
+            <div>
+              <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
+              <dd>
+                {nextSteps.length ? (
+                  <ul>
+                    {nextSteps.map((step) => (
+                      <li key={step.title}>
+                        <span className="dcc-next-title" title={step.title}>
+                          {step.title}
+                        </span>
+                        {step.who && (
+                          <>
+                            <span className="sr-only"> · </span>
+                            <span
+                              className="dcc-next-who"
+                              data-soon={(step.soon && !step.overdue) || undefined}
+                              data-overdue={step.overdue || undefined}
+                            >
+                              {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
+                              {step.overdue && <span className="sr-only">Overdue, </span>}
+                              {step.who}
+                            </span>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="dcc-quiet">No open step</span>
+                )}
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Last note</dt>
             <dd title={lastNote ?? undefined}>
@@ -446,7 +452,8 @@ function Playbook({
   useEffect(() => {
     if (listing) back.current?.focus();
   }, [listing]);
-  const percent = phase.total ? Math.round((phase.done.length / phase.total) * 100) : 0;
+  const { done, total } = phase.todoProgress;
+  const percent = total ? Math.round((done / total) * 100) : 0;
   const latest = phase.done.at(-1);
   let body: ReactNode;
   if (listing) {
@@ -518,9 +525,9 @@ function Playbook({
             <Icon name="chevron" />
           </button>
         </h2>
-        {phase.total > 0 && (
+        {total > 0 && (
           <span className="dcc-caption">
-            {phase.done.length} of {phase.total} done
+            {done} of {total} to-dos done
             <span className="dcc-meter">
               <i style={{ width: `${percent}%` }} />
             </span>
@@ -603,7 +610,7 @@ function StepsDrawer({ phases, focus, close }: { phases: PhaseView[]; focus: Tra
                 {phase.name}
                 {phase.meta && <span className="dcc-caption">{phase.meta}</span>}
               </h3>
-              {phase.total + phase.skipped.length > 0 ? (
+              {phase.active || phase.open.length || phase.done.length || phase.skipped.length ? (
                 <ul className="dcc-steps">
                   {phase.done.map((step) => (
                     <DrawerStep key={step.id} step={step} state="done" />
@@ -737,10 +744,10 @@ function ContactRow({ contact }: { contact: ContactView }) {
             href={`tel:${contact.phone}`}
             target="_blank"
             rel="noopener noreferrer"
+            title={`Call ${contact.name}`}
             aria-label={`Call ${contact.name} (opens your phone app)`}
           >
             <Icon name="phone" />
-            Call
           </a>
         )}
         {contact.email && (
@@ -749,10 +756,10 @@ function ContactRow({ contact }: { contact: ContactView }) {
             href={`mailto:${contact.email}`}
             target="_blank"
             rel="noopener noreferrer"
+            title={`Email ${contact.name}`}
             aria-label={`Email ${contact.name} (opens your mail app)`}
           >
             <Icon name="mail" />
-            Email
           </a>
         )}
       </div>
@@ -896,8 +903,9 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
           <p className="dcc-empty">None yet.</p>
         )}
         {view.hiddenNotes > 0 && (
-          <button className="dcc-more" type="button" onClick={ports.showActivity}>
+          <button className="dcc-more dcc-imported-notes" type="button" onClick={ports.showActivity}>
             {plural(view.hiddenNotes, "imported note")}
+            <Icon name="chevron" />
           </button>
         )}
       </section>

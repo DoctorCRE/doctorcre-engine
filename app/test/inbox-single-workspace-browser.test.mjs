@@ -15,10 +15,10 @@ const title = 'Synthetic overdue lease with a long title for the single attentio
 const deal = { id: 'synthetic-deal', name: title, owner: 'joe', phase: 'legal', operating_state: 'active', next_step: 'Call synthetic owner', next_date: '2020-01-01' };
 const item = { auto_settled: false, item_id: 'synthetic-action', source_type: 'next_action', source_id: 'synthetic-action', source_version: 'v1', source_state: 'needs_attention', title, activity_at: '2026-10-30T12:00:00Z', hold_until: null, unseen: false, disposition: 'inbox', snoozed_until: null, explicit_unsettle: false, section: 'inbox', base_version: 'opaque:1', context_label: title, due_on: deal.next_date, open_url: null, kind_label: 'Task', merged_source_ids: [], action_id: '00000000-0000-0000-0000-000000000002', action_version: 1, deal_id: null };
 
-async function open(t, { path = '/inbox', width = 1280, theme = 'light', saved = 'open', inboxError = false, pending = false } = {}) {
+async function open(t, { path = '/inbox', width = 1280, theme = 'light', saved = 'open', inboxError = false, pending = false, items = [item] } = {}) {
   const server = await fixtureServer({ root: join(outDir, 'site') }); t.after(() => server.close());
   const browser = await chromium.launch(); t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: 'America/Chicago' });
+  const page = await browser.newPage({ viewport: { width, height: width < 760 ? 640 : 900 }, isMobile: width < 760, timezoneId: 'America/Chicago' });
   const binding = createHash('sha256').update(JSON.stringify(['joe', 'synthetic'])).digest('hex');
   await page.addInitScript(({ theme, path, saved, binding }) => {
     localStorage.setItem('doctorcre-session-binding-v1', binding);
@@ -45,7 +45,7 @@ async function open(t, { path = '/inbox', width = 1280, theme = 'light', saved =
     const today = { subject_type: 'deal', subject_id: deal.id, subject_name: title, what: deal.next_step, due_on: deal.next_date, owner_partner: 'joe' };
     const payload = name === 'deal-room-board' ? { actor: 'joe', deals: [deal] }
       : name === 'morning-brief' ? { sponsor: 'joe', sections: { today: { state: 'ready', items: [today] }, deals: { state: 'ready', items: [deal] }, loops: { state: 'empty', items: [] } } }
-      : name === 'read-home-inbox-v3' ? inboxError ? { ok: false, error: 'read_limit_exceeded' } : { ok: true, schema_version: 'home-inbox.v3', truncated: false, limit: 1000, items: [item], working_collapsed: true, auto_settle_enabled: true }
+      : name === 'read-home-inbox-v3' ? inboxError ? { ok: false, error: 'read_limit_exceeded' } : { ok: true, schema_version: 'home-inbox.v3', truncated: false, limit: 1000, items, working_collapsed: true, auto_settle_enabled: true }
       : { ok: true, events: [], cursor: 'end', items: [], counts: {}, suggestions: [], enabled: false };
     return route.fulfill({ json: { result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
   });
@@ -58,13 +58,37 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
   for (const path of ['/inbox', '/inbox.html', '/inbox/card/synthetic-action']) {
     test(`one Inbox attention list at ${path}, ${width}, ${theme}`, async t => {
       const { page } = await open(t, { path, width, theme });
-      await page.locator('[data-inbox-row="synthetic-action"]').waitFor();
+      const row = page.locator('[data-inbox-row="synthetic-action"]');
+      await row.waitFor();
       assert.equal(await page.locator('#appToday').count(), 0);
+      assert.deepEqual(await page.getByRole('heading', { level: 1 }).allTextContents(), ['Inbox']);
+      await page.getByText(/^Updated \d/).waitFor();
+      assert.ok((await row.boundingBox()).y < 160, 'the first task starts immediately under the command band');
       assert.equal(await page.getByRole('heading', { name: title, exact: true }).count(), 1);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     });
   }
 }
+
+test('a 320px touch Inbox fits multiple tasks and keeps their actions tappable', async t => {
+  const titles = ['Confirm tour follow-up', 'Request the lease draft', 'Send updated site options'];
+  const items = titles.map((title, index) => ({
+    ...item, title, item_id: `task-${index}`, source_id: `task-${index}`, context_label: 'Sample Clinic',
+    action_id: `00000000-0000-0000-0000-00000000001${index}`,
+  }));
+  const { page } = await open(t, { width: 320, items });
+  assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true);
+  const headings = page.getByRole('heading', { level: 3 });
+  await headings.last().waitFor();
+  const navigation = await page.getByRole('navigation', { name: 'Phone navigation' }).boundingBox();
+  const lastTitle = await headings.last().boundingBox();
+  assert.ok(lastTitle.y + lastTitle.height < navigation.y, 'three tasks are readable before scrolling');
+  const snooze = page.getByRole('button', { name: 'Snooze', exact: true }).first();
+  const target = await snooze.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44);
+  await snooze.tap();
+  await page.getByRole('dialog').filter({ hasText: 'Snooze' }).waitFor();
+});
 
 test('Inbox clears the workspace on sign-out', async t => {
   const { page } = await open(t, { saved: 'closed' });

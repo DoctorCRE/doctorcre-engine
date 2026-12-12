@@ -1,7 +1,7 @@
 /** The parts of a Home move that choose its suggestion; a HomeMove fits this shape. */
 type SuggestionMove = {
   kind: "item" | "date" | "meeting" | "prep" | "quiet";
-  group: "Overdue" | "Today" | "This week" | "Waiting";
+  group: "Overdue" | "Today" | "This week" | "Waiting" | "Nudges";
   filter: "email" | "tasks";
 };
 

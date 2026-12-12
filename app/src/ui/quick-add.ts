@@ -1,6 +1,6 @@
 import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
-import { icon } from "./primitives/icons.ts";
+import { type IconName, icon } from "./primitives/icons.ts";
 import { type CaptureHost, type CaptureTransport, capturePanel, createCaptureHost } from "./quick-capture.ts";
 
 type CreateKind = "prospect" | "deal";
@@ -111,12 +111,14 @@ export function createQuickAddButton(root: Document) {
 }
 
 const choices = [
-  { kind: "step", label: "Step" },
-  { kind: "note", label: "Note" },
-  { kind: "prospect", label: "Prospect" },
-  { kind: "deal", label: "Deal" },
-  { kind: "critical-date", label: "Critical date" },
-] as const satisfies readonly { kind: AddKind; label: string }[];
+  { kind: "step", label: "Step", glyph: "check" },
+  { kind: "note", label: "Note", glyph: "pane" },
+  { kind: "prospect", label: "Prospect", glyph: "target" },
+  { kind: "deal", label: "Deal", glyph: "board" },
+  { kind: "critical-date", label: "Critical date", glyph: "calendar" },
+] as const satisfies readonly { kind: AddKind; label: string; glyph: IconName }[];
+
+const targetIcons = { deal: "board", lead: "target", vendor: "home" } as const;
 
 const blockingDialog =
   'dialog:modal, [role="dialog"]:popover-open, :is([role="dialog"][aria-modal="true"], [role="alertdialog"]):not([hidden], dialog:not([open]))';
@@ -132,8 +134,19 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
   const makeButton = (label: string, choose: () => void) => {
     const button = root.createElement("button");
     button.type = "button";
+    button.className = "v2-btn v2-btn--quiet";
     button.textContent = label;
     button.addEventListener("click", choose);
+    return button;
+  };
+
+  const makeRow = (label: string, glyph: IconName, choose: () => void, more: boolean) => {
+    const button = makeButton(label, choose);
+    const name = root.createElement("span");
+    name.textContent = label;
+    button.classList.add("quick-add-row");
+    button.replaceChildren(icon(glyph), name);
+    if (more) button.append(icon("right"));
     return button;
   };
 
@@ -160,17 +173,30 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
     dialog.showModal();
   };
 
+  const dialogParts = (title: string) => {
+    const dialog = root.createElement("dialog");
+    dialog.className = "quick-add";
+    dialog.setAttribute("aria-label", title);
+    const header = root.createElement("header");
+    header.className = "v2-pane-band";
+    const heading = root.createElement("h2");
+    heading.textContent = title;
+    header.append(heading);
+    const content = root.createElement("div");
+    content.className = "v2-pane-body";
+    const footer = root.createElement("footer");
+    footer.className = "v2-pane-actions";
+    dialog.append(header);
+    return { dialog, heading, content, footer };
+  };
+
   const show = (opener: HTMLElement, message?: string) => {
     const dialogInUse = activeDialog(root);
     if (active || (dialogInUse && !dialogInUse.contains(opener))) return false;
-    const dialog = root.createElement("dialog");
-    dialog.className = "quick-add";
-    dialog.setAttribute("aria-label", "Add a record");
-    const heading = root.createElement("h2");
-    heading.textContent = "Add a record";
-    const content = root.createElement("div");
+    const { dialog, heading, content, footer } = dialogParts("Add a record");
     const cancel = makeButton("Cancel", dismiss);
-    dialog.append(heading, content, cancel);
+    heading.tabIndex = -1;
+    dialog.append(content, footer);
     if (message) {
       const status = root.createElement("p");
       status.setAttribute("role", "status");
@@ -186,15 +212,15 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
       openForm(request, opener);
     };
     const showTargets = async (kind: RecordKind) => {
-      const label = root.createElement("p");
-      label.textContent = "Choose a record";
+      heading.textContent = "Choose a record";
       const results = root.createElement("div");
       results.setAttribute("aria-live", "polite");
       results.textContent = "Loading eligible records…";
-      label.tabIndex = -1;
       const back = makeButton("Back", showChoices);
-      content.replaceChildren(label, results, back);
-      label.focus();
+      back.prepend(icon("left"));
+      content.replaceChildren(results);
+      footer.replaceChildren(back, cancel);
+      heading.focus();
       try {
         const targets = await host.targets(kind);
         if (!results.isConnected) return;
@@ -202,17 +228,22 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
         results.replaceChildren();
         for (const target of eligible) {
           results.append(
-            makeButton(target.label, () => {
-              if (host.canTarget(kind, target)) complete({ kind, target });
-              else void showTargets(kind);
-            }),
+            makeRow(
+              target.label,
+              targetIcons[target.kind],
+              () => {
+                if (host.canTarget(kind, target)) complete({ kind, target });
+                else void showTargets(kind);
+              },
+              true,
+            ),
           );
         }
         if (!eligible.length) results.textContent = "No eligible records";
-        if (root.activeElement === label) (results.querySelector("button") ?? back).focus();
+        if (root.activeElement === heading) (results.querySelector("button") ?? back).focus();
       } catch {
         results.textContent = "Could not load eligible records. Go back and try again.";
-        if (root.activeElement === label) back.focus();
+        if (root.activeElement === heading) back.focus();
       }
     };
     const select = (kind: AddKind) => {
@@ -229,23 +260,24 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
       else void showTargets(kind);
     };
     function showChoices() {
+      heading.textContent = "Add a record";
       content.replaceChildren();
-      for (const { kind, label } of choices) {
-        const row = root.createElement("div");
-        const choice = makeButton(label, () => select(kind));
-        row.append(choice);
+      footer.replaceChildren(cancel);
+      for (const { kind, label, glyph } of choices) {
+        const choice = makeRow(label, glyph, () => select(kind), kind !== "deal" && kind !== "prospect");
+        content.append(choice);
         const reason = host.disabledReason(kind);
         if (reason) {
           choice.disabled = true;
           const status = root.createElement("p");
           status.textContent = reason;
-          row.append(status);
+          content.append(status);
         }
-        content.append(row);
       }
-      if (host.capture)
-        content.append(makeButton("Capture a note or reminder", () => openCapture(host.capture, opener)));
-      content.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+      const { capture } = host;
+      if (capture)
+        content.append(makeRow("Capture a note or reminder", "bell", () => openCapture(capture, opener), true));
+      (content.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? cancel).focus();
     }
     showDialog(dialog, opener);
     showChoices();
@@ -256,15 +288,11 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
     if (!host.openForm(request, opener)) show(opener, "Could not open the form. Try again.");
   };
 
-  const openCapture = (capture: CaptureHost | undefined, opener: HTMLElement) => {
-    if (!capture) return;
+  const openCapture = (capture: CaptureHost, opener: HTMLElement) => {
     dismiss();
-    const dialog = root.createElement("dialog");
-    dialog.className = "quick-add";
-    dialog.setAttribute("aria-label", "Capture a note or reminder");
-    const heading = root.createElement("h2");
-    heading.textContent = "Capture a note or reminder";
-    dialog.append(heading, capturePanel(root, capture, dismiss));
+    const { dialog, content } = dialogParts("Capture a note or reminder");
+    content.append(capturePanel(root, capture, dismiss));
+    dialog.append(content);
     showDialog(dialog, opener);
     dialog.querySelector("textarea")?.focus();
   };
@@ -277,11 +305,7 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
   ) => {
     if (active) return false;
     const name = kind === "step" ? "Step" : "Note";
-    const dialog = root.createElement("dialog");
-    dialog.className = "quick-add";
-    dialog.setAttribute("aria-label", `Add ${kind}`);
-    const heading = root.createElement("h2");
-    heading.textContent = `Add ${kind}`;
+    const { dialog, content, footer } = dialogParts(`Add ${kind}`);
     const record = root.createElement("p");
     record.textContent = target.label;
     const form = root.createElement("form");
@@ -294,12 +318,15 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
     label.append(field);
     const submit = root.createElement("button");
     submit.type = "submit";
+    submit.className = "v2-btn v2-btn--secondary";
     submit.textContent = `Save ${kind}`;
     const close = makeButton("Cancel", dismiss);
     const status = root.createElement("p");
     status.setAttribute("role", "status");
-    form.append(label, submit, status, close);
-    dialog.append(heading, record, form);
+    content.append(record, label, status);
+    footer.append(submit, close);
+    form.append(content, footer);
+    dialog.append(form);
     let pending = false;
     form.addEventListener("submit", async (event) => {
       event.preventDefault();

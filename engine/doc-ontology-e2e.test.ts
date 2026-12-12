@@ -60,6 +60,7 @@ const countResult = z.object({
 	count: z.number(),
 	parked_count: z.number(),
 	business_day: z.string(),
+	statement: z.string(),
 	surface: z.literal("home"),
 	unit: z.literal("deals"),
 	scope: z.object({}),
@@ -92,6 +93,32 @@ async function installDocPublication() {
 		await db.query("reset engine.user_id");
 	}
 }
+
+test("a picked client grants path reads for that client alone without a search", async () => {
+	await installDocPublication();
+	const id = await exampleClient("Example chosen client");
+	const another = await exampleClient("Example other client");
+	const credential = await issue(owner);
+	const context = { kind: "client", id };
+	await client()("/turns", 202, {
+		question: "Which deals are linked to this client?",
+		idempotency_key: randomUUID(),
+		context,
+	});
+	const { claim_id } = await claim(credential);
+	const paths = ["client_linked_deals"];
+	assert.deepEqual(
+		await call(credential, claim_id, "read", {
+			source: `client:${another}`,
+			paths,
+		}),
+		{ status: "unavailable" },
+	);
+	const source = `client:${id}`;
+	const result = await call(credential, claim_id, "read", { source, paths });
+	assert.partialDeepStrictEqual(result, { ref: context, source, deals: [] });
+	mappedResult.parse(result);
+});
 
 test("a working Doc claim keeps its publication and a saved pin keeps exact historical membership", async () => {
 	await installDocPublication();
@@ -192,6 +219,18 @@ test("a working Doc claim keeps its publication and a saved pin keeps exact hist
 	};
 	const finish = (answer: object) =>
 		complete(credential, { claim_id, kind: "answered", answer });
+	for (const text of [
+		candidate.text,
+		candidate.text.replace(/has \d+/, "has 999"),
+		"There are 999 open deals.",
+	]) {
+		const refused = await opinionTool(credential, claim_id, "validate_answer", {
+			kind: "answer",
+			text,
+			sources: [],
+		});
+		assert.match(JSON.stringify(refused), /unmatched_metric_result/);
+	}
 	assert.equal(
 		(
 			await finish({
@@ -432,6 +471,50 @@ test("the read limit still permits a plain refusal with a verified ontology cita
 	);
 });
 
+test("revoked mail access stops a draft instead of requesting a rewrite", async () => {
+	const credential = await issue(owner);
+	const email = await replyEmail();
+	await fixtureReplyReview(email);
+	await client()("/turns", 202, {
+		question: "Draft a reply to this message.",
+		context: { kind: "email", workflow: "email_reply", id: email },
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await claim(credential);
+	await call(credential, claim_id, "read_mail", { activity_id: email });
+	const source = `email:${email}`;
+	const answer = {
+		kind: "answer",
+		text: "Review the reply.",
+		sources: [source],
+		proposal: {
+			kind: "reply_draft",
+			source,
+			subject: "Re: Plan",
+			body: "Would Thursday work?",
+			basis: {
+				reason: "They asked when we can meet.",
+				evidence: [{ kind: "email", id: email }],
+			},
+		},
+	};
+	await call(credential, claim_id, "validate_answer", answer);
+	await db.query(`begin; set local engine.job='old_system';
+		delete from email_mailbox where activity_id='${email}' and user_id='${owner}';
+		commit;`);
+	const result = await opinionTool(
+		credential,
+		claim_id,
+		"validate_answer",
+		answer,
+	);
+	assert.ok(result.isError);
+	assert.deepEqual(JSON.parse(result.content[0]?.text ?? "null"), {
+		status: 422,
+		error: "reply_evidence_unavailable",
+	});
+});
+
 test("the prepared reply, exact role citation and receipt recheck current access", async () => {
 	await installDocPublication();
 	const send = client();
@@ -520,6 +603,60 @@ test("the prepared reply, exact role citation and receipt recheck current access
 	assert.equal(proposed.why_doc_acted.outcome.kind, "proposed");
 	assert.equal(proposed.why_doc_acted.reason, answer.proposal.basis.reason);
 	assert.ok(!JSON.stringify(proposed).includes("basis"));
+	const original = (
+		await db.query("select answer from doc_turn where id = $1", [
+			queued.turn.id,
+		])
+	).rows[0]?.answer;
+	const replaceAnswer = (answer: unknown) =>
+		db.query("update doc_turn set answer = $2 where id = $1", [
+			queued.turn.id,
+			answer,
+		]);
+	try {
+		for (const ontology_observed of [
+			[
+				{
+					definition: pin,
+					binding: {
+						kind: "path",
+						path: "deal_properties",
+						start: deal.id,
+						targets: [],
+					},
+				},
+			],
+			undefined,
+			[],
+			[{}],
+			original.ontology_observed.filter(
+				({ definition }: { definition: { kind: string } }) =>
+					definition.kind !== "relationship",
+			),
+		]) {
+			await replaceAnswer({ ...original, ontology_observed });
+			const hidden = turnProjection.parse(
+				(await send("/turns", 200, ask)).turn,
+			);
+			assert.equal(hidden.answer.text, null);
+			assert.equal(hidden.why_doc_acted.reason, null);
+			assert.ok(!JSON.stringify(hidden).includes("deal_client"));
+		}
+		await replaceAnswer({
+			...original,
+			sources: original.sources.filter(
+				({ definition }: { definition?: unknown }) => !definition,
+			),
+			ontology_observed: undefined,
+		});
+		assert.equal(
+			turnProjection.parse((await send("/turns", 200, ask)).turn).why_doc_acted
+				.reason,
+			null,
+		);
+	} finally {
+		await replaceAnswer(original);
+	}
 	const path = `/turns/${queued.turn.id}/confirmation` as const;
 	const edits = {
 		idempotency_key: randomUUID(),
@@ -709,7 +846,7 @@ test("one mapped read keeps ordinary deal facts and each asserted role matches i
 	const credential = await issue(owner);
 	const dealName = "Example tour site";
 	const { ref: deal } = await sharedDeal(dealName);
-	const clientId = await exampleClient("Example tenant");
+	const clientId = await exampleClient("Dr. Example tenant");
 	const agentId = randomUUID();
 	const activity = randomUUID();
 	await db.query(`
@@ -771,14 +908,27 @@ test("one mapped read keeps ordinary deal facts and each asserted role matches i
 	const finish = (candidate: object) =>
 		complete(credential, { claim_id, kind: "answered", answer: candidate });
 	const ordinary = answer(
-		`The client for ${dealName} is Example tenant. ${dealName}'s listing agent is Example broker.`,
+		`The client for ${dealName} is Dr. Example tenant. ${dealName}'s listing agent is Example broker.`,
 	);
 	for (const wrong of [
+		{
+			...answer(`Example broker is the client for ${dealName}.`),
+			sources: [source],
+		},
+		{
+			...ordinary,
+			sources: [
+				source,
+				...selected.path_evidence.filter(({ key }) => key !== "deal_client"),
+			],
+		},
+		{ ...ordinary, sources: selected.path_evidence },
 		answer(
-			`Example broker is the recorded client on ${dealName}. Example tenant is the listing agent on ${dealName}.`,
+			`Example broker is the recorded client on ${dealName}. Dr. Example tenant is the listing agent on ${dealName}.`,
 		),
 		answer(`Example broker is the client for ${dealName}.`),
-		answer("Example tenant is the client on a different deal."),
+		answer(`Example broker is the **client** for ${dealName}.`),
+		answer("Dr. Example tenant is the client on a different deal."),
 	]) {
 		assert.match(
 			JSON.stringify(await validate(wrong)),
@@ -788,7 +938,7 @@ test("one mapped read keeps ordinary deal facts and each asserted role matches i
 		assert.equal(result.status, 422, await result.text());
 	}
 	const pair = answer(
-		`Example tenant is the recorded client on ${dealName}. Example broker is the listing agent on ${dealName}.`,
+		`- **Dr. Example tenant** is the recorded client on ${dealName}. Example broker is the listing agent on ${dealName}.`,
 	);
 	assert.ok(!(await validate(pair)).isError);
 	assert.ok(!(await validate(ordinary)).isError);
@@ -847,8 +997,68 @@ test("an empty listing agent path supports clarification without inventing a rol
 		"none",
 	])
 		await call(credential, claim_id, "validate_answer", clarification(absent));
+	const newAgent = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
+		insert into party (id, kind, name) values ('${newAgent}', 'person', 'Example late agent');
+		insert into deal_party (deal_id, party_id, role) values ('${deal.id}', '${newAgent}', 'listing_agent');
+		commit;`);
+	assert.equal((await finish("unknown")).status, 422);
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from deal_party where deal_id = '${deal.id}' and party_id = '${newAgent}'; commit;`);
 	const unknown = await finish("unknown");
 	assert.equal(unknown.status, 204, await unknown.text());
+});
+
+test("a saved proposal cannot use a client relationship removed before confirmation", async () => {
+	await installDocPublication();
+	const send = client();
+	const credential = await issue(owner);
+	const { ref: deal } = await sharedDeal("Example note deal");
+	const clientId = await exampleClient("Example note client");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${deal.id}', '${clientId}', 'client');
+		commit;`);
+	const queued = await send("/turns", 202, {
+		question: "Note the current client.",
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await claim(credential);
+	const source = `deal:${deal.id}`;
+	await call(credential, claim_id, "find", { kind: "deal", query: deal.id });
+	const { path_evidence } = mappedResult.parse(
+		await call(credential, claim_id, "read", {
+			source,
+			paths: ["deal_client"],
+		}),
+	);
+	const result = await complete(credential, {
+		claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "Proposed a note about the recorded client.",
+			sources: [source, ...path_evidence],
+			proposal: {
+				kind: "note",
+				source,
+				text: "Example note client requested a tour.",
+			},
+		},
+	});
+	assert.equal(result.status, 204, await result.text());
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from deal_party where deal_id = '${deal.id}' and role = 'client'; commit;`);
+	const edits = { idempotency_key: randomUUID(), edits: {} };
+	await send(`/turns/${queued.turn.id}/confirmation`, 404, edits);
+	assert.equal(
+		(
+			await db.query("select from save_receipt where idempotency_key = $1", [
+				edits.idempotency_key,
+			])
+		).rowCount,
+		0,
+	);
 });
 
 test("metric text and chart points keep both Local Deals scopes under a single pin", async () => {
@@ -883,6 +1093,7 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 	const secondScope = "Local Deals (owner joe, shortcut no-next-step)";
 	const statement = (label: string, result: typeof first) =>
 		`${label} has ${result.count} open ${result.count === 1 ? "deal" : "deals"} and ${result.parked_count} parked ${result.parked_count === 1 ? "deal" : "deals"} on ${result.business_day}.`;
+	assert.equal(`${first.statement}.`, statement(firstScope, first));
 	const candidate = {
 		kind: "answer",
 		text: `${statement(firstScope, first)} ${statement(secondScope, second)}`,
@@ -917,6 +1128,8 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 		candidate.text.replace("owner dell", "owner joe"),
 		candidate.text.replace("shortcut all", "shortcut flagged"),
 		candidate.text.replace(first.business_day, "2001-01-01"),
+		`${candidate.text} Home has **999** open deals.`,
+		`${candidate.text} Another 999 parked deals.`,
 	]) {
 		const refused = await opinionTool(credential, claim_id, "validate_answer", {
 			...candidate,
@@ -991,6 +1204,8 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 			idempotency_key: randomUUID(),
 		});
 		const { claim_id } = await claim(credential);
+		const source = `deal:${deal.id}`;
+		await call(credential, claim_id, "read", { source });
 		const result = z
 			.object({
 				path_evidence: z.array(definitionIdentity),
@@ -1015,6 +1230,7 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 				kind: "answer",
 				text: "The guidance suggests offering a second tour window.",
 				sources: [
+					source,
 					{ ref: { kind: "knowledge", id: guidance }, version: 1 },
 					pin,
 				],

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
-import { chromium, componentDocument } from "./browser-harness.mjs";
+import { animationsSettled, chromium, componentDocument } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
 // Register all cases before waiting for the fixture server.
@@ -24,7 +24,12 @@ const fixture = `
     disabledReason: (kind) => page.dataset.freeze === kind ? "Step saves are unavailable." : null,
     activeRecord: () => records[page.dataset.record] ?? null,
     canTarget: (action, target) => action !== "critical-date" || target.kind === "deal",
-    targets: () => [deal, lead, vendor],
+    targets: () => page.hasAttribute("data-many-deals")
+      ? Array.from({ length: 24 }, (_, index) => ({
+          ...deal, id: String(index + 1),
+          label: "Example lease " + (index + 1) + " at the North Synthetic Medical Office and Research Campus",
+        }))
+      : [deal, lead, vendor],
     openForm: (request) => {
       document.getElementById("action").textContent = request.kind;
       document.getElementById("target").textContent = request.target?.label ?? "";
@@ -53,12 +58,14 @@ for (const width of [390, 1440]) {
     assert.ok(script);
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
-    await componentDocument(page, "http://localhost", {
+    const page = await browser.newPage({ viewport: { width, height: 640 } });
+    await componentDocument(page, server.url, {
       dispose: async (page) => {
         await page.locator("main").dispatchEvent("dispose");
       },
       html: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css">
+        <link rel="stylesheet" href="/css/app-shell.css"><body class="has-app-layout">
         <style>@media(width < 800px){ #plus{position:fixed;bottom:12px;left:10px;min-height:44px;min-width:44px} }</style>
         <main><button id="plus" aria-label="Add a record">+</button>
         <input aria-label="Existing editor"><button id="new-deal">New deal</button>
@@ -96,6 +103,27 @@ for (const width of [390, 1440]) {
     await picker.getByRole("button", { name: "Note" }).click();
     await picker.getByRole("button", { name: "Example lease" }).click();
     await checkForm("note", "deal-exact", "Example lease");
+
+    await page.locator("main").evaluate((main) => main.setAttribute("data-many-deals", ""));
+    await plus.click();
+    await picker.getByRole("button", { name: "Note" }).click();
+    const lastDeal = picker.getByRole("button", { name: /^Example lease 24 / });
+    await lastDeal.waitFor();
+    await animationsSettled(page);
+    const back = picker.getByRole("button", { name: "Back" });
+    const footerBefore = await back.boundingBox();
+    assert.ok(footerBefore && footerBefore.y + footerBefore.height <= 640);
+    await picker.getByRole("button", { name: /^Example lease 23 / }).focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await lastDeal.evaluate((node) => node === document.activeElement), true);
+    assert.deepEqual(await back.boundingBox(), footerBefore);
+    assert.equal(await lastDeal.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+    if (width === 390) await back.tap();
+    else await back.press("Enter");
+    assert.equal(await picker.getByRole("button", { name: "Cancel" }).isVisible(), true);
+    await page.keyboard.press("Escape");
+    await picker.waitFor({ state: "detached" });
+    await page.locator("main").evaluate((main) => main.removeAttribute("data-many-deals"));
 
     await place("vendor");
     await plus.click();
@@ -199,13 +227,20 @@ for (const [width, height] of [
         "Capture a note or reminder",
         "Cancel",
       ]);
+      await animationsSettled(page);
+      const chooser = await picker.boundingBox();
+      assert.ok(chooser && chooser.width <= 420, "Quick Add keeps its choices in a compact dialog");
+      if (width === 390) {
+        for (const button of await picker.getByRole("button").all()) {
+          const box = await button.boundingBox();
+          assert.ok(box && box.width >= 44 && box.height >= 44);
+        }
+      }
       await picker.getByRole("button", { name: "Capture a note or reminder" }).click();
-      await page
-        .getByRole("dialog", { name: "Capture a note or reminder" })
-        .getByLabel("Say or type a note, reminder or tasks")
-        .waitFor();
+      const capture = page.getByRole("dialog", { name: "Capture a note or reminder" });
+      await capture.getByLabel("Say or type a note, reminder or tasks").waitFor();
       await page.keyboard.press("Escape");
-      await picker.waitFor({ state: "detached" });
+      await capture.waitFor({ state: "detached" });
       assert.equal(await plus.evaluate((node) => node === document.activeElement), true);
 
       await page.evaluate(() => history.pushState(null, "", "#quick-add-test"));
