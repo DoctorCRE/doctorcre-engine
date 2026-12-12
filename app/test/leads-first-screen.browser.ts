@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { chromium, quietLiveSocket } from "./browser-harness.mjs";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
-import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
+import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
 
 const stages = ["new", "qualified", "outreach_active", "engaged", "nurture_drip", "opportunity"];
 const cities = [
@@ -181,6 +181,113 @@ for (const width of [1440, 390])
     await expect(attention).toHaveAccessibleName("Needs attention, 1");
     await expect(rows).toHaveText(["Nurture Practice"]);
     if (width === 1440) assert.equal((await screen(page)).pageScroll, 0);
+  });
+
+for (const width of [390, 1440])
+  test(`Needs attention puts new interest and dated work first across stages at ${width}px`, async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    await quietLiveSocket(page);
+    await page.clock.setFixedTime(new Date("2026-12-12T16:00:00Z"));
+    const routine = Array.from({ length: 36 }, (_, index) => index + 100);
+    const email = { new_from_email: true };
+    const source = {
+      id: id(800),
+      kind: "email",
+      occurred_at: "2026-12-10T10:00:00Z",
+      summary: "A request for dental space",
+      detail: "Please help me find a new clinic.",
+    };
+    await routeLeads(page, {
+      getBoard: () => ({
+        ...workspace(),
+        leads: [
+          ...routine.map((n) => lead(n)),
+          lead(1, { next_action_date: "2026-12-11" }),
+          lead(3, { stage: "engaged", next_action_date: "2026-12-08", owner: "example-partner" }),
+          lead(2, { stage: "qualified", next_action_date: "2026-12-08" }),
+          lead(4, { stage: "opportunity", next_action_date: "2026-12-05" }),
+          lead(5, { stage: "outreach_active", ...email }),
+          lead(6, { stage: "engaged", new_inquiry: true, new_from_email: true, next_action_date: "2026-12-10" }),
+          lead(7, { stage: "nurture_drip", next_action_date: "2026-12-12" }),
+          lead(8),
+        ],
+      }),
+      getQuiet: () => ({
+        ...emptyQuietFollowUps(),
+        proposals: [...routine, 6].map((n) => ({
+          subject_type: "lead",
+          subject_id: id(n),
+          ref: `L-${n}`,
+          name: `Dr. Example ${n}`,
+          basis: "last_contact",
+          anchor_on: "2026-10-01",
+          due_on: "2026-11-15",
+          days_overdue: 27,
+        })),
+      }),
+      getDetail: (row) => ({ ...detail(row), source_email: row?.id === id(5) ? source : null }),
+      saveLead: (leadId, args) => {
+        assert.equal(leadId, id(5));
+        assert.equal(args.action, "acknowledge_email");
+        email.new_from_email = false;
+        return Response.json({ ok: true, lead_id: leadId });
+      },
+    });
+    await page.goto("http://localhost/leads");
+    const desktop = width === 1440;
+    if (desktop) await page.locator("#leadView").getByRole("button", { name: "List" }).click();
+    const board = page.locator("#leadBoard");
+    const rows = board.locator("[data-lead-name]");
+    const names = (numbers: number[]) => numbers.map((n) => `Dr. Example ${n}`);
+    const row = (n: number) =>
+      board.getByRole("listitem").filter({ has: page.getByRole("button", { name: `Dr. Example ${n}`, exact: true }) });
+    const stageGroups = [
+      "New",
+      "Qualified",
+      "Outreach Active",
+      "Engaged",
+      ...(desktop ? ["Nurture"] : []),
+      "Opportunity",
+    ];
+    const ordered = [6, 5, 4, 3, 2, 1, ...(desktop ? [7] : [])];
+    const count = ordered.length + routine.length;
+    const filter = page.locator("#quietFilter");
+    await expect(filter).toHaveAccessibleName(`Needs attention, ${count}`);
+    await filter.click();
+    await expect(page.locator("#leadCount")).toHaveText(`${count} leads`);
+    assert.deepEqual((await rows.allTextContents()).slice(0, ordered.length), names(ordered));
+    await expect(rows).toHaveText(names([...ordered, ...routine]));
+    await expect(board.getByRole("list")).toHaveCount(1);
+    await expect(row(6).getByText("Engaged", { exact: true })).toBeVisible();
+    await expect(row(6).locator(".lead-badge")).toHaveText(["Follow-up late"]);
+    await expect(row(3).getByRole("button")).toHaveAccessibleDescription(/Engaged.*Example-partner/);
+    await expect(row(4).getByText("Opportunity", { exact: true })).toBeVisible();
+    await expect(row(4).getByRole("button", { name: "Claim" })).toHaveCount(0);
+    await expect(row(1).getByRole("button", { name: "Claim" })).toBeEnabled();
+    await expect(row(100).getByText("New", { exact: true })).toBeVisible();
+
+    await chooseFilter(page, "owner", "example-partner");
+    await expect(rows).toHaveText(names([3]));
+    await chooseFilter(page, "owner", "");
+    await chooseFilter(page, "stage", "opportunity");
+    await expect(rows).toHaveText(names([4]));
+    await page.getByRole("button", { name: "Remove filter: Opportunity" }).click();
+
+    const mail = row(5).getByRole("button", { name: "Dr. Example 5" });
+    await mail.focus();
+    await page.keyboard.press("Enter");
+    const pane = page.getByRole("dialog", { name: "Dr. Example 5" });
+    await expect(pane.getByText(source.summary)).toBeVisible();
+    await expect(filter).toHaveAccessibleName(`Needs attention, ${count - 1}`);
+    await expect(rows).toHaveText(names([6, ...ordered.slice(2), ...routine]));
+    await expect(pane.getByText(source.summary)).toBeVisible();
+    await page.locator("#closeDetail").click();
+
+    await filter.click();
+    await expect(board.getByRole("heading")).toHaveText(stageGroups.map((stage) => new RegExp(`^${stage} `)));
+    await expect(rows).toHaveText(names([1, ...routine, 8, 2, 5, 6, 3, ...(desktop ? [7] : []), 4]));
   });
 
 test("Needs attention keeps keyboard focus and the reading pane through quiet follow-up refreshes", async (t) => {
