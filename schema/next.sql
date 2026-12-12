@@ -7901,7 +7901,7 @@ with history as (
 	from deal_phase_change pc
 ), phases as (
 	select deal_id, array_agg(event order by happened_at desc) as events,
-		max(happened_at) filter (where phase = 'closed') as last_closed_at,
+		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
 		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
 		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
 		count(*) = 1 as only_event
