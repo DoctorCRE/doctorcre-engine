@@ -52,7 +52,7 @@
 
 **Owners may remove retained personal wording when the underlying record is removed.** Preserve audit meaning where possible while honoring the authorized removal of sensitive content.
 
-**Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct.
+**Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct. The ladder ranks each currently closed deal from the start of its current closure. [Commission rules](new-database.md#commissions)
 
 **Use the full deal name on its board card.** The name identifies the actual deal the partner is choosing. Keep a separate compact label only where the specific surface has an approved need.
 
