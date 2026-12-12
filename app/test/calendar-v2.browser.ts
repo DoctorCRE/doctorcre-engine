@@ -409,6 +409,16 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await expect(next).toHaveCount(0);
     });
 
+  for (const view of ["month", "week", "list"])
+    await t.test(`Coming up moves keyboard focus to the selected date in ${view}`, async (t) => {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      t.after(() => page.close());
+      await openCalendar(page, server, `/calendar?view=${view}&d=2026-12-21&day=2026-12-21`);
+      await page.locator("#calPaneHost .cal-day-next-row").first().press("Enter");
+      const dates = view === "list" ? "#calStrip" : "#calGrid";
+      await expect(page.locator(`${dates} [data-select-day="2026-12-22"]`)).toBeFocused();
+    });
+
   await t.test("Coming up shows later meetings even when critical dates are empty", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     t.after(() => page.close());
@@ -742,12 +752,6 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       .first()
       .evaluate((el) => getComputedStyle(el).whiteSpace);
     assert.equal(wrap, "normal", "Coming up titles wrap instead of single-line truncating");
-    const firstUpcoming = page.locator("#calPaneHost .cal-day-next-row").first();
-    const nextDay = await firstUpcoming.getAttribute("data-select-day");
-    assert.ok(nextDay, "expected Coming up row target day");
-    await firstUpcoming.focus();
-    await page.keyboard.press("Enter");
-    await expect(cellOf(page, nextDay).locator(".cal-day-open")).toBeFocused();
   });
 
   for (const width of [375, 390, 414]) {

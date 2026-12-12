@@ -550,12 +550,16 @@ function chooseDay(day, { entry = null, open = true } = {}) {
   announceDay(day);
 }
 
+function focusDay(day) {
+  const target = view.state.view === "list" ? $("calStrip") : $("calGrid");
+  target.querySelector(`[data-select-day="${day}"]`)?.focus();
+}
+
 /** Today moves the shown period to today and chooses it. */
 function showToday() {
   view.focusEntry = null;
   go({ ...view.state, day: null, anchor: view.today });
-  const target = view.state.view === "list" ? $("calStrip") : $("calGrid");
-  target.querySelector(`[data-select-day="${view.today}"]`)?.focus();
+  focusDay(view.today);
   announceDay(view.today);
 }
 
@@ -668,14 +672,14 @@ function wire() {
       if (!day || !step) return;
       event.preventDefault();
       chooseDay(addDays(day.dataset.selectDay, step), { open: false });
-      $(id).querySelector(`[data-select-day="${view.state.day}"]`)?.focus();
+      focusDay(view.state.day);
     });
   }
   $("calPaneHost").addEventListener("click", event => {
     const row = event.target.closest("[data-select-day]");
     if (!row) return;
     chooseDay(row.dataset.selectDay, { open: true });
-    $("calGrid").querySelector(`[data-select-day="${view.state.day}"]`)?.focus();
+    focusDay(view.state.day);
   });
   $("calAgenda").addEventListener("click", event => {
     const row = event.target.closest(".cal-agenda-row");
