@@ -2614,6 +2614,13 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	deal_mail_change: [
+		"decided_at",
+		"decided_by",
+		"decision",
+		"offer_id",
+		"tour_plan_id",
+	],
 	ad: [
 		"final_at",
 		"launch_claimed_at",
@@ -3140,6 +3147,7 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	deal_mail_change: ["created_at", "decided_at", "decided_by", "id"],
 	doc_skill_push_event: [
 		"sweep_deliver_after",
 		"sweep_exempt",
