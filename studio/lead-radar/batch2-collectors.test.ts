@@ -619,10 +619,16 @@ test("website enrichment honors robots and redirect boundaries, sends one wire b
 		{ candidate_id: ids[3], reason: "unavailable" },
 		{ candidate_id: ids[4], reason: "challenge" },
 	]);
-	assert.ok(visited.includes("https://front.example.test/robots.txt"));
-	assert.ok(!visited.includes("https://none.example.test/contact"));
-	assert.ok(!visited.includes("https://outside.test/"));
-	assert.ok(!visited.includes("https://captcha.example.test/contact"));
+	assert.ok(
+		visited.some((url) => url === "https://front.example.test/robots.txt"),
+	);
+	assert.ok(
+		!visited.some((url) => url === "https://none.example.test/contact"),
+	);
+	assert.ok(!visited.some((url) => url === "https://outside.test/"));
+	assert.ok(
+		!visited.some((url) => url === "https://captcha.example.test/contact"),
+	);
 });
 
 test("any blocking HTTP status on robots.txt stops the website check", async () => {
