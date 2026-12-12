@@ -77,12 +77,10 @@ async function runNextTransaction<T>(
 					slug === undefined
 						? protectedRead
 						: sql<ReadContext>`
-						with viewer as (select id from app_user where slug = ${slug}),
-							reader as (${protectedRead})
 						select reader.time_zone, viewer.id,
 							set_config('engine.user_id', coalesce(viewer.id::text, ''), true)
-						from reader
-						left join viewer on true
+						from (${protectedRead}) reader
+						left join app_user viewer on viewer.slug = ${slug}
 					`;
 				const {
 					rows: [context],
