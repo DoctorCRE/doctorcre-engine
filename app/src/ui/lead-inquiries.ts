@@ -305,6 +305,7 @@ export function mountLeadInquiries({
     else pane.show();
     trigger.setAttribute("aria-expanded", "true");
     doc.defaultView?.clearInterval(clock);
+    // eslint-disable-next-line no-restricted-syntax -- One local 15 s display clock while open. Close and page teardown clear it. No network reads.
     clock = doc.defaultView?.setInterval(updateTargets, 15000);
     title.focus();
   }
