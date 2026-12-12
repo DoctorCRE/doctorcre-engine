@@ -84,13 +84,13 @@ Served on `MARKETING_INQUIRY_ORIGIN` through the dedicated `go` host. `HEAD` ans
 | Unknown code, a link with no `offer`, or an inactive offer                                            | `404` plain page                                        |
 | Otherwise                                                                                             | `200` the form (below) and the form cookie              |
 
-The form page shows the offer `label` as its heading, followed by the offer's `ask` and what happens after submission. Its fields are `name` (required), `email`, `phone`, `practice_name`, `practice_type` (select), `city`, `timing` (select), `note` (textarea), `heard_about` (text), and `sms_opt_in` (checkbox). The checklist requires name and email and offers optional phone, practice type, city, lease timing, `heard_about` and quarterly brief consent. Each form links to the privacy notice beside its consent copy. The form also includes a hidden `nonce`, a visually hidden `website` honeypot, the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
+See the [public form brief](screen.md#inquiry-page-public) for the layout, copy and checklist behavior. Each form includes a hidden `nonce`, a visually hidden `website` honeypot, and the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce). It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
 
-Configure the checklist preview alongside the hosted PDF. The preview renders above the checklist form and adds its HTTPS origin to `img-src` on that page. The inquiry host's `/assets/` route can serve both files. The five optional practice fields start collapsed and open on refill if any has a value or error. The quarterly brief checkbox stays outside that section.
+Configure the checklist preview alongside the hosted PDF. The preview renders above the checklist form and adds its HTTPS origin to `img-src` on that page. The inquiry host's `/assets/` route can serve both files.
 
 Form cookie: `__Host-inquiry_form`, sealed with `INQUIRY_FORM_SECRET` (the portal's `sealCookie` format), `{ nonce, submission_id, code }`, `Max-Age=1800`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`. `submission_id` is a fresh UUID v4 and becomes `marketing_inquiry.id`.
 
-Headers on every response: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-<per-response>'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. Pages with a displayed portrait also allow its HTTPS origin in `img-src`.
+Form responses use `Referrer-Policy: same-origin` so native submissions carry `Origin` while cross-origin requests omit the referrer. The other page responses use `no-referrer`. Form responses also include `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-<per-response>'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. Pages with a displayed portrait also allow its HTTPS origin in `img-src`.
 
 ## POST /inquire/:code (MI-5, MI-6)
 
@@ -120,13 +120,13 @@ Gates run in this order; the first that fails answers.
 | `timing`        | Optional, one of the four `marketing_inquiry.timing` values                                                                  |
 | `note`          | Optional, at most 2000 characters                                                                                            |
 | `heard_about`   | Optional, at most 300 characters after trimming                                                                              |
-| `sms_opt_in`    | Optional. Checked submits the consent version `v1`. Unchecked omits the field.                                               |
+| `sms_opt_in`    | Optional. Checked submits the consent version `v1` and requires a valid submitted phone. Checklist submissions discard it.   |
 
 Success: `303 Location: /inquire/<code>/thanks`, clearing the form cookie. A repeated submit of the same form (same `submission_id`) answers the same `303` and writes nothing (D-5).
 
 ## GET /inquire/:code/thanks (MI-7)
 
-The `200` page shows the brokerage header and disclosure when configured, the offer label, and a thank-you. The checklist thanks page shows the PDF download and email follow-up message when the hosted PDF URL is configured. It offers a lease timeline audit for leases ending in the next 18 months when `MARKETING_HUB_LINKS` includes an active audit offer link. Thanks pages link to the pre-call brief when a valid HTTPS URL is configured. The page omits submitted values. An unknown or offer-less code returns a `404` plain page.
+The `200` page follows the [public form brief](screen.md#inquiry-page-public) and omits submitted values. An unknown or offer-less code returns a `404` plain page.
 
 ## Partner routes (MI-8, MI-10)
 

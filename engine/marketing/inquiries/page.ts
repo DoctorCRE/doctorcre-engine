@@ -275,7 +275,7 @@ function control(name: InquiryField, view: FormView, attributes: Markup) {
 	const error = view.errors?.[name];
 	const descriptions = [
 		error ? `${name}-error` : "",
-		(name === "email" || name === "phone") && !isChecklist(view.offer?.slug)
+		(name === "email" || name === "phone") && !view.checklist
 			? "contact-hint"
 			: "",
 	].filter(Boolean);
@@ -316,15 +316,60 @@ function offerAsk(offer: InquiryOffer, hasDownload: boolean) {
 }
 
 const optionalPracticeFields = [
-	"phone",
 	"practice_type",
 	"city",
 	"timing",
 	"heard_about",
 ] as const;
 
+const reviewCopy = new Map([
+	[
+		"lease_timeline_audit",
+		{
+			action: "Request timeline audit",
+			prep: "Have your lease end date and renewal notice date handy.",
+		},
+	],
+	[
+		"lease_math_review",
+		{
+			action: "Request lease math review",
+			prep: "Have your current lease and latest rent statement handy.",
+		},
+	],
+	[
+		"own_vs_lease_model",
+		{
+			action: "Request own-vs.-lease model",
+			prep: "Have your current rent and space needs handy.",
+		},
+	],
+	[
+		"site_benchmark",
+		{
+			action: "Request site benchmark",
+			prep: "Have your practice address, square footage and current rent handy.",
+		},
+	],
+	[
+		"fl_rent_tax",
+		{
+			action: "Request rent tax check",
+			prep: "Have your latest rent and common area maintenance invoices handy.",
+		},
+	],
+]);
+
+const fallbackReviewCopy = {
+	action: "Send request",
+	prep: "Have any lease or site details relevant to your request handy.",
+};
+
+const reviewCopyFor = (slug: string | undefined) =>
+	reviewCopy.get(slug ?? "") ?? fallbackReviewCopy;
+
 function formBody(
-	view: FormView,
+	view: FormView & { checklist: boolean },
 	nonce: string,
 	env: InquiryBindings,
 	{
@@ -332,59 +377,58 @@ function formBody(
 		description,
 		checklistPreview,
 		download,
-		checklist,
-	}: PublicHead & { download: boolean; checklist: boolean },
+	}: PublicHead & {
+		download: boolean;
+	},
 ) {
+	const { checklist } = view;
 	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
-	const emailLabel = checklist
-		? "Email (required)"
-		: view.offer
-			? "Email (optional)"
-			: "Email";
-	const contactHint = view.offer
-		? "Enter at least one contact method."
-		: "Use email for the checklist. Other requests accept email or phone.";
-	const next = download
-		? "Download the checklist after submitting. An advisor will follow up by email."
-		: "An advisor responds within one business day. No third-party lists.";
+	const emailLabel = checklist ? "Email (required)" : "Email (optional)";
+	const { action, prep } = reviewCopyFor(view.offer?.slug);
+	const next = checklist
+		? html`<strong>What happens next</strong> · ${download ? "Download the checklist after submitting. An advisor will follow up by email." : "An advisor responds within one business day. No third-party lists."}`
+		: prep;
 	const privacy = checklist
 		? "We use your details to answer your inquiry and send the brief if you opt in."
 		: "Used only to answer your inquiry.";
 	const preview = checklistPreview
 		? html`<figure class="checklist-preview"><img src="${checklistPreview.href}" alt="Preview of the three-page checklist" width="220" height="285" loading="eager"><figcaption>Page 1 of the three-page checklist — instant PDF download after submitting.</figcaption></figure>`
 		: "";
-	const openOptional = optionalPracticeFields.some(
+	const optionalFields = checklist
+		? (["phone", ...optionalPracticeFields] as const)
+		: (["practice_name", ...optionalPracticeFields, "note"] as const);
+	const openOptional = optionalFields.some(
 		(name) => view.values?.[name] || view.errors?.[name],
 	);
-	const practiceDetails = html`${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
-${
-	checklist
-		? ""
-		: html`
-<p id="contact-hint" class="hint">${contactHint}</p>
-${field("practice_name", "Practice name (optional)", view, html` type="text" autocomplete="organization" maxlength="120"`)}`
-}
+	const phone = field(
+		"phone",
+		"Phone (optional)",
+		view,
+		html` type="tel" autocomplete="tel" inputmode="tel"`,
+	);
+	const practiceDetails = html`${checklist ? phone : field("practice_name", "Practice name (optional)", view, html` type="text" autocomplete="organization" maxlength="120"`)}
 ${field("practice_type", "Practice type (optional)", view)}
 ${field("city", "City (optional)", view, html` type="text" autocomplete="address-level2" maxlength="80"`)}
 ${field("timing", "When does your lease end? (optional)", view)}
 ${checklist ? "" : field("note", "Anything we should know? (optional)", view)}
 ${field("heard_about", "Where did you first see or hear about us? (optional)", view, html` type="text" maxlength="${heardAboutMaxLength}"`)}`;
-	return html`${brokerageHeader(branding)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${description}</p><p class="next"><strong>What happens next</strong> · ${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}${preview}<form method="post" action="/inquire/${view.code}" novalidate>
+	return html`${brokerageHeader(branding)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${description}</p><p class="next">${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}${preview}<form method="post" action="/inquire/${view.code}" novalidate>
 ${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
 ${field("email", emailLabel, view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"${checklist ? " required" : ""}`)}
-${checklist ? html`<details class="optional-fields"${openOptional ? " open" : ""}><summary>Add practice details (optional)</summary>${practiceDetails}</details>` : practiceDetails}
+${checklist ? "" : html`${phone}<p id="contact-hint" class="hint">Enter either your email or phone number.</p>`}
+<details class="optional-fields"${openOptional ? " open" : ""}><summary>Add practice details (optional)</summary>${practiceDetails}</details>
 ${checklist ? field("brief_opt_in", pageText.briefConsent, view) : field("sms_opt_in", pageText.smsConsent, view)}
 <input type="hidden" name="nonce" value="${nonce}">${view.offer || checklist ? html`\n<input type="hidden" name="offer" value="${view.offer?.slug ?? "lease_checklist"}">` : ""}
 <div class="trap" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 <div class="cf-turnstile" data-sitekey="${env.INQUIRY_TURNSTILE_SITE_KEY}" data-action="marketing_inquiry" data-cdata="${nonce}"></div>
 ${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}
-<button class="primary" type="submit">${checklist ? "Get the checklist" : "Send"}</button>
+<button class="primary" type="submit">${checklist ? "Get the checklist" : action}</button>
 <p class="consent">${pageText.consent} ${privacy} ${privacyLink}</p>
 </form><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
 }
 
 // A refused submit keeps the prospect's form and its cookie, so a retry saves once.
-export function refillForm(
+export async function refillForm(
 	env: InquiryBindings,
 	view: FormView,
 	nonce: string,
@@ -402,12 +446,15 @@ export function refillForm(
 			? offerAsk(view.offer, download)
 			: pageText.formDescription,
 	};
-	return page(
+	const response = await page(
 		status,
 		view.offer?.label ?? "Send your request",
-		formBody(view, nonce, env, { ...head, download, checklist }),
+		formBody({ ...view, checklist }, nonce, env, { ...head, download }),
 		{ cookie, head },
 	);
+	// Native form submissions need the browser to send Origin for the same-origin check.
+	response.headers.set("Referrer-Policy", "same-origin");
+	return response;
 }
 
 export async function freshForm(
@@ -489,10 +536,11 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	const next = download
 		? html`<a class="primary" href="${download.href}" target="_blank" rel="noopener noreferrer">Download the checklist (PDF)</a><p>Your advisor will also follow up by email.</p>`
 		: html`<p>${pageText.thanks}</p>`;
+	const prep = checklist ? "" : html`<p>${reviewCopyFor(offer.slug).prep}</p>`;
 	return page(
 		200,
 		offer.label,
-		html`${brokerageHeader(branding)}<h1>${offer.label}</h1>${next}${bridge}${precall ? html`<p class="thanks-precall">Preparing for a call? <a href="${precall.href}" target="_blank" rel="noopener noreferrer">Read Before your 15-minute call (PDF)</a>.</p>` : ""}${disclosureFooter(env)}`,
+		html`${brokerageHeader(branding)}<h1>${offer.label}</h1>${next}${prep}${bridge}${precall ? html`<p class="thanks-precall">Preparing for a call? <a href="${precall.href}" target="_blank" rel="noopener noreferrer">Read Before your 15-minute call (PDF)</a>.</p>` : ""}${disclosureFooter(env)}`,
 		{ head: { branding, description: offerAsk(offer, Boolean(download)) } },
 	);
 }

@@ -60,7 +60,7 @@ Outcomes for MI-5: `recorded` and `replayed` answer `303` to the thanks page; `g
 
 ## MI-7 Thanks
 
-`GET /inquire/:code/thanks` shows the offer label and a thank-you. A configured checklist PDF opens from the thanks page. The advisor follows up by email. When the hub has an active lease timeline audit link, a checklist visitor can open that inquiry from the confirmation page. Pressing back and sending the same form again replays step 1.
+See the [public form brief](screen.md#inquiry-page-public) for the confirmation. Pressing back and sending the same form again replays step 1.
 
 ## MI-8 Partners see the lead
 
