@@ -55,6 +55,21 @@ const phaseIndex = new Map<string, number>(
 	playbookPhases.map(({ id }, index) => [id, index]),
 );
 
+function playbookStatus(state: string | undefined): PlaybookStatus {
+	switch (state) {
+		case "partner_checked":
+			return "partner_checked";
+		case "partner_skipped":
+			return "skipped";
+		case "proved_on_day":
+		case "proved_day_unknown":
+		case "mail_reported":
+			return "evidence";
+		default:
+			return "open";
+	}
+}
+
 function warnings(gates: PlaybookGate[], progress: PlaybookDeal["progress"]) {
 	function recorded({ todo_keys }: PlaybookProof) {
 		return todo_keys.some((key) => {
@@ -331,15 +346,10 @@ export async function readDealPlaybook(
 				const placement = add(row, kind);
 				const item = items.get(todo_key);
 				const settlement = item?.settlement;
-				const status: PlaybookStatus =
-					settlement?.state === "partner_checked"
-						? "partner_checked"
-						: settlement?.state === "partner_skipped"
-							? "skipped"
-							: settlement?.state === "proved_on_day" ||
-									settlement?.state === "proved_day_unknown"
-								? "evidence"
-								: "open";
+				const status = playbookStatus(settlement?.state);
+				const mail = item?.evidence_items?.filter(
+					(record) => record.source_kind === "workflow_email",
+				);
 				return [
 					todo_key,
 					{
@@ -349,6 +359,11 @@ export async function readDealPlaybook(
 						evidence: item?.evidence_ref ?? null,
 						skip_reason: item?.skip_reason ?? null,
 						...(settlement && { settlement }),
+						...(mail?.length && { mail_proof: mail }),
+						...(status === "open" &&
+							(item?.result_summary || item?.result_detail) && {
+								partial: true,
+							}),
 					},
 				];
 			}),

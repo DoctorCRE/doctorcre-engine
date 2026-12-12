@@ -156,7 +156,7 @@ class WorkflowResultTests(unittest.TestCase):
     def setUp(self):
         self.deals = owned(mine=False)
         self.deals[DEAL]["workflow_todos"] = [
-            {"todo_key": "market_survey", "skipped": False, "partner_edited": False},
+            {"todo_key": "market_survey", "skipped": False, "partner_edited": False, "workflow_id": STEP, "version": 3},
             {"todo_key": "requirements", "skipped": True, "partner_edited": False},
             {"todo_key": "representation", "skipped": False, "partner_edited": True},
         ]
@@ -168,7 +168,8 @@ class WorkflowResultTests(unittest.TestCase):
         self.assertEqual(path, RESULT_PATH)
         self.assertEqual(request, {"idempotency_key": request["idempotency_key"], "result_summary": "Survey sent",
                                    "result_detail": "Sent the example market survey.", "completed": True,
-                                   "completed_on": "2026-12-01"})
+                                   "activity_id": DRAFT, "evidence": TODO_ROW["evidence"], "workflow_id": STEP,
+                                   "version": 3, "completed_on": "2026-12-01"})
         self.assertEqual(writes(mail, self.deals, todo_results=[TODO_ROW]), [(path, request)])
 
     def test_results_require_a_filed_deal_applicable_unprotected_task_and_verbatim_evidence(self):
@@ -209,6 +210,45 @@ class WorkflowResultTests(unittest.TestCase):
         self.assertTrue(route(CONFIG, state, lambda: None, door,
                               lambda *_: self.fail("The saved result was already classified"), NOW))
         self.assertEqual([path for _, path, _ in door.calls], [queue, ABOUT_PATH, queue, RESULT_PATH])
+
+    def queue(self):
+        mail = {**email(subject=TODO_ROW["evidence"]), "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+        return {"emails": [mail], "open_deals": list(self.deals.values())}
+
+    def test_a_result_pending_from_the_previous_studio_is_classified_again_after_an_update(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        previous = {"idempotency_key": key("studio-mail-router", DRAFT, "todo-result", DEAL, "market_survey"),
+                    "result_summary": "Survey sent", "result_detail": "Sent the example market survey.",
+                    "completed": True, "completed_on": "2026-12-01"}
+        state = {"version": 2, "studio_pending": {DRAFT: [[RESULT_PATH, previous]]}}
+        refuse = Reply(400, {"error": "missing_required", "fields": ["activity_id", "evidence"]})
+        door = Engine(**{queue: self.queue(), RESULT_PATH: lambda body: Reply(200, {}) if "evidence" in body else refuse})
+        classified = []
+        self.assertTrue(route(CONFIG, state, lambda: None, door,
+                              lambda *_: classified.append(1) or {"proposals": [], "todo_results": [TODO_ROW]}, NOW))
+        self.assertEqual(len(classified), 1)
+        [(_, _, sent)] = [call for call in door.calls if call[1] == RESULT_PATH]
+        self.assertEqual((sent["activity_id"], sent["evidence"], sent["workflow_id"], sent["version"]),
+                         (DRAFT, TODO_ROW["evidence"], STEP, 3))
+        self.assertEqual(state["studio_pending"], {})
+        self.assertIn(DRAFT, state["routed"])
+
+    def test_an_engine_that_refuses_the_result_shape_keeps_the_pending_write_until_it_accepts(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        answer = [Reply(400, {"error": "invalid_field_value", "fields": ["activity_id", "evidence"]})]
+        door = Engine(**{queue: self.queue(), RESULT_PATH: lambda _: answer[0]})
+        state = {"version": 2}
+        model = lambda *_: {"proposals": [], "todo_results": [TODO_ROW]}
+        for _ in range(5):
+            self.assertFalse(route(CONFIG, state, lambda: None, door, model, NOW))
+            self.assertNotIn(DRAFT, state["routed"])
+            self.assertEqual(state.get("attempts", {}), {})
+            self.assertEqual([path for path, _ in state["studio_pending"][DRAFT]], [RESULT_PATH])
+            model = lambda *_: self.fail("The pending result was already classified")
+        answer[0] = Reply(200, {})
+        self.assertTrue(route(CONFIG, state, lambda: None, door, model, NOW))
+        self.assertEqual(state["studio_pending"], {})
+        self.assertIn(DRAFT, state["routed"])
 
     def test_inherited_filing_and_sent_copy_can_supply_results(self):
         prior = {**email(), "activity_id": OTHER_STEP, "deal_id": DEAL, "conversation_id": "example-thread",

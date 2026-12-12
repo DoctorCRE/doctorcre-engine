@@ -354,7 +354,7 @@ before(async () => {
 			drop constraint home_mark_drop_kind, drop constraint home_mark_knowledge_disposition,
 			add constraint home_mark_one_item check (num_nonnulls(next_step_id, call_follow_up_id, home_update_id, proposal_id, reply_draft_id) = 1),
 			add constraint home_mark_drop_kind check (disposition is distinct from 'dropped' or item_kind in ('call_follow_up', 'home_update', 'reply_draft'));
-		drop table next.deal_todo_progress, next.playbook_completion, next.playbook_override,
+		drop table next.deal_todo_mail_proof, next.deal_todo_progress, next.playbook_completion, next.playbook_override,
 			next.property_market_city, next.deal_town_history, next.deal_town_history_agent cascade;
 		drop function next.review_vendor_practice_type(uuid, text, text, text);
 		drop policy exclude_knowledge_change on next.change;

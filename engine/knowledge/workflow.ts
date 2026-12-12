@@ -83,31 +83,114 @@ export async function writeTodoResult(
 }
 
 type AutomaticTodoResult = DealTodo & {
+	activity_id: string;
+	workflow_id: string;
+	version: number;
+	evidence: string;
 	result_summary: string;
 	result_detail: string;
 	completed?: boolean;
 	completed_on?: string;
 };
 
+const flat = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+async function verifyTodoSource(
+	tx: Transaction<DB>,
+	request: AutomaticTodoResult,
+) {
+	const { deal_id, todo_key, activity_id, evidence, workflow_id, version } =
+		request;
+	// The exact words stay private to the mailbox, never in the shared result.
+	if (
+		[request.result_summary, request.result_detail].some((text) =>
+			flat(text).includes(flat(evidence)),
+		)
+	)
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", {
+				fields: ["result_summary", "result_detail"],
+			}),
+		);
+	const deal = await tx
+		.selectFrom("deal")
+		.select("id")
+		.where("id", "=", deal_id)
+		.forUpdate()
+		.executeTakeFirst();
+	if (!deal) throw new SaveRefusal(new Refusal(404, "not_found"));
+	const {
+		rows: [source],
+	} = await sql<{ day: string }>`
+		select (a.happened_at at time zone 'America/Chicago')::date::text as day
+		from email e join activity a on a.id = e.activity_id join activity_about aa on aa.activity_id=e.activity_id
+		where e.activity_id = ${activity_id} and aa.deal_id = ${deal_id}
+			and (strpos(e.subject, ${evidence}) > 0 or strpos(e.body, ${evidence}) > 0) limit 1
+	`.execute(tx);
+	if (!source || (request.completed_on && source.day !== request.completed_on))
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", {
+				fields: ["activity_id", "evidence", "completed_on"],
+			}),
+		);
+	const {
+		rows: [step],
+	} = await sql<{ workflow_id: string; version: number }>`
+		select workflow_id, version from router_deal_workflow_todos(${deal_id}) where todo_key=${todo_key} limit 1
+	`.execute(tx);
+	if (!step)
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", { fields: ["todo_key"] }),
+		);
+	if (
+		step.workflow_id !== workflow_id.toLowerCase() ||
+		step.version !== version
+	)
+		throw new SaveRefusal(new Refusal(409, "version_conflict"));
+	return source.day;
+}
+
 export async function writeAutoTodoResult(
 	tx: Transaction<DB>,
-	{
+	request: AutomaticTodoResult,
+) {
+	const {
 		deal_id,
 		todo_key,
+		activity_id,
+		evidence,
+		workflow_id,
+		version,
 		result_summary,
 		result_detail,
 		completed,
-		completed_on,
-	}: AutomaticTodoResult,
-) {
+	} = request;
+	const day = await verifyTodoSource(tx, request);
+	const {
+		rows: [existing],
+	} = await sql<{ completed: boolean }>`
+		select completed from deal_todo_mail_proof where deal_id=${deal_id} and todo_key=${todo_key}
+		and activity_id=${activity_id}
+	`.execute(tx);
+	if (existing)
+		return {
+			deal_id,
+			todo_key,
+			status: "already_recorded",
+			completed: existing.completed,
+		};
 	const completedAt = completed
-		? sql`coalesce(${completed_on ?? null}::timestamp at time zone 'America/Chicago', now())`
+		? sql`${day}::timestamp at time zone 'America/Chicago'`
 		: sql`null::timestamptz`;
 	const {
 		rows: [saved],
 	} = await sql<
 		DealTodo & {
-			status: "saved" | "skipped_preserved" | "partner_preserved";
+			status:
+				| "saved"
+				| "skipped_preserved"
+				| "partner_preserved"
+				| "completion_preserved";
 			completed: boolean;
 		}
 	>`
@@ -125,13 +208,14 @@ export async function writeAutoTodoResult(
 			throw error;
 		});
 	if (!saved) throw new Error("Automatic to-do result returned no outcome");
-	return saved.status === "saved"
-		? saved
-		: {
-				deal_id: saved.deal_id,
-				todo_key: saved.todo_key,
-				status: saved.status,
-			};
+	if (saved.status !== "saved")
+		return { deal_id, todo_key, status: saved.status };
+	await sql`insert into deal_todo_mail_proof
+		(deal_id,todo_key,workflow_id,version,activity_id,evidence,completed)
+		values (${deal_id},${todo_key},${workflow_id},${version},${activity_id},${evidence},${saved.completed})`.execute(
+		tx,
+	);
+	return saved;
 }
 
 export async function reopenTodo(

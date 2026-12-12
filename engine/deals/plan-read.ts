@@ -234,6 +234,14 @@ export const workflowForRead = (deal: Expression<string>) =>
 export const stepEvidenceOf = (deal: Expression<string>) => sql<EvidenceRow[]>`(
 	select coalesce(jsonb_agg(to_jsonb(e) order by e.todo_key, e.occurred_on nulls last, e.source_kind, e.source_id), '[]')
 	from deal_step_evidence(${deal}) e
+) || (
+	select coalesce(jsonb_agg(jsonb_build_object(
+		'todo_key', p.todo_key, 'source_kind', 'workflow_email', 'source_id', p.activity_id,
+		'occurred_on', (a.happened_at at time zone 'America/Chicago')::date,
+		'detail', p.evidence, 'workflow_id', p.workflow_id, 'version', p.version, 'completed', p.completed
+	) order by a.happened_at desc, p.activity_id), '[]')
+	from deal_todo_mail_proof p join activity a on a.id = p.activity_id
+	where p.deal_id = ${deal} and knowledge_partner() is not null
 )`;
 
 export const planFactsOf = (

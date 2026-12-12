@@ -174,6 +174,7 @@ test("Deal path opens the live board and saves a skip, reopen, completion, and w
   await highlighted.getByText(/Next step/).waitFor();
   await highlighted.click();
   const inspector = page.getByRole("complementary", { name: "Count the example keys" });
+  assert.equal(await inspector.getByText("Awaiting partner confirmation.", { exact: true }).count(), 1);
   await inspector.getByRole("button", { name: "Skip", exact: true }).click();
   await inspector.getByLabel("Reason for skipping").fill("Example pickup moved");
   await inspector.getByRole("button", { name: "Save skip" }).click();

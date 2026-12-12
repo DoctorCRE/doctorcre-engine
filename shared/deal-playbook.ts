@@ -65,6 +65,16 @@ type PlaybookProgress = {
 	status: PlaybookStatus;
 	finished_on: string | null;
 	evidence: string | null;
+	settlement?: { state: string };
+	mail_proof?: {
+		source_id: string;
+		occurred_on: string | null;
+		detail: string;
+		workflow_id?: string;
+		version?: number;
+		completed?: boolean;
+	}[];
+	partial?: boolean;
 	skip_reason: string | null;
 };
 export type PlaybookDeal = {
