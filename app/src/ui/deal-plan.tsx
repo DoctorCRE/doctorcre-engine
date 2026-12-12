@@ -1,7 +1,7 @@
-import { ContractReview } from "./contract-review.tsx";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { ContractReview } from "./contract-review.tsx";
 import { savePlanChange, TypicalLengths } from "./deal-plan-lengths.tsx";
 import {
   chartLinks,
@@ -952,7 +952,9 @@ function PlanScreen(props: Inputs) {
     </span>
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";
-  const review = props.mode === "plan" && props.plan.contract_review && <ContractReview review={props.plan.contract_review} />;
+  const review = props.mode === "plan" && props.plan.contract_review && (
+    <ContractReview review={props.plan.contract_review} />
+  );
   const gap = notice && <p className="deal-plan-gap">{notice}</p>;
   if (list)
     return (
