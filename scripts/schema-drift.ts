@@ -4,8 +4,14 @@ import pg from "pg";
 import madeUpValues from "../schema/made-up-literals.json" with {
 	type: "json",
 };
-import { withSnapshot } from "./test-database.ts";
+import { loadNextSection, withSnapshot } from "./test-database.ts";
 
+const [mode, ...extraArgs] = process.argv.slice(2);
+if ((mode !== undefined && mode !== "--next") || extraArgs.length) {
+	console.error("Usage: npm run schema:drift [-- --next]");
+	process.exit(2);
+}
+const active = mode === "--next";
 const target = process.env.SCHEMA_DATABASE_URL;
 if (!target)
 	throw new Error("Set SCHEMA_DATABASE_URL for the catalog to compare");
@@ -25,7 +31,10 @@ async function catalog(connectionString: string) {
 		await db.connect();
 		await db.query("BEGIN READ ONLY");
 		await db.query("SET LOCAL search_path TO pg_catalog");
-		const result = await db.query<{ name: string; definition: string }>(sql);
+		if (active) await db.query("SET LOCAL TIME ZONE 'UTC'");
+		const result = await db.query<{ name: string; definition: string }>(sql, [
+			active,
+		]);
 		await db.query("ROLLBACK");
 		return new Map(result.rows.map((row) => [row.name, row.definition]));
 	} finally {
@@ -48,13 +57,23 @@ function drifted(saved: string, found: string) {
 
 try {
 	await withSnapshot(async (url) => {
+		if (active) await loadNextSection(url);
 		const expected = await catalog(url);
 		const actual = await catalog(target);
 		for (const [name, definition] of expected) {
 			const found = actual.get(name);
-			if (found === undefined || drifted(definition, found)) {
-				console.log(name);
+			if (
+				found === undefined ||
+				(active ? definition !== found : drifted(definition, found))
+			) {
+				const difference = found === undefined ? "Missing" : "Changed";
+				console.log(active ? `${difference}: ${name}` : name);
 				process.exitCode = 1;
+			}
+		}
+		if (active) {
+			for (const name of actual.keys()) {
+				if (!expected.has(name)) console.log(`Additional: ${name}`);
 			}
 		}
 	});
