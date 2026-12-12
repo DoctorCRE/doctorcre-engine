@@ -10,7 +10,7 @@ import { act } from "react";
 import type {
   LeadCampaignScorecard,
   LeadCampaigns,
-  LeadHubCategories,
+  LeadHubCategoriesV2,
   LeadProfile,
   LeadProfileV2,
   LeadSops,
@@ -49,10 +49,12 @@ const candidateId = "00000000-0000-4000-8000-000000000001";
 const sequenceId = "00000000-0000-4000-8000-000000000002";
 const batchId = "00000000-0000-4000-8000-000000000003";
 const ownerId = "00000000-0000-4000-8000-000000000004";
+const previewFingerprint = "a".repeat(64);
 
 const counts = { total: 2, email_ready: 1, verified_email: 1, walk_in: 0, in_sequence: 0, lease_24m: 0 };
-const categories: LeadHubCategories = {
-  schema_version: "lead-hub-categories.v1",
+const categories: LeadHubCategoriesV2 = {
+  schema_version: "lead-hub-categories.v2",
+  lease_renewal_24m: counts,
   categories: [{ play_category: "associate", ...counts }],
   associate_verticals: [{ vertical: "dental", ...counts }],
 };
@@ -223,9 +225,11 @@ test("Leads defaults to Pipeline and keeps the workspace DOM and all five tab li
 });
 
 test("Categories drills into Associate Doctors and loads Dental prospects in the correct scope", async (t) => {
-  const view = await hub(t, "mode=live&tab=categories", (path) => {
-    if (path === "/categories") return categories;
-    assert.equal(path, "/candidates?play=associate&vertical=dental");
+  const view = await hub(t, "mode=live&tab=categories", (path, init) => {
+    if (path === "/categories?contract=lead-hub-categories.v2") return categories;
+    assert.equal(path, "/candidates/search");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(String(init.body)), { play: "associate", vertical: "dental" });
     return {
       candidates: [
         {
@@ -235,6 +239,8 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
           county: "Example",
           state: "FL",
           vertical: "dental",
+          play_category: "associate",
+          estimated_lease_on: null,
           action_channel: "email",
           email_status: "verified",
           enrolled_by: { first_name: "Alder", status: "draft" },
@@ -416,9 +422,11 @@ test("campaign outreach stays a draft until approval and can be paused", async (
       });
       return {
         batch_id: batchId,
+        preview_fingerprint: previewFingerprint,
         previews: ["verified", "mx_ok", "unverified"].map((status, index) => ({
           recipient_email: `prospect${index}@example.test`,
           step_order: 1,
+          delay_days: 0,
           subject: "Example subject",
           body: "Hello, Example.",
           email_status: status,
@@ -428,7 +436,11 @@ test("campaign outreach stays a draft until approval and can be paused", async (
       };
     }
     assert.equal(path, "/campaigns/approve-batch");
-    assert.deepEqual(JSON.parse(String(init.body)), { batch_id: batchId, allow_mx_only: true });
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      batch_id: batchId,
+      allow_mx_only: true,
+      preview_fingerprint: previewFingerprint,
+    });
     return { approved: 1, sends_queued: 1 };
   });
   assert.match(view.document.body.textContent, /Paid check: MillionVerifier/);
@@ -452,6 +464,10 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   assert.equal(playTable.querySelector("tbody th")?.textContent, "Associate Doctors");
   assert.equal(verticalTable.querySelector("tbody th")?.textContent, "Dental");
   assert.equal(countyTable.querySelector("tbody th")?.textContent, "Escambia");
+  const mxOnly = view.document.querySelector<HTMLInputElement>('input[name="allow_mx_only"]');
+  assert.ok(mxOnly);
+  assert.equal(mxOnly.checked, false);
+  await act(() => mxOnly.click());
   await view.click("Preview batch");
   assert.match(view.document.body.textContent, /Hello, Example\./);
   assert.deepEqual(
@@ -459,11 +475,136 @@ test("campaign outreach stays a draft until approval and can be paused", async (
     ["Verified (paid)", "Mail server OK", "Unverified"],
   );
   assert.match(view.document.body.textContent, /Held by Briar/);
-  assert.deepEqual(writes, ["/outreach/control", "/campaigns/enroll"]);
+  assert.deepEqual(writes, ["/campaigns/enroll"]);
   await view.click("Approve Batch");
   await view.click("Pause All Outbound");
-  assert.deepEqual(writes, ["/outreach/control", "/campaigns/enroll", "/campaigns/approve-batch", "/outreach/control"]);
+  assert.deepEqual(writes, ["/campaigns/enroll", "/campaigns/approve-batch", "/outreach/control"]);
   assert.match(view.document.body.textContent, /Outbound paused/);
+});
+
+test("campaign selection preserves the audience and a stale approval requires a new preview", async (t) => {
+  const sequences: LeadCampaigns["sequences"] = [
+    { id: sequenceId, slug: "dental-opto-associates", name: "Dental and Optometry Associates" },
+    { id: ownerId, slug: "medical-aprn-associates", name: "Medical and APRN Associates" },
+  ].map((item) => ({
+    ...item,
+    play_category: "associate",
+    vertical: null,
+    description: "",
+    active: true,
+    updated_at: timestamp,
+    steps: [],
+  }));
+  const selections: unknown[] = [];
+  const approvals: unknown[] = [];
+  const nextFingerprint = "b".repeat(64);
+  const view = await hub(t, "mode=live&tab=campaigns", (path, init) => {
+    switch (path) {
+      case "/outreach/control":
+        assert.equal(init.method, undefined);
+        return {
+          control: {
+            owner_user_id: ownerId,
+            daily_cap: 5,
+            paused: false,
+            allow_mx_only: true,
+            pause_reason: null,
+            updated_at: timestamp,
+          },
+        };
+      case "/outreach/queue":
+        return { queue: [], counts: { sent: 0, replied: 0, bounced: 0, auto_stopped: 0 } };
+      case "/sequences":
+        return { sequences };
+      case "/campaigns/enroll":
+        selections.push(JSON.parse(String(init.body)));
+        return {
+          batch_id: batchId,
+          preview_fingerprint: selections.length === 1 ? previewFingerprint : nextFingerprint,
+          previews: [1, 2].map((step) => ({
+            recipient_email: "prospect@example.test",
+            step_order: step,
+            delay_days: step === 1 ? 0 : 7,
+            subject: "Example subject",
+            body: selections.length === 1 ? "Original note" : "Revised note",
+            email_status: "verified",
+          })),
+          excluded: [],
+        };
+      case "/campaigns/approve-batch":
+        approvals.push(JSON.parse(String(init.body)));
+        return approvals.length === 1
+          ? Response.json({ error: "batch_preview_changed" }, { status: 409 })
+          : { approved: 1, sends_queued: 2 };
+      default:
+        return Response.json({}, { status: 404 });
+    }
+  });
+  const checkedSpecialties = () =>
+    Array.from(
+      view.document.querySelectorAll<HTMLInputElement>('input[name="verticals"]:checked'),
+      (input) => input.value,
+    );
+  const field = (name: string) => {
+    const input = view.document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    assert.ok(input);
+    return input;
+  };
+  assert.deepEqual(checkedSpecialties(), ["dental", "optometry"]);
+  const picker = view.document.querySelector<HTMLSelectElement>(".lead-management-form form select");
+  assert.ok(picker);
+  await act(() => {
+    picker.value = ownerId;
+    picker.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+  });
+  assert.deepEqual(checkedSpecialties(), ["medical", "aprn"]);
+  const aprn = view.document.querySelector<HTMLInputElement>('input[value="aprn"]');
+  assert.ok(aprn);
+  await act(() => aprn.click());
+  assert.equal(field("allow_mx_only").checked, false);
+  await act(() => field("allow_mx_only").click());
+  const counties = field("counties");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(view.window.HTMLInputElement.prototype, "value")?.set?.call(
+      counties,
+      "Example County",
+    );
+    counties.dispatchEvent(new view.window.Event("input", { bubbles: true }));
+  });
+  await view.click("Preview batch");
+  assert.match(
+    view.document.body.textContent,
+    /Medical and APRN Associates.*Associate Doctors.*Medical.*Example County/s,
+  );
+  assert.match(view.document.body.textContent, /1 recipient.*2 personalized messages.*0 excluded/);
+  assert.match(view.document.body.textContent, /7 days after Touch 1/);
+  await view.click("Refresh campaigns");
+  await view.click("Approve Batch");
+  assert.match(view.document.body.textContent, /Preview the batch again/);
+  await view.click("Back to selection");
+  assert.deepEqual(checkedSpecialties(), ["medical"]);
+  assert.equal(field("counties").value, "Example County");
+  assert.equal(field("allow_mx_only").checked, true);
+  await view.click("Preview batch");
+  assert.match(view.document.body.textContent, /Revised note/);
+  await view.click("Approve Batch");
+  assert.match(view.document.body.textContent, /1 enrolled.*2 sends scheduled/);
+  const selection = {
+    sequence_id: ownerId,
+    play: "associate",
+    verticals: ["medical"],
+    counties: ["Example County"],
+    allow_mx_only: true,
+  };
+  assert.deepEqual(selections, [selection, selection]);
+  assert.deepEqual(
+    approvals,
+    [previewFingerprint, nextFingerprint].map((fingerprint) => ({
+      batch_id: batchId,
+      preview_fingerprint: fingerprint,
+      allow_mx_only: true,
+    })),
+  );
 });
 
 test("the App worker gates and serves a concrete lead profile URL", async (t) => {

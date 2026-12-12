@@ -19,9 +19,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import {
-  CALENDAR_VIEWS, addDays, addMonths, calendarHref, calendarPhase, chipLines,
+  CALENDAR_VIEWS, addDays, addMonths, calendarHref, calendarPhase,
   criticalDateEntries, daysBetween, entriesByDay, entryWhen, isPast, localToday, monthGrid,
-  ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shownEntries, stepAnchor, toDay, UNDATED, weekStrip,
+  ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shownEntries, stepAnchor, toDay, UNDATED, upcomingAfter, weekStrip,
 } from "../js/calendar-model.js";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 
@@ -29,15 +29,6 @@ const ROOT = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, ROOT), "utf8");
 
 /* ------------------------------------------------------------ date arithmetic */
-
-test("calendar chips share the room under a day number", () => {
-  for (const [count, room, line, lines] of [
-    [1, 124, 16, 4], [2, 124, 16, 3], [3, 124, 16, 2], [5, 124, 16, 1],
-    [2, 102, 16, 3], [2, 101, 16, 2],
-  ]) {
-    assert.equal(chipLines(count, room, line), lines);
-  }
-});
 
 test("toDay accepts a calendar date and node-pg's midnight timestamp, and refuses anything it would have to guess", () => {
   assert.equal(toDay("2026-09-30"), "2026-09-30");
@@ -208,6 +199,28 @@ test("entriesByDay groups by day and orders open before settled, then by label",
   assert.equal(map.get("2026-10-03").length, 1);
 });
 
+test("upcomingAfter takes the first later entries across days in calendar order", () => {
+  const first = { key: "a" };
+  const second = { key: "b" };
+  const third = { key: "c" };
+  const fourth = { key: "d" };
+  const byDay = new Map([
+    ["2026-10-08", [third, fourth]],
+    ["2026-10-02", [{ key: "earlier" }]],
+    ["2026-10-04", []],
+    ["2026-10-06", [first, second]],
+    ["2026-10-03", [{ key: "today" }]],
+  ]);
+  assert.deepEqual(upcomingAfter(byDay, "2026-10-03"), [
+    { day: "2026-10-06", entry: first },
+    { day: "2026-10-06", entry: second },
+    { day: "2026-10-08", entry: third },
+  ]);
+  assert.deepEqual(upcomingAfter(byDay, "2026-10-03", 1), [{ day: "2026-10-06", entry: first }]);
+  assert.deepEqual(upcomingAfter(byDay, "2026-10-03", 0), []);
+  assert.deepEqual(upcomingAfter(byDay, "2026-10-08"), []);
+});
+
 /* ------------------------------------------------------------------ the read */
 
 function stubClient({ board, details = {}, boardError = null, detailErrors = {} } = {}) {
@@ -298,14 +311,22 @@ test("Calendar reads Engine dates and meetings through the bundled wire parsers"
     ...range,
     meetings: [{
       partner: "joe", name: "Alex Example", state: "ready",
-      items: [{ title: "Example meeting", start: `${day}T15:00:00Z`, end: `${day}T16:00:00Z` }],
+      items: [
+        { title: "Example meeting", start: `${day}T15:00:00Z`, end: `${day}T16:00:00Z`, location: "  Example   Conference\n Room  " },
+        { title: "Example check-in", start: `${day}T16:00:00Z`, location: "   " },
+        { title: "Example handoff", start: `${day}T17:00:00Z` },
+      ],
     }],
     tours: { state: "empty", reason: null, items: [] },
   };
   const dated = await readCalendar({ getCalendarItems: async () => parseCalendarDates(dates) });
   assert.deepEqual(dated.entries.map(({ day, label }) => [day, label]), [[day, "LOI expiry"]]);
   const schedule = await readMeetings({ getCalendarMeetings: async () => parseCalendarMeetings(meetings) }, range);
-  assert.deepEqual(schedule.entries.map(({ day, label }) => [day, label]), [[day, "Example meeting"]]);
+  assert.deepEqual(schedule.entries.map(({ day, label, location }) => [day, label, location]), [
+    [day, "Example meeting", "Example Conference Room"],
+    [day, "Example check-in", null],
+    [day, "Example handoff", null],
+  ]);
   const { meetings: sections, ...missingMeetings } = meetings;
   assert.equal((await readMeetings({
     getCalendarMeetings: async () => parseCalendarMeetings({ ...missingMeetings, sections }),

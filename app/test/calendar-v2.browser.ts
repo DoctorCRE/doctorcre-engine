@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,35 @@ const january = Array.from({ length: 5 }, (_, index) => ({
   done: false,
 }));
 const longWord = "ExampleUninterruptedCalendarTitle";
-const tourTitle = "Meadowbrook Surgical tour";
+const axeScript = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+const meetings = {
+  ...calendarMeetings,
+  meetings: (Array.isArray(calendarMeetings.meetings) ? calendarMeetings.meetings : []).map((section) => {
+    if (typeof section !== "object" || section === null || Array.isArray(section) || !Array.isArray(section.items))
+      throw Error("Expected a fixture meeting section");
+    return {
+      ...section,
+      items: section.items.map((item: unknown) =>
+        typeof item === "object" && item !== null && "key" in item && item.key === "cal-7"
+          ? { ...item, location: "  Example   Conference Room  " }
+          : item,
+      ),
+    };
+  }),
+  tours: {
+    state: "ready",
+    reason: null,
+    items: [
+      {
+        id: "example-tour",
+        planned_on: "2026-12-10",
+        deal_name: "Demo Harbor Dental",
+        stop_count: 12,
+        owner: "joe",
+      },
+    ],
+  },
+};
 const dates = {
   ...calendarDates,
   critical_dates: [
@@ -41,26 +70,25 @@ const dates = {
       kind: longWord,
       due_on: "2026-12-05",
     },
-    {
-      ...january[0],
-      id: "00000000-0000-4000-8000-0000000700070",
-      kind: tourTitle,
-      due_on: "2026-12-10",
-    },
     ...january,
   ],
 };
 
 let seeds = 0;
-async function openCalendar(page: Page, server: { origin: string }, path: string) {
+async function openCalendar(
+  page: Page,
+  server: { origin: string },
+  path: string,
+  { criticalDates = dates }: { criticalDates?: unknown } = {},
+) {
   await page.clock.install({ time: new Date("2026-12-03T18:00:00Z") });
   await quietLiveSocket(page);
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== app) return route.abort();
-    if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: dates });
-    if (url.pathname === "/api/engine/calendar/meetings") return route.fulfill({ json: calendarMeetings });
+    if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: criticalDates });
+    if (url.pathname === "/api/engine/calendar/meetings") return route.fulfill({ json: meetings });
     const response = await page.request.fetch(`${server.origin}${url.pathname}${url.search}`, {
       method: request.method(),
       data: request.postData() ?? undefined,
@@ -73,6 +101,21 @@ async function openCalendar(page: Page, server: { origin: string }, path: string
   });
   await page.goto(`${app}${path}`);
   await expect(page.locator("#calAsOf")).toContainText("Updated");
+}
+
+async function expectCalendarAccessible(page: Page, scope: string) {
+  await page.route("**/__axe.js", (route) => route.fulfill({ path: axeScript, contentType: "text/javascript" }));
+  await page.addScriptTag({ url: `${app}/__axe.js` });
+  const violations = await page.evaluate(async (scope) => {
+    const axe: unknown = Reflect.get(window, "axe");
+    if (typeof axe !== "object" || axe === null || !("run" in axe) || typeof axe.run !== "function")
+      throw Error("axe unavailable");
+    const result: { violations: { id: string; nodes: { target: string[] }[] }[] } = await axe.run(scope, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] },
+    });
+    return result.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }));
+  }, scope);
+  assert.deepEqual(violations, []);
 }
 
 const cellOf = (page: Page, day: string) => page.locator(`#calGrid .cal-day[data-day="${day}"]`);
@@ -121,100 +164,6 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           )?.[1];
           await expect.poll(() => cellReading(page, busy)).toEqual({ chips, more: Number(total) - chips, clipped: 0 });
           assert.deepEqual(await pageFits(page), { width: true, height: true });
-          await page.evaluate(() => document.fonts.ready.then(() => undefined));
-          const splitWords = await page.locator('#calGrid[data-view="month"] .cal-chip-label').evaluateAll((labels) => {
-            const range = document.createRange();
-            return labels.flatMap((label) => {
-              const text = label.firstChild;
-              if (!(label instanceof HTMLElement) || !(text instanceof Text))
-                throw Error("Expected calendar title text");
-              // Chromium returns two rects on the same line when an ellipsis hides part of a word.
-              label.style.textOverflow = "clip";
-              label.style.webkitLineClamp = "unset";
-              try {
-                return [...text.data.matchAll(/\S+/g)].flatMap((word) => {
-                  range.setStart(text, word.index);
-                  range.setEnd(text, word.index + word[0].length);
-                  return range.getClientRects().length === 1 ? [] : [word[0]];
-                });
-              } finally {
-                label.style.removeProperty("text-overflow");
-                label.style.removeProperty("-webkit-line-clamp");
-              }
-            });
-          });
-          assert.deepEqual(splitWords, []);
-          if (width === 1440 && anchor === "2026-12-03") {
-            const columns = await page.locator("#calGrid .cal-weekday").evaluateAll((headers) => {
-              const range = document.createRange();
-              const textLeft = (node: Element) => {
-                range.selectNodeContents(node);
-                return range.getBoundingClientRect().left;
-              };
-              return headers.map((header, index) => {
-                const cells = [...document.querySelectorAll(`#calGrid .cal-day:nth-child(${index + 1})`)];
-                return {
-                  header: textLeft(header),
-                  days: cells.flatMap((cell) =>
-                    [...cell.querySelectorAll('.cal-day-num:not([data-today="true"])')].map(textLeft),
-                  ),
-                  chips: cells.flatMap((cell) =>
-                    [...cell.querySelectorAll(".cal-chip")].map((chip) => chip.getBoundingClientRect().left),
-                  ),
-                };
-              });
-            });
-            assert.equal(columns.length, 7);
-            for (const { header, days, chips } of columns) {
-              assert.ok(days.length > 0 && chips.length > 0);
-              assert.ok(
-                [...days, ...chips].every((left) => Math.abs(left - header) <= 1),
-                JSON.stringify({ header, days, chips }),
-              );
-            }
-            const tour = cellOf(page, "2026-12-10").locator(".cal-chip").filter({ hasText: tourTitle });
-            const title = await tour.locator(".cal-chip-label").evaluate((label) => {
-              const text = label.firstChild;
-              if (!(text instanceof Text)) throw Error("Expected tour title text");
-              const range = document.createRange();
-              const box = label.getBoundingClientRect();
-              const wordsByLine = new Map<number, string[]>();
-              const clipped = [];
-              for (const word of text.data.matchAll(/\S+/g)) {
-                range.setStart(text, word.index);
-                range.setEnd(text, word.index + word[0].length);
-                const rect = range.getBoundingClientRect();
-                if (rect.right > box.right + 0.5 || rect.bottom > box.bottom + 0.5) clipped.push(word[0]);
-                const words = wordsByLine.get(rect.top) ?? [];
-                words.push(word[0]);
-                wordsByLine.set(rect.top, words);
-              }
-              return { lines: [...wordsByLine.values()].map((words) => words.join(" ")), clipped };
-            });
-            assert.deepEqual(title, { lines: ["Meadowbrook", "Surgical tour"], clipped: [] });
-            const mismatched = await page.locator("#calGrid [data-lines] .cal-chip").evaluateAll((chips) => {
-              const range = document.createRange();
-              return chips.flatMap((chip) => {
-                const label = chip.querySelector(".cal-chip-label");
-                if (!(label instanceof HTMLElement) || !(label.firstChild instanceof Text))
-                  throw Error("Expected calendar title text");
-                const text = label.firstChild;
-                label.style.textOverflow = "clip";
-                label.style.webkitLineClamp = "none";
-                let widest = 0;
-                for (const word of text.data.matchAll(/\S+/g)) {
-                  range.setStart(text, word.index);
-                  range.setEnd(text, word.index + word[0].length);
-                  widest = Math.max(widest, range.getBoundingClientRect().width);
-                }
-                const expected = widest > label.getBoundingClientRect().width;
-                label.style.removeProperty("text-overflow");
-                label.style.removeProperty("-webkit-line-clamp");
-                return chip.hasAttribute("data-one-line") === expected ? [] : [text.data];
-              });
-            });
-            assert.deepEqual(mismatched, []);
-          }
           if (anchor === "2026-12-03") {
             const label = cellOf(page, "2026-12-05").locator(".cal-chip-label");
             await expect(label).toContainText(longWord);
@@ -232,48 +181,78 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       },
     );
 
-  await t.test("1280x640 gives two events on a short laptop's day two lines each", async (t) => {
-    for (const theme of ["light", "dark"] as const) {
-      await t.test(theme, async (t) => {
-        const page = await browser.newPage({
-          viewport: { width: 1280, height: 640 },
-          colorScheme: theme,
-          reducedMotion: "reduce",
+  await t.test("1280x640 and 1440x900 keep every month chip one line, time first", async (t) => {
+    for (const { width, height } of [
+      { width: 1280, height: 640 },
+      { width: 1440, height: 900 },
+    ]) {
+      for (const theme of ["light", "dark"] as const) {
+        await t.test(`${width}x${height} ${theme}`, async (t) => {
+          const page = await browser.newPage({
+            viewport: { width, height },
+            colorScheme: theme,
+            reducedMotion: "reduce",
+          });
+          t.after(() => page.close());
+          await page.addInitScript((theme) => {
+            localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
+          }, theme);
+          await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+          const chip = cellOf(page, "2026-12-03").locator(".cal-chip").first();
+          await expect(chip.locator(".cal-glyph + .cal-chip-time")).toHaveText("9a");
+          await expect(chip.locator(".cal-chip-time")).toBeVisible();
+          await expect(chip).toHaveAttribute("title", "9a Example pipeline review");
+          await expect(page.locator("#calGrid [data-lines]")).toHaveCount(0);
+          const chips = await page.locator("#calGrid .cal-chip").evaluateAll((nodes) =>
+            nodes.map((node) => {
+              const { borderTopWidth, borderRightWidth, borderBottomWidth, borderLeftWidth, boxShadow } =
+                getComputedStyle(node);
+              const box = node.getBoundingClientRect();
+              const day = node.closest(".cal-day-open")?.getBoundingClientRect();
+              const label = node.querySelector(".cal-chip-label");
+              if (!day || !label) throw Error("Expected a chip inside a day with a title");
+              return {
+                height: box.height,
+                clipped: box.bottom > day.bottom || box.right > day.right,
+                whiteSpace: getComputedStyle(label).whiteSpace,
+                borders: new Set([borderTopWidth, borderRightWidth, borderBottomWidth, borderLeftWidth]).size,
+                shadow: boxShadow,
+              };
+            }),
+          );
+          assert.ok(chips.length > 0);
+          for (const { height, clipped, whiteSpace, borders, shadow } of chips) {
+            assert.ok(Math.abs(height - 22) <= 0.5, `chip is ${height}px tall`);
+            assert.equal(clipped, false);
+            assert.equal(whiteSpace, "nowrap");
+            assert.equal(borders, 1);
+            assert.ok(shadow === "none" || /0px 0px 0px .* inset$/.test(shadow), shadow);
+          }
+          const tour = cellOf(page, "2026-12-10").locator('.cal-chip[data-kind="tour"] .cal-chip-label');
+          await expect(tour).toHaveText("12 stops");
+          await expect(tour).toHaveCSS("text-overflow", "ellipsis");
+
+          const period = page.locator("#calPeriod");
+          const titleSize = await period.evaluate((node) =>
+            getComputedStyle(node).getPropertyValue("--font-size-title").trim(),
+          );
+          await expect(period).toHaveCSS("font-size", titleSize);
+          await expect(period).toHaveCSS("font-weight", "600");
+          const offset = await page
+            .locator(".cal-weekday")
+            .first()
+            .evaluate((header) => {
+              const range = document.createRange();
+              range.selectNodeContents(header);
+              const band = document.querySelector(".cal-band");
+              if (!band) throw Error("Expected a Calendar band");
+              return Math.abs(range.getBoundingClientRect().left - band.getBoundingClientRect().left);
+            });
+          assert.ok(offset <= 1, `weekday text is ${offset}px from the band edge`);
+          const more = cellOf(page, "2026-12-03").locator(".cal-more");
+          assert.equal(await more.evaluate((node) => getComputedStyle(node, "::before").content), '"+"');
         });
-        t.after(() => page.close());
-        await page.addInitScript((theme) => {
-          localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
-        }, theme);
-        await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
-        const day = cellOf(page, "2026-12-08").locator(".cal-day-open");
-        await expect(day).toHaveAttribute("data-lines", "2");
-        const labels = day.locator(".cal-chip-label");
-        await expect(labels).toHaveCount(2);
-        assert.deepEqual(
-          await labels.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).webkitLineClamp)),
-          ["2", "2"],
-        );
-        assert.ok(
-          await day.evaluate((button) => {
-            const { bottom } = button.getBoundingClientRect();
-            return [...button.querySelectorAll(".cal-chip")].every(
-              (chip) => chip.getBoundingClientRect().bottom <= bottom,
-            );
-          }),
-        );
-        const singleLabels = page.locator("#calGrid .cal-chips:has(> :only-child) .cal-chip-label");
-        assert.ok((await singleLabels.count()) > 0);
-        assert.ok(
-          await singleLabels.evaluateAll((nodes) =>
-            nodes.every((node) => getComputedStyle(node).webkitLineClamp === "2"),
-          ),
-        );
-        const outside = page.locator('.cal-day[data-out-month="true"]').first();
-        const inside = page.locator('.cal-day[data-out-month="false"]:not([aria-selected="true"])').first();
-        const surface = (cell: typeof outside) => cell.evaluate((node) => getComputedStyle(node).backgroundColor);
-        assert.notEqual(await surface(outside), await surface(inside));
-        assert.deepEqual(await pageFits(page), { width: true, height: true });
-      });
+      }
     }
   });
 
@@ -317,7 +296,11 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       });
       assert.ok(ratio >= 1.05, `chosen-day lift is ${ratio.toFixed(3)}:1`);
       assert.equal(await chosen.evaluate((button) => getComputedStyle(button).backgroundImage), "none");
-      assert.equal(await cellOf(page, "2026-12-22").evaluate((cell) => getComputedStyle(cell).outlineWidth), "1px");
+      assert.equal(await cellOf(page, "2026-12-22").evaluate((cell) => getComputedStyle(cell).outlineStyle), "none");
+      assert.notEqual(
+        await chosen.locator(".cal-day-num").evaluate((node) => getComputedStyle(node).boxShadow),
+        "none",
+      );
     });
 
   await t.test("a day is chosen with a ring, read in full in the pane, and today wears the orange circle", async () => {
@@ -325,13 +308,9 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     try {
       await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
       await expect(page.locator("#calPeriod")).toHaveText("December 2026");
-      const spaciousDay = cellOf(page, "2026-12-08").locator(".cal-day-open");
-      await expect(spaciousDay).toHaveAttribute("data-lines", "3");
-      const labels = spaciousDay.locator(".cal-chip-label");
-      await expect(labels).toHaveCount(2);
-      assert.ok(await labels.evaluateAll((nodes) => nodes.every((node) => node.scrollHeight <= node.clientHeight + 1)));
       await expect(page.locator("#calCount")).toHaveText(/^\d+ events$/);
       await expect(page.locator('.cal-day-num[data-today="true"]')).toHaveText("3");
+      await expect(page.locator("#calPaneHost .cal-day-next")).toHaveCount(0);
       await expect(page.locator("#calNewMeeting")).toHaveClass(/v2-btn--secondary/);
 
       await cellOf(page, "2026-12-22").locator(".cal-day-open").click();
@@ -340,6 +319,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       const pane = page.locator("#calPaneHost #dayPanel");
       await expect(pane.locator(".v2-pane-title")).toHaveText("Tue, Dec 22, 2026");
       await expect(pane.getByRole("heading", { name: "Example vendor call" })).toBeVisible();
+      await expect(pane.getByText("Meeting · Dell · Example Conference Room")).toBeVisible();
       await expect(pane.getByRole("link", { name: "Example Vision Center" }).first()).toHaveAttribute(
         "href",
         /^\/deals\?deal=/,
@@ -386,6 +366,70 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     }
   });
 
+  for (const theme of ["light", "dark"] as const)
+    await t.test(`Coming up lets a quiet docked day jump to a later event (${theme})`, async (t) => {
+      const page = await browser.newPage({
+        viewport: { width: 1440, height: 900 },
+        colorScheme: theme,
+        reducedMotion: "reduce",
+      });
+      t.after(() => page.close());
+      await page.addInitScript(
+        (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+        theme,
+      );
+      await openCalendar(page, server, "/calendar?view=month&d=2026-12-03&day=2026-12-21");
+      const pane = page.locator("#calPaneHost #dayPanel");
+      await expect(pane.locator(".cal-day-entries > li")).toHaveCount(1);
+      const time = pane.locator(".cal-agenda-time");
+      const { color, ink } = await time.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { color: style.color, ink: style.getPropertyValue("--fg-2").trim() };
+      });
+      assert.equal(
+        color,
+        await page.evaluate((ink) => {
+          const probe = document.createElement("span");
+          probe.style.color = ink;
+          document.body.append(probe);
+          const resolved = getComputedStyle(probe).color;
+          probe.remove();
+          return resolved;
+        }, ink),
+      );
+      const next = pane.getByRole("region", { name: "Coming up" });
+      const rows = next.getByRole("button");
+      await expect(rows).toHaveCount(3);
+      await expect(rows.first().locator(".cal-day-next-when")).toHaveText("Dec 22 1:00 PM");
+      await expect(rows.first().locator(".cal-day-next-title")).toHaveText("Example vendor call");
+      await expectCalendarAccessible(page, "#calPaneHost");
+      await rows.first().click();
+      await expect(page).toHaveURL(/day=2026-12-22/);
+      await expect(pane.locator(".v2-pane-title")).toHaveText("Tue, Dec 22, 2026");
+      await expect(next).toHaveCount(0);
+    });
+
+  for (const view of ["month", "week", "list"])
+    await t.test(`Coming up moves keyboard focus to the selected date in ${view}`, async (t) => {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      t.after(() => page.close());
+      await openCalendar(page, server, `/calendar?view=${view}&d=2026-12-21&day=2026-12-21`);
+      await page.locator("#calPaneHost .cal-day-next-row").first().press("Enter");
+      const dates = view === "list" ? "#calStrip" : "#calGrid";
+      await expect(page.locator(`${dates} [data-select-day="2026-12-22"]`)).toBeFocused();
+    });
+
+  await t.test("Coming up shows later meetings even when critical dates are empty", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03&day=2026-12-21", {
+      criticalDates: { ...dates, critical_dates: [] },
+    });
+    const next = page.locator("#calPaneHost #dayPanel").getByRole("region", { name: "Coming up" });
+    await expect(next.getByRole("button")).toHaveCount(1);
+    await expect(next.getByRole("button").first().locator(".cal-day-next-title")).toHaveText("Example vendor call");
+  });
+
   await t.test("the docked pane reveals a different day and respects reduced motion", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });
     t.after(() => page.close());
@@ -407,7 +451,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     assert.deepEqual(await day("2026-12-23"), []);
   });
 
-  await t.test("out-of-month day numbers are readable on the light app background", async (t) => {
+  await t.test("out-of-month day numbers are readable on the light sheet background", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
     t.after(() => page.close());
     await page.addInitScript(() =>
@@ -431,7 +475,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       };
-      const appBackground = luminance(getComputedStyle(document.documentElement).getPropertyValue("--bg-app"));
+      const sheetBackground = luminance(getComputedStyle(document.documentElement).getPropertyValue("--bg-sheet"));
       return numbers.map((number) => {
         const day = number.closest(".cal-day");
         if (!day) throw Error("The date needs a day cell");
@@ -439,12 +483,12 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         const surface = luminance(background);
         const ink = luminance(getComputedStyle(number).color);
         return {
-          ground: surface === appBackground,
+          ground: surface === sheetBackground,
           contrast: (Math.max(surface, ink) + 0.05) / (Math.min(surface, ink) + 0.05),
         };
       });
     })) {
-      assert.ok(ground, "out-of-month cells use the app background");
+      assert.ok(ground, "out-of-month cells use the sheet background");
       assert.ok(contrast >= 4.5, `day number contrast is ${contrast.toFixed(2)}:1`);
     }
   });
@@ -571,18 +615,20 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
 
           const meeting = page.locator(".cal-agenda-row", { hasText: "Example architect review" });
           await expect(meeting.locator(".cal-agenda-time")).toHaveText("11:00 AM");
-          for (const { fits, gap } of await page.locator(".cal-agenda-row").evaluateAll((rows) =>
+          for (const { fits, gap, width } of await page.locator(".cal-agenda-row").evaluateAll((rows) =>
             rows.map((row) => {
               const time = row.querySelector(".cal-agenda-time");
               const title = row.querySelector(".v2-row-title");
               if (!time || !title) throw Error("The row needs a time and title");
               return {
+                width: time.getBoundingClientRect().width,
                 fits: time.scrollWidth <= time.clientWidth,
                 gap: title.getBoundingClientRect().left - time.getBoundingClientRect().right,
               };
             }),
           )) {
-            assert.ok(fits && gap >= 12, `the time fits with at least 12px before the title (${gap}px)`);
+            assert.ok(Math.abs(width - 72) <= 0.5, `time column is ${width}px wide`);
+            assert.ok(fits && gap >= 8, `the time fits with at least 8px before the title (${gap}px)`);
           }
           const date = page
             .locator('.cal-agenda-group[data-day="2026-12-03"] .cal-agenda-row')
@@ -627,6 +673,14 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           await sheet.getByRole("button", { name: "Close day" }).click();
           await expect(sheet).toHaveCount(0);
           await expect(meeting).toBeFocused();
+
+          await page.locator('#calViewSwitch [data-view="month"]').click();
+          await cellOf(page, "2026-12-04").locator(".cal-day-open").click();
+          await expect(sheet.locator(".cal-day-entries > li")).toHaveCount(2);
+          await expect(sheet.getByRole("region", { name: "Coming up" })).toHaveCount(0);
+          await expectCalendarAccessible(page, "dialog#dayPanel");
+          await sheet.getByRole("button", { name: "Close day" }).click();
+          await list.click();
 
           await page.route(`${app}/doc-chats`, (route) =>
             route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Ask Doc</title>" }),
@@ -673,6 +727,31 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     } finally {
       await context.close();
     }
+  });
+
+  await t.test("out-of-month day numbers share the same vertical baseline as in-month day numbers", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    t.after(() => page.close());
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+    const offsets = await page.evaluate(() =>
+      [...document.querySelectorAll(".cal-week:not(.cal-weekdays)")].flatMap((week) => {
+        const out = week.querySelector('.cal-day[data-out-month="true"] .cal-day-num');
+        const inside = week.querySelector('.cal-day[data-out-month="false"] .cal-day-num');
+        if (!out || !inside) return [];
+        return [Math.abs(out.getBoundingClientRect().top - inside.getBoundingClientRect().top)];
+      }),
+    );
+    assert.ok(offsets.length > 0, "expected weeks mixing out-of-month and in-month days");
+    assert.ok(
+      offsets.every((delta) => delta <= 0.5),
+      `day numbers align across month boundaries: ${JSON.stringify(offsets)}`,
+    );
+    await cellOf(page, "2026-12-04").locator(".cal-day-open").click();
+    const wrap = await page
+      .locator(".cal-day-next-title")
+      .first()
+      .evaluate((el) => getComputedStyle(el).whiteSpace);
+    assert.equal(wrap, "normal", "Coming up titles wrap instead of single-line truncating");
   });
 
   for (const width of [375, 390, 414]) {

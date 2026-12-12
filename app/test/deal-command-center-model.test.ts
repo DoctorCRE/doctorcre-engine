@@ -290,20 +290,24 @@ test("an open step the plan does not chart still leads the current phase", () =>
   );
 });
 
-test("a prospect's open step waits on Research and leads Where we stand", () => {
+test("a prospect's open step waits on Research and leads Where we stand from another phase", () => {
   const base = input();
-  const view = dealCommandCenter({
+  const scenario = {
     ...base,
     deal: { ...base.deal, phase: "pending" },
     plan: null,
     next_actions: [{ id: "step-open", description: "Demo intro call", owner: "dell", status: "open" }],
-  });
+  } satisfies CommandCenterInput;
+  const view = dealCommandCenter(scenario);
   assert.equal(view.currentPhase, "research");
   assert.equal(view.phases[0]?.state, "upcoming");
   assert.deepEqual(view.phases[0]?.active?.target, { kind: "step", id: "step-open" });
   assert.equal(view.phases[0]?.active?.title, "Demo intro call");
   assert.deepEqual(view.phases[0]?.upcoming, []);
-  assert.deepEqual(view.stand.nextSteps, [{ title: "Demo intro call", who: "Dell", overdue: false, soon: false }]);
+  assert.equal(view.stand.nextSteps, null);
+  assert.deepEqual(dealCommandCenter(scenario, "site_selection").stand.nextSteps, [
+    { title: "Demo intro call", who: "Dell", overdue: false, soon: false },
+  ]);
 });
 
 test("a role recorded before its party was named leaves the contacts as they are", () => {
@@ -410,26 +414,25 @@ test("placed workflow to-dos keep their cards and show a clean summary or the ne
 
 test("where we stand lists the partners' open steps in short lines, never internal ids or the phase", () => {
   const view = dealCommandCenter(input());
-  assert.deepEqual(view.stand.nextSteps, [
+  assert.equal(view.stand.nextSteps, null);
+  const fromResearch = dealCommandCenter(input(), "research").stand.nextSteps;
+  assert.deepEqual(fromResearch, [
     { title: "Review the landlord counter on", who: "Joe · due Dec 9", overdue: false, soon: true },
   ]);
-  assert.doesNotMatch(JSON.stringify(view.stand.nextSteps), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
+  assert.doesNotMatch(JSON.stringify(fromResearch), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
   assert.equal(view.stand.lastNote, null);
   assert.equal(view.stand.context, null);
   assert.equal(view.stand.ballInCourt, null);
   const quiet = dealCommandCenter(input({ plan: null, next_actions: [] }));
   assert.deepEqual(quiet.stand.nextSteps, []);
-  const workflow = dealCommandCenter(
-    input({ next_actions: [], plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") } }),
-  );
-  assert.deepEqual(
-    workflow.stand.nextSteps,
-    [{ title: "Demo LOI submission", who: "est. Dec 9", overdue: false, soon: true }],
-    "the lead step stands in",
-  );
+  const workflow = input({ next_actions: [], plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") } });
+  assert.equal(dealCommandCenter(workflow).stand.nextSteps, null);
+  assert.deepEqual(dealCommandCenter(workflow, "research").stand.nextSteps, [
+    { title: "Demo LOI submission", who: "est. Dec 9", overdue: false, soon: true },
+  ]);
 });
 
-test("Where we stand lists other open steps before repeating the Playbook's lead", () => {
+test("Where we stand lists open partner steps outside the selected Playbook", () => {
   const scenario = input({
     plan: null,
     next_actions: Array.from({ length: 4 }, (_, index) => ({
@@ -443,7 +446,7 @@ test("Where we stand lists other open steps before repeating the Playbook's lead
   assert.deepEqual(view.stand.nextSteps, [
     { title: "Example follow-up 4", who: "due Dec 2", overdue: true, soon: false },
   ]);
-  assert.equal(dealCommandCenter(scenario, "research").stand.nextSteps[0]?.title, "Example follow-up 1");
+  assert.equal(dealCommandCenter(scenario, "research").stand.nextSteps?.[0]?.title, "Example follow-up 1");
 });
 
 test("Last note follows the Engine brief and falls back to the thread on older reads", () => {
@@ -745,7 +748,7 @@ test("each contact calls and emails its own party, and the client its own record
   );
 });
 
-test("touchpoints merge emails, meetings, notes and activity newest first, capped at three", () => {
+test("touchpoints backfill from older records when Where we stand shows a note", () => {
   const view = dealCommandCenter(
     input({
       correspondence: [
@@ -769,7 +772,7 @@ test("touchpoints merge emails, meetings, notes and activity newest first, cappe
   assert.deepEqual(view.touchpoints, [
     { kind: "activity", text: "Call with the landlord's broker about", source: "Dec 7" },
     { kind: "email", text: "LOI round two", source: "avery@example.com · Dec 1" },
-    { kind: "note", text: "Client needs six operatories.", source: "Nov 30" },
+    { kind: "meeting", text: "Meeting", source: "Nov 20" },
   ]);
   assert.equal(view.stand.lastNote, "Client needs six operatories · Nov 30", "a newer activity or email is not a note");
 });
@@ -842,7 +845,7 @@ test("an email in both correspondence and activity shows once, as the correspond
   );
   assert.deepEqual(
     view.touchpoints.map((touch) => touch.text),
-    ["Counter terms", "Call with the client", "Client prefers Suite 140."],
+    ["Counter terms", "Call with the client"],
   );
 });
 
@@ -1025,7 +1028,7 @@ test("a step past its due day is overdue on an open deal, not today or on a clos
   assert.partialDeepStrictEqual(due("2026-12-01", "closed")?.upcoming[0], { overdue: false, dueSoon: false });
 });
 
-test("touchpoints leave out imported and system notes, count them, and keep partner notes and email", () => {
+test("touchpoints count imported and system notes and leave the latest partner note to Where we stand", () => {
   const view = dealCommandCenter(
     input({
       correspondence: [
@@ -1049,7 +1052,7 @@ test("touchpoints leave out imported and system notes, count them, and keep part
   );
   assert.deepEqual(
     view.touchpoints.map((touch) => `${touch.kind}: ${touch.text}`),
-    ["email: LOI round two", "note: Client needs six operatories.", "meeting: Demo tour debrief"],
+    ["email: LOI round two", "meeting: Demo tour debrief"],
   );
   assert.equal(
     view.stand.lastNote,
@@ -1075,5 +1078,33 @@ test("an open issue that names a missed date reads as overdue, like the step's O
   assert.deepEqual(
     view.stand.openIssues.map((issue) => issue.overdue),
     [true, true, false],
+  );
+});
+
+test("an overdue issue stays visible until the Playbook shows the matching overdue lead", () => {
+  const openIssues = [
+    "Counter on Building A is past due",
+    "Rent proposal overdue",
+    "Counter on Building B needs review",
+  ];
+  const scenario = input({
+    plan: null,
+    next_actions: [
+      {
+        id: "step-demo",
+        display_title: "Send the COUNTER for building A",
+        status: "open",
+        due_on: "2026-12-04",
+      },
+    ],
+    deal_summary: { ...brief, open_issues: openIssues },
+  });
+  assert.deepEqual(
+    dealCommandCenter(scenario).stand.openIssues.map((issue) => issue.text),
+    openIssues.slice(1),
+  );
+  assert.deepEqual(
+    dealCommandCenter(scenario, "research").stand.openIssues.map((issue) => issue.text),
+    openIssues,
   );
 });

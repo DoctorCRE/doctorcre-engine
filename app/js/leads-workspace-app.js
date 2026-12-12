@@ -12,7 +12,7 @@ import { parseOpportunityTiming, renderTiming } from './ui-lead-opportunity-timi
 import { parseReachability } from './ui-lead-reachability.generated.js';
 import { mountLeadResearch } from './ui-lead-research.generated.js';
 import { mountLeadInquiries } from './ui-lead-inquiries.generated.js';
-import { mountLeadGuidance } from './ui-lead.generated.js';
+import { leadAttention, mountLeadGuidance } from './ui-lead.generated.js';
 import { createPageBudget } from './read-budget.mjs';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { businessDay, BUSINESS_TIME_ZONE } from './business-date.js';
@@ -429,13 +429,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     status ? el("span", { "class": "v2-status-glyph", "aria-hidden": "true" }) : "", label);
   // A state, not an action: an outlined tag that never reads as the filled Claim button.
   const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null, "title": "Unclaimed" }, "Unclaimed");
-  // One tag at most: a late follow-up outranks a new inquiry, which outranks new mail.
-  function leadStatus(lead, id) {
-    if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger", id);
-    if (lead.new_inquiry === true) return badge("New inquiry", "info", id);
-    if (lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared") return badge("New from email", "info", id);
-    return "";
-  }
+  const leadStatus = (status, id) => status ? badge(status.label, status.tone, id) : "";
   // The place tells two practices apart, so the specialty gives way first.
   const leadSource = lead => {
     const offer = inquiries.card(lead);
@@ -452,18 +446,18 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     }
     return lane === LANE_STAGES[0][0] && claimButton(el, lead) || unclaimedTag(id);
   }
-  function card(lead, lane) {
+  function card(lead, lane, attentionBadge) {
     const editable = hasLeadVersion(lead);
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
     const owner = ownerMark(lead, lane, `lead-owner-${lead.id}`);
-    const status = leadStatus(lead, `lead-status-${lead.id}`);
+    const status = leadStatus(attentionBadge, `lead-status-${lead.id}`);
     const select = selectionControl(lead);
     const tags = select || status ? el("div", { "class": "lead-tags" }, select, status) : "";
     const sourceId = `lead-source-${lead.id}`;
     // Claim has no ID and stays a separate control.
     const describedBy = [owner.id, status && status.id, source.length && sourceId].filter(Boolean).join(" ") || null;
-    return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "draggable": editable, "data-status": followUp(lead)?.days_overdue > 0 ? "danger" : null },
+    return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "draggable": editable, "data-status": attentionBadge?.tone === "danger" ? "danger" : null },
       el("h3", { "class": "v2-card-title" },
         el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": describedBy },
           el("span", { "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)))),
@@ -475,7 +469,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
   // A phone, List and a chosen stage show one grouped list; each row opens the lead, and Claim stays beside it.
   // As on a card, an unclaimed lead shows Claim or the Unclaimed tag, never both.
-  function row(lead, stage) {
+  function row(lead, stage, attentionBadge) {
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
     const claim = stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "";
@@ -483,7 +477,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
         "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
         el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(lead), source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
+        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(attentionBadge), source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
       ),
       selectionControl(lead),
       claim,
@@ -504,39 +498,37 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       .find(node => node.getAttribute(identity.attr) === identity.value && node.dataset.clientId === identity.client);
     (node || $(["detailBody", "leadPaneActions"].includes(identity.container) ? "closeDetail" : identity.container === "leadChips" ? "leadFilter" : "refreshBoard")).focus({ preventScroll: true });
   }
-  function paintBoardStatus(shown) {
+  function paintBoardStatus(shown, resultsReady) {
     const loading = !state.board && !state.readFailed;
     $("leadBoard").toggleAttribute("data-unavailable", !state.board && state.readFailed);
-    const quietUnavailable = state.filters.quiet && !state.quiet?.rows;
-    const resultsReady = state.board && !quietUnavailable;
     const count = `${shown.length} ${shown.length === 1 ? "lead" : "leads"}`;
     const quietStatus = $("quietStatus");
     quietStatus.textContent = state.quiet?.error || (resultsReady && state.filters.quiet
-      ? `Showing ${shown.length} quiet ${shown.length === 1 ? "lead" : "leads"}` : "");
+      ? `Showing ${count} needing attention` : "");
     quietStatus.hidden = !quietStatus.textContent;
     $("leadCount").textContent = resultsReady ? count : loading ? "Loading leads…" : "";
     $("leadPaneToggle").disabled = !resultsReady || (!shown.length && !$("leadDetail").open);
     $("filterSummary").textContent = resultsReady ? `${shown.length} matching ${shown.length === 1 ? "lead" : "leads"}` : "";
-    return { loading, resultsReady };
+    return loading;
   }
 
   function stageLane(shown, key, text) {
-    const rows = shown.filter(lead => normalizedStage(lead) === key), expanded = expandedStages.has(key);
+    const rows = shown.filter(({ lead }) => normalizedStage(lead) === key), expanded = expandedStages.has(key);
     const more = rows.length - LANE_LIMIT;
     return el("section", { "class": "v2-lane stage-column", "data-stage": key, "aria-labelledby": `lane-${key}`, ...(rows.length ? null : { "data-empty": "" }) },
       el("h2", { "class": "v2-lane-heading", "id": `lane-${key}` }, text, " ", el("span", { "class": "v2-count" }, rows.length)),
       el("div", { "class": "lead-stack", "id": `leads-${key}` },
-        rows.length ? (expanded ? rows : rows.slice(0, LANE_LIMIT)).map(lead => card(lead, key)) : el("p", { "class": "stage-empty" }, "No leads"),
+        rows.length ? (expanded ? rows : rows.slice(0, LANE_LIMIT)).map(({ lead, attention }) => card(lead, key, attention.badge)) : el("p", { "class": "stage-empty" }, "No leads"),
         more > 0 ? el("button", { "class": "v2-btn v2-btn--ghost", "type": "button", "data-expand-stage": key, "aria-expanded": expanded, "aria-controls": `leads-${key}`, "aria-label": expanded ? `Show fewer ${text} leads` : `Show all ${rows.length} ${text} leads` },
           expanded ? "Show fewer" : `Show all ${rows.length}`) : "",
       ),
     );
   }
   function stageGroup(shown, key, text) {
-    const rows = shown.filter(lead => normalizedStage(lead) === key);
+    const rows = shown.filter(({ lead }) => normalizedStage(lead) === key);
     return rows.length ? el("section", { "class": "lead-group", "data-stage": key, "aria-labelledby": `group-${key}` },
       el("h2", { "class": "lead-group-heading", "id": `group-${key}` }, text, " ", el("span", { "class": "v2-count" }, rows.length)),
-      el("ul", { "class": "lead-rows", "role": "list" }, rows.map(lead => row(lead, key))),
+      el("ul", { "class": "lead-rows", "role": "list" }, rows.map(({ lead, attention }) => row(lead, key, attention.badge))),
     ) : "";
   }
   const listView = () => state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
@@ -545,7 +537,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     ? shown
     : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
-  function paintBoardRows(shown, { loading, resultsReady }) {
+  function paintBoardRows(shown, { loading, resultsReady }, attentionById) {
     const board = $("leadBoard");
     board.dataset.view = listView() ? "list" : "board";
     if (loading) {
@@ -574,10 +566,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         el("button", { "id": "refreshEmptyBoard", "class": "v2-btn v2-btn--secondary", "type": "button" }, "Refresh leads"),
       )));
       $("refreshEmptyBoard").addEventListener("click", () => refresh());
-    } else if (listView()) {
-      board.replaceChildren(fragment(el("div", { "class": "lead-list" }, FILTER_STAGES.map(([key, text]) => stageGroup(shown, key, text)))));
     } else {
-      board.replaceChildren(fragment(el("div", { "class": "stage-columns" }, LANE_STAGES.map(([key, text]) => stageLane(shown, key, text)))));
+      const ordered = shown.map(lead => ({ lead, attention: attentionById.get(lead.id) }))
+        .sort(({ attention: a }, { attention: b }) => a.priority - b.priority || a.commitment.localeCompare(b.commitment));
+      if (listView()) {
+        board.replaceChildren(fragment(el("div", { "class": "lead-list" }, FILTER_STAGES.map(([key, text]) => stageGroup(ordered, key, text)))));
+      } else {
+        board.replaceChildren(fragment(el("div", { "class": "stage-columns" }, LANE_STAGES.map(([key, text]) => stageLane(ordered, key, text)))));
+      }
     }
   }
 
@@ -597,8 +593,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
 
   function keepVisibleLeadSelected(leads, shown) {
-    quietFilter.setAttribute("aria-pressed", String(state.filters.quiet));
-    quietFilter.disabled = !state.quiet?.rows && !state.filters.quiet;
     if (!shown.some(lead => lead.id === state.selectedId)) state.selectedId = null;
     if (state.detailId && leads.some(lead => lead.id === state.detailId) && !shown.some(lead => lead.id === state.detailId)) {
       clearGuidance(); ++state.detailEpoch; state.detailId = null; state.detail = null; closeDetailSilently();
@@ -643,7 +637,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("searchUpdated").textContent = state.board?.last_search_at ? `New-lead search ${stamp(state.board.last_search_at)}` : "";
   }
 
-  function render() {
+  function render({ filterSelectedLead = false } = {}) {
     dismissCardQuickMenu($("leadBoard"));
     renderedQuiet = state.quiet;
     const focused = focusIdentity(doc.activeElement);
@@ -655,13 +649,26 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const specialties = [...new Set([...leads.filter(eligibleLead).map(specialtyKey), state.filters.specialty].filter(Boolean))].sort();
     if (state.board && state.filters.owner !== "unclaimed" && !owners.includes(state.filters.owner)) state.filters.owner = "";
     if (state.board && !markets.includes(state.filters.market)) state.filters.market = "";
-    const cohort = state.filters.quiet ? leads.filter(followUp) : leads;
-    const matching = visibleLeads(cohort, state.filters), shown = viewLeads(matching);
-    const quietCount = state.quiet?.rows ? visibleLeads(leads.filter(followUp), state.filters).length : null;
-    quietFilter.replaceChildren("Needs attention", ...(quietCount === null ? [] : [" ", el("span", { class: "v2-count" }, String(quietCount))]));
-    quietFilter.setAttribute("aria-label", quietCount === null ? "Needs attention" : `Needs attention, ${quietCount}`);
-    keepVisibleLeadSelected(leads, shown);
+    const today = businessDay();
+    const attentionById = new Map(leads.map(lead => [lead.id, leadAttention(lead, {
+      quiet: followUp(lead), emailAcknowledged: emailAcknowledgements.get(lead.id) === "cleared",
+      nextActionDay: toDay(lead.next_action_date), today,
+    })]));
+    const needsAttention = lead => attentionById.get(lead.id).needsAttention;
+    const scoped = visibleLeads(leads, state.filters);
+    const attention = scoped.filter(needsAttention);
+    const matching = state.filters.quiet ? attention : scoped;
+    const shown = viewLeads(matching);
+    const quietReady = Boolean(state.quiet?.rows);
+    const attentionCount = quietReady || attention.length ? viewLeads(attention).length : null;
+    quietFilter.replaceChildren("Needs attention", ...(attentionCount === null ? [] : [" ", el("span", { class: "v2-count" }, String(attentionCount))]));
+    quietFilter.setAttribute("aria-label", attentionCount === null ? "Needs attention" : `Needs attention, ${attentionCount}`);
+    quietFilter.setAttribute("aria-pressed", String(state.filters.quiet));
+    quietFilter.disabled = attentionCount === null && !state.filters.quiet;
+    // Reading the last signal can remove its row from Needs attention while the partner is still reading the lead.
+    keepVisibleLeadSelected(leads, filterSelectedLead ? shown : viewLeads(scoped));
     paintDetailFollowUp();
+    const cohort = state.filters.quiet ? leads.filter(needsAttention) : leads;
     const contactCohort = visibleLeads(cohort, { ...state.filters, reachability: "" });
     const hasReachability = classification => contactCohort.some(lead => leadReachability(lead) === classification);
     $("reachabilityFilter").value = state.filters.reachability;
@@ -671,7 +678,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       setDocFilters(state.filters);
       if (state.board) publishDocRead("getWorkspace", { ...state.board, leads: matching });
     }
-    const { loading, resultsReady } = paintBoardStatus(shown);
+    const resultsReady = Boolean(state.board) && (!state.filters.quiet || quietReady || attention.length > 0);
+    const loading = paintBoardStatus(shown, resultsReady);
     // Markets and the map count what the board shows, so the board's lanes leave Nurture out of them too.
     paintMarketFilters(viewLeads(cohort), owners, markets, specialties);
     const currentStage = state.filters.stage;
@@ -680,7 +688,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       FILTER_STAGES.map(([key, label]) => [key, label + stageCount(key)]), currentStage, "All stages" + stageCount("")
     )));
     $("territoryMap").setAttribute("aria-busy", String(loading));
-    paintBoardRows(shown, { loading, resultsReady });
+    paintBoardRows(shown, { loading, resultsReady }, attentionById);
     const nurture = matching.length - shown.length;
     $("showNurture").hidden = !resultsReady || !nurture;
     $("showNurture").textContent = `${nurture} in Nurture`;
@@ -1816,7 +1824,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     },
   });
   $("reachabilityFilter")?.addEventListener("change", event => { state.filters.reachability = event.target.value; render(); });
-  quietFilter.addEventListener("click", () => { state.filters.quiet = !state.filters.quiet; render(); });
+  quietFilter.addEventListener("click", () => { state.filters.quiet = !state.filters.quiet; render({ filterSelectedLead: true }); });
   // Markets past the strip's one line fold into a "+N" chip; folded chips leave the tab order.
   function foldMarkets() {
     const strip = $("marketCounts"), more = $("moreMarkets");

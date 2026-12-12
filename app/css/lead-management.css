@@ -94,6 +94,18 @@
 }
 .lead-management-metrics { gap: var(--space-3); }
 .lead-management-metrics dd { font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
+.lead-management-prospects:not([hidden]), .lead-management-filters, .lead-management-filters label {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+.lead-management-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  align-items: end;
+}
+.lead-management-filters .v2-field { inline-size: 100%; min-inline-size: 0; }
+.lead-management-filters .lead-management-actions { grid-column: 1 / -1; }
+.lead-management-prospects > .lead-management-muted { overflow-wrap: anywhere; }
 .lead-management-stack, .lead-management-form, .lead-management-form label, .lead-management-row-actions {
   display: grid;
   gap: var(--space-2);
@@ -145,6 +157,8 @@
 .lead-management-list li + li { border-block-start: 1px solid var(--line-1); }
 
 @media (max-width: 760px) {
+  .lead-management-filters label:first-child { grid-column: 1 / -1; }
+  .lead-management-filters :is(.v2-btn, .v2-field) { min-block-size: 44px; }
   .lead-management-table { max-block-size: none; overflow: visible; }
   .lead-management-table :is(table, tbody) { display: block; }
   .lead-management-table thead {

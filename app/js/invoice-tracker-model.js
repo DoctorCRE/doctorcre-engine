@@ -11,6 +11,7 @@ export function validInvoiceTracker(payload) {
 }
 
 export const SPLIT_PENDING = 'Split pending';
+export const daysPastDue = (row, today) => row.due_on ? Math.floor((Date.parse(today) - Date.parse(row.due_on)) / DAY) : null;
 
 export function invoiceInstallmentVersion(rows, deal) {
   return rows.reduce((version, row) => row.deal_id === deal && row.commission_id && row.base_version > (version ?? 0)

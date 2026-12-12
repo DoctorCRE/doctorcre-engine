@@ -189,6 +189,19 @@ const RADAR_LIMIT = 100;
 const singleMarket = sql`case when count(*) = 1
 	then jsonb_build_object('id', min(id::text), 'name', min(name)) end`;
 
+export const currentLeadPractice = sql`(
+	select distinct on (pc.person_id) pc.person_id, company.name
+	from party_company pc join party company on company.id = pc.company_id
+	where pc.ended_on is null
+	order by pc.person_id, pc.started_on desc nulls last, company.id
+)`;
+
+export const leadSpecialty = sql`(
+	select distinct on (ps.person_id) ps.person_id, sp.label
+	from party_specialty ps join specialty sp on sp.slug = ps.specialty
+	order by ps.person_id, sp.slug
+)`;
+
 // Every lead fact is joined from one grouped read of its table, never a
 // subquery per lead.
 export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
@@ -250,12 +263,7 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 			) matches on matches.name_key = lower(btrim(p.name))
 				and client.party_id is null and r.lead_client_id is null and dnc.party_id is null
 			left join (${copiedLeadIdentities}) legacy on legacy.party_id = p.id
-			left join (
-				select distinct on (pc.person_id) pc.person_id, company.name
-				from party_company pc join party company on company.id = pc.company_id
-				where pc.ended_on is null
-				order by pc.person_id, pc.started_on desc nulls last, company.id
-			) practice on practice.person_id = p.id
+			left join ${currentLeadPractice} practice on practice.person_id = p.id
 			left join (
 				select city_key, ${singleMarket} as market from (
 					select lower(btrim(name)) as city_key, id, name from market
@@ -268,11 +276,7 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 					select c.county_fips, m.id, m.name from market_county c join market m on m.id = c.market_id
 				) places group by county_fips
 			) by_county on by_county.county_fips = p.county_fips
-			left join (
-				select distinct on (ps.person_id) ps.person_id, sp.label
-				from party_specialty ps join specialty sp on sp.slug = ps.specialty
-				order by ps.person_id, sp.slug
-			) specialty on specialty.person_id = p.id
+			left join ${leadSpecialty} specialty on specialty.person_id = p.id
 			left join lead_email_attention attention on attention.party_id = p.id
 				and attention.acknowledged_at is null
 			left join (

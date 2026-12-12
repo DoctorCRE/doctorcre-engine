@@ -93,6 +93,32 @@ async function installDocPublication() {
 	}
 }
 
+test("a picked client grants path reads for that client alone without a search", async () => {
+	await installDocPublication();
+	const id = await exampleClient("Example chosen client");
+	const another = await exampleClient("Example other client");
+	const credential = await issue(owner);
+	const context = { kind: "client", id };
+	await client()("/turns", 202, {
+		question: "Which deals are linked to this client?",
+		idempotency_key: randomUUID(),
+		context,
+	});
+	const { claim_id } = await claim(credential);
+	const paths = ["client_linked_deals"];
+	assert.deepEqual(
+		await call(credential, claim_id, "read", {
+			source: `client:${another}`,
+			paths,
+		}),
+		{ status: "unavailable" },
+	);
+	const source = `client:${id}`;
+	const result = await call(credential, claim_id, "read", { source, paths });
+	assert.partialDeepStrictEqual(result, { ref: context, source, deals: [] });
+	mappedResult.parse(result);
+});
+
 test("a working Doc claim keeps its publication and a saved pin keeps exact historical membership", async () => {
 	await installDocPublication();
 	const send = client();
@@ -430,6 +456,50 @@ test("the read limit still permits a plain refusal with a verified ontology cita
 		validated.sources.map(({ definition }) => definition),
 		[undefined, ...path_evidence],
 	);
+});
+
+test("revoked mail access stops a draft instead of requesting a rewrite", async () => {
+	const credential = await issue(owner);
+	const email = await replyEmail();
+	await fixtureReplyReview(email);
+	await client()("/turns", 202, {
+		question: "Draft a reply to this message.",
+		context: { kind: "email", workflow: "email_reply", id: email },
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await claim(credential);
+	await call(credential, claim_id, "read_mail", { activity_id: email });
+	const source = `email:${email}`;
+	const answer = {
+		kind: "answer",
+		text: "Review the reply.",
+		sources: [source],
+		proposal: {
+			kind: "reply_draft",
+			source,
+			subject: "Re: Plan",
+			body: "Would Thursday work?",
+			basis: {
+				reason: "They asked when we can meet.",
+				evidence: [{ kind: "email", id: email }],
+			},
+		},
+	};
+	await call(credential, claim_id, "validate_answer", answer);
+	await db.query(`begin; set local engine.job='old_system';
+		delete from email_mailbox where activity_id='${email}' and user_id='${owner}';
+		commit;`);
+	const result = await opinionTool(
+		credential,
+		claim_id,
+		"validate_answer",
+		answer,
+	);
+	assert.ok(result.isError);
+	assert.deepEqual(JSON.parse(result.content[0]?.text ?? "null"), {
+		status: 422,
+		error: "reply_evidence_unavailable",
+	});
 });
 
 test("the prepared reply, exact role citation and receipt recheck current access", async () => {
@@ -991,6 +1061,8 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 			idempotency_key: randomUUID(),
 		});
 		const { claim_id } = await claim(credential);
+		const source = `deal:${deal.id}`;
+		await call(credential, claim_id, "read", { source });
 		const result = z
 			.object({
 				path_evidence: z.array(definitionIdentity),
@@ -1015,6 +1087,7 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 				kind: "answer",
 				text: "The guidance suggests offering a second tour window.",
 				sources: [
+					source,
 					{ ref: { kind: "knowledge", id: guidance }, version: 1 },
 					pin,
 				],
