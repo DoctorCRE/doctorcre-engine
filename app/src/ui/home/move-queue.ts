@@ -71,20 +71,12 @@ function contactLine(contact: HomeContact, practice?: string | null) {
   return [name, [...new Set(work)].join(" / "), location].filter(Boolean).join(" · ");
 }
 
-function isDealStep(item: InboxItem) {
-  return Boolean(item.deal_id || item.open_url?.startsWith("/deals?deal="));
-}
-
 function taskCategory(item: InboxItem, partner: string) {
   if (item.partnerAsk) return `From ${partner}`;
+  if (item.deal_id) return "Deals";
   if (item.taskCategory) return item.taskCategory;
   if (item.knowledgeReviewUrl) return "Knowledge";
-  if (isDealStep(item)) return "Deals";
-  if (item.open_url?.startsWith("/leads") || item.open_url?.startsWith("/deals?prospect=")) return "Leads";
-  if (item.open_url?.startsWith("/relationships")) return "Vendor Nurture";
-  if (item.open_url?.startsWith("/clients")) return "Clients";
-  if (item.open_url?.startsWith("/marketing")) return "Marketing";
-  return item.kind_label === "Task" ? "Deals" : item.kind_label;
+  return item.action_id ? "Task" : item.kind_label;
 }
 
 export function queueMoves(
@@ -105,7 +97,7 @@ export function queueMoves(
     const late = tile === "reminders" ? (item.days_late ?? 0) : 0;
     const email = isEmailItem(item) && !item.action_id;
     const emailTag = email ? queueTagForItem(item, partner) : null;
-    const contact = isDealStep(item) ? null : homeOutreachContact(item.taskCategory, item.contact);
+    const contact = item.deal_id ? null : homeOutreachContact(item.taskCategory, item.contact);
     const group = itemGroup(waiting, late, item.due_on, today);
     return {
       kind: "item",

@@ -195,42 +195,25 @@ export function stepCopy(
 }
 
 export function homeTaskCategory(step: {
-	what: string;
-	source_ref: string | null;
-	has_vendor_role: boolean;
 	deal_id: string | null;
 	building_deal_id: string | null;
 	party_id: string | null;
+	party_role?: string | null;
+	has_vendor_role: boolean;
 	prospect: boolean;
 }): HomeTaskCategory {
-	const wording = `${step.what} ${step.source_ref ?? ""}`
-		.trim()
-		.replace(/[_-]+/g, " ");
-	if (/\bvendor hunt\b/i.test(wording)) return "Vendor Hunt";
 	if (step.deal_id || step.building_deal_id) return "Deals";
-	if (step.has_vendor_role && /\bfirst contact\b/i.test(wording))
-		return "Vendor Hunt";
+	if (!step.party_id) return "Task";
+	if (step.party_role === "client") return "Clients";
 	if (
-		step.has_vendor_role ||
-		/\b(?:vendor nurture|referral partner|lender intro(?:duction)?|coaching lunch|deal cultivation|vendor cadence)\b/i.test(
-			wording,
-		)
+		step.party_role === "lead" ||
+		(step.party_role === undefined && step.prospect && !step.has_vendor_role)
 	)
-		return "Vendor Nurture";
-	if (/^marketing\b/i.test(wording)) return "Marketing";
-	if (/^knowledge\b/i.test(wording)) return "Knowledge";
-	if (step.party_id)
-		return step.prospect || /\b(?:lead|prospect)\b/i.test(wording)
-			? "Leads"
-			: "Clients";
-	return "Deals";
+		return "Leads";
+	return "Task";
 }
 
-function taskCopy(
-	step: HomeStep,
-	names: OldRecordNames,
-	category: HomeTaskCategory,
-) {
+function taskCopy(step: HomeStep, names: OldRecordNames) {
 	const copy = stepCopy(step, names);
 	if (step.item_title) return copy;
 	const cadence = step.what.trim().match(cadenceTouch)?.groups;
@@ -243,21 +226,6 @@ function taskCopy(
 			: { title: "Check in", instruction: homeWhy(reason, copy.instruction) };
 	}
 	const full = copy.instruction ?? copy.title;
-	if (category === "Vendor Hunt" && /^first[- ]contact\b/i.test(full)) {
-		const context = full
-			.replace(/^first[- ]contact\s*[—–:-]?\s*/i, "")
-			.replace(/\s*\(vendor hunt #\d+\)/i, "")
-			.replace(/^[.\s]+/, "");
-		return {
-			title: "Make an introduction",
-			instruction: context
-				? context.replace(
-						/^([^.]+) lane\./i,
-						"This is a new contact in the $1 field.",
-					)
-				: "Start a new vendor relationship.",
-		};
-	}
 	const first = full.split(
 		/(?<!\b(?:Dr|Mr|Mrs|Ms|St|Ft))[.!?]\s+(?=[A-Z])/,
 		1,
@@ -288,7 +256,7 @@ export function homeStepCopy(
 ) {
 	const { title, instruction } =
 		category && !heading
-			? taskCopy(step, names, category)
+			? taskCopy(step, names)
 			: stepCopy(step, names, heading);
 	const hold =
 		step.status === "open" && step.hold_until

@@ -37,6 +37,7 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 		);
 
 export type HomeTaskCategory =
+	| "Task"
 	| "Vendor Hunt"
 	| "Vendor Nurture"
 	| "Deals"
@@ -58,10 +59,7 @@ export function homeOutreachContact(
 	category: HomeTaskCategory | undefined,
 	contact?: HomeContact | null,
 ) {
-	return category === "Vendor Hunt" ||
-		category === "Vendor Nurture" ||
-		category === "Leads" ||
-		category === "Clients"
+	return category === "Vendor Hunt" || category === "Vendor Nurture"
 		? (contact ?? null)
 		: null;
 }

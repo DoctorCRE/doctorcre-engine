@@ -1680,9 +1680,12 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${person}', 'person', 'Alex Rivera'), ('${company}', 'company', 'Example Advisors');
-		insert into party_company (person_id, company_id) values ('${person}', '${company}');
-		update party set how_found = 'referral' where id = '${company}';
-		insert into party_role (party_id, role) values ('${company}', 'vendor'), ('${company}', 'client');
+		insert into party_company (person_id, company_id) values
+			('${person}', '${company}'), ('${contact}', '${company}');
+		update party set how_found = 'referral' where id in ('${company}', '${contact}');
+		insert into party_role (party_id, role) values
+			('${company}', 'vendor'), ('${company}', 'client'), ('${contact}', 'client');
+		update next_step set what = 'Review lead paint', hold_until = null where id = '${held}';
 		insert into next_step (id, party_id, owner_party_id, what) values
 			('${hunt}', '${person}', '${owner}', 'First contact with a vendor. Do not start vendor hunt.'),
 			('${lunch}', '${company}', '${owner}', 'Do not schedule lunch');
@@ -1718,6 +1721,11 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 	assert.partialDeepStrictEqual(card(lunch), {
 		task_category: "Task",
 		title: "Do not schedule lunch",
+		contact: null,
+	});
+	assert.partialDeepStrictEqual(card(held), {
+		task_category: "Clients",
+		title: "Review lead paint",
 		contact: null,
 	});
 	assert.equal(card(action)?.task_category, "Deals");

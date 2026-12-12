@@ -9,33 +9,11 @@ function invitation(move: QueueMove): [subject: string, message: string] {
       "Thanks for getting back to me",
       "Thanks for your reply. Would you have a few minutes this week to talk through your plans?",
     ];
-  const reason = move.kind === "item" ? [move.item.title, move.item.taskWhy].join(" ") : "";
-  if (/\blunch\b/i.test(reason))
-    return ["Lunch next week?", "Could we grab lunch next week? It would be good to catch up in person."];
-  if (/\blender\b/i.test(reason) && /\bintro(?:duction)?\b/i.test(reason))
-    return [
-      "Following up on the lender introduction",
-      "I wanted to follow up on the lender introduction. Is there anything I can do to help move the conversation along?",
-    ];
-  if (move.category === "Vendor Hunt")
-    return [
-      "A quick introduction",
-      "I help healthcare practices find space as they grow. Could we compare notes on when a move first comes up with your clients?",
-    ];
-  if (/\b(?:intro|introduction)\b/i.test(reason))
-    return [
-      "A quick introduction",
-      "Could we set up a short call to get acquainted and see where we might be able to help each other?",
-    ];
+  if (move.kind === "item") return ["Checking in", "How have things been going for you?"];
   if (move.category === "Vendor Nurture")
     return [
       "Time to catch up?",
       "What’s coming up for your clients this season? I’d love to compare notes and hear where a connection might help.",
-    ];
-  if (/\b(?:lease|renewal)\b/i.test(reason))
-    return [
-      "Checking in on the lease",
-      "How are the lease discussions going? I’d be happy to talk through the next steps this week.",
     ];
   return [
     "Checking in",

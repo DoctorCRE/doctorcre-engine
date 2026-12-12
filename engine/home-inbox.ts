@@ -2,14 +2,12 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type {
 	HomeCardGroup,
-	HomeContact,
 	HomeDashboard,
 	HomeDashboardCard,
 	HomeInbox,
 	HomeQuietFollowUp,
 	HomeWarmReply,
 } from "../shared/home.ts";
-import { homeOutreachContact } from "../shared/home.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -25,7 +23,6 @@ import {
 	releasedAttentionRows,
 } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
-import { homeContact } from "./home-contact.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
@@ -77,7 +74,7 @@ const LIMIT = 1000;
 const QUIET_LIMIT = 10;
 
 interface Step extends HomeStep, HomeStepTarget {
-	contact?: HomeContact | null;
+	party_role?: string | null;
 	id: string;
 	party_id: string | null;
 	prospect: boolean;
@@ -148,7 +145,7 @@ function stepSelect(
 	return sql`
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
-			${view === "home-inbox.v6" ? sql`${homeContact(sql`s.party_id`, today)} as contact,` : sql``}
+			${view === "home-inbox.v6" ? sql`target.party_role,` : sql``}
 			s.due_on, s.repeat_cadence, items.step_items, s.created_at,
 			case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
 				and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
@@ -174,6 +171,15 @@ function stepSelect(
 		join next_partner.next_step_items items on items.id = s.id
 		left join deal d on d.id = s.deal_id
 		left join party p on p.id = s.party_id
+		${
+			view === "home-inbox.v6"
+				? sql`left join (
+			select party_id, min(role) as party_role from party_role
+			where party_id in (select party_id from visible_steps)
+			group by party_id having count(*) = 1
+		) target on target.party_id = s.party_id`
+				: sql``
+		}
 		left join property on property.id = s.property_id
 		left join activity c on c.id = s.call_activity_id
 		left join party contact on c.id is not null and contact.id = coalesce(s.call_contact_party_id, c.from_party_id)
@@ -289,7 +295,7 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 	const { item_id, action_id, action_version, base_version } = stepWrite(step);
 	const heading = meetingHeading(copies);
 	const task_category =
-		step.contact !== undefined ? homeTaskCategory(step) : undefined;
+		step.party_role !== undefined ? homeTaskCategory(step) : undefined;
 	const copy = homeStepCopy(step, step, names, heading, task_category);
 	const section = done
 		? "done"
@@ -310,12 +316,7 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 		source_state: done ? "done" : "needs_attention",
 		base_version,
 		...copy,
-		...(task_category && {
-			task_category,
-			contact: heading
-				? null
-				: homeOutreachContact(task_category, step.contact),
-		}),
+		...(task_category && { task_category, contact: null }),
 		primary_action: done ? "Open" : "Mark done",
 		activity_at: iso(step.activity_at),
 		completed_at,
