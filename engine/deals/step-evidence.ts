@@ -4,7 +4,13 @@ type SourceRef = {
 	occurred_on: string | null;
 };
 
-export type EvidenceRow = SourceRef & { todo_key: string; detail: string };
+export type EvidenceRow = SourceRef & {
+	todo_key: string;
+	detail: string;
+	workflow_id?: string;
+	version?: number;
+	completed?: boolean;
+};
 
 type StepProgress = {
 	todo_key: string;
@@ -18,6 +24,7 @@ type Settlement =
 	| { state: "open" }
 	| { state: "partner_skipped"; by: string | null; skip_reason: string | null }
 	| { state: "partner_checked"; by: string | null }
+	| { state: "mail_reported" }
 	| {
 			state: "proved_on_day" | "proved_day_unknown";
 			source: SourceRef;
@@ -112,7 +119,9 @@ function settle(
 			skip_reason: progress.skip_reason,
 		};
 	if (progress?.completed_on != null)
-		return { state: "partner_checked", by: progress.by };
+		return progress.by === "mail_capture"
+			? { state: "mail_reported" }
+			: { state: "partner_checked", by: progress.by };
 
 	const rule = rules.get(todo);
 	if (!rule) return { state: "open" };

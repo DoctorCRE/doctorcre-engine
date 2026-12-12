@@ -383,7 +383,23 @@ function resultFixture() {
     completion_mode: "partner_checked",
     finished_on: position < 6 ? "2026-12-04" : null,
     evidence_ref: null,
-    evidence_items: position === 5 ? [callEvidence, callEvidence] : position === 6 ? [callEvidence] : [],
+    evidence_items:
+      position === 5
+        ? [callEvidence, callEvidence]
+        : position === 6
+          ? [callEvidence]
+          : position === 8
+            ? [
+                {
+                  source_kind: "workflow_email",
+                  source_id: id(991),
+                  occurred_on: "2026-12-03",
+                  detail: "The utilities are accessible.",
+                  version: 2,
+                  completed: false,
+                },
+              ]
+            : [],
     result_summary:
       position === 5 ? savedResult.result_summary : position === 8 ? "Example utility access confirmed" : null,
     result_detail: position === 5 ? savedResult.result_detail : null,
@@ -1409,7 +1425,11 @@ test("a completed to-do opens its result, attribution and evidence and returns f
   await playbook.getByRole("button", { name: "Back to active" }).click();
   const emailResult = playbook.locator('[data-workflow-todo="due_diligence_8"]');
   await emailResult.click();
-  await expect(page.locator("dialog.workflow-card .workflow-meta")).toHaveText("From email");
+  const evidence = page.locator("dialog.workflow-card");
+  await expect(evidence.getByText("From email", { exact: true })).toBeVisible();
+  await expect(evidence.getByText("Partial progress. Completion still needs proof.")).toBeVisible();
+  await expect(evidence.locator(".workflow-evidence li")).toContainText("The utilities are accessible.");
+  await expect(evidence.locator(".workflow-evidence li")).toContainText("Playbook v2");
   await page.keyboard.press("Escape");
   assert.deepEqual(
     writes.filter(([path]) => path.startsWith(workflowWritePath)),

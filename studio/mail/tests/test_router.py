@@ -156,7 +156,7 @@ class WorkflowResultTests(unittest.TestCase):
     def setUp(self):
         self.deals = owned(mine=False)
         self.deals[DEAL]["workflow_todos"] = [
-            {"todo_key": "market_survey", "skipped": False, "partner_edited": False},
+            {"todo_key": "market_survey", "skipped": False, "partner_edited": False, "workflow_id": STEP, "version": 3},
             {"todo_key": "requirements", "skipped": True, "partner_edited": False},
             {"todo_key": "representation", "skipped": False, "partner_edited": True},
         ]
@@ -168,7 +168,8 @@ class WorkflowResultTests(unittest.TestCase):
         self.assertEqual(path, RESULT_PATH)
         self.assertEqual(request, {"idempotency_key": request["idempotency_key"], "result_summary": "Survey sent",
                                    "result_detail": "Sent the example market survey.", "completed": True,
-                                   "completed_on": "2026-12-01"})
+                                   "activity_id": DRAFT, "evidence": TODO_ROW["evidence"], "workflow_id": STEP,
+                                   "version": 3, "completed_on": "2026-12-01"})
         self.assertEqual(writes(mail, self.deals, todo_results=[TODO_ROW]), [(path, request)])
 
     def test_results_require_a_filed_deal_applicable_unprotected_task_and_verbatim_evidence(self):

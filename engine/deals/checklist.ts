@@ -345,6 +345,11 @@ function checklistProof(
 	evidence: EvidenceRow[] | undefined,
 ): Evidence | undefined {
 	switch (settlement?.state) {
+		case "mail_reported":
+			return {
+				evidence_ref: "Reported by email",
+				finished_on: progress?.finished_on ?? null,
+			};
 		case "partner_checked":
 			return {
 				evidence_ref: progress?.legacy_attestation
@@ -499,14 +504,8 @@ export function checklistOf(facts: Facts) {
 					...(facts.stepEvidence && settlement && { settlement }),
 					...(facts.stepEvidence && {
 						evidence_items:
-							stepEvidence?.map(
-								({ source_kind, source_id, occurred_on, detail }) => ({
-									source_kind,
-									source_id,
-									occurred_on,
-									detail,
-								}),
-							) ?? [],
+							stepEvidence?.map(({ todo_key: _key, ...record }) => record) ??
+							[],
 					}),
 				},
 				finished,

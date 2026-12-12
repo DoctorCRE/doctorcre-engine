@@ -8457,9 +8457,40 @@ begin
 	set result_summary = excluded.result_summary, result_detail = excluded.result_detail;
 end $$;
 
+-- Exact words stay in the mailbox, separate from the shared progress summary.
+create table deal_todo_mail_proof (
+	deal_id uuid not null,
+	todo_key text not null,
+	workflow_id uuid not null,
+	version integer not null,
+	activity_id uuid not null references email,
+	evidence text not null check (length(evidence) between 10 and 2000),
+	completed boolean not null,
+	primary key (deal_id, todo_key, activity_id),
+	foreign key (deal_id, todo_key) references deal_todo_progress,
+	foreign key (workflow_id, version, todo_key) references playbook_step
+);
+alter table deal_todo_mail_proof enable row level security;
+create policy read_workflow_proof on deal_todo_mail_proof for select to engine, engine_reader using (
+	current_setting('engine.job', true) = 'mail_capture' or exists (
+		select from email_mailbox m join activity_about aa on aa.activity_id = m.activity_id
+		where m.user_id = knowledge_partner() and m.activity_id = deal_todo_mail_proof.activity_id
+			and aa.deal_id = deal_todo_mail_proof.deal_id
+	)
+);
+create policy capture_workflow_proof on deal_todo_mail_proof for insert to engine with check (
+	current_setting('engine.job', true) = 'mail_capture' and exists (
+		select from email e join activity_about aa on aa.activity_id = e.activity_id
+		where e.activity_id = deal_todo_mail_proof.activity_id and aa.deal_id = deal_todo_mail_proof.deal_id
+			and (strpos(e.subject, evidence) > 0 or strpos(e.body, evidence) > 0)
+	)
+);
+grant select on deal_todo_mail_proof to engine, engine_reader;
+grant insert on deal_todo_mail_proof to engine;
+
 create function router_deal_workflow_todos(p_deal_id uuid)
 returns table (todo_key text, phase text, label text, completed boolean, skipped boolean,
-	partner_edited boolean, result_summary text)
+	partner_edited boolean, result_summary text, workflow_id uuid, version integer)
 language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
 declare
 	capturing boolean := current_setting('engine.job', true) is not distinct from 'mail_capture';
@@ -8472,7 +8503,7 @@ begin
 
 	return query
 	select s.todo_key, s.phase, s.label, p.completed_at is not null,
-		p.skip_reason is not null, p.changed_by_user_id is not null, p.result_summary
+		p.skip_reason is not null, p.changed_by_user_id is not null, p.result_summary, s.workflow_id, s.version
 	from workflow_steps_for_deal(p_deal_id) s
 	left join deal_todo_progress p on (p.deal_id, p.todo_key) = (p_deal_id, s.todo_key)
 	order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
@@ -8519,6 +8550,8 @@ begin
 		return query select p_deal_id, p_todo_key, 'skipped_preserved'::text, progress.completed_at is not null;
 	elsif progress.changed_by_user_id is not null then
 		return query select p_deal_id, p_todo_key, 'partner_preserved'::text, progress.completed_at is not null;
+	elsif progress.completed_at is not null then
+		return query select p_deal_id, p_todo_key, 'completion_preserved'::text, true;
 	else
 		insert into deal_todo_progress as p (deal_id, todo_key, completed_at, result_summary, result_detail)
 		values (p_deal_id, p_todo_key, p_completed_at, p_result_summary, p_result_detail)

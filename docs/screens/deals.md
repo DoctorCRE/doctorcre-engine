@@ -120,6 +120,8 @@ On a phone the website starts with the site line; the tab strip names it.
 
 The deal page opens the Workflow playbook tab with that deal’s progress and a link back. The shared approved playbook advises, including why a phase may need more evidence. A partner can proceed with open proof and provide a reason. A post-close follow-up remains client work outside the deal phases. [Knowledge playbook](knowledge.md#deal-workflow-playbook)
 
+On a live deal, step details distinguish a partner’s confirmation, a filed email, partial progress, missing proof and conflicting records. Partners who can open the filed message see the date, exact wording and playbook version. Other partners can see the shared result and whether its email proof is unavailable. Reopen a completed step to correct it. A skipped step keeps its reason.
+
 <a name="wiring-1"></a>
 
 ### Wiring

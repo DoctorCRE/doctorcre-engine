@@ -66,6 +66,8 @@ A checklist or playbook advises a partner about phase work. A suggestion needs e
 
 [Checklist reminder door](../schema/add-checklist-reminder-door.sql), [Step item progress](../schema/add-step-item-progress.sql).
 
+[Filed email proof](../schema/add-deal-todo-mail-proof.sql) keeps each original quote and playbook revision separate from shared progress. A partner needs access to the source mailbox and the message must still be filed on that deal. Apply the migration first. Update Studio and the Engine together so each result identifies the filed message and the current step revision. The Engine rejects a missing or mismatched source. Earlier results stay available without an invented quote.
+
 ### Deal plan
 
 The plan separates historical phase dates, partner-confirmed dates and computed expectations. Compute expected dates from evidence and current assumptions. A partner's override is a promise or an explicit working date. Changing assumptions can change or remove a forecast without disturbing recorded commitments. Distinguish due dates that a partner owns from comparative durations used to reason about pacing.

@@ -97,6 +97,36 @@ function Proofs({ title, proofs, graph }: { title: string; proofs: PlaybookProof
   );
 }
 
+function StepProof({ live, mode }: { live: PlaybookDeal["progress"][string]; mode: string }) {
+  if (live.status === "skipped") return null;
+  return (
+    <>
+      {live.settlement?.state === "conflict" ? (
+        <p>Conflicting proof. Check the records before confirming.</p>
+      ) : (
+        live.status === "open" && (
+          <p>
+            {live.partial
+              ? "Partial progress. Completion still needs proof."
+              : mode === "evidence"
+                ? "Missing proof. Check the linked records."
+                : "Awaiting partner confirmation."}
+          </p>
+        )
+      )}
+      {live.settlement?.state === "mail_reported" && !live.mail_proof?.some((entry) => entry.completed) && (
+        <p>Email proof unavailable here.</p>
+      )}
+      {live.mail_proof?.map((entry) => (
+        <p key={entry.source_id}>
+          {entry.completed ? "Completion" : "Progress"} · {entry.occurred_on} · Playbook v{entry.version}{" "}
+          <q>{entry.detail}</q>
+        </p>
+      ))}
+    </>
+  );
+}
+
 function TodoDetails({
   entry,
   deal,
@@ -143,6 +173,7 @@ function TodoDetails({
           )}
         </p>
       )}
+      {status && live && <StepProof live={live} mode={step.completion_mode} />}
       {status === "skipped" && live?.skip_reason && <p>{live.skip_reason}</p>}
       {placement.subtasks.length > 0 && (
         <section>
@@ -193,7 +224,7 @@ function TodoDetails({
               </button>
             </>
           )}
-          {(status === "skipped" || status === "partner_checked") && (
+          {(status === "skipped" || status === "partner_checked" || live?.settlement?.state === "mail_reported") && (
             <button type="button" className="playbook-control" disabled={busy} onClick={() => onSave("reopen")}>
               Reopen
             </button>

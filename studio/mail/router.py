@@ -309,8 +309,9 @@ def settlements(mail, steps, open_steps, rows):
 
 
 def workflow_results(mail, deal, open_deals, results):
-    tasks = {task["todo_key"] for task in open_deals.get(deal, {}).get("workflow_todos", [])
-             if not task.get("skipped") and not task.get("partner_edited")}
+    tasks = {task["todo_key"]: task for task in open_deals.get(deal, {}).get("workflow_todos", [])
+             if not task.get("skipped") and not task.get("partner_edited") and not task.get("completed")
+             and task.get("workflow_id") and task.get("version")}
     for item in results[:6]:
         todo, evidence, confidence = item.get("todo_key"), item.get("evidence"), item.get("confidence")
         summary, detail, completed = item.get("result_summary"), item.get("result_detail"), item.get("completed")
@@ -322,11 +323,13 @@ def workflow_results(mail, deal, open_deals, results):
                 or not isinstance(detail, str) or not detail.strip()):
             continue
         request = {"idempotency_key": key("studio-mail-router", mail["activity_id"], "todo-result", deal, todo),
+                   "activity_id": mail["activity_id"], "evidence": evidence[:2000],
+                   "workflow_id": tasks[todo]["workflow_id"], "version": tasks[todo]["version"],
                    "result_summary": summary.strip()[:300], "result_detail": detail.strip()[:2000],
                    "completed": completed}
         if completed:
             request["completed_on"] = datetime.fromisoformat(mail["happened_at"]).astimezone(CHICAGO).date().isoformat()
-        tasks.remove(todo)
+        del tasks[todo]
         yield f"/jobs/deals/{deal}/workflow/todos/{todo}/result", request
 
 

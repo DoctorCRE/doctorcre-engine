@@ -185,6 +185,8 @@ function TodoProof({ row, today }: { row: Extract<Plan["rows"][number], { kind: 
           <ProofRecords label="Conflicting records" records={settlement.sources} today={today} conflict />
         </div>
       );
+    case "mail_reported":
+      return <p>Reported by email</p>;
     case "partner_checked":
       return <p>Checked by {partner(settlement.by) ?? "a partner"}</p>;
     case "partner_skipped":

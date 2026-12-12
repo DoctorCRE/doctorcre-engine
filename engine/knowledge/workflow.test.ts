@@ -30,6 +30,13 @@ const guidance = id(5);
 const fallbackDeal = id(6);
 const skippedDeal = id(7);
 const resultsDeal = id(8);
+const evidence = "The example requirements are now complete.";
+const mail = (n: number) => ({
+	activity_id: id(n),
+	evidence,
+	workflow_id: lease,
+	version: 2,
+});
 const overridePath = "/knowledge/workflow-overrides";
 
 let lease: string;
@@ -77,6 +84,15 @@ before(async () => {
 			('${resultsDeal}', 'Example results', 'lease', '${joe}');
 		insert into deal_party (deal_id, party_id, role) values
 			('${progressDeal}', '${client}', 'client');
+		insert into party (id, kind, name) values ('${id(958)}', 'person', 'Other partner');
+		insert into app_user (id, slug, is_account_partner) values ('${id(958)}', 'dell', true);
+		insert into activity (id, kind, happened_at)
+			select a, 'email', '2026-07-04T02:00:00Z' from unnest(array['${id(951)}','${id(952)}','${id(953)}','${id(954)}']::uuid[]) a;
+		insert into email (activity_id,sender,subject,body,message_id)
+			select id,'demo@example.test','Example requirements','${evidence}',id::text from activity where kind='email';
+		insert into email_mailbox (activity_id,user_id) select activity_id,'${joe}' from email;
+		insert into activity_about (activity_id,deal_id)
+			select activity_id,case when activity_id = '${id(954)}' then '${resultsDeal}'::uuid else '${refusalDeal}'::uuid end from email;
 		set engine.job = '';
 		set engine.user_id = '${joe}';
 	`);
@@ -717,6 +733,7 @@ test("the mail job saves partial and dated results, replays, and retains the fir
 	const todo = "requirements";
 	const path = todoPath(refusalDeal, todo, "result").slice(1);
 	const update = {
+		...mail(951),
 		idempotency_key: randomUUID(),
 		result_summary: "Two requirements confirmed",
 		result_detail: "The example practice confirmed parking and floor area.",
@@ -745,6 +762,7 @@ test("the mail job saves partial and dated results, replays, and retains the fir
 	});
 	const completion = {
 		...update,
+		...mail(952),
 		idempotency_key: randomUUID(),
 		completed: true,
 		completed_on: "2026-07-03",
@@ -758,11 +776,15 @@ test("the mail job saves partial and dated results, replays, and retains the fir
 	assert.deepEqual(
 		await jobSave(job, path, {
 			...update,
+			...mail(953),
 			idempotency_key: randomUUID(),
 			result_summary: "Parking count updated",
 			completed: false,
 		}),
-		[200, { ...body, completed: true }],
+		[
+			200,
+			{ deal_id: refusalDeal, todo_key: todo, status: "completion_preserved" },
+		],
 	);
 	assert.deepEqual(await jobSave({ job: job.job }, path, completion), [
 		200,
@@ -770,8 +792,63 @@ test("the mail job saves partial and dated results, replays, and retains the fir
 	]);
 	assert.partialDeepStrictEqual(await read(), {
 		completed_at: completedAt,
-		result_summary: "Parking count updated",
+		result_summary: completion.result_summary,
 	});
+	const proof = async (user: string) => {
+		const response = await request(
+			{ user },
+			`deals/${refusalDeal}`,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const detail = await response.json();
+		assert.ok(isArguments(detail));
+		const board = await request(
+			{ user },
+			`deals/${refusalDeal}/workflow-playbook`,
+			{ method: "GET" },
+		);
+		assert.equal(board.status, 200);
+		// Activity has its own shared filing rules. No private source may leak through the playbook.
+		return JSON.stringify({
+			checklist: detail.checklist,
+			plan: detail.plan,
+			graph: await board.json(),
+		});
+	};
+	const mine = await proof("joe");
+	assert.ok(mine.includes(evidence));
+	assert.ok(mine.includes("workflow_email"));
+	assert.ok(mine.includes("mail_reported"));
+	const other = await proof("dell");
+	assert.ok(!other.includes(evidence) && !other.includes(id(952)));
+	assert.deepEqual(
+		await jobSave(job, path, { ...completion, idempotency_key: randomUUID() }),
+		[200, { ...body, completed: true, status: "already_recorded" }],
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select count(*)::int as n from deal_todo_mail_proof where todo_key='requirements'",
+			)
+		).rows[0].n,
+		2,
+	);
+	for (const changes of [
+		{ evidence: "This statement was invented." },
+		{ activity_id: id(959) },
+		{ activity_id: id(954) },
+		{ version: 1 },
+		{ completed_on: "2026-07-04" },
+	]) {
+		const [refused] = await jobSave(job, path, {
+			...completion,
+			...changes,
+			idempotency_key: randomUUID(),
+		});
+		assert.ok(refused === 409 || refused === 422, String(refused));
+	}
 });
 
 test("the mail job preserves skipped and partner-edited tasks and refuses inapplicable results", async () => {
@@ -796,6 +873,7 @@ test("the mail job preserves skipped and partner-edited tasks and refuses inappl
 	);
 	const request = (todo: string, fields: object = {}, caller = job) =>
 		jobSave(caller, todoPath(refusalDeal, todo, "result").slice(1), {
+			...mail(951),
 			idempotency_key: randomUUID(),
 			result_summary: "Email summary",
 			result_detail: "The email confirmed the example step.",
@@ -835,6 +913,7 @@ test("the mail job preserves skipped and partner-edited tasks and refuses inappl
 	assert.equal(
 		(
 			await jobSave(job, todoPath(id(999), edited, "result").slice(1), {
+				...mail(951),
 				idempotency_key: randomUUID(),
 				result_summary: "Email summary",
 				result_detail: "The email confirmed the example step.",

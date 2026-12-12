@@ -24,11 +24,17 @@ type PhaseSpan = { phase: TimelinePhase; to_on: string | null; expected_to_on: s
   | { from_on: null; expected_from_on: string | null }
 );
 export type ProofRecord = { source_kind: string; source_id: string; occurred_on: string | null };
-export type EvidenceItem = ProofRecord & { detail: string };
+export type EvidenceItem = ProofRecord & {
+  detail: string;
+  workflow_id?: string;
+  version?: number;
+  completed?: boolean;
+};
 type SettledStep = { todo_key: string } & (
   | { state: "open" }
   | { state: "partner_skipped"; by: string | null; skip_reason: string | null }
   | { state: "partner_checked"; by: string | null }
+  | { state: "mail_reported" }
   | { state: "proved_on_day" | "proved_day_unknown"; source: ProofRecord; corroborating: ProofRecord[] }
   | { state: "conflict"; sources: ProofRecord[] }
 );
@@ -139,6 +145,7 @@ export function resultLine(item: unknown): string | null {
   let newest: { detail: string; day: string } | undefined;
   for (const entry of entries) {
     if (!entry || typeof entry !== "object" || !("detail" in entry) || typeof entry.detail !== "string") continue;
+    if ("source_kind" in entry && entry.source_kind === "workflow_email") continue;
     const day = "occurred_on" in entry && typeof entry.occurred_on === "string" ? entry.occurred_on : "";
     if (!newest || day > newest.day) newest = { detail: entry.detail, day };
   }
@@ -146,6 +153,7 @@ export function resultLine(item: unknown): string | null {
 }
 
 const proofKinds = new Map([
+  ["workflow_email", "Filed email"],
   ["call_report", "Call report"],
   ["current_lease", "Current lease"],
   ["commission_payment", "Commission payment"],
@@ -173,6 +181,8 @@ function todoCaption(settlement: SettledStep | undefined, date?: string) {
       return date ? `Proved · ${date}` : "Proved";
     case "proved_day_unknown":
       return "Proved · No date";
+    case "mail_reported":
+      return date ? `Reported by email · ${date}` : "Reported by email";
     case "partner_checked":
       return date ? `Checked · ${date}` : "Checked";
     case "partner_skipped":
@@ -185,6 +195,7 @@ function todoCaption(settlement: SettledStep | undefined, date?: string) {
 function todoComplete(row: Todo) {
   switch (row.settlement?.state) {
     case "partner_checked":
+    case "mail_reported":
     case "proved_on_day":
     case "proved_day_unknown":
       return true;

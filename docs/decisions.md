@@ -88,6 +88,8 @@
 
 **Workflow gates advise the partner.** Show missing proof and ask for a reason at the phase decision. A partner can proceed with open proof. Shared workflow guidance and actual deal progress remain distinct. [Deal workflow playbook](screens/deals.md#deal-workflow-playbook)
 
+**An email reports progress.** Show the filed message separately from a partner’s confirmation. Keep the original completion and any partner edits, skips or corrections when later mail arrives. [Deal workflow playbook](screens/deals.md#deal-workflow-playbook)
+
 ## Sign-in, live and Doc
 
 **One partner per browser context.** Keep the sign-in on the App origin and let the Engine check eligibility. Use separate browser profiles or a private window for separate partner sessions. [Sign-in](sign-in.md)

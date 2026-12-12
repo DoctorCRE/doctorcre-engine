@@ -160,6 +160,7 @@ const carriesChain = (step: ForecastStep) =>
 
 const isRecorded = (step: ForecastStep) =>
 	step.state === "partner_checked" ||
+	step.state === "mail_reported" ||
 	step.state === "proved_on_day" ||
 	step.state === "proved_day_unknown";
 
