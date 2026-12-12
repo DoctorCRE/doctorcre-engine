@@ -68,7 +68,7 @@ before(async () => {
 	await setup();
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into party (id, kind, name) values ('${id(1)}', 'person', 'Alex Example'), ('${id(2)}', 'person', 'Blair Example');
- insert into app_user (id, slug) values ('${id(1)}', 'alex'), ('${id(2)}', 'blair');
+ insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'alex', true), ('${id(2)}', 'blair', true);
  insert into party_email (party_id, address, label, is_primary) values ('${id(2)}', 'blair@example.com', 'work', true);
  insert into activity (id, kind, happened_at) select v, 'email', '2026-01-02T12:00:00Z' from unnest(array[${Array.from({ length: 27 }, (_, i) => `'${id(i + 10)}'`).join(",")}]::uuid[]) v;
  update activity set happened_at = '2026-01-01T12:00:00Z' where id in ('${id(25)}', '${id(34)}', '${id(35)}');
@@ -80,6 +80,7 @@ before(async () => {
  update email set conversation_id = 'BackfilledThread' where activity_id between '${id(32)}' and '${id(34)}';
  update email set conversation_id = 'RollbackThread' where activity_id in ('${id(35)}', '${id(36)}');
  insert into activity_about (activity_id, party_id) select id, '${id(1)}' from activity;
+ insert into email_mailbox (activity_id, user_id) select e.activity_id, u.id from email e cross join app_user u;
  commit;`);
 });
 after(cleanup);
@@ -472,7 +473,13 @@ test("the owner can read, edit and decline a pending reply at its current revisi
 		failure_reason: null,
 		...mail,
 		attachments: [],
-		thread: [],
+		thread: [35, 36].map((n, i) => ({
+			activity_id: id(n),
+			sender_name: null,
+			happened_at: `2026-01-0${i + 1}T12:00:00.000Z`,
+			body: "Please reply",
+			folded: null,
+		})),
 		source_activity: {
 			id: id(36),
 			kind: "email",

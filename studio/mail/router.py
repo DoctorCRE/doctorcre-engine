@@ -236,7 +236,7 @@ def home_refusals(config, mail, open_deals, open_steps, settled):
     sender = (mail["sender"].get("address") or "").casefold()
     copied = to and config.account not in to
     partner_led = mail["sender"].get("internal") and sender != config.account and not alone
-    if not mail.get("outgoing") and (copied or partner_led):
+    if mail.get("several_deals") or not mail.get("outgoing") and (copied or partner_led):
         return {"next_step", "reply_draft"}
     deal, parties = mail.get("deal_id"), contact_parties(mail)
     if deal:
@@ -527,7 +527,8 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
             "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
     # A kind Home refuses counts as already proposed.
     seen = home_refusals(config, mail, open_deals, open_steps, settled)
-    for item in output["proposals"]:
+    # A requested filing must settle before the Engine can select reply guidance.
+    for item in sorted(output["proposals"], key=lambda row: row.get("kind") != "file_to_deal"):
         kind = item.get("kind")
         evidence, confidence = item.get("evidence"), item.get("confidence")
         filing_match = kind == "file_to_deal"
@@ -672,6 +673,14 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         continue
                     if endpoint.startswith("/jobs/parties/") and not deal:
                         continue
+                    if endpoint == filing or request.get("kind") == "file_to_deal":
+                        context["filing_requested"] = True
+                    if endpoint == "/jobs/reply-drafts" or request.get("kind") == "next_step":
+                        if (context["several_deals"] or not deal and context.get("filing_requested")
+                                or request.get("activity_id") != ident
+                                or not request.get("evidence") or request["evidence"] not in (mail.get("body") or "")
+                                or request.get("deal_id") and request["deal_id"] != deal):
+                            continue
                     if endpoint == filing:
                         target = request["about"][0]["deal_id"]
                         if linked or target in mail.get("suppressed_deal_ids", []):

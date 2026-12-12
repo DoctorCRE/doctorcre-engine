@@ -823,7 +823,7 @@ function openActivityItem(
   const { el } = dom(document);
   const meta = [item.who, item.caption].filter(Boolean).join(" · ");
   const doc = (question?: string) =>
-    `/doc-chats?${new URLSearchParams({ email: item.email ?? "" })}${question ? `#${new URLSearchParams({ question })}` : ""}`;
+    `/doc-chats?${new URLSearchParams({ email: item.email ?? "", ...(question && { workflow: "email_reply" }) })}${question ? `#${new URLSearchParams({ question })}` : ""}`;
   const actions = item.email
     ? [
         el("a", { class: "btn", href: doc("Draft a reply to this email.") }, "Reply"),

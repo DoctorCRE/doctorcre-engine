@@ -22,6 +22,7 @@ import {
 } from "./home-steps.ts";
 import { homeTitle, shortHomeTitle } from "./home-title.ts";
 import { stagePartnerPing } from "./live/partner-ping.ts";
+import { mailReviewId, reviewEmail, reviewStep } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { type Fitted, fitting, isUuid } from "./request-shape.ts";
@@ -182,6 +183,7 @@ export function completionReviewCard(
 }
 
 type HomeUpdate = Omit<DealNotice, "deal_id"> & {
+	mail_review_id: string | null;
 	checklist_item_ref: string | null;
 	checklist_item_title: string | null;
 	dashboard_eligible: boolean;
@@ -319,6 +321,7 @@ export async function readHomeUpdates(
 			u.event_key, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id, ${docSkillTarget},
 			u.created_at as activity_at, u.checklist_item_ref, u.property_id,
 			item.item_title as checklist_item_title,
+			null::uuid as mail_review_id,
 			dashboard.eligible as dashboard_eligible,
 			coalesce(property.name, property.address) as property_label,
 			coalesce(update_change.id, 0)::text as source_version,
@@ -351,6 +354,22 @@ export async function readHomeUpdates(
 			on mark_change.record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
 		${pageFirst ? order : sql`${where} ${order} limit ${limit}`}
 	`.execute(db);
+	const reviews = rows.filter(
+		(row) => row.title === reviewEmail || row.title === reviewStep,
+	);
+	if (reviews.length) {
+		const { rows: matches } = await sql<{ id: string; activity_id: string }>`
+			select u.id, m.activity_id from next_partner.home_update u
+			join email_mailbox m on m.user_id = u.user_id and u.id = ${mailReviewId}
+			join activity_about a on a.activity_id = m.activity_id and a.deal_id = u.deal_id
+			where u.user_id = ${userId} and u.id = any(${reviews.map((row) => row.id)}::uuid[])
+		`.execute(db);
+		const links = new Map(matches.map((row) => [row.id, row.activity_id]));
+		for (const review of reviews) {
+			review.mail_review_id = links.get(review.id) ?? null;
+			if (review.mail_review_id) review.dashboard_eligible = true;
+		}
+	}
 	return rows.map((update) => {
 		const tourFeedback = update.kind === "tour_feedback";
 		const warning =
@@ -361,9 +380,15 @@ export async function readHomeUpdates(
 			update.kind === "doc_skill_question" || update.kind === "doc_skill_result"
 				? docSkillDestination(update)
 				: null;
+		const mail =
+			update.mail_review_id &&
+			(update.title === reviewEmail
+				? `/doc-chats?email=${update.mail_review_id}&workflow=email_reply`
+				: `/doc-chats?email=${update.mail_review_id}#question=What+next+step+does+this+email+support%3F`);
 		const card = noticeCard(update, {
 			item_id: `notification:${update.id}`,
 			open_url:
+				mail ??
 				doc?.open_url ??
 				(warning && update.deal_id
 					? contractDateOpenUrl(update.deal_id, warning.critical_date_id)
@@ -371,7 +396,7 @@ export async function readHomeUpdates(
 						? `/deals?deal=${update.deal_id}&property=${update.property_id}`
 						: `/deals?deal=${update.deal_id}`),
 			kind_label: tourFeedback ? "Tour feedback" : "Update",
-			tile: tourFeedback || doc ? "inbox" : "reminders",
+			tile: tourFeedback || doc || mail ? "inbox" : "reminders",
 			source_version: update.source_version,
 			snoozed_until: update.snoozed_until,
 		});

@@ -648,7 +648,7 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       assert.ok(suggestionTop < firstMessageTop, "the suggestion sits above the conversation");
       assert.equal(
         await pane.getByRole("link", { name: "Reply" }).getAttribute("href"),
-        `/doc-chats?email=mail-1#${new URLSearchParams({ question: "Draft a reply to this email." })}`,
+        `/doc-chats?email=mail-1&workflow=email_reply#${new URLSearchParams({ question: "Draft a reply to this email." })}`,
       );
       assert.equal(await pane.getByRole("link", { name: "Ask Doc" }).getAttribute("href"), "/doc-chats?email=mail-1");
       assert.equal(await pane.getByText("On Mon, Nov 2, Rob Example wrote:").isVisible(), false);

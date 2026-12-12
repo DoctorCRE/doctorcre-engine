@@ -247,6 +247,7 @@ export async function finishFollowUp(
 	tx: Tx,
 	claim: FollowUpClaim,
 	outcome: FollowUpOutcome,
+	needsReview: () => Promise<boolean>,
 ) {
 	const job = tx.updateTable("doc_judgment_job").where("id", "=", claim.id);
 	// The row version distinguishes the active reservation from a later provider retry time.
@@ -310,6 +311,7 @@ export async function finishFollowUp(
 			draftReply &&
 			input?.hash.equals(claim.input.hash) &&
 			input.recipient === claim.input.recipient &&
+			!(await needsReview()) &&
 			(input.body.includes(draftReply.quote) ||
 				input.subject.includes(draftReply.quote))
 		) {
