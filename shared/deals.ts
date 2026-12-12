@@ -358,6 +358,7 @@ export type DealChangeReceipt = {
 export type DealCreateRequest = DealOpeningRequest & { client_id: string };
 export type ConvertDealProspectRequest = DealOpeningRequest & {
 	prospect_id: string;
+	seen_prospect_change_id?: number;
 } & (
 		| { client_id: string }
 		| {

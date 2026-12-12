@@ -727,7 +727,7 @@ export function createLiveClient(opts = {}) {
       const legacyKind = ['purchase', 'other'].includes(args.deal_type) ? args.deal_type : undefined;
       const request = args.next_deal_save || args.prospect_id !== undefined ? {
         next_deal_save: true, idempotency_key: key, name: args.name, phase, owner,
-        client_id: args.client_id, prospect_id: args.prospect_id,
+        client_id: args.client_id, prospect_id: args.prospect_id, seen_prospect_change_id: args.seen_prospect_change_id,
         kind: args.kind ?? legacyKind,
         reason: args.reason ?? (legacyKind ? undefined : args.deal_type === 'startup' ? 'start_up' : args.deal_type || undefined),
         market_id: args.market_id, renews_lease_id: args.renews_lease_id,

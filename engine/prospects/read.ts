@@ -13,6 +13,7 @@ import {
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../request-shape.ts";
 import { type StepOrigin, selectStepsWithOrigin } from "../step-origin.ts";
+import { conversionReview } from "./conversion.ts";
 import { conversionStages, prospectStages } from "./membership.ts";
 
 type Note = {
@@ -110,6 +111,7 @@ export function prospectQuery(
 			notes.items as notes, follow_ups.items as follow_ups, history.entered_at,
 			${completed} as completed_follow_up,
 			${includeDropped ? sql`archive.detail` : sql`null::jsonb`} as dropped
+			${partyId && stages === conversionStages ? sql`, ${conversionReview} as conversion` : sql``}
 		from party_role r
 		join party p on p.id = r.party_id
 		left join app_user owner on owner.id = r.owner_user_id
@@ -217,13 +219,17 @@ export const prospectReads = new Hono<DatabaseEnv>()
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["step"] }),
 			);
+		const error = checkFields(params, ["step", "convert"], {
+			vocabularies: { convert: ["1"] },
+		});
+		if (error) return refuse(c, error);
 		const convert = stepId === null && params.get("convert") === "1";
 		return answerNextRead(c, "read-prospects", async (db) => {
 			const {
 				rows: [row],
 			} = await prospectQuery(db, {
 				partyId,
-				includeDropped: true,
+				includeDropped: !convert,
 				stepId,
 				stages: convert ? conversionStages : prospectStages,
 			}).execute(db);

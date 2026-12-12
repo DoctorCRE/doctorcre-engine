@@ -1403,3 +1403,29 @@ export async function stopOutreachOnReplyOrBounce(
 		mail.happened_at,
 	);
 }
+
+export async function stopLeadOutreach(
+	tx: Transaction<DB>,
+	prospect: string,
+	client: string,
+) {
+	const parties = [prospect, client];
+	const stopped = await transitionEnrollments(
+		tx,
+		{
+			status: "stopped_manual",
+			stop_reason: "converted_to_deal",
+			match: sql`e.party_id = any(${parties}::uuid[])
+			or e.candidate_id in (select id from candidate where promoted_party_id = any(${parties}::uuid[]))
+			or e.recipient_email in (select address from party_email where party_id = any(${parties}::uuid[]))`,
+		},
+		["active", "draft_batch", "paused"],
+	);
+	if (stopped.length)
+		await setOutreachSendStatus(tx, {
+			match: sql`enrollment_id = any(${stopped}::uuid[])`,
+			status: "cancelled",
+			failureReason: "converted_to_deal",
+			allowedFrom: ["queued", "dispatched"],
+		});
+}

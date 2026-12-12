@@ -250,6 +250,7 @@ export type LeadProfile = z.infer<typeof leadProfileSchema>;
 
 export const leadProfileV2Schema = leadProfileSchema.extend({
 	schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
+	can_convert: z.boolean().optional(),
 	enrolled_by: z
 		.strictObject({
 			first_name: text,

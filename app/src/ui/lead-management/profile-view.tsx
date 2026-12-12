@@ -39,14 +39,13 @@ export function EnrollmentBadge({ enrollment }: { enrollment: LeadEnrolledBy | n
   );
 }
 
-type Action = "claim" | "walk_in" | "decline" | "dnc" | "convert";
-type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact">;
+type Action = "claim" | "walk_in" | "decline" | "dnc";
+type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact"> & { can_convert?:boolean };
 const actionLabels: Record<Action, string> = {
   claim: "Claim",
   walk_in: "Log Walk-In",
   decline: "Decline",
   dnc: "Mark DNC",
-  convert: "Convert to deal",
 };
 
 const dealHref = (partyId: string) => `/deals?${new URLSearchParams({ prospect: partyId, convert: "1" })}`;
@@ -87,14 +86,7 @@ async function executeLeadAction({
         promote: unclaimed && fields.has("promote"),
       });
       break;
-    case "convert": {
-      if (!candidate) return;
-      await client.claim(candidate);
-      const profile = await client.profile(candidate, new AbortController().signal);
-      if (!profile.party_id) throw new Error("The claimed lead is unavailable. Refresh before converting.");
-      location.assign(dealHref(profile.party_id));
-      break;
-    }
+
   }
 }
 
@@ -153,7 +145,7 @@ function LeadActionForm({
     <form className="lead-management-form lead-management-card" aria-labelledby={title} onSubmit={onSubmit}>
       <h3 id={title}>{actionLabels[action]}</h3>
       {action === "claim" && <p>Claim this prospect as your worked lead?</p>}
-      {action === "convert" && <p>Claim this prospect and open the new deal form?</p>}
+
       {action === "dnc" && <p>Place a do-not-contact hold on this lead.</p>}
       {(action === "decline" || action === "dnc") && (
         <label>
@@ -251,15 +243,11 @@ export function LeadActions({
         )}
         {!blocked && button("walk_in")}
         {surface === "categories" && unclaimed && button("decline")}
-        {surface === "profile" &&
-          !blocked &&
-          (party ? (
+        {surface === "profile" && !blocked && record.can_convert && party && (
             <a className="v2-btn v2-btn--secondary" href={dealHref(party)}>
               Convert to deal
             </a>
-          ) : (
-            unclaimed && button("convert")
-          ))}
+        )}
         {surface === "profile" && !blocked && button("dnc")}
       </div>
       {action && (
