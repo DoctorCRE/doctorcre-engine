@@ -51,16 +51,17 @@ const earlierContact = {
   received_at: "2027-01-10T15:04:00Z",
   source: { ...submission.source, platform: "linkedin", post_name: null },
   email: "saved@example.test",
-  phone: "+12025550144",
   seen: true,
   practice_type: null,
   heard_about: null,
   brief_opt_in: null,
-  sms_opt_in: null,
+  sms_opt_in: true,
+  phone: null,
 };
 const matches = [
   { party_id: id(811), name: "Pine Family Dental", matched_on: "phone" },
   { party_id: id(812), name: "Cedar Smiles", matched_on: "email" },
+  { party_id: id(811), name: "Pine Family Dental", matched_on: "email" },
 ];
 const review = {
   ...submission,
@@ -70,6 +71,18 @@ const review = {
   outcome: "needs_review",
   party: null,
   matches,
+  sms_opt_in: true,
+};
+
+const incomplete = {
+  ...review,
+  id: id(704),
+  name: "Dr. Example Older",
+  email: null,
+  phone: null,
+  source: null,
+  sms_opt_in: true,
+  matches: [],
 };
 
 async function checkLayout(page: Page, root: Locator) {
@@ -86,11 +99,15 @@ async function checkLayout(page: Page, root: Locator) {
   assert.deepEqual(violations, [], "Inquiry text meets 4.5:1 contrast");
 }
 
-for (const theme of ["light", "dark"])
-  test(`Leads shows and marks inquiries seen at 390px in ${theme}`, async (t) => {
+for (const [width, theme] of [
+  [390, "light"],
+  [390, "dark"],
+  [1440, "light"],
+] as const)
+  test(`Leads shows and marks inquiries seen at ${width}px in ${theme}`, async (t) => {
     const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(10_000);
     const writes: { id: string; key: string }[] = [];
     const seen = new Set<string>();
@@ -129,7 +146,7 @@ for (const theme of ["light", "dark"])
       const request = route.request();
       if (request.method() === "GET")
         return route.fulfill({
-          json: { inquiries: [newLead, knownContact, review].filter((row) => !seen.has(row.id)) },
+          json: { inquiries: [newLead, knownContact, review, incomplete].filter((row) => !seen.has(row.id)) },
         });
       const [, inquiry] = new URL(request.url()).pathname.slice(path.length).split("/");
       assert.ok(inquiry);
@@ -149,9 +166,9 @@ for (const theme of ["light", "dark"])
       document.documentElement.dataset.theme = theme;
     }, theme);
     await page.addScriptTag({ url: "http://localhost/__axe.js" });
-    const toolbar = page.getByRole("button", { name: "Inquiries (3)", exact: true });
+    const toolbar = page.getByRole("button", { name: "Inquiries (4)", exact: true });
     // A phone lists leads as rows.
-    const card = page.locator(".lead-row");
+    const card = page.locator(width < 768 ? ".lead-row" : ".lead-card").first();
     await card.getByText("Lease timeline audit · Paid", { exact: true }).waitFor();
     await card.getByText("New inquiry", { exact: true }).waitFor();
     await toolbar.waitFor();
@@ -162,6 +179,17 @@ for (const theme of ["light", "dark"])
     const pane = page.getByRole("dialog", { name: "Inquiries", exact: true });
     const reviewRow = pane.getByRole("listitem").filter({ has: page.getByRole("heading", { name: review.name }) });
     await reviewRow.getByText("Matches more than one record", { exact: true }).waitFor();
+    await reviewRow.getByRole("link", { name: submission.email }).waitFor();
+    await reviewRow.getByRole("link", { name: submission.phone }).waitFor();
+    for (const text of [
+      `Practice: ${submission.practice_name}`,
+      `City: ${submission.city}`,
+      "Lease timing: 1–3 years",
+      submission.note,
+      "Organic · Oak Dental lease planning",
+    ])
+      await reviewRow.getByText(text, { exact: true }).waitFor();
+    await reviewRow.getByText(`Text messages: Opted in · ${submission.phone}`, { exact: true }).waitFor();
     for (const match of matches) {
       const row = reviewRow.getByRole("listitem").filter({ hasText: `${match.name} · same ${match.matched_on}` });
       assert.equal(
@@ -179,23 +207,28 @@ for (const theme of ["light", "dark"])
       .filter({ has: page.getByRole("link", { name: "Open record", exact: true }) });
     await newRow.getByText("Practice type: Medical / Physician", { exact: true }).waitFor();
     await newRow.getByText(`How they found us: ${newLead.heard_about}`, { exact: true }).waitFor();
-    await newRow.getByText("Text messages: Opted in", { exact: true }).waitFor();
+    await newRow.getByText(`Text messages: Opted in · ${submission.phone}`, { exact: true }).waitFor();
     await knownRow.getByText("Practice type: Physical therapy", { exact: true }).waitFor();
     await knownRow.getByText("Quarterly brief: Opted in", { exact: true }).waitFor();
     assert.equal(await newRow.getByText("Quarterly brief:").count(), 0);
     assert.equal(await knownRow.getByText("Text messages:").count(), 0);
-    assert.equal(
-      await reviewRow.getByText(/Practice type:|How they found us:|Quarterly brief:|Text messages:/).count(),
-      0,
-    );
+    assert.equal(await reviewRow.getByText(/Practice type:|How they found us:|Quarterly brief:/).count(), 0);
     await checkLayout(page, pane);
+
+    const incompleteRow = pane
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { name: incomplete.name }) });
+    await incompleteRow.getByText("No contact details submitted.", { exact: true }).waitFor();
+    assert.equal(await incompleteRow.getByText(/Text messages:/).count(), 0);
+    await incompleteRow.getByRole("button", { name: "Mark seen" }).click();
+    await incompleteRow.waitFor({ state: "detached" });
 
     const markReview = reviewRow.getByRole("button", { name: "Mark seen" });
     await markReview.click();
     await reviewRow.getByText("Couldn’t mark seen. Try again.", { exact: true }).waitFor();
     await markReview.click();
     await reviewRow.waitFor({ state: "detached" });
-    assert.equal(writes[0]?.key, writes[1]?.key, "retry reuses the save key");
+    assert.equal(writes[1]?.key, writes[2]?.key, "retry reuses the save key");
 
     await pane.getByRole("link", { name: "Open lead", exact: true }).click();
     const drawer = page.getByRole("dialog", { name: leadParty.name });
@@ -206,7 +239,7 @@ for (const theme of ["light", "dark"])
     const organicRow = historyRows.filter({ hasText: "Organic · Oak Dental lease planning" });
     await organicRow.waitFor();
     await historyRows.last().getByText("Organic · LinkedIn", { exact: true }).waitFor();
-    await historyRows.last().getByText(earlierContact.phone, { exact: true }).waitFor();
+    assert.equal(await historyRows.last().getByText("Text messages", { exact: true }).count(), 0);
     assert.equal(await historyRows.last().getByRole("button", { name: "Mark seen" }).count(), 0);
     await history.getByText("Harbor City", { exact: true }).first().waitFor();
     await historyRows.first().getByText("12–24 months", { exact: true }).waitFor();
@@ -217,7 +250,7 @@ for (const theme of ["light", "dark"])
         [
           ["Practice type", "Medical / Physician"],
           ["How they found us", newLead.heard_about],
-          ["Text messages", "Opted in"],
+          ["Text messages", `Opted in · ${submission.phone}`],
         ],
       ],
       [
@@ -264,7 +297,7 @@ for (const theme of ["light", "dark"])
     await pane.getByRole("button", { name: "Close inquiries", exact: true }).click();
     assert.deepEqual(
       writes.map(({ id }) => id),
-      [review.id, review.id, knownContact.id, newLead.id],
+      [incomplete.id, review.id, review.id, knownContact.id, newLead.id],
     );
     assert.deepEqual(errors, []);
   });
