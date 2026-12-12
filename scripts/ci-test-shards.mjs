@@ -134,7 +134,8 @@ function balanceByWallTime(
 
 function regressionShards(files, timings, targets, maxWallMs) {
 	const setup = 4_000;
-	const capacity = regressionWorkers * (maxWallMs - setup);
+	// Aim for half the ceiling on average. A long file late in path order can extend one worker's queue.
+	const capacity = regressionWorkers * ((maxWallMs - setup) / 2);
 	const jobs = targets.flatMap((target) => {
 		const samples = timings[target];
 		const work = fileWeights(files, samples).reduce(

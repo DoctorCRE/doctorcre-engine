@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
-import { chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
 const shots = "out/test-artifacts/relationships-first-screen";
@@ -428,6 +428,7 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
   await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", "party:demo-lead");
   const wires = lens.locator(".rel-lens-wires");
   await expect(wires.locator(".rel-edge")).toHaveCount(2);
+  await animationsSettled(page);
   const geometry = await wires.evaluate((svg) => {
     const frame = svg.getBoundingClientRect();
     const column = svg.parentElement?.querySelector("[data-side=in]")?.getBoundingClientRect();

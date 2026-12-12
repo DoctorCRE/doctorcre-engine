@@ -153,6 +153,23 @@ for (const event of ["pull_request", "merge_group", "push"]) {
 	});
 }
 
+test("one new regression file fits the merge group without retuning budgets", () => {
+	const { engine, browser } = matrices({
+		regressions: [...regressionFiles(), "tests/regressions/new.e2e.ts"],
+	});
+	const { maxBrowserWallMs, maxBrowserJobs, maxMergeGroupJobs } = audit.shards;
+	assert.ok(browser.length <= maxBrowserJobs);
+	assert.ok(
+		mergeGroupJobCount(process.cwd(), engine.length, browser.length) <=
+			maxMergeGroupJobs,
+	);
+	for (const job of browser.filter(({ lane }) => lane === "regressions"))
+		assert.ok(
+			job.wallMilliseconds <= maxBrowserWallMs,
+			`${job.target} estimates ${job.wallMilliseconds} ms`,
+		);
+});
+
 test("desktop light splits the spatial suites that timed out together", () => {
 	const slow = ["charts", "marketing", "doc-chats"].map(
 		(name) => `tests/regressions/${name}-spatial.e2e.ts`,

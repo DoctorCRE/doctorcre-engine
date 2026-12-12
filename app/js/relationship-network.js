@@ -325,6 +325,8 @@ export function mountRelationshipNetwork({
     centre.focus({ preventScroll: true });
     if (phone.matches) centre.scrollIntoView({ block: "nearest" });
     playPivot(grid, before);
+    // ResizeObserver can draw from the translated card and misses transform-only changes.
+    for (const animation of centre.getAnimations()) animation.finished.then(redrawWires, redrawWires);
   };
   canvas.onclick = (event) => {
     const button = event.target.closest("button");

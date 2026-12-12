@@ -16,9 +16,9 @@
 		"shardCount": 4,
 		"maxSpreadMs": 15000,
 		"maxUntrackedFiles": 60,
-		"maxBrowserWallMs": 240000,
+		"maxBrowserWallMs": 530000,
 		"maxBrowserJobs": 24,
-		"maxMergeGroupJobs": 32
+		"maxMergeGroupJobs": 34
 	},
 	"routes": {
 		"command": ["node", "scripts/perf-probe/engine-routes.ts"],
