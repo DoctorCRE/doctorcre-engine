@@ -2,17 +2,19 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children                                                | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------- | --------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |                                                         |                                   |         |
-| changed_by_job      | text                     |         | true     |                                                         | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |                                                         | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |                                                         | [next.app_user](next.app_user.md) |         |
-| completed_at        | timestamp with time zone |         | true     |                                                         |                                   |         |
-| deal_id             | uuid                     |         | false    | [next.playbook_completion](next.playbook_completion.md) | [next.deal](next.deal.md)         |         |
-| settled             | boolean                  | false   | false    |                                                         |                                   |         |
-| skip_reason         | text                     |         | true     |                                                         |                                   |         |
-| todo_key            | text                     |         | false    | [next.playbook_completion](next.playbook_completion.md) | [next.todo](next.todo.md)         |         |
+| Name                | Type                     | Default | Nullable | Children                                                                                                          | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
+| changed_at          | timestamp with time zone |         | false    |                                                                                                                   |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                                                                                   | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                                                                                   | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                                                                                   | [next.app_user](next.app_user.md) |         |
+| completed_at        | timestamp with time zone |         | true     |                                                                                                                   |                                   |         |
+| deal_id             | uuid                     |         | false    | [next.deal_todo_mail_proof](next.deal_todo_mail_proof.md) [next.playbook_completion](next.playbook_completion.md) | [next.deal](next.deal.md)         |         |
+| result_detail       | text                     |         | true     |                                                                                                                   |                                   |         |
+| result_summary      | text                     |         | true     |                                                                                                                   |                                   |         |
+| settled             | boolean                  | false   | false    |                                                                                                                   |                                   |         |
+| skip_reason         | text                     |         | true     |                                                                                                                   |                                   |         |
+| todo_key            | text                     |         | false    | [next.deal_todo_mail_proof](next.deal_todo_mail_proof.md) [next.playbook_completion](next.playbook_completion.md) | [next.todo](next.todo.md)         |         |
 
 ## Viewpoints
 
@@ -33,6 +35,8 @@
 | deal_todo_progress_deal_id_fkey               | FOREIGN KEY | FOREIGN KEY (deal_id) REFERENCES deal(id)                                                                                            |
 | deal_todo_progress_deal_id_not_null           | n           | NOT NULL deal_id                                                                                                                     |
 | deal_todo_progress_pkey                       | PRIMARY KEY | PRIMARY KEY (deal_id, todo_key)                                                                                                      |
+| deal_todo_progress_result_detail_check        | CHECK       | CHECK (((result_detail IS NULL) OR (result_detail ~ '\S'::text)))                                                                    |
+| deal_todo_progress_result_summary_check       | CHECK       | CHECK (((result_summary IS NULL) OR (result_summary ~ '\S'::text)))                                                                  |
 | deal_todo_progress_settled_not_null           | n           | NOT NULL settled                                                                                                                     |
 | deal_todo_progress_skip_reason_check          | CHECK       | CHECK ((skip_reason ~ '\S'::text))                                                                                                   |
 | deal_todo_progress_todo_key_fkey              | FOREIGN KEY | FOREIGN KEY (todo_key) REFERENCES todo(key)                                                                                          |

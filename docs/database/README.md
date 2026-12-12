@@ -316,12 +316,15 @@ flowchart LR
   a-workflows["Workflows"]
   a-offers["Offers"]
   a-workflows ---|1| a-offers
+  a-email["Email"]
+  a-workflows ---|1| a-email
   a-activity["Activity"]
   a-workflows ---|1| a-activity
   a-users-jobs["Users and jobs"]
   a-workflows ---|20| a-users-jobs
   click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
+  click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```

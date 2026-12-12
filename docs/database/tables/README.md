@@ -110,7 +110,8 @@
 | [next.deal_property](next.deal_property.md)                                                   | 7       |         | BASE TABLE |
 | [next.deal_reason](next.deal_reason.md)                                                       | 6       |         | BASE TABLE |
 | [next.deal_state](next.deal_state.md)                                                         | 11      |         | VIEW       |
-| [next.deal_todo_progress](next.deal_todo_progress.md)                                         | 9       |         | BASE TABLE |
+| [next.deal_todo_mail_proof](next.deal_todo_mail_proof.md)                                     | 7       |         | BASE TABLE |
+| [next.deal_todo_progress](next.deal_todo_progress.md)                                         | 11      |         | BASE TABLE |
 | [next.deal_town_history](next.deal_town_history.md)                                           | 18      |         | BASE TABLE |
 | [next.deal_town_history_agent](next.deal_town_history_agent.md)                               | 7       |         | BASE TABLE |
 | [next.design_template](next.design_template.md)                                               | 12      |         | BASE TABLE |
