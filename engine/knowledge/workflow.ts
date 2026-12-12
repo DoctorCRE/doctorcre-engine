@@ -93,7 +93,7 @@ type AutomaticTodoResult = DealTodo & {
 	completed_on?: string;
 };
 
-const flat = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
+const flat = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
 async function verifyTodoSource(
 	tx: Transaction<DB>,

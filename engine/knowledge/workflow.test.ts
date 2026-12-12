@@ -89,7 +89,7 @@ before(async () => {
 		insert into activity (id, kind, happened_at)
 			select a, 'email', '2026-07-04T02:00:00Z' from unnest(array['${id(951)}','${id(952)}','${id(953)}','${id(954)}']::uuid[]) a;
 		insert into email (activity_id,sender,subject,body,message_id)
-			select id,'demo@example.test','Example requirements','${evidence}',id::text from activity where kind='email';
+			select id,'demo@example.test','Example requirements','${evidence}' || chr(10),id::text from activity where kind='email';
 		insert into email_mailbox (activity_id,user_id) select activity_id,'${joe}' from email;
 		insert into activity_about (activity_id,deal_id)
 			select activity_id,case when activity_id = '${id(954)}' then '${resultsDeal}'::uuid else '${refusalDeal}'::uuid end from email;
@@ -975,6 +975,9 @@ test("the mail job keeps the verbatim quote out of shared result text for the ot
 		{ result_summary: evidence },
 		{ result_detail: `The email said "${evidence}" and little else.` },
 		{ result_summary: evidence.toUpperCase() },
+		{ evidence: `${evidence}\n`, result_summary: evidence },
+		{ evidence: `${evidence}\n`, result_detail: evidence },
+		{ evidence: `\n${evidence}\n`, result_detail: `Said "${evidence}"` },
 	]) {
 		const [status, body] = await jobSave(job, path, {
 			...mail(951),
