@@ -8243,7 +8243,8 @@ insert into deal_phase_change values
 	('${AFTER_IMPORT}', '2026-02-01T06:00:01Z', 'closed', null);
 ${asJob("old_system")};
 insert into deal_phase_change values
-	('${IMPORT_WITHOUT_CLOSE}', '2026-02-10', 'invoiced', null),
+	-- The imported board can say Invoiced while its last saved event still says Legal.
+	('${IMPORT_WITHOUT_CLOSE}', '2026-02-10', 'legal', null),
 	('${IMPORT_WITH_HISTORY}', '2026-02-02', 'closed', null),
 	('${IMPORT_WITH_HISTORY}', '2026-02-09', 'invoiced', null),
 	('${LOST_IMPORT}', '2026-02-09', 'dead', 'Example fell through'),
@@ -8373,7 +8374,7 @@ test("the imported commission order migration ranks imports on replay with the s
 	const fresh = (await legacy.db.query(commissionView)).rows;
 	await legacy.db.query(await readSchema("stabilize-commission-order.sql"));
 	await legacy.db.query(`begin; ${asJob("old_system")}; ${USERS}; ${asUser(USER)};
-		insert into phase values ('dead', 'Dead'); ${IMPORTED_COMMISSION_DEALS}; commit`);
+		insert into phase values ('dead', 'Dead'), ('legal', 'Legal'); ${IMPORTED_COMMISSION_DEALS}; commit`);
 	const closingShares = async () => {
 		await legacy.db.query("set role engine_reader");
 		try {

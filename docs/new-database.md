@@ -158,7 +158,7 @@ Record installment invoices and receipts as they occur. Record the commission gr
 
 Each partner's lifetime ladder counts deals that are currently closed. A deal takes its place when its current closed period starts. Later invoice entries and undos that leave the deal closed keep that place. A reopened deal drops out of the count and takes a new place if it closes again. Deals with the same close time sort by deal ID.
 
-A won deal imported as Invoiced takes its place at midnight Central on its recorded closing day. A lost import or an import with a missing closing day cannot establish a closed period this way. A move outside Closed and Invoiced ends the imported period.
+A won deal imported as Invoiced takes its place at midnight Central on its recorded closing day. A lost import or an import with a missing closing day cannot establish a closed period this way. Undoing an invoice restores Invoiced when that was the imported board phase at the time of the prior event, even if the recorded event named an earlier phase. A later move outside Closed and Invoiced ends the imported period.
 
 On existing databases, apply the invoice occurrence migration, the commission order migration, then the invoiced import migration. The view recalculates splits on read. Counting these imports can change historical split calculations for any deal that moves across a tier boundary. [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql) · [Commission order migration](../schema/stabilize-commission-order.sql) · [Invoiced import migration](../schema/count-invoiced-imports-in-commission-order.sql)
 

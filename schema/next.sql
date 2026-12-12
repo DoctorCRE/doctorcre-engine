@@ -4187,8 +4187,13 @@ begin
 			raise exception 'newer work prevents undo' using errcode = 'check_violation', constraint = 'invoice_email_undo_current';
 		end if;
 		insert into deal_phase_change (deal_id, happened_at, phase, reason)
-		select deal_id, greatest(clock_timestamp(), latest.happened_at + interval '1 microsecond'), phase, 'Invoice close undone'
-		from deal_phase_change where deal_id = old.deal_id and happened_at = old.prior_phase_at;
+		-- A copied Invoiced snapshot can supersede the last recorded phase at that instant.
+		select prior.deal_id, greatest(clock_timestamp(), latest.happened_at + interval '1 microsecond'),
+			coalesce(imported.phase, prior.phase), 'Invoice close undone'
+		from deal_phase_change prior
+		left join imported_deal_board imported on imported.deal_id = prior.deal_id and imported.phase_at = prior.happened_at
+			and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
+		where prior.deal_id = old.deal_id and prior.happened_at = old.prior_phase_at;
 		update commission_payment set invoiced_on = old.prior_invoiced_on where id = old.payment_id;
 	end if;
 	return new;
