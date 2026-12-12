@@ -278,7 +278,7 @@ test("Marketing Scorecard sections never overlap or spill into each other", spat
       };
     });
     const report = `Scorecard ${viewport.width}x${viewport.height}: ${JSON.stringify(layout)}`;
-    expect(layout.sections.slice(0, 2), report).toEqual(["Last week", "Channel rankings"]);
+    expect(layout.sections.slice(0, 2), report).toEqual(["Results", "Channel rankings"]);
     expect(layout.overlaps, report).toEqual([]);
     expect(layout.spills, report).toEqual([]);
     expect(layout.sideways, report).toBeLessThanOrEqual(0);

@@ -70,7 +70,7 @@ For `needs_review` the row lists each matched record with "same email" or "same 
 
 ## Marketing Scorecard
 
-**Paid ads this month** keeps its rows; leads and cost per lead now move on their own when a prospect sends an offer form from an ad. Under the paid and organic totals a line reads "Inquiries: 4 new leads, 1 already known, 0 to review", split paid and organic. **Last week** keeps its attributions count, which now includes inquiry leads.
+**Paid ads this month** keeps its rows; leads and cost per lead now move on their own when a prospect sends an offer form from an ad. Under the paid and organic totals a line reads "Inquiries: 4 new leads, 1 already known, 0 to review", split paid and organic. **Results** shows team submissions for the selected week and attributed leads across all time.
 
 ## Open screen decisions
 

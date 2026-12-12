@@ -275,6 +275,7 @@ const emptyBrief = () => ({
   posts: [],
   day_7: { accounts: [], ideas: [], templates: [] },
   lessons: { ...brief.lessons, revisions: [] },
+  demand: { ...brief.demand, inquiries: [] },
 });
 const knowledgeRow = (sequence: number, topic: string, title: string, is_private = false, kind = "playbook") => ({
   item_id: id(sequence),
@@ -466,7 +467,7 @@ type Engine = {
   posts: (ReturnType<typeof post> & Partial<Pick<QueuePost, "paused_at" | "approved_latest" | "visual_revisions">>)[];
   linkedin: ReturnType<typeof linkedInPost>[];
   syncs: ReturnType<typeof sync>[];
-  brief: typeof brief;
+  brief: typeof brief & { demand: { inquiries?: Inquiry[] } };
   brain: typeof brain;
   templates: typeof templates;
   socialAccounts: typeof socialAccounts;
@@ -480,6 +481,14 @@ type Engine = {
   failAds?: boolean;
   legacyBrain?: boolean;
   writes: { path: string; body: Record<string, unknown>; csrf: string | undefined }[];
+};
+
+type Inquiry = {
+  link_code: string;
+  post_id: string;
+  ad_id: string | null;
+  received_at: string;
+  outcome: "new_lead" | "known_contact" | "needs_review";
 };
 
 function freshEngine(): Engine {
@@ -676,7 +685,6 @@ async function answer(engine: Engine, route: Route) {
     if (url.pathname === "/api/engine/marketing/templates")
       return route.fulfill({ json: { as_of: "2026-12-02", templates: engine.templates } });
     if (url.pathname === brainPath) {
-      assert.equal(url.searchParams.get("week"), week);
       if (engine.legacyBrain) {
         const { pending: _pending, ...legacy } = engine.brain;
         return route.fulfill({ json: legacy });
@@ -3250,8 +3258,8 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
     "Leads",
     "Cost per lead",
     "Page views",
-    "Qualified conversations",
-    "Cost per qualified conversation",
+    "People by stage (estimate)",
+    "Cost per person (estimate)",
   ]);
   assert.deepEqual(await facts.allTextContents(), [
     "$150.00",
@@ -3296,10 +3304,10 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   assert.deepEqual((await cells(draft.name)).slice(1, 7), [
     `Example draft ${adVersion.headline} · ${featuredPost.handle} Housing`,
     "$50.00/day $500.00 total",
-    "$0.00",
-    "0",
-    "0 —",
-    "0 —",
+    "—",
+    "—",
+    "— —",
+    "— —",
   ]);
   const boxes = await adRow(page, live.name)
     .getByRole("cell")
@@ -3314,6 +3322,8 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   assert.deepEqual(await rowNames(), [live.name]);
   const liveCard = await inspect(page, live.name);
   await liveCard.getByText("Change only the landing page.", { exact: true }).waitFor();
+  await liveCard.getByRole("term").filter({ hasText: "People by stage (estimate)" }).waitFor();
+  await liveCard.getByText(/existing clients and leads past New/).waitFor();
   await liveCard.getByText("$75.00", { exact: true }).waitFor();
   await page.getByRole("button", { name: `Close ${live.name}` }).click();
   await filter("Needs approval").click();
@@ -3349,7 +3359,45 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   assert.ok(engine.paidReads.includes(`${adsPath}/scorecard?month=2026-11`));
 });
 
-test("Scorecard shows paid and organic results for the current Central month below Last week", async (t) => {
+test("Scorecard counts submissions for the selected week across partner views", async (t) => {
+  const engine = freshEngine();
+  const outcomes = ["new_lead", "known_contact", "known_contact", "needs_review"] as const;
+  engine.brief.demand.inquiries = outcomes.map((outcome, index) => ({
+    link_code: "abc1234",
+    post_id: id(80),
+    ad_id: index === 2 ? id(301) : null,
+    received_at: `2026-12-01T17:0${index}:00Z`,
+    outcome,
+  }));
+  const page = await openMarketing(t, viewports[0], engine, "tab=scorecard");
+  const summary = page.getByRole("region", { name: "Results", exact: true });
+  const expected = "4 submissions · 1 new · 2 known · 1 needs review";
+  await summary.getByText(expected, { exact: true }).waitFor();
+  for (const label of [
+    "Team inquiries · Nov 30 – Dec 6",
+    "Day-7 coverage · Nov 23 – 29",
+    "Best format · Nov 23 – 29",
+    "Attributed leads · all time",
+    "Link clicks · past 30 days",
+  ])
+    await summary.getByRole("term").filter({ hasText: label }).waitFor();
+  await summary.getByText("1 of 2 published posts", { exact: true }).waitFor();
+  await choosePartner(page, ownerB.name);
+  await summary.getByText("0 of 0 published posts", { exact: true }).waitFor();
+  await summary.getByText(expected, { exact: true }).waitFor();
+
+  await page.getByRole("button", { name: "Next week" }).click();
+  await summary.getByText("Team inquiries · Dec 7 – 13", { exact: true }).waitFor();
+  await summary.getByText("No submissions", { exact: true }).waitFor();
+  await summary.getByText("Day-7 coverage · Nov 30 – Dec 6", { exact: true }).waitFor();
+
+  delete engine.brief.demand.inquiries;
+  await page.getByRole("button", { name: "Previous week" }).click();
+  await summary.getByText("Team inquiries · Nov 30 – Dec 6", { exact: true }).waitFor();
+  await summary.getByText("Submission counts unavailable", { exact: true }).waitFor();
+});
+
+test("Scorecard shows paid and organic results for the current Central month below Results", async (t) => {
   const engine = freshEngine();
   const page = await openMarketing(t, viewports[0], engine, "tab=accounts");
   await page.getByRole("list", { name: "Social accounts" }).waitFor();
@@ -3359,12 +3407,12 @@ test("Scorecard shows paid and organic results for the current Central month bel
   const results = page.getByRole("region", { name: "Paid ads this month" });
   const paid = results.getByLabel("Paid results");
   const organic = results.getByLabel("Organic results");
-  const lastWeek = page.getByRole("region", { name: "Last week" });
+  const summary = page.getByRole("region", { name: "Results", exact: true });
   await Promise.all([
     page.waitForResponse((response) => response.url().includes(`${adsPath}/scorecard`)),
     openScorecard(),
   ]);
-  await lastWeek.waitFor();
+  await summary.waitFor();
   assert.deepEqual(engine.paidReads, [`${adsPath}/scorecard?month=2026-12`]);
   assert.equal(await results.count(), 0, "no ads and no ceiling");
 
@@ -3406,6 +3454,8 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await results.getByText("$150.00 of $1,000.00", { exact: true }).waitFor();
   await results.getByText("Inquiries: 4 new leads, 1 already known, 0 to review", { exact: true }).waitFor();
   await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
+  await results.getByText(/existing clients and leads past New/).waitFor();
+  assert.equal(await results.getByRole("term").filter({ hasText: "People by stage (estimate)" }).count(), 4);
   for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3", "135", "$75.00", "162"]) {
     await results.getByText(number, { exact: true }).first().waitFor();
   }
@@ -3417,9 +3467,8 @@ test("Scorecard shows paid and organic results for the current Central month bel
   assert.equal(await rows.count(), 2);
   await rows.filter({ hasText: "Example workspace ad" }).getByText("$37.50", { exact: true }).waitFor();
   await rows.filter({ hasText: "Example second ad" }).getByText("No leads yet", { exact: true }).waitFor();
-  const left = await lastWeek.boundingBox();
+  const left = await summary.boundingBox();
   const right = await results.boundingBox();
-  // Last week spans the top as one row of numbers, so every other section starts below it.
   assert.ok(left && right && right.y >= left.y + left.height && left.width >= right.width);
 
   engine.paidScorecard.ceiling_cents = null;

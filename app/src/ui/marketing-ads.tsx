@@ -13,19 +13,19 @@ import {
   capMeter,
   centsFromDollars,
   clickRate,
-  conversationFacts,
   costPer,
   countText,
   dollars,
   matchesAdFilter,
   metaDailyBudget,
-  noResults,
   type PaidAds,
   type PaidScorecard,
   paidScorecardSchema,
   reasonWords,
   recentMonths,
   savedAdId,
+  stageEstimateNote,
+  stageReadingFacts,
   summarizePaidDashboard,
 } from "./marketing-ads-model.ts";
 import { BadgeView } from "./marketing-review.tsx";
@@ -600,13 +600,14 @@ function AdInspector({
             </dd>
             <dt>Version</dt>
             <dd>{ad.latest_version}</dd>
-            {conversationFacts(results ?? null).map(({ label, value }) => (
+            {stageReadingFacts(results ?? null).map(({ label, value }) => (
               <Fragment key={label}>
                 <dt>{label}</dt>
                 <dd>{value}</dd>
               </Fragment>
             ))}
           </dl>
+          <p className="marketing-muted">{stageEstimateNote}</p>
           {results?.diagnosis && <p>{results.diagnosis.action}</p>}
           <div className="marketing-ad-fields">
             <Meter title="Today" spent={ad.spend.today_cents} cap={ad.version.daily_cap_cents} />
@@ -826,6 +827,7 @@ export function PaidAdsTab({
             </div>
           ))}
         </dl>
+        <p className="marketing-muted">{stageEstimateNote}</p>
         {results.state === "failed" && (
           <p role="status">
             Results for this month are unavailable.{" "}
@@ -929,7 +931,6 @@ export function PaidAdsTab({
             {shown.map((ad) => {
               const open = ad.id === inspected;
               const result = ready?.ads.find(({ ad_id }) => ad_id === ad.id);
-              const row = ready ? (result ?? noResults) : null;
               return (
                 <Fragment key={ad.id}>
                   <tr onClick={() => inspect(ad.id)}>
@@ -947,15 +948,19 @@ export function PaidAdsTab({
                       {dollars(ad.version.daily_cap_cents)}/day
                       <span className="marketing-muted">{dollars(ad.version.lifetime_cap_cents)} total</span>
                     </td>
-                    <td data-label="Spend">{row ? dollars(row.spend_cents) : "—"}</td>
-                    <td data-label="Impressions">{row ? countText(row.impressions) : "—"}</td>
+                    <td data-label="Spend">{result ? dollars(result.spend_cents) : "—"}</td>
+                    <td data-label="Impressions">{result ? countText(result.impressions) : "—"}</td>
                     <td data-label="Clicks · CTR">
-                      {row ? countText(row.link_clicks) : "—"}
-                      <span className="marketing-muted">{row ? clickRate(row.link_clicks, row.impressions) : "—"}</span>
+                      {result ? countText(result.link_clicks) : "—"}
+                      <span className="marketing-muted">
+                        {result ? clickRate(result.link_clicks, result.impressions) : "—"}
+                      </span>
                     </td>
                     <td data-label="Leads · CPL">
-                      {row ? countText(row.leads) : "—"}
-                      <span className="marketing-muted">{row ? costPer(row.spend_cents, row.leads) : "—"}</span>
+                      {result ? countText(result.leads) : "—"}
+                      <span className="marketing-muted">
+                        {result ? costPer(result.spend_cents, result.leads) : "—"}
+                      </span>
                     </td>
                     <td>
                       <button

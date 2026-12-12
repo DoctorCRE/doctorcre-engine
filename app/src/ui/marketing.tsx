@@ -12,6 +12,7 @@ import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
 import {
+  addDays,
   isHeld,
   postFocus,
   type QueueFocus,
@@ -184,6 +185,7 @@ const weekSchema = z.object({
   demand: z.object({
     links: z.array(z.object({ code: text, destination: text, human_clicks: z.number() })),
     attributions: z.array(z.object({ party_id: text, post_id: text })),
+    inquiries: z.array(z.object({ outcome: z.enum(["new_lead", "known_contact", "needs_review"]) })).optional(),
   }),
   stale_sources: z.array(text),
 });
@@ -331,12 +333,6 @@ function mondayOf(day: string) {
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
   return date.toISOString().slice(0, 10);
 }
-function shiftWeek(week: string, weeks: number) {
-  const date = new Date(`${week}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + weeks * 7);
-  return date.toISOString().slice(0, 10);
-}
-
 async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
   const response = await fetchRead(path, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`${path} ${response.status}`);
@@ -944,7 +940,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             className="v2-btn v2-btn--quiet v2-btn--icon"
             type="button"
             aria-label="Previous week"
-            onClick={() => setWeek(shiftWeek(week, -1))}
+            onClick={() => setWeek(addDays(week, -7))}
           >
             {glyph("m15 18-6-6 6-6")}
           </button>
@@ -953,7 +949,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             className="v2-btn v2-btn--quiet v2-btn--icon"
             type="button"
             aria-label="Next week"
-            onClick={() => setWeek(shiftWeek(week, 1))}
+            onClick={() => setWeek(addDays(week, 7))}
           >
             {glyph("m9 18 6-6-6-6")}
           </button>
@@ -1056,6 +1052,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         return (
           <Scorecard
             brief={brief}
+            selectedWeek={week}
             brain={brain}
             queue={selectedQueue}
             view={view}
