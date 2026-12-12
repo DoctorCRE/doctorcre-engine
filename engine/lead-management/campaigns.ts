@@ -15,7 +15,9 @@ import {
 	OUTREACH_HARD_CAP,
 	OUTREACH_WEEK1_CAP,
 } from "../../shared/lead-management.ts";
+import { linkActivity } from "../activity/next-record.ts";
 import type { DB } from "../next-database.d.ts";
+import { ACTING_USER } from "../next-save.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -1172,6 +1174,7 @@ async function stopEnrollments(
 		["active", "completed"],
 	);
 	await cancelQueuedSends(tx, stopped, reason, keepSendIds);
+	return stopped;
 }
 
 async function cancelQueuedSends(
@@ -1339,6 +1342,46 @@ function matchingResponses(
 	`.execute(tx);
 }
 
+async function asOutreachJob<Result>(
+	tx: Transaction<DB>,
+	run: () => Promise<Result>,
+) {
+	const {
+		rows: [stamp],
+	} = await sql<{ previous: string | null }>`
+		select current_setting('engine.job', true) as previous
+	`.execute(tx);
+	await sql`select set_config('engine.job', 'lead_outreach', true)`.execute(tx);
+	const result = await run();
+	await sql`select set_config('engine.job', ${stamp?.previous ?? ""}, true)`.execute(
+		tx,
+	);
+	return result;
+}
+
+export async function engageOutreachReply(
+	tx: Transaction<DB>,
+	partyId: string,
+	activityId: string,
+) {
+	await asOutreachJob(tx, () =>
+		sql`
+			insert into lead_stage_move (party_id, from_stage, to_stage, activity_id, evidence_ref, strength, reason)
+			select r.party_id, r.stage, 'engaged', ${activityId}, ${`activity:${activityId}`}, 'strong', 'Replied to outreach.'
+			from party_role r
+			where r.party_id = ${partyId} and r.role = 'lead'
+				and r.stage in ('new', 'qualified', 'outreach_active')
+				and (r.owner_user_id is null or r.owner_user_id = ${ACTING_USER})
+				and r.lead_client_id is null
+				and not exists (select from active_do_not_contact where party_id = r.party_id)
+				and not exists (select from party_role where party_id = r.party_id and role = 'client')
+				and not exists (select from deal_party where party_id = r.party_id and role in ('client', 'client_contact'))
+			for no key update of r
+			on conflict (party_id, from_stage, to_stage, activity_id) do nothing
+		`.execute(tx),
+	);
+}
+
 async function applyOutreachResponse(
 	tx: Transaction<DB>,
 	owner: string,
@@ -1346,48 +1389,40 @@ async function applyOutreachResponse(
 	status: StopStatus,
 	happenedAt: string,
 ) {
-	if (!rows.length) return null;
-	const stamp =
-		(
-			await sql<{ previous: string }>`
-		select current_setting('engine.job', true) as previous
-	`.execute(tx)
-		).rows[0]?.previous ?? "";
-	await sql`select set_config('engine.job', 'lead_outreach', true)`.execute(tx);
-	await stopEnrollments(
-		tx,
-		rows.map(({ enrollment_id }) => enrollment_id),
-		status,
-		status,
-		rows.map(({ send_id }) => send_id),
-		happenedAt,
-	);
-	let partyId = rows[0]?.party_id ?? null;
-	if (status === "stopped_bounce") {
-		await recordBounces(tx, owner, rows, happenedAt);
-	} else if (status === "stopped_reply") {
-		const reply = rows[0];
-		if (reply?.candidate_id && !reply.party_id) {
-			const candidate = await candidateById(tx, reply.candidate_id, true);
-			if (
-				candidate &&
-				(candidate.status === "unreviewed" || candidate.status === "promoted")
-			) {
-				const promoted = await promoteCandidate(tx, {
-					id: candidate.id,
-					owner,
-					stage: "engaged",
-				});
-				partyId = promoted.party_id;
-				await sql`update lead_sequence_enrollment set party_id = ${partyId}
-					where id = ${reply.enrollment_id} and status = 'stopped_reply' and party_id is null`.execute(
-					tx,
-				);
+	const [match] = rows;
+	if (!match) return null;
+	return asOutreachJob(tx, async () => {
+		const stopped = await stopEnrollments(
+			tx,
+			rows.map(({ enrollment_id }) => enrollment_id),
+			status,
+			status,
+			rows.map(({ send_id }) => send_id),
+			happenedAt,
+		);
+		let partyId = match.party_id;
+		if (status === "stopped_bounce") {
+			await recordBounces(tx, owner, rows, happenedAt);
+		} else if (status === "stopped_reply") {
+			if (!stopped.includes(match.enrollment_id)) return null;
+			if (!partyId && match.candidate_id) {
+				const candidate = await candidateById(tx, match.candidate_id, true);
+				if (candidate?.promoted_party_id) partyId = candidate.promoted_party_id;
+				else if (candidate?.status === "unreviewed")
+					partyId = (
+						await promoteCandidate(tx, {
+							id: candidate.id,
+							owner,
+							stage: "engaged",
+						})
+					).party_id;
 			}
+			if (partyId)
+				await sql`update lead_sequence_enrollment set party_id = ${partyId}
+					where id = ${match.enrollment_id} and party_id is null`.execute(tx);
 		}
-	}
-	await sql`select set_config('engine.job', ${stamp}, true)`.execute(tx);
-	return { status, party_id: partyId };
+		return { status, party_id: partyId };
+	});
 }
 
 async function scanRecentResponses(
@@ -1397,8 +1432,8 @@ async function scanRecentResponses(
 	recipient: string,
 	sentAt: string,
 ) {
-	const { rows } = await sql<Incoming>`
-		select e.sender, e.subject, coalesce(e.authored, e.body) as authored, a.happened_at
+	const { rows } = await sql<Incoming & { activity_id: string }>`
+		select e.activity_id, e.sender, e.subject, coalesce(e.authored, e.body) as authored, a.happened_at
 		from email_mailbox m join email e on e.activity_id = m.activity_id
 		join activity a on a.id = e.activity_id
 		where m.user_id = ${owner} and a.happened_at >= ${sentAt}::timestamptz - interval '5 minutes'
@@ -1415,13 +1450,20 @@ async function scanRecentResponses(
 			mail.happened_at,
 			sendId,
 		);
-		return applyOutreachResponse(
+		const stopped = await applyOutreachResponse(
 			tx,
 			owner,
 			matches,
 			response.kind,
 			mail.happened_at,
 		);
+		if (stopped?.status === "stopped_reply" && stopped.party_id) {
+			await linkActivity(tx, mail.activity_id, [
+				{ party_id: stopped.party_id },
+			]);
+			await engageOutreachReply(tx, stopped.party_id, mail.activity_id);
+		}
+		return stopped;
 	}
 	return null;
 }
