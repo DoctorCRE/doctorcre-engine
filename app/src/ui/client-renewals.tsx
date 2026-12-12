@@ -57,6 +57,7 @@ function Renewals({ request }: { request: typeof fetch }) {
     const refresh = (event: PageTransitionEvent) => {
       if (event.persisted) dispatch("loading");
     };
+    // eslint-disable-next-line no-restricted-syntax -- One read per restored page, cancelled on unmount.
     window.addEventListener("pageshow", refresh);
     return () => window.removeEventListener("pageshow", refresh);
   }, []);
