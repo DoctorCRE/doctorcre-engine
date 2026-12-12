@@ -10,6 +10,7 @@ type Fill = "full" | "sparse" | "empty" | "error";
 const panel = '#clientAnniversaries > [aria-label="Closing anniversaries"]';
 const desktops = [
   { width: 1024, height: 768 },
+  { width: 1280, height: 640 },
   { width: 1280, height: 720 },
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
@@ -304,6 +305,32 @@ function touchShape(browser: Browser) {
   }, panel);
 }
 
+function touchRowProblems(browser: Browser) {
+  return browser.evaluate((selector) => {
+    const range = document.createRange();
+    return [...document.querySelectorAll<HTMLTableRowElement>(`${selector} tbody tr`)].flatMap((row) => {
+      const [client, deal] = row.querySelectorAll("a");
+      const date = row.cells[2];
+      const countdown = row.cells[3];
+      const time = date?.querySelector("time");
+      if (!client || !deal || !date || !countdown || !time) return ["missing anniversary detail"];
+      const a = client.getBoundingClientRect();
+      const b = deal.getBoundingClientRect();
+      const overlap =
+        a.right > b.left + 0.5 && b.right > a.left + 0.5 && a.bottom > b.top + 0.5 && b.bottom > a.top + 0.5;
+      range.selectNodeContents(time);
+      const dateClipped =
+        date.scrollWidth > date.clientWidth ||
+        range.getBoundingClientRect().right > time.getBoundingClientRect().right + 0.5;
+      return [
+        overlap ? `overlapping links for ${client.textContent}` : null,
+        dateClipped ? `clipped date ${date.textContent}` : null,
+        countdown.scrollWidth > countdown.clientWidth ? `clipped countdown ${countdown.textContent}` : null,
+      ].filter((problem) => problem !== null);
+    });
+  }, panel);
+}
+
 /** Scrolls each row's last link into view and names any a fixed bar or the screen's edge still covers. */
 function unreachableRows(browser: Browser) {
   return browser.evaluate((selector) => {
@@ -349,7 +376,7 @@ for (const fill of ["full", "sparse", "empty", "error"] as const)
         if (shape.overflows) expect(shape.headPinned, report).toBe(0);
       }
       if (fill === "full" && viewport.height <= 800) expect(shape.overflows, report).toBe(true);
-      if (fill === "sparse") expect(shape.overflows, report).toBe(false);
+      if (fill === "sparse" || viewport.width === 1440) expect(shape.overflows, report).toBe(false);
     }
   });
 
@@ -472,7 +499,7 @@ test("Closing anniversaries reads at AA contrast with a clear focus ring in all 
   }
 });
 
-test("Closing anniversaries fits phones and small touch screens with 44px targets", {
+test("Closing anniversaries fits phones and touch screens with 44px targets", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -480,7 +507,7 @@ test("Closing anniversaries fits phones and small touch screens with 44px target
   if (!(await isPhone(browser))) return;
   for (const fill of ["full", "error"] as const) {
     await stubFill(browser, fill);
-    for (const viewport of phones) {
+    for (const viewport of [...phones, { width: 1024, height: 768 }]) {
       await browser.setViewport(viewport);
       await open(app, browser);
       const report = `${fill} ${viewport.width}x${viewport.height}`;
@@ -498,7 +525,30 @@ test("Closing anniversaries fits phones and small touch screens with 44px target
       expect(small, `${report}: ${JSON.stringify(touch)}`).toEqual([]);
       expect(touch.sideways, report).toBeLessThanOrEqual(0);
       expect(touch.panelSideways, report).toBeLessThanOrEqual(0);
-      if (fill === "full") expect(await unreachableRows(browser), report).toEqual([]);
+      if (fill === "full") {
+        expect(await touchRowProblems(browser), report).toEqual([]);
+        expect(await unreachableRows(browser), report).toEqual([]);
+      }
     }
   }
+});
+
+test("A short closing anniversary on a touch phone is 118px tall", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await browser.setViewport({ width: 390, height: 844 });
+  await browser.route(listRoute, (route) =>
+    route.fulfill({ json: [{ ...fullAnniversaries[0], client_name: "Example Dental", deal_name: "Example lease" }] }),
+  );
+  await open(app, browser);
+  await touchRules(browser);
+  await settled(browser);
+  const rowHeight = await browser.evaluate(
+    (selector) => document.querySelector(`${selector} tbody tr`)?.getBoundingClientRect().height ?? 0,
+    panel,
+  );
+  expect(rowHeight).toBe(118);
 });

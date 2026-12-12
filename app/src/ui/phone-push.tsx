@@ -63,7 +63,7 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
               {messages[state.kind]}
             </span>
             {state.kind === "off" && (
-              <span className="setting-hint">Allow browser alerts, then turn on Device push under Notifications</span>
+              <span className="setting-hint">Also turn on Device push in Notifications and save.</span>
             )}
           </div>
           <button

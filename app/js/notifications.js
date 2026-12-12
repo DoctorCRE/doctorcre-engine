@@ -70,7 +70,7 @@ function renderPreference() {
   $("prefStateTitle").textContent = state.sentence || "";
   block.hidden = state.state === "ready";
   $("retryPreference").hidden = state.state === "ready" || state.state === "loading";
-  $("prefSummary").textContent = preferenceSummary(model);
+  $("prefSummary").textContent = model ? `Last confirmed · ${preferenceSummary(model)}` : "";
   $("prefSummary").hidden = !model;
   $("prefClear").hidden = !model?.quietHoursSet;
   const form = $("prefForm");

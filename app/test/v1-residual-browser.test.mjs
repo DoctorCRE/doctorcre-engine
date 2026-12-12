@@ -33,7 +33,20 @@ async function open(t, { viewport = viewports[0], reducedMotion = 'no-preference
 const settingsHooks = `
 const pref=await c.notificationPreferences();
 await c.setNotificationPreference({idempotency_key:'synthetic-pref-seed',base_version:pref.version,device_opt_in:true,quiet_hours_start:'22:00',quiet_hours_end:'07:30',timezone:'UTC'});
-window.prefWrites=[];const write=c.setNotificationPreference;c.setNotificationPreference=async args=>{window.prefWrites.push(args);return write(args);};
+window.prefWrites=[];
+const write=c.setNotificationPreference;
+window.saveElsewhere=async (start,device_opt_in)=>{
+ const {version}=await c.notificationPreferences();
+ return write({idempotency_key:'synthetic-other-device-'+version,base_version:version,quiet_hours_start:start,device_opt_in});
+};
+c.setNotificationPreference=async args=>{
+ window.prefWrites.push(args);
+ if(window.concurrentPreference) {
+  await window.saveElsewhere(...window.concurrentPreference);
+  delete window.concurrentPreference;
+ }
+ return write(args);
+};
 `;
 
 for (const viewport of viewports) test(`V1 audit 25b: Settings reads and saves quiet hours in AM/PM at ${viewport.width}px`, async t => {
@@ -42,21 +55,28 @@ for (const viewport of viewports) test(`V1 audit 25b: Settings reads and saves q
   await page.goto(origin + '/settings', { waitUntil: 'domcontentloaded' });
   await settles(async () => assert.equal(await page.locator('#quietStart').inputValue(), '10:00 PM'));
   assert.equal(await page.locator('#quietEnd').inputValue(), '7:30 AM');
-  assert.equal(await page.locator('#prefSummary').textContent(), 'Quiet hours 10:00 PM to 7:30 AM · device push on');
+  const summary=page.locator('#prefSummary');
+  const originalSummary='Last confirmed · Quiet hours 10:00 PM to 7:30 AM · device push on';
+  assert.equal(await summary.textContent(), originalSummary);
   assert.doesNotMatch(await page.locator('#prefForm').evaluate(node => {
     const copy = node.cloneNode(true); copy.querySelectorAll('details').forEach(d => d.remove()); return copy.textContent;
   }), /version/i);
 
-  // A typed AM/PM time is written as the canonical clock under the read version.
+  // Editing the switch and time changes the draft. Only Save changes the confirmed values.
+  await page.getByRole('switch',{name:'Device push'}).uncheck();
+  assert.equal(await page.evaluate(() => window.prefWrites.length), 0);
+  assert.equal(await summary.textContent(), originalSummary);
   await page.locator('#quietStart').fill('9 pm');
   await page.locator('#prefSave').click();
   await settles(async () => assert.equal(await page.evaluate(() => window.prefWrites.length), 1));
   const [write] = await page.evaluate(() => window.prefWrites);
   assert.equal(write.quiet_hours_start, '21:00');
   assert.equal(write.quiet_hours_end, '07:30');
+  assert.equal(write.device_opt_in,false);
   assert.equal(typeof write.base_version, 'number');
   await settles(async () => assert.equal(await page.locator('#prefMessage').textContent(), 'Saved'));
   assert.equal(await page.locator('#quietStart').inputValue(), '9:00 PM');
+  assert.equal(await summary.textContent(), 'Last confirmed · Quiet hours 9:00 PM to 7:30 AM · device push off');
   assert.equal(await page.locator('.toast').textContent(), 'Save notification preferences');
   assert.equal(await page.locator('#receiptDock .receipt[data-state="confirmed"]').count(),0);
 
@@ -65,6 +85,24 @@ for (const viewport of viewports) test(`V1 audit 25b: Settings reads and saves q
   await page.locator('#prefSave').click();
   await settles(async () => assert.match(await page.locator('#prefMessage').textContent(), /AM or PM/));
   assert.equal(await page.evaluate(() => window.prefWrites.length), 1);
+
+  // A preference changed elsewhere appears beside the kept draft at either version check.
+  await page.locator('#quietEnd').fill('8 am');
+  await page.evaluate(() => window.saveElsewhere('20:00',true));
+  await page.locator('#prefSave').click();
+  await settles(async () => assert.equal(await summary.textContent(),
+    'Last confirmed · Quiet hours 8:00 PM to 7:30 AM · device push on'));
+  assert.equal(await page.evaluate(() => window.prefWrites.length), 1);
+  assert.equal(await page.locator('#quietEnd').inputValue(), '8 am');
+  assert.equal(await page.getByRole('switch',{name:'Device push'}).isChecked(),false);
+
+  await page.evaluate(() => {window.concurrentPreference=['19:00',true];});
+  await page.locator('#prefSave').click();
+  await settles(async () => assert.equal(await summary.textContent(),
+    'Last confirmed · Quiet hours 7:00 PM to 7:30 AM · device push on'));
+  assert.equal(await page.evaluate(() => window.prefWrites.length), 2);
+  assert.equal(await page.locator('#quietEnd').inputValue(), '8 am');
+  assert.match(await page.locator('#prefMessage').textContent(), /draft is kept/i);
 
   assert.deepEqual(errors, []);
 });
