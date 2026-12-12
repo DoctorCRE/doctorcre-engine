@@ -83,7 +83,7 @@ async function catalog(db: ReturnType<typeof copyTest>["db"]) {
 			array(select indexdef from pg_indexes where schemaname = 'next' order by tablename, indexname) as indexes,
 			array(select pg_get_functiondef(oid) from pg_proc where pronamespace = 'next'::regnamespace
 				and proname in ('post_blotato_before_engine_publishes_from', 'social_account_one_publisher', 'posts_at_day_7',
-					'post_status_moves', 'post_visual_revision_holds_post')
+					'post_status_moves', 'post_visual_revision_holds_post', 'marketing_guidance')
 				order by proname) as publishing_functions,
 			array(select platform || ':' || format from platform_format order by platform, format) as formats`)
 	).rows[0];
@@ -133,6 +133,25 @@ test("the queue review migration matches the fresh schema and repeats as a no-op
 		assert.notDeepEqual(await catalog(db), fresh);
 		await db.query(migration);
 		await db.query(await readSchema("add-marketing-guidance.sql"));
+		assert.deepEqual(await catalog(db), fresh);
+		await db.query(migration);
+		assert.deepEqual(await catalog(db), fresh);
+	} finally {
+		await cleanup();
+	}
+});
+
+test("the guidance migration replaces an older function and repeats as a no-op", async () => {
+	const { db, setup, cleanup } = copyTest();
+	const migration = await readSchema("add-marketing-guidance.sql");
+	try {
+		await setup();
+		const fresh = await catalog(db);
+		await db.query(
+			"create or replace function marketing_guidance(account uuid) returns jsonb language sql as $$ select '[]'::jsonb $$",
+		);
+		assert.notDeepEqual(await catalog(db), fresh);
+		await db.query(migration);
 		assert.deepEqual(await catalog(db), fresh);
 		await db.query(migration);
 		assert.deepEqual(await catalog(db), fresh);

@@ -50,8 +50,21 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 				select from knowledge_supersession s join current_rules newer using (item_id, version)
 				where s.supersedes_item_id = r.item_id
 			)
-			-- An organic slot has no trusted deal, practice, market or workflow selectors.
-			and not exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+			-- An organic slot has no trusted deal, practice, market or workflow selectors, so only an unscoped rule
+			-- or one scoped to every deal kind and nothing else applies.
+			and not exists (
+				select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+					and num_nonnulls(s.practice_type, s.practice_stage, s.market_id, s.client_party_id, s.deal_id,
+						s.workflow_id, s.todo_key, s.phase, s.concept) > 0
+			)
+			and (
+				not exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+				or not exists (
+					select from deal_kind k where not exists (
+						select from knowledge_scope s where (s.item_id, s.version, s.deal_kind) = (r.item_id, r.version, k.slug)
+					)
+				)
+			)
 	)
 	select coalesce(jsonb_agg(a order by a.item_id), '[]') from applicable a;
 $$;
