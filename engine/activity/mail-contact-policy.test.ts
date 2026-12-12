@@ -124,6 +124,7 @@ test("the last policy read checks exact opt-outs, aliases and current firm holds
 		insert into candidate(source,source_key,source_row,name,qualification,status,reason)
 		values ('example','alias','{"address":"Example Street","pool":{"email":" Alias@Example.test "}}','Example','Example','suppressed','do_not_contact'),
 		('example','unregistered','{"row":{"email_address":"unregistered@example.test"}}','Example','Example','suppressed','do_not_contact'),
+		('example','shared','{"email":"shared@example.test"}','Example','Example','suppressed','do_not_contact'),
 		('example','unknown','{"email":"unknown@example.test"}','Example','Example','suppressed','existing_party');
 	`);
 	const optedOut = [

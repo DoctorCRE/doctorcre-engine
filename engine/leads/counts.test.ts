@@ -230,6 +230,20 @@ test("Engaged counts recorded conversations, inbound responses and meetings for 
 		assert.equal((await readLeadCounts(tx)).engaged, 3);
 	}));
 
+test("a lead whose address was stopped is left out of every count", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 10, { stage: "opportunity" });
+		await lead(tx, 11, { stage: "opportunity" });
+		await sql`insert into party_email (party_id, address, label)
+			values (${uuid(11)}, 'stopped@example.test', 'work')`.execute(tx);
+		await sql`insert into candidate (source, source_key, source_row, name, qualification, status, reason)
+			values ('example', 'stopped', '{"email":"stopped@example.test"}', 'Example', 'Example', 'suppressed', 'do_not_contact')`.execute(
+			tx,
+		);
+		assert.equal((await readLeadCounts(tx)).etl_sent, 1);
+	}));
+
 test("ETL Sent uses the Opportunity stage among open leads", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
