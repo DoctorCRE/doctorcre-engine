@@ -621,9 +621,9 @@ function nextDealSave(verb, args) {
   if (!isUuid(idempotency_key)) return null;
   const post = (path, body) => ({ path: '/api/engine' + path, body: { idempotency_key, ...body } });
   if (verb === 'new-deal') {
-    const { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id } = args;
+    const { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id, seen_lease_version_id } = args;
     if (!isUuid(client_id) || (prospect_id !== undefined && !isUuid(prospect_id))) return null;
-    return post('/deals', { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id });
+    return post('/deals', { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id, seen_lease_version_id });
   }
   if (verb === 'create-national-market-deal') {
     const { account_client_id, market_id, name, owner, phase, reason, client_id, new_location, market_agent_id } = args;
@@ -782,6 +782,8 @@ async function cutoverSave(request, env, call) {
     const badMarketAgent = marketDeal && body.error === 'invalid_field_value' && Array.isArray(body.fields) && body.fields.includes('market_agent_id');
     const invalidClosingDate = name === 'update-deal' && body.error === 'invalid_field_value'
       && Array.isArray(body.fields) && body.fields.length === 1 && body.fields[0] === 'phase';
+    if (creating && args.seen_lease_version_id && body.error === 'version_conflict')
+      return saveRefusal(call, 'version_conflict', 'The lease or renewal changed. Refresh Renewals in Clients.');
     const hint = accountSave
       ? body.error === 'version_conflict' ? 'This account changed. Reload Deals before saving the owner.'
         : body.error === 'already_national_account' ? 'This company is already a national account.'

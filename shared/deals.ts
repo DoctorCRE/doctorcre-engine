@@ -355,7 +355,10 @@ export type DealChangeReceipt = {
 	phase_changed_at?: string;
 } & ChangeVersionReceipt;
 
-export type DealCreateRequest = DealOpeningRequest & { client_id: string };
+export type DealCreateRequest = DealOpeningRequest & {
+	client_id: string;
+	seen_lease_version_id?: string | undefined;
+};
 export type ConvertDealProspectRequest = DealOpeningRequest & {
 	prospect_id: string;
 } & (

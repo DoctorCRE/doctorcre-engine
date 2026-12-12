@@ -202,7 +202,7 @@ test("the Clients band and table share one 24px left edge and draw no box", asyn
 test("the Clients header holds the tabs, the pane toggle and a quiet Add client", async (t) => {
   const { page } = await openClients(t, 1280, 800);
   const tabs = page.locator("#directoryTabs .v2-tab");
-  assert.deepEqual(await tabs.allTextContents(), ["Categories", "Active", "Past", "Closing anniversaries"]);
+  assert.deepEqual(await tabs.allTextContents(), ["Categories", "Active", "Past", "Closing anniversaries", "Renewals"]);
   assert.equal(await tabs.first().getAttribute("aria-pressed"), "true");
   assert.match((await page.locator("#addRecord").getAttribute("class")) ?? "", /\bv2-btn--secondary\b/);
   assert.equal(await page.locator("#appActionsSlot .v2-btn--primary").count(), 0, "nothing in the header is orange");

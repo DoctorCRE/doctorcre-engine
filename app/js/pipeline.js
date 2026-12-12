@@ -360,6 +360,19 @@ function syncDealCreation() {
   $('addDealSubmit').textContent = creatingDeal ? 'Saving…' : dealCreation ? 'Check creation outcome' : 'Create deal';
 }
 
+async function reviewRenewal() {
+  try {
+    const { renewalClient } = await import('./ui-client-anniversaries.generated.js');
+    const client = state.nextDealSaves && await renewalClient(sessionFetch, incomingScope, AbortSignal.timeout(10_000));
+    if (privateSession()?.revoked || state.panelDeal) return;
+    if (!client) return showToast('Refresh Renewals in Clients before creating a deal.', { error: true });
+    await openAddDeal(client);
+  } catch (error) {
+    reportDealFailure('read lease for renewal', error);
+    showToast('Could not check that lease. Refresh Renewals in Clients.', { error: true });
+  }
+}
+
 async function openAddDeal(client = null, conversion = null) {
   const dialog = $('addDealDialog');
   if (dialog.open) return;
@@ -404,7 +417,7 @@ async function openAddDeal(client = null, conversion = null) {
       $('addDealNotes').value = prospect.latest_note?.summary ?? '';
     } else if (client) {
       $('addDealClient').value = client.name;
-      $('addDealName').value = client.name;
+      $('addDealName').value = client.renewal ? `${client.name} · Renewal` : client.name;
     }
     $('addDealError').textContent = '';
   }
@@ -436,6 +449,8 @@ async function submitDeal(event) {
     dealCreation = null;
     state.filter = request.owner; state.personalScope = false; state.attention = false; state.filters.clear();
     const url = new URL(location.href); url.searchParams.set('owner',request.owner); url.searchParams.delete('filter');
+    url.searchParams.delete('renew');
+    url.searchParams.delete('leaseVersion');
     if (request.prospect_id) {
       url.searchParams.delete('prospect');
       url.searchParams.delete('focus');
@@ -445,8 +460,8 @@ async function submitDeal(event) {
     changeView('board');
     $('addDealDialog').close();
     const id = result.deal_id || result.deal?.id;
-    if (request.prospect_id) {
-      prospectConversion.completed();
+    if (request.prospect_id || request.seen_lease_version_id) {
+      if (request.prospect_id) prospectConversion.completed();
       await openWorkspace(id);
     } else document.querySelector(`.kanban-card[data-id="${CSS.escape(id || '')}"] .card-open`)?.focus();
     showToast('Deal created');
@@ -5119,6 +5134,7 @@ async function boot() {
   const linkedDeal = incomingScope.get('deal');
   const opening = linkedDeal && openWorkspace(linkedDeal);
   const board = loadBoard();
+  if (!linkedDeal && !requestedAdd && incomingScope.has('renew')) void board.then(reviewRenewal);
   if (requestedAdd && !linkedDeal) void board.then(() => {
     if (requestedAdd && !openQuickAddForm(requestedAdd) && state.boardRead)
       showToast(quickAddDisabledReason(requestedAdd.kind) || 'Could not open the form. Try again.', { error: true });

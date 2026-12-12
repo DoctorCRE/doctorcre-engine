@@ -24,6 +24,7 @@ const wonDeal = randomUUID();
 const search = "parties/search?query=EXAMPLE&role=client";
 const leases = (client: string) => `clients/${client}/leases`;
 const endingLeases = "leases-ending";
+const decisions = "lease-decisions";
 
 before(async () => {
 	await setup();
@@ -245,6 +246,14 @@ test("Timeline lease endings use Central bounds, current notices and the exact o
 		200,
 		[upper, { lease_id: justAfter, expiration_on: "2030-03-01" }],
 	]);
+	assert.deepEqual(
+		await save(user, `${decisions}?lease_id=${superseded}`, {}, "GET"),
+		[200, []],
+	);
+	assert.partialDeepStrictEqual(
+		await save(user, `${decisions}?lease_id=${endsWindow}`, {}, "GET"),
+		[200, [{ notice_on: null, renewed_by: { deal_id: upperWon } }]],
+	);
 	const renewal = {
 		idempotency_key: randomUUID(),
 		client_id: person,
@@ -285,7 +294,7 @@ test("Timeline lease endings use Central bounds, current notices and the exact o
 });
 
 test("requires sign-in and checks lookup arguments", async () => {
-	for (const path of [search, leases(person), endingLeases]) {
+	for (const path of [search, leases(person), endingLeases, decisions]) {
 		const response = await request(user, path, {
 			method: "GET",
 			headers: { Cookie: "" },
@@ -297,11 +306,105 @@ test("requires sign-in and checks lookup arguments", async () => {
 		`${search}&role=client`,
 		`${leases(person)}?lease_id=${unrelatedLease}`,
 		`${endingLeases}?as_of=2028-02-29`,
+		`${decisions}?lease_id=wrong`,
 	]) {
 		assert.equal((await request(user, path, { method: "GET" })).status, 400);
 	}
 	assert.equal(
 		(await request(user, leases("wrong"), { method: "GET" })).status,
 		404,
+	);
+});
+
+test("renewal decisions follow the current notice, enforce review and leave dates proposed", async (t) => {
+	const lease = randomUUID();
+	const original = randomUUID();
+	const amended = randomUUID();
+	const path = `${decisions}?lease_id=${lease}`;
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-01T12:00:00Z"),
+	});
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug,label) values ('lease','Lease') on conflict do nothing;
+		insert into lease (id,party_id,property_id) values ('${lease}','${company}','${property}');
+		insert into lease_version (id,lease_id,version,document_id,expiration_on)
+		values ('${original}','${lease}',1,'${document}','2029-07-01');
+		insert into lease_option (lease_version_id, number, kind, notice_on, terms) values
+			('${original}',1,'renewal','2026-12-31','Expired notice'),
+			('${original}',2,'expansion','2027-01-09','Other option'),
+			('${original}',3,'renewal','2027-04-10','Later option'),
+			('${original}',4,'renewal','2027-03-02','Next renewal');
+		commit;`);
+	const [status, rows] = await save(user, path, {}, "GET");
+	assert.equal(status, 200);
+	assert.deepEqual(rows, [
+		{
+			lease_id: lease,
+			lease_version_id: original,
+			tenant_party_id: company,
+			tenant_name: "Example Birch Clinic",
+			address: "10 Example Road",
+			expiration_on: "2029-07-01",
+			notice_on: "2027-03-02",
+			days_left: 60,
+			renewed_by: null,
+		},
+	]);
+	const review = {
+		idempotency_key: randomUUID(),
+		client_id: company,
+		kind: "lease",
+		reason: "renewal",
+		owner: user.user,
+		phase: "research",
+		name: "Example reviewed renewal",
+		renews_lease_id: lease,
+		seen_lease_version_id: original,
+	};
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into lease_version (id,lease_id,version,document_id,expiration_on)
+			values ('${amended}','${lease}',2,'${document}','2028-01-01');
+		commit;`);
+	assert.equal((await save(user, "deals", review))[0], 409);
+	assert.partialDeepStrictEqual(await save(user, path, {}, "GET"), [
+		200,
+		[{ notice_on: null, lease_version_id: amended }],
+	]);
+	const current = {
+		...review,
+		seen_lease_version_id: amended,
+		idempotency_key: randomUUID(),
+	};
+	assert.equal(
+		(await save(user, "deals", { ...current, client_id: person }))[0],
+		409,
+	);
+	const [created, answer] = await save(user, "deals", current);
+	assert.equal(created, 201, JSON.stringify(answer));
+	assert.partialDeepStrictEqual(await save(user, "deals", current), [
+		200,
+		{ deal_id: answer.deal_id },
+	]);
+	assert.partialDeepStrictEqual(await save(user, path, {}, "GET"), [
+		200,
+		[{ renewed_by: { deal_id: answer.deal_id } }],
+	]);
+	assert.equal(
+		(
+			await save(user, "deals", { ...current, idempotency_key: randomUUID() })
+		)[0],
+		409,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select kind, status from critical_date where deal_id=$1",
+				[answer.deal_id],
+			)
+		).rows,
+		[{ kind: "lease_end", status: "proposed" }],
 	);
 });

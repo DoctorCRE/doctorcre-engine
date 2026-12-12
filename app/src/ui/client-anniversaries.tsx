@@ -357,3 +357,5 @@ export function mountClientAnniversaries(host: HTMLElement, { load }: Partial<Pi
   );
   return { dispose };
 }
+
+export { mountClientRenewals, renewalClient } from "./client-renewals.tsx";

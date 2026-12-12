@@ -40,6 +40,7 @@ import {
 import { SaveRefusal } from "../save.ts";
 import { latestChange, seenAnswer, unseenChanges } from "../seen-change.ts";
 import { UUID } from "../uuid.ts";
+import { leaseDecisions } from "./client-leases.ts";
 import { linkMarketAgent, marketClient } from "./national-market.ts";
 import { automaticPhaseReceipt, withinUndoWindow } from "./phase-receipt.ts";
 import { ENDED_PHASES, isLostDeal } from "./shared.ts";
@@ -84,7 +85,11 @@ const DEAL_OPENING = {
 	renews_lease_id: clearable(isUuid),
 };
 
-const NEW_DEAL = { ...DEAL_OPENING, client_id: isUuid };
+const NEW_DEAL = {
+	...DEAL_OPENING,
+	client_id: isUuid,
+	seen_lease_version_id: optional(isUuid),
+};
 const isPartyKind = (value: unknown): value is "person" | "company" =>
 	value === "person" || value === "company";
 const CONVERT_PROSPECT = {
@@ -236,8 +241,37 @@ async function saveNewDeal(
 	signedIn: boolean,
 ) {
 	if ("prospect_id" in request) return convertProspect(tx, request);
-	if (!("national_account_id" in request))
-		return addDeal(tx, request, signedIn);
+	if (!("national_account_id" in request)) {
+		if (!request.seen_lease_version_id) return addDeal(tx, request, signedIn);
+		const lease = request.renews_lease_id;
+		if (
+			!signedIn ||
+			!lease ||
+			request.reason !== "renewal" ||
+			request.kind !== "lease"
+		)
+			throw new SaveRefusal(
+				new Refusal(400, "invalid_field_value", {
+					fields: ["seen_lease_version_id"],
+				}),
+			);
+		// Different partners can have the same worklist open with different request keys.
+		await sql`select pg_advisory_xact_lock(hashtextextended(${lease}::uuid::text, 0))`.execute(
+			tx,
+		);
+		const current = await leaseDecisions(tx)
+			.where("l.lease_id", "=", lease)
+			.where("l.id", "=", request.seen_lease_version_id)
+			.where("l.party_id", "=", request.client_id)
+			.executeTakeFirst();
+		if (!current || current.renewed_by)
+			throw new SaveRefusal(new Refusal(409, "version_conflict"));
+		const created = await addDeal(tx, request, signedIn);
+		await sql`select propose_critical_dates(${created.deal_id}::uuid)`.execute(
+			tx,
+		);
+		return created;
+	}
 
 	const client_id = await marketClient(
 		tx,
