@@ -112,7 +112,24 @@ test('phone invoice keeps its title and actions in view while details scroll', a
   assert.equal(await deal.locator('svg.v2-icon').count(), 1);
   assert.equal(await deal.getAttribute('href'), '/deals?deal=demo-invoice-deal-4');
   await page.locator('#invoiceClient').getByText('Demo Invoicing Client', { exact: true }).waitFor();
-  const reminder = await page.getByRole('link', { name: 'Send reminder' }).getAttribute('href');
+  const eyebrow = await page.locator('#invoiceDetail .v2-pane-eyebrow').evaluate(node => {
+    const sample = document.createElement('span');
+    sample.style.color = 'var(--fg-1)';
+    node.append(sample);
+    const style = getComputedStyle(node);
+    const result = { weight: style.fontWeight, color: style.color, foreground: getComputedStyle(sample).color,
+      aboveAmount: node.getBoundingClientRect().bottom <= document.getElementById('invoiceDetailTitle').getBoundingClientRect().top };
+    sample.remove();
+    return result;
+  });
+  assert.equal(eyebrow.weight, '600');
+  assert.equal(eyebrow.color, eyebrow.foreground);
+  assert.equal(eyebrow.aboveAmount, true);
+  assert.match(await page.locator('#invoiceDueNote').innerText(), /^\d+ days? overdue$/);
+  assert.equal(await page.locator('#invoiceAgeLabel').isVisible(), false);
+  assert.equal(await page.locator('#invoiceAge').isVisible(), false);
+  assert.deepEqual(await page.locator('#invoiceTimeline dt').evaluateAll(nodes => nodes.map(node => node.dataset.step)), ['done', 'done', 'pending']);
+  const reminder = await page.getByRole('link', { name: 'Draft reminder' }).getAttribute('href', { timeout: 5000 });
   const draft = new URL(reminder, page.url());
   assert.equal(draft.pathname, '/doc-chats');
   assert.match(new URLSearchParams(draft.hash.slice(1)).get('question'), /Draft a payment reminder for the invoice for \$9,400.00/);
@@ -127,6 +144,31 @@ test('phone invoice keeps its title and actions in view while details scroll', a
   assert.deepEqual(await heading.boundingBox(), before);
   await close.click();
   assert.equal(await row.evaluate(node => node === document.activeElement), true);
+});
+test('due notes follow each selected invoice and paid invoices keep their payment age', async t => {
+  const data = invoiceTrackerFixture(today);
+  data.entries[0].due_on = '2026-10-03';
+  data.entries[1].due_on = today;
+  data.entries[2].due_on = null;
+  data.entries[3].due_on = '2026-10-01';
+  const { page } = await open(t, { data });
+  const note = page.locator('#invoiceDueNote');
+  for (const [name, text, overdue] of [
+    ['Demo Cedar Expansion', '1 day overdue', true],
+    ['Demo Harbor Renewal', 'due in 1 day', false],
+    ['Demo Oak Purchase', 'due today', false],
+  ]) {
+    await page.locator('[data-invoice]').filter({ hasText: name }).click();
+    assert.equal(await note.isVisible(), true);
+    assert.equal(await note.innerText(), text);
+    assert.equal(await note.evaluate(node => node.classList.contains('invoice-overdue')), overdue);
+  }
+  for (const name of ['Demo Bay Relocation', 'Demo Meadow Renewal', 'Demo River Renewal']) {
+    await page.locator('[data-invoice]').filter({ hasText: name }).click();
+    assert.equal(await note.isVisible(), false);
+  }
+  assert.equal(await page.locator('#invoiceAgeLabel').innerText(), 'Days to payment');
+  assert.equal(await page.locator('#invoiceAge').innerText(), '16');
 });
 for (const width of [1440, 390, 320]) test(`invoice layout and wide detail at ${width}px`, async t => {
   const { page, errors } = await open(t, { width }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

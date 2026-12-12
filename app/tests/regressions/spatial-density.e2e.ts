@@ -224,8 +224,8 @@ const budgets: Budget[] = [
     // The 96px aging strip and the 32px table heading sit above the rows (master spec 1.3).
     firstRecord: contentTop + 96 + 32,
     data: 30,
-    // The phone keeps 8px between controls and above the aging summary, leaving its first row at 391px.
-    phoneChrome: 47,
+    // Owner, Search and Filter share one row, putting the first invoice at 339px on an 844px screen.
+    phoneChrome: 41,
   },
 ];
 
