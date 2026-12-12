@@ -83,7 +83,7 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 .has-app-layout[data-prototype] .kanban { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); overflow: visible; min-width: 0; grid-auto-flow: row; grid-auto-columns: auto; }
 .has-app-layout .kanban-column, .has-app-layout .stage-column { min-width: 0; width: auto; }
 .has-app-layout .pipeline-layout { display: block; }
-.has-app-layout dialog:where(:not(.v2-sheet, .quick-switcher)) { max-width: none; width: min(1100px, calc(100vw - 32px)); box-sizing: border-box; }
+.has-app-layout dialog:where(:not(.v2-sheet, .quick-switcher, .quick-add)) { max-width: none; width: min(1100px, calc(100vw - 32px)); box-sizing: border-box; }
 .has-app-layout #recordPanel:not(main) { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(1100px, calc(100vw - 32px)); max-height: 85dvh; z-index: 1300; overflow: auto; background: var(--surface-1); color: var(--fg); box-shadow: 0 0 0 100vmax var(--scrim), var(--shadow-overlay); }
 .has-app-layout #recordPanel h2, .has-app-layout #recordPanel h3 { color: var(--fg); }
 .has-app-layout #recordPanel summary { color: var(--fg); }
@@ -103,7 +103,6 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 .has-app-layout[data-prototype] .kanban { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); overflow: visible; min-width: 0; grid-auto-flow: row; grid-auto-columns: auto; }
 .has-app-layout .kanban-column, .has-app-layout .stage-column { min-width: 0; width: auto; }
 .has-app-layout .pipeline-layout { display: block; }
-.has-app-layout dialog:where(:not(.v2-sheet, .quick-switcher)) { max-width: none; width: min(1100px, calc(100vw - 32px)); box-sizing: border-box; }
 .has-app-layout #recordPanel:not(main) { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(1100px, calc(100vw - 32px)); max-height: 85dvh; z-index: 1300; overflow: auto; background: var(--surface-1); color: var(--fg); box-shadow: 0 0 0 100vmax var(--scrim), var(--shadow-overlay); }
 .has-app-layout #recordPanel h2, .has-app-layout #recordPanel h3 { color: var(--fg); }
 .has-app-layout #recordPanel summary { color: var(--fg); }
@@ -289,30 +288,48 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
   box-sizing: border-box;
   width: min(24rem, calc(100vw - 2 * var(--space-3)));
   max-height: calc(100dvh - 2 * var(--space-3));
-  padding: var(--space-4);
+  overflow: hidden;
+  padding: 0;
   border: var(--hairline-width) solid var(--hairline-strong);
   border-radius: var(--radius-3);
   background: var(--surface-1);
   color: var(--fg);
   box-shadow: var(--shadow-overlay);
 }
-.quick-add::backdrop { background: var(--scrim); }
-.quick-add h2 { margin: 0 0 var(--space-3); font-size: var(--font-size-3); }
-.quick-add p { margin: var(--space-1) 0 var(--space-2); color: var(--fg-muted); }
-.quick-add button {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  margin: 0 0 var(--space-1);
-  padding: var(--space-2) var(--space-3);
-  border: var(--hairline-width) solid var(--hairline-strong);
-  border-radius: var(--radius-2);
-  background: var(--surface-2);
-  color: var(--fg);
-  text-align: start;
-  cursor: pointer;
+.quick-add[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  animation: v2-fade var(--duration-panel) var(--ease-out);
 }
-.quick-add button:disabled { color: var(--fg-muted); cursor: default; }
+:root[data-motion="reduced"] .quick-add[open] { animation-duration: var(--duration-fade); }
+@media (prefers-reduced-motion: reduce) {
+  .quick-add[open] { animation-duration: var(--duration-fade); }
+}
+.quick-add::backdrop { background: var(--scrim); }
+.quick-add h2 { margin: 0; font: var(--font-weight-strong) var(--font-size-title)/var(--line-height-title) var(--font-text); }
+.quick-add p { margin: 0; color: var(--fg-muted); overflow-wrap: anywhere; }
+.quick-add .v2-pane-band { padding: var(--space-3) var(--space-4); }
+.quick-add .v2-pane-band p { flex-basis: 100%; }
+.quick-add .v2-pane-body { padding: var(--space-2); overscroll-behavior: contain; }
+.quick-add .v2-pane-body p { padding: var(--space-2); }
+.quick-add .v2-pane-actions { justify-content: flex-end; padding: var(--space-2) var(--space-4); }
+.quick-add .quick-add-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  justify-content: stretch;
+  gap: var(--space-2);
+  inline-size: 100%;
+  min-block-size: max(36px, var(--touch));
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.quick-add-row svg:last-child { color: var(--fg-3); }
+.quick-add .v2-btn:focus-visible { outline-offset: -2px; }
+.quick-add form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-block-size: 0; }
+.quick-add form .v2-pane-body { padding-inline: var(--space-4); }
+.quick-add form .v2-pane-body p { padding-inline: 0; }
+.quick-add form p:empty { display: none; }
 .quick-add textarea {
   display: block;
   box-sizing: border-box;
@@ -384,7 +401,6 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; padding-inline: var(--space-2); }
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .app-shell-search kbd { margin-inline-start: auto; display: flex; align-items: center; font: inherit; font-size: var(--font-size-small); color: var(--fg-3); }
-.app-shell-search kbd::after { content: "K"; }
 #selfAvatarInitial::before { content: attr(data-initial); }
 .app-shell-search kbd .app-shell-icon, .app-refresh-icon { inline-size: 12px; block-size: 12px; }
 .app-shell-navigation { flex: 1; min-block-size: 0; overflow: auto; padding: 2px; scrollbar-width: thin; scroll-padding-block: var(--space-1); }
@@ -711,8 +727,16 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-phone-tab:active .app-shell-nav-mark { background-color: var(--pressed); }
   .app-phone-tab .app-shell-icon { inline-size: 20px; block-size: 20px; }
   .app-phone-tab .app-shell-icon path { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-  dialog.app-phone-more { block-size: 100dvh; inline-size: 100%; max-block-size: 100dvh; }
-  .app-phone-more h2 { margin: 0; font-size: var(--font-size-title); }
+  dialog.app-phone-more { overflow: hidden; }
+  .app-phone-more > .v2-pane-band { padding-block: 0; }
+  .app-phone-more > .v2-pane-band h2 { margin-block: 0; font-size: var(--font-size-title); }
+  .app-phone-more > .v2-pane-body { container-type: inline-size; padding-block: var(--space-2); overscroll-behavior: contain; }
+  .app-phone-more .app-shell-nav-group:last-child { margin-block-end: 0; }
+  .app-phone-more .app-shell-nav-group-label { grid-column: 1 / -1; padding-block-start: var(--space-1); }
+  .app-phone-more .app-shell-nav-label { overflow-wrap: anywhere; }
+  @container (min-width: 20rem) {
+    .app-phone-more .app-shell-nav-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .app-phone-more .app-shell-nav-row, .app-shell-account-menu .v2-menu-item { min-block-size: 44px; }
   html[data-first-paint] body:not(.has-app-layout) .app-shell-phone-title { display: block; position: fixed; inset: 0 136px auto var(--space-4); padding-block: var(--space-3); font-size: var(--font-size-title); }
   html[data-first-paint] body > .app-first-loading { margin-block-start: 52px; }

@@ -25,12 +25,17 @@ test("the fixture shell carries the same navigation and account actions across l
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
-  for (const width of [1440, 1280, 390]) {
+  for (const width of [1440, 1280, 390, 320]) {
     for (const theme of ["dark", "light"]) {
       await t.test(`${width} ${theme}`, async (t) => {
-        const phone = width === 390;
+        const phone = width < 761;
         const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone });
         t.after(() => page.close());
+        const mac = theme === "light";
+        await page.addInitScript(
+          (platform) => Object.defineProperty(navigator, "platform", { get: () => platform }),
+          mac ? "MacIntel" : "Win32",
+        );
         await page.addInitScript((theme) => {
           localStorage.setItem(
             "doctorcre.visual-preferences",
@@ -61,11 +66,35 @@ test("the fixture shell carries the same navigation and account actions across l
             "Ask Doc",
             "More",
           ]);
-          await bar.getByRole("button", { name: "More" }).click();
+          const moreButton = bar.getByRole("button", { name: "More" });
+          await moreButton.tap();
           const more = page.getByRole("dialog", { name: "More destinations" });
           assert.deepEqual(await more.locator(".app-shell-nav-label").allTextContents(), desktopDestinations);
+          await animationsSettled(page);
+          if (width === 390) {
+            const sheet = await more.boundingBox();
+            assert.ok(sheet && sheet.height < 844, "More fits its destinations on a wider phone");
+          }
+          const boxes = await more
+            .getByRole("link")
+            .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().toJSON()));
+          assert.ok(boxes.every(({ height, width }) => height >= 44 && width >= 44));
+          assert.equal(boxes[0].y === boxes[1].y, width === 390);
+          const close = more.getByRole("button", { name: "Close" });
+          await close.focus();
+          await page.keyboard.press("Tab");
+          assert.equal(
+            await more.getByRole("link", { name: "Home" }).evaluate((node) => node === document.activeElement),
+            true,
+          );
+          await page.keyboard.press("Tab");
+          assert.equal(
+            await more.getByRole("link", { name: "Calendar" }).evaluate((node) => node === document.activeElement),
+            true,
+          );
           await page.keyboard.press("Escape");
           assert.equal(await more.isVisible(), false);
+          assert.equal(await moreButton.evaluate((node) => node === document.activeElement), true);
         } else {
           assert.deepEqual(await primary.locator(".app-shell-nav-label").allTextContents(), desktopDestinations);
           assert.equal(await page.getByRole("button", { name: "More" }).isVisible(), false);
@@ -76,6 +105,11 @@ test("the fixture shell carries the same navigation and account actions across l
           await page.reload();
           await page.locator(".settings-nav").waitFor();
           assert.equal((await rail.boundingBox())?.width, width === 1440 ? 52 : 232);
+          if (width === 1440) await page.keyboard.press("ControlOrMeta+Backslash");
+          const hint = page.getByRole("button", { name: "Search and quick switcher" }).locator("kbd");
+          assert.equal(await hint.isVisible(), true);
+          assert.equal(await hint.textContent(), mac ? "K" : "Ctrl+K");
+          assert.equal(await hint.locator("svg").isVisible(), mac);
         }
 
         const account = page.getByRole("button", { name: /account and settings/i });
@@ -106,12 +140,18 @@ test("the fixture shell carries the same navigation and account actions across l
         await page.keyboard.press("Escape");
         assert.equal(await menu.isVisible(), false);
 
-        await page.keyboard.press("ControlOrMeta+K");
+        await page.keyboard.press(mac ? "Meta+K" : "Control+K");
         const switcher = page.getByRole("dialog", { name: "Quick switcher" });
         await switcher.getByRole("combobox", { name: "Jump to" }).fill("Calendar");
         assert.equal(await switcher.getByRole("option", { name: /Calendar/ }).isVisible(), true);
         await page.keyboard.press("Escape");
         assert.equal(await page.locator("#appToday, #appTodayToggle").count(), 0);
+        if (width === 320) {
+          await page.getByRole("button", { name: "More", exact: true }).tap();
+          const more = page.getByRole("dialog", { name: "More destinations" });
+          await more.getByRole("link", { name: "Territory Radar" }).tap();
+          await page.waitForURL("**/territory-radar");
+        }
       });
     }
   }

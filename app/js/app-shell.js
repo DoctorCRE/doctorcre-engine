@@ -143,6 +143,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   toggle.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
   toggle.title = mac ? 'Search (⌘K)' : 'Search (Ctrl+K)';
   toggle.append(...Array.from(search.childNodes, (node) => node.cloneNode(true)));
+  if (!mac) toggle.querySelector('kbd').textContent = 'Ctrl+K';
   if (search.hasAttribute("aria-current")) toggle.setAttribute("aria-current", "page");
   search.replaceWith(toggle);
   const { picker, plus } = mountShellQuickAdd(root, pathname);
