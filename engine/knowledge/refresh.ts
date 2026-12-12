@@ -83,7 +83,7 @@ type Due = {
 	sources: KnowledgeSource[];
 };
 
-export function groupDueFacts(due: readonly Due[]) {
+function groupDueFacts(due: readonly Due[]) {
 	const groups = new Map<string, KnowledgeRefreshGroup>();
 	for (const { fact, loan_program, sources } of due)
 		for (const source of sources) {
@@ -141,7 +141,7 @@ function pendingCorrections(db: Transaction<DB>, itemIds: string[]) {
 		.then(({ rows }) => rows);
 }
 
-export async function readKnowledgeRefresh(
+async function readKnowledgeRefresh(
 	db: Transaction<DB>,
 ): Promise<KnowledgeRefresh> {
 	const rows = await staleRevisions(db)
