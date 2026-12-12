@@ -7,6 +7,7 @@ import {
 } from "../../shared/lead-management.ts";
 import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
 import { contactHolds } from "../contact-holds.ts";
+import { currentLeadPractice, leadSpecialty } from "../leads/board.ts";
 import type { DB } from "../next-database.d.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
@@ -23,6 +24,8 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 	const { rows } = await sql<{
 		id: string;
 		name: string;
+		practice_name: string | null;
+		specialty: string | null;
 		city: string | null;
 		npi: string | null;
 		estimated_lease_on: string | null;
@@ -32,8 +35,11 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 		created_at: string;
 	}>`
 		select p.id, p.name, p.city, p.npi, p.how_found, p.created_at,
-			r.estimated_lease_on::text, r.lease_estimate_source, r.segment
+			r.estimated_lease_on::text, r.lease_estimate_source, r.segment,
+			practice.name as practice_name, specialty.label as specialty
 		from party p join party_role r on r.party_id = p.id and r.role = 'lead'
+		left join ${currentLeadPractice} practice on practice.person_id = p.id
+		left join ${leadSpecialty} specialty on specialty.person_id = p.id
 		where p.id = coalesce((select survivor_id from merged_party where id = ${id}), ${id}::uuid)
 		limit 1
 	`.execute(tx);
@@ -310,7 +316,7 @@ export async function leadProfile(
 		candidate_id: candidateId,
 		party_id: partyId,
 		name: party?.name ?? candidate?.name,
-		practice_name: facts.practice_name,
+		practice_name: facts.practice_name ?? party?.practice_name ?? null,
 		play_category: facts.play_category,
 		vertical: facts.vertical,
 		county: facts.county,
@@ -318,7 +324,7 @@ export async function leadProfile(
 		state: facts.state,
 		license: field("license", "license_number"),
 		npi: normalizeNpi(party?.npi ?? field("npi")),
-		specialty: field("specialty", "taxonomy_label"),
+		specialty: field("specialty", "taxonomy_label") ?? party?.specialty ?? null,
 		estimated_lease_on,
 		lease_estimate_source:
 			party?.lease_estimate_source ?? candidate?.lease_estimate_source ?? null,

@@ -70,6 +70,7 @@ import {
 } from "./doc-link";
 import { ApprovalDetails, type ApprovalScope, approvalScope } from "./doc-link-settings";
 import { type AnswerTable, answerBlocks, DocMarkdown, sourceLinks } from "./doc-markdown";
+import { MistakeButton } from "./doc-mistake-button.tsx";
 import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
 import { docWorkflowList, type QuickAction, useDocQuickActions, type WorkflowLaunch } from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
@@ -1880,11 +1881,11 @@ function AnswerTableBlock({ table }: { table: AnswerTable }) {
 function DocReply({
   text,
   sources = [],
-  owned = false,
+  turnId,
 }: {
   text: string | null;
   sources?: readonly { href?: string | null }[];
-  owned?: boolean;
+  turnId?: string;
 }) {
   const rendered = useRef<HTMLDivElement>(null);
   const links = sourceLinks(sources);
@@ -1900,13 +1901,14 @@ function DocReply({
         )}
       </div>
     );
-  return owned ? (
+  return turnId ? (
     <div className="doc-chat__speech">
       <div className="doc-chat__speaker-row">
         <p className="doc-chat__speaker" data-speaker="doc">
           Doc
         </p>
         {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
+        {text && <MistakeButton turn={turnId} />}
       </div>
       {answer}
     </div>
@@ -6700,7 +6702,7 @@ function DocChat() {
                       )}
                       {turn.answer ? (
                         <>
-                          <DocReply text={turn.answer.text} sources={turn.answer.sources} owned />
+                          <DocReply text={turn.answer.text} sources={turn.answer.sources} turnId={turn.id} />
                           {ready && answer?.follow_ups?.length ? (
                             <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
                               {[...new Set(answer.follow_ups)].map((suggestion) => (

@@ -11,7 +11,11 @@ import {
 	withoutKnowledgeDraftContext,
 } from "./doc-knowledge-draft.ts";
 import { decideLocalFiling, recordDocDealRefusal } from "./doc-local-filing.ts";
-import { readCanonicalDocMail } from "./doc-mail.ts";
+import {
+	type DocMailExcerpt,
+	docMailExcerpt,
+	readCanonicalDocMail,
+} from "./doc-mail.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
 	docPlanLineId,
@@ -26,6 +30,7 @@ import {
 import {
 	assertDraftReadable,
 	docEvidenceAccess,
+	needsDocEvidenceAccess,
 	replyBasis,
 	replyTarget,
 } from "./doc-reply-evidence.ts";
@@ -96,7 +101,7 @@ type Draft = {
 	status: string;
 	subject: string;
 	body: string;
-	email: { subject: string; body: string; sender_name: string | null };
+	email: DocMailExcerpt & { subject: string; sender_name: string | null };
 };
 export async function readDocDraft(
 	tx: Transaction<DB>,
@@ -108,7 +113,7 @@ export async function readDocDraft(
 		rows: [draft],
 	} = await sql<Draft>`
 		select d.id, m.activity_id, m.user_id as mailbox_user_id, d.revision, d.status, d.subject, d.body,
-			jsonb_build_object('subject', e.subject, 'body', left(e.body, 2000), 'sender_name', e.sender_name) as email
+			jsonb_build_object('subject', e.subject, 'sender_name', e.sender_name) || ${docMailExcerpt} as email
 		from reply_draft d join email_mailbox m on (m.activity_id, m.user_id) = (d.email_activity_id, d.owner_user_id)
 		join email e on e.activity_id = m.activity_id
 		where d.id = ${target.id} and m.user_id = ${owner}
@@ -238,6 +243,11 @@ export async function confirmDocSave(
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
 			if (turn.confirmation_key) return fail(409, "already_confirmed");
+			if (
+				needsDocEvidenceAccess(turn.answer) &&
+				!(await docEvidenceAccess(tx, turn.owner_user_id, turn)).safe
+			)
+				return fail(404, "not_found");
 			const markConfirmed = async () => {
 				await sql`update doc_turn set confirmation_key = ${idempotency_key}
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER}`.execute(tx);
@@ -337,8 +347,6 @@ export async function confirmDocSave(
 					await saveDocRecord(tx, turn.answer, edits, idempotency_key),
 				);
 			if (proposal.kind === "reply_draft") {
-				const access = await docEvidenceAccess(tx, turn.owner_user_id, turn);
-				if (!access.safe) return fail(404, "not_found");
 				const { subject, body } = readDocEdits(revisionEdits, edits);
 				// The draft's origin trigger checks the turn's key before the insert.
 				await markConfirmed();

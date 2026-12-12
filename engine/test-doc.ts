@@ -603,11 +603,10 @@ async function claimOpinion(
 	>();
 }
 
-async function opinionTool(
+async function opinionMcp(
 	credential: string,
 	claim_id: string,
-	name: string,
-	args: object,
+	call?: { name: string; arguments: object },
 ) {
 	const response = await mac.request(
 		"/mcp",
@@ -622,13 +621,34 @@ async function opinionTool(
 			body: JSON.stringify({
 				jsonrpc: "2.0",
 				id: 1,
-				method: "tools/call",
-				params: { name, arguments: args },
+				method: call ? "tools/call" : "tools/list",
+				params: call,
 			}),
 		},
 		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
 	);
 	assert.equal(response.status, 200);
+	return response;
+}
+
+export async function opinionTools(credential: string, claim: string) {
+	const response = await opinionMcp(credential, claim);
+	const { result } = await response.json<{
+		result: { tools: { name: string }[] };
+	}>();
+	return result.tools.map(({ name }) => name);
+}
+
+async function opinionTool(
+	credential: string,
+	claim_id: string,
+	name: string,
+	args: object,
+) {
+	const response = await opinionMcp(credential, claim_id, {
+		name,
+		arguments: args,
+	});
 	const { result } = await response.json<{
 		result: { isError?: boolean; content: { text: string }[] };
 	}>();
