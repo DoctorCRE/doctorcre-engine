@@ -8216,10 +8216,12 @@ insert into deal (id, name, owner_user_id) values
 	('${DIED}', 'Example Reopened Deal', '${USER}'), ('${TEAMMATES}', 'Example Teammate Deal', '${TEAMMATE}'),
 	('${THIRD}', 'Example Third Deal', '${USER}');
 insert into deal_phase_change values
-	('${FIRST}', '2019-03-01T15:00:00+00:00', 'closed', null), ('${SECOND}', '2019-09-01T15:00:00+00:00', 'closed', null),
+	('${FIRST}', '2019-03-01T15:00:00+00:00', 'closed', null), ('${SECOND}', '2026-02-01T15:00:00+00:00', 'closed', null),
 	('${DIED}', '2025-01-01T15:00:00+00:00', 'closed', null), ('${DIED}', '2025-06-01T15:00:00+00:00', 'dead', 'Example fell through'),
 	('${TEAMMATES}', '2025-03-01T15:00:00+00:00', 'closed', null), ('${THIRD}', '2026-02-01T15:00:00+00:00', 'closed', null);
 `;
+const TIER_BOUNDARY = `${LADDER}; ${CLOSED_DEALS};
+	insert into commission (deal_id, gross) values ('${SECOND}', 10000), ('${THIRD}', 20000)`;
 const split = async (deal: string) =>
 	(
 		await db.query(
@@ -8249,6 +8251,75 @@ test("each user's share comes from their ladder, by their lifetime count of clos
 			},
 		]);
 	}));
+
+test("a reopened deal leaves the ladder and a genuine reclose takes a new place", () =>
+	rolledBack(async () => {
+		await db.query(`${TIER_BOUNDARY};
+			insert into deal_phase_change values ('${SECOND}', '2026-02-03', 'legal', null)`);
+		assert.deepEqual(await split(SECOND), [
+			{ kind: "closing_user", party_id: USER, share: null, amount: null },
+			{ kind: "partner", party_id: TEAMMATE, share: null, amount: null },
+		]);
+		assert.deepEqual(await split(THIRD), [
+			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "18000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "2000.00" },
+		]);
+
+		await db.query(`insert into deal_phase_change values
+			('${SECOND}', '2026-02-05', 'closed', null),
+			('${THIRD}', '2026-02-06', 'closed', 'Example later installment')`);
+		assert.deepEqual(await split(SECOND), [
+			{ kind: "closing_user", party_id: USER, share: 0.7, amount: "7000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "3000.00" },
+		]);
+		assert.deepEqual(await split(THIRD), [
+			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "18000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "2000.00" },
+		]);
+	}));
+
+test("the commission order migration corrects existing splits and preserves view access on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const view = `select oid, relowner, relacl, pg_get_viewdef(oid) as definition
+		from pg_class where oid = 'commission_split'::regclass`;
+	const [fresh] = (await legacy.db.query(view)).rows;
+	await legacy.db.query(await readSchema("add-deal-invoice-occurrence.sql"));
+	await legacy.db.query(`begin; ${asJob("old_system")}; ${USERS}; ${asUser(USER)};
+		insert into phase values ('dead', 'Dead');
+		${TIER_BOUNDARY};
+		insert into deal_phase_change values ('${SECOND}', '2026-04-01', 'closed', 'Example later installment');
+		commit`);
+	const closingShares = async () => {
+		await legacy.db.query("set role engine_reader");
+		try {
+			return (
+				await legacy.db.query(`select deal_id, share::float8, amount::text from commission_split
+					where kind = 'closing_user' order by deal_id`)
+			).rows;
+		} finally {
+			await legacy.db.query("reset role");
+		}
+	};
+	assert.deepEqual(await closingShares(), [
+		{ deal_id: SECOND, share: 0.7, amount: "7000.00" },
+		{ deal_id: THIRD, share: 0.9, amount: "18000.00" },
+	]);
+	const migration = await readSchema("stabilize-commission-order.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(
+			(await legacy.db.query(view)).rows,
+			[fresh],
+			`migration run ${run}`,
+		);
+		assert.deepEqual(await closingShares(), [
+			{ deal_id: SECOND, share: 0.9, amount: "9000.00" },
+			{ deal_id: THIRD, share: 0.7, amount: "14000.00" },
+		]);
+	}
+});
 
 test("a deal's own split overrides the ladder, and the amounts add up to the gross to the cent", () =>
 	rolledBack(async () => {
@@ -9861,6 +9932,29 @@ const APPLY_RESEND = `update invoice_email set status = 'applied' where id = '${
 
 const APPLY_INVOICE = `update invoice_email set status = 'applied' where id = '${INVOICE}'`;
 const UNDO_INVOICE = `update invoice_email set status = 'undone' where id = '${INVOICE}'`;
+
+test("an invoice on a closed deal and its undo preserve both deals' commission splits", () =>
+	rolledBack(async () => {
+		const setup = `${TIER_BOUNDARY};
+			${payment({ id: INVOICE_PAYMENT, deal_id: SECOND })};
+			${invoiceEmail({ deal_id: SECOND })}; ${CHECK_AT_COMMIT}`;
+		for (const step of [setup, APPLY_INVOICE, UNDO_INVOICE]) {
+			await db.query(step);
+			assert.deepEqual(await split(SECOND), [
+				{ kind: "closing_user", party_id: USER, share: 0.9, amount: "9000.00" },
+				{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "1000.00" },
+			]);
+			assert.deepEqual(await split(THIRD), [
+				{
+					kind: "closing_user",
+					party_id: USER,
+					share: 0.7,
+					amount: "14000.00",
+				},
+				{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "6000.00" },
+			]);
+		}
+	}));
 
 // biome-ignore format: one row per refusal
 const INVOICE_REFUSALS: Case[] = [

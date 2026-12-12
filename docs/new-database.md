@@ -156,6 +156,10 @@ Compare post observations at seven days after publication so older posts do not 
 
 Record installment invoices and receipts as they occur. Record the commission gross once it is known. Each partner's share follows their own commission ladder and any applicable approved arrangement. A fee counts as fully received once the recorded installments cover the gross and each has a receipt. Preserve the terms that establish entitlement and the invoice or receipt that establishes what happened.
 
+Each partner's lifetime ladder counts deals that are currently closed. A deal takes its place when its current closed period starts. Later invoice entries and undos that leave the deal closed keep that place. A reopened deal drops out of the count and takes a new place if it closes again. Deals with the same close time sort by deal ID.
+
+On existing databases, apply the commission order migration after the invoice occurrence migration. It recalculates splits when read using the existing phase history. [Commission order migration](../schema/stabilize-commission-order.sql) · [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql)
+
 ### Invoices found in email
 
 An email or attachment is evidence of an invoice; that evidence does not prove payment. File it against the exact deal and payment only when identifiable. Automatic matching requires exactly one installment with the mail date or with no invoice day. Let a partner settle ambiguity and keep the source visible. Keep missing amounts distinct from zero, and show known partial totals as partial. Close dates, invoice trigger dates, sent dates and received dates describe different events. [Invoices screen](screens/invoices.md) · [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql)
