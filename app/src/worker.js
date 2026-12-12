@@ -408,7 +408,7 @@ const ENGINE_READS = new Map([
     args: { query: isString }, accepts: ({ query }) => Boolean(query?.trim()) }],
   // Without the workspace the old tool answers Home's legacy board, which the engine does not serve.
   ['lead-board', { path: '/api/engine/leads', accepts: ({ workspace }) => workspace === 'leads',
-    args: { workspace: isString, lead_id: isString, correspondence_cursor: isObject, stage_history_cursor: isString } }],
+    args: { workspace: isString, group: isString, lead_id: isString, correspondence_cursor: isObject, stage_history_cursor: isString } }],
   ['quiet-follow-ups', { path: '/api/engine/quiet-follow-ups', args: { lead_days: Number.isFinite, vendor_days: Number.isFinite, owner_slug: isString } }],
   ['list-practice-origination', { path: '/api/engine/reasons-to-reach-out', args: { limit: Number.isFinite, before_id: isString } }],
   [HOME_TODAY, { path: HOME_TODAY }],

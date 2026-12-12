@@ -20,6 +20,8 @@ export async function chooseFilter(page, filter, value) {
 
 export async function routeLeads(page, {
   getBoard = workspace,
+  getGroupedBoard,
+  leadCounts,
   getQuiet = emptyQuietFollowUps,
   getReasons = () => ({ ok: true, contract: 'practice-origination.v1', cards: [], coverage: [], next_cursor: null, outreach_started: false }),
   getDetail = row => detail(row),
@@ -31,7 +33,7 @@ export async function routeLeads(page, {
 } = {}) {
   async function readBoard(args) {
     onRead();
-    const board = await getBoard();
+    const board = await (args.group && getGroupedBoard ? getGroupedBoard(args.group) : getBoard());
     if (!args.lead_id) return board;
     if (args.correspondence_cursor) args.correspondence_cursor = JSON.parse(args.correspondence_cursor);
     return { ...board, detail: await getDetail(board.leads.find(row => row.id === args.lead_id), args) };
@@ -52,6 +54,7 @@ export async function routeLeads(page, {
           const { pathname, searchParams } = new URL(request.url);
           if (pathname === '/auth/session')
             return Response.json({ actor: { slug: actor }, csrf_token: 'synthetic-test-token' });
+          if (pathname === '/api/engine/leads/counts' && leadCounts) return Response.json(leadCounts);
           if (pathname === '/api/engine/leads') return Response.json(await readBoard(Object.fromEntries(searchParams)));
           if (pathname === '/api/engine/quiet-follow-ups') return Response.json(await getQuiet());
           if (pathname === '/api/engine/reasons-to-reach-out')

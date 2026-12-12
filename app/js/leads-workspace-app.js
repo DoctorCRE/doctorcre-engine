@@ -217,6 +217,12 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     return null;
   };
   const params = new URL(win.location.href).searchParams;
+  const groupLabels = new Map([["hot-leads", "Hot Leads"], ["engaged", "Engaged"], ["etl-sent", "ETL Sent"]]);
+  const routeGroup = () => {
+    const key = new URLSearchParams(win.location.search).get("group");
+    return groupLabels.has(key) ? key : null;
+  };
+  let group = routeGroup();
   const initialRoute = parseLeadRoute(win.location.search);
   const leadRef = initialRoute?.id ?? null, activity = params.get("activity"), step = params.get("step");
   const stepId = step && UUID.test(step) ? step.toLowerCase() : null;
@@ -524,9 +530,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("ul", { "class": "lead-rows", "role": "list" }, rows.map(({ lead, attention }) => row(lead, key, attention.badge))),
     ) : "";
   }
-  const listView = () => state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
+  const listView = () => Boolean(group) || state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
   // The board's five lanes leave Nurture to List and the Stage filter, so the board counts only what it shows.
-  const viewLeads = shown => (state.view === "list" || state.filters.stage)
+  const viewLeads = shown => (group || state.view === "list" || state.filters.stage)
     ? shown
     : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
@@ -553,6 +559,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         render();
         $("leadSearch").focus({ preventScroll: true });
       });
+    } else if (!shown.length && group) {
+      board.replaceChildren(fragment(el("div", { "class": "filtered-empty" }, el("p", null, `No leads in ${groupLabels.get(group)}.`))));
     } else if (!shown.length) {
       board.replaceChildren(fragment(el("div", { "class": "filtered-empty" },
         el("p", null, "No active leads are on the board."),
@@ -611,6 +619,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // Chosen filters show as chips in the band; each one clears with its own remove button.
   function paintFilterChips() {
     const chosen = [
+      ["group", groupLabels.get(group)],
       ["market", state.filters.market],
       ["specialty", state.filters.specialty],
       ["stage", state.filters.stage && stageLabel(state.filters.stage)],
@@ -637,8 +646,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const boardScroll = $("leadBoard").querySelector(".stage-columns")?.scrollLeft || 0;
     const laneScroll = new Map([...$("leadBoard").querySelectorAll(".stage-column[data-stage]")].map(node => [node.dataset.stage, node.scrollTop]));
     const leads = state.board?.leads || [];
-    const owners = ownerOrder(leads.filter(eligibleLead).map(l => l.owner));
-    const markets = [...new Set(leads.filter(eligibleLead).map(marketKey))].sort();
+    const owners = ownerOrder([...leads.filter(eligibleLead).map(l => l.owner),
+      group && state.filters.owner !== "unclaimed" && state.filters.owner]);
+    const markets = [...new Set([...leads.filter(eligibleLead).map(marketKey), group && state.filters.market].filter(Boolean))].sort();
     const specialties = [...new Set([...leads.filter(eligibleLead).map(specialtyKey), state.filters.specialty].filter(Boolean))].sort();
     if (state.board && state.filters.owner !== "unclaimed" && !owners.includes(state.filters.owner)) state.filters.owner = "";
     if (state.board && !markets.includes(state.filters.market)) state.filters.market = "";
@@ -685,6 +695,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const nurture = matching.length - shown.length;
     $("showNurture").hidden = !resultsReady || !nurture;
     $("showNurture").textContent = `${nurture} in Nurture`;
+    $("leadView").hidden = Boolean(group);
     for (const control of $("leadView").querySelectorAll("[data-lead-view]")) control.setAttribute("aria-pressed", String(control.dataset.leadView === state.view));
     paintFilterChips();
 
@@ -940,7 +951,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     paintWriteControls();
     $("leadBoard").setAttribute("aria-busy", "true");
     // The board read rides the same session cookie, so it starts beside the identity check; nothing renders until both agree.
-    const workspace = client.getWorkspace().then(response => ({ response }), error => ({ error }));
+    const workspace = client.getWorkspace(group).then(response => ({ response }), error => ({ error }));
     try {
       const actor = await client.getActor();
       if (epoch !== state.epoch) return;
@@ -971,6 +982,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     } finally {
       finishLeadRefresh(epoch);
     }
+  }
+  function loadGroup(nextGroup) {
+    group = nextGroup;
+    state.board = null;
+    state.readFailed = false;
+    const loaded = refresh();
+    render();
+    return loaded;
   }
   function historySummary(detail, kind) {
     const page = detail[`${kind}_page`];
@@ -1854,8 +1873,16 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   $("leadChips").addEventListener("click", event => {
     const control = event.target.closest("[data-chip]");
     if (!control) return;
-    state.filters[control.dataset.chip] = "";
-    render();
+    const key = control.dataset.chip;
+    if (key === "group") {
+      const next = new URL(win.location.href);
+      next.searchParams.delete("group");
+      win.history.replaceState(win.history.state, "", next);
+      void loadGroup(null);
+    } else {
+      state.filters[key] = "";
+      render();
+    }
     $("leadFilter").focus({ preventScroll: true });
   });
   $("showNurture").addEventListener("click", () => { state.filters.stage = "nurture_drip"; render(); });
@@ -1951,7 +1978,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     closeDetailFromUser();
   };
   doc.addEventListener("keydown", onNonModalEscape);
-  const onPopstate = () => {
+  const onPopstate = async () => {
+    const nextGroup = routeGroup();
+    if (nextGroup !== group) await loadGroup(nextGroup);
     const route = parseLeadRoute(win.location.search);
     if (!route) {
       if ($("leadDetail").open) {

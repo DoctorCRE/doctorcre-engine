@@ -1,10 +1,11 @@
 import { Hono } from "hono";
-import type {
-	LeadDetail,
-	LeadWorkspace,
-	NextLeadDetail,
-	NextLeadWorkspace,
-	QuietFollowUps,
+import {
+	LEAD_GROUPS,
+	type LeadDetail,
+	type LeadWorkspace,
+	type NextLeadDetail,
+	type NextLeadWorkspace,
+	type QuietFollowUps,
 } from "../../shared/leads.ts";
 import {
 	answer,
@@ -34,6 +35,7 @@ type NextLeadWorkspaceRead = NextLeadWorkspace & {
 
 const BOARD_FIELDS = [
 	"workspace",
+	"group",
 	"lead_id",
 	"correspondence_cursor",
 	"stage_history_cursor",
@@ -49,7 +51,7 @@ export const leads = new Hono<
 leads.get("/leads", async (c) => {
 	const params = new URL(c.req.url).searchParams;
 	const refused = checkFields(params, BOARD_FIELDS, {
-		vocabularies: { workspace: ["leads"] },
+		vocabularies: { workspace: ["leads"], group: LEAD_GROUPS },
 		objects: { correspondence_cursor: ["occurred_at", "id"] },
 	});
 	if (refused) return refuse(c, refused);
@@ -57,11 +59,13 @@ leads.get("/leads", async (c) => {
 	// The old refusal of a cursor was not public, so it answered generically.
 	if (!cursors) return refuse(c, new Refusal(400, "unhandled_verb_failure"));
 	const leadId = params.get("lead_id");
-	if (c.env.LEADS_READ_SCHEMA === "next")
+	const group = LEAD_GROUPS.find((key) => key === params.get("group"));
+	if (group || c.env.LEADS_READ_SCHEMA === "next")
 		return answerNextRead(c, "lead-board", async (db) => {
-			const board = leadId
-				? await readNextLeadDetail(db, leadId, cursors)
-				: await readNextLeadBoard(db);
+			const board =
+				leadId && !group
+					? await readNextLeadDetail(db, leadId, cursors)
+					: await readNextLeadBoard(db, group);
 			return "error" in board
 				? new Refusal(422, "unhandled_verb_failure")
 				: (board satisfies NextLeadWorkspaceRead);
