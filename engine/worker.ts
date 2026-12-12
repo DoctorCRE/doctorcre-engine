@@ -37,6 +37,7 @@ import {
 	leaseExtractions,
 	leaseSaves,
 } from "./deals/lease-intake.ts";
+import { marketSurvey } from "./deals/market-survey.ts";
 import { marketTerms } from "./deals/market-terms.ts";
 import { nationalAccounts } from "./deals/national-accounts.ts";
 import {
@@ -297,6 +298,7 @@ partnerApi.route("/api/engine", introductions);
 partnerApi.route("/api/engine", propertySearch);
 partnerApi.route("/api/engine", clientLeases);
 partnerApi.route("/api/engine", clientDeals);
+partnerApi.route("/api/engine", marketSurvey);
 partnerApi.route("/api/engine", marketTerms);
 partnerApi.route("/api/engine", closingAnniversaries);
 partnerApi.route("/api/engine", prospectReads);

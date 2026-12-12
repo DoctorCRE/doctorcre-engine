@@ -17,6 +17,7 @@ import {
 } from "./deal-command-center-model.ts";
 import { deviceTextDraft, docQuestionDraft } from "./device-text.ts";
 import { DocMarkdown, sourceLinks } from "./doc-markdown.tsx";
+import { DealSurvey } from "./market-survey.tsx";
 
 /** Types a question into Ask Doc's composer under the deal, for the partner to send. */
 export function writeDealQuestion(actor: string, dealId: string, question: string) {
@@ -25,6 +26,7 @@ export function writeDealQuestion(actor: string, dealId: string, question: strin
 
 /** The Deal Detail handlers the Command Center calls; the page owns every write and dialog. */
 export type CommandCenterPorts = {
+  request?: DealDocPorts["request"];
   editDeal(): void;
   draftEmail(step: StepView | null): void;
   logUpdate(step: StepView | null): void;
@@ -660,7 +662,16 @@ function EmptyTabs({ view, ports }: { view: CommandCenter; ports: CommandCenterP
   ) : null;
 }
 
-function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+function Properties({
+  view,
+  ports,
+  input,
+}: {
+  view: CommandCenter;
+  ports: CommandCenterPorts;
+  input: CommandCenterInput;
+}) {
+  const [surveyOpen, setSurveyOpen] = useState(false);
   const { cards, summary, canCompare } = view.properties;
   // With nothing linked, the panel is one line so the plan keeps the room.
   if (!cards.length)
@@ -679,12 +690,23 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
         <h2 id="dcc-properties-heading">Properties and offers</h2>
         {summary && <span className="dcc-caption">{summary}</span>}
         <EmptyTabs view={view} ports={ports} />
+        {ports.request && !!input.properties?.length && (
+          <button
+            className="dcc-link"
+            type="button"
+            aria-expanded={surveyOpen}
+            onClick={() => setSurveyOpen(!surveyOpen)}
+          >
+            Market survey
+          </button>
+        )}
         {canCompare && (
           <button className="dcc-link" type="button" onClick={ports.compareOffers}>
             Compare LOIs
           </button>
         )}
       </div>
+      {surveyOpen && ports.request && <DealSurvey input={input} request={ports.request} />}
       <div className="dcc-offers">
         {cards.map((card) => (
           <button
@@ -934,7 +956,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
           <Stand view={view} ports={ports} />
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}
-          <Properties view={view} ports={ports} />
+          <Properties view={view} ports={ports} input={input} />
         </section>
         <Rail view={view} ports={ports} />
       </div>
