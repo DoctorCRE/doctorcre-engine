@@ -92,8 +92,14 @@ function docFit(browser: Browser) {
     const lastBox = box([...document.querySelectorAll(".doc-chat__turns > li")].at(-1));
     const composerBox = box(composer);
     const panes = [pane, rail, context?.querySelector(".v2-pane-body")];
-    const times = [...(rail?.querySelectorAll(":scope > ul > li time") ?? [])].filter((node) => node.checkVisibility());
-    const marks = [...(rail?.querySelectorAll(".doc-chat__chat-mark[data-mark]") ?? [])];
+    // Unselected rows reclaim the menu column and align on one time/mark edge; the selected row clears its visible menu.
+    const times = [...(rail?.querySelectorAll(":scope > ul > li:not(:has(> .v2-row.is-selected)) time") ?? [])].filter(
+      (node) => node.checkVisibility(),
+    );
+    const marks = [
+      ...(rail?.querySelectorAll(":scope > ul > li:not(:has(> .v2-row.is-selected)) .doc-chat__chat-mark[data-mark]") ??
+        []),
+    ];
     const topStrip = pane ? getComputedStyle(pane, "::after").content : "";
     const lastRow = [...(rail?.querySelectorAll(":scope > ul > li") ?? [])].at(-1);
     let railTail = 0;
@@ -205,10 +211,13 @@ for (const state of ["new", "full"] as const)
       expect(fit.headerRow, report).toBe(true);
       expect(fit.chrome, report).toBeLessThanOrEqual(49);
       expect(fit.columnTops, report).toHaveLength(1);
-      // From 1280px the rail is 280px, and the thread reads at 720px wherever it has room.
+      // From 1280px the rail stays between 280px and 352px, and the thread reads at 720px wherever it has room.
       expect(fit.toolbarInBand, report).toBe(true);
       expect(fit.measure, report).toBeLessThanOrEqual(720);
-      if (viewport.width >= 1280) expect(fit.rail, report).toBe(280);
+      if (viewport.width >= 1280) {
+        expect(fit.rail, report).toBeGreaterThanOrEqual(280);
+        expect(fit.rail, report).toBeLessThanOrEqual(352);
+      }
       if (fit.thread >= 720 + 2 * 24) expect(fit.measure, report).toBe(720);
       expect(fit.composerBottom, report).toBeGreaterThanOrEqual(viewport.height - 120);
       expect(fit.composerClear, report).toBe(true);
@@ -280,7 +289,7 @@ function phoneFit(browser: Browser) {
     const visible = (node: Element) => node.checkVisibility() && !node.closest("[aria-hidden='true'], .sr-only");
     const band = document.getElementById("docBand");
     const share = [...(band?.querySelectorAll("button") ?? [])].find(
-      (node) => node.textContent?.trim() === "Share read-only copy",
+      (node) => node.getAttribute("aria-label") === "Share read-only copy",
     );
     // The band slides sideways on a narrow phone, so Share is brought into view the way a swipe would.
     share?.scrollIntoView({ block: "nearest", inline: "nearest" });

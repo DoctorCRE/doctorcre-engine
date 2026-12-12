@@ -138,7 +138,7 @@ test("the band shows one warning: broken accounts, then LinkedIn sign-in, then a
       warning([healthy], "page_changed", allStale),
       warning([healthy], "none", allStale),
     ].map((shown) => shown?.short),
-    ["Sign-in needed", "LinkedIn sync needs sign-in", "Sync stopped", "Sync stopped"],
+    ["Sign-in needed", "LinkedIn sign-in", "Sync stopped", "Sync stopped"],
   );
 });
 

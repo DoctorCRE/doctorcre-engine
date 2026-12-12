@@ -42,14 +42,19 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .pipeline-layout > :is(#boardTimeline, #closedDealsView) { flex: 1; min-inline-size: 0; }
 /* The page never scrolls on a computer; each lane scrolls its own cards under its heading (owner, 2026-11-24 and 2026-12-04). */
 /* The well sits inside the sheet, so the sheet's rounded edge runs unbroken from header to status line. */
-.kanban { display: flex; flex: 1; align-items: stretch; gap: var(--space-2); min-inline-size: 0; margin: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-3) 0; border-radius: var(--radius-2); background-color: var(--bg-app); overflow: auto hidden; scrollbar-width: none; }
+.kanban { --board-well: var(--bg-app); display: flex; flex: 1; align-items: stretch; gap: var(--space-2); min-inline-size: 0; margin: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-3) 0; border-radius: var(--radius-2); background-color: var(--board-well); overflow: auto hidden; scrollbar-width: none; }
+:root[data-theme="light"] .kanban:not(:has(> .deal-list)) { --board-well: color-mix(in srgb, var(--bg-app) 96%, var(--fg-1)); --fg-3: var(--fg-2); }
+.kanban > [data-column] { --phase: transparent; }
 .kanban > .kanban-column { display: flex; flex: 1 0 148px; flex-direction: column; gap: var(--space-2); min-inline-size: 148px; min-block-size: 0; padding: 0 0 var(--space-3); border-radius: 0; background: none; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
-.kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: 0; z-index: 1; flex: none; background-color: var(--bg-app); }
+.kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: 0; z-index: 1; flex: none; background-color: var(--board-well); font-weight: var(--font-weight-strong); }
 .kanban > .kanban-column[data-drop="true"] { outline: none; background: none; }
 .kanban > .kanban-column[hidden], .deals-phase-jump { display: none; }
 .v2-lane-heading { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--font-size-body); }
 .v2-lane-heading:has(> button) { padding-inline: 0; }
-.v2-lane-heading > button { display: flex; align-items: center; gap: 6px; inline-size: 100%; min-block-size: var(--touch); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-medium); text-align: start; cursor: pointer; }
+.v2-lane-heading > button { display: flex; align-items: center; gap: 3px; inline-size: 100%; min-block-size: var(--touch); padding: 0; border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; }
+.kanban > [data-column] > .v2-lane-heading > button::before { content: ""; flex: none; inline-size: 6px; block-size: 6px; border-radius: var(--radius-round); background: var(--phase); }
+.v2-lane-heading > button > .disclosure-chevron { margin-inline-start: auto; }
+.v2-lane-heading > button[aria-expanded="true"] > .disclosure-chevron { transform: rotate(90deg); }
 .v2-lane-heading > button:hover { background-color: var(--hover); }
 .v2-lane-heading > button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .v2-lane-heading > button > span:first-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -68,10 +73,13 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .kanban-card .v2-card-title { -webkit-line-clamp: 3; overflow-wrap: break-word; }
 .kanban-card.v2-card:is(:focus-visible, [data-preview-state="focus"]) { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .kanban-card .v2-card-meta { block-size: 20px; }
+.kanban-card .v2-avatar[data-owner-tone="1"] { background-color: color-mix(in srgb, var(--data-1) 22%, var(--bg-raised)); }
+.kanban-card .v2-avatar[data-owner-tone="2"] { background-color: color-mix(in srgb, var(--data-3) 22%, var(--bg-raised)); }
+.deal-board-badge .v2-icon { inline-size: 12px; block-size: 12px; flex: none; }
 .kanban-card.v2-card:is([data-lifted="true"], [data-dragging="true"]) { opacity: 1; box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
 .kanban-card[data-pending="true"] { cursor: progress; }
 /* A drop lands in a dashed slot the size of a card, never on an insert line. */
-.kanban > .kanban-column[data-drop="true"]::after { content: ""; flex: none; block-size: 64px; border: 1px dashed var(--ring); border-radius: var(--radius-2); }
+.kanban > .kanban-column[data-drop="true"]::after { content: ""; flex: none; block-size: 64px; border: 1px dashed var(--ring-on-state); border-radius: var(--radius-2); }
 #prospectsCards, #prospectDealCards, #prospectRecords:not([hidden]) { display: grid; align-content: start; gap: var(--space-2); }
 #prospectsLane[data-collapsed="true"] #prospectsCards, #prospectDealCards:empty, #prospects-title { display: none; }
 #prospectRecords > p { margin: 0; padding-inline: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
@@ -90,16 +98,20 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 #dealPane > .v2-pane { flex: 1; block-size: 100%; }
 .deals-pane-empty { margin: 0; padding: var(--space-4) var(--space-5); color: var(--fg-3); }
 
+@media (width < 1100px) {
+  #paneToggle { inline-size: var(--touch); padding-inline: 0; }
+  .deals-pane-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
 /* ------------------------------------------------------ phone: one grouped list */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   #main:has(> .pipeline-layout > #kanban:not([hidden])) { block-size: auto; }
-  /* Two flush toolbar rows inside the 16px gutters: pages and view first, then owner, Filter and display; Needs attention moves into Filter.
-     The pages keep a segmented group's 2px side inset, so Local's pill lines up with All's; the count moves beside the title. */
   #appLayout > #appSheet:has(.board-toolbar) { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
-  .app-layout-tabbar:has(.board-toolbar) { padding-block: 0; }
+  /* Match the Add deal inset in the phone header. */
+  .app-layout-tabbar:has(.board-toolbar) { padding-block: 0; padding-inline-end: var(--space-7); }
   .app-layout-tabbar:has(.board-toolbar) > #appToolsSlot:empty { display: none; }
   /* The line break is its own empty flex line between the rows. */
-  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: 0; max-block-size: none; padding: 0; overflow: visible; }
+  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: var(--space-1); max-block-size: none; padding: 0; overflow: visible; }
   .app-layout-tabs:has(> .board-toolbar) :is(.v2-segment, #dealFilterOpen) { padding-inline: var(--space-2); }
   .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; }
   .app-layout-tabs > .deals-tabs, #dealView { order: -2; }
@@ -125,13 +137,13 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #addDealOpen { min-block-size: 44px; }
   /* The phone header keeps Refresh and Recent changes; the sample-data badge shows on wider screens. */
   #deploymentBadge { display: none; }
-  /* Phase names start on the 16px gutter (12px strip + 4px tab inset) and wrap so every phase reads whole.
-     The phase last jumped to, or the first, is marked. */
-  .deals-phase-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-3) var(--space-1); background-color: var(--bg-sheet); }
-  .deals-phase-jump .v2-tab { flex: none; gap: var(--space-1); min-block-size: 32px; padding-inline: var(--space-1); color: var(--fg-2); }
+  .deals-phase-jump { display: flex; flex-wrap: nowrap; align-items: center; min-block-size: 44px; padding-inline-start: var(--space-3); overflow-x: auto; scrollbar-width: none; scroll-padding-inline-end: var(--space-5); background-color: var(--bg-sheet); }
+  .deals-phase-jump .v2-tab { flex: none; min-inline-size: 44px; min-block-size: 44px; padding-inline: 0; white-space: nowrap; }
   .deals-phase-jump .v2-tab:focus-visible { outline-offset: -2px; }
-  .deals-phase-jump .v2-tab[aria-current] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
-  .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: var(--topbar-height); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
+  .deals-jump-pill { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: 32px; padding-inline: var(--space-2); border-radius: var(--radius-2); }
+  .deals-phase-jump .v2-tab[aria-current] > .deals-jump-pill { --fg-3: var(--fg-2); background-color: var(--tab-selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+  .deals-phase-jump-more { position: sticky; inset-inline-end: 0; display: grid; flex: 0 0 var(--space-5); place-items: center; align-self: stretch; margin-inline-start: auto; background-color: var(--bg-sheet); color: var(--fg-2); pointer-events: none; }
+  .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: var(--topbar-height); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
   /* Focus scrolls a card clear of the pinned top bar and its lane heading. */
   :root:has(> body.dealroom-page:not(.workspace-open) .deals-phase-jump) { scroll-padding-block-start: calc(var(--topbar-height) + 44px); }
   .kanban .v2-lane-heading > button { min-block-size: 44px; padding-inline: 0; color: inherit; }
@@ -147,6 +159,15 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #dealPane { display: none; }
   #prospectsLane .work-card--tile { margin-inline: var(--space-4); }
   #prospectRecords > .column-add { min-block-size: 44px; padding-inline: var(--space-4); }
+}
+
+@media (max-width: 420px) {
+  .app-layout-tabs:has(> .board-toolbar) #boardChips .v2-segment { padding-inline: 6px; font-size: var(--font-size-small); }
+  .app-layout-tabs:has(> .board-toolbar) #dealFilterOpen { padding-inline: 6px; gap: 4px; font-size: var(--font-size-small); }
+}
+
+@media (max-width: 340px) {
+  .app-layout-tabs:has(> .board-toolbar) #dealFilterOpen { padding-inline: 0; }
 }
 
 /* ------------------------------------------------------ dialogs, pending writes and the List view */
@@ -204,13 +225,13 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
 .prospect-management { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .prospect-dialog form label { display: grid; gap: var(--space-2); }
 .prospect-dialog li p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.deal-list-phase { --phase: var(--phase-pending); }
-.deal-list-phase[data-column="research"] { --phase: var(--phase-research); }
-.deal-list-phase[data-column="site_selection"] { --phase: var(--phase-site-selection); }
-.deal-list-phase[data-column="negotiation"] { --phase: var(--phase-negotiation); }
-.deal-list-phase[data-column="legal"] { --phase: var(--phase-legal); }
-.deal-list-phase[data-column="due_diligence"] { --phase: var(--phase-due-diligence); }
-.deal-list-phase[data-column="closing"] { --phase: var(--phase-closing); }
+.deal-list-phase, .kanban > [data-column="pending"] { --phase: var(--phase-pending); }
+:is(.deal-list-phase, .kanban > [data-column])[data-column="research"] { --phase: var(--phase-research); }
+:is(.deal-list-phase, .kanban > [data-column])[data-column="site_selection"] { --phase: var(--phase-site-selection); }
+:is(.deal-list-phase, .kanban > [data-column])[data-column="negotiation"] { --phase: var(--phase-negotiation); }
+:is(.deal-list-phase, .kanban > [data-column])[data-column="legal"] { --phase: var(--phase-legal); }
+:is(.deal-list-phase, .kanban > [data-column])[data-column="due_diligence"] { --phase: var(--phase-due-diligence); }
+:is(.deal-list-phase, .kanban > [data-column])[data-column="closing"] { --phase: var(--phase-closing); }
 /* The owner initial is the v2 avatar: a 20px circle on the pressed fill. */
 .kanban-card.deal-row .work-card-meta .owner { display: inline-grid; flex: none; place-items: center; margin-inline-start: auto; inline-size: 20px; block-size: 20px; border: 0; border-radius: var(--radius-round); background-color: var(--pressed); color: var(--fg-1); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: 1; }
 .kanban-card.deal-row .work-card-meta .owner[data-unassigned="true"] { background-color: transparent; box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-2); }
@@ -244,7 +265,7 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
 .deal-list .deal-list-phase > h3 button:hover { background-color: var(--hover); color: var(--fg-1); }
 .deal-list .deal-list-phase > h3 button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-list-phase > h3 button::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--phase); }
-.deal-list-phase > h3 button::after {
+.deal-list-phase > h3 button:not(:has(> .disclosure-chevron))::after {
   content: ""; flex: none; width: 6px; height: 6px; margin-inline-start: auto;
   border: solid var(--fg-2); border-width: 0 1px 1px 0; transform: rotate(-45deg);
 }
@@ -480,6 +501,19 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 #panelTitle:focus { outline: none; }
 /* The deal's name is the page title, beside the way back to Deals. */
 .workspace-open .deal-crumb h1 { min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+#previewDealPortal { flex: none; white-space: nowrap; font-size: var(--font-size-body); }
+#previewDealPortal:focus-visible { outline-offset: -2px; }
+#previewDealPortal .portal-short { display: none; }
+@media (max-width: 650px) {
+  #previewDealPortal { flex-direction: column; gap: 2px; inline-size: 44px; min-block-size: 44px; padding: 0; }
+  #previewDealPortal span:first-of-type { display: none; }
+  #previewDealPortal .portal-short { display: inline; font-size: var(--font-size-small); line-height: 1.2; }
+}
+.deal-overview-dialog:has([data-preview-contact]) { max-inline-size: 26rem; }
+.deal-overview-dialog:has([data-preview-contact]) .dialog-body { gap: var(--space-1); padding: var(--space-2); }
+.deal-overview-dialog:has([data-preview-contact]) .v2-menu-item { display: grid; justify-content: stretch; gap: var(--space-1); text-align: start; overflow-wrap: anywhere; padding-block: var(--space-2); }
+.deal-overview-dialog:has([data-preview-contact]) small { font-size: var(--font-size-small); color: var(--fg-2); font-weight: var(--font-weight-regular); }
+
 /* The deal page band: the tabs, then the facts, on the sheet with one hairline under it. */
 /* The tabs start on the content's left edge. */
 .deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); min-block-size: 40px; padding: var(--space-1) 0; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }

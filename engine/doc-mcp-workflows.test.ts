@@ -1292,7 +1292,7 @@ test("filing resolves the exact pending review and previews the selected open de
 		insert into activity (id, kind, happened_at) values
 			('${activity}', 'email', '2026-03-01T16:00Z'), ('${noReview}', 'email', '2026-03-02T16:00Z');
 		insert into email (activity_id, message_id, sender, subject, body)
-			values ('${activity}', 'filing-one@example.test', 'host@example.test', 'Sample filing', 'Please file the plan.'),
+			values ('${activity}', 'filing-one@example.test', 'host@example.test', 'Sample filing', rpad('Please file the plan.', 2001, 'x')),
 			('${noReview}', 'filing-two@example.test', 'host@example.test', 'Sample update', 'The tour is over.');
 		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${owner}'), ('${noReview}', '${owner}');
 		insert into activity_about (activity_id, party_id) values ('${activity}', '${owner}'), ('${noReview}', '${owner}');
@@ -1356,6 +1356,8 @@ test("filing resolves the exact pending review and previews the selected open de
 	const request = send(credential, await claim(owner));
 	const selection = { ...filing, proposal_id: pending };
 	const exact = await tool(request, "read_mail", selection);
+	assert.equal(exact.excerpt, "Please file the plan.".padEnd(2000, "x"));
+	assert.equal(exact.body_truncated, true);
 	assert.deepEqual(
 		exact.reviews,
 		choices.reviews.filter(
@@ -1503,6 +1505,7 @@ test("filing resolves the exact pending review and previews the selected open de
 	assert.equal(available.happened_at, "2026-03-02T16:00:00.000Z");
 	assert.equal(available.href, "");
 	assert.equal(available.excerpt, undefined);
+	assert.equal(available.body_truncated, undefined);
 	assert.equal(
 		(await db.query("select from proposal where activity_id = $1", [noReview]))
 			.rowCount,
@@ -1541,6 +1544,7 @@ test("filing resolves the exact pending review and previews the selected open de
 			const input = { ...filing, activity_id: noReview, proposal_id: fallback };
 			const discovered = await tool(request, "read_mail", input);
 			assert.equal(discovered.excerpt, "The tour is over.");
+			assert.equal(discovered.body_truncated, undefined);
 			assert.equal(discovered.reviews[0].evidence, null);
 			const preview = await tool(request, "read_mail", {
 				...input,

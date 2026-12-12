@@ -4,6 +4,7 @@ import { sql, type Transaction } from "kysely";
 import type { DB } from "../next-database.d.ts";
 import { connect } from "../reader.ts";
 import { copyTest } from "../test-copy.ts";
+import { readNextLeadBoard } from "./board.ts";
 import { readLeadCounts } from "./counts.ts";
 
 const uuid = (n: number) =>
@@ -12,6 +13,15 @@ const uuid = (n: number) =>
 type Reader = Transaction<DB>;
 const copy = copyTest();
 const db = connect<DB>(copy.connectionString);
+
+async function groupIds(
+	tx: Reader,
+	group: "hot-leads" | "engaged" | "etl-sent",
+) {
+	const board = await readNextLeadBoard(tx, group);
+	assert.ok("leads" in board);
+	return board.leads.map(({ party_id }) => party_id).sort();
+}
 
 before(copy.setup);
 after(async () => {
@@ -115,11 +125,13 @@ async function activity(
 	kind: "email" | "call" | "meeting",
 	from: number | null = null,
 	reached: boolean | null = null,
+	daysAgo = 0,
 ) {
 	const id = uuid(n + 2000);
 	await sql`with recorded as (
 		insert into activity (id, kind, happened_at, from_party_id, reached)
-		values (${id}, ${kind}, now(), ${from === null ? null : uuid(from)}, ${reached}) returning id
+		values (${id}, ${kind}, now() - make_interval(hours => ${daysAgo * 24}),
+			${from === null ? null : uuid(from)}, ${reached}) returning id
 	)
 	insert into activity_about (activity_id, party_id) select id, ${uuid(n)} from recorded`.execute(
 		tx,
@@ -178,7 +190,11 @@ test("counts only leads the board shows unfiltered: pending email attention, a l
 test("recent inbound email and web captures count once per open lead and decay from capture", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
-		await lead(tx, 10, { captureDaysAgo: 60, attention: "acknowledged" });
+		await lead(tx, 10, {
+			captureDaysAgo: 60,
+			attention: "acknowledged",
+			stage: "nurture",
+		});
 		await lead(tx, 11, { captureDaysAgo: 61 });
 		await lead(tx, 12, { captureDaysAgo: 1, stage: "archived" });
 		await lead(tx, 13, { captureDaysAgo: 1, restricted: true });
@@ -186,6 +202,9 @@ test("recent inbound email and web captures count once per open lead and decay f
 		await lead(tx, 15, { quiet: true });
 		await lead(tx, 16, { quiet: true });
 		await lead(tx, 17);
+		await lead(tx, 18, { captureDaysAgo: -1 });
+		await lead(tx, 19, { captureDaysAgo: 1, client: "itself" });
+		await lead(tx, 20, { captureDaysAgo: 1, client: "deal" });
 		await emailCapture(tx, 15);
 		await sql`with account as (
 			insert into social_account (id, platform, owner_party_id, handle)
@@ -210,14 +229,17 @@ test("recent inbound email and web captures count once per open lead and decay f
 		);
 		assert.equal((await readLeadCounts(tx)).hot_leads, 3);
 		assert.equal((await readLeadCounts(tx, { hotLeadDays: 30 })).hot_leads, 2);
+		assert.deepEqual(await groupIds(tx, "hot-leads"), [10, 15, 16].map(uuid));
 	}));
 
 test("Engaged counts recorded conversations, inbound responses and meetings for open leads", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
-		for (const n of [10, 11, 12, 13, 14, 15, 16, 17]) await lead(tx, n);
+		for (const n of [10, 12, 13, 14, 15, 16, 17, 20, 21]) await lead(tx, n);
+		await lead(tx, 11, { stage: "nurture" });
 		await lead(tx, 18, { stage: "engaged" });
 		await lead(tx, 19, { stage: "archived" });
+		await lead(tx, 22, { stage: "opportunity" });
 		await activity(tx, 10, "call", null, true);
 		await activity(tx, 11, "meeting");
 		await activity(tx, 12, "email", 12);
@@ -227,7 +249,15 @@ test("Engaged counts recorded conversations, inbound responses and meetings for 
 		await emailCapture(tx, 16);
 		await activity(tx, 17, "email");
 		await activity(tx, 19, "call", null, true);
-		assert.equal((await readLeadCounts(tx)).engaged, 3);
+		await activity(tx, 20, "meeting", null, null, 1);
+		await activity(tx, 21, "call", null, true, -1);
+		await activity(tx, 22, "meeting");
+		const counts = await readLeadCounts(tx);
+		assert.equal(counts.engaged, 4);
+		assert.equal(counts.etl_sent, 1);
+		assert.deepEqual(await groupIds(tx, "engaged"), [10, 11, 12, 22].map(uuid));
+		assert.deepEqual(await groupIds(tx, "etl-sent"), [22].map(uuid));
+		assert.deepEqual(await groupIds(tx, "hot-leads"), [16].map(uuid));
 	}));
 
 test("ETL Sent uses the Opportunity stage among open leads", () =>
@@ -238,6 +268,8 @@ test("ETL Sent uses the Opportunity stage among open leads", () =>
 		await lead(tx, 12, { stage: "opportunity", restricted: true });
 		await lead(tx, 13, { stage: "engaged" });
 		assert.equal((await readLeadCounts(tx)).etl_sent, 1);
+		assert.deepEqual(await groupIds(tx, "etl-sent"), [uuid(10)]);
+		assert.deepEqual(await groupIds(tx, "engaged"), []);
 	}));
 
 test("an empty board returns zeros for every count", () =>

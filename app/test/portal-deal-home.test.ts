@@ -30,9 +30,9 @@ test("SH-6 the deal home leads with one next step and its 44 px action", () => {
   assert.match(html, /Pick &lt;two&gt; tour dates/);
   assert.match(html, /Due Tuesday, Dec 8/);
   assert.match(html, /class="portal-primary" href="\/deals\/[^"]+\/messages">Message your broker/);
-  assert.match(html, /LOI expires · Tuesday, Dec 15/);
+  assert.match(html, /LOI expires<.*>Tuesday, Dec 15/);
   assert.match(html, /Updated Tuesday, Dec 1/);
-  assert.match(html, /Messages \(2 new\)/);
+  assert.match(html, /Messages<.*\s+<span class="portal-badge">2 new/);
   assert.doesNotMatch(html, /Broker Preview/);
   assert.doesNotMatch(html, /Your deals/, "one deal shows no switcher");
 });
@@ -56,7 +56,11 @@ test("SH-6 several deals show a named switcher", () => {
     { id: deal, name: "New clinic · North market" },
     { id: other, name: "Second clinic" },
   ];
-  const html = portalNavigation({ viewer: viewer(false, deals) });
+  const data = { viewer: viewer(false, deals) };
+  const html = homeSection(data);
+  assert.ok(html.indexOf("<h1>Your deals</h1>") < html.indexOf("<nav"));
+  assert.equal(portalNavigation(data), "");
+  assert.match(portalNavigation(data, deal), /aria-current="page">New clinic/);
   assert.match(html, /<nav class="portal-deal-switcher" aria-label="Your deals">/);
   assert.match(html, /href="\/deals\/[^"]+">New clinic · North market/);
   assert.match(homeSection({ viewer: viewer(false, []) }), /Waiting on your broker/);
@@ -110,4 +114,38 @@ test("PV-4 a preview thread has no composer", () => {
   });
   assert.match(html, /Preview is read only/);
   assert.doesNotMatch(html, /<form|<textarea/);
+});
+
+test("the dashboard links to each shared section with the contact's own counts and next tour", () => {
+  const data = {
+    viewer: { ...viewer(true), deals: [{ id: deal, name: "Example clinic", has_website: true }] },
+    deal: { id: deal, name: "Example clinic" },
+    overview: { requested: 1, documents: 3, properties: 5, tours: 2, next_tour: "2026-12-08" },
+    unread: 2,
+  };
+  const home = homeSection(data);
+  for (const section of ["documents", "properties", "tours", "messages", "website"])
+    assert.ok(home.includes(`href="/preview/deals/${deal}/${section}"`), section);
+  assert.match(home, /1 requested/);
+  assert.match(home, /3 shared/);
+  assert.match(home, /5 properties/);
+  assert.match(home, /Tuesday, Dec 8/);
+  assert.match(home, /2 new/);
+  assert.doesNotMatch(homeSection({ ...data, viewer: viewer() }), /\/website"/);
+});
+
+test("the thread shows the same unread count in preview without a composer", () => {
+  for (const preview of [true, false]) {
+    const html = messagesSection({
+      viewer: viewer(preview),
+      deal: { id: deal, name: "New clinic" },
+      unread: 1,
+      last_seen_at: preview ? null : "2026-12-01T12:00:00Z",
+      messages: [{ author: "Example Broker", author_kind: "broker", body: "Reply", sent_at: "2026-12-01T14:00:00Z" }],
+      composer: preview ? null : { csrf: "a".repeat(64), idempotency_key: other },
+    });
+    assert.match(html, /1 new/);
+    assert.match(html, /<strong>New<\/strong>/);
+    assert.equal(html.includes("<textarea"), !preview);
+  }
 });

@@ -21,7 +21,7 @@ test("Ask Doc offers the next question a move calls for", () => {
     "Gather the details and draft the follow-up.",
   );
   assert.equal(
-    askDocSuggestion({ kind: "quiet", group: "Overdue", filter: "tasks" }),
+    askDocSuggestion({ kind: "quiet", group: "Nudges", filter: "tasks" }),
     "Want me to check in with an email?",
   );
 });

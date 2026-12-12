@@ -1,19 +1,19 @@
 import { z } from "zod";
-import { escapePortalHtml as esc } from "./documents.ts";
+import { closedNotice, esc, icon } from "./home.ts";
 
 const text = z.string().nullable();
 const rsvp = z.enum(["confirmed", "needs_reschedule"]);
 const status = { confirmed: "Confirmed", needs_reschedule: "Needs to reschedule" };
 
 const dataSchema = z.object({
-  deal: z.uuid(),
+  deal: z.guid(),
   preview: z.boolean(),
   writable: z.boolean(),
   csrf: text,
   tours: z.array(
     z.object({
-      id: z.uuid(),
-      tour_plan_id: z.uuid(),
+      id: z.guid(),
+      tour_plan_id: z.guid(),
       itinerary: z.object({
         date: text,
         time_zone: text,
@@ -51,17 +51,19 @@ export function toursSection(data: unknown) {
   const result = dataSchema.safeParse(data);
   if (!result.success) return "";
   const { deal, preview, writable, csrf, tours } = result.data;
-  return `<section><h1>Tours</h1>${preview ? "<p>Preview is read only</p>" : ""}
+  const prefix = preview ? "/preview" : "";
+  return `<h1>Tours</h1>${closedNotice(writable, preview)}<section class="portal-tours">
     ${
       tours.length
         ? tours
             .map(({ id, tour_plan_id, itinerary, responses }) => {
               const { date, time_zone, stops } = itinerary;
               const mine = responses.find((item) => item.mine);
-              const first = stops[0];
+              const zone = time_zone && time_zone !== "America/Chicago" ? time_zone.replaceAll("_", " ") : "";
               return `<article>
-        <h2>${esc(displayDay(date))}</h2>
-        ${first ? `<p>${displayTime(first.time)}${time_zone ? ` · ${esc(time_zone)}` : ""}${first.address ? ` · First stop ${esc(first.address)}` : ""}</p>` : ""}
+        <div class="request-title"><h2>${icon("date")}${esc(displayDay(date))}</h2>
+        ${mine ? `<span class="portal-badge">${status[mine.response]}</span>` : ""}</div>
+        <p class="muted">${stops.length} ${stops.length === 1 ? "stop" : "stops"}${zone ? ` · ${esc(zone)}` : ""}</p>
         <ol>${stops
           .map(({ time, address, suite, note }) => {
             const destination = encodeURIComponent(address ?? "");
@@ -77,12 +79,10 @@ export function toursSection(data: unknown) {
           </li>`;
           })
           .join("")}</ol>
-        ${
-          writable || preview
-            ? `<form method="post" action="/deals/${deal}/tours/${tour_plan_id}/response">
+        <form method="post" action="${prefix}/deals/${deal}/tours/${tour_plan_id}/response">
           <input type="hidden" name="tour_revision_id" value="${id}">
           <input type="hidden" name="csrf" value="${esc(csrf ?? "")}">
-          <fieldset${writable ? "" : " disabled"}><legend>Your response</legend>
+          <fieldset${writable && !preview ? "" : " disabled"}><legend>Your response</legend>
             <details><summary>Add a note</summary>
               <p><label>Tour note <textarea name="note">${esc(mine?.note ?? "")}</textarea></label></p>
               ${stops
@@ -92,12 +92,10 @@ export function toursSection(data: unknown) {
                 )
                 .join("")}
             </details>
-            <button class="portal-primary" type="submit" name="response" value="confirmed">Confirm this tour</button>
-            <button type="submit" name="response" value="needs_reschedule">Need to reschedule</button>
+            <button class="portal-primary" type="submit" name="response" value="confirmed" aria-pressed="${mine?.response === "confirmed"}">Confirm this tour</button>
+            <button type="submit" name="response" value="needs_reschedule" aria-pressed="${mine?.response === "needs_reschedule"}">Need to reschedule</button>
           </fieldset>
-        </form>`
-            : ""
-        }
+        </form>
         ${
           responses.length
             ? `<h3>Responses</h3><ul>${responses
@@ -117,7 +115,7 @@ export function toursSection(data: unknown) {
       </article>`;
             })
             .join("")
-        : "<p>No tours shared yet.</p>"
+        : '<p class="empty-state">No tours shared yet.</p>'
     }
   </section>`;
 }

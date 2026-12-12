@@ -3,10 +3,12 @@ import { jsonArrayFrom } from "kysely/helpers/postgres";
 import {
 	CONTACT_FRESHNESS_DAYS,
 	EVIDENCE_LIMIT,
+	LEAD_STAGE_ORDER,
 	LEAD_TIMING_CONTRACT,
 	LEAD_WORKSPACE_VERSION,
 	type LeadContactInputs,
 	type LeadFinding,
+	type LeadGroup,
 	type LeadHandlingAdvice,
 	type LeadWorkspace,
 	type LeadWorkspaceRow,
@@ -15,6 +17,7 @@ import {
 } from "../../shared/leads.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import type { Reader } from "../reader.ts";
+import { leadGroupFilter } from "./counts.ts";
 import {
 	copiedLeadIdentities,
 	openPartySteps,
@@ -30,15 +33,6 @@ import { buildLeadSuggestions, centralDay } from "./suggestions.ts";
 import { leadVersions } from "./versions.ts";
 
 const CONTACTABLE_STATES = new Set(["active", "nurture"]);
-export const STAGE_ORDER = [
-	"new",
-	"qualified",
-	"outreach_active",
-	"engaged",
-	"nurture",
-	"opportunity",
-	"archived",
-];
 const DEAL_OBJECTIVE = "Coordinate with linked client and deal first.";
 const OPEN_OBJECTIVES = new Map([
 	["new", "Verify identity and identify real estate decisions."],
@@ -189,9 +183,25 @@ const RADAR_LIMIT = 100;
 const singleMarket = sql`case when count(*) = 1
 	then jsonb_build_object('id', min(id::text), 'name', min(name)) end`;
 
+export const currentLeadPractice = sql`(
+	select distinct on (pc.person_id) pc.person_id, company.name
+	from party_company pc join party company on company.id = pc.company_id
+	where pc.ended_on is null
+	order by pc.person_id, pc.started_on desc nulls last, company.id
+)`;
+
+export const leadSpecialty = sql`(
+	select distinct on (ps.person_id) ps.person_id, sp.label
+	from party_specialty ps join specialty sp on sp.slug = ps.specialty
+	order by ps.person_id, sp.slug
+)`;
+
 // Every lead fact is joined from one grouped read of its table, never a
 // subquery per lead.
-export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
+export function nextLeadBoardRows(
+	partyId?: RawBuilder<unknown>,
+	group?: LeadGroup,
+) {
 	return sql<NextLeadBoardRow>`
 		with board as (
 			select coalesce(legacy.value, p.id::text) as id,
@@ -203,7 +213,7 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 				specialty.label as specialty,
 				r.created_at, r.changed_at as updated_at,
 				case when r.stage = 'nurture' then 'nurture_drip' else r.stage end as stage,
-				s.label as stage_label, array_position(${STAGE_ORDER}::text[], r.stage) as stage_sort,
+				s.label as stage_label, array_position(${LEAD_STAGE_ORDER}::text[], r.stage) as stage_sort,
 				r.lane, r.segment, r.estimated_lease_on as est_lease_event,
 				r.lease_estimate_confidence as event_confidence,
 				u.slug as owner, case when u.is_account_partner and u.slug in ('joe', 'dell')
@@ -250,12 +260,7 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 			) matches on matches.name_key = lower(btrim(p.name))
 				and client.party_id is null and r.lead_client_id is null and dnc.party_id is null
 			left join (${copiedLeadIdentities}) legacy on legacy.party_id = p.id
-			left join (
-				select distinct on (pc.person_id) pc.person_id, company.name
-				from party_company pc join party company on company.id = pc.company_id
-				where pc.ended_on is null
-				order by pc.person_id, pc.started_on desc nulls last, company.id
-			) practice on practice.person_id = p.id
+			left join ${currentLeadPractice} practice on practice.person_id = p.id
 			left join (
 				select city_key, ${singleMarket} as market from (
 					select lower(btrim(name)) as city_key, id, name from market
@@ -268,11 +273,7 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 					select c.county_fips, m.id, m.name from market_county c join market m on m.id = c.market_id
 				) places group by county_fips
 			) by_county on by_county.county_fips = p.county_fips
-			left join (
-				select distinct on (ps.person_id) ps.person_id, sp.label
-				from party_specialty ps join specialty sp on sp.slug = ps.specialty
-				order by ps.person_id, sp.slug
-			) specialty on specialty.person_id = p.id
+			left join ${leadSpecialty} specialty on specialty.person_id = p.id
 			left join lead_email_attention attention on attention.party_id = p.id
 				and attention.acknowledged_at is null
 			left join (
@@ -288,7 +289,7 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 				select distinct i.party_id from marketing_inquiry i
 				where not exists (select from marketing_inquiry_seen seen where seen.inquiry_id = i.id)
 			) unseen on unseen.party_id = p.id
-			where r.role = 'lead'
+			where ${group ? leadGroupFilter(group) : sql`r.role = 'lead'`}
 				${partyId ? sql`and r.party_id = ${partyId}` : sql``}
 		),
 		-- Each lead keeps one contact past the limit so an overflow can refuse the board.
@@ -327,8 +328,11 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 		order by b.stage_sort, b.name, b.id`;
 }
 
-export async function readNextLeadBoard(db: Transaction<NextDB>) {
-	const { rows } = await nextLeadBoardRows().execute(db);
+export async function readNextLeadBoard(
+	db: Transaction<NextDB>,
+	group?: LeadGroup,
+) {
+	const { rows } = await nextLeadBoardRows(undefined, group).execute(db);
 	return nextLeadWorkspace(db, rows);
 }
 

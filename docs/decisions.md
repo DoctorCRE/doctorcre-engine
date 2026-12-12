@@ -114,6 +114,8 @@
 
 **Doc reads approved playbooks and guidance from the database.** Keep shared approved revisions and their sources available to the partners and their assistants. A private chat impression does not become company guidance.
 
+**Doc distinguishes a search match from a detail read.** A search match can identify a candidate. For a selected deal update, comparison or one-off outreach, require the current details of each subject. Validate the exact proposed targets against the cited records before showing the partner a change. A correction has the original claim's permissions and budget. [Doc evidence and corrections](doc-harness/tools.md#evidence-and-corrections)
+
 **One ontology links brokerage concepts to evidence.** Use common definitions for Doc, screens and jobs. Keep exact source citations and approval attached to the revision from which an assertion is made. [Ontology drawing](ontology/model.md)
 
 ### Doc model choice (#1507)

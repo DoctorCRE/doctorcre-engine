@@ -7,7 +7,7 @@ export type PortalViewer = {
 	name: string;
 	preview: boolean;
 	app_origin: string | null;
-	deals: { id: string; name: string }[];
+	deals: { id: string; name: string; has_website: boolean }[];
 };
 
 /** Who is looking and which deals they can switch between. A preview session sees only its one deal. */
@@ -20,6 +20,11 @@ export async function portalViewer({
 	const deals = await db
 		.selectFrom("portal_deals")
 		.select(["deal_id", "name"])
+		.select(
+			sql<boolean>`exists (select from portal_websites where deal_id = portal_deals.deal_id)`.as(
+				"has_website",
+			),
+		)
 		.orderBy("name")
 		.orderBy("deal_id")
 		.execute();
@@ -28,8 +33,8 @@ export async function portalViewer({
 		name: viewerName ?? "",
 		preview,
 		app_origin: preview ? env.PARTNER_APP_ORIGIN : null,
-		deals: deals.flatMap(({ deal_id, name }) =>
-			deal_id ? [{ id: deal_id, name: name ?? "" }] : [],
+		deals: deals.flatMap(({ deal_id, name, has_website }) =>
+			deal_id ? [{ id: deal_id, name: name ?? "", has_website }] : [],
 		),
 	};
 }
@@ -73,6 +78,9 @@ export async function portalHome(ctx: PortalRouteContext) {
 	return ctx.deal ? portalNotFound() : Response.json({ viewer });
 }
 
+export const portalUnread = (deal: string) =>
+	sql<number>`coalesce((select unread from portal_unread where deal_id = ${deal}), 0)::int`;
+
 async function dealHome({ db }: PortalRouteContext, deal: string) {
 	const nextStep = await db
 		.selectFrom("portal_next_steps")
@@ -96,7 +104,17 @@ async function dealHome({ db }: PortalRouteContext, deal: string) {
 		.orderBy("release_id")
 		.execute();
 	// Release and publish times only, so a partner's private edit never moves "Updated".
-	const { rows } = await sql<{ updated_at: string | null; unread: number }>`
+	const {
+		rows: [stats],
+	} = await sql<{
+		updated_at: string | null;
+		unread: number;
+		documents: number;
+		requested: number;
+		properties: number;
+		tours: number;
+		next_tour: string | null;
+	}>`
 		select (
 			select max(at) from (
 				select released_at as at from portal_deal_summaries where deal_id = ${deal}
@@ -106,14 +124,24 @@ async function dealHome({ db }: PortalRouteContext, deal: string) {
 				union all select published_at from portal_websites where deal_id = ${deal}
 			) released
 		) as updated_at,
-		coalesce((select unread from portal_unread where deal_id = ${deal}), 0)::int as unread`.execute(
-		db,
-	);
+		${portalUnread(deal)} as unread,
+		(select count(*)::int from portal_documents where deal_id = ${deal}) as documents,
+		(select count(*)::int from portal_requests where deal_id = ${deal} and state = 'requested') as requested,
+		(select count(*)::int from portal_properties where deal_id = ${deal}) as properties,
+		count(*)::int as tours, min(day) filter (where day >= current_date::text) as next_tour
+		from (
+			select distinct on (tour_plan_id) itinerary ->> 'date' as day
+			from portal_tours where deal_id = ${deal}
+			order by tour_plan_id, plan_revision desc
+		) latest_tours`.execute(db);
+	if (!stats) throw new Error("Deal overview unavailable");
+	const { updated_at, unread, ...overview } = stats;
 	return {
 		next_step: nextStep ?? null,
 		phase_label: summary?.phase_label ?? null,
 		dates,
-		updated_at: rows[0]?.updated_at ?? null,
-		unread: rows[0]?.unread ?? 0,
+		updated_at,
+		unread,
+		overview,
 	};
 }

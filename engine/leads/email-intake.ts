@@ -11,7 +11,10 @@ import {
 import { Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import { failureKind } from "../failure.ts";
-import { stopOutreachOnReplyOrBounce } from "../lead-management/campaigns.ts";
+import {
+	engageOutreachReply,
+	stopOutreachOnReplyOrBounce,
+} from "../lead-management/campaigns.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -383,6 +386,8 @@ async function captureOutreachResponse(
 		[{ party_id: stopped.party_id }],
 		email,
 	);
+	if (stopped.status === "stopped_reply")
+		await engageOutreachReply(tx, stopped.party_id, receipt.activity_id);
 	return {
 		...receipt,
 		party_id: stopped.party_id,

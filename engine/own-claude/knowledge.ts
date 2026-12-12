@@ -8,9 +8,13 @@ import {
 	readKnowledgeItems,
 	searchDocKnowledge,
 } from "../doc-knowledge.ts";
-import { readQuestionAdvisories } from "../doc-knowledge-gates.ts";
+import {
+	readBrokerageContext,
+	readQuestionAdvisories,
+} from "../doc-knowledge-gates.ts";
 import { partFromRow } from "../email-templates/template.ts";
 import type { DB } from "../next-database.d.ts";
+import { sortedHash } from "../save.ts";
 import { UUID } from "../uuid.ts";
 import { readDealPlaybook } from "../workflow/playbook-graph.ts";
 
@@ -24,6 +28,50 @@ export const quickPartsInput = z.strictObject({
 export const dealPlaybookInput = z.strictObject({
 	deal_id: z.string().regex(UUID).optional(),
 });
+
+export async function dealSaveGuidance(
+	db: Transaction<DB>,
+	userId: string,
+	deal_id: string,
+	origin?: string,
+) {
+	const { mandatory_rules } = await readBrokerageContext(db, deal_id);
+	// A mandatory concept link without explicit actions applies to every action.
+	const rules = mandatory_rules.filter(
+		({ gate_on }) => !gate_on.length || gate_on.includes("deal_save"),
+	);
+	if (!rules.length)
+		return { save_requirements: [], requirements_hash: undefined };
+	const { items } = await readKnowledgeItems(
+		db,
+		{ deal_id, item_ids: rules.map(({ item_id }) => item_id) },
+		(evidence) =>
+			origin
+				? { ...evidence, href: new URL(evidence.href, origin).href }
+				: evidence,
+	);
+	if (
+		items.length !== rules.length ||
+		items.some(
+			({ item_id, version }, index) =>
+				rules[index]?.item_id !== item_id || rules[index]?.version !== version,
+		)
+	)
+		return null;
+	const requirements_hash = sortedHash({
+		userId,
+		deal_id,
+		task: "deal_save",
+		rules: items.map(({ item_id, version, sources, freshness, overrides }) => ({
+			item_id,
+			version,
+			freshness,
+			sources: sources.map(({ id }) => id),
+			overrides: overrides.map(({ id }) => id),
+		})),
+	});
+	return { save_requirements: items, requirements_hash };
+}
 
 export async function searchKnowledge(
 	{ db }: { db: Transaction<DB> },

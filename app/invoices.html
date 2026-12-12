@@ -45,7 +45,7 @@
   <button id="appSyncRefresh" class="v2-btn v2-btn--quiet" type="button" data-layout-refresh aria-label="Refresh invoices" disabled><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5"/></svg></button>
   <p id="invoiceNotice" class="notice" data-tone="warn" role="status" hidden></p>
   <div class="invoice-ledger">
-    <section class="invoice-list" aria-label="Invoice ledger">
+    <section class="invoice-list" aria-label="Invoice ledger" aria-describedby="invoiceOrder">
       <div id="invoiceSummary" class="invoice-summary" data-loading>
         <div id="invoiceTotals"><span id="invoiceOwedLabel">Owed by days open</span><strong id="invoiceOwed"></strong><small id="invoiceUnpaid"></small></div>
         <div id="invoiceAging" class="invoice-aging" role="group" aria-labelledby="invoiceOwedLabel"></div>
@@ -55,15 +55,16 @@
         <div class="invoice-column-head" aria-hidden="true"><span>Deal</span><span>Invoiced</span><span>Status</span><span>Age</span><span>Commission</span></div>
         <div id="invoiceRows" aria-busy="true"><p>Updating…</p></div>
       </div>
+      <p id="invoiceOrder">Overdue first. Most days first in each group.</p>
     </section>
     <div id="invoicePaneHost"></div>
   </div>
   <template id="invoiceDetails">
     <dl id="invoiceDetailFacts" class="v2-pane-facts">
-      <dt>Client</dt><dd id="invoiceClient">—</dd>
+      <dt id="invoiceClientLabel" hidden>Client</dt><dd id="invoiceClient" hidden></dd>
       <dt>Status</dt><dd id="invoiceDetailStatus"></dd>
-      <dt>Due date</dt><dd id="invoiceDue"></dd>
-      <dt id="invoiceAgeLabel">Days open</dt><dd id="invoiceAge"></dd>
+      <dt>Due date</dt><dd><span id="invoiceDue"></span> <span id="invoiceDueNote" class="invoice-due-note" hidden></span></dd>
+      <dt id="invoiceAgeLabel" hidden>Days to payment</dt><dd id="invoiceAge" hidden></dd>
       <dt id="invoiceInstallmentLabel" hidden>Installment</dt><dd id="invoiceInstallmentNumber" hidden></dd>
     </dl>
     <p id="invoiceSplit" hidden>Split pending</p>

@@ -12,6 +12,7 @@ import type {
   TourStop,
   TourStopList,
 } from "../../../shared/tours.ts";
+import { centralToday } from "./central-time.ts";
 import { bindNoteBullets } from "./note-bullets.ts";
 
 type TourProperty = TourPropertySearch["properties"][number];
@@ -77,9 +78,10 @@ const refusal = z.object({
 });
 const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
 const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
-/** "December 3, 2026 at 2:30 PM", or the date alone when the tour has no start time. */
-const tourWhen = (day: string, start: string | null) =>
-  `${date.format(new Date(day))}${start ? ` at ${clock.format(new Date(`1970-01-01T${start}Z`))}` : ""}`;
+const tourWhen = (day: string, start: string | null) => {
+  const scheduled = `${date.format(new Date(day))}${start ? ` at ${clock.format(new Date(`1970-01-01T${start}Z`))}` : ""}`;
+  return day < centralToday(new Date()) ? `${scheduled} · Past scheduled date. Mark done or cancel` : scheduled;
+};
 const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "America/Chicago" });
 
 type Tour = z.infer<typeof tour>;

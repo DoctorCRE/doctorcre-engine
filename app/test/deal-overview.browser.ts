@@ -739,8 +739,8 @@ for (const [width, height] of laptops)
     const touches = overview.getByRole("region", { name: "Touchpoints" }).locator(".dcc-touch-text");
     assert.deepEqual(
       await touches.allTextContents(),
-      ["Example suite floor plan", "Example note 9", "Example note 8"],
-      "the newest three, newest first",
+      ["Example suite floor plan", "Example note 8", "Example note 7"],
+      "the newest three entries after the note shown in Where we stand",
     );
     const people = overview.getByRole("region", { name: "Contacts" });
     assert.deepEqual(await people.locator(".dcc-who").filter({ visible: true }).allInnerTexts(), [

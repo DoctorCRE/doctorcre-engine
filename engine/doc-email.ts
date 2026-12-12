@@ -19,6 +19,7 @@ import { answerNextSave } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { isStoredText } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
+import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
 
@@ -111,8 +112,9 @@ export function validateDocEmail(
 	context: unknown,
 	source: (key: unknown) => { ref: { kind: string } } | undefined,
 ) {
-	const update = reviseEmail.safeParse(payload).data;
-	if (update) {
+	const proposalKind = isArguments(payload) ? payload.kind : undefined;
+	if (proposalKind === "new_email_revision") {
+		const update = reviseEmail.parse(payload);
 		const revision = docEmailContext.safeParse(context).data?.email_revision;
 		const { kind, ...changes } = update;
 		if (
@@ -123,13 +125,13 @@ export function validateDocEmail(
 			)
 		)
 			return { kind, ...changes };
-	} else {
-		const proposal = newEmail.safeParse(payload).data;
+	} else if (proposalKind === "new_email") {
+		const proposal = newEmail.parse(payload);
 		const skill = docEmailSkill.safeParse(context).data;
 		const allowed = skill
 			? !docEmailContext.safeParse(context).success
 			: chatContext(context);
-		if (proposal && allowed) {
+		if (allowed) {
 			const { source: key, target: candidate, ...content } = proposal;
 			const target = storedNewEmail.shape.target.safeParse(
 				source(key ?? candidate),

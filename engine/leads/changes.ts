@@ -3,6 +3,7 @@ import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import {
 	LEAD_CHANGE_ACTIONS,
+	LEAD_STAGE_ORDER,
 	type LeadChangeReceipt,
 	type LeadChangeRequest,
 	type LeadSelectionReceipt,
@@ -34,7 +35,6 @@ import {
 	optional,
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
-import { STAGE_ORDER } from "./board.ts";
 import { leadVersions } from "./versions.ts";
 
 const SHAPE = {
@@ -78,7 +78,7 @@ function parseLeadChange(
 		return { ...base, action, client_id };
 	}
 	const target = stage === "nurture_drip" ? "nurture" : stage;
-	if (!target || !STAGE_ORDER.includes(target))
+	if (!target || !LEAD_STAGE_ORDER.includes(target))
 		return new Refusal(400, "unknown_stage");
 	if (target === "archived" && !reason)
 		return new Refusal(400, "missing_required", { fields: ["reason"] });

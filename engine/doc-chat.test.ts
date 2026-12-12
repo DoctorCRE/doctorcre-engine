@@ -51,6 +51,7 @@ import {
 	openTransactions,
 	opinionMailRead,
 	opinionTool,
+	opinionTools,
 	other,
 	owner,
 	poll,
@@ -3766,11 +3767,31 @@ for (const invalidation of [
 	});
 }
 
-test("a modern second opinion leaves the ordinary cursor and history intact", async () => {
+test("a modern second opinion exposes only read tools and leaves the ordinary cursor and history intact", async () => {
+	await addApprovals();
 	const credential = await issue(owner);
+	await db.query(
+		"update doc_link set local_folder = $2 where owner_user_id = $1",
+		[
+			owner,
+			{
+				canonical_root: "/fixture",
+				root_identity: { device: "1", inode: "2" },
+				root_revision: "example",
+				status: "ready",
+			},
+		],
+	);
 	const { conversation_id } = await askDoc();
 	const first = await continuityClaim(credential, ["claude", "codex"]);
 	await startContinuity(credential, first.claim_id);
+	const writable = await opinionTools(credential, first.claim_id);
+	const proposals = [
+		"propose_save",
+		"propose_local_file",
+		"draft_from_template",
+	];
+	for (const name of proposals) assert.ok(writable.includes(name), name);
 	const nativeId = randomUUID();
 	assert.equal(
 		await finishContinuity(credential, first.claim_id, nativeId),
@@ -3786,11 +3807,17 @@ test("a modern second opinion leaves the ordinary cursor and history intact", as
 	assert.equal(opinion.mode, "fresh");
 	if (opinion.mode !== "fresh") assert.fail("Expected an isolated opinion");
 	assert.equal(opinion.ephemeral, true);
+	assert.equal("read_only" in opinion && opinion.read_only, true);
+	assert.equal("read_only" in first, false);
 	assert.equal(opinion.turn.id, turn.id);
 	assert.deepEqual(opinion.history, []);
 	assert.equal(opinion.working_state, null);
 	assert.equal("native_session_id" in opinion, false);
 	await startContinuity(credential, opinion.claim_id);
+	assert.deepEqual(
+		await opinionTools(credential, opinion.claim_id),
+		writable.filter((name) => !proposals.includes(name)),
+	);
 	assert.equal(
 		(
 			await complete(credential, {

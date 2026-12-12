@@ -3,13 +3,12 @@ import { mountLocalTicker } from './visibility-poll.mjs';
 import { fetchRead, mountAutoRefresh } from "./auto-refresh.mjs";
 import {
   APP_READ_ID, INTEGRATION_GAPS, PROVIDER_LINKS, REFUSAL_SENTENCE,
-  readSnapshot, snapshotFromReads, appChip, statusHeadline, writeSnapshot,
+  readSnapshot, snapshotFromReads, appCheckText, statusHeadline, writeSnapshot,
 } from "./status-model.js";
 import { assuranceHealthRequest, assuranceHealthState, loadAssuranceHealth } from "./assurance-health-model.js";
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
 import { mountPrefs } from "./shell.js";
-import { formatClock } from "./visual-system.js";
 
 const { el } = domElements();
 const $ = (id) => document.getElementById(id);
@@ -43,49 +42,21 @@ function storage() {
 /* -------------------------------------------------------------------- painting */
 
 function renderHeadline() {
-  const release = view.release.state === "pending" ? { state: "pending" } : view.release;
-  const model = statusHeadline({ release, snapshot: view.snapshot });
+  const model = statusHeadline({ release: view.release, snapshot: view.snapshot });
   $("statusHeadline").textContent = model.headline;
   $("statusAction").textContent = model.action;
-  $("statusOrb").setAttribute("data-state", model.scenario === 1 ? "healthy" : model.scenario === 2 ? "attention" : "urgent");
+  $("statusAction").hidden = !model.action;
+  $("statusOrb").setAttribute("data-state", model.scenario === 0 ? "refreshing" : model.scenario === 1 ? "healthy" : "urgent");
   $("statusLive").textContent = model.headline;
   return model;
 }
 
-function renderChips() {
-  const chip = appChip(view.release);
-  $("statusChips").replaceChildren(
-    ...childNodes(el("span", { class: "chip", "data-state": chip.state }, String(chip.text ?? ""))),
-  );
-}
-
-/** C21: a timestamped last-known picture, every chip dimmed and captioned. */
 function renderLastKnown(model) {
-  const block = $("lastKnownBlock");
-  if (!model.lastKnown) {
-    block.hidden = true;
-    $("lastKnownChips").replaceChildren();
-    return;
-  }
-  block.hidden = false;
-  $("lastKnownTitle").textContent = model.lastKnownTitle;
+  $("lastKnownBlock").hidden = !model.lastKnown;
+  if (!model.lastKnown) return;
   $("lastKnownAsOf").textContent = model.lastKnownAsOf;
   $("lastKnownChips").replaceChildren(
-    ...childNodes(
-      (view.snapshot?.reads || []).map((row) => {
-        const clock = row.state === "read" ? formatClock(row.observed_at) : null;
-        const name = row.id === APP_READ_ID ? "app" : row.id;
-        const text = clock ? `${name}: updated ${clock}` : `${name}: unknown (${row.reason || REFUSAL_SENTENCE})`;
-        return el("span", {
-            class: "chip",
-            "data-state": (row.coverage_word === "read" ? "read" : "unknown") ?? "",
-            "data-current": "no",
-          },
-          String(text ?? ""),
-          " · not current",
-        );
-      }),
-    ),
+    ...view.snapshot.reads.map((row) => el("p", null, appCheckText(row))),
   );
 }
 
@@ -102,7 +73,7 @@ function renderStatic() {
     ...childNodes(
       PROVIDER_LINKS.map((link) =>
         el("li", null,
-          el("a", { class: "btn", href: link.href ?? "", target: "_blank", rel: "noopener" },
+          el("a", { class: "v2-btn v2-btn--secondary", href: link.href ?? "", target: "_blank", rel: "noopener" },
             String(link.label ?? ""),
           ),
         ),
@@ -113,7 +84,7 @@ function renderStatic() {
 
 function render() {
   const model = renderHeadline();
-  renderChips();
+  $("statusChips").textContent = appCheckText(view.release);
   renderLastKnown(model);
   renderIdentity();
   renderAssurance();
@@ -240,8 +211,10 @@ async function load({ quiet = false } = {}) {
     ? { state: "read", payload: result.value, observed_at: new Date().toISOString() }
     : { state: "unknown", reason: REFUSAL_SENTENCE };
   render();
-  if (view.release.state === "read")
-    writeSnapshot(storage(), snapshotFromReads({ [APP_READ_ID]: view.release }, Date.now()));
+  if (view.release.state === "read") {
+    view.snapshot = snapshotFromReads({ [APP_READ_ID]: view.release }, Date.now());
+    writeSnapshot(storage(), view.snapshot);
+  }
   await assurance;
 }
 
