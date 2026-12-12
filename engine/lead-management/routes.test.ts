@@ -178,6 +178,7 @@ test("local checks cover eligible worked recipients at their actual enrollment a
 	assert.deepEqual(await pending(), {
 		emails: [
 			"fallback@example.test",
+			"personal@example.test",
 			"primary@example.test",
 			"reservoir@example.test",
 			"worked@example.test",
@@ -207,6 +208,7 @@ test("local checks cover eligible worked recipients at their actual enrollment a
 	);
 	assert.deepEqual(await pending(), {
 		emails: [
+			"personal@example.test",
 			"primary@example.test",
 			"reservoir@example.test",
 			"worked@example.test",

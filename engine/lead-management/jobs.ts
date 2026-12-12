@@ -156,8 +156,8 @@ leadManagementJobs.get("/lead-radar/email-checks/pending", async (c) => {
 	`
 			: sql<{ email: string }>`
 		with worked_addresses as (
-			-- Choose the address used by enrollment before excluding personal email.
-			select distinct on (r.party_id) a.address::text as email, a.label
+			-- Match the exact address selected by campaign enrollment (primary first, then address).
+			select distinct on (r.party_id) a.address::text as email
 			from party_role r join party_email a on a.party_id = r.party_id
 			where r.role = 'lead' and r.stage <> 'archived' and r.lead_client_id is null
 				and not exists (select from party_role c where c.party_id = r.party_id and c.role = 'client')
@@ -167,7 +167,7 @@ leadManagementJobs.get("/lead-radar/email-checks/pending", async (c) => {
 		), addresses as (
 			select btrim(${sourceEmail}) as email from candidate c where c.status = 'unreviewed'
 			union
-			select email from worked_addresses where label = 'work'
+			select email from worked_addresses
 		)
 		select a.email from addresses a
 		where a.email like '%@%' and a.email !~ '[[:space:]]'
