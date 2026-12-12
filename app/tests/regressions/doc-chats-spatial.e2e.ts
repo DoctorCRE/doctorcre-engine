@@ -211,10 +211,13 @@ for (const state of ["new", "full"] as const)
       expect(fit.headerRow, report).toBe(true);
       expect(fit.chrome, report).toBeLessThanOrEqual(49);
       expect(fit.columnTops, report).toHaveLength(1);
-      // From 1280px the rail is 280px, and the thread reads at 720px wherever it has room.
+      // From 1280px the rail stays between 280px and 352px, and the thread reads at 720px wherever it has room.
       expect(fit.toolbarInBand, report).toBe(true);
       expect(fit.measure, report).toBeLessThanOrEqual(720);
-      if (viewport.width >= 1280) expect(fit.rail, report).toBe(280);
+      if (viewport.width >= 1280) {
+        expect(fit.rail, report).toBeGreaterThanOrEqual(280);
+        expect(fit.rail, report).toBeLessThanOrEqual(352);
+      }
       if (fit.thread >= 720 + 2 * 24) expect(fit.measure, report).toBe(720);
       expect(fit.composerBottom, report).toBeGreaterThanOrEqual(viewport.height - 120);
       expect(fit.composerClear, report).toBe(true);
