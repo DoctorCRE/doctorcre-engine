@@ -885,6 +885,8 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 			);
 
 			const playbook = await invoke("read_deal_playbook", {});
+			assert.equal("review" in playbook, false);
+			assert.equal("prerequisites" in playbook, false);
 			assert.partialDeepStrictEqual(playbook, {
 				status: "ok",
 				phases: [{ id: "pending" }],
@@ -918,6 +920,10 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				deal_id: workflowDeal,
 			});
 			assert.equal(overlay.status, "ok");
+			assert.partialDeepStrictEqual(overlay, {
+				review: { href: `${issuer}/deals?deal=${workflowDeal}` },
+				prerequisites: { deal_id: workflowDeal, email: null },
+			});
 			assert.partialDeepStrictEqual(overlay.deal, {
 				id: workflowDeal,
 				workflow: { version: 1 },
