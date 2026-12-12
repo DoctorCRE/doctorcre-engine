@@ -571,3 +571,239 @@ test("plain Add deal takes an active prospect's place and carries its review mar
 		prospectRow.reviewed,
 	);
 });
+
+const reviewWeek = "2026-12-07";
+const lastReview = "2026-12-02T15:00:00Z";
+const [watched, held, handed, lostLater, ownEmail, dellEmailA, dellEmailB] =
+	Array.from({ length: 7 }, randomUUID);
+const [meeting, privateEmail, privateTalk, ownEmailStep] = Array.from(
+	{ length: 4 },
+	randomUUID,
+);
+const privateSubject = "Example private mailbox subject";
+const privateQuestion = "Example private Doc question";
+
+async function seedWeekSeven() {
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id, created_at) values
+			('${watched}', 'Example Watched Deal', '${joeId}', '2026-11-20'),
+			('${held}', 'Example Held Deal', '${joeId}', '2026-11-20'),
+			('${handed}', 'Example Handed Deal', '${joeId}', '2026-11-20'),
+			('${lostLater}', 'Example Lost Deal', '${dellId}', '2026-11-20');
+		insert into deal_party (deal_id, party_id, role)
+			select id, '${localClient}'::uuid, 'client' from deal
+			where id in ('${watched}', '${held}', '${handed}', '${lostLater}');
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_user_id, reason) values
+			('${watched}', 'pending', '2026-11-20', '2026-11-20', '${joeId}', null),
+			('${watched}', 'research', '2026-12-04 10:00Z', '2026-12-04 10:00Z', '${joeId}', null),
+			('${held}', 'pending', '2026-11-20', '2026-11-20', '${joeId}', null),
+			('${handed}', 'pending', '2026-11-20', '2026-11-20', '${joeId}', null),
+			('${lostLater}', 'pending', '2026-11-20', '2026-11-20', '${dellId}', null),
+			('${lostLater}', 'dead', '2026-12-09 15:00Z', '2026-12-09 15:00Z', '${dellId}', 'Example stopped');
+		alter table deal_phase_change enable trigger stamp_change;
+		alter table weekly_review disable trigger stamp_change;
+		insert into weekly_review (week_of, deal_id, changed_at, changed_by_user_id)
+			values ('2026-11-30', '${watched}', '${lastReview}', '${joeId}');
+		alter table weekly_review enable trigger stamp_change;
+		insert into activity (id, kind, happened_at, reached) values
+			('${meeting}', 'meeting', '2026-12-03 16:00Z', null),
+			('${ownEmail}', 'email', '2026-12-03 17:00Z', null),
+			('${dellEmailA}', 'email', '2026-12-04 17:00Z', null),
+			('${dellEmailB}', 'email', '2026-12-05 16:00Z', null),
+			('${privateEmail}', 'email', '2026-12-05 17:00Z', null);
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${ownEmail}', '<${ownEmail}@example.test>', 'sender@example.test', 'Example subject', 'Example body'),
+			('${dellEmailA}', '<${dellEmailA}@example.test>', 'sender@example.test', 'Example subject', 'Example body'),
+			('${dellEmailB}', '<${dellEmailB}@example.test>', 'sender@example.test', 'Example subject', 'Example body'),
+			('${privateEmail}', '<${privateEmail}@example.test>', 'sender@example.test', '${privateSubject}', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values
+			('${ownEmail}', '${joeId}'), ('${dellEmailA}', '${dellId}'),
+			('${dellEmailB}', '${dellId}'), ('${privateEmail}', '${joeId}');
+		insert into activity_about (activity_id, deal_id) values
+			('${meeting}', '${watched}'), ('${ownEmail}', '${watched}'), ('${dellEmailA}', '${watched}'),
+			('${dellEmailB}', '${watched}'), ('${privateEmail}', '${handed}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+			values ('${ownEmailStep}', 'next_step', '${dellEmailA}', 'email', 'Example evidence.', 'old_system',
+				'${watched}', 'Send the floor plan', '${dellId}');
+		insert into doc_conversation (id, owner_user_id) values ('${privateTalk}', '${joeId}');
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state)
+			values ('${privateTalk}', '${joeId}', 1, '${randomUUID()}', 'example', '${privateQuestion}', 'queued');
+		insert into next_step (deal_id, owner_party_id, what, hold_until)
+			values ('${held}', '${dellId}', 'Wait for the survey', '2099-01-01');
+		commit;`);
+}
+
+test("a review item says what changed since the previous review, who has the ball, the blocker and the next decision", async () => {
+	await seedWeekSeven();
+	const forJoe = (await items(joe, reviewWeek)).find(
+		(item) => item.deal_id === watched,
+	);
+	const forDell = (await items(dell, reviewWeek)).find(
+		(item) => item.deal_id === watched,
+	);
+	assert.deepEqual(forJoe?.since_review, {
+		since: "2026-12-02T15:00:00+00:00",
+		reviewed_before: true,
+		activities: 2,
+		phase_moves: 1,
+	});
+	assert.deepEqual(
+		forDell?.since_review,
+		{
+			since: "2026-12-02T15:00:00+00:00",
+			reviewed_before: true,
+			activities: 3,
+			phase_moves: 1,
+		},
+		"each partner counts the meeting and their own mailbox, never the other's",
+	);
+	assert.equal(forJoe?.next_decision, null);
+	assert.deepEqual(forDell?.next_decision, { kind: "next_step", ball: "dell" });
+	assert.equal(forDell?.ball, "dell");
+	assert.equal(forJoe?.ball, "joe");
+	const heldItem = (await items(joe, reviewWeek)).find(
+		(item) => item.deal_id === held,
+	);
+	assert.equal(heldItem?.ball, "dell");
+	assert.deepEqual(heldItem?.blocker, { kind: "held", until: "2099-01-01" });
+	assert.equal(heldItem?.next_decision, null);
+	assert.deepEqual(heldItem?.since_review, {
+		since: "2026-11-30T06:00:00+00:00",
+		reviewed_before: false,
+		activities: 0,
+		phase_moves: 0,
+	});
+	const parkedItem = (await items(joe, reviewWeek)).find(
+		(item) => item.deal_id === parked,
+	);
+	assert.deepEqual(parkedItem?.blocker, {
+		kind: "parked",
+		reason: "client_paused",
+		note: null,
+	});
+});
+
+test("a lost deal stays in Monday review for its final week only", async () => {
+	const inWeek = (await items(dell, reviewWeek)).find(
+		(item) => item.deal_id === lostLater,
+	);
+	assert.equal(inWeek?.state, "lost");
+	assert.ok(isArguments(inWeek?.since_review));
+	assert.ok(
+		!(await items(dell, "2026-12-14")).some(
+			(item) => item.deal_id === lostLater,
+		),
+	);
+});
+
+test("a handoff with a due date shows the covering partner the task and nothing private", async () => {
+	const [status, step] = await save(joe, "next-steps", {
+		...key(),
+		deal_id: handed,
+		what: "Send the buyer packet",
+		owner: "dell",
+		due_on: "2026-12-10",
+	});
+	assert.equal(status, 201, JSON.stringify(step));
+	const cover = (await items(dell, reviewWeek)).find(
+		(item) => item.deal_id === handed,
+	);
+	assert.partialDeepStrictEqual(cover?.handoff, {
+		ask_id: step.partner_ask_id,
+		from: "joe",
+		what: "Send the buyer packet",
+		due_on: "2026-12-10",
+	});
+	const seen = JSON.stringify(await items(dell, reviewWeek));
+	assert.ok(!seen.includes(privateSubject));
+	assert.ok(!seen.includes(privateQuestion));
+	assert.equal(
+		(await items(joe, reviewWeek)).find((item) => item.deal_id === handed)
+			?.handoff,
+		null,
+	);
+	const [completed] = await save(dell, "next-steps/complete", {
+		...key(),
+		deal_id: handed,
+	});
+	assert.equal(completed, 200);
+	assert.equal(
+		(await items(dell, reviewWeek)).find((item) => item.deal_id === handed)
+			?.handoff,
+		null,
+	);
+});
+
+test("a converted prospect keeps the previous review as its baseline and the carried mark", async () => {
+	const [added, prospect] = await save(joe, "prospects", {
+		...key(),
+		name: "Example Baseline Prospect",
+		kind: "person",
+		how_found: "referral",
+	});
+	assert.equal(added, 201, JSON.stringify(prospect));
+	const {
+		rows: [weeks],
+	} = await db.query<{ current: string; previous: string }>(
+		`select monday::text as current, (monday - 7)::text as previous
+		from (select date_trunc('week', now() at time zone 'America/Chicago')::date as monday) week`,
+	);
+	assert.ok(weeks);
+	for (const monday of [weeks.previous, weeks.current]) {
+		const [marked] = await save(joe, door, {
+			...key(),
+			week_of: monday,
+			party_id: prospect.party_id,
+			seen_change_id: 0,
+		});
+		assert.equal(marked, 201);
+	}
+	const [converted, deal] = await save(dell, "deals", {
+		...key(),
+		prospect_id: prospect.party_id,
+		client_id: localClient,
+		name: "Example Baseline Deal",
+		phase: "pending",
+		owner: "dell",
+	});
+	assert.equal(converted, 201, JSON.stringify(deal));
+	const {
+		rows: [previous],
+	} = await db.query<{ at: Date }>(
+		"select changed_at as at from weekly_review where party_id = $1 and week_of = $2",
+		[prospect.party_id, weeks.previous],
+	);
+	assert.ok(previous);
+	const item = (await items(dell, weeks.current)).find(
+		(row) => row.deal_id === deal.deal_id,
+	);
+	assert.ok(
+		item && isArguments(item.reviewed) && isArguments(item.since_review),
+	);
+	assert.equal(item.reviewed.by, "joe");
+	assert.equal(item.since_review.reviewed_before, true);
+	assert.equal(
+		Date.parse(String(item.since_review.since)),
+		previous.at.getTime(),
+	);
+});
+
+test("only a partner's own action marks a review item, never a job or an accepted proposal", async () => {
+	try {
+		await assert.rejects(
+			db.query(`begin; set local engine.user_id = '${joeId}'; set local engine.job = 'agent';
+				insert into weekly_review (week_of, deal_id) values ('${reviewWeek}', '${watched}');`),
+			{ constraint: "weekly_review_by_a_user" },
+		);
+	} finally {
+		await db.query("rollback");
+	}
+	await db.query(`begin; set local engine.user_id = '${dellId}';
+		update proposal set status = 'accepted' where id = '${ownEmailStep}'; commit;`);
+	assert.equal(
+		(await items(dell, reviewWeek)).find((item) => item.deal_id === watched)
+			?.reviewed,
+		null,
+	);
+});

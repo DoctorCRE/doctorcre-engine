@@ -75,7 +75,8 @@ function reviewItems(db: Transaction<DB>, week: string) {
 				when d.operating_state = 'parked' then 4 when d.arrived_at >= d.starts_at then 3 else 1 end as section,
 			array_position(array[${sql.join(OPEN_BOARD_PHASES)}]::text[], d.monday_phase) as phase_order,
 			to_jsonb(d) - array['id','arrived_at','phase_at','phase_saved_at','starts_at','ends_at',
-				'monday_phase','state','ended_this_week'] as fields
+				'monday_phase','state','ended_this_week'] as fields,
+				converted.party_id as lead_id
 		from deal_items d cross join bounds w
 		-- Conversion creates the client or client-contact link in the deal's own save.
 		left join lateral (
@@ -105,13 +106,73 @@ function reviewItems(db: Transaction<DB>, week: string) {
 			p.name, p.party_id, p.entered_at, case when p.entered_at >= w.starts_at then 3 else 2 end, null,
 			(to_jsonb(p) - array['notes', 'entered_at', 'dropped', 'completed_follow_up'])
 				|| jsonb_build_object('latest_note', (p.notes->0) - 'activity_id')
-				|| case when p.dropped is null then '{}'::jsonb else jsonb_build_object('dropped', p.dropped) end
+				|| case when p.dropped is null then '{}'::jsonb else jsonb_build_object('dropped', p.dropped) end,
+				p.party_id
 		from (${prospects}) p cross join bounds w
 		where (p.entered_at is null or p.entered_at < w.ends_at)
 			and (p.dropped is null or ((p.dropped->>'at')::timestamptz >= w.starts_at
 				and (p.dropped->>'at')::timestamptz < w.ends_at))
 	`;
 }
+
+const dealStepCondition = sql`s.status = 'open' and s.item_title is null and s.call_activity_id is null`;
+const meaningfulTouch = sql`(a.kind in ('email', 'meeting') or a.kind = 'call' and a.reached)
+	and (a.kind <> 'email' or exists (select from email_mailbox m
+		where m.activity_id = a.id and m.user_id = knowledge_partner()))`;
+
+// What the signed-in partner needs to decide on an item, read through their own mailbox and asks only.
+function reviewFacts(week: string) {
+	const weekEnd = reviewWeekEnd(sql`${week}::date`);
+	return sql`
+			left join lateral (
+				select max(r.changed_at) as at from weekly_review r
+				where r.week_of < ${week}::date and (r.deal_id = i.deal_id or r.party_id = i.lead_id)
+			) previous on true
+			cross join lateral (
+				select coalesce(previous.at, (${week}::date - 7)::timestamp at time zone 'America/Chicago') as at
+			) since
+			left join lateral (
+				select s.hold_until, owner.slug as owner
+				from next_step s join app_user owner on owner.id = s.owner_party_id
+				where s.deal_id = i.deal_id and ${dealStepCondition}
+				order by s.created_at desc, s.id desc limit 1
+			) step on true
+			left join lateral (
+				select route.kind, route.ball from decisions route where route.deal_id = i.deal_id
+				order by route.created_at, route.id limit 1
+			) decision on true
+			left join lateral (
+				select jsonb_build_object('ask_id', ask.id, 'from', author.slug, 'what', s.what, 'due_on', s.due_on) as handoff
+				from partner_ask ask
+				join next_step s on s.id = ask.step_id and s.status = 'open'
+				join app_user author on author.id = ask.author_id
+				where ask.resolved_at is null
+					and (ask.deal_id = i.deal_id or ask.party_id = i.party_id)
+				order by ask.created_at desc, ask.id limit 1
+			) handoff on true
+			cross join lateral (
+				select count(*) filter (where ${meaningfulTouch})::int as activities
+				from activity_about ab join activity a on a.id = ab.activity_id
+				where (ab.deal_id = i.deal_id or ab.party_id = i.party_id)
+					and a.happened_at > since.at and a.happened_at < ${weekEnd}
+			) touches
+			cross join lateral (
+				select count(*)::int as moves from deal_phase_change move
+				where move.deal_id = i.deal_id and move.changed_at > since.at and move.changed_at < ${weekEnd}
+			) phases`;
+}
+
+const reviewFactFields = sql`jsonb_build_object(
+	'since_review', jsonb_build_object('since', since.at, 'reviewed_before', previous.at is not null,
+		'activities', touches.activities, 'phase_moves', phases.moves),
+	'ball', coalesce(decision.ball, step.owner, i.fields->>'owner'),
+	'blocker', case when i.fields->>'operating_state' = 'parked' then jsonb_build_object('kind', 'parked',
+			'reason', i.fields->'parking_reason', 'note', i.fields->'parking_note')
+		when step.hold_until > (now() at time zone 'America/Chicago')::date
+			then jsonb_build_object('kind', 'held', 'until', step.hold_until) end,
+	'next_decision', case when decision.kind is not null
+		then jsonb_build_object('kind', decision.kind, 'ball', decision.ball) end,
+	'handoff', handoff.handoff)`;
 
 type ReviewItem =
 	| { deal_id: string; next_step: string | null }
@@ -136,12 +197,19 @@ export async function readReview(db: Transaction<DB>, week: string) {
 				and target.week_of = (${week}::date)::text
 				and (target.deal_id is not null or target.party_id is not null)
 			group by 1
+		), decisions as materialized (
+			select p.id, p.created_at, p.kind, route.deal_id, holder.slug as ball
+			from attention_proposal_routes() route
+			join proposal p on p.id = route.proposal_id
+			join app_user holder on holder.id = route.ball_user_id
 		)
 		select i.fields || jsonb_strip_nulls(jsonb_build_object('deal_id', i.deal_id, 'party_id', i.party_id))
+			|| ${reviewFactFields}
 			|| jsonb_build_object('state', i.state, 'seen_change_id', coalesce(rc.seen_change_id, 0),
 				'reviewed', case when mark.id is not null then
 					jsonb_build_object('review_id', mark.id, 'by', reviewer.slug, 'at', mark.changed_at) end) as item
 		from items i
+		${reviewFacts(week)}
 		left join review_changes rc on rc.item_key = case when i.deal_id is not null
 			then 'deal:' || i.deal_id else 'party:' || i.party_id end
 		left join weekly_review mark on mark.week_of = ${week}::date
