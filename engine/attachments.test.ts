@@ -1403,3 +1403,65 @@ test("outbox attachment bytes require the exact mailbox, live claim and manifest
 	);
 	assert.equal((await fetch(caller, document, lease.claim_token)).status, 409);
 });
+
+test("mail filing keeps one copy of the same bytes and files changed bytes as the next version", async (t) => {
+	const deal = id(3);
+	const original = await uploadDealFile(t, "Synthetic lease, first draft");
+	const fileByMail = async (args: object) => {
+		const response = await tie({ deal_id: deal, kind: "lease", ...args });
+		assert.equal(response.status, 201);
+		return json(response);
+	};
+	const first = await fileByMail({
+		sha256: original,
+		name: "Synthetic Lease.pdf",
+	});
+	const renamed = await fileByMail({
+		sha256: original,
+		name: "Synthetic Lease (copy).pdf",
+		message_id: "Second@example.test",
+	});
+	assert.deepEqual(renamed, { ...first, existing: true });
+	const evidence = await db.query(
+		"select email_activity_id from email_document where document_id = $1 order by email_activity_id",
+		[first.document_id],
+	);
+	assert.deepEqual(
+		evidence.rows.map((row) => row.email_activity_id),
+		[id(4), id(5)],
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select count(*)::int as n from document where sha256 = $1",
+				[original],
+			)
+		).rows[0].n,
+		1,
+	);
+
+	const changed = await uploadDealFile(t, "Synthetic lease, second draft");
+	const revision = await fileByMail({
+		sha256: changed,
+		name: "Synthetic Lease v2.pdf",
+		message_id: "Second@example.test",
+	});
+	assert.equal(revision.existing, false);
+	assert.equal(revision.supersedes_id, first.document_id);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select version, supersedes_id from document where id = $1",
+				[revision.document_id],
+			)
+		).rows,
+		[{ version: 2, supersedes_id: first.document_id }],
+	);
+
+	const unrelated = await uploadDealFile(t, "Synthetic parking exhibit");
+	const separate = await fileByMail({
+		sha256: unrelated,
+		name: "Parking exhibit.pdf",
+	});
+	assert.equal(separate.supersedes_id, undefined);
+});

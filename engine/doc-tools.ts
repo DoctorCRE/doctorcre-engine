@@ -2575,7 +2575,7 @@ export function registerDocTools(
 		"find_documents",
 		{
 			description:
-				"Find current deal files across deals by name, kind, or deal. Read a file's text with read_document_text and the returned document and extraction IDs.",
+				"Find current deal files across deals by name, kind, or deal. Read a file's text with read_document_text and the returned document and extraction IDs. A text_review of needs_ocr_or_transcription is a scan with no readable text and unreadable is a file Doc could not read: say it needs approved OCR or a person to transcribe it, never that it was read.",
 			inputSchema: documentSearchInput,
 			annotations: { readOnlyHint: true },
 		},

@@ -1,16 +1,13 @@
 import { type FormEvent, type RefObject, useId, useRef, useState } from "react";
+import {
+  type DocumentKind,
+  documentKindFromName,
+  documentKinds,
+  localFileBytes,
+  revisionCandidate,
+} from "../../../shared/document-intake.ts";
 import type { FiledDocumentReceipt } from "../../../shared/documents.ts";
 
-// The engine seeds these document_kind slugs in schema/copy-deal-files.sql.
-const documentTypes = [
-  ["loi", "LOI"],
-  ["counter", "Counter"],
-  ["lease", "Lease"],
-  ["amendment", "Amendment"],
-  ["invoice", "Invoice"],
-  ["other", "Other"],
-] as const;
-type DocumentKind = (typeof documentTypes)[number][0];
 type DealDocument = { id: string; name: string; kind: string | null; version: number; content_type?: string };
 type Selection = { file: File; kind: DocumentKind; replaces: string };
 type Attempt = Selection & { key: string };
@@ -39,6 +36,10 @@ export const documentRefusalMessages = new Map([
   ["too_large", "Choose a file no larger than 25 MB."],
   ["length_required", "Choose a file that is not empty."],
   ["sha256_mismatch", "The file changed during upload. Choose it again."],
+  [
+    "cloud_only",
+    "This file is not on this computer yet. If it is in OneDrive or iCloud, open it once so it downloads, then choose it again.",
+  ],
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,7 +61,8 @@ export async function sendDocument(
   signal: AbortSignal,
 ) {
   const { file, kind, replaces, key } = attempt;
-  const bytes = await file.arrayBuffer();
+  const bytes = await localFileBytes(file);
+  if (!bytes) return { response: Response.json({ error: "cloud_only" }, { status: 422 }), filing: false };
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const sha256 = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
   signal.throwIfAborted();
@@ -112,8 +114,13 @@ export function DealDocumentUpload(
   const chosen = useId();
   const candidates = props.documents.filter((document) => document.kind === kind);
   function choose() {
-    setFileName(fileInput.current?.files?.[0]?.name ?? "");
+    const name = fileInput.current?.files?.[0]?.name ?? "";
+    setFileName(name);
     setMessage("");
+    if (!name || busy) return;
+    const suggested = kind || documentKindFromName(name);
+    setKind(suggested);
+    setReplaces(revisionCandidate({ name, kind: suggested }, props.documents)?.id ?? "");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -228,12 +235,12 @@ export function DealDocumentUpload(
           value={kind}
           disabled={busy}
           onChange={(event) => {
-            setKind(documentTypes.find(([slug]) => slug === event.target.value)?.[0] ?? "");
+            setKind(documentKinds.find(([slug]) => slug === event.target.value)?.[0] ?? "");
             setReplaces("");
           }}
         >
           <option value="">Choose a type</option>
-          {documentTypes.map(([slug, label]) => (
+          {documentKinds.map(([slug, label]) => (
             <option key={slug} value={slug}>
               {label}
             </option>
