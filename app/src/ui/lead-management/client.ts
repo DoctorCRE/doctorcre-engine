@@ -28,7 +28,7 @@ import {
 } from "../../../../shared/lead-management-wire.ts";
 
 export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
-export const leadVerticalSchema = z.enum(LEAD_VERTICALS);
+const leadVerticalSchema = z.enum(LEAD_VERTICALS);
 const actionChannelSchema = z.enum(ACTION_CHANNELS);
 export const emailCheckStatusSchema = z.enum(EMAIL_CHECK_STATUSES);
 const outreachSendStatusSchema = z.enum(OUTREACH_SEND_STATUSES);
@@ -264,10 +264,12 @@ const outreachQueue = z.object({
 });
 const enrollmentPreview = z.object({
   batch_id: z.uuid(),
+  preview_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   previews: z.array(
     z.object({
       recipient_email: z.string(),
       step_order: z.number(),
+      delay_days: count,
       subject: z.string(),
       body: z.string(),
       email_status: emailCheckStatusSchema.default("unverified"),
@@ -348,7 +350,7 @@ type WalkIn = {
   promote: boolean;
 } & ({ candidate_id: string } | { party_id: string });
 
-type EnrollmentSelection =
+export type EnrollmentSelection =
   | { candidate_ids: string[] }
   | { party_ids: string[] }
   | { play: LeadPlayCategory; verticals: LeadVertical[]; counties: string[] };
@@ -371,6 +373,8 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
             throw new Error("Another partner is already working this lead. Refresh the preview.");
           case "batch_superseded":
             throw new Error("A newer draft replaced this batch. Preview the batch again.");
+          case "batch_preview_changed":
+            throw new Error("This batch changed. Preview the batch again from selection.");
           case "invalid_csv":
             throw new Error("This file could not be read. Choose a Florida licensure CSV or TSV file.");
         }
@@ -429,10 +433,16 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
         ...selection,
         allow_mx_only: allowMxOnly,
       });
-      return enrollmentPreview.parse(await response.json());
+      const preview = enrollmentPreview.safeParse(await response.json());
+      if (!preview.success) throw new Error("Campaign preview is unavailable. Refresh and preview the batch again.");
+      return preview.data;
     },
-    async approve(batchId: string, allowMxOnly: boolean) {
-      const response = await post("/campaigns/approve-batch", { batch_id: batchId, allow_mx_only: allowMxOnly });
+    async approve(preview: EnrollmentPreview, allowMxOnly: boolean) {
+      const response = await post("/campaigns/approve-batch", {
+        batch_id: preview.batch_id,
+        preview_fingerprint: preview.preview_fingerprint,
+        allow_mx_only: allowMxOnly,
+      });
       return z
         .union([
           z.object({ approved: z.number().int().nonnegative(), sends_queued: z.number().int().nonnegative() }),
