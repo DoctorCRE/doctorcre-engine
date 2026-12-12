@@ -113,6 +113,71 @@ test("delivery reports match the failed recipient even when the copied message n
 	);
 });
 
+for (const [sender, authored] of [
+	[
+		"postmaster@outlook.test",
+		"Your message to lead@example.test couldn't be delivered.\n-----Original Message-----\nYour message to broker@example.test couldn't be delivered.",
+	],
+	[
+		"microsoftexchange329e71ec88ae4615bbc36ab6ce41109e@example.test",
+		"Delivery has failed to these recipients or groups:\nlead@example.test",
+	],
+	[
+		"mailer-daemon@googlemail.test",
+		"Your message wasn't delivered to lead@example.test because the address couldn't be found.",
+	],
+] as const) {
+	test(`only the failed recipient in a text notice from ${sender} bounces`, () => {
+		assert.deepEqual(outreachResponse({ ...inbound, sender, authored }), {
+			kind: "stopped_bounce",
+			recipients: ["lead@example.test"],
+		});
+		assert.deepEqual(
+			outreachResponse({
+				...inbound,
+				subject: "Undeliverable: Example",
+				authored,
+			}),
+			{ kind: "paused", recipients: [inbound.sender] },
+		);
+	});
+}
+
+test("a daemon notice excludes the sender, signatures and delayed deliveries", () => {
+	const sender = "postmaster@outlook.test";
+	const notice =
+		"Delivery has failed to these recipients or groups:\nlead@example.test";
+	assert.deepEqual(
+		outreachResponse({
+			...inbound,
+			sender,
+			authored: `${notice}\n${sender}\nother@example.test\n\n-- \nbroker@example.test`,
+		}),
+		{
+			kind: "stopped_bounce",
+			recipients: ["lead@example.test", "other@example.test"],
+		},
+	);
+	assert.deepEqual(
+		outreachResponse({
+			...inbound,
+			sender,
+			authored: `${notice}\n\nFinal-Recipient: rfc822; lead@example.test\nAction: delayed`,
+		}),
+		{ kind: "paused", recipients: [sender] },
+	);
+});
+
+test("an enthusiastic Ooo in a human reply stays warm", () => {
+	assert.equal(
+		outreachResponse({
+			...inbound,
+			authored: "Ooo, sounds great — call me tomorrow",
+		}).kind,
+		"stopped_reply",
+	);
+});
+
 test("automatic and empty replies pause outreach without claiming engagement", () => {
 	for (const mail of [
 		{ subject: "Away on vacation" },

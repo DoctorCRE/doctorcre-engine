@@ -1230,6 +1230,35 @@ type Incoming = {
 const finalRecipient = /^[ \t]*(?:final-recipient|recipient address):/im;
 const originalRecipient = /^[ \t]*original-recipient:/im;
 
+function noticeRecipients(body: string, sender: string) {
+	const address =
+		/\byour message to\s+<?([^\s<>;,@]+@[^\s<>;,@]+)>?\s+couldn['’]t be delivered/i.exec(
+			body,
+		)?.[1] ??
+		/\byour message wasn['’]t delivered to\s+<?([^\s<>;,@]+@[\w.-]+[\w-])>?(?=[.,]?(?:\s|$))/i.exec(
+			body,
+		)?.[1];
+	if (address) {
+		const email = address.toLowerCase();
+		return email === sender ? [] : [email];
+	}
+	const block = body.split(
+		/^[ \t]*delivery has failed to these recipients or groups:/im,
+		2,
+	)[1];
+	if (!block) return [];
+	const recipients = new Set<string>();
+	for (const line of block.trimStart().split(/\r?\n/)) {
+		const email = /^<?([^\s<>;,@]+@[^\s<>;,@]+)>?$/
+			.exec(line.trim())?.[1]
+			?.toLowerCase();
+		if (!email) break;
+		if (email !== sender) recipients.add(email);
+		if (recipients.size === 50) break;
+	}
+	return [...recipients];
+}
+
 function failedRecipients(body: string, sender: string) {
 	const recipients = new Set<string>();
 	for (const block of body.split(/\r?\n[ \t]*\r?\n/)) {
@@ -1252,7 +1281,7 @@ function failedRecipients(body: string, sender: string) {
 }
 
 const automaticReply =
-	/\b(?:auto(?:matic|mated)?[- ]?(?:reply|response|message)|out[- ]of[- ](?:the[- ])?office|ooo|away from (?:the )?office|on vacation|vacation (?:reply|response|notice))\b/i;
+	/\b(?:auto(?:matic|mated)?[- ]?(?:reply|response|message)|out[- ]of[- ](?:the[- ])?office|away from (?:the )?office|on vacation|vacation (?:reply|response|notice))\b/i;
 const automaticHeader =
 	/^(?:auto-submitted:\s*auto-(?:replied|generated)|x-auto(?:reply|respond):)/im;
 const optOutCommand =
@@ -1262,14 +1291,21 @@ export function outreachResponse({ sender, subject, authored }: Incoming) {
 	const from = sender.toLowerCase();
 	const body = beforeEmailHistory(authored).trim();
 	const title = subject.trim().replace(/^(?:re:\s*)+/i, "");
+	const daemon =
+		/^(?:(?:mailer-daemon|postmaster)(?:[+._-][^@]*)?|microsoftexchange[0-9a-f]+)@/i.test(
+			from,
+		);
 	const isBounce =
-		/^(?:mailer-daemon|postmaster)(?:[+._-][^@]*)?@/i.test(from) ||
+		daemon ||
 		/^(?:undeliverable|mail delivery (?:failed|subsystem)|delivery status notification|returned mail)\b/i.test(
 			title,
 		) ||
 		/^\s*(?:smtp\s+)?550\s+5\.1\.1\b/im.test(body);
 	if (isBounce) {
-		const recipients = failedRecipients(body, from);
+		const recipients =
+			daemon && !finalRecipient.test(body) && !originalRecipient.test(body)
+				? noticeRecipients(body, from)
+				: failedRecipients(body, from);
 		if (recipients.length)
 			return { kind: "stopped_bounce", recipients } as const;
 	}
@@ -1280,6 +1316,7 @@ export function outreachResponse({ sender, subject, authored }: Incoming) {
 		!body ||
 		isBounce ||
 		/^vacation\b/i.test(title) ||
+		/\booo\b/i.test(title) ||
 		automaticReply.test(title) ||
 		automaticReply.test(body) ||
 		automaticHeader.test(body)

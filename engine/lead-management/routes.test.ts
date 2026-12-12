@@ -1304,6 +1304,38 @@ test("a forwarded failure cannot invalidate another enrolled address", async (t)
 	);
 });
 
+test("two Outlook text bounces pause outreach and ignore the quoted broker", async (t) => {
+	const { partner, inbound, send } = await queuedOutreach(t, [
+		"lead",
+		"second",
+		"broker",
+	]);
+	await send("broker@example.test");
+	for (const name of ["lead", "second"]) {
+		await send(`${name}@example.test`);
+		assert.partialDeepStrictEqual(
+			await expectJson(
+				await inbound(
+					"postmaster@outlook.test",
+					"Undeliverable: Example",
+					`Your message to ${name}@example.test couldn't be delivered.\n> From: broker@example.test`,
+				),
+				201,
+			),
+			{ outreach_status: "stopped_bounce" },
+		);
+		assert.partialDeepStrictEqual(
+			await expectJson(await partner("/outreach/control")),
+			{
+				control:
+					name === "lead"
+						? { paused: false }
+						: { paused: true, pause_reason: "bounce_circuit_breaker" },
+			},
+		);
+	}
+});
+
 test("queued replies and bounces stop outreach before receipt and ordinary captured mail is checked after receipt", async (t) => {
 	const { db, partner, home, inbound, send, sentAt } = await queuedOutreach(t, [
 		"queued-reply",
