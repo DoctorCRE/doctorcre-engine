@@ -1828,7 +1828,10 @@ function TurnStatus({
 function MacStatus({ status: link }: { status: DocLink }) {
   const { status, backend, resetsAt } = link;
   return (
-    <p className="doc-chat__mac" data-ready={status === "ready" || undefined}>
+    <p
+      className={status === "ready" && !link.reason ? "doc-chat__mac sr-only" : "doc-chat__mac"}
+      data-ready={status === "ready" || undefined}
+    >
       <span>
         {link.reason ?? docLinkMessage(status, backend, resetsAt)}
         {status === "not_set_up" && (
@@ -5191,7 +5194,6 @@ function LeadJobs({
                   {job.state === "working" && <Icon path={icons.spinner} />}
                   {childStatus[job.state]}
                 </span>
-                <small className="doc-chat__job-number">#{job.queue_position}</small>
               </div>
               <p>{job.prompt.replace(/\.\s*$/, "")}</p>
               <div className="doc-chat__job-actions">

@@ -78,11 +78,11 @@
 @container scroll-state(scrollable: inline-end) {
   #leadBoard .stage-columns::after { display: grid; }
 }
-/* Each step is that many 172px lanes and their gaps, so a computer keeps four lanes beside the open pane. */
-@container (width < 908px) { #leadBoard .stage-column { --lanes: 4; } }
-@container (width < 724px) { #leadBoard .stage-column { --lanes: 3; } }
-@container (width < 540px) { #leadBoard .stage-column { --lanes: 2; } }
-.stage-column.v2-lane { display: flex; flex: 0 0 calc((100cqi - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); scroll-snap-align: start; flex-direction: column; min-inline-size: 172px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
+/* Each step is that many 176px lanes and their gaps, so a computer keeps four lanes beside the open pane. */
+@container (width < 928px) { #leadBoard .stage-column { --lanes: 4; } }
+@container (width < 740px) { #leadBoard .stage-column { --lanes: 3; } }
+@container (width < 552px) { #leadBoard .stage-column { --lanes: 2; } }
+.stage-column.v2-lane { display: flex; flex: 0 0 calc((100cqi - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); scroll-snap-align: start; flex-direction: column; min-inline-size: 176px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .stage-column.v2-lane { container-type: scroll-state; }
 .stage-column.v2-lane::after {
   content: ""; position: sticky; inset-block-end: calc(-1 * var(--space-3)); z-index: 2;
@@ -123,26 +123,20 @@
 :root:not([data-theme="light"]) .lead-unclaimed { outline-color: var(--fg-2); }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
-.lead-source:has(> .lead-place) { display: flex; white-space: pre; }
-.lead-specialty { flex: 0 1000000 auto; min-inline-size: 2em; overflow: hidden; text-overflow: ellipsis; }
-.lead-place { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Every card ends on one row: the source, then the owner's initial, Unclaimed or Claim at its end, as a Deals card
- * keeps its owner in one trailing column. A tag waits on its own line above, so the owner never moves. */
+.lead-source:has(> .lead-place, > .lead-specialty) { white-space: normal; overflow-wrap: anywhere; text-wrap: pretty; }
+.lead-specialty, .lead-place { display: inline-block; max-inline-size: 100%; }
+.lead-card:active, .lead-row .lead-open:active { translate: 0 1px; background-color: var(--pressed); }
 .lead-card.v2-card {
   display: grid;
-  grid-template: "title title" auto "tags tags" auto "source owner" auto "note note" auto / minmax(0, 1fr) auto;
+  grid-template: "tags tags" auto "title title" auto "source owner" auto "note note" auto / minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--space-2);
 }
 .lead-card > .v2-card-title { grid-area: title; }
-.lead-card > .lead-tags { grid-area: tags; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-inline-size: 0; margin-block-start: var(--space-1); }
+.lead-card > .lead-tags { grid-area: tags; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-inline-size: 0; margin-block-end: var(--space-1); }
 .lead-card > .lead-source[id] { grid-area: source; }
 .lead-card > .lead-source:not([id]) { grid-area: note; }
 .lead-card > .v2-card-meta { grid-area: owner; justify-content: flex-end; margin-block-start: var(--space-2); }
-.lead-card > .v2-card-meta > .lead-unclaimed {
-  display: inline-block; inline-size: 20px; min-inline-size: 20px; block-size: 20px;
-  padding: 0; border-radius: var(--radius-round); overflow: hidden; text-indent: 100%; white-space: nowrap;
-}
 .lead-card[aria-grabbed="true"] { box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
 .lead-skeleton { display: grid; gap: var(--space-2); min-block-size: 64px; }
 .skeleton-line { display: block; inline-size: 65%; block-size: 12px; border-radius: var(--radius-1); background-color: var(--fill); }
@@ -155,16 +149,15 @@
 .lead-group + .lead-group { margin-block-start: var(--space-3); }
 .lead-group-heading { display: flex; align-items: center; gap: 6px; min-block-size: 36px; margin: 0; padding-inline: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
 .lead-rows { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.lead-row { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
-.lead-row > .v2-row { flex: 1; min-inline-size: 0; overflow: hidden; }
+.lead-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; align-items: center; column-gap: var(--space-2); min-inline-size: 0; }
+.lead-row > * { grid-row: 1 / 3; }
+.lead-row > .v2-row { grid-column: 1; display: grid; grid-template-rows: subgrid; align-self: stretch; min-inline-size: 0; overflow: hidden; }
 .lead-row .v2-row-title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.lead-row .v2-row-meta { overflow: hidden; }
-/* The owner and the tag keep their words whole; only the source gives way, with an ellipsis. */
+.lead-row .v2-row-meta { grid-area: 2 / 1; margin: var(--space-1) var(--space-3) var(--space-2); flex-wrap: wrap; pointer-events: none; }
 .lead-row .v2-row-meta > :not(.lead-source) { flex: none; }
 .lead-row .v2-row-meta .lead-source { min-inline-size: 0; margin: 0; }
 /* A partner's name and the specialty are both plain text, so a dot keeps them two facts. */
 .lead-row .lead-owner-name ~ .lead-source::before { content: "·" / ""; margin-inline-end: 6px; }
-.lead-row > [data-claim] { flex: none; }
 .filtered-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-4) var(--space-5); color: var(--fg-2); }
 
 /* ------------------------------------------------------ territory, docked under the board */
@@ -384,7 +377,7 @@
   .lead-row > .v2-row { min-block-size: 56px; }
   /* A long name wraps to a second line so the place that tells two practices apart stays in view. */
   .lead-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .lead-row .v2-row-meta { flex-wrap: wrap; gap: 2px 6px; }
+  .lead-row .v2-row-meta { gap: 2px 6px; }
   /* Claim keeps the same 16px from the screen's edge as the name on the left. */
   .lead-rows { gap: 0; }
   .lead-row { position: relative; padding-inline-end: var(--space-3); }

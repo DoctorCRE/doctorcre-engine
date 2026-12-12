@@ -54,7 +54,9 @@ export function Calendar({
                         // Focus alone leaves a half-hidden tile clipped by the week's frame.
                         onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}
                       >
-                        <Thumbnail post={post} />
+                        <span className="v2-card-meta">
+                          <BadgeView badge={statusBadge(post)} />
+                        </span>
                         <span className="v2-card-title marketing-tile-title">
                           <span>{platformLabels[post.platform] ?? words(post.platform)}</span>{" "}
                           <span className="marketing-time">{centralTime(post.scheduled_at)}</span>
@@ -63,9 +65,7 @@ export function Calendar({
                           {captionOf(post)}
                         </span>
                         {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
-                        <span className="v2-card-meta">
-                          <BadgeView badge={statusBadge(post)} />
-                        </span>
+                        <Thumbnail post={post} />
                       </button>
                     </li>
                   );

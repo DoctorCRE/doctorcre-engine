@@ -19,6 +19,13 @@
 body[data-directory-tab="tiles"] #appToolsSlot :is(#filterButton, #chipBar, #vendorTerritories, .directory-group) { display: none; }
 body[data-directory-tab="tiles"] #recordPaneToggle { visibility: hidden; }
 .vendor-tiles:not([hidden]) { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-5) var(--space-5); }
+body[data-directory="vendors"] #addRecord:enabled {
+  color: var(--fg-1);
+  background-color: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+body[data-directory="vendors"] #addRecord::before { content: "+" / ""; }
+body[data-directory="vendors"] #addRecord:enabled:hover { background-color: var(--hover); }
 .vendor-tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
 :root:not([data-theme="light"]) .vendor-tile-grid { --card-edge: var(--line-2); }
 .vendor-tile {
@@ -37,6 +44,7 @@ body[data-directory-tab="tiles"] #recordPaneToggle { visibility: hidden; }
 }
 a.vendor-tile:hover { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
 a.vendor-tile:active { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
+body[data-directory="vendors"] a.vendor-tile:active { translate: 0 1px; background-color: var(--pressed); }
 a.vendor-tile:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 [data-color-assist="on"] a.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .vendor-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-inline-size: 0; min-block-size: 32px; }
@@ -57,13 +65,13 @@ body[data-directory="vendors"] .vendor-tile-strip > span { min-inline-size: 8px;
 .vendor-tile-mix > li { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .vendor-tile-n { color: var(--fg-1); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
 body[data-directory="vendors"] .vendor-tile { container-type: inline-size; }
+body[data-directory="vendors"] .vendor-tile:has(.vendor-tile-held) { grid-template-rows: auto auto 1fr auto; }
 body[data-directory="vendors"] .vendor-tile-mix { display: grid; grid-template-columns: repeat(2, minmax(max-content, 1fr)); }
 body[data-directory="vendors"] .vendor-tile-mix > li[data-empty] { --rel: var(--fg-3); color: var(--fg-3); }
 body[data-directory="vendors"] .vendor-tile-mix > li[data-empty] .vendor-tile-n { color: var(--fg-3); font-weight: var(--font-weight-regular); }
 .vendor-tile-mix > li[data-relationship="established"]:not([data-empty]) .rel-shape circle { fill: color-mix(in oklab, var(--ok) 30%, var(--bg-raised)); stroke: var(--ok); stroke-width: 1.2px; }
-body[data-directory="vendors"] .vendor-tile-held { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-body[data-directory="vendors"] .vendor-tile-held > li { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
-body[data-directory="vendors"] .vendor-tile-held .vendor-tile-n { color: var(--fg-2); }
+body[data-directory="vendors"] .vendor-tile-held { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-self: end; margin: 0; padding: 0; list-style: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+body[data-directory="vendors"] .vendor-tile-held > li { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 @container (width < 14rem) {
   body[data-directory="vendors"] .vendor-tile-mix { grid-template-columns: minmax(0, 1fr); }
 }

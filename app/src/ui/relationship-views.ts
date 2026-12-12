@@ -43,9 +43,10 @@ function recordCard({ el, svg }: Dom, node: LensNode, nodeMeta: CardMeta, classN
   );
 }
 
-function linkText({ links }: LensCard) {
+function linkText({ links, offered }: LensCard) {
   const labels = new Map<string, { vias: Set<string>; routes: Set<string> }>();
-  for (const { label, via, route } of links) {
+  for (const { kind, label: name, via, route } of links) {
+    const label = offered && kind === "can_introduce" ? "" : name;
     const text = labels.get(label) ?? { vias: new Set<string>(), routes: new Set<string>() };
     if (via) text.vias.add(via.name);
     if (route) text.routes.add(`${route.direction} ${route.node.name}`);
@@ -55,6 +56,7 @@ function linkText({ links }: LensCard) {
     .map(([label, { vias, routes }]) =>
       [label, vias.size ? `via ${[...vias].join(", ")}` : "", ...routes].filter(Boolean).join(" · "),
     )
+    .filter(Boolean)
     .join(" · ");
 }
 
@@ -76,12 +78,13 @@ function lensSide(dom: Dom, side: Side, cards: LensCard[], expanded: boolean, no
           "ul",
           { class: "rel-lens-list", role: "list" },
           (expanded ? cards : cards.slice(0, LENS_CAP)).map((card) => {
+            const link = linkText(card);
             const button = recordCard(
               dom,
               card.node,
               nodeMeta,
               "rel-node rel-card",
-              el("span", { class: "rel-card-link" }, linkText(card)),
+              link ? el("span", { class: "rel-card-link" }, link) : null,
               card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
             );
             button.dataset.wire = card.wire;
@@ -192,7 +195,12 @@ export function renderLens(
     "div",
     { class: "rel-lens-grid", "data-previous": previous },
     lensSide(dom, "in", inbound, expanded.in, nodeMeta),
-    el("div", { class: "rel-lens-centre" }, el("h3", { class: "sr-only" }, "Focused record"), focusCard),
+    el(
+      "div",
+      { class: "rel-lens-centre" },
+      el("h3", { class: "sr-only" }, "Focused record"),
+      el("div", { class: "rel-lens-anchor" }, focusCard),
+    ),
     lensSide(dom, "out", outbound, expanded.out, nodeMeta),
     svg("svg", { class: "rel-lens-wires", "aria-hidden": "true" }),
   );
@@ -361,10 +369,11 @@ function visibleAnchor(node: HTMLElement, grid: DOMRect, edge: "left" | "right")
 
 export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
   const wires = grid.querySelector(".rel-lens-wires");
-  const focus = grid.querySelector<HTMLElement>(".rel-lens-focus");
-  if (!wires || !focus) return;
+  const anchor = grid.querySelector(".rel-lens-anchor");
+  const focus = anchor?.querySelector<HTMLElement>(".rel-lens-focus");
+  if (!wires || !anchor || !focus) return;
   const frame = grid.getBoundingClientRect();
-  const card = focus.getBoundingClientRect();
+  const card = anchor.getBoundingClientRect();
   const centreId = focus.dataset.node;
   const previous = grid.dataset.previous;
   wires.replaceChildren(

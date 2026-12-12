@@ -121,7 +121,11 @@ const isVideo = (media: { media_type: string }) => media.media_type.startsWith("
 const mediaTag = (media: { media_type: string }) =>
   media.media_type === "application/pdf" ? "PDF" : isVideo(media) ? "Video" : "File";
 
-export const captionOf = (post: QueuePost) => post.text?.body ?? "No text yet.";
+export function captionOf(post: QueuePost) {
+  const body = post.text?.body.trim().replace(/^(?:demo )?post \d+\.\s*/i, "");
+  const subject = body?.split(/\n|(?<=[.!?])\s/, 1)[0] || post.idea?.hook || "No text yet.";
+  return subject.length > 72 ? `${subject.slice(0, 72).replace(/\s+\S*$/, "")}…` : subject;
+}
 
 /** A 5:4 tile face: the first image, or the opening words on a quiet fill. */
 export function Thumbnail({ post }: { post: QueuePost }) {
@@ -146,7 +150,8 @@ export function Thumbnail({ post }: { post: QueuePost }) {
     return (
       <span className="marketing-thumb is-video">
         {glyph("M8 5l12 7-12 7z")}
-        <span className="sr-only">Video. {caption}</span>
+        <span className="marketing-thumb-kind">Video</span>
+        <span className="sr-only">{caption}</span>
       </span>
     );
   return (

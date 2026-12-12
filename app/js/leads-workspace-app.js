@@ -436,7 +436,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // A state, not an action: an outlined tag that never reads as the filled Claim button.
   const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null, "title": "Unclaimed" }, "Unclaimed");
   const leadStatus = (status, id) => status ? badge(status.label, status.tone, id) : "";
-  // The place tells two practices apart, so the specialty gives way first.
   const leadSource = lead => {
     const offer = inquiries.card(lead);
     if (offer) return [offer];
@@ -444,47 +443,44 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     return [specialty && el("span", { "class": "lead-specialty" }, specialty), specialty && place ? " · " : "",
       place && el("span", { "class": "lead-place" }, place)].filter(Boolean);
   };
-  // The owner's initial, or the lead's one card action: Claim, only while it waits unclaimed in the first lane.
-  function ownerMark(lead, lane, id) {
+  function ownerMark(lead, id) {
     if (lead.owner) {
       const name = ownerName(lead.owner);
       return el("span", { "class": "lead-owner", "id": id ?? null }, el("span", { "class": "v2-avatar", "aria-hidden": "true" }, name.slice(0, 1)), el("span", { "class": "sr-only" }, name));
     }
-    return lane === LANE_STAGES[0][0] && claimButton(el, lead) || unclaimedTag(id);
+    return claimButton(el, lead) || unclaimedTag(id);
   }
-  function card(lead, lane, attentionBadge) {
+  function card(lead, attentionBadge) {
     const editable = hasLeadVersion(lead);
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
-    const owner = ownerMark(lead, lane, `lead-owner-${lead.id}`);
+    const owner = ownerMark(lead, `lead-owner-${lead.id}`);
     const status = leadStatus(attentionBadge, `lead-status-${lead.id}`);
     const select = selectionControl(lead);
-    const tags = select || status ? el("div", { "class": "lead-tags" }, select, status) : "";
+    const tags = select || status ? el("div", { "class": "lead-tags" }, status, select) : "";
     const sourceId = `lead-source-${lead.id}`;
     // Claim has no ID and stays a separate control.
-    const describedBy = [owner.id, status && status.id, source.length && sourceId].filter(Boolean).join(" ") || null;
+    const describedBy = [status && status.id, owner.id, source.length && sourceId].filter(Boolean).join(" ") || null;
     return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "draggable": editable, "data-status": attentionBadge?.tone === "danger" ? "danger" : null },
+      tags,
       el("h3", { "class": "v2-card-title" },
         el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": describedBy },
           el("span", { "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)))),
       el("div", { "class": "v2-card-meta" }, owner),
-      tags,
       source.length ? el("p", { "class": "lead-source", "id": sourceId }, ...source) : "",
       editable ? "" : el("p", { "class": "lead-source" }, readOnlyMessage),
     );
   }
   // A phone, List and a chosen stage show one grouped list; each row opens the lead, and Claim stays beside it.
   // As on a card, an unclaimed lead shows Claim or the Unclaimed tag, never both.
-  function row(lead, stage, attentionBadge) {
+  function row(lead, attentionBadge) {
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
-    const claim = stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "";
+    const claim = claimButton(el, lead);
     return el("li", { "class": "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
-      el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
-        "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
-        el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(attentionBadge), source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
-      ),
+      el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": `lead-meta-${lead.id}` },
+        el("span", { "class": "v2-row-title", "data-lead-name": "" }, leadTitle(lead))),
+      el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, leadStatus(attentionBadge), lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
       selectionControl(lead),
       claim,
     );
@@ -524,7 +520,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     return el("section", { "class": "v2-lane stage-column", "data-stage": key, "aria-labelledby": `lane-${key}`, ...(rows.length ? null : { "data-empty": "" }) },
       el("h2", { "class": "v2-lane-heading", "id": `lane-${key}` }, text, " ", el("span", { "class": "v2-count" }, rows.length)),
       el("div", { "class": "lead-stack", "id": `leads-${key}` },
-        rows.length ? (expanded ? rows : rows.slice(0, LANE_LIMIT)).map(({ lead, attention }) => card(lead, key, attention.badge)) : el("p", { "class": "stage-empty" }, "No leads"),
+        rows.length ? (expanded ? rows : rows.slice(0, LANE_LIMIT)).map(({ lead, attention }) => card(lead, attention.badge)) : el("p", { "class": "stage-empty" }, "No leads"),
         more > 0 ? el("button", { "class": "v2-btn v2-btn--ghost", "type": "button", "data-expand-stage": key, "aria-expanded": expanded, "aria-controls": `leads-${key}`, "aria-label": expanded ? `Show fewer ${text} leads` : `Show all ${rows.length} ${text} leads` },
           expanded ? "Show fewer" : `Show all ${rows.length}`) : "",
       ),
@@ -534,7 +530,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const rows = shown.filter(({ lead }) => normalizedStage(lead) === key);
     return rows.length ? el("section", { "class": "lead-group", "data-stage": key, "aria-labelledby": `group-${key}` },
       el("h2", { "class": "lead-group-heading", "id": `group-${key}` }, text, " ", el("span", { "class": "v2-count" }, rows.length)),
-      el("ul", { "class": "lead-rows", "role": "list" }, rows.map(({ lead, attention }) => row(lead, key, attention.badge))),
+      el("ul", { "class": "lead-rows", "role": "list" }, rows.map(({ lead, attention }) => row(lead, attention.badge))),
     ) : "";
   }
   const listView = () => Boolean(group) || state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
