@@ -1328,6 +1328,7 @@ export async function engageOutreachReply(
 				and not exists (select from party_role where party_id = r.party_id and role = 'client')
 				and not exists (select from deal_party where party_id = r.party_id and role in ('client', 'client_contact'))
 			for no key update of r
+			on conflict (party_id, from_stage, to_stage, activity_id) do nothing
 		`.execute(tx),
 	);
 }
