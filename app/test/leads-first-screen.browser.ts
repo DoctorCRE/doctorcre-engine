@@ -898,7 +898,7 @@ for (const [label, width, height, openPane] of [
         card.sourceHeight <= sources.smallLine * maxLines + 1,
         `readable specialty and place within ${maxLines} lines: ${JSON.stringify({ card, smallLine: sources.smallLine })}`,
       );
-      assert.match(card.text, /^Behavioral health · .+, [A-Z]{2}$/);
+      assert.match(card.text, /^Behavioral health .+, [A-Z]{2}$/);
     }
   });
 

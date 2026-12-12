@@ -152,6 +152,17 @@ for (const [state, query, opens] of computerStates)
               caption.getBoundingClientRect().left,
           };
         });
+        await expect(browser.locator('[data-post-card][aria-current="true"] .marketing-tile-words')).toHaveText("Second office");
+        const artwork = await browser.evaluate(() => {
+          const slide = document.querySelector(".marketing-slide img")?.getBoundingClientRect();
+          const quality = document.querySelector(".marketing-quality > summary")?.getBoundingClientRect();
+          const actions = document.querySelector(".marketing-detail .v2-pane-actions")?.getBoundingClientRect();
+          if (!slide || !quality || !actions) throw Error("Missing artwork or review controls");
+          return { height: slide.height, gap: actions.top - quality.bottom, clear: quality.top >= slide.bottom };
+        });
+        expect(artwork.height).toBeGreaterThanOrEqual(200);
+        expect(artwork.gap).toBeGreaterThanOrEqual(0);
+        expect(artwork.clear).toBe(true);
         expect(preview.partial, JSON.stringify(preview)).toBe(false);
         expect(preview.overlap).toBeGreaterThanOrEqual(0);
         expect(Math.abs(preview.labelOffset)).toBeLessThanOrEqual(1);
@@ -192,8 +203,8 @@ test("Marketing keeps the LinkedIn sign-in warning whole in the compact band", s
   expect(divider.gap).toBeGreaterThanOrEqual(8);
   expect(band, JSON.stringify(band)).toEqual({
     glyph: false,
-    label: "LinkedIn sync needs sign-in",
-    title: "LinkedIn sync needs sign-in",
+    label: "Sign in to LinkedIn",
+    title: "Sign in to LinkedIn",
     sideways: 0,
   });
 });
