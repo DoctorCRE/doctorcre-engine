@@ -1152,6 +1152,9 @@ function DateGrip({
   );
 }
 
+/** A group's phase line reads in sentence case ("Due diligence"); the phase list itself keeps its title-case names. */
+const sentenceCase = (text: string) => text.charAt(0) + text.slice(1).toLowerCase();
+
 export function TimelineAttentionIcon() {
   return (
     <span className="timeline-attention" aria-hidden="true" ref={(node) => node?.replaceChildren(icon("alert"))} />
@@ -1174,7 +1177,7 @@ function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
       </span>
       {(group.count || group.attention || group.done) && (
         <span className="timeline-group-meta">
-          {group.count && <span className="timeline-when">{group.count}</span>}
+          {group.count && <span className="timeline-when">{sentenceCase(group.count)}</span>}
           {group.attention && <TimelineAttentionIcon />}
           {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
         </span>

@@ -1067,6 +1067,9 @@ test("Needs review labels today's deadline and retains the year on older dates",
       ...revisions.map((revision) => revision.title),
       town.city,
     ]);
+    const townLocator = view.locator(".knowledge-town .knowledge-row-version");
+    assert.equal(await townLocator.textContent(), town.source_locator);
+    assert.ok((await townLocator.boundingBox())?.width, "town source locator stays visible on wide desktop");
     const tags = view.locator(".knowledge-list .v2-tag");
     assert.deepEqual(await tags.allTextContents(), [
       "Overdue · Dec 10, 2025",
