@@ -169,22 +169,59 @@ trusted, empty prerequisite definitions. Keep the archive's schemas out of
 the template. Verification skips `pg_restore --clean` for a custom template,
 so a conflicting archive object can fail the restore instead of being replaced.
 
-Run from the repository root with PostgreSQL 18 and age on `PATH` and the
-`en_US.UTF-8` locale installed. Set
-`RESTORE_WORKDIR` to a private directory on a protected local volume and
-`DISPOSABLE_PGPORT` to an unused port. Use absolute paths for the approved
-archive, authorized identity, and trusted assertion file. Add any other
-roles named by the archive's policies as local `NOLOGIN` roles.
-Use an isolated host. The temporary server requires a random password on
-loopback. Only the rehearsal uses the [private password file](https://www.postgresql.org/docs/18/libpq-pgpass.html).
+Run from the repository root at the archive's revision. Use an isolated
+host with PostgreSQL 18, age, and the `en_US.UTF-8` locale installed.
+Set `DISPOSABLE_PGPORT` to an unused port.
+Use absolute paths and keep the archive directory, `RESTORE_WORKDIR`, inputs,
+and output private on a protected local volume. The verifier writes temporary
+plaintext beside the archive. Use a trusted archive and trusted SQL files.
+Restore executes SQL under the local administrator. Keep identities, rows,
+and diagnostics out of Git and shared logs.
+[PostgreSQL restore security](https://www.postgresql.org/docs/18/app-pgrestore.html)
+
+For partner reads, set `PARTNER_INPUTS` to a private directory with these
+files prepared independently of the data archive:
+
+- `schema.dump` is a custom, schema-only dump from an approved reference at
+  the archive's schema revision. On that reference, use
+  `pg_dump --schema-only --format=custom --strict-names -n next -n doctorcre_auth -n next_partner -f schema.dump`.
+  Retain the original owners and ACLs, including column and function grants.
+- `roles.sql` creates the remaining owners, access roles, and policy roles as
+  local `NOLOGIN` roles. Include the intended Engine role memberships for the
+  rehearsal. Use reviewed role definitions and omit login secrets and global
+  role dumps. For archive-only verification, leave `PARTNER_INPUTS` unset and
+  add any missing policy roles as `NOLOGIN` in the role setup below.
+- `reads.sql` checks both partner scopes and a denied read using the intended
+  roles. It must return exactly one boolean `true` after all checks pass.
+
+Confirm the source, schema revision, and checksums of the archive and trusted
+definitions against the approved recovery record. Provide matching definitions
+for any prerequisites outside the three schemas in `restore_prereqs`. Stop if
+any input is missing or its provenance or revision is uncertain.
+
+The temporary server requires a random password on loopback.
+[PostgreSQL password files](https://www.postgresql.org/docs/18/libpq-pgpass.html)
 If shutdown fails, keep the working directory private until the server
 has stopped, then remove that directory.
 
 ```sh
-env -i PATH="$PATH" LC_ALL=en_US.UTF-8 sh -s -- "$ARTIFACT" "$RESTORE_IDENTITY" "$RESTORE_ASSERTIONS" \
-	"$RESTORE_WORKDIR" "$DISPOSABLE_PGPORT" <<'SH'
+env -i PATH="$PATH" LC_ALL=en_US.UTF-8 sh -s -- "${ARTIFACT:?}" "${RESTORE_IDENTITY:?}" "${RESTORE_ASSERTIONS:?}" \
+	"${RESTORE_WORKDIR:?}" "${DISPOSABLE_PGPORT:?}" "${PARTNER_INPUTS:-}" <<'SH'
 set -eu
 umask 077
+case "$5" in ''|*[!0-9]*) exit 1 ;; esac
+for input in "$1" "$2" "$3"; do
+	test -r "$input" && test -s "$input" || exit 1
+done
+partner=$6
+if [ -n "$partner" ]; then
+	for input in schema.dump roles.sql reads.sql; do
+		test -r "$partner/$input" && test -s "$partner/$input" || {
+			echo "Missing partner recovery input: $input" >&2
+			exit 1
+		}
+	done
+fi
 scratch=$(mktemp -d "$4/restore.XXXXXXXX")
 cleanup() {
 	if [ -f "$scratch/pg/postmaster.pid" ]; then
@@ -196,6 +233,8 @@ cleanup() {
 	rm -rf "$scratch"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 export PGHOST=127.0.0.1 PGPORT="$5" PGUSER=postgres PGDATABASE=postgres
 export HOME="$scratch"
 python3 -c 'import secrets; print(secrets.token_hex(32))' > "$scratch/password"
@@ -216,8 +255,28 @@ CREATE DATABASE restore_prereqs TEMPLATE template0;
 SQL
 psql -Xqw -v ON_ERROR_STOP=1 -d restore_prereqs -f schema/business.sql \
 	-c 'CREATE EXTENSION btree_gist WITH SCHEMA public' > "$scratch/prereqs.log" 2>&1
+if [ -n "$partner" ]; then
+	psql -Xqw -1 -v ON_ERROR_STOP=1 -f "$partner/roles.sql" > "$scratch/roles.log" 2>&1
+fi
 python3 -B studio/nightly/backup.py verify "$1" --identity "$2" --assertions "$3" \
 	--port "$PGPORT" --user "$PGUSER" --template restore_prereqs
+if [ -n "$partner" ]; then
+	(
+		age --decrypt --identity "$2" -- "$1" > "$scratch/data.dump"
+		createdb -w --template=restore_prereqs partner_rehearsal
+		pg_restore -w -1 -d partner_rehearsal --section=pre-data "$partner/schema.dump"
+		pg_restore -w -1 -d partner_rehearsal --data-only --strict-names \
+			-n next -n doctorcre_auth "$scratch/data.dump"
+		pg_restore -w -1 -d partner_rehearsal --section=post-data "$partner/schema.dump"
+		PGOPTIONS='-c default_transaction_read_only=on' \
+			psql -XqAtw -1 -v ON_ERROR_STOP=1 -d partner_rehearsal -f "$3" > "$scratch/rows.out"
+		PGOPTIONS='-c default_transaction_read_only=on' \
+			psql -XqAtw -1 -v ON_ERROR_STOP=1 -d partner_rehearsal -f "$partner/reads.sql" > "$scratch/reads.out"
+	) > "$scratch/partner-restore.log" 2>&1
+	test "$(cat "$scratch/rows.out")" = t
+	test "$(cat "$scratch/reads.out")" = t
+	echo 'Partner access verified.'
+fi
 SH
 ```
 
@@ -233,10 +292,28 @@ SELECT (SELECT array_agg(slug ORDER BY slug) FROM next.app_user) = ARRAY['fixtur
         WHERE p.is_account_partner) = ARRAY['fixture-auth'];
 ```
 
-Before serving requests, recover and verify the protected `next_partner`
-views, database ownership, role memberships, and grants separately. Check
-access through the intended Engine roles. The rehearsal only checks the
-archive and the prerequisites needed to restore it.
+For `reads.sql`, assume the local equivalent of the Engine login and switch
+to `engine_reader`. Use `SET LOCAL search_path = next_partner, next, pg_temp`
+and set `engine.user_id` to each synthetic partner UUID in turn. Query
+`home_update` and compare the exact expected IDs and values for each scope.
+Include a row for each partner so an empty result fails. Assert that
+`engine_reader` gets SQLSTATE `42501` when reading `doctorcre_auth."user"`.
+Also check that `engine_partner_auth` can read the expected sign-in mappings
+through `doctorcre_auth.partner`.
+
+Only `Partner access verified.` and a zero exit status confirm the partner
+rehearsal. The second restore loads the data between the trusted schema
+dump's pre-data and post-data sections, so foreign keys and triggers are
+installed after the rows. Any restore error or failed assertion stops the
+rehearsal. The local server and restored databases are disposable. Before
+serving requests on a recovery target, compare database and object ownership,
+effective grants, role memberships, and protected view definitions to the
+approved reference. Verify both partner reads and the denial through the
+intended Engine login on that target. Rehearse login provisioning and actual
+sign-in separately. This procedure covers the matching schema definitions
+and the rows and sequence values in `next` and `doctorcre_auth`.
+It leaves database-level settings and ACLs, live
+credentials, and data outside the selected schemas to their own recovery steps.
 
 ### Verify the cloud backup before cutover
 
