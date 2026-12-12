@@ -459,7 +459,7 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 				}) satisfies KnowledgeList,
 		);
 	})
-	.get("/knowledge/coverage", (c) => {
+	.get("/knowledge/coverage", async (c) => {
 		const invalid = checkFields(new URL(c.req.url).searchParams, []);
 		if (invalid) return refuse(c, invalid);
 		c.header("Cache-Control", "no-store");
