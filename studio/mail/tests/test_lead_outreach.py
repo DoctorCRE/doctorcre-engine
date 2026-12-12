@@ -16,6 +16,7 @@ ACCOUNT = "owner@example.test"
 PARTNER = "partner@example.test"
 DOCTOR = "doctor@example.net"
 SEND = "00000000-0000-4000-8000-0000000000a1"
+NEXT_SEND = "00000000-0000-4000-8000-0000000000a2"
 CONFIG = SimpleNamespace(owner="joe", account=ACCOUNT, partner_cc=PARTNER, timezone=timezone.utc)
 DUE = "/jobs/lead-outreach/due?owner=joe&limit=3"
 RECEIPT = f"/jobs/lead-outreach/sends/{SEND}/receipt"
@@ -65,7 +66,7 @@ class LeadOutreachTests(unittest.TestCase):
         return sweep_lead_outreach(CONFIG, self.root, engine, lambda: sent, press or self.press, allowed, lambda: at)
 
     def test_presses_once_then_reports_the_sent_item(self):
-        engine = Engine(**{DUE: due(), RECEIPT: {}})
+        engine = Engine(**{DUE: due(scheduled_for=NOW.isoformat()), RECEIPT: {}})
         sent = []
         self.assertTrue(self.run_sweep(engine, sent))
         self.assertEqual(self.presses, [{"to": DOCTOR, "cc": "", "subject": "Your lease window", "body": BODY}])
@@ -79,6 +80,55 @@ class LeadOutreachTests(unittest.TestCase):
         self.assertEqual(engine.posted(), [receipt, receipt])
         self.assertEqual(list((self.root / "lead-outreach").glob("*.json")), [])
         self.assertEqual(len(self.presses), 1)
+
+    def test_overdue_backlog_waits_for_working_hours_and_one_send_per_slot(self):
+        friday = "2026-03-06T18:00:00Z"
+        backlog = due(scheduled_for=friday)
+        backlog["sends"] += due(id=NEXT_SEND, subject="Another note", scheduled_for=friday)["sends"]
+        engine = Engine(**{DUE: backlog, RECEIPT: {}})
+        for instant in ("2026-03-07T15:00:00Z", "2026-03-09T12:44:59Z", "2026-03-09T16:16:00Z"):
+            self.run_sweep(engine, [], at=datetime.fromisoformat(instant))
+            self.assertEqual(self.presses, [], instant)
+
+        opens = datetime.fromisoformat("2026-03-09T12:45:00Z")
+        self.run_sweep(engine, [], at=opens)
+        self.assertEqual([draft["subject"] for draft in self.presses], ["Your lease window"])
+        self.run_sweep(engine, [], at=opens + timedelta(minutes=1))
+        self.assertEqual(len(self.presses), 1)
+
+        actual = opens + timedelta(seconds=30)
+        delivered = sent_item(sent_unix=actual.timestamp(), sent_at=actual.isoformat())
+        next_slot = actual + timedelta(minutes=22)
+        self.run_sweep(engine, [delivered], at=next_slot - timedelta(seconds=1))
+        self.assertEqual(len(self.presses), 1)
+        engine.routes[DUE]["sends"].pop(0)
+        self.run_sweep(engine, [delivered], at=next_slot)
+        self.assertEqual([draft["subject"] for draft in self.presses], ["Your lease window", "Another note"])
+
+    def test_outstanding_receipt_preserves_capacity_and_can_recover_next_day(self):
+        engine = Engine(**{DUE: due(), RECEIPT: lambda _: Reply(503)})
+        self.run_sweep(engine, [])
+        engine.routes[DUE]["sends"] += due(id=NEXT_SEND, subject="Another note")["sends"]
+
+        actual = sent_item()
+        self.run_sweep(engine, [actual], at=NOW + timedelta(minutes=30))
+        self.assertEqual(len(self.presses), 1)
+        self.assertEqual(engine.posted()[0]["status"], "sent")
+
+        self.run_sweep(engine, [actual], at=NOW + timedelta(days=1))
+        self.assertEqual([draft["subject"] for draft in self.presses], ["Your lease window", "Another note"])
+
+    def test_contact_policy_can_run_past_the_end_of_a_window(self):
+        near_close = datetime.fromisoformat("2026-12-14T17:15:59Z")
+        times = [near_close]
+
+        def allowed(_):
+            times[0] += timedelta(seconds=1)
+            return True
+
+        engine = Engine(**{DUE: due()})
+        sweep_lead_outreach(CONFIG, self.root, engine, list, self.press, allowed, lambda: times[0])
+        self.assertEqual(self.presses, [])
 
     def test_recent_sent_item_is_reconciled_without_pressing(self):
         engine = Engine(**{DUE: due(), RECEIPT: {}})

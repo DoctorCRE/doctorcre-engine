@@ -300,13 +300,19 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 	);
 	assert.equal(workingBatch.previews.length, 2);
 
-	await db.query(
-		"update lead_outreach_send set scheduled_for = now() - interval '1 minute' where step_order = 1",
-	);
+	await db.query(`update lead_outreach_send set scheduled_for =
+		case when recipient_email = 'optout@example.test' then '2025-03-10T12:46:00Z'::timestamptz
+			else '2025-03-07T18:00:00Z'::timestamptz end where step_order = 1`);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-10T12:45:00Z"),
+	});
 	await expectJson(await partner("/outreach/control", { paused: true }));
-	const due = async () =>
+	const due = async (limit = 3) =>
 		leadOutreachDueSchema.parse(
-			await expectJson(await job("/lead-outreach/due?owner=example_partner")),
+			await expectJson(
+				await job(`/lead-outreach/due?owner=example_partner&limit=${limit}`),
+			),
 		);
 	assert.equal((await due()).sends.length, 0);
 	assert.equal(
@@ -314,14 +320,24 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 		403,
 	);
 	await expectJson(await partner("/outreach/control", { paused: false }));
+	for (const at of [
+		"2025-03-08T14:00:00Z",
+		"2025-03-10T12:44:59Z",
+		"2025-03-10T17:00:00Z",
+	]) {
+		t.mock.timers.setTime(Date.parse(at));
+		assert.equal((await due()).sends.length, 0, at);
+	}
+	t.mock.timers.setTime(Date.parse("2025-03-10T12:45:00Z"));
 	assert.equal((await due()).sends.length, 3);
+	assert.equal((await due(1)).sends.length, 1);
 
 	for (const [index, send] of (
 		await db.query<{ id: string; body_sha256: string }>(
 			"select id, body_sha256 from lead_outreach_send where step_order = 1",
 		)
 	).rows.entries()) {
-		const iso = new Date(Date.now() - 2000).toISOString();
+		const iso = "2025-03-10T12:45:30.000Z";
 		const receipt = {
 			status: "sent",
 			body_sha256: send.body_sha256,
@@ -335,7 +351,25 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 			await job(`/lead-outreach/sends/${send.id}/receipt`, receipt),
 		);
 		assert.equal(again.replayed, true);
+		if (index === 0) {
+			t.mock.timers.setTime(Date.parse("2025-03-10T13:07:29Z"));
+			assert.equal(
+				(await due()).sends.length,
+				0,
+				"22 minutes from the actual send",
+			);
+			t.mock.timers.setTime(Date.parse("2025-03-10T13:07:30Z"));
+			assert.ok((await due()).sends.length > 0);
+			await expectJson(await partner("/outreach/control", { daily_cap: 1 }));
+			assert.equal(
+				(await due()).sends.length,
+				0,
+				"actual delivery uses today's cap",
+			);
+			await expectJson(await partner("/outreach/control", { daily_cap: 5 }));
+		}
 	}
+	t.mock.timers.reset();
 	const mail = (sender: string, subject: string, body: string) => ({
 		idempotency_key: crypto.randomUUID(),
 		kind: "email",
