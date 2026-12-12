@@ -12,6 +12,7 @@ import {
 } from "./doc-knowledge-draft.ts";
 import { decideLocalFiling, recordDocDealRefusal } from "./doc-local-filing.ts";
 import { readCanonicalDocMail } from "./doc-mail.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
 	docPlanLineId,
@@ -56,7 +57,9 @@ import { isUuid } from "./uuid.ts";
 const uuid = z.string().refine(isUuid);
 const version = z.int().positive();
 const ref = z.object({ kind: z.literal("reply_draft"), id: uuid });
-export const draftReference = ref.strict().extend({ version });
+export const draftReference = ref
+	.strict()
+	.extend({ version, ...playbookChoiceField });
 export const draftContext = draftReference.extend({
 	activity_id: uuid,
 	mailbox_user_id: uuid,

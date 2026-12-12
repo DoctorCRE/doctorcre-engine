@@ -166,6 +166,7 @@
 		"engine/doc-skill-push.test.ts": 5756,
 		"engine/doc-skills.test.ts": 13020,
 		"engine/doc-standing-jobs.test.ts": 542,
+		"engine/doc-task-guidance.test.ts": 800,
 		"engine/doc-workbook.test.ts": 21,
 		"engine/doc.test.ts": 14269,
 		"engine/email-split-job.test.ts": 1006,

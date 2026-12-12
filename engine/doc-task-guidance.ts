@@ -8,6 +8,7 @@ import {
 	checkMandatoryActionRules,
 	emailDeals,
 } from "./doc-knowledge-gates.ts";
+import { playbookChoice } from "./doc-playbook-choice.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { sortedHash } from "./save.ts";
@@ -15,6 +16,7 @@ import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
 type Tx = Transaction<DB>;
+type Revision = { item_id: string; version: number };
 
 async function forMessage(tx: Tx, id: string, draft: boolean, topic: string) {
 	const activity = draft
@@ -116,21 +118,24 @@ export async function currentProposalGuidance(
 	const task = current.packet.task_guidance;
 	if (task?.status === "review") return false;
 	if (task?.status === "ambiguous") {
-		// A choice shown in the prompt is not a read of the selected playbook.
-		// Require one exact revision read on this turn. Multiple deals need a new subject.
-		if (!task.choices.length) return false;
+		// Only the partner's request can name the playbook, and the turn must have
+		// read exactly that revision. Multiple deals need a new subject.
+		const chosen = isArguments(context)
+			? playbookChoice.safeParse(context.playbook_choice).data
+			: undefined;
+		const same = (a: Revision, b: Revision) =>
+			a.item_id === b.item_id && a.version === b.version;
+		if (!chosen) return false;
 		const reads = await tx
 			.selectFrom("doc_knowledge_revision")
 			.select(["item_id", "version"])
 			.where("turn_id", "=", turnId)
 			.execute();
 		const selected = task.choices.filter((choice) =>
-			reads.some(
-				(read) =>
-					read.item_id === choice.item_id && read.version === choice.version,
-			),
+			reads.some((read) => same(read, choice)),
 		);
-		if (selected.length !== 1) return false;
+		const [only] = selected;
+		if (selected.length !== 1 || !only || !same(only, chosen)) return false;
 	}
 	const { rows } = await sql<{
 		item_id: string;

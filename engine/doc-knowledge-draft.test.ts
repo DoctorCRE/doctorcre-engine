@@ -265,7 +265,7 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 		const tiePin = (await read()).digest;
 		assert.equal(await check(tiePin), false);
 		assert.ok(tied);
-		for (const [index, choice] of tied.choices.entries()) {
+		for (const choice of tied.choices) {
 			await tx
 				.insertInto("doc_knowledge_revision")
 				.values({
@@ -274,7 +274,7 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 					version: choice.version,
 				})
 				.execute();
-			assert.equal(await check(tiePin), index === 0);
+			assert.equal(await check(tiePin), false);
 		}
 	});
 	const measured = await docLinkOwnerTransaction(
