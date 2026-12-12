@@ -360,6 +360,7 @@ for (const theme of ["light", "dark"] as const) {
     meetings.splice(shortRailMeetings.length);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
+    await waitForHome(page);
     await expectRailFits();
     const stacked = await countOffsets();
     assert.equal(stacked.length, 7);
