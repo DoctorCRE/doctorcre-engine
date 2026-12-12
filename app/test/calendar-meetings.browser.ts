@@ -482,7 +482,7 @@ test("November meetings show Central standard time, all-day meetings say so, and
   const panel = page.locator("#dayPanelBody .cal-day-entry");
   await expect(panel.locator("h3")).toHaveText(["Budget call"]);
   await expect(panel.locator(".cal-agenda-time")).toHaveText(["9:00 AM"]);
-  await page.locator('[data-select-day="2026-11-11"]').click();
+  await page.locator('#calGrid [data-select-day="2026-11-11"]').click();
   await expect(panel.locator("h3")).toHaveText(["Office closed"]);
   await expect(panel.locator(".cal-agenda-time")).toHaveText(["All day"]);
 

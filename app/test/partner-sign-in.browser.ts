@@ -1038,7 +1038,7 @@ for (const width of [390, 1440]) {
     page.on("request", (request) => {
       if (new URL(request.url()).pathname === "/api/engine/doc/turns" && request.method() === "POST") writes++;
     });
-    await pane.getByRole("link", { name: "Send reminder" }).click();
+    await pane.getByRole("link", { name: "Draft reminder" }).click();
     await expect(question).toHaveValue(reminder, { timeout: WAIT_MS });
     await expect(companion.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
       "href",

@@ -76,11 +76,21 @@ const quiet = {
   last_contact_on: "2026-09-14",
   last_contact_kind: "call",
   last_contact_summary: "Talked through a second location",
-  days_overdue: 12,
-  due_on: "2026-11-13",
+  days_overdue: 155,
+  due_on: "2026-06-23",
   open_url: `/leads?lead=${id(3)}`,
 };
+const vendor = {
+  ...quiet,
+  subject_type: "vendor",
+  subject_id: id(6),
+  name: "Demo Surveyor",
+  days_overdue: 286,
+  due_on: "2026-02-12",
+  open_url: `/vendors?vendor=${id(6)}`,
+};
 const title = "You should follow up with Demo Coastal Ortho, it's been a while";
+const vendorTitle = "You should follow up with Demo Surveyor, it's been a while";
 
 async function openHome(browser: Awaited<ReturnType<typeof chromium.launch>>, width = 1440) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "America/Chicago" });
@@ -113,6 +123,7 @@ async function openHome(browser: Awaited<ReturnType<typeof chromium.launch>>, wi
         // The second row points off the App, so Home leaves it out.
         quiet_follow_ups: [
           quiet,
+          vendor,
           { ...quiet, subject_id: id(5), name: "Demo Offsite", open_url: "//elsewhere.example" },
         ],
       },
@@ -163,12 +174,13 @@ test("Home filters moves by All, Email and Tasks, and a quiet lead is a task", a
   );
   assert.equal(await region.getByRole("button", { name: /Demo Offsite/ }).count(), 0, "a malformed row stays out");
   const rows = region.locator(".home-move-row .v2-row-title");
-  assert.equal(await rows.count(), 3);
+  assert.equal(await rows.count(), 4);
 
   await filters.filter({ hasText: "Tasks" }).click();
   assert.deepEqual(await rows.allTextContents(), [
-    "You should follow up with Demo Coastal Ortho, it's been a while",
     "Send the sample floor plan",
+    "You should follow up with Demo Coastal Ortho, it's been a while",
+    "You should follow up with Demo Surveyor, it's been a while",
   ]);
   await filters.filter({ hasText: "Email" }).click();
   assert.deepEqual(await rows.allTextContents(), ["Send your reply to the sample practice"]);
@@ -189,7 +201,7 @@ test("a quiet lead's pane shows the last contact, Open record in its header, and
   );
   assert.equal(facts["Last contact"], "Sep 14, 2026 · Call");
   assert.equal(facts.Summary, "Talked through a second location");
-  assert.equal(facts.Due, "12 days late");
+  assert.equal(facts.Due, undefined, "a nudge has no due date");
 
   const band = pane.locator(".v2-pane-band");
   assert.equal(await band.locator(".v2-segmented").count(), 0, "no Details and Doc switch beside inline Ask Doc");
@@ -202,4 +214,29 @@ test("a quiet lead's pane shows the last contact, Open record in its header, and
     "the only header control sits at the trailing edge",
   );
   assert.equal(await pane.getByRole("textbox", { name: "Ask Doc" }).inputValue(), "Want me to check in with an email?");
+});
+
+test("quiet leads and vendors sit under Nudges, never Overdue, and still open", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, region } = await openHome(browser);
+  const headings = await region.locator(".home-group-heading").allTextContents();
+  assert.deepEqual(
+    headings.map((text) => text.replace(/\s*\d+$/, "").trim()),
+    ["Today", "Nudges"],
+    "no Overdue group for contacts that only went quiet",
+  );
+  const nudges = region.locator("section.home-move-group").filter({ hasText: "Nudges" });
+  assert.deepEqual(await nudges.locator(".v2-row-title").allTextContents(), [title, vendorTitle]);
+  assert.deepEqual(await nudges.locator(".v2-tag").allTextContents(), ["Lead", "Vendor"]);
+  assert.equal(await region.getByText(/days? late/).count(), 0, "a quiet contact never reads as late");
+  assert.equal(await region.locator(".home-move-due.urgent").count(), 0);
+
+  await region.getByRole("button", { name: vendorTitle }).click();
+  const pane = page.locator(".home-focus-host .v2-pane");
+  await pane.getByRole("heading", { name: vendorTitle }).waitFor();
+  const labels = await pane.locator(".v2-pane-facts dt").allTextContents();
+  assert.deepEqual(labels, ["Last contact", "Summary"]);
+  assert.equal(await pane.getByText(/days? late/).count(), 0);
+  assert.equal(await pane.getByRole("link", { name: "Open record" }).getAttribute("href"), vendor.open_url);
 });

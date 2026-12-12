@@ -6,6 +6,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from .engine import JobError, NoRedirect, Reply, credentials, decode
 from .outlook import ADDRESS, addresses, iso
@@ -13,6 +14,8 @@ from .state import read, save, sync
 
 
 DAY = 86400
+MIN_GAP = 22 * 60
+CENTRAL = ZoneInfo("America/Chicago")
 DUE_VERSION = "lead-outreach-due.v1"
 NOT_PRESSED = {"aborted_before_dispatch", "abort_cleanup_failed"}
 BLOCKED = "studio_policy_blocks_recipient"
@@ -101,7 +104,27 @@ def reconcile(config, door, path, record, sent, at):
     settle(door, path, record)
 
 
-def dispatch(config, door, path, send, sent, press, allowed, at):
+def in_send_window(now):
+    local = now.astimezone(CENTRAL)
+    minute = local.hour * 60 + local.minute
+    return local.weekday() < 5 and (465 <= minute <= 675 or 810 <= minute <= 975)
+
+
+def local_delivery_blocks(path, record, now):
+    receipt = record.get("receipt")
+    if receipt is None:
+        delivery = datetime.fromtimestamp(record["at"], CENTRAL)
+    elif receipt["status"] == "sent":
+        delivery = datetime.fromisoformat(receipt["sent_at"]).astimezone(CENTRAL)
+    else:
+        return False
+    # A delivery the Engine hasn't counted may have used today's last slot.
+    return (now.timestamp() - delivery.timestamp() < MIN_GAP
+            or (path.exists() and delivery.date() == now.astimezone(CENTRAL).date()))
+
+
+def dispatch(config, door, path, send, sent, press, allowed, clock):
+    at = clock().timestamp()
     record = {"id": send["id"], "recipient": send["recipient_email"], "subject": send["subject"],
               "body_sha256": send["body_sha256"], "at": int(at)}
     receipt = sent_match(config, record, sent(), at - DAY, at + 5)
@@ -117,6 +140,10 @@ def dispatch(config, door, path, send, sent, press, allowed, at):
             raise
         submit(door, send["id"], {"status": "cancelled", "reason": "do_not_contact"})
         return
+    now = clock()
+    if not in_send_window(now):
+        return
+    record["at"] = int(now.timestamp())
     save(path, record)
     try:
         result = press(draft)
@@ -132,10 +159,14 @@ def sweep_lead_outreach(config, root, door, sent, press, allowed, clock):
     now = clock()
     at = now.timestamp()
     pending = sorted(folder.glob("*.json"))
+    delivery_blocked = False
     for path in pending:
         record = read(path)
         if not record.get("refused"):
             reconcile(config, door, path, record, sent, at)
+        delivery_blocked |= local_delivery_blocks(path, record, now)
+    if delivery_blocked or not in_send_window(now):
+        return True
     held = {path.stem for path in pending}
     reply = door("GET", "/jobs/lead-outreach/due?" + urlencode({"owner": config.owner, "limit": 3}), None)
     sends = reply.body.get("sends")
@@ -149,6 +180,7 @@ def sweep_lead_outreach(config, root, door, sent, press, allowed, clock):
             continue
         if send["id"] in held or datetime.fromisoformat(send["scheduled_for"]) > now:
             continue
-        dispatch(config, door, folder / (send["id"] + ".json"), send, sent, press, allowed, at)
+        dispatch(config, door, folder / (send["id"] + ".json"), send, sent, press, allowed, clock)
+        break
     # Scheduled sends raise no live notice, so the outbox keeps polling while outreach is on.
     return True

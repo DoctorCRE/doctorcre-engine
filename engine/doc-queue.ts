@@ -361,7 +361,12 @@ async function planDocContinuity(
 	const standing = z
 		.object({ standing_job: z.literal(true) })
 		.safeParse(turn.context).success;
-	const isolated = opinion || standing || turn.has_question_files;
+	// A previous Link can still use fresh history and current read checks without resuming a cached prompt.
+	const isolated =
+		opinion ||
+		standing ||
+		turn.has_question_files ||
+		runner.boundary !== docLinkPromptBoundary;
 	const fresh = {
 		dispatch: {
 			...claim,
@@ -497,6 +502,10 @@ async function claimDocTurn(
 			"owner_user_id",
 			"question",
 			"context",
+			sql<{ asked_on: string; today: string }>`json_build_object(
+				'asked_on', (created_at at time zone 'America/Chicago')::date,
+				'today', (now() at time zone 'America/Chicago')::date
+			)`.as("calendar"),
 			claimUntilText,
 		])
 		.executeTakeFirst();
@@ -506,6 +515,7 @@ async function claimDocTurn(
 		claim_until,
 		has_question_files,
 		owner_user_id,
+		calendar,
 		...turn
 	} = claimed;
 	const attachments =
@@ -659,6 +669,8 @@ async function claimDocTurn(
 	recordDocClaim(tx, "turn", turn.id, claim_until);
 	return {
 		kind: "turn" as const,
+		...(opinionContext && { read_only: true as const }),
+		calendar,
 		claim_id,
 		claim_until,
 		conversation_id,
@@ -1088,6 +1100,7 @@ export async function claimMacDocWork(
 	owner: string,
 	asked: ReadonlySet<string>,
 	readiness: DocWorkReadiness,
+	boundary: string | undefined,
 	reader?: string,
 	routing?: WorkRouting,
 ) {
@@ -1095,9 +1108,7 @@ export async function claimMacDocWork(
 		readiness,
 		routing,
 		acceptsQuestionFiles: asked.has("question_files"),
-		continuity: asked.has("continuity")
-			? { boundary: docLinkPromptBoundary }
-			: undefined,
+		continuity: boundary && asked.has("continuity") ? { boundary } : undefined,
 	});
 	if (!("retryAfter" in ordinary)) return { work: ordinary };
 	if (!reader || !asked.has("lead_children") || readiness.chat !== "ready")
@@ -1481,6 +1492,7 @@ export async function finishDocTurn(
 	tx: Transaction<DB>,
 	owner: string,
 	result: DocResult,
+	boundary = docLinkPromptBoundary,
 ) {
 	const { kind, claim_id } = result;
 	await lockDocQueue(tx, owner);
@@ -1517,6 +1529,7 @@ export async function finishDocTurn(
 	if (kind === "answered" && reportedId !== undefined) {
 		if (
 			!native ||
+			native.prompt_boundary !== boundary ||
 			result.answered_by === "backup" ||
 			!nativeSessionId.safeParse(reportedId).success ||
 			turn.claim_state.prompt_released !== true ||

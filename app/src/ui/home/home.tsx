@@ -21,6 +21,7 @@ import { blocksShortcut } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
+import type { RecordDetail } from "../primitives/pane.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
@@ -36,6 +37,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
+import type { DealGlance } from "./deal-tiles.ts";
 import { DealBoardSnapshot, useHomeDeals } from "./deals-tile";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
@@ -529,7 +531,11 @@ function prepRecord(prep: Extract<HomeMove, { kind: "prep" }>["prep"], headerRec
   };
 }
 
-function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: string, headerRecord: string | null) {
+function moveFacts(
+  move: Exclude<HomeMove, { kind: "quiet" | "prep" }>,
+  today: string,
+  headerRecord: string | null,
+): RecordDetail["facts"][number][] {
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
   const when = dates ? moveDay(dates, today) : null;
@@ -550,15 +556,32 @@ function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: s
   ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
 }
 
-function moveRecord(move: HomeMove, today: string, headerRecord: string | null) {
+function moveDealId(move: HomeMove) {
+  return move.kind === "date" ? move.date.dealId : move.kind === "item" ? move.item.deal_id : null;
+}
+
+function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
   if (move.kind === "quiet") return quietRecord(move);
   if (move.kind === "prep") return prepRecord(move.prep, headerRecord);
   const item = move.kind === "item" ? move.item : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
-  const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
+  const dealId = moveDealId(move);
   const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
+  const facts = moveFacts(move, today, headerRecord);
+  if (glance) {
+    const { stage, next, last } = glance;
+    facts.push({ label: "Stage", value: stage });
+    if (next && next.text.trim().toLowerCase() !== move.title.trim().toLowerCase()) {
+      const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
+      facts.push({ label: "Next step", value });
+    }
+    if (last) {
+      const value = [last.day && moveDay(last.day, today), last.text].filter(Boolean).join(" · ");
+      facts.push({ label: "Last contact", value, clamp: true });
+    }
+  }
   return {
-    facts: moveFacts(move, today, headerRecord),
+    facts,
     ...(openHref && { openHref }),
     ...(dealId && { docScope: { kind: "deal" as const, id: dealId } }),
   };
@@ -2210,7 +2233,8 @@ function Inbox({
     if (move.kind === "warm_reply")
       return <WarmReplyFocus key={move.id} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
-    const record = moveRecord(move, today, move.record);
+    const dealId = moveDealId(move);
+    const record = moveRecord(move, today, move.record, dealId ? deals.data?.context[dealId] : undefined);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus
@@ -2406,25 +2430,29 @@ function Inbox({
                     ["email", "Email"],
                     ["tasks", "Tasks"],
                   ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="v2-segment"
-                    aria-pressed={filter === value}
-                    aria-disabled={openingLocked || undefined}
-                    data-shortcut-filter={value === filter ? "" : undefined}
-                    onClick={() => {
-                      if (openingLocked || value === filter) return;
-                      setFilter(value);
-                      setMoveId(null);
-                      setSheetOpen(false);
-                      setReviewing(null);
-                    }}
-                  >
-                    {label} <span className="v2-count">{moves.filter((move) => moveMatches(move, value)).length}</span>
-                  </button>
-                ))}
+                ).map(([value, label]) => {
+                  const count = moves.filter((move) => moveMatches(move, value)).length;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      className="v2-segment"
+                      aria-pressed={filter === value}
+                      aria-disabled={openingLocked || undefined}
+                      data-empty={count === 0 || undefined}
+                      data-shortcut-filter={value === filter ? "" : undefined}
+                      onClick={() => {
+                        if (openingLocked || value === filter) return;
+                        setFilter(value);
+                        setMoveId(null);
+                        setSheetOpen(false);
+                        setReviewing(null);
+                      }}
+                    >
+                      {label} <span className="v2-count">{count}</span>
+                    </button>
+                  );
+                })}
               </fieldset>
             </header>
             <div className="home-move-list">

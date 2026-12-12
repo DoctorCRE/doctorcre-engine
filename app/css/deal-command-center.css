@@ -16,9 +16,13 @@
 /* A laptop shorter than the design scrolls a column inside itself rather than cutting off its last panel. */
 .dcc-col { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding-block-end: var(--space-2); overflow: hidden auto; scroll-padding-block: var(--space-2); scrollbar-width: thin; }
 .dcc-col > * { flex: none; }
+.dcc-col:where(aside) { gap: var(--space-5); padding-block-end: 0; }
+aside.dcc-col > .dcc-panel { padding-block: 0; }
+aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 /* Anchor the seam to the body because a sticky seam in the plan grid would stay in its last row. */
 @media (min-width: 901px) {
   .dcc-body { position: relative; }
+  .dcc-body::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-3) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
   .dcc-col { container-type: scroll-state; scrollbar-color: var(--line-2) transparent; }
   .dcc-col::after { content: ""; position: absolute; bottom: 0; z-index: 1; display: none; border-block-start: 1px solid var(--fg-3); pointer-events: none; }
   .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-3)); }
@@ -76,7 +80,7 @@
     min-inline-size: max-content;
   }
   .dcc-plan:has(> .dcc-dates) > .dcc-stand { grid-column: 1; grid-row: 2; padding-inline-end: var(--space-3); border-start-end-radius: 0; border-end-end-radius: 0; }
-  .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: 10px var(--space-2) 10px 0; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
+  .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: var(--space-3) var(--space-2) 10px 0; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
 }
 /* Owner and due date share the title row so Next move and the actions can use the width below. */
 @media (min-width: 901px) {
@@ -258,15 +262,20 @@
 .dcc-quick { container: dcc-quick / inline-size; }
 .dcc-quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 #dealPane .dcc-ask { margin-block-start: var(--space-4); }
-.dcc-ask { --dcc-ask-button: 4.5rem; grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.dcc-ask { --dcc-ask-button: 4.5rem; --dcc-ask-row: 32px; grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .dcc-ask label { color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .dcc-ask-row { display: grid; min-width: 0; }
 .dcc-ask-row > * { grid-area: 1 / 1; }
-.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(2lh + 14px); max-block-size: calc(4lh + 14px); padding: 6px 10px; padding-inline-end: calc(var(--dcc-ask-button) + 2 * 5px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
+.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(1lh + var(--dcc-ask-row) + 16px); max-block-size: calc(4lh + var(--dcc-ask-row) + 16px); padding: 6px 10px calc(var(--dcc-ask-row) + 10px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
 .dcc-ask textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.dcc-ask .btn { display: inline-flex; align-items: center; justify-self: end; align-self: end; justify-content: center; gap: 6px; inline-size: var(--dcc-ask-button); height: 32px; min-height: 0; margin: 5px; padding-inline: var(--space-3); }
+.dcc-ask .btn { display: inline-flex; align-items: center; justify-self: end; align-self: end; justify-content: center; gap: 6px; inline-size: var(--dcc-ask-button); height: var(--dcc-ask-row); min-height: 0; margin: 5px; padding-inline: var(--space-3); }
+@container dcc-quick (width < 360px) {
+  .dcc-quick-grid > .dcc-chip:last-child:nth-child(even) { grid-column: 1 / -1; }
+}
 @container dcc-quick (min-width: 360px) {
-  .dcc-quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dcc-quick-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dcc-quick-grid > .dcc-chip { grid-column: span 2; }
+  .dcc-quick-grid:has(> .dcc-chip:nth-child(6):last-child) > .dcc-chip:nth-child(n+5) { grid-column: span 3; }
 }
 .dcc-chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; min-inline-size: 0; overflow: hidden; padding: 0 10px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 @media (hover: hover) { .dcc-chip:hover { background: var(--bg-overlay); } }
@@ -277,10 +286,11 @@
 .dcc-who { min-width: 0; line-height: 1.3; }
 .dcc-who > :first-child { display: block; overflow: hidden; color: inherit; font-weight: var(--font-weight-strong); text-decoration: none; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-ways { display: flex; gap: var(--space-1); }
-.dcc-way { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 var(--space-2); border-radius: var(--radius-2); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); text-decoration: none; }
-.dcc-ways > .dcc-way:last-child { justify-content: flex-end; padding-inline-end: 0; }
+.dcc-way { display: inline-flex; align-items: center; justify-content: center; inline-size: 32px; block-size: 32px; padding: 0; border-radius: var(--radius-2); color: var(--fg-2); text-decoration: none; }
+.dcc-way > .dcc-icon { width: 16px; height: 16px; }
 @media (hover: hover) { .dcc-way:hover { background: var(--bg-raised); color: var(--fg-1); } }
 .dcc-more { display: block; width: 100%; margin-block-start: 2px; padding: 4px 0 0; border-block-start: 1px solid var(--line-1); text-align: start; }
+.dcc-imported-notes { display: inline-flex; align-items: center; gap: 4px; }
 .dcc-touch li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); padding: var(--space-1) 0; }
 .dcc-touch li + li { border-block-start: 1px solid var(--line-1); }
 .dcc-touch .dcc-icon { width: 14px; height: 14px; margin-block-start: 3px; color: var(--fg-2); }
@@ -331,6 +341,7 @@
 @media (min-width: 901px) {
   @container dcc (max-width: 860px) {
     .dcc-body { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: hidden auto; scrollbar-width: thin; }
+    .dcc-body::before { content: none; }
     .dcc-col { min-height: auto; overflow: visible; }
     .dcc-plan > .dcc-track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); }
     .dcc-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -348,14 +359,17 @@
   .dcc-col { overflow: visible; }
   :is(.dcc-panel, .dcc-track) { padding-inline: 0; }
   .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: 0; }
-  .dcc-phase { padding-inline: var(--space-1); }
+  .dcc-phase { padding-inline: var(--space-2); }
   .dcc-phase-name, .dcc-phase-meta { white-space: normal; }
+  @media (min-width: 360px) and (max-width: 480px) {
+    .dcc-phase { padding-inline: 6px; }
+    .dcc-phase-name { font-size: var(--font-size-small); white-space: nowrap; }
+  }
   .dcc-phase-meta > .dcc-phase-part { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .dcc-phase-sep { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dcc-date { padding-inline: var(--space-2); }
   .dcc-stand, .dcc-playbook { padding-block: 0; }
   .dcc-stand-head { row-gap: var(--space-1); }
-  .dcc-stand-head > .dcc-fresh { order: 1; flex-basis: 100%; }
   .dcc-dates { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
   .dcc-date { inline-size: auto; }
   /* The phone sheet scrolls, so a note reads whole with its date. */
@@ -385,7 +399,8 @@
 }
 @media (pointer: coarse) {
   .dcc-who > a { box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; padding-block: 11px; }
-  .dcc-ask .btn, .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn, .dcc-open { min-block-size: 44px; }
-  .dcc-way { justify-content: center; min-inline-size: 44px; min-block-size: 44px; height: auto; }
+  .dcc-ask { --dcc-ask-row: 44px; }
+  .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn, .dcc-open { min-block-size: 44px; }
+  .dcc-way { inline-size: 44px; block-size: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }

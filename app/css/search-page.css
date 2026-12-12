@@ -13,10 +13,10 @@
 .search-toolbar { display: flex; align-items: center; gap: var(--space-2); min-block-size: 40px; min-inline-size: 0; padding: 2px var(--space-4) 2px var(--space-5); border-block-end: 1px solid var(--line-1); }
 .search-toolbar > * { min-inline-size: 0; }
 /* The box gives up width before the pills do, so on a computer every pill sits whole beside it. */
-#searchForm { display: flex; flex: 0 1000 26rem; gap: var(--space-2); min-inline-size: 15rem; }
-#searchQuery { flex: 1; min-inline-size: 0; padding-inline-start: var(--space-2); }
+#searchForm { display: flex; flex: 0 1000 26rem; gap: var(--space-1); min-inline-size: 12rem; }
+#searchQuery { flex: 1; min-inline-size: 0; padding-inline: var(--space-3); }
 #searchQuery::-webkit-search-cancel-button { cursor: pointer; }
-#searchCount { flex: none; display: inline-flex; align-items: center; gap: var(--space-3); margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#searchCount { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #searchCount::before { content: ""; inline-size: 1px; block-size: 16px; background-color: var(--line-2); }
 #searchCount:empty { display: none; }
 
@@ -40,7 +40,7 @@
 /* system.css owns the chip's size and hairline; a pill here only drops its fill and ring until chosen. */
 :is(#searchChips, #recentSearches, #savedViewList) .chip {
   flex: none;
-  gap: 6px;
+  gap: var(--space-1);
   padding-inline: var(--space-2);
   border-color: transparent;
   border-radius: var(--radius-2);
@@ -83,31 +83,31 @@
   z-index: var(--z-sticky);
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: var(--space-2);
   min-block-size: 32px;
   margin: 0;
   padding-inline: var(--space-3);
   padding-block-end: var(--space-1);
   background-color: var(--bg-sheet);
-  color: var(--fg-1);
+  color: var(--fg-2);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
   font-weight: var(--font-weight-medium);
 }
 .search-group-title span { color: var(--fg-3); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 
-/* A row is a v2 row: the name on line one, what it is on line two. The name covers the row, so a click anywhere selects. */
 .search-row { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-content: center; min-block-size: 52px; min-inline-size: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
 .search-row > :is(h3, .search-meta, .search-deal-links) { grid-column: 2; }
 .search-row > .search-row-icon { grid-area: 1 / 1; align-self: center; color: var(--fg-3); }
 
 .search-row + .search-row::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3); block-size: 1px; background-color: var(--line-1); pointer-events: none; transition: background-color var(--duration-hover) var(--ease-out); }
-.search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible))::before,
-.search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { background-color: transparent; }
-.search-row:hover { background-color: var(--hover); }
-.search-row:active { background-color: var(--pressed); }
-.search-row[data-selected="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
-.search-row h3 { min-inline-size: 0; margin: 0; overflow: hidden; font-size: inherit; font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; }
+.search-row:is(:has(h3 a):hover, [data-selected="true"], :has(h3 a:focus-visible))::before,
+.search-row:is(:has(h3 a):hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { background-color: transparent; }
+.search-row:has(h3 a):hover { background-color: var(--hover); }
+.search-row:has(h3 a):active { background-color: var(--pressed); }
+.search-row[data-selected="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.search-row[data-selected="true"] > .search-row-icon { color: var(--accent-ink); }
+.search-row h3 { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--fg-1); font-size: var(--font-size-body); line-height: var(--leading-body); font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; }
 .search-row h3 a { color: var(--fg-1); text-decoration: none; }
 .search-row h3 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 /* The row draws the one ring; this outranks the shell's ring for links so the name adds no second one. */
@@ -115,7 +115,8 @@
 .search-row:has(h3 a:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* A match reads as emphasis, not a link: a heavier weight in the name's own ink, with no box or rule around it. */
 .search-row mark { padding: 0; background: none; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-strong); }
-.search-meta { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+.search-meta { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+.search-row:is([data-selected="true"], :has(h3 a):active) .search-meta { color: var(--fg-2); }
 .search-deal-links { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); min-inline-size: 0; }
 .search-deal-links li { display: flex; min-inline-size: 0; max-inline-size: 100%; font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 /* The link cuts its own long name, so its focus ring sits inside it and nothing around it clips the ring. */
@@ -170,8 +171,8 @@
 @media (max-width: 1023px) {
   body:has(.search-page) .app-shell-tools .app-shell-search[aria-current="page"] { box-shadow: inset 0 0 0 4px var(--bg-sheet), inset 0 0 0 5px var(--ring-on-state); }
   .search-toolbar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); }
-  #searchForm { flex: 1 1 0; order: 0; }
-  #searchCount { order: 1; padding-inline-start: 0; }
+  #searchForm { flex: 1 1 0; min-inline-size: 0; order: 0; }
+  #searchCount { order: 1; }
   #searchCount::before { display: none; }
   #searchChips { order: 2; flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-2) 0; scroll-padding-inline: var(--space-2) var(--space-6); font-size: var(--font-size-small); }
   #searchChips .chip:last-child { margin-inline-end: var(--space-2); }

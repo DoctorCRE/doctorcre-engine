@@ -143,13 +143,17 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const toggle = root.createElement('button');
   toggle.type = 'button';
   toggle.className = 'app-shell-search quick-switcher-toggle v2-btn v2-btn--quiet';
-  toggle.setAttribute('aria-label', 'Search and quick switcher');
   toggle.setAttribute('aria-haspopup', 'dialog');
   // On a Mac, Ctrl+K is the text fields' delete-to-end-of-line.
   const mac = /Mac|iPhone|iPad/.test(root.defaultView.navigator.platform);
   toggle.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
   toggle.title = mac ? 'Search (⌘K)' : 'Search (Ctrl+K)';
-  toggle.append(...Array.from(search.childNodes, (node) => node.cloneNode(true)));
+  const srLabel = root.createElement('span');
+  srLabel.className = 'sr-only';
+  srLabel.textContent = 'Search and quick switcher';
+  toggle.append(srLabel, ...Array.from(search.childNodes, (node) => node.cloneNode(true)));
+  toggle.querySelector('.app-shell-search-label')?.setAttribute('aria-hidden', 'true');
+  if (!mac) toggle.querySelector('kbd').textContent = 'Ctrl+K';
   if (search.hasAttribute("aria-current")) toggle.setAttribute("aria-current", "page");
   search.replaceWith(toggle);
   const { picker, plus } = mountShellQuickAdd(root, pathname);

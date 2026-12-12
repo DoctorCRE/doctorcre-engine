@@ -2522,14 +2522,20 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		artifact: typeof gridArtifact,
 		include = false,
 	) => {
-		const saved = await finish(
-			claim,
-			answer(
-				"Review the staged file.",
-				[k(item("gate"))],
-				include ? artifact : undefined,
-			),
+		const payload = answer(
+			"Review the staged file.",
+			[k(item("gate"))],
+			include ? artifact : undefined,
 		);
+		await refuse(claim, "validate_answer", payload, {
+			status: 422,
+			error: "proposal_target_not_cited",
+			missing_keys: [dealKey],
+		});
+		const saved = await finish(claim, {
+			...payload,
+			sources: [dealKey, ...payload.sources],
+		});
 		assert.deepEqual(saved.proposal, artifact);
 		await pins(claim.turn.id, [item("gate")]);
 	};

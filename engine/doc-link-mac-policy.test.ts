@@ -322,6 +322,7 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 	];
 	const installs = {
 		file: "adds open-diagram beside Doc's tools and answers when it fails to connect",
+		opinion: "omits diagram output on a read-only second opinion",
 		missing: "runs with Doc's tools alone when open-diagram is missing",
 		directory: "runs with Doc's tools alone when open-diagram is a directory",
 	};
@@ -335,12 +336,21 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 					binary: join(directory.path, "open-diagram"),
 					out: join(directory.path, "Diagrams"),
 				};
-				if (install === "file")
+				if (install === "file" || install === "opinion")
 					await writeFile(tool.binary, "", { mode: 0o700 });
 				if (install === "directory") await mkdir(tool.binary, { mode: 0o700 });
 				const installed = install === "file";
+				const turn = claimed("Inspect");
 				const [claim, completion, next] = await runLink(
-					[claimed("Inspect"), status(204)],
+					[
+						install === "opinion"
+							? Response.json({
+									...z.looseObject({}).parse(await turn.json()),
+									read_only: true,
+								})
+							: turn,
+						status(204),
+					],
 					await signedInFixture(
 						backend,
 						backend === "claude" ? claude : codex,

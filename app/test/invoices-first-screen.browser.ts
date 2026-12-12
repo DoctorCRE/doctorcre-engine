@@ -45,7 +45,7 @@ let assets: ReturnType<typeof appAssetSnapshot> | undefined;
 async function openInvoices(
   width: number,
   height: number,
-  { partial = false, national = false, path = "", tracker = longTracker(partial, national) } = {},
+  { partial = false, national = false, path = "", tracker = longTracker(partial, national), unnamedDeal = "" } = {},
 ) {
   assets ??= appAssetSnapshot(undefined, fileURLToPath(new URL("../", import.meta.url)));
   const snapshot = await assets;
@@ -63,7 +63,8 @@ async function openInvoices(
         if (path === "/api/engine/invoices") return Response.json(tracker);
         if (path === "/api/engine/deals") return Response.json({ actor: "joe", deals: [] });
         if (path.startsWith("/api/engine/deals/")) {
-          return Response.json({ deal_id: path.split("/").at(-1), client_name: "Synthetic Client" });
+          const deal_id = path.split("/").at(-1);
+          return Response.json({ deal_id, client_name: deal_id === unnamedDeal ? "" : "Synthetic Client" });
         }
         return new Response(null, { status: 404 });
       },
@@ -199,7 +200,6 @@ for (const width of [1280, 1440]) {
             Math.abs(label.getBoundingClientRect().bottom - unpaid),
           ),
           track: getComputedStyle(document.querySelector("#invoiceTabs") ?? summary).backgroundColor,
-          transparent: getComputedStyle(summary).backgroundColor,
         };
       });
       assert.equal(layout.size, "28px");
@@ -208,7 +208,7 @@ for (const width of [1280, 1440]) {
         layout.gaps.every((gap) => gap <= 1),
         JSON.stringify(layout),
       );
-      assert.notEqual(layout.track, layout.transparent);
+      assert.equal(layout.track, "rgba(0, 0, 0, 0)");
       assert.equal((await measure(page)).pageScroll, 0);
     });
   }
@@ -247,21 +247,127 @@ test("The invoice total counts unpaid invoices and marks overdue ones", async (t
   const { browser, page } = await openInvoices(1280, 800, { tracker });
   t.after(() => browser.close());
   const caption = page.locator("#invoiceUnpaid");
-  assert.match((await caption.textContent()) ?? "", /^4 unpaid \(3 overdue\)$/);
+  assert.match((await caption.textContent()) ?? "", /^4 unpaid · 3 overdue$/);
   const overdue = caption.locator(".invoice-overdue");
+  const { color, expected, weight } = await overdue.evaluate((node) => {
+    const color = getComputedStyle(node).color;
+    const sample = document.createElement("span");
+    sample.style.color = "var(--danger-ink)";
+    node.append(sample);
+    const expected = getComputedStyle(sample).color;
+    sample.remove();
+    return { color, expected, weight: getComputedStyle(node).fontWeight };
+  });
+  assert.equal(color, expected);
+  assert.equal(weight, "600");
+  assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated 1:00\s?PM$/);
+});
+
+test("Invoice details clear the Client row when the selected deal has no client name", async (t) => {
+  const { browser, page } = await openInvoices(1440, 900, {
+    tracker: invoiceTrackerFixture(today),
+    unnamedDeal: "demo-invoice-deal-1",
+  });
+  t.after(() => browser.close());
+  const client = page.locator("#invoiceClient");
+  await client.getByText("Synthetic Client", { exact: true }).waitFor();
+  const [deal] = await Promise.all([
+    page.waitForResponse((response) => {
+      const request = response.request();
+      return (
+        new URL(request.url()).pathname === "/mcp" &&
+        request.postDataJSON()?.params?.arguments?.deal === "demo-invoice-deal-1"
+      );
+    }),
+    page.locator("[data-invoice]").filter({ hasText: "Demo Harbor Renewal" }).click(),
+  ]);
+  await deal.finished();
+  assert.equal(await client.textContent(), "");
+  assert.equal(await client.isVisible(), false);
+  assert.equal(await page.locator("#invoiceClientLabel[hidden]").count(), 1);
+});
+
+test("Invoice ledger aligns the square selected row and distinguishes cents", async (t) => {
+  const { browser, page } = await openInvoices(1440, 900);
+  t.after(() => browser.close());
+  const head = page.locator(".invoice-column-head");
+  const selected = page.locator('[data-invoice][aria-current="true"]');
+  const [columnBox, rowBox] = await Promise.all([head.boundingBox(), selected.boundingBox()]);
+  assert.ok(columnBox && rowBox);
+  assert.deepEqual([rowBox.x, rowBox.width], [columnBox.x, columnBox.width]);
+  assert.deepEqual(
+    await selected.evaluate((row) => {
+      const { borderRadius, boxShadow } = getComputedStyle(row);
+      return { borderRadius, boxShadow };
+    }),
+    { borderRadius: "0px", boxShadow: "none" },
+  );
+  assert.match(await head.locator(".invoice-sorted").evaluate((age) => getComputedStyle(age, "::after").content), /↓/);
+  const cents = page.locator('[data-invoice]:not([aria-current="true"]) .row-cents').first();
+  assert.match((await cents.textContent()) ?? "", /^\.\d\d$/);
   assert.equal(
-    await overdue.evaluate((node) => {
-      const color = getComputedStyle(node).color;
+    await cents.evaluate((node) => {
       const sample = document.createElement("span");
-      sample.style.color = "var(--danger-ink)";
+      sample.style.color = "var(--fg-3)";
       node.append(sample);
-      const expected = getComputedStyle(sample).color;
+      const matches = getComputedStyle(node).color === getComputedStyle(sample).color;
       sample.remove();
-      return color === expected;
+      return matches;
     }),
     true,
   );
-  assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated 1:00\s?PM$/);
+  const timelineStep = await page
+    .locator("#invoiceTimeline dt")
+    .last()
+    .evaluate((dt) => ({
+      text: dt.textContent?.trim(),
+      height: dt.getBoundingClientRect().height,
+      line: Number.parseFloat(getComputedStyle(dt).lineHeight),
+    }));
+  assert.equal(timelineStep.text, "Payment received");
+  assert.ok(
+    timelineStep.height <= timelineStep.line + 2,
+    `Payment received stays on one line: ${JSON.stringify(timelineStep)}`,
+  );
+});
+
+test("Invoice ledger at 1440px fits a 38-character deal name without truncation", async (t) => {
+  const tracker = invoiceTrackerFixture(today);
+  const first = tracker.entries[0];
+  assert.ok(first);
+  const longName = "Example Creek Family Dentistry Renewal";
+  first.name = longName;
+  const { browser, page } = await openInvoices(1440, 900, { tracker });
+  t.after(() => browser.close());
+  const title = page.locator("[data-invoice] .v2-row-title", { hasText: longName });
+  const fit = await title.evaluate((node) => ({
+    scrollWidth: node.scrollWidth,
+    clientWidth: node.clientWidth,
+  }));
+  assert.ok(fit.scrollWidth <= fit.clientWidth, `long deal name fits whole: ${JSON.stringify(fit)}`);
+});
+
+test("The youngest aging fill reaches 5:1 contrast on the dark sheet", async (t) => {
+  const { browser, page } = await openInvoices(1440, 900);
+  t.after(() => browser.close());
+  await page.emulateMedia({ colorScheme: "dark" });
+  const colors = await page
+    .locator('[data-age="0"] .invoice-age-bar')
+    .evaluate((bar) => [getComputedStyle(bar, "::before").backgroundColor, getComputedStyle(bar).backgroundColor]);
+  const luminances = colors.map((color) => {
+    const channels = color
+      .match(/\d+(?:\.\d+)?/g)
+      ?.slice(0, 3)
+      .map(Number);
+    assert.ok(channels);
+    return channels.reduce((sum, value, index) => {
+      const channel = value / 255;
+      const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      return sum + linear * ([0.2126, 0.7152, 0.0722][index] ?? 0);
+    }, 0);
+  });
+  const contrast = (Math.max(...luminances) + 0.05) / (Math.min(...luminances) + 0.05);
+  assert.ok(contrast >= 5, `dark 0–30 day fill has ${contrast.toFixed(2)}:1 contrast`);
 });
 
 test("Invoices filters with one owner click, a proportional aging strip, and the Filter shortcut", async (t) => {
@@ -274,6 +380,13 @@ test("Invoices filters with one owner click, a proportional aging strip, and the
   const segment = page.locator('#invoiceAging [data-age="1"]');
   await segment.click();
   assert.equal(await segment.getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".invoice-age-glyph").count(), 0);
+  assert.deepEqual(
+    await page
+      .locator(".invoice-age-bar")
+      .evaluateAll((bars) => bars.map((bar) => getComputedStyle(bar, "::before").opacity)),
+    ["0.35", "1", "0.35", "0.35"],
+  );
   const ages = await rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-age")));
   assert.ok(ages.length > 0 && ages.every((age) => age === "1"));
   assert.equal(await page.locator("#invoiceCount").textContent(), `${ages.length} invoices`);
@@ -306,15 +419,22 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   const { browser, page } = await openInvoices(390, 844);
   t.after(() => browser.close());
   await capture(page, "invoices-390x844");
-  const [label, aging, search, owner] = await Promise.all(
-    ["#invoiceOwedLabel", "#invoiceAging", "#invoiceSearch", "#invoiceOwner"].map((id) =>
-      page.locator(id).boundingBox(),
+  const [label, aging, search, owner, filter, count] = await Promise.all(
+    ["#invoiceOwedLabel", "#invoiceAging", "#invoiceSearch", "#invoiceOwner", "#invoiceFilter", "#invoiceCount"].map(
+      (id) => page.locator(id).boundingBox(),
     ),
   );
-  assert.ok(label && aging && search && owner);
-  assert.deepEqual([label.x, aging.x, search.x], [16, 16, 16]);
-  assert.ok(search.y - owner.y - owner.height >= 8);
+  assert.ok(label && aging && search && owner && filter && count);
+  assert.deepEqual([label.x, aging.x, owner.x, search.x], [16, 16, 16, 16]);
+  assert.ok(Math.abs(count.y + count.height / 2 - (owner.y + owner.height / 2)) <= 2);
+  assert.ok(search.y >= owner.y + owner.height && Math.abs(search.y - filter.y) <= 1);
+  assert.ok(search.width >= 200, `search keeps usable width (${search.width}px)`);
+  assert.ok(filter.x >= search.x + search.width && filter.width >= 44);
+  assert.ok(filter.height >= 44 && search.height >= 44);
+  assert.equal(await page.getByRole("button", { name: "Filter", exact: true }).count(), 1);
+  assert.equal(await page.locator('#invoiceCount[aria-live="polite"]').isVisible(), true);
   const layout = await measure(page);
+  assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
   assert.ok(layout.segments.every(({ box }) => box.height >= 44));
@@ -372,14 +492,16 @@ test("Invoices separates Local and National accounts beside the title, as on Dea
       track: track.getBoundingClientRect().height,
       segments: [...track.children].map((tab) => tab.getBoundingClientRect().height),
       selectedFill: getComputedStyle(track.querySelector('[aria-pressed="true"]') ?? track).backgroundColor,
+      selectedShadow: getComputedStyle(track.querySelector('[aria-pressed="true"]') ?? track).boxShadow,
     })),
   );
   assert.equal(sizing.length, 2);
   for (const track of sizing) {
     assert.equal(track.track, 28, JSON.stringify(sizing));
     assert.ok(track.segments.every((height) => height === 24));
-    assert.equal(track.selectedFill, sizing[0]?.selectedFill);
   }
+  assert.notEqual(sizing[1]?.selectedFill, sizing[0]?.selectedFill);
+  assert.equal(sizing[1]?.selectedShadow, "none");
   const names = () =>
     rows.evaluateAll((nodes) => nodes.map((node) => node.querySelector(".v2-row-title")?.textContent));
   const localNames = await names();

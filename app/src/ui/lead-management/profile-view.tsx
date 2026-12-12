@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useId, useState } from "react";
+import { type FormEvent, type MouseEventHandler, useCallback, useId, useState } from "react";
 import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
 import {
   channelLabels,
@@ -324,12 +324,12 @@ function TimelineEntry({ entry }: { entry: LeadProfile["timeline"][number] }) {
 function ProfileView({
   profile,
   client,
-  refresh,
+  onSaved,
   mode,
 }: {
   profile: Awaited<ReturnType<LeadClient["profile"]>>;
   client: LeadClient;
-  refresh: () => void;
+  onSaved: () => void;
   mode: string;
 }) {
   useLeadDocFocus(profile);
@@ -351,7 +351,7 @@ function ProfileView({
         </div>
         <h2>{profile.name}</h2>
         {profile.practice_name && profile.practice_name !== profile.name && <p>{profile.practice_name}</p>}
-        <LeadActions client={client} record={profile} surface="profile" onSaved={refresh} mode={mode} />
+        <LeadActions client={client} record={profile} surface="profile" onSaved={onSaved} mode={mode} />
       </header>
       <div className="lead-management-grid">
         <section className="lead-management-card">
@@ -481,7 +481,17 @@ function ProfileView({
   );
 }
 
-export function LeadProfileScreen({ client, id, mode }: { client: LeadClient; id: string; mode: string }) {
+export function LeadProfileScreen({
+  client,
+  id,
+  mode,
+  onSaved,
+}: {
+  client: LeadClient;
+  id: string;
+  mode: string;
+  onSaved?: () => void;
+}) {
   const read = useCallback((signal: AbortSignal) => client.profile(id, signal), [client, id]);
   const { state, refresh } = useLeadRead(read);
   if (state.kind === "loading") return <p role="status">Loading lead profile…</p>;
@@ -494,10 +504,34 @@ export function LeadProfileScreen({ client, id, mode }: { client: LeadClient; id
         </button>
       </div>
     );
-  return <ProfileView profile={state.data} client={client} refresh={refresh} mode={mode} />;
+  return (
+    <ProfileView
+      profile={state.data}
+      client={client}
+      mode={mode}
+      onSaved={() => {
+        refresh();
+        onSaved?.();
+      }}
+    />
+  );
 }
 
-export function ProfileLink({ id, mode, children }: { id: string; mode: string; children: string }) {
+export function ProfileLink({
+  id,
+  mode,
+  children,
+  onClick,
+}: {
+  id: string;
+  mode: string;
+  children: string;
+  onClick?: MouseEventHandler<HTMLAnchorElement>;
+}) {
   const href = leadProfileHref(id);
-  return <a href={mode ? `${href}?${new URLSearchParams({ mode })}` : href}>{children}</a>;
+  return (
+    <a href={mode ? `${href}?${new URLSearchParams({ mode })}` : href} onClick={onClick}>
+      {children}
+    </a>
+  );
 }

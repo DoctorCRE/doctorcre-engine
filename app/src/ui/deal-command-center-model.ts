@@ -202,8 +202,8 @@ export type CommandCenter = {
   /** The phase tab the deal opens on: the focused step's phase, else the current phase. */
   openPhase: TrackPhase;
   stand: {
-    /** The open steps, each with who and when apart so a narrow line drops the title's end, never them. */
-    nextSteps: NextStepLine[];
+    /** Null when the selected Playbook already shows the open steps. */
+    nextSteps: NextStepLine[] | null;
     /** The latest note or movement in one short line. */
     lastNote: string | null;
     /** One short line of context, only when the Engine has one. */
@@ -707,8 +707,18 @@ function stepLine(step: StepView): NextStepLine {
 }
 
 const OVERDUE_ISSUE = /\b(?:past due|overdue)\b/i;
+const ISSUE_STOP_WORDS = new Set(["past", "overdue", "with", "from", "that", "this", "have", "been", "needs"]);
 
-/** Drop any Engine "Next: …" segment when Next steps already lists open steps so Overview never repeats the same step. */
+function echoes(issue: string, title: string) {
+  const words = (text: string) => {
+    const matches = text.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+    return new Set(matches.filter((word) => !ISSUE_STOP_WORDS.has(word)));
+  };
+  const titleWords = words(title);
+  return [...words(issue)].filter((word) => titleWords.has(word)).length >= 2;
+}
+
+/** The open steps already give any Engine "Next: …" segment its own line. */
 function standContext(text: string | null | undefined, hasNextSteps: boolean): string | null {
   const line = shorthand(text);
   if (!line || !hasNextSteps) return line;
@@ -734,7 +744,13 @@ function waitingParty(waiting: DealSummaryBrief["waiting_on"] | undefined): Wait
 }
 
 /** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
-function stand(input: CommandCenterInput, note: Touch | undefined, holders: string[], hasNextSteps: boolean) {
+function stand(
+  input: CommandCenterInput,
+  note: Touch | undefined,
+  holders: string[],
+  hasNextSteps: boolean,
+  visibleOverdueTitle: string | null,
+) {
   const brief = input.deal_summary ?? input.deal.deal_summary;
   // Only older reads omit last_note. An explicit null suppresses the thread fallback.
   const decided = brief?.last_note !== undefined;
@@ -752,8 +768,9 @@ function stand(input: CommandCenterInput, note: Touch | undefined, holders: stri
     openIssues: (brief?.open_issues ?? [])
       .map((issue) => plainText(issue, 80))
       .filter(Boolean)
-      .slice(0, ISSUES_SHOWN)
-      .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) })),
+      .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) }))
+      .filter((issue) => !(issue.overdue && visibleOverdueTitle && echoes(issue.text, visibleOverdueTitle)))
+      .slice(0, ISSUES_SHOWN),
     updated: updated ? `Updated ${dayText(updated, input.today)}` : null,
     ballInCourt: ball.join(", ") || null,
   };
@@ -815,20 +832,25 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const holders = [
     ...new Set((input.proposal_ball_holders ?? []).map((holder) => holder.display_name.trim()).filter(Boolean)),
   ];
-  // Keep the lead step when everything actionable is already visible in the Playbook.
-  const partnerSteps = phaseViews.flatMap((phase) =>
-    [phase.active, ...phase.open].filter((step) => step?.target?.kind === "step"),
-  );
   const shown = new Set([playbook?.active?.id, ...(playbook?.upcoming.map((step) => step.id) ?? [])]);
-  const others = partnerSteps.filter((step) => step !== null && !shown.has(step.id));
-  const nextSteps = (others.length ? others : [active])
+  const leadShown = active !== null && shown.has(active.id);
+  const lead = (leadShown ? [] : [active]).filter((step) => step !== null);
+  const others = phaseViews
+    .flatMap((phase) => [phase.active, ...phase.open])
     .filter((step) => step !== null)
-    .slice(0, NEXT_STEPS_SHOWN)
-    .map(stepLine);
+    .filter((step) => step.target?.kind === "step" && !shown.has(step.id));
+  const listed = others.length ? others : lead;
+  const nextSteps = !listed.length && leadShown ? null : listed.slice(0, NEXT_STEPS_SHOWN).map(stepLine);
   const latestNote = touches.find((touch) => touch.kind === "note");
-  const { noteFromTouch, ...standing } = stand(input, latestNote, holders, nextSteps.length > 0);
-  const start = noteFromTouch && touches[0] === latestNote ? 1 : 0;
-  const recent = touches.slice(start, start + TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
+  const { noteFromTouch, ...standing } = stand(
+    input,
+    latestNote,
+    holders,
+    leadShown || listed.length > 0,
+    leadShown && active.overdue ? active.title : null,
+  );
+  const pool = noteFromTouch ? touches.filter((touch) => touch !== latestNote) : touches;
+  const recent = pool.slice(0, TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   return {
     dealName: input.deal.name,
     phases: phaseViews,

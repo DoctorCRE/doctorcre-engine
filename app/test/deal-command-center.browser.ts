@@ -23,6 +23,7 @@ const longNoteDeal = id(0xd406);
 const separateClientDeal = id(0xd407);
 const completedUpcomingDeal = id(0xd408);
 const resultDeal = id(0xd409);
+const closedDeal = id(0xd410);
 const stepId = id(0xa400);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
@@ -466,6 +467,7 @@ async function openDeal(
     [workflowDeal, () => todoLed(workflowDeal, true)],
     [resultDeal, results.read],
     [negotiatingDeal, negotiating],
+    [closedDeal, () => ({ ...bare(), id: closedDeal, deal_id: closedDeal, phase: "closed" })],
     [
       completedUpcomingDeal,
       () => {
@@ -513,6 +515,13 @@ async function openDeal(
                 }
               : entry,
           ),
+          activities: [
+            {
+              id: id(0xe508),
+              summary: "Example layout options discussed",
+              occurred_at: "2026-11-28T15:00:00Z",
+            },
+          ],
           thread: [
             ...read.thread,
             ...[1, 2, 3].map((n) => ({
@@ -908,7 +917,8 @@ test("the Ask Doc box spans the three quick-action columns and contains Ask", as
     }),
   );
   const [first, second, third] = chips;
-  const textarea = await controls.getByRole("textbox", { name: "Ask Doc about this deal" }).boundingBox();
+  const question = controls.getByRole("textbox", { name: "Ask Doc about this deal" });
+  const textarea = await question.boundingBox();
   const ask = await controls.getByRole("button", { name: "Ask", exact: true }).boundingBox();
   assert.ok(first && second && third && textarea && ask);
   assert.ok(first.left < second.left && second.left < third.left);
@@ -917,10 +927,45 @@ test("the Ask Doc box spans the three quick-action columns and contains Ask", as
   assert.ok(Math.abs(textarea.x - first.left) <= 0.5);
   assert.ok(Math.abs(textarea.x + textarea.width - third.right) <= 0.5, JSON.stringify({ textarea, third }));
   assert.ok(rightInset >= 4 && bottomInset >= 4 && bottomInset <= 6, JSON.stringify({ rightInset, bottomInset }));
-  const reserved = await controls
-    .locator("textarea")
-    .evaluate((node) => parseFloat(getComputedStyle(node).paddingInlineEnd));
-  assert.ok(reserved >= ask.width, `right padding ${reserved}px for a ${ask.width}px button`);
+  const { right, bottom, lines } = await question.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const top = parseFloat(style.paddingTop);
+    const bottom = parseFloat(style.paddingBottom);
+    return {
+      right: parseFloat(style.paddingRight),
+      bottom,
+      lines: (node.scrollHeight - top - bottom) / parseFloat(style.lineHeight),
+    };
+  });
+  assert.ok(right <= 12 && bottom >= ask.height, JSON.stringify({ right, bottom, ask }));
+  assert.ok(lines <= 2, `the question fits within two lines: ${lines}`);
+});
+
+test("five quick actions fill both desktop and phone rows", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, touch] of [
+    [1440, false],
+    [320, true],
+  ] as const) {
+    await t.test(`${width}px`, async (t) => {
+      const { page } = await openDeal(t, browser, closedDeal, { width, height: 900, touch });
+      const controls = page.getByRole("region", { name: "Quick actions" });
+      const chips = controls.locator(".dcc-chip");
+      await expect(chips).toHaveCount(5);
+      const textarea = await controls.getByRole("textbox").boundingBox();
+      const last = await chips.last().boundingBox();
+      const previous = await chips.nth(3).boundingBox();
+      assert.ok(textarea && last && previous);
+      assert.ok(Math.abs(last.x + last.width - textarea.x - textarea.width) <= 1, JSON.stringify({ last, textarea }));
+      if (touch) {
+        assert.ok(Math.abs(last.x - textarea.x) <= 1 && last.y > previous.y);
+      } else {
+        assert.ok(last.x > previous.x && Math.abs(last.y - previous.y) <= 1);
+        assert.ok(Math.abs(last.width - previous.width) <= 1, JSON.stringify({ last, previous }));
+      }
+    });
+  }
 });
 
 test("a deal with three touchpoints and imported notes fits its context column at 1440×900", async (t) => {
@@ -928,11 +973,54 @@ test("a deal with three touchpoints and imported notes fits its context column a
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, separateClientDeal, { width: 1440, height: 900 });
   const context = page.getByRole("complementary", { name: "Deal context" });
-  await expect(context.getByRole("button", { name: "3 imported notes" })).toBeVisible();
+  const imported = context.getByRole("button", { name: "3 imported notes" });
+  await expect(imported).toBeVisible();
+  await expect(imported.locator("svg")).toBeVisible();
   await expect(context.locator(".dcc-touch li")).toHaveCount(3);
+  await expect(context.getByText("Example client wants six rooms.")).toHaveCount(0);
+  await expect(context.getByText("Example layout options discussed")).toBeVisible();
   await expect(context.getByText(/^[4-9] people$/)).toBeVisible();
   const fit = await context.evaluate((node) => ({ content: node.scrollHeight, available: node.clientHeight }));
   assert.ok(fit.content <= fit.available, `the imported notes clear the fold: ${JSON.stringify(fit)}`);
+});
+
+test("the desktop right rail has 24px between sections and a hairline between columns", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, separateClientDeal, { width: 1440, height: 900 });
+  const rail = page.getByRole("complementary", { name: "Deal context" });
+  const gaps = await rail.locator(":scope > section").evaluateAll((sections) =>
+    sections.slice(1).map((section, index) => {
+      const previous = sections[index];
+      if (!previous) throw Error("Missing previous rail section");
+      return section.getBoundingClientRect().top - previous.getBoundingClientRect().bottom;
+    }),
+  );
+  assert.equal(gaps.length, 2);
+  assert.ok(
+    gaps.every((gap) => Math.abs(gap - 24) <= 1),
+    JSON.stringify(gaps),
+  );
+  const seam = await page.locator(".dcc-body").evaluate((node) => {
+    const line = getComputedStyle(node, "::before");
+    const token = document.createElement("span");
+    token.style.color = "var(--line-1)";
+    node.append(token);
+    const color = getComputedStyle(token).color;
+    token.remove();
+    return {
+      width: parseFloat(line.inlineSize),
+      color: line.backgroundColor,
+      expected: color,
+      x: node.getBoundingClientRect().right - parseFloat(line.insetInlineEnd),
+    };
+  });
+  const plan = await page.getByRole("region", { name: "Deal plan" }).boundingBox();
+  const context = await rail.boundingBox();
+  assert.ok(plan && context);
+  assert.equal(seam.width, 1);
+  assert.equal(seam.color, seam.expected);
+  assert.ok(plan.x + plan.width < seam.x && seam.x < context.x, JSON.stringify(seam));
 });
 
 test("at 390px the first five deal tabs read whole before the scroll cue", async (t) => {
@@ -993,18 +1081,25 @@ test("the active phase shares the track's baseline on a computer", async (t) => 
     await t.test(`${width}x${height}`, async (t) => {
       const { page } = await openDeal(t, browser, negotiatingDeal, { width, height });
       const geometry = await page.locator(".dcc-phase:visible").evaluateAll((tabs) =>
-        tabs.map((tab) => ({
-          active: tab.getAttribute("data-state") === "active",
-          width: tab.getBoundingClientRect().width,
-          bar: tab.querySelector(".dcc-phase-bar")?.getBoundingClientRect().top,
-          name: tab.querySelector(".dcc-phase-name")?.getBoundingClientRect().top,
-        })),
+        tabs.map((tab) => {
+          const style = getComputedStyle(tab);
+          return {
+            active: tab.getAttribute("data-state") === "active",
+            width: tab.getBoundingClientRect().width,
+            bar: tab.querySelector(".dcc-phase-bar")?.getBoundingClientRect().top,
+            name: tab.querySelector(".dcc-phase-name")?.getBoundingClientRect().top,
+            padding: [style.paddingLeft, style.paddingRight],
+          };
+        }),
       );
       const [first] = geometry;
       assert.ok(first?.bar !== undefined && first.name !== undefined);
-      for (const { bar, name } of geometry) {
+      assert.equal(geometry.length, 6);
+      for (const { bar, name, padding } of geometry) {
         assert.ok(bar !== undefined && name !== undefined);
         assert.ok(Math.abs(bar - first.bar) <= 0.5 && Math.abs(name - first.name) <= 0.5, JSON.stringify(geometry));
+        assert.deepEqual(padding, first.padding);
+        assert.equal(padding[0], padding[1]);
       }
       const widths = geometry.filter((tab) => !tab.active).map((tab) => tab.width);
       const active = geometry.find((tab) => tab.active);
@@ -1197,6 +1292,37 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       assert.ok(await record.evaluate((panel) => panel.scrollWidth <= panel.clientWidth), `${width}px record panel`);
+      const checks = await phases.locator(".dcc-check").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const part = node.closest(".dcc-phase-part");
+          return {
+            top: node.getBoundingClientRect().top - (part?.getBoundingClientRect().top ?? 0),
+            lines: part ? part.getBoundingClientRect().height / parseFloat(getComputedStyle(part).lineHeight) : 0,
+          };
+        }),
+      );
+      assert.equal(checks.length, 2);
+      assert.ok(
+        checks.every(({ top, lines }) => Math.abs(top) <= 1 && Math.abs(lines - 1) <= 0.05),
+        JSON.stringify(checks),
+      );
+      if (width === 390) {
+        const heading = await page.getByRole("heading", { name: "Where we stand" }).boundingBox();
+        const updated = await page.locator(".dcc-fresh").boundingBox();
+        assert.ok(heading && updated);
+        assert.ok(
+          Math.abs(heading.y + heading.height / 2 - updated.y - updated.height / 2) <= 4,
+          JSON.stringify({ heading, updated }),
+        );
+        const wrapped = await phases
+          .locator(".dcc-phase-name")
+          .evaluateAll((nodes) =>
+            nodes
+              .filter((node) => node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) + 2)
+              .map((node) => node.textContent),
+          );
+        assert.deepEqual(wrapped, [], "390px phase titles stay on one line");
+      }
       const parts = phases.locator(".dcc-phase[data-state=active] .dcc-phase-part");
       await expect(parts).toHaveText([/^Day \d+$/, /^\d+ of \d+ done$/]);
       assert.ok(
@@ -1260,7 +1386,10 @@ test("a long Last note reads in full with its date on a phone and keeps two line
   ] as const) {
     await t.test(`${width} ${theme}`, async (t) => {
       const { page, errors } = await openDeal(t, browser, longNoteDeal, { width, height, theme, touch });
-      const note = page.getByRole("region", { name: "Where we stand" }).locator(".dcc-lines dd").nth(1);
+      const note = page
+        .getByRole("region", { name: "Where we stand" })
+        .locator(".dcc-lines > div", { has: page.getByText("Last note", { exact: true }) })
+        .locator("dd");
       await expect(note).toHaveText(
         "Example client prefers the ground floor for stroller access; Suite 210 has an elevator next to the entry · Nov 30",
       );
@@ -1283,6 +1412,7 @@ test("a read without plan, people or offers still shows a calm Command Center", 
   t.after(() => browser.close());
   const { page, errors } = await openDeal(t, browser, bareDeal, { width: 1280, height: 800 });
   const stand = page.getByRole("region", { name: "Where we stand" });
+  await expect(stand.getByText("No open step", { exact: true })).toBeVisible();
   const plan = page.getByRole("region", { name: "Deal plan" });
   assert.equal(await page.getByRole("region", { name: "Critical dates" }).count(), 0);
   assert.equal(
@@ -1517,13 +1647,21 @@ test("workflow results fit the listing, sheet and card on phones and computers",
       });
 });
 
-test("Where we stand uses Next steps when a deal has several steps", async (t) => {
+test("Where we stand lists extra steps and keeps distinct issues in Negotiating", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, negotiatingDeal, { width: 1440, height: 900 });
   const stand = page.getByRole("region", { name: "Where we stand" });
   await expect(stand.locator(".dcc-lines dt").first()).toHaveText("Next steps");
   assert.ok((await stand.locator(".dcc-lines dd").first().locator("li").count()) > 1);
+  await expect(stand.locator(".dcc-issues li")).toHaveText(["Build-out scope needs the contractor's sign-off"]);
+  const who = stand.locator(".dcc-next-who");
+  await expect(who.first()).toContainText("Dell · due Dec 11");
+  assert.deepEqual(
+    await who.evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth).length),
+    0,
+    "who and when are never cut off",
+  );
 });
 
 test("Where we stand is labelled shorthand with no phase paragraph and no visit banner", async (t) => {
@@ -1531,12 +1669,10 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   t.after(() => browser.close());
   const { page, errors } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
   const stand = page.getByRole("region", { name: "Where we stand" });
-  await expect(stand.locator("dt")).toHaveText(["Next step", "Last note"], { timeout: 2000 });
-  await expect(stand.locator(".dcc-lines dd").first()).toHaveText(
-    "Review the example landlord counter · Due soon, Joe · due Dec 9",
-  );
-  await expect(stand.locator(".dcc-lines dd").nth(1)).toHaveText("Example client wants six rooms · Nov 30");
-  assert.ok((await stand.locator(".dcc-lines dd").nth(1).textContent())?.includes("Nov\u00A030"));
+  await expect(stand.locator("dt")).toHaveText(["Last note"], { timeout: 2000 });
+  const note = stand.locator(".dcc-lines > div", { has: page.getByText("Last note", { exact: true }) }).locator("dd");
+  await expect(note).toHaveText("Example client wants six rooms · Nov 30");
+  assert.ok((await note.textContent())?.includes("Nov\u00A030"));
   const active = page.locator(".dcc-phase[data-state=active]");
   const meta = await active.locator(".dcc-phase-meta").textContent();
   const [, done, total] = meta?.match(/(\d+) of (\d+)/) ?? [];
@@ -1554,12 +1690,10 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   await expect.poll(tint).not.toBe(hover);
   await page.mouse.move(0, 0);
   await page.mouse.up();
-  const who = stand.locator(".dcc-next-who");
-  await expect(who.first()).toHaveText("Due soon, Joe · due Dec 9");
-  assert.deepEqual(
-    await who.evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth).length),
-    0,
-    "who and when are never cut off",
+  await page.getByRole("tab", { name: /^Research/ }).click();
+  await expect(stand.locator("dt")).toHaveText(["Next step", "Last note"]);
+  await expect(stand.locator(".dcc-lines dd").first()).toHaveText(
+    "Review the example landlord counter · Due soon, Joe · due Dec 9",
   );
   await expect(stand).not.toContainText(/phase/i);
   await expect(page.getByText("Since your last visit")).toHaveCount(0);
@@ -1716,6 +1850,34 @@ test("Call and Email open outside the app and never replace its tab", async (t) 
   assert.equal(page.url(), url, "the deal stays in its tab");
   await expect(page.getByRole("region", { name: "Deal plan" })).toBeVisible();
   assert.deepEqual(errors, []);
+});
+
+test("contact shortcuts are square icon links with accessible names", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, size, touch] of [
+    [1440, 32, false],
+    [390, 44, true],
+  ] as const) {
+    await t.test(`${width}px`, async (t) => {
+      const { page } = await openDeal(t, browser, siteDeal, { width, height: 900, touch });
+      const contacts = page.getByRole("region", { name: "Contacts" });
+      for (const [label, scheme] of [
+        ["Call", "tel:"],
+        ["Email", "mailto:"],
+      ] as const) {
+        const name = `${label} Example Pat Doctor`;
+        const way = contacts.getByRole("link", { name: new RegExp(`^${name}`) });
+        await expect(way).toHaveAttribute("href", new RegExp(`^${scheme}`));
+        await expect(way).toHaveAttribute("title", name);
+        await expect(way).toHaveText("");
+        const box = await way.boundingBox();
+        assert.ok(box && box.width === box.height && box.width >= size, JSON.stringify(box));
+        const icon = await way.locator("svg").boundingBox();
+        assert.ok(icon && icon.width === 16 && icon.height === 16, JSON.stringify(icon));
+      }
+    });
+  }
 });
 
 test("the Ask Doc box sends its question to Doc beside the deal, and the deal page stays", async (t) => {
