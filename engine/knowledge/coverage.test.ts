@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { knowledgeCoverage } from "../../shared/knowledge-coverage.ts";
+import type { KnowledgeCoverage } from "../../shared/knowledge-coverage.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, request, setup, cleanup } = doorTest();
@@ -65,9 +65,8 @@ test("coverage counts shared evidence and only live workflow steps", async () =>
 	const response = await read("joe");
 	assert.equal(response.status, 200);
 	assert.match(response.headers.get("cache-control") ?? "", /no-store/);
-	const result = await response.json();
-	const { branches, topics, incomplete_email } =
-		knowledgeCoverage.parse(result);
+	const result: KnowledgeCoverage = await response.json();
+	const { branches, topics, incomplete_email } = result;
 	assert.deepEqual(
 		topics.find((row) => row.topic === "client_intake"),
 		{
@@ -100,4 +99,58 @@ test("coverage counts shared evidence and only live workflow steps", async () =>
 test("coverage refuses other members and extra filters", async () => {
 	assert.ok([403, 422].includes((await read("ordinary_member")).status));
 	assert.equal((await read("joe", "?other=true")).status, 400);
+});
+
+test("coverage stops counting a playbook once its latest version is retired", async () => {
+	const playbook = randomUUID();
+	const topic = (rows: KnowledgeCoverage["topics"]) =>
+		rows.find((row) => row.topic === "vertical_guide");
+	await db
+		.query(`
+			begin;
+			set local engine.user_id = '${owner}';
+			insert into knowledge_item(id, kind) values ('${playbook}', 'playbook');
+			insert into knowledge_revision(item_id, title, notes) values ('${playbook}', 'Example retiring playbook', 'Example notes');
+			insert into knowledge_revision_topic(item_id, version, topic) values ('${playbook}', 1, 'vertical_guide');
+			insert into knowledge_source(item_id, version, locator) values ('${playbook}', 1, 'Example locator');
+			select decide_knowledge_revision('${playbook}', 1, 'draft', 'proposed');
+			select decide_knowledge_revision('${playbook}', 1, 'proposed', 'approved', knowledge_business_day()-3, knowledge_business_day()-3);
+			commit;`)
+		.catch(async (error) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const before: KnowledgeCoverage = await (await read("joe")).json();
+	assert.deepEqual(topic(before.topics), {
+		topic: "vertical_guide",
+		label: "Vertical guide",
+		live: 1,
+		reference: 0,
+		expired: 0,
+		unreviewed: 0,
+	});
+
+	await db
+		.query(`
+			begin;
+			set local engine.user_id = '${owner}';
+			insert into knowledge_revision(item_id, title, notes) values ('${playbook}', 'Example retiring playbook', 'Example retirement reason');
+			insert into knowledge_revision_topic(item_id, version, topic) values ('${playbook}', 2, 'vertical_guide');
+			insert into knowledge_source(item_id, version, locator) values ('${playbook}', 2, 'Example locator');
+			select decide_knowledge_revision('${playbook}', 2, 'draft', 'proposed');
+			select decide_knowledge_revision('${playbook}', 2, 'proposed', 'retired', knowledge_business_day()-2, knowledge_business_day()-2);
+			commit;`)
+		.catch(async (error) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const after: KnowledgeCoverage = await (await read("joe")).json();
+	assert.deepEqual(topic(after.topics), {
+		topic: "vertical_guide",
+		label: "Vertical guide",
+		live: 0,
+		reference: 0,
+		expired: 0,
+		unreviewed: 0,
+	});
 });
