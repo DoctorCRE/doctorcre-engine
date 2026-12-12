@@ -14,9 +14,9 @@ import {
   deriveScheduleState,
   formatScheduledTime,
   parseReplyRelease,
-  replySender,
   parseScheduleActionReceipt,
   parseSchedulePreview,
+  replySender,
   scheduleErrorText,
 } from "../src/ui/home/reply-schedule.ts";
 import { mapConversationParagraphs, mapSourceExcerpt } from "../src/ui/home/source-excerpt.ts";
