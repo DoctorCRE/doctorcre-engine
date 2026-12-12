@@ -774,6 +774,50 @@ test("the mail job saves partial and dated results, replays, and retains the fir
 	});
 });
 
+test("the mail job cannot complete representation from an unsigned agreement", async () => {
+	const job = { job: "mail_capture", for_user: "joe" };
+	const deal = id(9);
+	const todo = "representation";
+	await db.query(`
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example agreement deal', 'lease', '${joe}');
+		insert into document_kind (slug, label) values
+			('representation_agreement', 'Representation agreement'),
+			('signed_representation_agreement', 'Signed representation agreement');
+		insert into document (id, deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${id(10)}', '${deal}', 'Example agreement.pdf', 'deal_documents', 'example/sent', 'application/pdf',
+			repeat('a', 64), 10, 'representation_agreement', '2026-12-01');
+	`);
+	const complete = () =>
+		jobSave(job, todoPath(deal, todo, "result").slice(1), {
+			idempotency_key: randomUUID(),
+			result_summary: "Agreement attached",
+			result_detail: "The email attached the example agreement.",
+			completed: true,
+		});
+	const completedAt = async () =>
+		(
+			await db.query(
+				"select completed_at from deal_todo_progress where deal_id = $1 and todo_key = $2",
+				[deal, todo],
+			)
+		).rows[0]?.completed_at;
+	assert.deepEqual(await complete(), [
+		200,
+		{ deal_id: deal, todo_key: todo, status: "saved", completed: false },
+	]);
+	assert.equal(await completedAt(), null);
+	await db.query(`
+		insert into document (id, deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${id(11)}', '${deal}', 'Example signed agreement.pdf', 'deal_documents', 'example/signed', 'application/pdf',
+			repeat('b', 64), 10, 'signed_representation_agreement', '2026-12-01');
+	`);
+	assert.deepEqual(await complete(), [
+		200,
+		{ deal_id: deal, todo_key: todo, status: "saved", completed: true },
+	]);
+	assert.ok(await completedAt());
+});
+
 test("the mail job preserves skipped and partner-edited tasks and refuses inapplicable results", async () => {
 	const job = { job: "mail_capture", for_user: "joe" };
 	const skipped = "representation";

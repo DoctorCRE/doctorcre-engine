@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { agreementId, readAgreement } from "../deals/representation.ts";
 import type { DocPendingDecision } from "../doc-continuity.ts";
 import { docText } from "../doc-text.ts";
 import type { DB } from "../next-database.d.ts";
@@ -300,6 +301,8 @@ export async function draftFromTemplate(
 		.orderBy("position")
 		.execute();
 	const { id: _id, ...variant } = pick.variant;
+	const agreement =
+		dealId === undefined ? undefined : await readAgreement(db, dealId);
 	const vendorParties: DealFacts["parties"] = [];
 	if (vendor) {
 		const party: DealFacts["parties"][number] = {
@@ -341,6 +344,7 @@ export async function draftFromTemplate(
 			variant,
 			recipients: template.recipients,
 			copies: template.copies,
+			...(agreement && agreement.status !== "none" && { agreement }),
 			...(vendor?.contact_id &&
 				vendorParties.some((party) => filledPartyContacts.has(party)) && {
 					vendor_contact_id: vendor.contact_id,
@@ -375,7 +379,7 @@ export type TemplateDraftRecord = {
 	template_name: string;
 	target: TemplateTarget;
 } & (
-	| { status: "drafted"; content: EmailText }
+	| { status: "drafted"; content: EmailText; agreement_id?: string | null }
 	| { status: "choose_variant"; unresolved_axes: (keyof VariantFacts)[] }
 	| { status: "not_loaded" | "ambiguous_variant" }
 );
@@ -390,6 +394,34 @@ type MandatoryTemplateRequest = {
 	concepts?: readonly string[] | undefined;
 	template_drafts?: Readonly<Record<string, TemplateDraftRecord>> | undefined;
 };
+
+// A draft prepared under one agreement says nothing true once a replacement is on file.
+async function replacedAgreementDraft(
+	db: Transaction<DB>,
+	deal_id: string | undefined,
+	template_drafts: MandatoryTemplateRequest["template_drafts"],
+) {
+	if (deal_id === undefined) return null;
+	let current: string | null | undefined;
+	for (const [key, recorded] of Object.entries(template_drafts ?? {})) {
+		if (
+			recorded.status !== "drafted" ||
+			recorded.agreement_id == null ||
+			recorded.target?.kind !== "deal" ||
+			recorded.target.id !== deal_id
+		)
+			continue;
+		current ??= agreementId(await readAgreement(db, deal_id));
+		if (recorded.agreement_id !== current)
+			return {
+				status: 422 as const,
+				template_key: key,
+				template_name: recorded.template_name,
+				error: "template_scope_replaced" as const,
+			};
+	}
+	return null;
+}
 
 export async function checkMandatoryEmailTemplate(
 	db: Transaction<DB>,
@@ -457,6 +489,8 @@ export async function checkMandatoryEmailTemplate(
 			.executeTakeFirst();
 		if (vendor) mandatory.push(vendor);
 	}
+	const replaced = await replacedAgreementDraft(db, deal_id, template_drafts);
+	if (replaced) return replaced;
 	for (const { key, name } of mandatory) {
 		const recorded = template_drafts?.[key];
 		const template = {

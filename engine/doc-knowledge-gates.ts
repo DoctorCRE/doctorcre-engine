@@ -1,5 +1,9 @@
 import { sql, type Transaction } from "kysely";
 import {
+	readRepresentation,
+	readRepresentations,
+} from "./deals/representation.ts";
+import {
 	type ActiveConcept,
 	knowledgeKey,
 	matchingDealScope,
@@ -122,7 +126,50 @@ export async function readBrokerageContext(db: Transaction<DB>, deal: string) {
 	return {
 		...rows[0],
 		mandatory_rules: await applicableRules(db, [deal], { actions: null }),
+		representation: await readRepresentation(db, deal),
 	};
+}
+
+const counterpartyRoles = ["listing_agent", "landlord"];
+
+// Refuses a draft to a deal's counterparty until a signed agreement or a partner's waiver settles who we represent.
+export async function checkRepresentationBeforeOutreach(
+	db: Transaction<DB>,
+	proposal: unknown,
+	context: unknown,
+) {
+	if (!isArguments(proposal) || !Array.isArray(proposal.recipients))
+		return null;
+	const recipients = proposal.recipients.filter(
+		(address): address is string => typeof address === "string",
+	);
+	const deals = [...(await actionTargets(db, proposal, context))].flatMap(
+		([deal, actions]) =>
+			deal && actions.includes("email_draft") ? [deal] : [],
+	);
+	if (!deals.length) return null;
+	const { rows } = await sql<{ deal_id: string }>`
+		select distinct dp.deal_id from deal_party dp
+		where dp.deal_id = any(${deals}::uuid[]) and dp.role = any(${counterpartyRoles}::text[])
+			and exists (
+				select from party_email e
+				where e.address = any(${recipients}::text[])
+					and (e.party_id = dp.party_id
+						or e.party_id in (select person_id from party_company where company_id = dp.party_id))
+			)
+		limit 100
+	`.execute(db);
+	const reads = await readRepresentations(
+		db,
+		rows.map(({ deal_id }) => deal_id),
+	);
+	for (const { agreement, outreach } of reads.values())
+		if (outreach === "unconfirmed")
+			return {
+				error: "representation_unconfirmed",
+				agreement: agreement.status,
+			};
+	return null;
 }
 
 function unreadRules(rules: Rule[], sources: object) {

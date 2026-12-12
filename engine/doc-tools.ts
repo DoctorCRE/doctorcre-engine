@@ -6,6 +6,7 @@ import {
 	documentClauseHref,
 } from "./deals/document-comments.ts";
 import { readNextDealDocumentText } from "./deals/next-detail.ts";
+import { agreementId } from "./deals/representation.ts";
 import { type AttentionSource, readDocAttention } from "./doc-attention.ts";
 import {
 	type draftContext,
@@ -46,6 +47,7 @@ import {
 import {
 	checkMandatoryActionRules,
 	checkMandatoryProposalTemplate,
+	checkRepresentationBeforeOutreach,
 	emailDeals,
 	unreadAdvisoryRules,
 } from "./doc-knowledge-gates.ts";
@@ -1250,6 +1252,15 @@ async function enforceProposalRules(
 		const { error, status: _status, ...details } = refusal;
 		throw new DocAnswerRefusal(error, details);
 	}
+	const unconfirmed = await checkRepresentationBeforeOutreach(
+		db,
+		proposal,
+		context,
+	);
+	if (unconfirmed) {
+		const { error, ...details } = unconfirmed;
+		throw new DocAnswerRefusal(error, details);
+	}
 }
 
 export async function validateDocAnswerAsync(
@@ -2108,6 +2119,9 @@ export function registerDocTools(
 										...about,
 										status: result.status,
 										content: normalizeTemplateEmail(result),
+										...(result.agreement && {
+											agreement_id: agreementId(result.agreement),
+										}),
 									}
 								: result.status === "choose_variant"
 									? {

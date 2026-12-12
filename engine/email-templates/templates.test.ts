@@ -587,6 +587,89 @@ test("the mandatory-template check requires loaded stage and concept wording and
 	assert.equal(await requireTemplate({ kind: "new_email" }), null);
 });
 
+test("an agency follow-up names the agreement on file and a replacement agreement invalidates the pending draft", async () => {
+	const deal = randomUUID();
+	const variant = randomUUID();
+	const sent = randomUUID();
+	const replacement = randomUUID();
+	const signed = randomUUID();
+	const file = (
+		id: string,
+		kind: string,
+		version: number,
+		supersedes?: string,
+	) =>
+		`insert into document (id, deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+			values ('${id}', '${deal}', 'Example ${id}.pdf', 'deal_documents', 'example/${id}', 'application/pdf',
+				repeat('a', 64), 10, '${kind}', ${version}, ${supersedes ? `'${supersedes}'` : "null"});`;
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase values ('research', 'Research') on conflict do nothing;
+		insert into deal_kind values ('lease', 'Lease') on conflict do nothing;
+		insert into document_kind values ('representation_agreement', 'Representation agreement'),
+			('signed_representation_agreement', 'Signed representation agreement') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Fir Lease', 'lease', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-11-01', 'research');
+		insert into email_template_variant (id, template_key, source_file)
+			values ('${variant}', 'agency_follow_up', 'Example Agency.emltpl');
+		insert into email_template_part (variant_id, field, position, kind, text) values
+			('${variant}', 'subject', 0, 'text', 'Example agency follow-up'),
+			('${variant}', 'body', 0, 'text', 'Please return the example agreement.');
+		${file(sent, "representation_agreement", 1)}
+		commit;`);
+	const content = {
+		subject: "Example agency follow-up",
+		body: "Please return the example agreement.",
+	};
+	const drafted = await draft({ deal_id: deal });
+	assert.partialDeepStrictEqual(drafted, {
+		status: "drafted",
+		template: { key: "agency_follow_up" },
+		agreement: { status: "sent", sent: { document_id: sent, version: 1 } },
+		...content,
+	});
+	const recorded = (agreement_id: string | null, target = deal) => ({
+		agency_follow_up: {
+			target: { kind: "deal", id: target } as const,
+			template_key: "agency_follow_up",
+			template_name: "Agency agreement follow-up",
+			status: "drafted" as const,
+			content,
+			agreement_id,
+		},
+	});
+	const check = (agreement_id: string | null, target = deal) =>
+		nextTransaction(connectionString, "read", async (tx) => {
+			await setNextReadViewer(tx, partner);
+			return checkMandatoryEmailTemplate(tx, {
+				kind: "new_email",
+				target: { kind: "deal", id: deal },
+				content,
+				deal_id: deal,
+				template_drafts: recorded(agreement_id, target),
+			});
+		});
+	assert.equal(await check(sent), null);
+	await db.query(`begin; set local engine.job = 'old_system';
+		${file(replacement, "representation_agreement", 2, sent)} commit;`);
+	assert.deepEqual(await check(sent), {
+		status: 422,
+		template_key: "agency_follow_up",
+		template_name: "Agency agreement follow-up",
+		error: "template_scope_replaced",
+	});
+	assert.equal(await check(replacement), null);
+	assert.equal(await check(null), null);
+	assert.equal(await check(sent, randomUUID()), null);
+	await db.query(`begin; set local engine.job = 'old_system';
+		${file(signed, "signed_representation_agreement", 1)} commit;`);
+	assert.partialDeepStrictEqual(await check(replacement), {
+		error: "template_scope_replaced",
+	});
+	assert.partialDeepStrictEqual(await draft({ deal_id: deal }), {
+		agreement: { status: "executed", signed: { document_id: signed } },
+	});
+});
+
 test("slot scanning returns every complete and malformed marker in field order", () => {
 	assert.deepEqual(
 		findUnfilledTemplateSlots({
