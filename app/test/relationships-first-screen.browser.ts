@@ -166,7 +166,7 @@ test("Warm paths display all three routes to the same record", async (t) => {
     centre,
   );
   const path = page.locator(".rel-path").filter({ has: page.locator(`button[data-node="${target}"]`) });
-  await expect(path.locator(".rel-path-tag")).toHaveText("3 routes");
+  await expect(path.locator(".rel-path-tag")).toHaveText("2 hops · 3 routes");
 });
 
 for (const [width, height] of [
@@ -197,14 +197,13 @@ for (const [width, height] of [
         const grid = bounds(".rel-lens-grid");
         return {
           heading: bounds("[data-side=out] .rel-node").top - bounds("#lensOut").bottom,
-          above: grid.top - bounds(".rel-trail").bottom,
-          rowGap: parseFloat(getComputedStyle(node).rowGap),
+          above: grid.top - node.getBoundingClientRect().top,
           headings: Math.abs(bounds("#lensIn").top - bounds("#lensOut").top),
           lists: Math.abs(bounds("[data-side=in] .rel-lens-none").top - bounds("[data-side=out] .rel-lens-list").top),
         };
       });
       assert.ok(gaps.heading <= 8, `heading gap: ${gaps.heading}px`);
-      assert.ok(gaps.above <= gaps.rowGap + 8 + 1, `the columns start below the trail: ${JSON.stringify(gaps)}`);
+      assert.ok(gaps.above <= 1, `the columns start at the top of the lens: ${JSON.stringify(gaps)}`);
       assert.ok(gaps.headings <= 0.5 && gaps.lists <= 1, `the columns align: ${JSON.stringify(gaps)}`);
       await expect(lens.locator(".rel-lens-focus")).not.toContainText(/\bconnections?\b/);
     }
@@ -366,7 +365,10 @@ test("Relationships starts with connected records and still opens isolated recor
   await page.locator("#networkSearch").fill("Demo Practice 00");
   await expect(canvas.locator("path.rel-edge")).toHaveCount(0);
   await expect(summary).toHaveText("No relationships among these records");
-  await expect(page.locator("#networkCentreName")).toHaveText("Most connected");
+  const focusName = (await canvas.locator(".rel-lens-focus .rel-card-name").textContent()) ?? "";
+  await expect(page.locator("#networkCentreName")).toHaveText(focusName);
+  await expect(page.locator("#networkCentreHint")).toBeVisible();
+  await expect(page.locator("#networkCentreHint")).toHaveText("· most connected");
 });
 
 test("pivot keeps a breadcrumb and every wire stays between columns", async (t) => {
@@ -414,7 +416,7 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
   await left.click();
   await expect(lens.locator(".rel-crumb")).toHaveCount(3);
   await lens.locator(".rel-crumb").first().click();
-  await expect(lens.locator(".rel-crumb")).toHaveCount(1);
+  await expect(lens.locator(".rel-crumb")).toHaveCount(0);
   await expect(lens.locator(".rel-lens-focus")).toBeFocused();
 
   await lens.locator(".rel-lens-focus").press("ArrowRight");
@@ -429,8 +431,8 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
   const geometry = await wires.evaluate((svg) => {
     const frame = svg.getBoundingClientRect();
     const column = svg.parentElement?.querySelector("[data-side=in]")?.getBoundingClientRect();
-    const focus = svg.parentElement?.querySelector(".rel-lens-centre")?.getBoundingClientRect();
-    const paths = [...svg.querySelectorAll("path")];
+    const focus = svg.parentElement?.querySelector(".rel-lens-focus")?.getBoundingClientRect();
+    const paths = [...svg.querySelectorAll<SVGPathElement>("path.rel-edge")];
     if (!column || !focus) throw Error("Missing lens columns");
     const start = focus.left - frame.left;
     const end = column.right - frame.left;
@@ -446,7 +448,7 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
       return path.getPointAtLength((low + high) / 2).y;
     };
     const [first, second] = paths;
-    if (!first || !second) throw Error("Expected two wires sharing one anchor");
+    if (!first || !second) throw Error("Expected two wires fanned from the focus card");
     const order = Math.sign(yAt(first, end) - yAt(second, end));
     return {
       inGutter: paths.every(
@@ -524,7 +526,7 @@ for (const theme of ["light", "dark"]) {
     const hovered = await appearance();
     assert.notEqual(hovered.backgroundColor, before.backgroundColor);
     assert.notEqual(hovered.borderTopColor, before.borderTopColor);
-    await lens.locator(".rel-crumb").first().focus();
+    await page.locator("#networkHeading").focus();
     await page.keyboard.press("Tab");
     await expect(card).toBeFocused();
     const outline = await card.evaluate((node) => {
@@ -669,4 +671,241 @@ test("vendor cards read as their type and city and clients stay Client", async (
   await expect(lender).toHaveCount(1);
   await lender.click();
   await expect(page.locator("#networkDetail .v2-pane-eyebrow")).toHaveText("Lender");
+});
+
+test("default load opens the detail pane at 1440 without writing node and keeps it closed at 1024", async (t) => {
+  const wide = await openRelationships(t, 1440, 900, 0);
+  const focusName = (await wide.locator(".rel-lens-focus .rel-card-name").textContent()) ?? "";
+  await expect(wide.locator("#networkDetail")).toBeVisible();
+  await expect(wide.locator("#relationshipTitle")).toHaveText(focusName);
+  assert.equal(new URL(wide.url()).searchParams.has("node"), false);
+  await expect(wide.locator("#networkCentreName")).toHaveText(focusName);
+  await expect(wide.locator("#networkCentreHint")).toBeVisible();
+  await expect(wide.locator("#networkCentreHint")).toHaveText("· most connected");
+
+  const narrow = await openRelationships(t, 1024, 768, 0);
+  await expect(narrow.locator(".rel-lens")).toBeVisible();
+  await expect(narrow.locator("#networkDetail")).toHaveCount(0);
+});
+
+test("empty inbound side shrinks, channels widen, focus card fits its text, and warm paths stay compact", async (t) => {
+  const wide = await openRelationships(t, 1440, 900, 0, "", outboundNetwork, "party:demo-lender");
+  await expect(wide.locator("#networkDetail")).toBeVisible();
+  const wideMetrics = await wide.locator(".rel-lens").evaluate((lens) => {
+    const inSide = lens.querySelector("[data-side=in]")?.getBoundingClientRect();
+    const outSide = lens.querySelector("[data-side=out]")?.getBoundingClientRect();
+    const grid = lens.querySelector(".rel-lens-grid")?.getBoundingClientRect();
+    const paths = lens.querySelector(".rel-paths")?.getBoundingClientRect();
+    const centre = lens.querySelector(".rel-lens-centre")?.getBoundingClientRect();
+    const focus = lens.querySelector<HTMLElement>(".rel-lens-focus");
+    if (!inSide || !outSide || !grid || !paths || !centre || !focus) throw Error("Missing lens parts");
+    const focusBox = focus.getBoundingClientRect();
+    const widestChild = Math.max(...[...focus.children].map((child) => child.getBoundingClientRect().right));
+    const padEnd = parseFloat(getComputedStyle(focus).paddingInlineEnd);
+    return {
+      inWidth: inSide.width,
+      pathsGap: paths.top - grid.bottom,
+      outChannel: outSide.left - focusBox.right,
+      inChannel: focusBox.left - inSide.right,
+      focusWidth: focusBox.width,
+      centreWidth: centre.width,
+      focusSlack: focusBox.right - widestChild,
+      padEnd,
+    };
+  });
+  assert.ok(wideMetrics.inWidth <= 160, `empty in-side width: ${wideMetrics.inWidth}`);
+  assert.ok(wideMetrics.pathsGap <= 24, `warm paths gap: ${wideMetrics.pathsGap}`);
+  assert.ok(wideMetrics.outChannel >= 56, `out channel at 1440: ${wideMetrics.outChannel}`);
+  assert.ok(wideMetrics.inChannel >= 56, `in channel at 1440: ${wideMetrics.inChannel}`);
+  if (wideMetrics.focusWidth > 200) {
+    assert.ok(
+      wideMetrics.focusSlack <= wideMetrics.padEnd + 1,
+      `focus slack ${wideMetrics.focusSlack} <= ${wideMetrics.padEnd + 1}`,
+    );
+  }
+  assert.ok(wideMetrics.focusWidth <= wideMetrics.centreWidth);
+  await wide.keyboard.press("Escape");
+  await expect(wide.locator("#networkDetail")).toHaveCount(0);
+  const fullCanvasFocus = await wide.locator(".rel-lens").evaluate((lens) => {
+    const centre = lens.querySelector(".rel-lens-centre")?.getBoundingClientRect();
+    const focus = lens.querySelector<HTMLElement>(".rel-lens-focus");
+    if (!centre || !focus) throw Error("Missing focus card");
+    const focusBox = focus.getBoundingClientRect();
+    const widestChild = Math.max(...[...focus.children].map((child) => child.getBoundingClientRect().right));
+    const padEnd = parseFloat(getComputedStyle(focus).paddingInlineEnd);
+    return { focusWidth: focusBox.width, centreWidth: centre.width, focusSlack: focusBox.right - widestChild, padEnd };
+  });
+  assert.ok(
+    fullCanvasFocus.focusWidth < fullCanvasFocus.centreWidth,
+    `focus narrower than centre: ${JSON.stringify(fullCanvasFocus)}`,
+  );
+  if (fullCanvasFocus.focusWidth > 200) {
+    assert.ok(
+      fullCanvasFocus.focusSlack <= fullCanvasFocus.padEnd + 1,
+      `focus slack ${fullCanvasFocus.focusSlack} <= ${fullCanvasFocus.padEnd + 1}`,
+    );
+  }
+
+  const laptop = await openRelationships(t, 1280, 640, 0, "", outboundNetwork, "party:demo-lender");
+  await expect(laptop.locator("#networkDetail")).toBeVisible();
+  const laptopChannels = await laptop.locator(".rel-lens-grid").evaluate((grid) => {
+    const inSide = grid.querySelector("[data-side=in]")?.getBoundingClientRect();
+    const outSide = grid.querySelector("[data-side=out]")?.getBoundingClientRect();
+    const focus = grid.querySelector(".rel-lens-focus")?.getBoundingClientRect();
+    if (!inSide || !outSide || !focus) throw Error("Missing lens columns");
+    return { inChannel: focus.left - inSide.right, outChannel: outSide.left - focus.right };
+  });
+  assert.ok(laptopChannels.outChannel >= 48, `out channel at 1280: ${laptopChannels.outChannel}`);
+  assert.ok(laptopChannels.inChannel >= 48, `in channel at 1280: ${laptopChannels.inChannel}`);
+});
+
+test("wires fan from distinct points with directional arrowheads, dots for knows, and active accent", async (t) => {
+  const page = await openRelationships(t, 1280, 640, 0, "", (network) => {
+    const [offer] = network.edges;
+    if (!offer) throw Error("Missing fixture edge");
+    network.edges.push({
+      ...offer,
+      id: "demo-lead-knows-build",
+      from: "party:demo-lead",
+      to: "party:demo-build",
+      kind: "knows",
+    });
+    return network;
+  });
+  const lens = page.locator(".rel-lens");
+  await lens.locator('.rel-node[data-node="party:demo-lead"]').click();
+  await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", "party:demo-lead");
+  const wires = await lens.locator(".rel-lens-wires").evaluate((svg) => {
+    const frame = svg.getBoundingClientRect();
+    const focus = svg.parentElement?.querySelector(".rel-lens-focus")?.getBoundingClientRect();
+    if (!focus) throw Error("Missing focus card");
+    const edges = [...svg.querySelectorAll<SVGPathElement>("path.rel-edge")];
+    const ends = [...svg.querySelectorAll<SVGPathElement>("path.rel-edge-end")];
+    const sample = document.createElement("span");
+    sample.style.color = "var(--accent)";
+    document.body.append(sample);
+    const accent = getComputedStyle(sample).color;
+    sample.remove();
+    const inboundStarts = edges
+      .filter((edge) => edge.dataset.edgeTo === "party:demo-lead")
+      .map((edge) => Math.round(edge.getPointAtLength(0).y * 10) / 10);
+    const arrowCheck = ends
+      .filter((end) => end.dataset.edgeEnd === "arrow")
+      .map((end) => {
+        const tipX = Number(end.getAttribute("d")?.match(/^M\s+([\d.]+)/)?.[1]);
+        return Math.abs(tipX - (focus.left - frame.left));
+      });
+    const knowsCard = svg.parentElement?.querySelector<HTMLElement>('.rel-node[data-node="party:demo-build"]');
+    const knowsEndIndex = edges.findIndex((edge) => edge.dataset.edgeTo === "party:demo-build");
+    const activeEnd = ends.find((end) => end.classList.contains("is-active"));
+    return {
+      edgeCount: edges.length,
+      endCount: ends.length,
+      inboundStarts,
+      arrowDeltas: arrowCheck,
+      knowsDirected: knowsCard?.dataset.directed ?? null,
+      knowsEndKind: knowsEndIndex >= 0 ? (ends[knowsEndIndex]?.dataset.edgeEnd ?? null) : null,
+      activeFill: activeEnd ? getComputedStyle(activeEnd).fill : null,
+      accent,
+    };
+  });
+  assert.equal(wires.edgeCount, 3);
+  assert.equal(wires.endCount, wires.edgeCount);
+  assert.equal(new Set(wires.inboundStarts).size, 2, `distinct wire start ys: ${JSON.stringify(wires.inboundStarts)}`);
+  assert.ok(wires.arrowDeltas.length === 2 && wires.arrowDeltas.every((delta) => delta <= 1));
+  assert.equal(wires.knowsDirected, "false");
+  assert.equal(wires.knowsEndKind, "dot");
+  assert.equal(wires.activeFill, wires.accent);
+});
+
+test("trail hides at depth 1 and uses a neutral current crumb after pivoting", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0);
+  const lens = page.locator(".rel-lens");
+  await expect(lens.locator(".rel-trail")).toHaveCount(0);
+  await lens.locator('.rel-node[data-node="party:demo-lead"]').click();
+  await expect(lens.locator(".rel-crumb")).toHaveCount(2);
+  const crumb = await lens.locator(".rel-crumb[aria-current]").evaluate((node) => {
+    const sample = document.createElement("span");
+    sample.style.color = "var(--accent)";
+    sample.style.borderTopColor = "var(--ring)";
+    document.body.append(sample);
+    const expected = {
+      accent: getComputedStyle(sample).color,
+      ring: getComputedStyle(sample).borderTopColor,
+    };
+    sample.remove();
+    const style = getComputedStyle(node);
+    return { boxShadow: style.boxShadow, borderTopColor: style.borderTopColor, ...expected };
+  });
+  assert.equal(crumb.boxShadow.includes(crumb.accent), false, `crumb shadow avoids accent: ${crumb.boxShadow}`);
+  assert.equal(crumb.borderTopColor, crumb.ring);
+});
+
+test("warm paths show glyphs, keep tags beside the destination, hold 36px height and fit at 1280 with pane open", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0, "", outboundNetwork, "party:demo-lender");
+  const metrics = await page.locator(".rel-paths").evaluate((section) => {
+    const rows = [...section.querySelectorAll<HTMLElement>(".rel-path")];
+    return rows.map((row) => {
+      const nodes = [...row.querySelectorAll<HTMLElement>(".rel-path-node")];
+      const tag = row.querySelector<HTMLElement>(".rel-path-tag");
+      const start = row.querySelector<HTMLElement>(".rel-path-start");
+      const arrows = [...row.querySelectorAll<HTMLElement>(':scope > span[aria-hidden="true"]')];
+      const lastNode = nodes.at(-1);
+      const [firstArrow, secondArrow] = arrows;
+      const [firstNode] = nodes;
+      if (!tag || !start || !lastNode || !firstArrow || !secondArrow || !firstNode)
+        throw Error("Missing warm path parts");
+      const textRight = (element: Element | null) => {
+        const text = element?.firstChild;
+        if (!text) throw Error("Missing warm path text");
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        return range.getBoundingClientRect().right;
+      };
+      const startGap = firstArrow.getBoundingClientRect().left - textRight(start);
+      const nodeGap = secondArrow.getBoundingClientRect().left - textRight(firstNode.querySelector("span"));
+      return {
+        allGlyphs: nodes.every((node) => Boolean(node.querySelector("svg.rel-glyph"))),
+        tagGap: tag.getBoundingClientRect().left - lastNode.getBoundingClientRect().right,
+        height: row.getBoundingClientRect().height,
+        gapDiff: Math.abs(startGap - nodeGap),
+      };
+    });
+  });
+  assert.ok(metrics.length > 0);
+  for (const row of metrics) {
+    assert.equal(row.allGlyphs, true);
+    assert.ok(row.tagGap <= 12, `tag gap: ${row.tagGap}`);
+    assert.ok(row.height >= 36, `row height: ${row.height}`);
+    assert.ok(row.gapDiff <= 1, `arrow spacing diff: ${row.gapDiff}`);
+  }
+
+  const laptop = await openRelationships(t, 1280, 640, 0, "", outboundNetwork, "party:demo-lender");
+  await expect(laptop.locator("#networkDetail")).toBeVisible();
+  const overflows = await laptop.locator(".rel-path").evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const box = row.getBoundingClientRect();
+      return [...row.children]
+        .filter((child) => !child.classList.contains("sr-only"))
+        .filter((child) => {
+          const rect = child.getBoundingClientRect();
+          return rect.right > box.right + 1 || rect.left < box.left - 1;
+        })
+        .map((child) => child.textContent?.trim() ?? child.className);
+    }),
+  );
+  assert.deepEqual(overflows, []);
+});
+
+test("the default pane follows the filtered centre and closes when no records match", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0);
+  await expect(page.locator("#networkDetail")).toBeVisible();
+  await page.locator("#networkFilter").click();
+  const search = page.locator("#networkSearch");
+  await search.fill("Demo Practice Builders");
+  await expect(page.locator("#networkCentreName")).toHaveText("Demo Practice Builders");
+  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Practice Builders");
+  await search.fill("no matching record anywhere");
+  await expect(page.locator("#networkDetail")).toHaveCount(0);
+  assert.equal(new URL(page.url()).searchParams.has("node"), false);
 });

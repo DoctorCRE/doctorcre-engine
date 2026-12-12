@@ -37,11 +37,11 @@ import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 import {
   DATASET_LABEL, DATASET_ROUTE, DATASET_SINGULAR, MAX_QUERY_LENGTH,
   SOURCE_LABEL, acceptsResponse, cachedPayload, clientNoteText, createBusinessState, datasetForPath, defaultQuery,
-  CLIENT_STAGE_WORDS, CLIENT_TILE_LABEL, clientTiles, echoesQuery, emptyCopy, isPracticeTile, practiceTileAnswer, practiceTileTypes, expireSession, filterChips, freshnessSignature, hasActiveFilters,
+  CLIENT_STAGE_WORDS, CLIENT_TILE_LABEL, clientTiles, echoesQuery, emptyCopy, isPracticeTile, practiceTileAnswer, practiceTileTypes, expireSession, filterChips, freshnessSignature, hasActiveFilters, splitClientTiles,
   isSessionExpiry, listPhase, listRequestUrl, ownerPresentation, pageSummary,
   parseViewState, partyKindText, recordRequestUrl, recordSections, recordedCode, recordedValue, refusalCopy,
   accountCountsUrl, accountsFrom, chosenRelationships, groupRows, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, defaultSort, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsTiles, showsVendorTiles, sourceIsFresh,
-  tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorTiles, viewHref,
+  tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorsInSeveralCategories, vendorTileMix, vendorTiles, viewHref,
 } from "./workspace-business-model.js";
 import { icon } from "./ui-primitives.generated.js";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.js";
@@ -465,7 +465,8 @@ function renderControls({ syncSearch = false } = {}) {
   }
   if (dom.resultsTitle) dom.resultsTitle.textContent = DATASET_LABEL[dataset];
   dom.addRecord.textContent = dataset === "clients" ? "Add client" : "Add vendor";
-  dom.addRecord.hidden = !partyEditor;
+  dom.addRecord.hidden = !partyEditor && dataset !== "vendors";
+  dom.addRecord.disabled = !partyEditor;
   for (const [buttons, key, value] of [[scopeButtons, "owner", query.owner], [groupButtons, "group", query.group]]) {
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset[key] === value));
   }
@@ -1216,7 +1217,7 @@ const clientStagePlurals = { open_deal: "Open deals", past_client: "Past clients
 const CLIENT_STAGE_MARKS = {
   open_deal: () => svg("circle", { cx: 6, cy: 6, r: 5.4, fill: "currentColor" }),
   past_client: () => svg("rect", { x: 1.2, y: 1.2, width: 9.6, height: 9.6, rx: 1.6, fill: "currentColor" }),
-  no_deal_yet: () => svg("circle", { cx: 6, cy: 6, r: 4.7, fill: "none", stroke: "currentColor", "stroke-width": 1.4, "stroke-dasharray": "2.2 2.2" }),
+  no_deal_yet: () => svg("circle", { cx: 6, cy: 6, r: 4.7, fill: "currentColor", "fill-opacity": 0.18, stroke: "currentColor", "stroke-width": 1.6, "stroke-dasharray": "2.2 2.2" }),
 };
 const clientStageShape = key => svg("svg", { "class": "rel-shape", "viewBox": "0 0 12 12", "aria-hidden": "true" }, CLIENT_STAGE_MARKS[key]());
 
@@ -1226,12 +1227,23 @@ function tileMixHtml(tile) {
   const counts = vendors ? tile.relationship : tile.mix;
   const parts = (vendors ? stageOrder : clientStages).filter((key) => counts[key] > 0);
   const kind = vendors ? "data-relationship" : "data-client-stage";
+  const strip = el("span", { "class": "vendor-tile-strip", "aria-hidden": "true" },
+    parts.map((key) => el("span", { [kind]: key, "data-share": counts[key] })));
+  if (vendors) {
+    const { pipeline, held } = vendorTileMix(tile.relationship);
+    const entry = ({ key, n }) => el("li", { "data-relationship": key, "data-empty": n === 0 ? "" : null },
+      relationshipShape(key), el("span", { "class": "vendor-tile-n" }, n), " ", RELATIONSHIP_WORDS[key]);
+    return [
+      strip,
+      el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, tile.count > 0 ? pipeline.map(entry) : []),
+      held.length ? el("ul", { "class": "vendor-tile-held", "aria-label": "Not rated, parked or avoided" }, held.map(entry)) : null,
+    ];
+  }
   return [
-    el("span", { "class": "vendor-tile-strip", "aria-hidden": "true" },
-      parts.map((key) => el("span", { [kind]: key, "data-share": counts[key] }))),
+    strip,
     el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, parts.map((key) =>
-      el("li", { [kind]: key }, vendors ? relationshipShape(key) : clientStageShape(key), el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
-        vendors ? RELATIONSHIP_WORDS[key] : (counts[key] === 1 ? CLIENT_STAGE_WORDS : clientStagePlurals)[key]))),
+      el("li", { [kind]: key }, clientStageShape(key), el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
+        (counts[key] === 1 ? CLIENT_STAGE_WORDS : clientStagePlurals)[key]))),
   ];
 }
 
@@ -1261,12 +1273,20 @@ function renderTiles() {
   dom.summary.textContent = `${all} ${(all === 1 ? DATASET_SINGULAR : DATASET_LABEL)[view.dataset].toLowerCase()}`;
   dom.observedAt.textContent = view.tiles.at ? updatedLabel(view.tiles.at, BUSINESS_TIME_ZONE) : "";
   const focused = document.activeElement?.closest?.("#vendorTiles [data-tile]")?.dataset.tile;
-  const content = fragment(el("ul", { "class": "vendor-tile-grid" }, tiles.map((tile) =>
+  const tileItem = (tile) =>
     el("li", null, el("a", { "class": "vendor-tile", "href": viewHref({ ...tilesPlace(), ...tile.place }), "data-tile": tile.key },
       el("span", { "class": "vendor-tile-head" },
         el("h2", { "class": "vendor-tile-name" }, tile.label),
         el("span", { "class": "vendor-tile-count" }, tile.count)),
-      tileMixHtml(tile))))));
+      tileMixHtml(tile)));
+  const { populated, empty } = vendors ? { populated: tiles, empty: [] } : splitClientTiles(tiles);
+  const content = fragment(el("ul", { "class": "vendor-tile-grid" }, populated.map(tileItem)));
+  if (empty.length) {
+    content.append(el("ul", { "class": "client-tiles-empty", "aria-label": "Empty categories" }, empty.map(tileItem)));
+  }
+  if (vendors && vendorsInSeveralCategories(summary)) {
+    content.append(el("p", { "class": "vendor-tiles-note" }, "Some vendors are in more than one category."));
+  }
   if (sameChildren(dom.vendorTiles, content)) return;
   dom.vendorTiles.replaceChildren(content);
   for (const share of dom.vendorTiles.querySelectorAll("[data-share]")) share.style.setProperty("--share", share.dataset.share);

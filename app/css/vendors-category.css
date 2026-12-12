@@ -46,15 +46,28 @@ a.vendor-tile:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--f
 a.vendor-tile:not(:has(.vendor-tile-mix > li)) :is(.vendor-tile-strip, .vendor-tile-mix) { display: none; }
 a.vendor-tile:not(:has(.vendor-tile-mix > li)) .vendor-tile-count { color: var(--fg-3); font-size: var(--font-size-body); font-weight: var(--font-weight-regular); line-height: var(--line-height-title); }
 a.vendor-tile:not(:has(.vendor-tile-mix > li)) { align-content: center; gap: 0; block-size: auto; padding-block: var(--space-4) var(--space-3); }
-.vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 65%, var(--bg-raised)); }
-:root:not([data-theme="light"]) .vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 58%, var(--bg-raised)); }
 .vendor-tile [data-relationship="not_rated"] { --rel: var(--fg-3); }
 .vendor-tile-strip { display: flex; gap: 2px; block-size: 6px; overflow: visible; background-color: transparent; }
 .vendor-tile-strip > span { flex: var(--share, 1) 1 0; min-inline-size: 4px; border-radius: var(--radius-round); background-color: var(--rel); }
 .vendor-tile-strip > :is([data-client-stage="no_deal_yet"], [data-relationship="not_rated"]) { box-sizing: border-box; background-color: transparent; border: 1px dashed var(--rel); }
+body[data-directory="vendors"] .vendor-tile-strip { block-size: 8px; border-radius: var(--radius-round); overflow: hidden; }
+body[data-directory="vendors"] .vendor-tile-strip > span { min-inline-size: 8px; border-radius: 0; }
+.vendor-tile-strip > [data-relationship="established"] { background-color: color-mix(in oklab, var(--ok) 30%, var(--bg-raised)); box-shadow: inset 0 0 0 1px var(--ok); }
 .vendor-tile-mix { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .vendor-tile-mix > li { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .vendor-tile-n { color: var(--fg-1); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
+body[data-directory="vendors"] .vendor-tile { container-type: inline-size; }
+body[data-directory="vendors"] .vendor-tile-mix { display: grid; grid-template-columns: repeat(2, minmax(max-content, 1fr)); }
+body[data-directory="vendors"] .vendor-tile-mix > li[data-empty] { --rel: var(--fg-3); color: var(--fg-3); }
+body[data-directory="vendors"] .vendor-tile-mix > li[data-empty] .vendor-tile-n { color: var(--fg-3); font-weight: var(--font-weight-regular); }
+.vendor-tile-mix > li[data-relationship="established"]:not([data-empty]) .rel-shape circle { fill: color-mix(in oklab, var(--ok) 30%, var(--bg-raised)); stroke: var(--ok); stroke-width: 1.2px; }
+body[data-directory="vendors"] .vendor-tile-held { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+body[data-directory="vendors"] .vendor-tile-held > li { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+body[data-directory="vendors"] .vendor-tile-held .vendor-tile-n { color: var(--fg-2); }
+@container (width < 14rem) {
+  body[data-directory="vendors"] .vendor-tile-mix { grid-template-columns: minmax(0, 1fr); }
+}
+body[data-directory="vendors"] .vendor-tiles-note { margin: var(--space-3) 0 0; color: var(--fg-2); font-size: var(--font-size-small); }
 .vendor-tile-skeleton { display: grid; gap: var(--space-2); min-block-size: 7.5rem; box-shadow: inset 0 0 0 1px var(--card-edge); }
 .vendor-tile-skeleton .skeleton-line { margin: 0; }
 .vendor-tiles .record-empty { padding: var(--space-6) 0; }
@@ -136,6 +149,7 @@ body[data-directory="vendors"] #recordPanel #recordDoc { display: block; }
   body[data-directory="clients"] .vendor-tiles:not([hidden]) { padding-block-start: calc(var(--space-3) - 2px); }
   body[data-directory="clients"] a.vendor-tile:has(.vendor-tile-mix > li) { gap: var(--space-2); padding: var(--space-3) var(--space-4); }
   body[data-directory="clients"] .vendor-tile-mix { gap: var(--space-1) var(--space-2); }
+  body[data-directory="vendors"] a.vendor-tile:has(.vendor-tile-mix > li) { gap: var(--space-2); padding: var(--space-3) var(--space-4); }
   .vendor-tile-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .vendor-tile-head { min-block-size: 0; }
   /* Match links so loading skeletons keep their height. */

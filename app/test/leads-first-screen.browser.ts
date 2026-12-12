@@ -678,3 +678,208 @@ for (const theme of ["light", "dark"] as const)
     assert.ok(band.countBelow, "the count gives the owners the whole first line");
     assert.equal(band.overflow, 0);
   });
+
+const longPlaceCities = [
+  ["Fort Walton Beach", "FL"],
+  ["Panama City Beach", "FL"],
+  ["Orange Beach", "AL"],
+] as const;
+
+function longPlaceBoard() {
+  const board = workspace();
+  board.leads = stages
+    .filter((stage) => stage !== "nurture_drip")
+    .flatMap((stage, s) =>
+      Array.from({ length: stage === "new" ? 8 : 3 }, (_, n) => {
+        const number = s * 20 + n + 1;
+        const [city, state] = longPlaceCities[number % longPlaceCities.length] ?? longPlaceCities[0];
+        return lead(number, {
+          doctor_name:
+            number === 1
+              ? "Synthetic Comprehensive Behavioral Health and Multi-Specialty Coastal Practice Group Plaza"
+              : `Synthetic practice ${number}`,
+          stage,
+          city,
+          state,
+          specialty: "Behavioral health",
+          owner: number % 2 ? "example-partner" : null,
+        });
+      }),
+    );
+  return board;
+}
+
+for (const [label, width, height, openPane] of [
+  ["1440x900 closed", 1440, 900, false],
+  ["1440x900 with pane open", 1440, 900, true],
+  ["1280x640", 1280, 640, false],
+] as const)
+  test(`Leads keeps the place whole on one source line at ${label}`, async (t) => {
+    const { browser, page } = await openBoard(width, height, longPlaceBoard);
+    t.after(() => browser.close());
+    if (openPane) {
+      await page.locator("#leadBoard .lead-card .lead-open").first().click();
+      await page.locator("#leadDetail[open] #detailTitle").waitFor();
+    }
+    const sources = await page.evaluate(() => {
+      const well = document.querySelector("#leadBoard .stage-columns")?.getBoundingClientRect();
+      const probe = document.createElement("span");
+      probe.style.lineHeight = "var(--line-height-small)";
+      document.body.append(probe);
+      const smallLine = Number.parseFloat(getComputedStyle(probe).lineHeight);
+      probe.remove();
+      const cards = [...document.querySelectorAll<HTMLElement>("#leadBoard .lead-card")].filter((card) => {
+        const box = card.getBoundingClientRect();
+        return card.checkVisibility() && (!well || (box.right > well.left + 1 && box.left < well.right - 1));
+      });
+      return {
+        smallLine,
+        cards: cards.map((card) => {
+          const source = card.querySelector<HTMLElement>(".lead-source[id]");
+          const specialty = source?.querySelector<HTMLElement>(".lead-specialty");
+          const place = source?.querySelector<HTMLElement>(".lead-place");
+          const fontSize = specialty ? Number.parseFloat(getComputedStyle(specialty).fontSize) : 0;
+          return {
+            text: source?.textContent ?? "",
+            hasClaim: card.querySelector("[data-claim]") !== null,
+            sourceHeight: source?.getBoundingClientRect().height ?? 0,
+            hasPlace: Boolean(place),
+            placeOverflow: place ? place.scrollWidth - place.clientWidth : 999,
+            specialtyAtFloor: Boolean(
+              specialty &&
+                specialty.scrollWidth > specialty.clientWidth &&
+                specialty.clientWidth <= Math.ceil(fontSize * 2) + 1,
+            ),
+          };
+        }),
+      };
+    });
+    assert.ok(sources.cards.length > 0);
+    for (const card of sources.cards) {
+      assert.equal(card.hasPlace, true, JSON.stringify(card));
+      if (!openPane && !card.hasClaim) {
+        assert.ok(card.placeOverflow <= 0, `place stays whole: ${JSON.stringify(card)}`);
+      } else {
+        assert.ok(
+          card.placeOverflow <= 0 || card.specialtyAtFloor,
+          `specialty yields to 2em floor before place clips: ${JSON.stringify(card)}`,
+        );
+      }
+      assert.ok(
+        card.sourceHeight <= sources.smallLine + 0.5,
+        `one source line: ${JSON.stringify({ card, smallLine: sources.smallLine })}`,
+      );
+      assert.match(card.text, /^Behavioral health · .+, [A-Z]{2}$/);
+    }
+  });
+
+test("Leads clamps 90-character names to two pretty lines, ranks lane headings above card names, and aligns Show all", async (t) => {
+  const { browser, page } = await openBoard(1440, 900, longPlaceBoard);
+  t.after(() => browser.close());
+  const metrics = await page.evaluate(() => {
+    const textLeft = (node: Element | null) => {
+      if (!node) throw Error("Missing element for text edge");
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        if (!text.textContent?.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        return range.getBoundingClientRect().left;
+      }
+      throw Error("Missing text node");
+    };
+    const lane = document.querySelector('#leadBoard .stage-column[data-stage="new"]');
+    const heading = lane?.querySelector(".v2-lane-heading");
+    const title = lane?.querySelector(".lead-card .v2-card-title");
+    const name = lane?.querySelector(".lead-card [data-lead-name]");
+    const expand = lane?.querySelector("[data-expand-stage]");
+    if (!heading || !title || !name || !expand) throw Error("Missing board elements");
+    const titleStyle = getComputedStyle(title);
+    return {
+      nameLength: name.textContent?.length ?? 0,
+      nameHeight: name.getBoundingClientRect().height,
+      twoLines: Number.parseFloat(titleStyle.lineHeight) * 2,
+      textWrapStyle: titleStyle.getPropertyValue("text-wrap-style"),
+      headingWeight: getComputedStyle(heading).fontWeight,
+      titleWeight: titleStyle.fontWeight,
+      expandLeft: textLeft(expand),
+      nameLeft: textLeft(name),
+    };
+  });
+  assert.ok(metrics.nameLength >= 90, JSON.stringify(metrics));
+  assert.ok(metrics.nameHeight <= metrics.twoLines + 0.5, JSON.stringify(metrics));
+  assert.equal(metrics.textWrapStyle, "pretty", JSON.stringify(metrics));
+  assert.equal(metrics.headingWeight, "600", JSON.stringify(metrics));
+  assert.equal(metrics.titleWeight, "500", JSON.stringify(metrics));
+  assert.ok(Math.abs(metrics.expandLeft - metrics.nameLeft) <= 0.5, JSON.stringify(metrics));
+});
+
+test("Leads places page tabs in the phone tab slot with 44px targets at 390x844", async (t) => {
+  const { browser, page } = await openBoard(390, 844);
+  t.after(() => browser.close());
+  const tabs = await page.evaluate(() => {
+    const host = document.getElementById("leadManagementTabs");
+    return {
+      parentId: host?.parentElement?.id ?? null,
+      items: [...document.querySelectorAll<HTMLElement>("#leadManagementTabs .v2-tab")].map((tab) => {
+        const box = tab.getBoundingClientRect();
+        return { text: tab.textContent, width: box.width, height: box.height };
+      }),
+    };
+  });
+  assert.equal(tabs.parentId, "appTabsSlot", JSON.stringify(tabs));
+  assert.equal(tabs.items.length, 5, JSON.stringify(tabs));
+  for (const item of tabs.items) {
+    assert.ok(item.width >= 44 && item.height >= 44, JSON.stringify(item));
+  }
+});
+
+test("Leads SOPs tab hides the empty tabbar and aligns directly under the topbar at 1440x900", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  await routeLeads(page, { getBoard: fullBoard });
+  await page.route("http://localhost/api/engine/lead-management/**", (route) =>
+    route.fulfill({ json: { schema_version: "lead-sops.v1", sops: [] } }),
+  );
+  await page.goto("http://localhost/leads?tab=sops");
+  await page.locator("#leadManagement:not([hidden])").waitFor();
+  await page.locator('#leadManagementTabs [aria-current="page"]').waitFor();
+  const layout = await page.evaluate(() => {
+    const tabbar = document.querySelector(".app-layout-tabbar");
+    const topbar = document.getElementById("appTopbar")?.getBoundingClientRect();
+    const mainSlot = document.getElementById("appMainSlot");
+    const slotBox = mainSlot?.getBoundingClientRect();
+    const slotPaddingTop = mainSlot ? Number.parseFloat(getComputedStyle(mainSlot).paddingTop) : 0;
+    const main = document.getElementById("leadManagement")?.getBoundingClientRect();
+    const current = document.querySelector('#appTopbar #leadManagementTabs [aria-current="page"]')?.textContent;
+    return {
+      tabbarVisible: Boolean(tabbar?.checkVisibility()),
+      slotGap: topbar && slotBox ? Math.abs(slotBox.top - topbar.bottom) : 999,
+      mainGap: topbar && main ? Math.abs(main.top - (topbar.bottom + slotPaddingTop)) : 999,
+      current,
+    };
+  });
+  assert.equal(layout.tabbarVisible, false, JSON.stringify(layout));
+  assert.ok(layout.slotGap <= 1, JSON.stringify(layout));
+  assert.ok(layout.mainGap <= 1, JSON.stringify(layout));
+  assert.equal(layout.current, "SOPs", JSON.stringify(layout));
+});
+
+test("Leads desktop page links support arrow keys and Home and End without navigating", async (t) => {
+  const { browser, page } = await openBoard(1280, 800);
+  t.after(() => browser.close());
+  const links = page.getByRole("navigation", { name: "Lead pages" }).getByRole("link");
+  await links.first().focus();
+  for (const [key, label] of [
+    ["ArrowRight", "Pipeline"],
+    ["End", "Sources"],
+    ["ArrowRight", "Categories"],
+    ["ArrowLeft", "Sources"],
+    ["Home", "Categories"],
+  ] as const) {
+    await page.keyboard.press(key);
+    assert.deepEqual(await page.locator("#leadManagementTabs a:focus").allTextContents(), [label]);
+  }
+  assert.equal(await page.locator("#leadManagementTabs [aria-current]").textContent(), "Pipeline");
+});

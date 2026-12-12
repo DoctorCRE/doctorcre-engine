@@ -133,17 +133,19 @@ for (const [state, query, opens] of computerStates)
           const thumbs = document.querySelector(".marketing-thumbs");
           const slide = document.querySelector(".marketing-slide img");
           const caption = document.querySelector(".marketing-caption");
-          const annotate = document.querySelector(".marketing-preview > .v2-btn--quiet");
+          const annotate = [...document.querySelectorAll(".marketing-preview > button")].find(
+            (button) => button.textContent?.trim() === "Annotate image",
+          );
           if (!thumbs || !slide || !caption || !annotate) throw Error("Missing the preview controls");
           const box = thumbs.getBoundingClientRect();
-          const end = box.top + thumbs.clientHeight;
+          const end = box.left + thumbs.clientWidth;
           const partial = [...thumbs.querySelectorAll("button")].some((button) => {
             const rect = button.getBoundingClientRect();
-            return (rect.top < end && rect.bottom > end) || (rect.top < box.top && rect.bottom > box.top);
+            return (rect.left < end && rect.right > end) || (rect.left < box.left && rect.right > box.left);
           });
           return {
             partial,
-            overlap: slide.getBoundingClientRect().right - box.left,
+            overlap: box.top - slide.getBoundingClientRect().bottom,
             labelOffset:
               annotate.getBoundingClientRect().left +
               parseFloat(getComputedStyle(annotate).paddingInlineStart) -
@@ -151,7 +153,7 @@ for (const [state, query, opens] of computerStates)
           };
         });
         expect(preview.partial, JSON.stringify(preview)).toBe(false);
-        expect(preview.overlap).toBeLessThanOrEqual(0);
+        expect(preview.overlap).toBeGreaterThanOrEqual(0);
         expect(Math.abs(preview.labelOffset)).toBeLessThanOrEqual(1);
       }
       await browser.keyboard.press("Escape");

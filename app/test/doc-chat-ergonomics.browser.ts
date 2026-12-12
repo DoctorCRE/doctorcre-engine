@@ -74,6 +74,7 @@ const longTurns = Array.from({ length: 10 }, (_, index) =>
 
 type Fixture = {
   title?: string;
+  conversations?: Record<string, unknown>[];
   createdAt?: string;
   now?: string;
   turns?: () => TurnRow[];
@@ -87,9 +88,22 @@ type Fixture = {
 
 async function docPage(
   t: TestContext,
-  { turns = () => baseTurns, viewport, mobile, theme, chat = true, platform, init, title, createdAt, now }: Fixture,
+  {
+    turns = () => baseTurns,
+    viewport,
+    mobile,
+    theme,
+    chat = true,
+    platform,
+    init,
+    title,
+    conversations,
+    createdAt,
+    now,
+  }: Fixture,
 ) {
   const chatRecord = { ...conversation, title: title ?? conversation.title, created_at: createdAt ?? created_at };
+  const chatList = conversations ? [chatRecord, ...conversations] : [chatRecord];
   const asks: unknown[] = [];
   const requests: string[] = [];
   const server = await startWorkerFixture({
@@ -102,7 +116,7 @@ async function docPage(
           requests.push(`${request.method} ${path}`);
           if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
           if (path === "/api/engine/doc/conversations")
-            return Response.json({ conversations: [chatRecord], next_before: null });
+            return Response.json({ conversations: chatList, next_before: null });
           if (path === `/api/engine/doc/conversations/${chatId}`)
             return Response.json({ conversation: chatRecord, turns: turns() });
           if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
@@ -397,11 +411,15 @@ test("a working chat's weekday fits before its status and menu at 1280×640", as
   await expect(time).toHaveText("Thu");
   const bounds = await row.evaluate(async (node) => {
     await document.fonts.ready;
+    const title = node.querySelector(".doc-chat__chat-name");
     const time = node.querySelector("time");
     const mark = node.querySelector(".doc-chat__chat-mark[data-mark=working]");
     const menu = node.querySelector(".doc-chat__row-menu");
-    if (!time || !mark || !menu) throw Error("Missing weekday, working status or row menu");
+    if (!title || !time || !mark || !menu) throw Error("Missing title, weekday, working status or row menu");
+    const titlePad = parseFloat(getComputedStyle(title).paddingInlineEnd);
     return {
+      titleTextRight: title.getBoundingClientRect().right - titlePad,
+      timeLeft: time.getBoundingClientRect().left,
       timeRight: time.getBoundingClientRect().right,
       markLeft: mark.getBoundingClientRect().left,
       markRight: mark.getBoundingClientRect().right,
@@ -410,12 +428,13 @@ test("a working chat's weekday fits before its status and menu at 1280×640", as
       textWidth: time.scrollWidth,
     };
   });
+  assert.ok(bounds.timeLeft - bounds.titleTextRight >= 12, JSON.stringify(bounds));
   assert.ok(bounds.timeRight <= bounds.markLeft, JSON.stringify(bounds));
   assert.ok(bounds.menuLeft >= bounds.markRight, JSON.stringify(bounds));
   assert.ok(bounds.textWidth <= bounds.timeWidth, JSON.stringify(bounds));
 });
 
-test("the Doc speaker row draws a hairline only when stuck at 1280×640", async (t) => {
+test("the Doc speaker row never draws a hairline at 1280×640", async (t) => {
   const question = "What happened with the example lease?";
   const answer = Array(65).fill("Example lease review detail.").join("\n");
   const { page } = await docPage(t, {
@@ -428,9 +447,153 @@ test("the Doc speaker row draws a hairline only when stuck at 1280×640", async 
   await pane.evaluate((node) => node.scrollTo({ top: -node.scrollHeight }));
   await expect.poll(hairline).toBe("none");
   await pane.evaluate((node) => node.scrollBy({ top: 240 }));
-  await expect.poll(hairline).not.toBe("none");
-  const [rowBox, paneBox] = await Promise.all([row.boundingBox(), pane.boundingBox()]);
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+  assert.equal(await hairline(), "none");
+  const [rowBox, paneBox, band] = await Promise.all([
+    row.boundingBox(),
+    pane.boundingBox(),
+    row.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--bg-sheet)";
+      node.append(probe);
+      const sheet = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { backgroundColor: style.backgroundColor, backgroundImage: style.backgroundImage, sheet };
+    }),
+  ]);
   assert.ok(rowBox && paneBox && Math.abs(rowBox.y - paneBox.y) <= 0.5);
+  assert.equal(band.backgroundColor, band.sheet);
+  assert.equal(band.backgroundImage, "none");
+});
+
+test("desktop chat row menus show only on the selected or focused row", async (t) => {
+  const otherTitle = "Summarize the example lease.";
+  const { page } = await docPage(t, {
+    viewport: { width: 1440, height: 900 },
+    conversations: [{ id: "00000000-0000-4000-8000-000000000102", title: otherTitle, created_at }],
+  });
+  const selectedRow = page.locator(".doc-chat__chat-row").filter({ has: page.locator("[aria-current=page]") });
+  const unselectedRow = page.locator(".doc-chat__chat-row").filter({ hasText: otherTitle });
+  const visible = (row: typeof selectedRow) =>
+    row.locator(".doc-chat__row-menu").evaluate((node) => node.checkVisibility());
+  assert.equal(await visible(selectedRow), true);
+  assert.equal(await visible(unselectedRow), false);
+  await unselectedRow.hover();
+  assert.equal(await visible(unselectedRow), false);
+  await unselectedRow.getByRole("link").first().focus();
+  assert.equal(await visible(unselectedRow), true);
+  await page.keyboard.press("Tab");
+  const actionsButton = unselectedRow.getByRole("button", { name: "Chat actions" });
+  await expect(actionsButton).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(unselectedRow.getByRole("group", { name: "Chat actions" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(unselectedRow.getByRole("group", { name: "Chat actions" })).toHaveCount(0);
+  await expect(actionsButton).toBeFocused();
+});
+
+test("desktop record header puts topic before record and uses a compact Share button", async (t) => {
+  const title = "Example Practice · Compare renewal options";
+  const { page } = await docPage(t, {
+    viewport: { width: 1440, height: 900 },
+    title,
+  });
+  const header = await page.locator(".doc-chat__title").evaluate((node) => {
+    const topic = node.querySelector(".doc-chat__title-topic");
+    const lead = node.querySelector(".doc-chat__title-lead");
+    if (!topic || !lead) throw Error("Missing topic or lead in header");
+    const tokenColor = (name: string) => {
+      const probe = document.createElement("span");
+      probe.style.color = `var(${name})`;
+      node.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    };
+    return {
+      topicLeft: topic.getBoundingClientRect().left,
+      leadLeft: lead.getBoundingClientRect().left,
+      topicColor: getComputedStyle(topic).color,
+      leadColor: getComputedStyle(lead).color,
+      fg1: tokenColor("--fg-1"),
+      fg3: tokenColor("--fg-3"),
+    };
+  });
+  assert.ok(header.topicLeft < header.leadLeft, JSON.stringify(header));
+  assert.equal(header.topicColor, header.fg1);
+  assert.equal(header.leadColor, header.fg3);
+  const share = page.getByRole("button", { name: "Share read-only copy" });
+  await expect(share).toHaveText("Share");
+  const shareBox = await share.boundingBox();
+  assert.ok(shareBox && shareBox.width < 100, JSON.stringify(shareBox));
+});
+
+test("answer sources render as a quiet line while clarification matches keep their chip fill", async (t) => {
+  const dealA = "00000000-0000-4000-8000-000000000301";
+  const dealB = "00000000-0000-4000-8000-000000000302";
+  const answerTurn = {
+    ...answered(1, "Summarize Example Dental.", "The lease runs ten years."),
+    answer: {
+      kind: "answer",
+      text: "The lease runs ten years.",
+      sources: [{ ref: { kind: "deal", id: dealA }, label: "Example Dental", href: `/deals?deal=${dealA}` }],
+      proposal: null,
+      visuals: [],
+    },
+  };
+  const clarificationTurn = {
+    ...answered(2, "Check renewal terms.", "Which deal did you mean?"),
+    answer: {
+      kind: "clarification",
+      text: "Which deal did you mean?",
+      sources: [
+        { ref: { kind: "deal", id: dealA }, label: "Example Dental", href: `/deals?deal=${dealA}` },
+        { ref: { kind: "deal", id: dealB }, label: "Sample Clinic", href: `/deals?deal=${dealB}` },
+      ],
+      proposal: null,
+      visuals: [],
+    },
+  };
+  const desktop = await docPage(t, {
+    viewport: { width: 1440, height: 900 },
+    turns: () => [answerTurn, clarificationTurn],
+  });
+  const desktopSources = await desktop.page.evaluate(() => {
+    const answerLink = document.querySelector(".doc-chat__sources:not(.doc-chat__sources--matches) a");
+    const matchLink = document.querySelector(".doc-chat__sources--matches a");
+    if (!answerLink || !matchLink) throw Error("Missing answer or clarification source link");
+    const probe = document.createElement("span");
+    probe.style.color = "var(--fg-3)";
+    answerLink.append(probe);
+    const fg3 = getComputedStyle(probe).color;
+    probe.remove();
+    const answerStyle = getComputedStyle(answerLink);
+    const matchStyle = getComputedStyle(matchLink);
+    return {
+      answerBg: answerStyle.backgroundColor,
+      answerColor: answerStyle.color,
+      fg3,
+      answerHeight: answerLink.getBoundingClientRect().height,
+      matchBg: matchStyle.backgroundColor,
+    };
+  });
+  assert.equal(desktopSources.answerBg, "rgba(0, 0, 0, 0)");
+  assert.equal(desktopSources.answerColor, desktopSources.fg3);
+  assert.ok(desktopSources.answerHeight >= 24, JSON.stringify(desktopSources));
+  assert.notEqual(desktopSources.matchBg, "rgba(0, 0, 0, 0)");
+
+  const phone = await docPage(t, {
+    mobile: true,
+    turns: () => [answerTurn],
+  });
+  const phoneHeight = await phone.page
+    .locator(".doc-chat__sources:not(.doc-chat__sources--matches) a")
+    .first()
+    .evaluate((node) => node.getBoundingClientRect().height);
+  assert.ok(phoneHeight >= 44, `phone source link height ${phoneHeight}`);
 });
 
 test("Jump to latest shows while an answer arrives off screen and after it lands unseen", async (t) => {

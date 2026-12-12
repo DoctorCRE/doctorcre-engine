@@ -735,7 +735,10 @@ test("Centered on finds any record and puts it at the centre of the map", async 
   assert.equal(await page.locator("#networkCentre").evaluate(node => node === document.activeElement), true);
   await page.locator("#networkCentre").click();
   await page.locator('[data-centre=""]').click();
-  assert.equal(await page.locator("#networkCentreName").innerText(), "Most connected");
+  const focusName = (await page.locator(".rel-lens-focus .rel-card-name").textContent()) ?? "";
+  assert.equal(await page.locator("#networkCentreName").innerText(), focusName);
+  assert.equal(await page.locator("#networkCentreHint").isVisible(), true);
+  assert.equal(await page.locator("#networkCentreHint").innerText(), "· most connected");
   assert.equal(new URL(page.url()).searchParams.has("node"), false);
   assert.deepEqual(errors, []);
 });

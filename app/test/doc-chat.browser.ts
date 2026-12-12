@@ -53,6 +53,8 @@ test("On a computer a record chat's row shows its whole topic above the record",
   const title = `${record} · ${topic}`;
   const plainTitle =
     "Review the renewal options and compare the signed estimates before the next meeting with the practice team";
+  const shortPlainTitle = "Check rent";
+  const shortPlainId = "00000000-0000-4000-8000-000000000099";
   const recordChat = { ...conversation, title };
   const turn = {
     ...answeredTurn,
@@ -65,7 +67,11 @@ test("On a computer a record chat's row shows its whole topic above the record",
       switch (new URL(request.url).pathname) {
         case "/api/engine/doc/conversations":
           return Response.json({
-            conversations: [recordChat, { ...conversation, id: otherId, title: plainTitle }],
+            conversations: [
+              recordChat,
+              { ...conversation, id: otherId, title: plainTitle },
+              { ...conversation, id: shortPlainId, title: shortPlainTitle },
+            ],
             next_before: null,
           });
         case detailPath:
@@ -112,16 +118,41 @@ test("On a computer a record chat's row shows its whole topic above the record",
   assert.ok(labels.row.height <= 68);
   assert.ok(Math.abs(labels.topic.top - labels.row.top - (labels.row.bottom - labels.record.bottom)) <= 0.5);
   assert.ok(await topicLabel.evaluate((node) => node.scrollHeight <= node.clientHeight));
-  const plain = page.locator(".doc-chat__chat-name").filter({ hasText: plainTitle });
-  const clamp = await plain.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return {
-      lines: style.webkitLineClamp,
-      exactlyTwoLines: Math.abs(node.clientHeight - 2 * parseFloat(style.lineHeight)) <= 0.5,
-      clipped: node.scrollHeight > node.clientHeight,
-    };
-  });
-  assert.deepEqual(clamp, { lines: "2", exactlyTwoLines: true, clipped: true });
+  const checkPlainRows = async (viewport: { width: number; height: number }) => {
+    await page.setViewportSize(viewport);
+    const result = await page.evaluate((longTitle) => {
+      const rows = [...document.querySelectorAll(".doc-chat__chat-row")].filter(
+        (item) => !item.querySelector(".doc-chat__chat-record"),
+      );
+      const titles = rows
+        .filter((item) => !item.querySelector(".v2-row.is-selected"))
+        .map((item) => {
+          const name = item.querySelector(".doc-chat__chat-name");
+          if (!name) throw Error("Missing plain chat name");
+          const style = getComputedStyle(name);
+          return {
+            text: name.textContent ?? "",
+            whiteSpace: style.whiteSpace,
+            textOverflow: style.textOverflow,
+            oneLine: Math.abs(name.clientHeight - parseFloat(style.lineHeight)) <= 0.5,
+            clipped: name.scrollWidth > name.clientWidth,
+          };
+        });
+      const heights = rows.map((item) => item.getBoundingClientRect().height);
+      const longRow = titles.find((item) => item.text === longTitle);
+      return { titles, heights, longClipped: longRow?.clipped ?? false };
+    }, plainTitle);
+    assert.ok(result.titles.length >= 2, JSON.stringify(result));
+    for (const item of result.titles) {
+      assert.equal(item.whiteSpace, "nowrap", JSON.stringify(item));
+      assert.equal(item.textOverflow, "ellipsis", JSON.stringify(item));
+      assert.equal(item.oneLine, true, JSON.stringify(item));
+    }
+    assert.equal(result.longClipped, true, JSON.stringify(result));
+    const [firstHeight] = result.heights;
+    assert.ok(firstHeight !== undefined && result.heights.every((height) => Math.abs(height - firstHeight) <= 0.5));
+  };
+  await checkPlainRows({ width: 1440, height: 900 });
   await expect(page.locator(".doc-chat__answer > ul")).toHaveCSS("list-style-type", "disc");
   const edit = page.getByRole("button", { name: "Edit from here" });
   const delta = await edit.evaluate((button) => {
@@ -132,6 +163,7 @@ test("On a computer a record chat's row shows its whole topic above the record",
     return text.getBoundingClientRect().right - question.getBoundingClientRect().right;
   });
   assert.ok(Math.abs(delta) <= 0.5, `the edit label meets the question edge: ${delta}px`);
+  await checkPlainRows({ width: 1280, height: 640 });
 });
 
 test("On a phone Edit from here meets the question edge with a full tap target", async (t) => {
@@ -4089,19 +4121,45 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   }
   await expect(rows.nth(0).locator(".doc-chat__job-actions > *")).toHaveText(["Open question", "Open lead", "Cancel"]);
   await expect(rows.nth(1).locator(".doc-chat__job-actions > *").first()).toHaveText("View result");
+  await page.mouse.move(0, 0);
+  const fg2 = await queue.evaluate((node) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--fg-2)";
+    node.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  for (let index = 0; index < 5; index += 1) {
+    await expect(rows.nth(index)).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(rows.nth(index)).toHaveCSS("border-top-width", "0px");
+    await expect(rows.nth(index).getByRole("link", { name: "Open lead" })).toHaveCSS("color", fg2);
+  }
+  const headOrder = await queue.evaluate((node) => {
+    const heading = node.querySelector(".doc-chat__jobs-head h2");
+    const count = node.querySelector(".doc-chat__jobs-count");
+    if (!heading || !count) throw Error("Missing jobs heading or count");
+    return { headingBottom: heading.getBoundingClientRect().bottom, countTop: count.getBoundingClientRect().top };
+  });
+  assert.ok(headOrder.countTop >= headOrder.headingBottom - 0.5, JSON.stringify(headOrder));
   for (const index of [0, 1]) {
-    await expect(rows.nth(index).locator(".doc-chat__job-main")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(rows.nth(index).locator(".doc-chat__job-main")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   }
   for (const index of [0, 1, 2]) {
     const delta = await rows.nth(index).evaluate((row) => {
       const title = row.querySelector(":scope > p");
-      const label = row.querySelector(".doc-chat__job-actions > *")?.firstChild;
-      if (!title || !(label instanceof Text)) throw Error("Missing the job title or first action label");
+      const firstAction = row.querySelector(".doc-chat__job-actions > *");
+      if (!title || !firstAction) throw Error("Missing the job title or first action");
+      if (firstAction.classList.contains("doc-chat__job-main")) {
+        return firstAction.getBoundingClientRect().left - title.getBoundingClientRect().left;
+      }
+      const label = firstAction.firstChild;
+      if (!(label instanceof Text)) throw Error("Missing the first action label");
       const text = document.createRange();
       text.selectNodeContents(label);
       return text.getBoundingClientRect().left - title.getBoundingClientRect().left;
     });
-    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s first action label meets its title: ${delta}px`);
+    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s first action meets its title: ${delta}px`);
   }
   for (const index of [0, 2]) {
     const delta = await rows.nth(index).evaluate((row) => {

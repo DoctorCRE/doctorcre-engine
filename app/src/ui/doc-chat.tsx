@@ -1630,7 +1630,10 @@ function Sources({
     comparisonPicks?.some((pick) => pick.kind === ref.kind && pick.id === ref.id),
   );
   return (
-    <ul className="doc-chat__sources" aria-label={matches ? "Matches" : "Sources"}>
+    <ul
+      className={matches ? "doc-chat__sources doc-chat__sources--matches" : "doc-chat__sources"}
+      aria-label={matches ? "Matches" : "Sources"}
+    >
       {sources.map((item) => {
         const { ref, href } = item;
         const path = sourceHref(item);
@@ -5192,7 +5195,7 @@ function LeadJobs({
               <div className="doc-chat__job-actions">
                 {(job.question || job.result) && (
                   <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-main"
+                    className="v2-btn v2-btn--secondary doc-chat__job-main"
                     type="button"
                     aria-expanded={opened === job}
                     onClick={() => setSelected(opened === job ? undefined : job.id)}
@@ -5202,7 +5205,7 @@ function LeadJobs({
                 )}
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-main"
+                    className="v2-btn v2-btn--secondary doc-chat__job-main"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "retry" })}
@@ -5237,9 +5240,9 @@ function TitleText({ title, record }: { title: string; record?: string | undefin
   if (!parts) return <span className="doc-chat__title-text">{title}</span>;
   return (
     <span className="doc-chat__title-text">
-      <span className="doc-chat__title-lead">{parts.lead}</span>
-      <span className="doc-chat__title-sep"> · </span>
       <span className="doc-chat__title-topic">{parts.topic}</span>
+      <span className="doc-chat__title-sep"> · </span>
+      <span className="doc-chat__title-lead">{parts.lead}</span>
     </span>
   );
 }
@@ -6549,9 +6552,7 @@ function DocChat() {
                           onClick={() => setSharing(true)}
                         >
                           <Icon path={icons.share} />
-                          <span>
-                            Share<span className="doc-chat__wide-label"> read-only copy</span>
-                          </span>
+                          <span>Share</span>
                         </button>
                       </>
                     )}

@@ -196,17 +196,30 @@ async function hub(t: TestContext, search: string, handle: Handle) {
   return view;
 }
 
-test("Leads defaults to Board and keeps the workspace DOM and all five tab links", async (t) => {
-  const view = await hub(t, "mode=live", () => assert.fail("Board skips Lead Management reads"));
+test("Leads defaults to Pipeline and keeps the workspace DOM and all five tab links", async (t) => {
+  const view = await hub(t, "mode=live", () => assert.fail("Pipeline skips Lead Management reads"));
   assert.ok(view.document.getElementById("leadBoard"));
   assert.ok(view.document.getElementById("leadDetail"));
   assert.ok(view.document.getElementById("leadFilter"));
-  const tabs = Array.from(view.document.querySelectorAll("#leadManagementTabs a"));
+  const tabsHost = view.document.getElementById("leadManagementTabs");
+  assert.equal(tabsHost?.getAttribute("data-phone-slot"), "tabs");
+  assert.ok(tabsHost?.closest('[data-layout-slot="title"]'));
+  const nav = view.document.querySelector('#leadManagementTabs nav[aria-label="Lead pages"]');
+  assert.ok(nav);
+  const tabs = Array.from(nav.querySelectorAll("a"));
   assert.deepEqual(
     tabs.map((tab) => tab.textContent),
-    ["Categories", "Board", "Campaigns", "SOPs", "Sources"],
+    ["Categories", "Pipeline", "Campaigns", "SOPs", "Sources"],
   );
-  assert.equal(view.document.querySelector("#leadManagementTabs [aria-current]")?.textContent, "Board");
+  assert.ok(
+    tabs.every(
+      (tab) =>
+        tab.classList.contains("v2-tab") &&
+        !tab.classList.contains("v2-segment") &&
+        !tab.classList.contains("is-selected"),
+    ),
+  );
+  assert.equal(nav.querySelector('[aria-current="page"]')?.textContent, "Pipeline");
 });
 
 test("Categories drills into Associate Doctors and loads Dental prospects in the correct scope", async (t) => {

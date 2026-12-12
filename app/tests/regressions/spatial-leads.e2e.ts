@@ -126,7 +126,72 @@ for (const assist of ["off", "on"] as const)
     expect(focusClear, "the reverse-Tab target is visible below the pinned header").toBe(true);
   });
 
-test("Leads keeps owner focus paint inside its scrolling strip", {
+test("Leads keeps page tabs in the title row and every owner whole", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubLeads(browser, populatedLeadBoard);
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 640 },
+    { width: 1440, height: 900 },
+  ]) {
+    await browser.setViewport(viewport);
+    await openBoard(app, browser);
+    const result = await browser.evaluate(() => {
+      const topbar = document.getElementById("appTopbar");
+      const tabsHost = document.getElementById("leadManagementTabs");
+      const tabsSlot = document.getElementById("appTabsSlot");
+      const ownerScope = document.getElementById("ownerScope");
+      const toolsSlot = document.getElementById("appToolsSlot");
+      const scopeBox = ownerScope?.getBoundingClientRect();
+      const toolsBox = toolsSlot?.getBoundingClientRect();
+      const row1Current = [...document.querySelectorAll('#appTopbar [aria-current="page"]')].map(
+        (node) => node.textContent?.trim() ?? "",
+      );
+      const row2Pressed = [...document.querySelectorAll('.app-layout-tabbar [aria-pressed="true"]')].map(
+        (node) => node.textContent?.trim() ?? "",
+      );
+      const owners = [...document.querySelectorAll("#ownerScope .v2-segment")].map((node) => {
+        const box = node.getBoundingClientRect();
+        return {
+          text: node.textContent?.trim() ?? "",
+          textWhole: node.scrollWidth <= node.clientWidth,
+          insideScope: Boolean(scopeBox && box.left >= scopeBox.left - 0.5 && box.right <= scopeBox.right + 0.5),
+          insideTools: Boolean(toolsBox && box.left >= toolsBox.left - 0.5 && box.right <= toolsBox.right + 0.5),
+        };
+      });
+      return {
+        tabsInTopbar: Boolean(topbar && tabsHost && topbar.contains(tabsHost)),
+        tabsSlotVisible: Boolean(tabsSlot?.checkVisibility()),
+        currentTab: tabsHost?.querySelector('[aria-current="page"]')?.textContent?.trim() ?? null,
+        pressedView: document.querySelector('#leadView [aria-pressed="true"]')?.textContent?.trim() ?? null,
+        sharedLabels: row1Current.filter((label) => row2Pressed.includes(label)),
+        ownerScopeScroll: ownerScope ? ownerScope.scrollWidth - ownerScope.clientWidth : 999,
+        owners,
+        sideways: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(result)}`;
+    expect(result.tabsInTopbar, report).toBe(true);
+    expect(result.tabsSlotVisible, report).toBe(false);
+    expect(result.currentTab, report).toBe("Pipeline");
+    expect(result.pressedView, report).toBe("Board");
+    expect(result.sharedLabels, report).toEqual([]);
+    expect(result.ownerScopeScroll, report).toBeLessThanOrEqual(1);
+    expect(result.owners.length, report).toBeGreaterThanOrEqual(4);
+    for (const owner of result.owners) {
+      expect(owner.textWhole, report).toBe(true);
+      expect(owner.insideScope, report).toBe(true);
+      expect(owner.insideTools, report).toBe(true);
+    }
+    expect(result.sideways, report).toBe(0);
+  }
+});
+
+test("Leads keeps owner focus paint inside the owner control", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -137,7 +202,7 @@ test("Leads keeps owner focus paint inside its scrolling strip", {
   await browser.locator('#ownerScope [data-owner=""]').focus();
   const ring = await browser.evaluate(() => {
     const focused = document.activeElement;
-    // The owners give way first on a narrow band and scroll inside their own control.
+    // On a computer the owners show whole; they scroll only on a phone or under 1024px.
     const strip = focused?.closest("#ownerScope")?.getBoundingClientRect();
     if (!focused || !strip) return null;
     const box = focused.getBoundingClientRect();
@@ -310,6 +375,25 @@ function leadsFit(browser: Browser) {
       ]
         .filter((node) => node.checkVisibility() && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim().slice(0, 40)),
+      hiddenOwners: (() => {
+        const scope = document.getElementById("ownerScope");
+        const tools = document.getElementById("appToolsSlot");
+        if (!scope?.checkVisibility()) return [];
+        const scopeBox = scope.getBoundingClientRect();
+        const toolsBox = tools?.getBoundingClientRect();
+        return [...scope.querySelectorAll(".v2-segment")]
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            return (
+              !node.checkVisibility() ||
+              node.scrollWidth > node.clientWidth + 0.5 ||
+              box.left < scopeBox.left - 0.5 ||
+              box.right > scopeBox.right + 0.5 ||
+              (toolsBox ? box.left < toolsBox.left - 0.5 || box.right > toolsBox.right + 0.5 : false)
+            );
+          })
+          .map((node) => node.textContent?.trim() ?? "");
+      })(),
       quiet: document.getElementById("quietFilter")?.getAttribute("aria-pressed") === "true",
       map: Boolean(document.querySelector("#territoryMap canvas")?.checkVisibility()),
       drawer:
@@ -337,6 +421,7 @@ function expectLeadsFit(fit: LeadsFit, report: string) {
   expect(new Set(fit.seams).size, report).toBeLessThanOrEqual(1);
   expect(fit.contained, report).toBe(true);
   expect(fit.clipped, report).toEqual([]);
+  expect(fit.hiddenOwners, report).toEqual([]);
 }
 
 for (const [theme, assist] of [
