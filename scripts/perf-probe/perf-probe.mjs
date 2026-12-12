@@ -15,7 +15,7 @@ import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { regressionTargets } from "../../app/scripts/regression-settings.ts";
-import { appBrowserShards } from "../ci-test-shards.mjs";
+import { appBrowserShards, mergeGroupJobCount } from "../ci-test-shards.mjs";
 
 function selfTest() {
 	const dir = mkdtempSync(resolve(tmpdir(), "perf-probe-"));
@@ -68,8 +68,9 @@ function selfTest() {
 			shardCount: 2,
 			maxSpreadMs: 0,
 			maxUntrackedFiles: 0,
-			maxBrowserWallMs: 420_000,
-			maxBrowserJobs: 16,
+			maxBrowserWallMs: 50_000,
+			maxBrowserJobs: 7,
+			maxMergeGroupJobs: 10,
 		},
 		routes: {
 			command: [process.execPath, "adapter.mjs"],
@@ -110,6 +111,9 @@ function selfTest() {
 	});
 	try {
 		put(".perf-audit.json", config);
+		const workflow =
+			"jobs:\n  queued:\n  changes:\n  test-strength:\n  engine:\n  app-browser:\n";
+		put(".github/workflows/check.yml", workflow);
 		put("dist/worker.js", bundle);
 		put("timings.json", timings);
 		put("app/test/example.browser.ts", "");
@@ -168,26 +172,30 @@ function selfTest() {
 		const nativeSamples = (ms) => ({
 			milliseconds: { "test/example.browser.ts": ms },
 		});
-		put("app/scripts/native-browser-timings.json", nativeSamples(410_000));
-		put("app/scripts/regression-timings.json", regressionSamples(416_000));
+		put("app/scripts/native-browser-timings.json", nativeSamples(40_000));
+		put("app/scripts/regression-timings.json", regressionSamples(46_000));
 		check(0, "--checks", "shards");
-		put("app/scripts/native-browser-timings.json", nativeSamples(410_001));
-		put("app/scripts/regression-timings.json", regressionSamples(416_001));
+		put("app/scripts/native-browser-timings.json", nativeSamples(40_001));
+		put("app/scripts/regression-timings.json", regressionSamples(46_001));
 		const overruns = check(1, "--checks", "shards").failures.join();
-		assert.match(overruns, /native shard 1.*420001 exceeds 420000/);
-		assert.match(overruns, /regressions shard 1 .*420001 exceeds 420000/);
+		assert.match(overruns, /native shard 1.*50001 exceeds 50000/);
+		assert.match(overruns, /regressions shard 1 .*50001 exceeds 50000/);
 		put("app/scripts/native-browser-timings.json", nativeSamples(1));
-		put("app/scripts/regression-timings.json", regressionSamples(210_000));
-		for (let i = 0; i < 4; i++) {
-			put(`app/test/extra-${i}.browser.ts`, "");
-			put(`app/tests/regressions/extra-${i}.e2e.ts`, "");
-		}
-		check(0, "--checks", "shards");
-		put("app/test/extra-4.browser.ts", "");
-		assert.deepEqual(check(1, "--checks", "shards").failures, [
-			"App browser job count 17 exceeds 16",
-		]);
 		put("app/scripts/regression-timings.json", regressionSamples(1));
+		put(".github/workflows/check.yml", `${workflow}  another-job:\n`);
+		assert.deepEqual(check(1, "--checks", "shards").failures, [
+			"Merge group job count 11 exceeds 10",
+		]);
+		put(".github/workflows/check.yml", workflow);
+		put("app/test/extra.browser.ts", "");
+		assert.deepEqual(check(1, "--checks", "shards").failures, [
+			"App browser job count 8 exceeds 7",
+			"Merge group job count 11 exceeds 10",
+		]);
+		put(".perf-audit.json", {
+			...config,
+			shards: { ...config.shards, maxBrowserJobs: 8, maxMergeGroupJobs: 11 },
+		});
 		put("engine/c.test.ts", "");
 		assert.match(
 			check(1, "--checks", "shards").failures.join(),
@@ -521,12 +529,18 @@ function browserShards(dir, config, failures) {
 		config.maxBrowserWallMs,
 		"browser shard budget",
 	);
-	const jobs = appBrowserShards({ root: dir });
+	const jobs = appBrowserShards({ root: dir, maxWallMs: maxBrowserShardMs });
 	bound(
 		failures,
 		"App browser job count",
 		jobs.length,
 		integer(config.maxBrowserJobs, "browser job budget"),
+	);
+	bound(
+		failures,
+		"Merge group job count",
+		mergeGroupJobCount(dir, config.shardCount, jobs.length),
+		integer(config.maxMergeGroupJobs, "merge group job budget"),
 	);
 	return jobs.map(({ lane, shard, target, wallMilliseconds }) => {
 		if (wallMilliseconds === undefined) return { lane };

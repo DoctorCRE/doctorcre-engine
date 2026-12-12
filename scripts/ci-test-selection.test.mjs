@@ -4,6 +4,7 @@ import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import audit from "../.perf-audit.json" with { type: "json" };
 import {
 	changedFiles,
 	regressionFiles,
@@ -54,7 +55,10 @@ test("Home pulls only its browser cases, regressions and shared smoke", () => {
 		browser.every(({ lane }) => lane === "shard" || lane === "regressions"),
 	);
 	const regressionJobs = browser.filter(({ lane }) => lane === "regressions");
-	assert.equal(new Set(regressionJobs.map(({ target }) => target)).size, 4);
+	assert.deepEqual(
+		[...new Set(regressionJobs.map(({ target }) => target))],
+		["app-desktop-dark", "app-phone-light"],
+	);
 	for (const target of new Set(regressionJobs.map((job) => job.target))) {
 		assert.deepEqual(
 			regressionJobs
@@ -125,7 +129,10 @@ test("single-screen paths select the owning specs for each supported screen", ()
 			({ lane }) => lane === "regressions",
 		);
 		assert.ok(
-			jobs.every(({ wallMilliseconds }) => wallMilliseconds <= 420_000),
+			jobs.every(
+				({ wallMilliseconds }) =>
+					wallMilliseconds <= audit.shards.maxBrowserWallMs,
+			),
 		);
 		for (const target of new Set(jobs.map((job) => job.target))) {
 			const files = jobs
@@ -177,6 +184,11 @@ test("an Engine change alongside a single screen keeps all Engine tests and that
 			"tests/regressions/lead-prospect-list.e2e.ts",
 		),
 	);
+	assert.ok(
+		selected.regressions.includes(
+			"tests/regressions/lead-campaign-results.e2e.ts",
+		),
+	);
 	assert.equal(runApp(event, changes), true);
 	assert.equal(runEngine(event, changes), true);
 });
@@ -216,6 +228,11 @@ test("shared, uncertain and mixed-scope PRs keep all browser and regression file
 		assert.equal(selected.screen, undefined, path);
 		assert.deepEqual(selected.browser, browserFiles(), path);
 		assert.deepEqual(selected.regressions, regressionFiles(), path);
+		assert.deepEqual(
+			selected.targets,
+			["app-desktop-dark", "app-phone-light"],
+			path,
+		);
 	}
 });
 
@@ -228,6 +245,12 @@ test("merge group and main push keep the full matrix for any diff", () => {
 			null,
 		]) {
 			const selected = selectTests({ event, changes });
+			assert.deepEqual(selected.targets, [
+				"app-desktop-dark",
+				"app-desktop-light",
+				"app-phone-dark",
+				"app-phone-light",
+			]);
 			assert.deepEqual(selected.engine, engineFiles());
 			assert.deepEqual(selected.browser, browserFiles());
 			assert.deepEqual(selected.regressions, regressionFiles());

@@ -294,7 +294,7 @@ jobs:
             out/engine.tsbuildinfo
           key: engine-compilers-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('.node-version', 'package-lock.json') }}-${{ github.sha }}
 
-  app-static:
+  app-checks:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-24.04
@@ -320,6 +320,10 @@ jobs:
           key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
           restore-keys: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-
       - run: npm run check:static
+      - run: npm run check:unit
+      - run: npm run build
+      - run: npm run artifact:verify
+      - run: npm run deployment:check
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -348,46 +352,6 @@ jobs:
           npm run privacy:check
         env:
           DOCTORCRE_PRIVACY_CORPUS_JSON: ${{ secrets.DOCTORCRE_PRIVACY_CORPUS_JSON }}
-
-  app-unit:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - *checkout
-      - *setup-app
-      - run: npm ci
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: out/node-compile-cache
-          key: app-unit-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
-          restore-keys: app-unit-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-
-      - run: npm run check:unit
-      - if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: out/node-compile-cache
-          key: app-unit-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
-
-  app-build:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - *checkout
-      - *setup-app
-      - run: npm ci
-      - run: npm run build
-      - run: npm run artifact:verify
-      - run: npm run deployment:check
 
   app-browser:
     name: app-browser (${{ matrix.lane }}${{ matrix.shard }})
@@ -516,9 +480,10 @@ jobs:
             printf '### Mobile performance budget\n\nMeasurement failed before a summary was produced.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Run native call-review journeys
-        if: matrix.lane == 'live'
+        id: live
+        if: ${{ !cancelled() && matrix.lane == 'journeys' }}
         run: node_modules/.bin/playwright test --project=live
-      - if: failure() && matrix.lane == 'live'
+      - if: failure() && steps.live.outcome == 'failure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: live-journeys-${{ github.sha }}-${{ github.run_attempt }}
@@ -539,10 +504,8 @@ jobs:
         engine-static,
         formal,
         engine,
-        app-static,
+        app-checks,
         app-privacy,
-        app-unit,
-        app-build,
         app-browser,
       ]
     runs-on: ubuntu-24.04
@@ -558,17 +521,15 @@ jobs:
           ENGINE: ${{ needs.engine.result }}
           RUN_ENGINE: ${{ needs.changes.outputs.run_engine }}
           RUN_APP: ${{ needs.changes.outputs.app }}
-          APP_STATIC: ${{ needs.app-static.result }}
+          APP_CHECKS: ${{ needs.app-checks.result }}
           APP_PRIVACY: ${{ needs.app-privacy.result }}
           EVENT_NAME: ${{ github.event_name }}
-          APP_UNIT: ${{ needs.app-unit.result }}
-          APP_BUILD: ${{ needs.app-build.result }}
           APP_BROWSER: ${{ needs.app-browser.result }}
         run: |
           if [[ "$VERIFIED" == true ]]; then
             test "$EVENT_NAME" = push
             test "$QUEUED" = success
-            for result in "$CHANGES" "$ENGINE_STATIC" "$FORMAL" "$ENGINE" "$APP_STATIC" "$APP_PRIVACY" "$APP_UNIT" "$APP_BUILD" "$APP_BROWSER"; do
+            for result in "$CHANGES" "$ENGINE_STATIC" "$FORMAL" "$ENGINE" "$APP_CHECKS" "$APP_PRIVACY" "$APP_BROWSER"; do
               test "$result" = skipped
             done
             exit 0
@@ -586,9 +547,7 @@ jobs:
             false) expected=skipped ;;
             *) exit 1 ;;
           esac
-          test "$APP_STATIC" = "$expected"
-          test "$APP_UNIT" = "$expected"
-          test "$APP_BUILD" = "$expected"
+          test "$APP_CHECKS" = "$expected"
           test "$APP_BROWSER" = "$expected"
           if [[ "$RUN_APP" == true && ( "$EVENT_NAME" == merge_group || "$EVENT_NAME" == push ) ]]; then
             test "$APP_PRIVACY" = success

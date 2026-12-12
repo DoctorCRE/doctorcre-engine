@@ -181,6 +181,7 @@ test('all seven phases fit in one row at 1440px and 1280px without generic Today
   'Prospects','Research','Site Selection','Negotiating','Legal','Due Diligence','Closing'
  ]);
  const board=page.locator('#kanban');
+ await animationsSettled(page);
  const widths=await board.evaluate(node=>({visible:node.clientWidth,scrollable:node.scrollWidth}));
  assert.equal(widths.scrollable,widths.visible,'board has no horizontal scroll');
  const boxes=await headings.evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));

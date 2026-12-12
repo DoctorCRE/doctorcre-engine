@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import audit from "../.perf-audit.json" with { type: "json" };
 import {
 	regressionTargets,
 	regressionWorkers,
@@ -70,8 +71,8 @@ function queuedWallMilliseconds(files, timings, workers) {
 }
 
 function nativeShards(files, timings) {
-	const workers = 3;
-	return balanceByWallTime(files, timings, 6, workers).map(
+	const workers = 4;
+	return balanceByWallTime(files, timings, 9, workers).map(
 		({ files, wallMilliseconds }, index) => ({
 			lane: "shard",
 			shard: index + 1,
@@ -83,62 +84,77 @@ function nativeShards(files, timings) {
 	);
 }
 
-function balanceByWallTime(files, timings, count, workers) {
+function balanceByWallTime(
+	files,
+	timings,
+	count,
+	workers,
+	scoreWall = (wall) => wall,
+) {
 	const weights = fileWeights(files.toSorted(), timings).sort(
 		(a, b) => b.ms - a.ms,
 	);
 	const buckets = Array.from({ length: count }, () => ({
 		files: [],
 		total: 0,
+		wallMilliseconds: 0,
 	}));
 	for (const { file, ms } of weights) {
 		let best = buckets[0];
-		let bestWall = Number.POSITIVE_INFINITY;
+		let bestScore = Number.POSITIVE_INFINITY;
+		let bestWall = 0;
 		for (const bucket of buckets) {
 			const wall = queuedWallMilliseconds(
 				[...bucket.files, file].toSorted(),
 				timings,
 				workers,
 			);
-			if (wall < bestWall || (wall === bestWall && bucket.total < best.total)) {
+			const score = scoreWall(wall, bucket.wallMilliseconds);
+			if (
+				score < bestScore ||
+				(score === bestScore && bucket.total < best.total)
+			) {
+				bestScore = score;
 				best = bucket;
 				bestWall = wall;
 			}
 		}
+		best.wallMilliseconds = bestWall;
 		best.files.push(file);
 		best.total += ms;
 	}
+	// Node and e2e both queue files in path order.
 	return buckets
 		.filter(({ files }) => files.length)
-		.map(({ files }) => {
-			// Node and e2e both queue files in path order.
-			files.sort();
-			return {
-				files,
-				wallMilliseconds: queuedWallMilliseconds(files, timings, workers),
-			};
-		});
+		.map(({ files, wallMilliseconds }) => ({
+			files: files.sort(),
+			wallMilliseconds,
+		}));
 }
 
-function regressionShards(files, timings) {
-	const jobs = regressionTargets.flatMap(({ name: target }) => {
+function regressionShards(files, timings, targets, maxWallMs) {
+	const setup = 4_000;
+	const capacity = regressionWorkers * (maxWallMs - setup);
+	const jobs = targets.flatMap((target) => {
 		const samples = timings[target];
-		const wall = queuedWallMilliseconds(
-			files.toSorted(),
-			samples,
-			regressionWorkers,
+		const work = fileWeights(files, samples).reduce(
+			(sum, { ms }) => sum + ms,
+			0,
 		);
+		const count = Math.max(1, Math.ceil(work / capacity));
+		// Prefer fitting heavy regression files onto idle workers over extending a queue.
 		return balanceByWallTime(
 			files,
 			samples,
-			wall > 400_000 ? 2 : 1,
+			count,
 			regressionWorkers,
+			(wall, previous) => wall + (wall - previous),
 		).map((job) => ({ ...job, target }));
 	});
 	return jobs.map((job, index) => ({
 		...job,
 		shard: index + 1,
-		wallMilliseconds: job.wallMilliseconds + 4_000,
+		wallMilliseconds: job.wallMilliseconds + setup,
 		lane: "regressions",
 		browsers: "chromium",
 	}));
@@ -148,6 +164,8 @@ export function appBrowserShards({
 	root = process.cwd(),
 	browser = browserFiles(root),
 	regressions = regressionFiles(root),
+	targets = regressionTargets.map(({ name }) => name),
+	maxWallMs = audit.shards.maxBrowserWallMs,
 	screen,
 } = {}) {
 	const nativeTimings = timing(
@@ -173,21 +191,39 @@ export function appBrowserShards({
 	}
 	const shards = [
 		...nativeShards(browser, nativeTimings),
-		...regressionShards(regressions, regressionTimings),
+		...regressionShards(regressions, regressionTimings, targets, maxWallMs),
 	];
 	if (!screen)
 		shards.push(
 			{ lane: "journeys", browsers: "chromium" },
 			{ lane: "performance", browsers: "chromium webkit" },
-			{ lane: "live", browsers: "chromium" },
 		);
 	return shards;
+}
+
+export function mergeGroupJobCount(root, engine, browser) {
+	const workflow = readFileSync(
+		join(root, ".github/workflows/check.yml"),
+		"utf8",
+	);
+	const jobs = workflow.split(/^jobs:$/m)[1];
+	const counts = {
+		queued: 0,
+		"test-strength": 0,
+		engine,
+		"app-browser": browser,
+	};
+	let total = 0;
+	for (const [, name] of jobs.matchAll(/^ {2}([\w-]+):/gm))
+		total += counts[name] ?? 1;
+	return total;
 }
 
 export function matrices({
 	engine = engineFiles(),
 	browser,
 	regressions,
+	targets,
 	screen,
 } = {}) {
 	const { milliseconds: engineTimings, typeCheckWeight } = timing(
@@ -195,8 +231,10 @@ export function matrices({
 		"scripts/ci-engine-timings.json",
 	);
 	return {
-		engine: balance(engine, engineTimings, 4, [typeCheckWeight]),
-		browser: appBrowserShards({ browser, regressions, screen }),
+		engine: balance(engine, engineTimings, audit.shards.shardCount, [
+			typeCheckWeight,
+		]),
+		browser: appBrowserShards({ browser, regressions, targets, screen }),
 	};
 }
 
