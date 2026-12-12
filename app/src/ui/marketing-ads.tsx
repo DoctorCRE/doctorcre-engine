@@ -695,7 +695,7 @@ function MonthCeiling({
     return current.ceiling_cents === null ? (
       <p>No ceiling set for {label}. Ads cannot be approved.</p>
     ) : (
-      <div className="marketing-ad-fields">
+      <div className="marketing-ad-ceiling">
         <Meter title="Spent" spent={current.spent_cents} cap={current.ceiling_cents} />
         <Meter title="Committed" spent={current.committed_cents} cap={current.ceiling_cents} />
       </div>
@@ -705,7 +705,7 @@ function MonthCeiling({
   return ceiling_cents === null ? (
     <p>No ceiling was set for {label}.</p>
   ) : (
-    <div className="marketing-ad-fields">
+    <div className="marketing-ad-ceiling">
       <Meter title="Spent" spent={paid.spend_cents} cap={ceiling_cents} />
     </div>
   );
@@ -785,19 +785,30 @@ export function PaidAdsTab({
     setInspected((current) => (current === id ? null : id));
   };
 
+  const metrics = summarizePaidDashboard(ready?.paid ?? null);
+  const metricGroups = [
+    { label: "Delivery totals", metrics: metrics.slice(0, 3) },
+    { label: "Response and leads", metrics: metrics.slice(3, 6) },
+    { label: "Inquiry results", metrics: metrics.slice(6) },
+  ];
+
   return (
     <div className="marketing-ads marketing-scroll">
       <section className="marketing-ad-summary" aria-label="Monthly ad spending">
         <h2>{monthYear.format(monthDate(month))} ad spending</h2>
         <MonthCeiling month={month} current={read.data.month} results={results} />
-        <dl className="marketing-ad-kpis" aria-label="Month results">
-          {summarizePaidDashboard(ready?.paid ?? null).map(({ label, value }) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
+        <div className="marketing-ad-results">
+          {metricGroups.map(({ label, metrics }) => (
+            <dl className="marketing-ad-kpis" key={label} aria-label={label}>
+              {metrics.map(({ label, value }) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
           ))}
-        </dl>
+        </div>
         {results.state === "failed" && (
           <p role="status">
             Results for this month are unavailable.{" "}
