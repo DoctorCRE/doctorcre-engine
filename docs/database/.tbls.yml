@@ -320,6 +320,7 @@ viewpoints:
       - next.marketing_attribution
       - next.inquiry_offer
       - next.marketing_inquiry
+      - next.marketing_inquiry_response
       - next.marketing_inquiry_seen
       - next.platform_metric
       - next.post_handoff
