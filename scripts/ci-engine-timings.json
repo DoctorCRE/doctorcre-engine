@@ -303,6 +303,7 @@
 		"engine/prospects/followup.test.ts": 365,
 		"engine/prospects/read.test.ts": 462,
 		"engine/queue-introductions.test.ts": 2896,
+		"engine/quick-capture.test.ts": 700,
 		"engine/reader.test.ts": 673,
 		"engine/record-visits.test.ts": 4603,
 		"engine/relationships/network.property.test.ts": 16,

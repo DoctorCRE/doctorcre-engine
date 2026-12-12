@@ -218,7 +218,15 @@ for (const [width, height] of [
         await plus.tap();
       } else await plus.click();
       const labels = await picker.getByRole("button").allTextContents();
-      assert.deepEqual(labels, ["Step", "Note", "Prospect", "Deal", "Critical date", "Cancel"]);
+      assert.deepEqual(labels, [
+        "Step",
+        "Note",
+        "Prospect",
+        "Deal",
+        "Critical date",
+        "Capture a note or reminder",
+        "Cancel",
+      ]);
       await animationsSettled(page);
       const chooser = await picker.boundingBox();
       assert.ok(chooser && chooser.width <= 420, "Quick Add keeps its choices in a compact dialog");
@@ -228,8 +236,38 @@ for (const [width, height] of [
           assert.ok(box && box.width >= 44 && box.height >= 44);
         }
       }
+      await picker.getByRole("button", { name: "Capture a note or reminder" }).click();
+      const capture = page.getByRole("dialog", { name: "Capture a note or reminder" });
+      const words = capture.getByLabel("Say or type a note, reminder or tasks");
+      await words.waitFor();
+      assert.equal(await words.evaluate((node) => node === document.activeElement), true);
+      const name = "Example lease";
+      const deals = ["one", "two"].map((id) => ({ id, name, phase: null, owner: "Joe" }));
+      const text = JSON.stringify({ schema_version: "search.v1", deals, parties: [], files: [] });
+      await page.route(
+        "**/mcp",
+        (route) => route.fulfill({ json: { result: { content: [{ type: "text", text }] } } }),
+        {
+          times: 1,
+        },
+      );
+      await capture.getByLabel("About").fill(name);
+      await words.fill("Private: Check the draft\nTask: Call weekly");
+      await capture.getByRole("button", { name: "Review" }).click();
+      await capture.getByRole("button", { name: "Save" }).waitFor();
+      assert.equal(await capture.getByRole("radio").count(), 2);
+      assert.equal(await capture.getByRole("checkbox").count(), 3);
+      await animationsSettled(page);
+      const undersized = await capture.evaluate((dialog) =>
+        [...dialog.querySelectorAll("button, input, textarea")].flatMap((control) => {
+          const target = control.matches('[type="checkbox"], [type="radio"]') ? control.closest("label") : control;
+          const box = target?.getBoundingClientRect();
+          return box && box.width >= 44 && box.height >= 44 ? [] : [control.outerHTML];
+        }),
+      );
+      assert.deepEqual(undersized, []);
       await page.keyboard.press("Escape");
-      await picker.waitFor({ state: "detached" });
+      await capture.waitFor({ state: "detached" });
       assert.equal(await plus.evaluate((node) => node === document.activeElement), true);
 
       await page.evaluate(() => history.pushState(null, "", "#quick-add-test"));

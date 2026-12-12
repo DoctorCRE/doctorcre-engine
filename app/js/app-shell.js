@@ -1,4 +1,4 @@
-import { createQuickAddButton, mountQuickAdd, openQuickAddDealForm, quickAddDeals, quickAddParty, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
+import { createQuickAddButton, createQuickAddCapture, mountQuickAdd, openQuickAddDealForm, quickAddDeals, quickAddParty, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { isTextEntry } from './ui-keyboard-input.generated.js';
 import { mountKeyboardShortcuts, mountSingleKeySetting } from './ui-keyboard-shortcuts.generated.js';
 import { createMcpRequests } from './mcp-requests.mjs';
@@ -48,7 +48,24 @@ function mountShellQuickAdd(root, pathname) {
       return (result.sent.what ?? result.sent.summary) === draft ? 'saved' : 'previous';
     });
   }
+  let captureClient;
+  const liveClient = () => (captureClient ??= import('./live-client.js').then(({ createLiveClient }) => createLiveClient()));
+  const capture = createQuickAddCapture({
+    active() {
+      const target = activeParty() ?? quickAddDeals.forms?.activeRecord();
+      return target ? { kind: target.kind === 'deal' ? 'deal' : 'party', id: target.id, name: target.label, roles: [], city: null } : null;
+    },
+    async find(query) {
+      return (await liveClient()).find({ query }, { searchRecords: true });
+    },
+    async post(path, receipt, body) {
+      if (privateSession()?.revoked) return { ok: false };
+      const result = await (await liveClient()).savePartnerRecordOnce(path, receipt, body);
+      return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.problem?.error };
+    },
+  });
   const picker = mountQuickAdd(plus, {
+    capture,
     disabledReason(kind) {
       const party = activeParty();
       if (party && (kind === 'step' || kind === 'note')) {
@@ -95,6 +112,7 @@ function mountShellQuickAdd(root, pathname) {
   win.addEventListener('doctorcre-session-invalidated', () => {
     takeQuickAdd(null);
     partyClient = undefined;
+    captureClient = undefined;
     for (const trigger of root.querySelectorAll('[data-quick-add-trigger]')) trigger.disabled = true;
     picker.dispose();
   }, { once: true });
