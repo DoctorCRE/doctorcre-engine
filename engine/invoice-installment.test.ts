@@ -206,6 +206,50 @@ test("the installment door refuses invalid writes and applies the existing gross
 	);
 });
 
+test("installment versions survive participant removal and conflict after a payment change", async () => {
+	const editedDeal = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${editedDeal}', 'Example Pine', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values ('${editedDeal}', '${client}', 'client');
+		commit;`);
+	const [created, first] = await save(user, path(editedDeal), installment());
+	assert.equal(created, 200);
+	assert.ok(isChangeId(first.base_version));
+
+	const [removed] = await save(user, `deals/${editedDeal}/parties/remove`, {
+		idempotency_key: randomUUID(),
+		party_id: client,
+		role: "client",
+	});
+	assert.equal(removed, 200);
+
+	const [recorded, second] = await save(
+		user,
+		path(editedDeal),
+		installment({ base_version: first.base_version }),
+	);
+	assert.equal(recorded, 200, JSON.stringify(second));
+	assert.ok(isChangeId(second.base_version));
+
+	const [paid, payment] = await save(user, "invoices/mark-paid", {
+		idempotency_key: randomUUID(),
+		commission_id: second.id,
+		base_version: second.base_version,
+		received_on: "2020-04-03",
+	});
+	assert.equal(paid, 200);
+	const [conflict, result] = await save(
+		user,
+		path(editedDeal),
+		installment({ base_version: second.base_version }),
+	);
+	assert.equal(conflict, 409);
+	assert.partialDeepStrictEqual(result, {
+		error: "version_conflict",
+		current_version: payment.base_version,
+	});
+});
+
 test("a matching installment keeps the import and a different day remains separate", async () => {
 	const importedDeal = randomUUID();
 	const payment = randomUUID();

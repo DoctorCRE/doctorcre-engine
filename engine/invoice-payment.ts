@@ -97,11 +97,11 @@ async function addCommissionInstallment(
 		.selectFrom("change as c")
 		.select(sql<number | null>`max(c.id)::float8`.as("current_version"))
 		.where("c.table_name", "=", "commission_payment")
-		.where(sql<boolean>`
+		.where(sql<boolean>`(
 			c.new_value @> jsonb_build_object('deal_id', ${deal_id}::uuid)
 			or c.old_value @> jsonb_build_object('deal_id', ${deal_id}::uuid)
 			or c.record in (select jsonb_build_object('id', id) from commission_payment where deal_id = ${deal_id})
-		`)
+		)`)
 		.executeTakeFirstOrThrow();
 	if (base_version !== current_version)
 		throw new SaveRefusal(
