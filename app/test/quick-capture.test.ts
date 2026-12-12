@@ -99,12 +99,50 @@ test("Undo that meets a newer edit leaves the edit alone and says so", async () 
 
 test("a second task on a record that already has an open step is reported, not lost", async () => {
   const one = { ...twins, parties: twins.parties.slice(0, 1) };
-  const { type, settle, button, panel } = mount({ find: async () => one, save: async () => "open-step" });
+  const attempts: string[] = [];
+  const { type, settle, button, panel } = mount({
+    find: async () => one,
+    save: async (plan) => {
+      assert.equal(plan.route, "next-steps");
+      attempts.push(plan.body.what);
+      return attempts.length === 2 ? "open-step" : {};
+    },
+  });
   type("Twin Example Clinic", "1. Call the example lender\n2. Send the lease draft");
   await settle();
   button("Save")?.click();
   await settle();
   assert.match(panel.textContent ?? "", /already have an open step/);
+  button("Save")?.click();
+  await settle();
+  assert.deepEqual(attempts, ["Call the example lender", "Send the lease draft", "Send the lease draft"]);
+  assert.doesNotMatch(panel.textContent ?? "", /already have an open step/);
+});
+
+test("a partial save retries only the repeating task after the partner adds its due date", async () => {
+  const { type, settle, button, panel, saved, field } = mount({
+    find: async () => ({ ...twins, parties: twins.parties.slice(0, 1) }),
+  });
+  type("Twin Example Clinic", "Note: Sent the brochure\nTask: Call weekly");
+  await settle();
+  const save = button("Save");
+  assert.ok(save);
+  save.click();
+  await settle();
+  assert.equal(saved.length, 1);
+  assert.match(panel.textContent ?? "", /Add a due date/);
+  assert.equal(save.disabled, false);
+  const note = field<HTMLInputElement>('[aria-label="Save note"]');
+  assert.ok(note.disabled && !note.checked);
+  field<HTMLInputElement>('input[type="date"]').value = "2031-02-03";
+  save.click();
+  await settle();
+  assert.deepEqual(saved, [
+    { kind: "note", summary: "Sent the brochure", about: [{ party_id: twins.parties[0]?.id }] },
+    { what: "Call weekly", party_id: twins.parties[0]?.id, repeat_cadence: "every_week", due_on: "2031-02-03" },
+  ]);
+  assert.doesNotMatch(panel.textContent ?? "", /Add a due date/);
+  assert.ok(save.disabled);
 });
 
 test("capture reports lookup, save and undo failures without logging private text", async (t) => {
