@@ -73,14 +73,16 @@ function calendarDay(year: number, month: number, day: number) {
 }
 
 function monthDay(said: string, sentOn: string) {
-	const words = /^([a-z]+) (\d{1,2})(?:st|nd|rd|th)?$/.exec(said);
-	const digits = /^(\d{1,2})\/(\d{1,2})$/.exec(said);
+	const words = /^([a-z]+) (\d{1,2})(?:st|nd|rd|th)?(?: (\d{4}))?$/.exec(said);
+	const digits = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/.exec(said);
 	const month = words?.[1]
 		? named(months, words[1])
 		: digits
 			? Number(digits[1]) - 1
 			: -1;
 	const day = Number(words?.[2] ?? digits?.[2]);
+	const stated = words?.[3] ?? digits?.[3];
+	if (stated) return calendarDay(Number(stated), month, day);
 	const year = Number(sentOn.slice(0, 4));
 	const thisYear = calendarDay(year, month, day);
 	return thisYear && thisYear < sentOn

@@ -9,6 +9,7 @@ import {
 import {
 	activeOpenDeal,
 	awaitedDealMail,
+	partnerAddress,
 	unansweredDealMail,
 } from "./deals/attention.ts";
 import { selectDealState } from "./deals/next-board.ts";
@@ -172,6 +173,7 @@ function quietInputQuery(
 			union all
 			(select r.address::text from email_recipient r
 			where q.direction = 'sent' and r.activity_id = e.activity_id and r.kind = 'to'
+				and not ${partnerAddress("r.address")}
 			order by r.position limit 1)
 		) recipient
 		where q.owner_user_id = ${owner} and q.activity_id = ${activity}
@@ -301,11 +303,18 @@ const followUpDraft = z.strictObject({
 	covered_step_id: z.string().nullable(),
 });
 type FollowUpDraft = z.infer<typeof followUpDraft>;
+const followUpReply = z.union([
+	z.strictObject({ none: z.literal(true) }),
+	followUpDraft,
+]);
 
-type FollowUpResult = { claim_id: string } & Commitment & {
-		draft_id?: string;
-		merged_step_id?: string;
-	};
+type FollowUpResult = { claim_id: string } & (
+	| { none: true }
+	| (Commitment & {
+			draft_id?: string;
+			merged_step_id?: string;
+	  })
+);
 
 async function recordCommitment(
 	tx: Tx,
@@ -409,13 +418,16 @@ export async function finishFollowUp(
 			for share of e, a
 		`.execute(tx);
 		const input = await quietInput(tx, claim);
-		const draftReply = followUpDraft.safeParse(outcome.reply).data;
+		const reply = followUpReply.safeParse(outcome.reply).data;
 		if (
-			draftReply &&
+			reply &&
 			input?.hash.equals(claim.input.hash) &&
 			input.recipient === claim.input.recipient
 		)
-			result = await recordCommitment(tx, claim, input, draftReply);
+			result =
+				"none" in reply
+					? { claim_id: claim.claim_id, none: true as const }
+					: await recordCommitment(tx, claim, input, reply);
 	}
 	const saved = await job
 		.where(liveLease)

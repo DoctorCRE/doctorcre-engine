@@ -45,9 +45,9 @@ const dealMail = sql`
 	where a.kind = 'email'
 `;
 
-const partnerSender = (email: string) => sql<boolean>`exists (
+export const partnerAddress = (address: string) => sql<boolean>`exists (
 	select from app_user u join party_email pe on pe.party_id = u.id
-	where pe.address = ${sql.ref(`${email}.sender`)} and u.is_account_partner
+	where pe.address = ${sql.ref(address)} and u.is_account_partner
 )`;
 
 const counterpartyRoles = sql`('client', 'client_contact', 'listing_agent', 'landlord_rep')`;
@@ -58,7 +58,7 @@ const fromCounterparty = sql<boolean>`exists (
 	where pe.address = e.sender
 		and dp.deal_id = a.deal_id
 		and dp.role in ${counterpartyRoles}
-) and not ${partnerSender("e")}`;
+) and not ${partnerAddress("e.sender")}`;
 
 // Sent mail is the deal owner's own, so the deal row must be in scope as d.
 const ownerToCounterparty = sql<boolean>`exists (
@@ -77,7 +77,7 @@ function waitingMail(
 	inScope: Expression<boolean>,
 	direction: "inbound" | "sent",
 ) {
-	const answer = partnerSender("reply_email");
+	const answer = partnerAddress("reply_email.sender");
 	return sql`
 	select a.deal_id, a.id as activity_id, a.happened_at, e.conversation_id, (
 		select (${central(sql`a.happened_at`)} + walked.n)::date

@@ -439,7 +439,7 @@ test("expired leases are reclaimed, a stale result cannot save, and one live res
 	assert.equal(await run((tx) => finishFollowUp(tx, stale, outcome)), null);
 	assert.equal((await db.query("select from reply_draft")).rowCount, 0);
 	const saved = await run((tx) => finishFollowUp(tx, current, outcome));
-	assert.ok(saved);
+	assert.ok(saved && !("none" in saved));
 	assert.deepEqual(
 		await run((tx) => finishFollowUp(tx, current, outcome)),
 		saved,
@@ -837,9 +837,7 @@ test("a do-not-contact hold or a parked deal stops the follow-up", async (t) => 
 	);
 });
 
-test("only the owner's own Sent mail starts a chase, and an answer to the other partner settles it", async (t) => {
-	const f = await fixture(t);
-	const sent = await partnerMail(f);
+async function coPartner(f: Fixture) {
 	const {
 		rows: [dell],
 	} = await f.db.query<{ id: string }>(
@@ -851,9 +849,16 @@ test("only the owner's own Sent mail starts a chase, and an answer to the other 
 		select id from u`,
 	);
 	assert.ok(dell);
+	return { id: dell.id, address: `${dell.id}@partner.example.test` };
+}
+
+test("only the owner's own Sent mail starts a chase, and an answer to the other partner settles it", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const dell = await coPartner(f);
 	const contact = `${f.deal}@example.test`;
 	const fromDell = await quietEmail(f.db, f.deal, f.owner, "Dell asked", {
-		sender: `${dell.id}@partner.example.test`,
+		sender: dell.address,
 		to: [contact],
 		subject: "Budget",
 		body: budgetRequest,
@@ -874,6 +879,73 @@ test("only the owner's own Sent mail starts a chase, and an answer to the other 
 		],
 		[undefined, undefined, "queued"],
 	);
+});
+
+test("a Sent chase goes to the other side even when a partner is listed first", async (t) => {
+	const f = await fixture(t);
+	const dell = await coPartner(f);
+	const address = `${f.owner}@partner.example.test`;
+	await f.db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into party_email (party_id, address, label, is_primary)
+		select $1, $2, 'work', true from stamp`,
+		[f.owner, address],
+	);
+	const contact = `${f.deal}@example.test`;
+	const mail = await quietEmail(f.db, f.deal, f.owner, "Partner first", {
+		sender: address,
+		to: [dell.address, contact],
+		subject: "Budget",
+		body: budgetRequest,
+	});
+	await f.sweep();
+	const run = <T>(operation: (tx: Transaction<DB>) => Promise<T>) =>
+		nextTransaction(f.connectionString, "save", async (tx) => {
+			await sql`set local engine.job = 'follow_up_draft'`.execute(tx);
+			return operation(tx);
+		});
+	const claim = await run(claimFollowUp);
+	assert.ok(claim);
+	assert.equal(claim.input.recipient, contact);
+	await run((tx) =>
+		finishFollowUp(tx, claim, {
+			kind: "answered",
+			reply: budgetReply(claim.input.body),
+		}),
+	);
+	const draft = (await f.state(mail))?.result.draft_id;
+	assert.ok(draft);
+	const [status, review] = await f.save(
+		{ user: "joe" },
+		`reply-drafts/${draft}`,
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(review));
+	assert.equal(review.to, contact);
+	assert.equal(review.cc, dell.address);
+});
+
+test("a Sent email with no open promise or request settles without a draft or another model call", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const closing = await sent("Closing note", "Thanks, got it.");
+	await f.sweep();
+	const fetch = t.mock.method(
+		globalThis,
+		"fetch",
+		async (_input: RequestInfo | URL, _init?: RequestInit) =>
+			openAiReply({ none: true }),
+	);
+	await f.tick();
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	const job = await f.state(closing);
+	assert.equal(job?.state, "answered");
+	assert.equal(job?.result.none, true);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+	const request = JSON.parse(String(fetch.mock.calls[0]?.arguments[1]?.body));
+	assert.match(request.messages[0].content, /none/);
 });
 
 const monday = "2026-12-07";
@@ -975,4 +1047,28 @@ test("an ambiguous date is kept to ask about instead of guessed", () => {
 				ask: phrase,
 			},
 		);
+});
+
+test("an explicit date with a year resolves to that exact day", () => {
+	for (const phrase of [
+		"December 15, 2026",
+		"Dec 15, 2026",
+		"by 12/15/2026",
+		"Dec 15th, 2026",
+	])
+		assert.deepEqual(resolveDue(phrase, monday), { on: "2026-12-15" });
+	assert.deepEqual(resolveDue("1/5/2026", monday), { on: "2026-01-05" });
+	assert.deepEqual(resolveDue("Feb 29, 2027", monday), { ask: "Feb 29, 2027" });
+	assert.equal(
+		readCommitment(
+			{ direction: "inbound", sentOn: monday, today: wednesday },
+			{
+				speech: "promise",
+				what: "Send the budget",
+				quote: "I will send the budget by December 15, 2026",
+				due: "December 15, 2026",
+			},
+		)?.hold_until,
+		"2026-12-16",
+	);
 });
