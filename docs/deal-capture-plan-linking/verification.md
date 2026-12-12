@@ -112,7 +112,7 @@ Contract assertions the batch tests must make:
 - `POST /jobs/deals/:deal/documents/:document/extractions` answers `201 { extraction_id, existing, candidate }` or `404 not_found`, `409 pdf_text_missing`, `409 parsing_sufficient`, `409 extraction_attempted` or `422 invalid_field_value`.
 - `POST /deals/:deal/leases` answers `201 { ok, lease_id, lease_version_id, version, proposed }` or `403 unknown_job`, `404 deal_not_found`, `404 not_found`, `409 version_conflict` with `current_version`, `422 document_not_lease`, `422 document_not_executed`, `422 property_unresolved` with `choices` or `422 invalid_field_value`, each with no partial write.
 - `PUT /jobs/calendar/agenda` keeps its snapshot shape and `409 agenda_superseded`. Occurrences never change `activity` rows.
-- `POST /jobs/call-captures/:source/report` keeps its receipt. `purposes` without `consent`, or naming an unknown deal, step or participant, answers `422 invalid_field_value`.
+- `POST /jobs/call-captures/:source/report` keeps its receipt. `/candidates` and `/report` without `consent: "all_participants"` (missing or `"not_obtained"`), or `purposes` naming an unknown deal, step or participant, answer `422 invalid_field_value`.
 - `POST /jobs/invoice-emails`, `GET /jobs/invoice-emails` and the nightly dispatch keep their shapes. `GET /jobs/invoice-emails/senders` answers `{ senders }` for `mail_capture` and `403 unknown_job` otherwise.
 - No Wave 2 read writes `deal_todo_progress`, `playbook_completion`, `deal_plan_date`, `critical_date` status, `activity_about` or `deal_phase_change`.
 
