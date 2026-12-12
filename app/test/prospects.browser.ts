@@ -552,7 +552,10 @@ test("partners see and manage prospects from Deals", async (t) => {
       await unclaimedForm.getByRole("button", { name: "Cancel" }).click();
       const qualifiedDetail = page.getByRole("dialog", { name: qualified.name });
       await qualifiedDetail.waitFor();
-      assert.deepEqual(await qualifiedDetail.getByRole("button").allTextContents(), ["Reload prospect", "Back to Deals"]);
+      assert.deepEqual(await qualifiedDetail.getByRole("button").allTextContents(), [
+        "Reload prospect",
+        "Back to Deals",
+      ]);
       assert.equal(await qualifiedDetail.getByRole("textbox").count(), 0);
       assert.equal(conversionAttempts, attemptsBeforeCancel);
       await page.goto(listPage);
