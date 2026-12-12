@@ -162,8 +162,30 @@ const brief = z.object({
 		visual_revision_notes: z.json().optional(),
 		visual_revisions: z.json().optional(),
 	}),
-	demand: z.object({ links: z.array(z.json()) }),
+	demand: z.object({
+		links: z.array(z.json()),
+		inquiries: z.array(z.json()).catch([]).optional(),
+	}),
 	stale_sources: z.array(z.string()),
+});
+const inquiryBrief = brief.pick({ posts: true, demand: true });
+const publishedPost = z.object({
+	id: z.uuid(),
+	social_account_id: z.uuid(),
+	status: z.literal("published"),
+	published_at: z.iso.datetime({ offset: true }),
+});
+const organicInquiry = z.object({
+	link_code: z.string(),
+	post_id: z.uuid(),
+	ad_id: z.null(),
+	outcome: z.enum(["new_lead", "known_contact", "needs_review"]),
+	received_at: z.iso.datetime({ offset: true }),
+});
+const organicLink = z.object({
+	code: z.string(),
+	post_id: z.uuid(),
+	ad_id: z.null().optional(),
 });
 const recentEdit = z.object({
 	before: z.string().min(1),
@@ -231,6 +253,13 @@ type Slot = z.infer<typeof slot>;
 type ApprovedKnowledge = z.infer<typeof knowledgeEntry>;
 type HistoricalPost = z.infer<typeof historicalPost>;
 type Signals = z.infer<typeof externalSignals>;
+type SubmissionCounts = Partial<
+	Record<z.infer<typeof organicInquiry>["outcome"], number>
+>;
+type InquiryResults = {
+	week: string;
+	posts: { post_id: string; submissions: SubmissionCounts }[];
+};
 type KnowledgeScope = {
 	platform: Slot["platform"];
 	job: z.infer<typeof knowledgeJob>;
@@ -286,7 +315,10 @@ export function scopeKnowledgeForSlot(
 }
 
 type Context = ReturnType<typeof rankFreshSignals> & {
-	brief: z.infer<typeof brief>;
+	brief: Omit<z.infer<typeof brief>, "demand"> & {
+		demand: { links: z.infer<typeof brief>["demand"]["links"] };
+	};
+	inquiry_results?: InquiryResults;
 	spikes: z.infer<typeof marketingSpikes>["spikes"];
 	external: Signals;
 	knowledge: ApprovedKnowledge[];
@@ -813,6 +845,56 @@ function weeklyHistory(
 	return { history, recentPosts, presentations };
 }
 
+async function weeklyInquiryResults(
+	today: string,
+	read: (week: string) => Promise<z.infer<typeof inquiryBrief> | undefined>,
+) {
+	const monday = new Date(today);
+	monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+	const currentWeek = monday.toISOString().slice(0, 10);
+	monday.setUTCDate(monday.getUTCDate() - 7);
+	const week = monday.toISOString().slice(0, 10);
+	const completed = await read(week);
+	if (!completed) return;
+	const links = new Map(
+		parsedEntries(completed.demand.links, organicLink).map(
+			({ code, post_id }) => [code, post_id],
+		),
+	);
+	const inquiries = parsedEntries(
+		completed.demand.inquiries ?? [],
+		organicInquiry,
+	).filter(({ link_code, post_id }) => links.get(link_code) === post_id);
+	if (!inquiries.length) return;
+	// Marketing-week lists posts scheduled in the week before its inquiry window.
+	const current = await read(currentWeek);
+	const posts = new Map(
+		parsedEntries(
+			[...completed.posts, ...(current?.posts ?? [])],
+			publishedPost,
+		).map((post) => [post.id, post]),
+	);
+	const counts = new Map<string, SubmissionCounts>();
+	for (const { post_id, outcome, received_at } of inquiries) {
+		const post = posts.get(post_id);
+		if (!post || Date.parse(post.published_at) > Date.parse(received_at))
+			continue;
+		const submissions = counts.get(post_id) ?? {};
+		submissions[outcome] = (submissions[outcome] ?? 0) + 1;
+		counts.set(post_id, submissions);
+	}
+	return {
+		week,
+		byAccount: Map.groupBy(
+			Array.from(counts, ([post_id, submissions]) => ({
+				post_id,
+				submissions,
+			})),
+			({ post_id }) => posts.get(post_id)?.social_account_id,
+		),
+	};
+}
+
 export async function weeklyContent(
 	intake: Intake,
 	plan: {
@@ -832,11 +914,23 @@ export async function weeklyContent(
 	const since = new Date(Date.parse(today) - 14 * 86_400_000)
 		.toISOString()
 		.slice(0, 10);
-	const query = new URLSearchParams({ owner: plan.owner, week: plan.week });
+	const weekPath = (week: string) =>
+		`/intake/marketing-week?${new URLSearchParams({ owner: plan.owner, week })}` as const;
+	const planningWeek = intake(weekPath(plan.week), brief);
+	const inquiryResults = plan.slots.length
+		? weeklyInquiryResults(today, (week) =>
+				week === plan.week
+					? planningWeek
+					: intake(weekPath(week), inquiryBrief).catch(() => {
+							console.warn(`Marketing inquiry history unavailable for ${week}`);
+							return undefined;
+						}),
+			)
+		: undefined;
 	const radarQuery = new URLSearchParams({ since, owner: plan.owner });
-	const [weekly, { spikes }, publicFindings, territory, monthPosts] =
+	const [weekly, { spikes }, publicFindings, territory, monthPosts, inquiries] =
 		await Promise.all([
-			intake(`/intake/marketing-week?${query}`, brief),
+			planningWeek,
 			intake(`/intake/marketing-spikes?since=${since}`, marketingSpikes),
 			adapters.signals(),
 			adapters.territorySignals?.() ??
@@ -845,6 +939,7 @@ export async function weeklyContent(
 					territorySignalsResponse,
 				).then(({ signals }) => signals),
 			facebookHistory(intake, plan.slots),
+			inquiryResults,
 		]);
 	const external = externalSignals.parse(publicFindings);
 	const lessons = weekly.lessons.revisions.flatMap((entry) => {
@@ -955,6 +1050,7 @@ export async function weeklyContent(
 			[...knowledge.values()],
 			scope,
 		);
+		const inquiryPosts = inquiries?.byAccount.get(planned.social_account_id);
 		const { post, output } = await draftSlot(
 			intake,
 			{ ...planned, brand_terms },
@@ -962,8 +1058,13 @@ export async function weeklyContent(
 				...context,
 				...ranked,
 				recommended_presentation,
+				...(inquiries &&
+					inquiryPosts && {
+						inquiry_results: { week: inquiries.week, posts: inquiryPosts },
+					}),
 				brief: {
 					...weekly,
+					demand: { links: weekly.demand.links },
 					fuel: scopeKnowledgeForSlot(weekly.fuel, scope),
 					lessons: {
 						...weekly.lessons,
