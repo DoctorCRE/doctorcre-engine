@@ -62,11 +62,11 @@ const full: ClientViewState = {
   messages: [{ author: "Demo Partner", broker: true, body: "Here is the plan." }],
 };
 
-test("Client view shows every section of the client's portal with only what was shared", () => {
+test("The summary shows only shared material and names enrolled contacts", () => {
   const host = render(full);
-  assert.deepEqual(headings(host), ["Website", "Shared with you", "Documents we need", "Tours", "Messages"]);
+  assert.deepEqual(headings(host), ["Website", "Shared with clients", "Documents we need", "Tours", "Messages"]);
   const text = host.textContent ?? "";
-  assert.match(text, /Seen by Demo Contact 1/);
+  assert.match(text, /Portal contacts · Demo Contact 1/);
   assert.doesNotMatch(text, /Demo Contact 2/);
   assert.match(text, /Date: Lease signing · 2026-12-15/);
   assert.doesNotMatch(text, /Private step/);
@@ -76,14 +76,14 @@ test("Client view shows every section of the client's portal with only what was 
   assert.match(text, /Here is the plan\./);
 });
 
-test("Client view keeps the website clickable, opening it the way Manage does", () => {
+test("The summary keeps the website clickable, opening it the way Manage does", () => {
   const site = render(full).querySelector("button[data-open-client-website]");
   assert.equal(site?.getAttribute("data-open-client-website"), deal);
   assert.equal(site?.hasAttribute("disabled"), false);
   assert.match(site?.textContent ?? "", /website\.example\.test\/demo-portal/);
 });
 
-test("Client view tells a failed read apart from an empty portal", () => {
+test("The summary tells a failed read apart from an empty portal", () => {
   const empty = render({
     deal,
     website: null,
@@ -106,7 +106,7 @@ test("Client view tells a failed read apart from an empty portal", () => {
   assert.doesNotMatch(text, /No messages yet/);
 });
 
-test("Client view keeps the client's links: the website, shared files and directions to each stop", () => {
+test("The summary keeps the client's links: the website, shared files and directions to each stop", () => {
   const host = render(full);
   assert.ok(host.querySelector("button[data-open-client-website]"));
   const file = [...host.querySelectorAll("a")].find((link) => link.textContent === "Demo floor plan.pdf");
@@ -116,7 +116,7 @@ test("Client view keeps the client's links: the website, shared files and direct
   assert.ok(hrefs.includes("https://maps.apple.com/?daddr=100%20Demo%20Way"));
 });
 
-test("Client view shows only each tour's released itinerary and names who each document request is for", () => {
+test("The summary shows only each tour's released itinerary and names who each document request is for", () => {
   const stop = (address: string, time: string) => ({ property_id: "p", address, suite: null, time, note: null });
   const view = clientViewState(deal, "https://website.example.test/demo-portal", [
     sharing,
@@ -169,7 +169,7 @@ test("Client view shows only each tour's released itinerary and names who each d
   assert.match(text, /For Demo Contact 2 · Due 2026-12-10/);
 });
 
-test("Client view offers the client copy and each request's upload for download, and each stop's meeting note", () => {
+test("The summary offers the client copy and each request's upload for download, and each stop's meeting note", () => {
   const host = render(full);
   const href = (name: string) =>
     [...host.querySelectorAll("a")].find((link) => link.textContent === name)?.getAttribute("href");
@@ -187,7 +187,7 @@ test("Client view offers the client copy and each request's upload for download,
   );
 });
 
-test("Client view shows shared files as picture cards by default, with a List choice, and other items as rows", () => {
+test("The summary shows shared files as picture cards by default, with a List choice, and other items as rows", () => {
   const host = render(full);
   const files = host.querySelector<HTMLElement>('[data-document-list="portal-shared"]');
   assert.equal(files?.dataset.documentView, "grid");

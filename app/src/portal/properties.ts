@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { escapePortalHtml as esc } from "./documents.ts";
+import { closedNotice, dayLabel, esc } from "./home.ts";
 
 const text = z.string().nullable();
 const reactions = z.enum(["love", "maybe", "pass"]);
@@ -9,14 +9,14 @@ const labels = {
   pass: { icon: "×", label: "Pass" },
 };
 const dataSchema = z.object({
-  deal: z.uuid(),
+  deal: z.guid(),
   preview: z.boolean(),
   writable: z.boolean(),
   csrf: text,
   properties: z.array(
     z.object({
-      release_id: z.uuid(),
-      property_id: z.uuid(),
+      release_id: z.guid(),
+      property_id: z.guid(),
       name: text,
       address: text,
       suite_label: text,
@@ -45,7 +45,7 @@ export function propertiesSection(data: unknown) {
   if (!result.success) return "";
   const { deal, preview, writable, csrf, properties } = result.data;
   const prefix = preview ? "/preview" : "";
-  return `<section><h1>Shortlist</h1>${preview ? "<p>Preview is read only</p>" : ""}
+  return `<h1>Shortlist</h1>${closedNotice(writable, preview)}<section class="shortlist">
     ${
       properties.length
         ? properties
@@ -58,35 +58,32 @@ export function propertiesSection(data: unknown) {
         ${property.name && property.address ? `<p>${esc(property.address)}</p>` : ""}
         ${property.suite_label ? `<p>${esc(property.suite_label)}</p>` : ""}
         ${property.has_photo ? `<figure class="portal-media"><img width="320" loading="lazy" alt="${esc(title)}" src="${prefix}/files/${property.release_id}?photo=1"></figure>` : ""}
-        <h3>Estimated monthly space cost</h3>
+        <div class="space-cost"><h3>Estimated monthly space cost</h3>
         ${
           property.estimated_monthly_cost === null
-            ? "<p>Ask your broker</p>"
-            : `<p>${dollars.format(BigInt(property.estimated_monthly_cost))} per month</p>
-          <p>Includes base rent and estimated operating expenses${date ? ` · As of <time datetime="${esc(date)}">${esc(date)}</time>` : ""}</p>`
+            ? `<p><a href="${prefix}/deals/${deal}/messages">Ask your broker</a></p>`
+            : `<p><strong>${dollars.format(BigInt(property.estimated_monthly_cost))}</strong> per month</p>
+          <p class="muted">Includes base rent and estimated operating expenses${date ? ` · As of <time datetime="${esc(date)}">${dayLabel(date)}</time>` : ""}</p>`
         }
+        </div>
         ${property.build_out_contribution ? `<p>Build-out contribution · ${esc(property.build_out_contribution)}</p>` : ""}
         ${property.parking_summary ? `<p>Parking · ${esc(property.parking_summary)}</p>` : ""}
         ${property.space_notes ? `<p>${esc(property.space_notes)}</p>` : ""}
-        ${
-          writable || preview
-            ? `<form method="post" action="/deals/${deal}/properties/${property.property_id}/reaction">
+        <form method="post" action="${prefix}/deals/${deal}/properties/${property.property_id}/reaction">
           <input type="hidden" name="csrf" value="${esc(csrf ?? "")}">
-          <fieldset${writable ? "" : " disabled"}><legend>Your reaction</legend>
-            ${Object.entries(labels)
+          <fieldset${writable && !preview ? "" : " disabled"}><legend>Your reaction</legend>
+            <div class="reactions">${Object.entries(labels)
               .map(
                 ([key, { icon, label }]) =>
                   `<button type="submit" name="reaction" value="${key}" aria-pressed="${mine?.reaction === key}"><span aria-hidden="true">${icon}</span> ${label}</button>`,
               )
-              .join(" ")}
+              .join(" ")}</div>
             <details><summary>Add a note or tags</summary>
               <p><label>Note <textarea name="note">${esc(mine?.note ?? "")}</textarea></label></p>
               <p><label>Tags, separated by commas <input name="tags" value="${esc(mine?.tags?.join(", ") ?? "")}"></label></p>
             </details>
           </fieldset>
-        </form>`
-            : ""
-        }
+        </form>
         ${
           property.reactions.length
             ? `<ul>${property.reactions
@@ -101,7 +98,7 @@ export function propertiesSection(data: unknown) {
       </article>`;
             })
             .join("")
-        : "<p>No properties shared yet.</p>"
+        : '<p class="empty-state">No properties shared yet.</p>'
     }
   </section>`;
 }
