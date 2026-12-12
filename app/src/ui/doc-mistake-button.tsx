@@ -38,7 +38,7 @@ export function MistakeButton({ turn }: { turn: string }) {
     <>
       <button
         type="button"
-        className="doc-chat__action"
+        className="v2-btn v2-btn--quiet"
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >

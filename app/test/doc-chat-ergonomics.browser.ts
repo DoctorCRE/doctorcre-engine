@@ -845,6 +845,11 @@ test("Flag mistake exports just the chosen category and a duplicate code", async
   const writes = () => requests.filter((request) => !request.startsWith("GET "));
   const prior = writes();
   const flag = turn(page, "Which example deals are open?").getByRole("button", { name: "Flag mistake" });
+  const chrome = await flag.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { backgroundColor: style.backgroundColor, borderTopStyle: style.borderTopStyle };
+  });
+  assert.deepEqual(chrome, { backgroundColor: "rgba(0, 0, 0, 0)", borderTopStyle: "none" });
   await flag.click();
   const panel = page.getByRole("dialog", { name: "Flag a mistake" });
   const save = panel.getByRole("button", { name: "Download report" });
