@@ -264,6 +264,7 @@ const outreachQueue = z.object({
 });
 const enrollmentPreview = z.object({
   batch_id: z.uuid(),
+  sender: text.optional(),
   preview_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   previews: z.array(
     z.object({
