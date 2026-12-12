@@ -36,7 +36,7 @@ A prospect lets the partners decide whether to take on possible work before open
 
 ## Monday review
 
-Review all open local and national deals and all prospects for the Central week, across both owners. Review opens As a list. The stage filters work in both layouts. Research through Closing come first, followed by other deals, Parked, and Prospects. Work closed, lost, or dropped during the week remains visible with its outcome. Conversion replaces the prospect with the deal and carries its review mark. Review marks are shared and attributable, and either partner can undo one. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
+Review all open local and national deals and all prospects for the Central week, across both owners. Review opens As a list. The stage filters work in both layouts. Research through Closing come first, followed by other deals, Parked, and Prospects. Work closed, lost, or dropped during the week remains visible with its outcome. Conversion replaces the prospect with the deal and carries its review mark. Each row says what changed since the previous review, who has the ball, the blocker and the decision waiting. Counts and decisions come only from the signed-in partner's own mailbox and shared records. A step handed over with a due date shows to its recipient with the task and due date only. Review marks are shared and attributable, and either partner can undo one. Only a partner marks an item reviewed. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
 
 ## National Accounts
 

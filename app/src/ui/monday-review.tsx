@@ -4,6 +4,7 @@ import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "../../js/liv
 import { pageScroller } from "../../js/touch-layout.js";
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
+import { parseReviewFacts, type ReviewFacts, reviewFactLines } from "./monday-review-facts.ts";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
 import { NoteField, ProspectFollowUp, ProspectNote } from "./prospect-saves";
@@ -25,6 +26,7 @@ type ReviewItem = {
   seen: number | null;
   reviewVersion: number | null;
   followUps: { owner: string | null; next_step_id: string; change_id: number }[];
+  facts: ReviewFacts;
 };
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -98,6 +100,7 @@ function parseReview(result: unknown): ReviewItem[] {
       due: text(deal ? row.next_date : step?.due_on),
       note: note && summary ? { ...stamp(note), id, summary } : null,
       reviewed: record(row.reviewed) ? { ...stamp(row.reviewed), id: text(row.reviewed.review_id) } : null,
+      facts: parseReviewFacts(row),
       seen: version(row.seen),
       reviewVersion: version(row.seen_change_id),
       followUps: steps.flatMap((value) => {
@@ -475,6 +478,9 @@ function Item({
           "No follow-up set."
         )}
       </p>
+      {reviewFactLines(item.facts, { person: data.authorLabel, date: data.dateLabel }).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
       {item.reviewed && (
         <p>
           Reviewed by {data.authorLabel(item.reviewed.by)} · {data.timeLabel(item.reviewed.at)}
