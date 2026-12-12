@@ -1,5 +1,6 @@
 import { type Expression, sql } from "kysely";
 import type { DealCardAttention } from "../../shared/deals.ts";
+import { autoReply } from "../commitments.ts";
 
 // The deal and board queries join deal_state under the same alias.
 export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.parked`;
@@ -44,42 +45,68 @@ const dealMail = sql`
 	where a.kind = 'email'
 `;
 
+const secondWorkday = sql`(
+	select (${central(sql`a.happened_at`)} + walked.n)::date
+	from generate_series(1, 21) as walked(n)
+	where extract(isodow from ${central(sql`a.happened_at`)} + walked.n) < 6
+	offset 1 limit 1
+)`;
+
+const partnerSender = (email: string) => sql<boolean>`exists (
+	select from app_user u join party_email pe on pe.party_id = u.id
+	where pe.address = ${sql.ref(`${email}.sender`)} and u.is_account_partner
+)`;
+
+const counterpartyRoles = sql`('client', 'client_contact', 'listing_agent', 'landlord_rep')`;
+
 function unansweredMail(
 	mail: Expression<unknown>,
 	inScope: Expression<boolean>,
 ) {
 	return sql`
-	select a.deal_id, a.id as activity_id, a.happened_at, e.conversation_id, (
-		select (${central(sql`a.happened_at`)} + walked.n)::date
-		from generate_series(1, 21) as walked(n)
-		where extract(isodow from ${central(sql`a.happened_at`)} + walked.n) < 6
-		offset 1 limit 1
-	) as due
+	select a.deal_id, a.id as activity_id, a.happened_at, e.conversation_id, ${secondWorkday} as due
 	from (${mail}) a join email e on e.activity_id = a.id
 	where ${inScope}
+		and not ${autoReply("e")}
 		and exists (
 			select from deal_party dp
 			join party_email pe on pe.party_id = dp.party_id
 			where pe.address = e.sender
 				and dp.deal_id = a.deal_id
-				and dp.role in ('client', 'client_contact', 'listing_agent', 'landlord_rep')
+				and dp.role in ${counterpartyRoles}
 		)
-		and not exists (
-			select from app_user u
-			join party_email pe on pe.party_id = u.id
-			where pe.address = e.sender
-				and u.is_account_partner
-		)
+		and not ${partnerSender("e")}
 		and not exists (
 			select from (${mail}) reply
 			join email reply_email on reply_email.activity_id = reply.id
-			join party_email pe on pe.address = reply_email.sender
-			join app_user u on u.id = pe.party_id and u.is_account_partner
 			where reply.deal_id = a.deal_id and reply.happened_at > a.happened_at
+				and ${partnerSender("reply_email")} and not ${autoReply("reply_email")}
 				and (e.conversation_id is null or reply_email.conversation_id = e.conversation_id)
 		)
 `;
 }
+
+/** Deal mail the owner sent to the other side that has had no answer from them. */
+export const awaitedDealMail = sql`
+	select a.deal_id, a.id as activity_id, a.happened_at, e.conversation_id, ${secondWorkday} as due
+	from (${dealMail}) a join email e on e.activity_id = a.id
+	where a.deal_id = d.id
+		and exists (select from party_email pe where pe.party_id = d.owner_user_id and pe.address = e.sender)
+		and exists (
+			select from email_recipient r
+			join party_email pe on pe.address = r.address
+			join deal_party dp on dp.party_id = pe.party_id
+			where r.activity_id = a.id and r.kind = 'to'
+				and dp.deal_id = a.deal_id and dp.role in ${counterpartyRoles}
+		)
+		and not exists (
+			select from (${dealMail}) reply
+			join email reply_email on reply_email.activity_id = reply.id
+			where reply.deal_id = a.deal_id and reply.happened_at > a.happened_at
+				and not ${partnerSender("reply_email")} and not ${autoReply("reply_email")}
+				and (e.conversation_id is null or reply_email.conversation_id = e.conversation_id)
+		)
+`;
 
 export const unansweredDealMail = unansweredMail(
 	dealMail,

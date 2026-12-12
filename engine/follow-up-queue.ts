@@ -1,6 +1,16 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { activeOpenDeal, unansweredDealMail } from "./deals/attention.ts";
+import {
+	autoReply,
+	type Commitment,
+	type MailDirection,
+	readCommitment,
+} from "./commitments.ts";
+import {
+	activeOpenDeal,
+	awaitedDealMail,
+	unansweredDealMail,
+} from "./deals/attention.ts";
 import { selectDealState } from "./deals/next-board.ts";
 import { lockReplyReviewConversation } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
@@ -27,13 +37,17 @@ async function followUpInstalled(tx: Tx) {
 function quietSources(tx: Tx, dealIds?: RawBuilder<string[]>) {
 	return selectDealState(tx)
 		.clearSelect()
-		.crossJoinLateral(sql`(${unansweredDealMail})`.as("quiet"))
+		.crossJoinLateral(
+			sql`(select *, 'inbound' as direction from (${unansweredDealMail}) inbound
+				union all select *, 'sent' from (${awaitedDealMail}) sent)`.as("quiet"),
+		)
 		.select([
 			"d.id as deal_id",
 			"d.owner_user_id",
 			sql<string>`quiet.activity_id`.as("activity_id"),
 			sql<string>`quiet.happened_at`.as("happened_at"),
 			sql<string | null>`quiet.conversation_id`.as("conversation_id"),
+			sql<MailDirection>`quiet.direction`.as("direction"),
 		])
 		.where(activeOpenDeal)
 		.where("owner.is_account_partner", "=", true)
@@ -49,6 +63,19 @@ function quietSources(tx: Tx, dealIds?: RawBuilder<string[]>) {
 			join activity a on a.id = e.activity_id
 			where e.conversation_id = quiet.conversation_id
 				and (a.happened_at, a.id) > (quiet.happened_at, quiet.activity_id)
+				and not ${autoReply("e")}
+		)`)
+		.where(sql<boolean>`not exists (
+			select from document filed where filed.deal_id = d.id and filed.created_at > quiet.happened_at
+		)`)
+		.where(sql<boolean>`not exists (
+			select from active_do_not_contact held
+			join party_email pe on pe.party_id = held.party_id
+			where pe.address in (
+				select e.sender from email e where e.activity_id = quiet.activity_id
+				union all
+				select r.address from email_recipient r where r.activity_id = quiet.activity_id and r.kind = 'to'
+			)
 		)`)
 		.$if(dealIds !== undefined, (query) =>
 			query.where(sql<boolean>`d.id = any(${dealIds}::uuid[])`),
@@ -105,10 +132,15 @@ type FollowUpJob = {
 	owner_user_id: string;
 };
 
+type OpenStep = { id: string; what: string; due_on: string | null };
+
 type Input = {
 	subject: string;
 	body: string;
 	recipient: string;
+	direction: MailDirection;
+	sent_on: string;
+	open_steps: OpenStep[];
 	hash: Buffer;
 };
 
@@ -126,11 +158,23 @@ function quietInputQuery(
 ) {
 	return sql<Input>`
 		select left(e.subject, 998) as subject, left(coalesce(e.authored, e.body), 12000) as body,
-			e.sender::text as recipient,
+			recipient.address as recipient, q.direction,
+			(q.happened_at at time zone 'America/Chicago')::date::text as sent_on,
+			(select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'what', s.what, 'due_on', s.due_on)
+				order by s.due_on nulls last, s.id), '[]')
+				from next_step s where s.deal_id = q.deal_id and s.owner_party_id = q.owner_user_id
+					and s.status = 'open' and s.item_title is null) as open_steps,
 			sha256(convert_to(jsonb_build_array(q.deal_id, q.owner_user_id, q.activity_id,
-				q.happened_at, q.conversation_id, e.sender, e.subject, coalesce(e.authored, e.body))::text, 'UTF8')) as hash
+				q.happened_at, q.conversation_id, q.direction, e.sender, e.subject, coalesce(e.authored, e.body))::text, 'UTF8')) as hash
 		from (${newestQuietSources(tx, dealIds)}) q
 		join email e using (activity_id)
+		cross join lateral (
+			select e.sender::text as address where q.direction = 'inbound'
+			union all
+			(select r.address::text from email_recipient r
+			where q.direction = 'sent' and r.activity_id = e.activity_id and r.kind = 'to'
+			order by r.position limit 1)
+		) recipient
 		where q.owner_user_id = ${owner} and q.activity_id = ${activity}
 	`;
 }
@@ -158,6 +202,11 @@ export async function claimFollowUp(tx: Tx) {
 	const {
 		rows: [lease],
 	} = await sql<{ active: boolean }>`
+		with released as (
+			update doc_judgment_job set state = 'queued', result = null
+			where kind = 'follow_up_draft' and state = 'answered'
+				and (result ->> 'hold_until')::date <= (now() at time zone 'America/Chicago')::date
+		)
 		select exists (select from doc_judgment_job
 			where kind = 'follow_up_draft' and state = 'working' and ${liveLease}) as active
 	`.execute(tx);
@@ -175,7 +224,8 @@ export async function claimFollowUp(tx: Tx) {
 	} = await sql<FollowUpJob & Input & { claim_until: string }>`
 		with recursive scanned as (
 			select null::uuid as id, null::timestamptz as created_at,
-				null::text as subject, null::text as body, null::text as recipient, null::bytea as hash
+				null::text as subject, null::text as body, null::text as recipient, null::text as direction,
+				null::text as sent_on, null::jsonb as open_steps, null::bytea as hash
 			union all
 			select candidate.id, candidate.created_at, input.*
 			from scanned previous
@@ -196,13 +246,24 @@ export async function claimFollowUp(tx: Tx) {
 				claim_source_hash = scanned.hash
 			from scanned where j.id = scanned.id
 			returning j.id, j.follow_up_deal_id, j.activity_id, j.owner_user_id,
-				j.claim_until::text, scanned.subject, scanned.body, scanned.recipient, scanned.hash
+				j.claim_until::text, scanned.subject, scanned.body, scanned.recipient, scanned.direction,
+				scanned.sent_on, scanned.open_steps, scanned.hash
 		)
 		select * from settled where hash is not null
 	`.execute(tx);
 	if (!claimed) return null;
 
-	const { subject, body, recipient, hash, claim_until, ...job } = claimed;
+	const {
+		subject,
+		body,
+		recipient,
+		direction,
+		sent_on,
+		open_steps,
+		hash,
+		claim_until,
+		...job
+	} = claimed;
 	// Reserve the lane even if mailbox revocation deletes the job.
 	const { dispatch_version } = await tx
 		.updateTable("follow_up_dispatch")
@@ -212,7 +273,7 @@ export async function claimFollowUp(tx: Tx) {
 		.executeTakeFirstOrThrow();
 	return {
 		...job,
-		input: { subject, body, recipient, hash },
+		input: { subject, body, recipient, direction, sent_on, open_steps, hash },
 		claim_id,
 		claim_until,
 		dispatch_version,
@@ -239,7 +300,55 @@ const followUpDraft = z.strictObject({
 	subject: draftText(998).refine((value) => !/[\r\n]/.test(value)),
 	body: draftText(12000),
 	quote: draftText(2000),
+	speech: z.enum(["promise", "request"]),
+	what: draftText(300),
+	due: draftText(100).nullable(),
+	covered_step_id: z.string().nullable(),
 });
+type FollowUpDraft = z.infer<typeof followUpDraft>;
+
+type FollowUpResult = { claim_id: string } & Commitment & {
+		draft_id?: string;
+		merged_step_id?: string;
+	};
+
+async function recordCommitment(
+	tx: Tx,
+	claim: FollowUpClaim,
+	input: Input,
+	{ subject, body, covered_step_id, ...said }: FollowUpDraft,
+): Promise<FollowUpResult | null> {
+	if (!(input.body.includes(said.quote) || input.subject.includes(said.quote)))
+		return null;
+	const {
+		rows: [day],
+	} = await sql<{ today: string }>`
+		select (now() at time zone 'America/Chicago')::date::text as today
+	`.execute(tx);
+	const commitment =
+		day &&
+		readCommitment(
+			{ direction: input.direction, sentOn: input.sent_on, today: day.today },
+			said,
+		);
+	if (!commitment) return null;
+	const recorded = { claim_id: claim.claim_id, ...commitment };
+	if (covered_step_id)
+		return input.open_steps.some(({ id }) => id === covered_step_id)
+			? { ...recorded, hold_until: null, merged_step_id: covered_step_id }
+			: null;
+	if (commitment.hold_until) return recorded;
+	await sql`select set_config('engine.user_id', ${claim.owner_user_id}, true)`.execute(
+		tx,
+	);
+	const draft = await storeReplyDraft(tx, claim, {
+		subject,
+		body,
+		proposed_by_job: "follow_up_draft",
+		evidence: said.quote,
+	});
+	return { ...recorded, draft_id: draft.id };
+}
 
 class ExpiredFollowUp extends Error {}
 
@@ -286,7 +395,7 @@ export async function finishFollowUp(
 	const {
 		rows: [current],
 	} = await sql<{
-		result: { claim_id: string; draft_id: string } | null;
+		result: FollowUpResult | null;
 		live: boolean | null;
 	}>`
 		select result, claim_id = ${claim.claim_id} and ${liveLease}
@@ -309,21 +418,9 @@ export async function finishFollowUp(
 		if (
 			draftReply &&
 			input?.hash.equals(claim.input.hash) &&
-			input.recipient === claim.input.recipient &&
-			(input.body.includes(draftReply.quote) ||
-				input.subject.includes(draftReply.quote))
-		) {
-			const { quote, ...reply } = draftReply;
-			await sql`select set_config('engine.user_id', ${claim.owner_user_id}, true)`.execute(
-				tx,
-			);
-			const draft = await storeReplyDraft(tx, claim, {
-				...reply,
-				proposed_by_job: "follow_up_draft",
-				evidence: quote,
-			});
-			result = { claim_id: claim.claim_id, draft_id: draft.id };
-		}
+			input.recipient === claim.input.recipient
+		)
+			result = await recordCommitment(tx, claim, input, draftReply);
 	}
 	const saved = await job
 		.where(liveLease)

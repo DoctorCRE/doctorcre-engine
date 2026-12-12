@@ -579,3 +579,255 @@ test("the database guards follow-up deduplication and job-lane access", async (t
 		await db.query("rollback");
 	}
 });
+
+const budgetPromise = "I will send the budget Friday";
+const budgetRequest = "Please send the budget Friday";
+const budgetReply = (quote: string, overrides: object = {}) => ({
+	subject: "Re: Budget",
+	body: "Budget status?",
+	quote,
+	speech: quote === budgetPromise ? "promise" : "request",
+	what: "Send the budget",
+	due: "Friday",
+	covered_step_id: null,
+	...overrides,
+});
+
+function answerFromSource(t: TestContext, overrides: object = {}) {
+	return t.mock.method(
+		globalThis,
+		"fetch",
+		async (_input: RequestInfo | URL, init?: RequestInit) => {
+			const { messages } = JSON.parse(String(init?.body));
+			const { body } = JSON.parse(messages[1].content);
+			return openAiReply(budgetReply(body, overrides));
+		},
+	);
+}
+
+async function partnerMail(f: Fixture) {
+	const address = `${f.owner}@partner.example.test`;
+	await f.db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into party_email (party_id, address, label, is_primary)
+		select $1, $2, 'work', true from stamp`,
+		[f.owner, address],
+	);
+	return (
+		conversation: string,
+		body: string,
+		{ age = 12, deal = f.deal } = {},
+	) =>
+		quietEmail(f.db, deal, f.owner, conversation, {
+			sender: address,
+			to: [`${deal}@example.test`],
+			subject: "Budget",
+			body,
+			age,
+		});
+}
+
+const inbound = (f: Fixture, conversation: string, body: string, age = 12) =>
+	quietEmail(f.db, f.deal, f.owner, conversation, {
+		subject: "Budget",
+		body,
+		age,
+	});
+
+async function followUps(f: Fixture, sources: Record<string, string>) {
+	const moves: Record<string, unknown> = {};
+	for (const [name, id] of Object.entries(sources)) {
+		const job = await f.state(id);
+		moves[name] = job?.result && [
+			job.result.owes,
+			job.result.move,
+			job.result.draft_id ? "drafted" : "no draft",
+		];
+	}
+	return moves;
+}
+
+test("a promise and a request for the same budget put opposite owners on the hook in both directions", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const sources = {
+		inboundPromise: await inbound(f, "Inbound promise", budgetPromise),
+		inboundRequest: await inbound(f, "Inbound request", budgetRequest),
+		sentPromise: await sent("Sent promise", budgetPromise),
+		sentRequest: await sent("Sent request", budgetRequest),
+	};
+	await f.sweep();
+	answerFromSource(t);
+	for (const _ of Object.keys(sources)) await f.tick();
+	assert.deepEqual(await followUps(f, sources), {
+		inboundPromise: ["counterparty", "chase", "drafted"],
+		inboundRequest: ["partner", "answer", "drafted"],
+		sentPromise: ["partner", "answer", "drafted"],
+		sentRequest: ["counterparty", "chase", "drafted"],
+	});
+	const draft = (await f.state(sources.sentRequest))?.result.draft_id;
+	const [status, review] = await f.save(
+		{ user: "joe" },
+		`reply-drafts/${draft}`,
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(review));
+	assert.equal(
+		review.to,
+		`${f.deal}@example.test`,
+		"a chase on Sent mail goes to its recipient",
+	);
+});
+
+test("a model reading that contradicts the quote's wording saves no follow-up", async (t) => {
+	const f = await fixture(t);
+	const mail = await inbound(f, "Misread promise", budgetPromise);
+	await f.sweep();
+	answerFromSource(t, { speech: "request" });
+	await f.tick();
+	assert.deepEqual(await f.state(mail), { state: "failed", result: null });
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+});
+
+test("a chase holds until the promised date passes, then drafts once released", async (t) => {
+	const f = await fixture(t);
+	const promise = "I will send the budget next week";
+	const mail = await inbound(f, "Held promise", promise, 4);
+	await f.sweep();
+	const fetch = answerFromSource(t, { speech: "promise", due: "next week" });
+	await f.tick();
+	const held = await f.state(mail);
+	assert.equal(held?.state, "answered");
+	assert.equal(held?.result.move, "chase");
+	assert.ok(held?.result.hold_until > held?.result.due.on);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 1, "a held chase is not asked again");
+
+	await f.db.query(
+		`update doc_judgment_job set result = jsonb_set(result, '{hold_until}', to_jsonb(current_date - 1))
+		where activity_id = $1`,
+		[mail],
+	);
+	fetch.mock.mockImplementation(async () =>
+		openAiReply(budgetReply(promise, { speech: "promise", due: null })),
+	);
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.ok((await f.state(mail))?.result.draft_id);
+});
+
+test("an out-of-office reply never settles a promise or a waiting request in either direction", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const request = await sent("Away contact", budgetRequest);
+	await quietEmail(f.db, f.deal, f.owner, "Away contact", {
+		subject: "Automatic reply: Budget",
+		body: "I am currently out of the office.",
+		age: 11,
+	});
+	const promise = await inbound(f, "Away partner", budgetPromise);
+	await quietEmail(f.db, f.deal, f.owner, "Away partner", {
+		sender: `${f.owner}@partner.example.test`,
+		subject: "Out of Office: Budget",
+		body: "Back Monday.",
+		age: 11,
+	});
+	const away = await quietEmail(f.db, f.deal, f.owner, "Auto only", {
+		subject: "Auto-reply: Site tour",
+		body: "This is an automatic reply.",
+	});
+	await f.sweep();
+	answerFromSource(t);
+	await f.tick();
+	await f.tick();
+	await f.tick();
+	assert.deepEqual(await followUps(f, { request, promise, away }), {
+		request: ["counterparty", "chase", "drafted"],
+		promise: ["counterparty", "chase", "drafted"],
+		away: undefined,
+	});
+});
+
+test("a later answer or a later filed document cancels the chase", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const filedDeal = await quietDeal(f.db, f.owner);
+	const answered = await sent("Answered", budgetRequest);
+	const open = await sent("Still open", budgetRequest);
+	const filed = await sent("Filed", budgetRequest, { deal: filedDeal });
+	await f.sweep();
+	await quietEmail(f.db, f.deal, f.owner, "Answered", {
+		subject: "Re: Budget",
+		body: "Budget attached.",
+		age: 1,
+	});
+	await f.db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		kind as (insert into document_kind (slug, label) select 'budget', 'Budget' from stamp on conflict do nothing)
+		insert into document (name, r2_key, r2_bucket, content_type, deal_id, kind, sha256, bytes)
+		select 'Budget.pdf', 'sha256/' || md5($1::text), 'deal_documents', 'application/pdf', $1::uuid, 'budget',
+			encode(sha256(convert_to($1::text, 'UTF8')), 'hex'), 10 from stamp`,
+		[filedDeal],
+	);
+	answerFromSource(t);
+	for (const _ of [answered, open, filed]) await f.tick();
+	assert.deepEqual(await followUps(f, { answered, open, filed }), {
+		answered: null,
+		open: ["counterparty", "chase", "drafted"],
+		filed: null,
+	});
+});
+
+test("an open step that already covers the action merges instead of drafting a duplicate", async (t) => {
+	const f = await fixture(t);
+	const covered = await inbound(f, "Covered", budgetRequest);
+	await f.sweep();
+	const {
+		rows: [step],
+	} = await f.db.query<{ id: string }>(
+		"select id from next_step where deal_id = $1",
+		[f.deal],
+	);
+	const fetch = answerFromSource(t, { covered_step_id: step?.id });
+	await f.tick();
+	const invented = await inbound(f, "Invented step", budgetRequest);
+	await f.sweep();
+	fetch.mock.mockImplementation(async () =>
+		openAiReply(
+			budgetReply(budgetRequest, { covered_step_id: crypto.randomUUID() }),
+		),
+	);
+	await f.tick();
+	assert.equal((await f.state(covered))?.result.merged_step_id, step?.id);
+	assert.deepEqual(await f.state(invented), { state: "failed", result: null });
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+});
+
+test("a do-not-contact hold or a parked deal stops the follow-up", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const held = await inbound(f, "Held contact", budgetRequest);
+	await f.db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into do_not_contact (party_id, reason)
+		select party_id, 'Asked for no contact' from party_email, stamp where address = $1`,
+		[`${f.deal}@example.test`],
+	);
+	const parkedDeal = await quietDeal(f.db, f.owner);
+	const parked = await sent("Parked", budgetRequest, { deal: parkedDeal });
+	await f.db.query(
+		`with stamp as (select set_config('engine.user_id', $2, true))
+		update deal set parking_reason = 'client_paused' from stamp where id = $1`,
+		[parkedDeal, f.owner],
+	);
+	const open = await sent("Open", budgetRequest, {
+		deal: await quietDeal(f.db, f.owner),
+	});
+	await f.sweep();
+	assert.deepEqual(
+		[await f.state(held), await f.state(parked), (await f.state(open))?.state],
+		[undefined, undefined, "queued"],
+	);
+});
