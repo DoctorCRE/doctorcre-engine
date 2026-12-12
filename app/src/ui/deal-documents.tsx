@@ -2,6 +2,7 @@ import { createRef, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { type DocumentView, fileKind } from "./deal-client-portal.ts";
+import { DealClosingRoom } from "./deal-closing-room";
 import {
   type ClauseEmailDraftReceipt,
   createDealClauseCommentsClient,
@@ -42,7 +43,10 @@ export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumen
   function update(documents: DealDocumentUploadProps["documents"]) {
     root.render(
       <>
-        <DealLeaseReview {...props} documents={documents} />
+        <div className="deal-lease-launch">
+          <DealClosingRoom dealId={props.dealId} request={props.request} />
+          <DealLeaseReview {...props} documents={documents} />
+        </div>
         <DealDocumentUpload {...props} documents={documents} signal={controller.signal} fileInput={fileInput} />
       </>,
     );

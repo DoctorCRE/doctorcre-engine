@@ -143,6 +143,7 @@ before(async () => {
 				('${id(60)}', 'rent_floor', 25.75, 'Twenty-five seventy-five is our floor.', 'Example claim'),
 				('${id(63)}', 'finality', null, 'This is our best and final offer.', null);
 		commit;`);
+	await seedClosingRoom();
 });
 after(async () => {
 	await db.query("rollback");
@@ -980,4 +981,130 @@ test("Deal Activity marks only the exact outgoing email for its sending partner"
 				: undefined,
 		);
 	}
+});
+
+const closingDeal = id(54800);
+const wonDeal = id(54810);
+const closingPath = `deals/${closingDeal}/closing-room`;
+async function seedClosingRoom() {
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into phase values ('closing', 'Closing'), ('closed', 'Closed');
+		insert into party (id,kind,name,how_found) values ('${id(54805)}','company','Example Signing LLC','inbound');
+		insert into party_role (party_id, role) values ('${id(54805)}','client');
+		insert into role (slug,label) values ('attorney','Attorney'), ('title','Title');
+		insert into deal (id,name,kind,owner_user_id) values ('${closingDeal}','Example signing','lease','${id(1)}'),
+			('${wonDeal}','Example signed deal','lease','${id(1)}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${closingDeal}','${id(54805)}','client'), ('${closingDeal}','${id(1)}','attorney'), ('${closingDeal}','${id(2)}','title');
+		insert into deal_phase_change (deal_id,happened_at,phase) values ('${closingDeal}','2026-03-01','closing'),
+			('${wonDeal}','2026-02-02T15:00Z','closed');
+		insert into critical_date (deal_id,kind,due_on,source) values ('${closingDeal}','lease_commencement','2026-04-02','Example lease');
+		insert into next_step (deal_id,what) values ('${closingDeal}','Obtain guarantor signature'), ('${closingDeal}','Clear inspection condition');
+		insert into deal_todo_progress (deal_id,todo_key,completed_at,result_summary) values
+			('${closingDeal}','executed_comp','2026-02-28','Example comparable recorded'),
+			('${closingDeal}','entity_structure',null,'Ask CPA about lease-back'),
+			('${wonDeal}','entity_structure',null,'New payment destination EXAMPLE-ONLY');
+		insert into document (id,deal_id,name,r2_bucket,r2_key,content_type,sha256,bytes,kind)
+			select d.id, '${closingDeal}', d.name, 'deal_documents', 'example/' || d.id, 'application/pdf', repeat('c',64), 12, 'other'
+			from (values ('${id(54801)}'::uuid,'Unsigned closing statement.pdf'), ('${id(54802)}','Estoppel.pdf'),
+				('${id(54803)}','Draft agreement.pdf'), ('${id(54804)}','Example instructions.pdf')) d(id,name);
+		insert into document (deal_id,name,r2_bucket,r2_key,content_type,sha256,bytes,kind,version,supersedes_id)
+			values ('${closingDeal}','Final lease agreement.pdf','deal_documents','example/final','application/pdf',
+				repeat('b',64),15,'other',2,'${id(54803)}');
+		insert into document_extraction (document_id,deal_id,extracted_at,method,extractor_version,text_format_version,status,pages)
+			values ('${id(54804)}','${closingDeal}',now(),'example','1','1','produced',array['Updated wire instructions. Account EXAMPLE-ONLY.']);
+		commit;`);
+}
+
+async function closingRoom(path = closingPath) {
+	const [status, room] = await save(alex, path, {}, "GET");
+	assert.equal(status, 200, JSON.stringify(room));
+	return room;
+}
+
+test("an unsigned statement never confirms closing or wins the deal", async () => {
+	const room = await closingRoom();
+	assert.equal(room.outcome, null);
+	assert.equal(room.closed_on, null);
+	assert.match(JSON.stringify(room.warnings), /unsigned.*closing statement/i);
+	assert.match(
+		JSON.stringify(room.closing_packet),
+		/confirm.*actual closing.*possession/i,
+	);
+});
+
+test("closing room flags changed wire and payment instructions without copying account details", async () => {
+	const room = await closingRoom();
+	assert.match(
+		JSON.stringify(room.warnings),
+		/wire.*independently.*known.*number/i,
+	);
+	assert.doesNotMatch(JSON.stringify(room), /EXAMPLE-ONLY/);
+	const path = `deals/${otherDealId}/closing-room`;
+	assert.deepEqual((await closingRoom(path)).warnings, []);
+	await db.query(`begin;
+		select set_config('engine.job','old_system',true);
+		insert into next_step (deal_id,what) values ('${otherDealId}','Payment instructions changed to EXAMPLE-ONLY');
+		commit;`);
+	const changed = await closingRoom(path);
+	assert.match(JSON.stringify(changed.warnings), /payment.*independently/i);
+	assert.doesNotMatch(JSON.stringify(changed), /EXAMPLE-ONLY/);
+});
+
+test("separate closing and document packets reconcile the deal's work, contacts and current files", async () => {
+	const room = await closingRoom();
+	const closing = JSON.stringify(room.closing_packet);
+	const documents = JSON.stringify(room.document_packet);
+	assert.match(
+		closing,
+		/Final entity.*Example Signing LLC.*Attorney.*Alex Example.*Title contact.*Casey Example/,
+	);
+	assert.match(closing, /Clear inspection condition/);
+	assert.match(closing, /Required signatures.*Obtain guarantor signature/);
+	assert.match(closing, /2026-04-02.*proposed/i);
+	assert.match(closing, /Ask CPA about lease-back/);
+	assert.match(documents, /Estoppel.pdf/);
+	assert.match(documents, /Final lease agreement.pdf · v2/);
+	assert.doesNotMatch(documents, /Draft agreement/);
+	assert.match(
+		documents,
+		/Executed comparable.*Checked.*Example comparable recorded/,
+	);
+	assert.match(documents, /confirm.*signed/i);
+	assert.doesNotMatch(documents, /Clear inspection|Example plan|Ask CPA/);
+	assert.doesNotMatch(closing, /Final lease agreement.pdf/);
+});
+
+test("preparing a handoff cannot write, sign, share or close", async () => {
+	const changes = async () =>
+		(await db.query("select count(*) from change")).rows;
+	const before = await changes();
+	await closingRoom();
+	const [status] = await save(alex, closingPath, {
+		outcome: "won",
+		share: true,
+	});
+	assert.ok(status === 404 || status === 405);
+	assert.deepEqual(await changes(), before);
+	assert.deepEqual(
+		(
+			await db.query("select phase, outcome from deal_state where deal_id=$1", [
+				closingDeal,
+			])
+		).rows,
+		[{ phase: "closing", outcome: null }],
+	);
+	assert.equal(
+		(await save(alex, `deals/${id(54899)}/closing-room`, {}, "GET"))[0],
+		404,
+	);
+});
+
+test("a recorded win survives review and changed payment destinations stay out of the CPA handoff", async () => {
+	const room = await closingRoom(`deals/${wonDeal}/closing-room`);
+	assert.equal(room.outcome, "won");
+	assert.equal(room.closed_on, "2026-02-02");
+	assert.match(JSON.stringify(room.warnings), /payment.*independently/i);
+	assert.doesNotMatch(JSON.stringify(room), /EXAMPLE-ONLY/);
 });

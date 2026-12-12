@@ -30,6 +30,7 @@ import {
 import { readCaptureQueue } from "./capture-queue.ts";
 import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit } from "./client-fit.ts";
+import { readClosingRoom } from "./closing-room.ts";
 import { readDealDetail } from "./detail.ts";
 import { dealDocumentComments } from "./document-comments.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
@@ -64,6 +65,19 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 				.where("is_account_partner", "=", true)
 				.orderBy("slug")
 				.execute(),
+		);
+	})
+	.get("/deals/:deal/closing-room", async (c): Promise<Response> => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		const deal = c.req.param("deal");
+		if (!isUuid(deal)) return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(
+			c,
+			"get-deal-room",
+			async (db, user) =>
+				(await readClosingRoom(db, deal, user)) ??
+				new Refusal(404, "not_found"),
 		);
 	})
 	.get("/deals/:deal/activity/find", async (c): Promise<Response> => {

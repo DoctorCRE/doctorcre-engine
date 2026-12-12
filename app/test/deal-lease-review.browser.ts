@@ -318,3 +318,38 @@ test("closing aborts the candidate read and an unavailable read can be reopened"
   await dialog.getByRole("button", { name: "Retry lease review" }).click();
   await expect(dialog.getByLabel("Lease commencement", { exact: true })).toHaveValue("2027-01-01");
 });
+
+test("Documents opens separate read-only closing drafts and puts verification first", async (t) => {
+  const fixture = engineFixture(true);
+  const methods: string[] = [];
+  const serve = fixture.fetch;
+  fixture.fetch = async (request) => {
+    if (new URL(request.url).pathname !== `${dealPath}/closing-room`) return serve(request);
+    methods.push(request.method);
+    return Response.json({
+      deal_id: deal,
+      name: "Example closing",
+      outcome: null,
+      closed_on: null,
+      warnings: ["Verify changed wire instructions independently.", "Unsigned closing statement."],
+      closing_packet: {
+        items: [{ label: "Attorney", details: ["Alex Example"] }],
+        draft: "Confirm actual closing and possession.",
+      },
+      document_packet: { items: [{ label: "Estoppel", details: [] }], draft: "Confirm signed copies." },
+    });
+  };
+  const page = await openDeal(t, fixture, { width: 390, height: 844 });
+  const launch = page.getByRole("button", { name: "Closing room" });
+  await expect(launch).toBeVisible({ timeout: 5000 });
+  await launch.click();
+  const dialog = page.getByRole("dialog", { name: "Closing room" });
+  await expect(dialog.getByRole("alert")).toContainText(/wire.*Unsigned closing statement/);
+  await expect(dialog).toContainText(/Closing packet.*Alex Example.*Confirm actual closing and possession/);
+  await expect(dialog).toContainText(/Document packet.*Estoppel.*Needs review.*Confirm signed copies/);
+  await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+  await expectLayout(page, false, true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  assert.deepEqual(methods, ["GET"]);
+});
