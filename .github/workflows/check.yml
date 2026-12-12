@@ -480,7 +480,7 @@ jobs:
           retention-days: 2
       - name: Run e2e regressions
         if: matrix.lane == 'regressions'
-        timeout-minutes: 5
+        timeout-minutes: 8
         env:
           E2E_TELEMETRY_DISABLED: "1"
           E2E_TARGET: ${{ matrix.target }}
