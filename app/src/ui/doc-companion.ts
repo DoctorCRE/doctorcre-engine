@@ -211,7 +211,7 @@ export function mountDocCompanion(
     const changed = () => {
       if (scheduled) return;
       scheduled = true;
-      // eslint-disable-next-line no-restricted-syntax -- One pending microtask coalesces selection cleanup and replacement within a render.
+      // eslint-disable-next-line no-restricted-syntax -- Coalesce selection cleanup and replacement once per render and stop when the companion closes.
       queueMicrotask(() => {
         scheduled = false;
         if (signal.aborted || !host.open || !active) return;
