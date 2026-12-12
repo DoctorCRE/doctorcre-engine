@@ -1,5 +1,6 @@
 import subprocess
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from studio.mail.engine import Reply
@@ -93,6 +94,43 @@ class AdmissionTests(unittest.TestCase):
     def test_a_reply_written_as_a_step_is_refused(self):
         row = {**STEP_ROW, "what": "Reply to the example clinic about the plan"}
         self.assertEqual(writes(email(deal=DEAL), owned(), proposals=[row]), [])
+
+
+class MailboxDraftTests(unittest.TestCase):
+    def setUp(self):
+        self.partner = SimpleNamespace(**{**vars(CONFIG), "owner": "dell", "account": PARTNER, "partner_cc": ACCOUNT})
+
+    def posted(self, config, mail):
+        door = Engine(**{
+            "/jobs/router-queue?days=3&limit=200": {
+                "emails": [{**mail, "mailbox_user": config.owner, "deals": [{"deal_id": DEAL}]}],
+                "open_deals": list(owned(mine=config.owner == CONFIG.owner).values()),
+            },
+            "/jobs/proposals": {},
+            "/jobs/reply-drafts": {},
+        })
+        output = {"proposals": [
+            {**REPLY_ROW, "evidence": mail["body"]},
+            {"kind": "phase_move", "evidence": mail["body"], "confidence": .9},
+        ]}
+        self.assertTrue(route(config, {}, lambda: None, door, lambda *_: output, NOW))
+        return {path: request["idempotency_key"] for method, path, request in door.calls if method == "POST"}
+
+    def test_shared_mail_has_a_stable_draft_key_for_each_direct_recipient(self):
+        mail = email(to=(ACCOUNT, PARTNER), body="The example clinic confirmed the Friday property tour.")
+        first = self.posted(CONFIG, mail)
+        second = self.posted(self.partner, mail)
+        self.assertEqual(self.posted(CONFIG, mail), first)
+        self.assertEqual(self.posted(self.partner, mail), second)
+        shared_key = key("studio-mail-router", DRAFT, "phase_move", DEAL)
+        self.assertEqual(first["/jobs/proposals"], shared_key)
+        self.assertEqual(second["/jobs/proposals"], shared_key)
+        self.assertNotEqual(first["/jobs/reply-drafts"], second["/jobs/reply-drafts"])
+
+    def test_shared_mail_has_no_draft_for_a_copied_partner(self):
+        mail = email(to=(ACCOUNT,), cc=(PARTNER,), body="The example clinic confirmed the Friday property tour.")
+        self.assertIn("/jobs/reply-drafts", self.posted(CONFIG, mail))
+        self.assertNotIn("/jobs/reply-drafts", self.posted(self.partner, mail))
 
 
 FILE_ROW = {"kind": "file_to_deal", "deal_id": DEAL, "confidence": .85, "evidence": BODY}
