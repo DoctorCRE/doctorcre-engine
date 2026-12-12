@@ -77,6 +77,7 @@ export function createCaptureHost(transport: CaptureTransport): CaptureHost {
 
 export function capturePanel(root: Document, host: CaptureHost, close: () => void) {
   const panel = root.createElement("div");
+  panel.className = "quick-capture";
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) => {
     const element = root.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -85,6 +86,7 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
   const button = (label: string, run: () => void) => {
     const control = make("button", label);
     control.type = "button";
+    control.className = "v2-btn v2-btn--quiet";
     control.addEventListener("click", run);
     return control;
   };
@@ -93,6 +95,7 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
 
   const aboutLabel = make("label", "About");
   const about = make("input");
+  about.className = "v2-field";
   about.value = host.active()?.name ?? "";
   aboutLabel.append(about);
   const wordsLabel = make("label", "Say or type a note, reminder or tasks");
@@ -102,10 +105,17 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
   wordsLabel.append(words);
   const review = make("button", "Review");
   review.type = "submit";
-  const form = make("form");
-  form.append(aboutLabel, wordsLabel, review, status, button("Cancel", close));
+  review.className = "v2-btn v2-btn--secondary";
+  const cancel = button("Cancel", close);
+  const footer = make("footer");
+  footer.className = "v2-pane-actions";
+  footer.append(cancel, review);
   const results = make("div");
-  panel.append(form, results);
+  const fields = make("div");
+  fields.append(aboutLabel, wordsLabel, status, results);
+  const form = make("form");
+  form.append(fields, footer);
+  panel.append(form);
 
   async function subjects(): Promise<CaptureSubjects | null> {
     const active = host.active();
@@ -122,16 +132,16 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
     });
     if (receipt === "open-step") {
       note.textContent = " You already have an open step for this record. Finish it before adding another.";
-      return;
+      return false;
     }
     if (!receipt) {
       note.textContent = " Could not save.";
-      return;
+      return false;
     }
     note.textContent = " Saved.";
-    if (!receipt.next_step_id) return;
+    if (!receipt.next_step_id) return true;
     const undo = undoRequest({ next_step_id: receipt.next_step_id, change_id: receipt.change_id ?? null });
-    if (!undo) return;
+    if (!undo) return true;
     const undoButton = button("Undo", async () => {
       undoButton.disabled = true;
       const outcome = await host.undo(undo).catch((error): "refused" => {
@@ -146,6 +156,7 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
       if (outcome === "undone") undoButton.remove();
     });
     row.append(undoButton);
+    return true;
   }
 
   function showProposals(proposals: CaptureProposal[], found: CaptureSubjects) {
@@ -161,8 +172,19 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
         proposal.kind !== "note" && proposal.kind !== "date_review" && proposal.due_on && `Due ${proposal.due_on}`,
         proposal.kind !== "note" && proposal.kind !== "date_review" && proposal.repeat_cadence?.replaceAll("_", " "),
       ].filter(Boolean);
-      row.append(include, make("strong", kindLabels[proposal.kind]), make("span", ` ${proposal.text}`));
+      const label = make("label");
+      label.append(include, make("strong", kindLabels[proposal.kind]), make("span", ` ${proposal.text}`));
+      row.append(label);
       if (detail.length) row.append(make("small", ` (${detail.join(", ")})`));
+      let due: HTMLInputElement | undefined;
+      if ("repeat_cadence" in proposal && proposal.repeat_cadence && !proposal.due_on) {
+        due = make("input");
+        due.type = "date";
+        due.className = "v2-field";
+        const dueLabel = make("label", "Due date");
+        dueLabel.append(due);
+        row.append(dueLabel);
+      }
       const file = make("input");
       file.type = "checkbox";
       if (proposal.kind === "private_reminder") {
@@ -170,8 +192,16 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
         fileLabel.prepend(file);
         row.append(make("small", " Only you see this."), fileLabel);
       }
+      const note = make("small");
+      row.append(note);
       list.append(row);
-      return { proposal, include, file, row };
+      const markSaved = () => {
+        include.checked = false;
+        include.disabled = true;
+        file.disabled = true;
+        if (due) due.disabled = true;
+      };
+      return { proposal, include, file, due, row, note, markSaved };
     });
     const picks = make("fieldset");
     if (found.status === "choose") {
@@ -191,24 +221,28 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
     }
     const save = make("button", "Save");
     save.type = "button";
+    save.className = "v2-btn v2-btn--primary";
     save.disabled = found.status === "choose";
     save.addEventListener("click", async () => {
       const subject = selectSubject(found, chosen);
       save.disabled = true;
+      review.disabled = true;
+      picks.disabled = true;
       // eslint-disable-next-line no-restricted-syntax -- Saves run once per typed line, in order, with no polling or re-read.
-      for (const { proposal, include, file, row } of rows) {
+      for (const { proposal, include, file, due, row, note, markSaved } of rows) {
         if (!include.checked) continue;
         const target: CaptureTarget | null =
           proposal.kind === "private_reminder" && file.checked && subject
             ? { scope: "record", subject }
             : defaultTarget(proposal, subject);
-        const note = make("small", "");
-        row.append(note);
         if (!target) {
           note.textContent = " Choose a record first.";
           continue;
         }
-        const plan = planSave(proposal, target);
+        const plan = planSave(
+          due?.value && "due_on" in proposal ? { ...proposal, due_on: due.value } : proposal,
+          target,
+        );
         if (plan.route === "none") note.textContent = " Kept private. Nothing was filed.";
         else if (plan.route === "needs-due-date") note.textContent = " Add a due date to repeat this.";
         else if (plan.route === "critical-date") {
@@ -216,10 +250,16 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
             target.scope === "record" && host.openCriticalDate(target.subject)
               ? " Opened the critical date form."
               : " Critical dates are saved on a deal.";
-        } else await saveRecord(plan, row, note);
+        } else if (await saveRecord(plan, row, note)) markSaved();
       }
+      save.disabled = rows.every(({ include }) => include.disabled);
+      picks.disabled = save.disabled;
+      review.disabled = rows.some(({ include }) => include.disabled);
+      about.readOnly = review.disabled;
+      words.readOnly = review.disabled;
     });
-    results.replaceChildren(list, ...(found.status === "choose" ? [picks] : []), save);
+    results.replaceChildren(list, ...(found.status === "choose" ? [picks] : []));
+    footer.replaceChildren(cancel, review, save);
   }
 
   form.addEventListener("submit", async (event) => {

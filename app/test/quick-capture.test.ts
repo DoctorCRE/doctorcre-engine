@@ -76,9 +76,9 @@ test("a private reminder is kept private unless the partner files it", async () 
   const again = mount({ find: async () => one });
   again.type("Twin Example Clinic", "Private: renew my example permit");
   await again.settle();
-  const file = again.panel.querySelector<HTMLInputElement>("label input[type=checkbox]");
+  const file = [...again.panel.querySelectorAll("label")].find((label) => label.textContent === "File on the record");
   assert.ok(file);
-  file.checked = true;
+  file.click();
   again.button("Save")?.click();
   await again.settle();
   assert.deepEqual(again.saved, [{ what: "renew my example permit", party_id: twins.parties[0]?.id }]);
@@ -132,6 +132,8 @@ test("a partial save retries only the repeating task after the partner adds its 
   assert.equal(saved.length, 1);
   assert.match(panel.textContent ?? "", /Add a due date/);
   assert.equal(save.disabled, false);
+  button("Review")?.click();
+  await settle();
   const note = field<HTMLInputElement>('[aria-label="Save note"]');
   assert.ok(note.disabled && !note.checked);
   field<HTMLInputElement>('input[type="date"]').value = "2031-02-03";

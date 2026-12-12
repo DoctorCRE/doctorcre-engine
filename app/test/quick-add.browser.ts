@@ -244,9 +244,13 @@ for (const [width, height] of [
       const name = "Example lease";
       const deals = ["one", "two"].map((id) => ({ id, name, phase: null, owner: "Joe" }));
       const text = JSON.stringify({ schema_version: "search.v1", deals, parties: [], files: [] });
-      await page.route("**/mcp", (route) => route.fulfill({ json: { result: { content: [{ type: "text", text }] } } }), {
-        times: 1,
-      });
+      await page.route(
+        "**/mcp",
+        (route) => route.fulfill({ json: { result: { content: [{ type: "text", text }] } } }),
+        {
+          times: 1,
+        },
+      );
       await capture.getByLabel("About").fill(name);
       await words.fill("Private: Check the draft\nTask: Call weekly");
       await capture.getByRole("button", { name: "Review" }).click();

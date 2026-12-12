@@ -455,6 +455,10 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
 .quick-add form .v2-pane-body { padding-inline: var(--space-4); }
 .quick-add form .v2-pane-body p { padding-inline: 0; }
 .quick-add form p:empty { display: none; }
+.quick-capture :is(label, input.v2-field, textarea, button.v2-btn) { min-block-size: max(44px, var(--touch)); }
+.quick-capture label { display: flex; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+.quick-capture label:has(.v2-field, textarea) { display: grid; gap: var(--space-1); margin-block-end: var(--space-2); }
+.quick-capture fieldset { min-inline-size: 0; }
 .quick-add textarea {
   display: block;
   box-sizing: border-box;
