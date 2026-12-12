@@ -139,9 +139,11 @@ function Track({
           aria-controls="dcc-playbook"
           style={{
             ...phaseStyle(phase.key),
-            ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
+            ...(phase.todoProgress.total
+              ? { "--dcc-progress": String(phase.todoProgress.done / phase.todoProgress.total) }
+              : {}),
           }}
-          data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
+          data-progress={phase.state === "active" && !phase.todoProgress.total ? "none" : undefined}
           title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
           onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
         >
@@ -450,7 +452,8 @@ function Playbook({
   useEffect(() => {
     if (listing) back.current?.focus();
   }, [listing]);
-  const percent = phase.total ? Math.round((phase.done.length / phase.total) * 100) : 0;
+  const { done, total } = phase.todoProgress;
+  const percent = total ? Math.round((done / total) * 100) : 0;
   const latest = phase.done.at(-1);
   let body: ReactNode;
   if (listing) {
@@ -522,9 +525,9 @@ function Playbook({
             <Icon name="chevron" />
           </button>
         </h2>
-        {phase.total > 0 && (
+        {total > 0 && (
           <span className="dcc-caption">
-            {phase.done.length} of {phase.total} done
+            {done} of {total} to-dos done
             <span className="dcc-meter">
               <i style={{ width: `${percent}%` }} />
             </span>
@@ -607,7 +610,7 @@ function StepsDrawer({ phases, focus, close }: { phases: PhaseView[]; focus: Tra
                 {phase.name}
                 {phase.meta && <span className="dcc-caption">{phase.meta}</span>}
               </h3>
-              {phase.total + phase.skipped.length > 0 ? (
+              {phase.active || phase.open.length || phase.done.length || phase.skipped.length ? (
                 <ul className="dcc-steps">
                   {phase.done.map((step) => (
                     <DrawerStep key={step.id} step={step} state="done" />
