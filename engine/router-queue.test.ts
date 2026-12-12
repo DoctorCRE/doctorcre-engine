@@ -274,3 +274,174 @@ test("the router queue includes sorted properties, offer rounds and tour outcome
 		].sort((a, b) => a.deal_id.localeCompare(b.deal_id)),
 	);
 });
+
+test("the router queue threads only mail the same mailbox holds, never another mailbox's filing", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const [owner, other, mine, theirs, current] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	const [mineDeal, theirDeal] = [randomUUID(), randomUUID()];
+	const mail = (id: string, at: string, sender: string) => `
+		insert into activity (id, kind, happened_at) values ('${id}', 'email', now() - interval '${at}');
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+		values ('${id}', '<${id}@example.test>', 'example-thread', '${sender}', 'Example plan', 'Example plan body.');`;
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example Partner'), ('${other}', 'person', 'Other Partner');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'example', true), ('${other}', 'other', true);
+		insert into deal (id, name, owner_user_id) values
+			('${mineDeal}', 'Example Elm Deal', '${owner}'), ('${theirDeal}', 'Example Maple Deal', '${other}');
+		${mail(mine, "3 hours", "client@example.net")}
+		${mail(theirs, "2 hours", "client@example.net")}
+		${mail(current, "1 hour", "client@example.net")}
+		insert into email_mailbox (activity_id, user_id) values
+			('${mine}', '${owner}'), ('${theirs}', '${other}'), ('${current}', '${owner}');
+		insert into activity_about (activity_id, deal_id) values
+			('${mine}', '${mineDeal}'), ('${theirs}', '${theirDeal}');
+		insert into activity_about (activity_id, party_id) values ('${current}', '${owner}');
+		commit;`);
+	const [status, body] = await save(
+		{ job: "mail_capture", for_user: "example" },
+		"router-queue",
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(body));
+	const emails = (body.emails as { activity_id: string; thread: unknown[] }[])
+		.filter((email) => email.activity_id === current)
+		.map((email) => email.thread);
+	assert.partialDeepStrictEqual(emails, [
+		[{ activity_id: mine, deal_id: mineDeal }],
+	]);
+	assert.equal(emails[0]?.length, 1);
+});
+
+test("the router queue ranks where a brand's third-site email could be filed and files nothing", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const [owner, brand, contact, mail] = Array.from({ length: 4 }, randomUUID);
+	const [elmDeal, mapleDeal, elmProperty, mapleProperty] = Array.from(
+		{ length: 4 },
+		randomUUID,
+	);
+	const body =
+		"Thanks for the update on 12 Elm St. We still need answers for 48 Maple Avenue. Example Smiles would also like a third location at 300 Cedar Road next spring.";
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values
+			('${owner}', 'person', 'Example Partner', null), ('${brand}', 'company', 'Example Smiles LLC', 'referral'),
+			('${contact}', 'person', 'Example Contact', null);
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'example', true);
+		insert into role (slug, label) values ('client', 'Client');
+		insert into party_role (party_id, role) values ('${brand}', 'client');
+		insert into deal (id, name, owner_user_id) values
+			('${elmDeal}', 'Example Smiles - Elm Street', '${owner}'),
+			('${mapleDeal}', 'Example Smiles - Maple Avenue', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${elmDeal}', '${brand}', 'client'), ('${mapleDeal}', '${brand}', 'client');
+		insert into property (id, address) values
+			('${elmProperty}', '12 Elm Street, Springfield'), ('${mapleProperty}', '48 Maple Ave, Springfield');
+		insert into deal_property (deal_id, property_id) values
+			('${elmDeal}', '${elmProperty}'), ('${mapleDeal}', '${mapleProperty}');
+		insert into activity (id, kind, happened_at) values ('${mail}', 'email', now() - interval '1 hour');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${mail}', '<${mail}@example.test>', 'contact@example.net', 'Third site', '${body}');
+		insert into email_mailbox (activity_id, user_id) values ('${mail}', '${owner}');
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${contact}');
+		commit;`);
+	const [status, answer] = await save(
+		{ job: "mail_capture", for_user: "example" },
+		"router-queue",
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(answer));
+	const [queued] = answer.emails as {
+		filing_choices: { kind: string; id: string | null; passage: string }[];
+		filing_review: boolean;
+		deals: unknown[];
+		about: unknown[];
+	}[];
+	assert.deepEqual(
+		queued?.filing_choices.map(({ kind, id, passage }) => [kind, id, passage]),
+		[
+			["deal", elmDeal, "Thanks for the update on 12 Elm St."],
+			["deal", mapleDeal, "We still need answers for 48 Maple Avenue."],
+			[
+				"new_engagement",
+				null,
+				"Example Smiles would also like a third location at 300 Cedar Road next spring.",
+			],
+		],
+	);
+	assert.equal(queued?.filing_review, true);
+	assert.deepEqual(queued?.deals, []);
+});
+
+test("the router queue ranks filing choices from what the sender wrote, not signatures or quoted history", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const [owner, contact, deal, property, signed, split, quoted, routine] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	const mail = (id: string, body: string, authored: string | null) => `
+		insert into activity (id, kind, happened_at) values ('${id}', 'email', now() - interval '1 hour');
+		insert into email (activity_id, message_id, sender, subject, body, authored, history)
+		values ('${id}', '<${id}@example.test>', 'contact@example.net', 'Update', '${body}',
+			${authored === null ? "null" : `'${authored}'`}, ${authored === null ? "null" : "'quoted'"});
+		insert into email_mailbox (activity_id, user_id) values ('${id}', '${owner}');
+		insert into activity_about (activity_id, party_id) values ('${id}', '${contact}');`;
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example Partner'), ('${contact}', 'person', 'Example Contact');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'example', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Elm Deal', '${owner}');
+		insert into property (id, address) values ('${property}', '12 Elm Street, Springfield');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
+		${mail(signed, "Thanks for the update on 12 Elm St.\n-- \nJane Doe\n500 Congress Ave, Suite 400", null)}
+		${mail(split, "Thanks for the update on 12 Elm St.\n> Our office is at 700 Birch Road", "Thanks for the update on 12 Elm St.")}
+		${mail(quoted, "Thanks for the update on 12 Elm St.\n\nOn Mon, Dec 1, 2026, Example Partner wrote:\n> Our office is at 700 Birch Road", null)}
+		${mail(routine, "Sounds good, thanks.", null)}
+		commit;`);
+	const [status, answer] = await save(
+		{ job: "mail_capture", for_user: "example" },
+		"router-queue",
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(answer));
+	const queued = new Map(
+		(
+			answer.emails as {
+				activity_id: string;
+				filing_choices: { kind: string; id: string | null }[];
+				filing_review: boolean;
+			}[]
+		).map((email) => [email.activity_id, email]),
+	);
+	for (const id of [signed, split, quoted]) {
+		assert.deepEqual(
+			queued.get(id)?.filing_choices.map(({ kind, id }) => [kind, id]),
+			[["deal", deal]],
+		);
+		assert.equal(queued.get(id)?.filing_review, false);
+	}
+	assert.deepEqual(queued.get(routine)?.filing_choices, []);
+	assert.equal(queued.get(routine)?.filing_review, false);
+});

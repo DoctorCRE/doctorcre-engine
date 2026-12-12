@@ -1,8 +1,14 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql } from "kysely";
 import { z } from "zod";
+import {
+	needsFilingReview,
+	rankFilingChoices,
+} from "./activity/link-ladder.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
+import { sourceInMailbox } from "./home-email-thread.ts";
+import { beforeEmailHistory } from "./leads/email-intake.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import { isUuid } from "./request-shape.ts";
@@ -17,6 +23,70 @@ const queueQuery = z.strictObject({
 	limit: pagingNumber.pipe(z.int().min(1).max(200)).default(25),
 	after: z.string().refine(isUuid).optional(),
 });
+
+const queuedDeals = z.array(
+	z.object({
+		deal_id: z.string(),
+		name: z.string(),
+		client_name: z.string().nullable(),
+		properties: z.array(
+			z.object({ address: z.string().nullable(), name: z.string().nullable() }),
+		),
+	}),
+);
+const queuedText = z.object({
+	subject: z.string(),
+	body: z.string(),
+	authored: z.string().nullable(),
+});
+
+const SIGNATURE_TAIL_LINES = 8;
+const closing =
+	/^(?:--|(?:thanks|thank you|best|best regards|kind regards|regards|sincerely|cheers)[,.!]?|sent from my .*)$/i;
+
+// A sign-off address is the sender's office, not a site the email is about.
+function beforeSignature(text: string) {
+	const lines = text.split("\n");
+	const cut = lines.findIndex((line, index) => {
+		const mark = line.trim();
+		return (
+			mark === "--" ||
+			(closing.test(mark) && lines.length - index <= SIGNATURE_TAIL_LINES)
+		);
+	});
+	return cut < 0 ? text : lines.slice(0, cut).join("\n");
+}
+
+// Ranked places to file each email, so a router that cannot pick one never files by guess.
+function withFilingChoices(answer: JsonObject): JsonObject {
+	const deals = queuedDeals.safeParse(answer.open_deals);
+	if (!deals.success || !Array.isArray(answer.emails)) return answer;
+	return {
+		...answer,
+		emails: answer.emails.map((email) => {
+			const text = queuedText.safeParse(email);
+			if (
+				!text.success ||
+				typeof email !== "object" ||
+				!email ||
+				Array.isArray(email)
+			)
+				return email;
+			const { authored, ...queued } = email;
+			const filing_choices = rankFilingChoices({
+				text: `${text.data.subject}\n${beforeSignature(text.data.authored ?? beforeEmailHistory(text.data.body))}`,
+				deals: deals.data,
+				vendors: [],
+				leads: [],
+			});
+			return {
+				...queued,
+				filing_choices,
+				filing_review: needsFilingReview(filing_choices),
+			};
+		}),
+	};
+}
 
 export const routerQueue = new Hono<NextSaveEnv>().get(
 	"/router-queue",
@@ -96,7 +166,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
       where dp.deal_id = d.id) prop on true
     where coalesce(ph.phase, '') not in ('closed', 'dead')
    ), queued_mail as (
-    select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body
+    select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body, e.authored
     from email_mailbox m join email e using (activity_id) join activity a on a.id = e.activity_id
     where m.user_id = ${user.id}::uuid and m.changed_at >= now() - ${days} * interval '1 day'
      and a.happened_at between now() - interval '30 days' and now()
@@ -110,6 +180,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     from activity old join email prior on prior.activity_id = old.id
     join activity_about aa on aa.activity_id = old.id and aa.deal_id is not null
     join page current_mail on old.happened_at < current_mail.happened_at
+     and ${sourceInMailbox(sql.ref("old.id"), user.id)}
      and (prior.conversation_id = current_mail.conversation_id or
       (prior.conversation_id is null and current_mail.conversation_id is null
        and old.happened_at >= current_mail.happened_at - interval '30 days'
@@ -144,7 +215,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
    ), queued as (
     select e.id, e.happened_at, jsonb_build_object('activity_id', e.id, 'message_id', e.message_id,
      'happened_at', e.happened_at, 'outgoing', exists (select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender),
-     'mailbox_user', ${userSlug}::text, 'subject', e.subject, 'body', e.body, 'conversation_id', e.conversation_id,
+     'mailbox_user', ${userSlug}::text, 'subject', e.subject, 'body', e.body, 'authored', e.authored, 'conversation_id', e.conversation_id,
      'lead_source', exists (select from lead_email_source s where s.activity_id = e.id),
      'sender', p.sender, 'recipients', p.recipients,
      'about', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('deal_id', deal_id, 'party_id', party_id, 'property_id', property_id))) from activity_about where activity_id = e.id), '[]'),
@@ -170,7 +241,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     'next_cursor', case when (select count(*) from queued_mail) > ${limit} then (select id from page order by happened_at desc, id desc limit 1) end) as answer`.execute(
 						tx,
 					);
-					return rows[0]?.answer ?? {};
+					return withFilingChoices(rows[0]?.answer ?? {});
 				}),
 			);
 		} catch (error) {
