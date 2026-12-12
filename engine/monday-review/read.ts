@@ -134,7 +134,7 @@ function reviewFacts(week: string) {
 			left join lateral (
 				select s.hold_until, owner.slug as owner
 				from next_step s join app_user owner on owner.id = s.owner_party_id
-				where s.deal_id = i.deal_id and ${dealStepCondition}
+				where (s.deal_id = i.deal_id or s.party_id = i.party_id) and ${dealStepCondition}
 				order by s.created_at desc, s.id desc limit 1
 			) step on true
 			left join lateral (
@@ -144,7 +144,7 @@ function reviewFacts(week: string) {
 			left join lateral (
 				select jsonb_build_object('ask_id', ask.id, 'from', author.slug, 'what', s.what, 'due_on', s.due_on) as handoff
 				from partner_ask ask
-				join next_step s on s.id = ask.step_id and s.status = 'open'
+				join next_step s on s.id = ask.step_id and s.status = 'open' and s.owner_party_id = ask.recipient_id
 				join app_user author on author.id = ask.author_id
 				where ask.resolved_at is null
 					and (ask.deal_id = i.deal_id or ask.party_id = i.party_id)

@@ -574,8 +574,16 @@ test("plain Add deal takes an active prospect's place and carries its review mar
 
 const reviewWeek = "2026-12-07";
 const lastReview = "2026-12-02T15:00:00Z";
-const [watched, held, handed, lostLater, ownEmail, dellEmailA, dellEmailB] =
-	Array.from({ length: 7 }, randomUUID);
+const [
+	watched,
+	held,
+	handed,
+	lostLater,
+	ownEmail,
+	dellEmailA,
+	dellEmailB,
+	retaken,
+] = Array.from({ length: 8 }, randomUUID);
 const [meeting, privateEmail, privateTalk, ownEmailStep] = Array.from(
 	{ length: 4 },
 	randomUUID,
@@ -589,16 +597,18 @@ async function seedWeekSeven() {
 			('${watched}', 'Example Watched Deal', '${joeId}', '2026-11-20'),
 			('${held}', 'Example Held Deal', '${joeId}', '2026-11-20'),
 			('${handed}', 'Example Handed Deal', '${joeId}', '2026-11-20'),
-			('${lostLater}', 'Example Lost Deal', '${dellId}', '2026-11-20');
+			('${lostLater}', 'Example Lost Deal', '${dellId}', '2026-11-20'),
+			('${retaken}', 'Example Retaken Deal', '${joeId}', '2026-11-20');
 		insert into deal_party (deal_id, party_id, role)
 			select id, '${localClient}'::uuid, 'client' from deal
-			where id in ('${watched}', '${held}', '${handed}', '${lostLater}');
+			where id in ('${watched}', '${held}', '${handed}', '${lostLater}', '${retaken}');
 		alter table deal_phase_change disable trigger stamp_change;
 		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_user_id, reason) values
 			('${watched}', 'pending', '2026-11-20', '2026-11-20', '${joeId}', null),
 			('${watched}', 'research', '2026-12-04 10:00Z', '2026-12-04 10:00Z', '${joeId}', null),
 			('${held}', 'pending', '2026-11-20', '2026-11-20', '${joeId}', null),
 			('${handed}', 'pending', '2026-11-20', '2026-11-20', '${joeId}', null),
+			('${retaken}', 'pending', '2026-11-20', '2026-11-20', '${joeId}', null),
 			('${lostLater}', 'pending', '2026-11-20', '2026-11-20', '${dellId}', null),
 			('${lostLater}', 'dead', '2026-12-09 15:00Z', '2026-12-09 15:00Z', '${dellId}', 'Example stopped');
 		alter table deal_phase_change enable trigger stamp_change;
@@ -733,6 +743,49 @@ test("a handoff with a due date shows the covering partner the task and nothing 
 			?.handoff,
 		null,
 	);
+});
+
+test("taking a handed step back clears the handoff and the ball for the former recipient", async () => {
+	const [status, step] = await save(joe, "next-steps", {
+		...key(),
+		deal_id: retaken,
+		what: "Send the lease abstract",
+		owner: "dell",
+	});
+	assert.equal(status, 201, JSON.stringify(step));
+	const forDell = async () =>
+		(await items(dell, reviewWeek)).find((item) => item.deal_id === retaken);
+	assert.partialDeepStrictEqual((await forDell())?.handoff, {
+		ask_id: step.partner_ask_id,
+		from: "joe",
+	});
+	assert.equal((await forDell())?.ball, "dell");
+	const {
+		rows: [seen],
+	} = await db.query(
+		`select max(id) as id from change
+		where table_name = 'next_step' and record = jsonb_build_object('id', $1::uuid)`,
+		[step.next_step_id],
+	);
+	const [taken] = await save(joe, `next-steps/${step.next_step_id}/take`, {
+		...key(),
+		base_version: Number(seen.id),
+	});
+	assert.equal(taken, 200);
+	assert.equal((await forDell())?.handoff, null);
+	assert.equal((await forDell())?.ball, "joe");
+});
+
+test("a prospect's open step gives its ball and its hold blocker", async () => {
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into next_step (party_id, owner_party_id, what, hold_until)
+			values ('${newLead}', '${dellId}', 'Wait for the lease', '2099-01-01');
+		commit;`);
+	const prospect = (await items(joe, reviewWeek)).find(
+		(item) => item.party_id === newLead,
+	);
+	assert.equal(prospect?.ball, "dell");
+	assert.deepEqual(prospect?.blocker, { kind: "held", until: "2099-01-01" });
 });
 
 test("a converted prospect keeps the previous review as its baseline and the carried mark", async () => {
