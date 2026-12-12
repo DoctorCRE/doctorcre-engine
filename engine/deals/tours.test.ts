@@ -648,3 +648,122 @@ test("copy the saved date and stops with current property details and no notes",
 	);
 	assert.equal(await statusOf(partner, `${path}/${created.id}/stop-list`), 404);
 });
+
+async function debriefFixture() {
+	const [visitNote, skippedNote, revision] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	const [, plan] = await save(owner, otherPath, {
+		...draft(),
+		notes: "Bring floor plans",
+		stops: [{ address: "81 Example Row" }, { address: "82 Example Row" }],
+	});
+	assert.ok(Array.isArray(plan.stops));
+	const [first, second] = plan.stops;
+	const tour = `${otherPath}/${plan.id}`;
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_property (deal_id, property_id) values
+			('${otherDeal}', '${first.property_id}'), ('${otherDeal}', '${second.property_id}'), ('${deal}', '${first.property_id}');
+		insert into portal_property_reaction (deal_id, property_id, party_id, reaction, note, tags) values
+			('${otherDeal}', '${second.property_id}', '${joe}', 'love', 'Skipped favorite', '{}'),
+			('${otherDeal}', '${first.property_id}', '${dell}', 'pass', 'Few spaces', '{Parking}'),
+			('${deal}', '${first.property_id}', '${joe}', 'love', 'Another deal', '{}');
+		insert into portal_tour_revision (id, tour_plan_id, plan_revision, itinerary) values
+			('${revision}', '${plan.id}', 1, '{"stops":[{"property_id":"${second.property_id}"},{"property_id":"${first.property_id}"}]}');
+		insert into portal_tour_response (tour_revision_id, party_id, response, stop_notes) values
+			('${revision}', '${joe}', 'confirmed', '{"1":"Skipped note","2":"Check access"}');
+		insert into activity (id, kind, happened_at, summary) values
+			('${visitNote}', 'note', '2026-12-02 18:00Z', 'Measure entry'),
+			('${skippedNote}', 'note', '2026-12-02 18:00Z', 'Skipped visit');
+		insert into activity_about (activity_id, deal_id, property_id) values
+			('${visitNote}', '${otherDeal}', null), ('${visitNote}', null, '${first.property_id}'),
+			('${skippedNote}', '${otherDeal}', null), ('${skippedNote}', null, '${second.property_id}');
+		commit;`);
+	const [status] = await save(owner, `${tour}/complete`, {
+		...key(),
+		revision: plan.revision,
+		happened_at: "2026-12-02T17:00:00Z",
+		visited_stops: [
+			{ property_id: first.property_id },
+			{ property_id: first.property_id },
+		],
+	});
+	assert.equal(status, 200);
+	const endpoint = `${tour}/debrief`;
+	async function read(query = "") {
+		const [status, recap] = await save(partner, endpoint + query, {}, "GET");
+		assert.equal(status, 200);
+		assert.ok(Array.isArray(recap.stops));
+		return recap.stops;
+	}
+	return {
+		endpoint,
+		read,
+		propertyId: first.property_id,
+		skippedId: second.property_id,
+	};
+}
+
+test("skipped stops have no evidence even with a favorite, a note and a published itinerary", async () => {
+	const { read, propertyId, endpoint } = await debriefFixture();
+	const stops = await read();
+	assert.deepEqual(
+		stops.map((stop) => stop.property_id),
+		[propertyId],
+	);
+	assert.doesNotMatch(JSON.stringify(stops), /Skipped|Another deal/);
+	assert.equal(await statusOf(owner, endpoint.replace(otherPath, path)), 404);
+	assert.equal(await statusOf(owner, `${path}/${planned}/debrief`), 404);
+	assert.equal(await statusOf({ job: "agent" }, endpoint), 404);
+});
+
+test("a pass keeps another respondent's favorite on the shortlist and flags disagreement", async () => {
+	const { read, propertyId } = await debriefFixture();
+	await db.query(`insert into portal_property_reaction (deal_id, property_id, party_id, reaction)
+		values ('${otherDeal}', '${propertyId}', '${joe}', 'love')`);
+	const [stop] = await read();
+	assert.equal(stop.fit, "Mixed feedback");
+	assert.equal(stop.next_round, "shortlist");
+	assert.deepEqual(stop.reactions, [
+		{ respondent: "Alex Example", reaction: "love", note: null, tags: [] },
+		{
+			respondent: "Blair Example",
+			reaction: "pass",
+			note: "Few spaces",
+			tags: ["Parking"],
+		},
+	]);
+	assert.match(stop.broker_question, /Parking/);
+});
+
+test("repeated notes and reactions stay with one visit, using the respondent's published stop order", async () => {
+	const { read, propertyId } = await debriefFixture();
+	const duplicate = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at, summary) values ('${duplicate}', 'note', '2026-12-02 18:01Z', 'Measure entry');
+		insert into activity_about (activity_id, deal_id, property_id) values
+			('${duplicate}', '${otherDeal}', null), ('${duplicate}', null, '${propertyId}');
+		update portal_property_reaction set reaction = 'love' where property_id = '${propertyId}' and deal_id = '${otherDeal}';
+		commit;`);
+	const stops = await read();
+	assert.equal(stops.length, 1);
+	assert.deepEqual(stops[0].notes, [
+		{ respondent: null, note: "Measure entry" },
+		{ respondent: "Alex Example", note: "Check access" },
+	]);
+	assert.equal(stops[0].next_round, "rfp");
+});
+
+test("only an explicit drop removes a visited option from the draft, leaving the evidence intact", async () => {
+	const { read, propertyId, skippedId, endpoint } = await debriefFixture();
+	const [kept] = await read();
+	assert.equal(kept.next_round, "shortlist");
+	assert.match(kept.follow_up, /before dropping/);
+	const [dropped] = await read(`?drop=${propertyId}`);
+	assert.equal(dropped.next_round, "drop");
+	assert.deepEqual(dropped.reactions, kept.reactions);
+	assert.deepEqual(await read(), [kept]);
+	assert.equal(await statusOf(owner, `${endpoint}?drop=${skippedId}`), 400);
+});

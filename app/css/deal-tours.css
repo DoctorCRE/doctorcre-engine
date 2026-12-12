@@ -69,6 +69,14 @@
 .deal-past-tours h4 { margin: 0 0 var(--space-1); font-size: var(--font-size-body); }
 .deal-past-tours ol { margin: 0; padding-inline-start: var(--space-4); color: var(--fg-2); }
 
+.tour-debrief { margin-block-start: var(--space-2); overflow-wrap: anywhere; }
+.tour-debrief > div { display: grid; justify-items: start; gap: var(--space-2); }
+.tour-debrief ol { width: 100%; }
+.tour-debrief li { padding-block: var(--space-2); border-block-start: 1px solid var(--line-1); }
+.tour-debrief li > * { margin-block-start: var(--space-1); }
+.tour-debrief strong { color: var(--fg-1); }
+.tour-debrief [role="status"]:empty { display: none; }
+
 /* The tour being planned: numbered stops, each with its move and remove buttons on the same line. */
 #workspace-tours .tour-editor .tour-fields { max-inline-size: none; }
 #workspace-tours .tour-stops { counter-reset: stop; list-style: none; margin: 0; padding: 0; }
