@@ -114,6 +114,18 @@ test('settled undated dates leave the row too',()=>{
   assert.equal(Boolean(tile),status==='open',status);
  }
 });
+test('an obsolete offer expiry stays reviewable with its source and cannot be confirmed', () => {
+ const id = '00000000-0000-4000-8000-0000000000d2';
+ const date = { id, kind: 'loi_expiry', due_on: '2026-10-09', status: 'proposed', source_reference: 'Offer round 1' };
+ for (const review_reason of ['superseded', 'conflict']) {
+  const value = { deal: detail.deal, critical_dates: [{ ...date, review_reason }] };
+  const tile = new JSDOM(renderCriticalDates(value, now, true)).window.document.querySelector(`[data-date-id="${id}"]`);
+  assert.equal(tile.querySelector('[value="confirm"]'), null);
+  assert.ok(tile.querySelector('[data-date-ask="dropped"]'));
+  assert.match(tile.textContent, /Offer round 1/);
+  assert.match(tile.textContent, /Review/i);
+ }
+});
 test('a proposed date keeps its count beside Confirm and turns amber within a week',()=>{
  const id='00000000-0000-4000-8000-0000000000d1';
  const value={deal:detail.deal,critical_dates:[{id,kind:'loi_expiry',due_on:'2026-10-09',status:'proposed'}]};

@@ -22,6 +22,7 @@ import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
 import { asText, type Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
+import { currentDateSource } from "./date-review.ts";
 import { readCalendarDateWarnings } from "./date-warnings.ts";
 import { selectOpenDeals } from "./next-read.ts";
 
@@ -116,6 +117,7 @@ export async function readNextCalendarDates(
 				.as("status"),
 		])
 		.where("cd.status", "in", ["open", "proposed"])
+		.where(sql<boolean>`(cd.status = 'open' or ${currentDateSource})`)
 		.distinct()
 		.orderBy("due_on")
 		.orderBy("cd.id")

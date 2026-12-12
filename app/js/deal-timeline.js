@@ -53,6 +53,16 @@ export function countdown(date, now = Date.now()) {
 }
 const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 const spanText = days => days > 60 ? plural(Math.round(days / 30.4), 'month') : plural(days, 'day');
+function dateReview(date) {
+  if (date.review_reason === 'conflict') return 'Review the confirmed date before accepting this proposal.';
+  if (date.review_reason === 'overdue') return 'Review this overdue proposal before confirming.';
+  if (date.review_reason === 'superseded') return date.status === 'proposed'
+    ? 'Review the newer terms. This proposal no longer applies.'
+    : 'Review the changed terms. This confirmed date stays active until resolved.';
+  return '';
+}
+const canConfirm = date => date.review_reason !== 'superseded' && date.review_reason !== 'conflict';
+
 export function dealTimeline(detail, now = Date.now(), dateDecisions = false) {
   const entryByPhase = new Map();
   for (const [phase, value] of Object.entries(detail.deal.phase_started_on || {})) {
@@ -75,7 +85,8 @@ export function dealTimeline(detail, now = Date.now(), dateDecisions = false) {
     const kindLabel = criticalDateLabel(row.kind, definition);
     return {dateState:calendarDay(value) ? 'dated' : value == null || value === '' ? 'missing' : 'invalid',id:row.id || `date-${i}`,kind:definition?.kind || row.kind,label:namedOther || kindLabel || row.label || 'Date',
       day:calendarDay(value),original:namedOther ? '' : original,
-      evidence:row.source || '',status:row.status,deadline:Boolean(definition?.deadline)};
+      evidence:row.source_reference || row.source || '',status:row.status,
+      ...(row.review_reason && { review_reason: row.review_reason }),deadline:Boolean(definition?.deadline)};
   });
   // Co-located dates share a card, preserving every original and status.
   const grouped = new Map();
@@ -84,7 +95,7 @@ export function dealTimeline(detail, now = Date.now(), dateDecisions = false) {
     const key = dateDecisions && isSavedDate(row) ? row.id
       : JSON.stringify([row.kind, row.day, row.status || '', row.kind === 'other' ? row.original || row.label : null]);
     const existing = grouped.get(key);
-    const references = [row.original,row.evidence].filter(Boolean);
+    const references = [dateReview(row),row.original,row.evidence].filter(Boolean);
     if (existing) existing.references.push(...references);
     else grouped.set(key,{...row,references});
   }
@@ -106,14 +117,14 @@ function dateDecisionsHtml(date) {
   const open = date.status === 'open';
   const proposed = date.status === 'proposed';
   return open || proposed ? `
-    <form id="${esc(dateFormId(date.id))}" data-date-decision="${esc(date.id)}">
+    <form id="${esc(dateFormId(date.id))}" data-date-decision="${esc(date.id)}"${proposed ? ' data-proposal="true"' : ''}>
       <div class="date-reason" hidden>
         <label>Reason <input name="reason" required maxlength="1000" data-detail-focus="date-reason:${esc(date.id)}"></label>
         <button type="submit" class="btn"></button>
         <button type="button" class="btn btn-quiet" data-date-ask="">Cancel</button>
       </div>
       <div class="date-actions">
-        ${proposed ? '<button type="submit" class="btn" value="confirm" formnovalidate>Confirm</button>' : dateAsk('done')}
+        ${open ? dateAsk('done') : canConfirm(date) ? '<button type="submit" class="btn" value="confirm" formnovalidate>Confirm</button>' : ''}
         ${dateAsk('dropped')}
         ${open ? dateAsk('passed') : ''}
       </div>
@@ -141,7 +152,7 @@ function tileDay(day, now) {
 function dateTile(d, body, { proposed = false, panel }) {
   const panelId = `critical-date-${d.id}`;
   return `<article class="critical-date" data-date-id="${esc(d.id)}" data-state="${body.state}">
-    <h3><button type="button" class="date-open" popovertarget="${esc(panelId)}" data-detail-focus="date-open:${esc(d.id)}">${esc(d.label)}</button>${proposed ? '<span class="date-proposed">proposed</span>' : ''}</h3>
+    <h3><button type="button" class="date-open" popovertarget="${esc(panelId)}" data-detail-focus="date-open:${esc(d.id)}">${esc(d.label)}</button>${d.review_reason ? '<span class="date-proposed">Review</span>' : proposed ? '<span class="date-proposed">proposed</span>' : ''}</h3>
     ${body.html}
     <div popover id="${esc(panelId)}" class="date-panel" role="dialog" aria-label="${esc(d.label)}">${panel}</div></article>`;
 }
@@ -158,7 +169,7 @@ function datedTile(d, now, dateDecisions) {
   const count = countdown(d, now);
   const day = `<time datetime="${esc(d.day)}">${esc(tileDay(d.day, now))}</time>`;
   const until = `<strong data-countdown="${esc(d.day)}" data-deadline="${Boolean(d.deadline)}" data-date-status="${esc(d.status || '')}">${esc(count.text)}</strong>`;
-  const confirm = proposed ? `<button type="submit" class="btn date-confirm" form="${esc(dateFormId(d.id))}" value="confirm" formnovalidate>Confirm</button>` : '';
+  const confirm = proposed && canConfirm(d) ? `<button type="submit" class="btn date-confirm" form="${esc(dateFormId(d.id))}" value="confirm" formnovalidate>Confirm</button>` : '';
   return dateTile(d, { state: count.state, html: `<p>${day}<span>${until}${confirm}</span></p>` },
     { proposed, panel: datePanel(d, decided && DATE_STATES.get(d.status), decided) });
 }
@@ -451,7 +462,7 @@ const dateAskNode = (el, resolution) => el("button", { "type": "button", "class"
 function dateDecisionNodes(el, date) {
   const open = date.status === 'open';
   const proposed = date.status === 'proposed';
-  return open || proposed ? el("form", { "id": dateFormId(date.id), "data-date-decision": date.id },
+  return open || proposed ? el("form", { "id": dateFormId(date.id), "data-date-decision": date.id, "data-proposal": proposed ? "true" : null },
     el("div", { "class": "date-reason", "hidden": "" },
       el("label", null,
         "Reason ",
@@ -462,7 +473,7 @@ function dateDecisionNodes(el, date) {
     ),
     el("div", { "class": "date-actions" },
       "\n        ",
-      proposed ? el("button", { "type": "submit", "class": "btn", "value": "confirm", "formnovalidate": "" }, "Confirm") : dateAskNode(el, 'done'),
+      open ? dateAskNode(el, 'done') : canConfirm(date) ? el("button", { "type": "submit", "class": "btn", "value": "confirm", "formnovalidate": "" }, "Confirm") : '',
       "\n        ",
       dateAskNode(el, 'dropped'),
       "\n        ",
@@ -477,7 +488,7 @@ function dateTileNode(el, d, body, { proposed = false, panel }) {
   return el("article", { "class": "critical-date", "data-date-id": d.id, "data-state": body.state },
     el("h3", null,
       el("button", { "type": "button", "class": "date-open", "popovertarget": panelId, "data-detail-focus": `date-open:${d.id}` }, d.label),
-      proposed ? el("span", { "class": "date-proposed" }, "proposed") : '',
+      proposed || d.review_reason ? el("span", { "class": "date-proposed" }, d.review_reason ? "Review" : "proposed") : '',
     ),
     "\n    ",
     body.content,
@@ -496,7 +507,7 @@ function datedTileNode(el, d, now, dateDecisions) {
   const count = countdown(d, now);
   const day = el("time", { "datetime": d.day }, tileDay(d.day, now));
   const until = el("strong", { "data-countdown": d.day, "data-deadline": Boolean(d.deadline), "data-date-status": d.status || '' }, count.text);
-  const confirm = proposed ? el("button", { "type": "submit", "class": "btn date-confirm", "form": dateFormId(d.id), "value": "confirm", "formnovalidate": "" },
+  const confirm = proposed && canConfirm(d) ? el("button", { "type": "submit", "class": "btn date-confirm", "form": dateFormId(d.id), "value": "confirm", "formnovalidate": "" },
     "Confirm",
   ) : '';
   return dateTileNode(el, d, { state: count.state, content: el("p", null, day, el("span", null, until, confirm)) },

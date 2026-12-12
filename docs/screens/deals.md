@@ -125,3 +125,7 @@ The deal page opens the Workflow playbook tab with that deal’s progress and a 
 ### Wiring
 
 Use the [deal read and save implementation](../../engine/deals/) for the current paths and response shapes.
+
+### Review changed deadline sources
+
+The timeline identifies the originating offer round or lease version. Compare an overdue proposal with the signed source. A superseded source or conflicting confirmed date blocks confirmation. Review the old date before dropping it. A proposed date that another partner has confirmed needs a fresh decision. Renewals bring forward supported lease dates as proposals.

@@ -15,6 +15,7 @@ import {
 	criticalDateLabel,
 	type WorkflowPlan,
 } from "./checklist.ts";
+import { dateReviewReason, dateSourceReference } from "./date-review.ts";
 import { forecastAttention, forecastDateKinds, planOf } from "./plan.ts";
 import type { EvidenceRow } from "./step-evidence.ts";
 
@@ -68,6 +69,8 @@ export const criticalDatesOf = (
 			asText(eb.ref("cd.due_on")).as("due_on"),
 			"cd.note",
 			"cd.source",
+			dateReviewReason.as("review_reason"),
+			dateSourceReference.as("source_reference"),
 			eb
 				.case()
 				.when("cd.status", "=", "done")

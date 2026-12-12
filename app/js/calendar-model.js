@@ -336,7 +336,7 @@ export async function readCalendar(client, {
       const detail = await getDeal(deal.id);
       if (!Array.isArray(detail?.critical_dates)) throw new Error("critical_dates unreadable");
       const read = criticalDateEntries(deal, {
-        critical_dates: detail.critical_dates.filter(row => row?.status === "open" || row?.status === "proposed"),
+        critical_dates: detail.critical_dates.filter(row => row?.status === "open" || (row?.status === "proposed" && row.review_reason !== "superseded")),
       });
       const asDate = row => ({ ...row, owner: deal.owner, type: "date", records: [dealRecord(deal.id, row.deal_name)] });
       entries.push(...read.entries.map(asDate));

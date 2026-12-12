@@ -396,6 +396,7 @@ export type CriticalDateAddRequest = DealSaveRequest & {
 	note?: NullableText;
 };
 export type CriticalDateResolveRequest = DealSaveRequest & {
+	expected_status?: "proposed" | "open";
 	resolution: (typeof CRITICAL_DATE_RESOLUTIONS)[number];
 	reason: string;
 };

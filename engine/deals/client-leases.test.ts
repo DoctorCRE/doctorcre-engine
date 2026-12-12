@@ -124,6 +124,15 @@ test("lists the selected client's leases with the latest expiration and accepts 
 			reason: "renewal",
 		});
 		assert.equal(status, 201, JSON.stringify(body));
+		if (lease_id === signedLease) {
+			const dates = await db.query(
+				"select kind, due_on::text, status from critical_date where deal_id = $1 order by kind",
+				[body.deal_id],
+			);
+			assert.deepEqual(dates.rows, [
+				{ kind: "lease_end", due_on: "2031-06-01", status: "proposed" },
+			]);
+		}
 	}
 });
 

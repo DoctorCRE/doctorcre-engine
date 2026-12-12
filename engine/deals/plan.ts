@@ -1,4 +1,5 @@
 import type { WorkflowPlan } from "./checklist.ts";
+import type { DateReview } from "./date-review.ts";
 import type { SettledStep } from "./step-evidence.ts";
 
 const PHASES = [
@@ -85,6 +86,8 @@ type PlanFacts = {
 		label: string;
 		due_on: string | null;
 		status: string;
+		review_reason?: DateReview | null;
+		source_reference?: string | null;
 	}[];
 	lengths: Record<string, number>;
 	own_dates?: Record<string, string>;
@@ -471,7 +474,12 @@ export function planOf(facts: PlanFacts) {
 			const before = todo(FOLLOWS.get(date.kind) ?? "");
 			const end = expectedEnd(before);
 			const at_risk = Boolean(
-				date.status !== "cleared" && end && end > date.due_on,
+				date.status !== "cleared" &&
+					!(
+						date.status === "proposed" && date.review_reason === "superseded"
+					) &&
+					end &&
+					end > date.due_on,
 			);
 			const id = `critical-date:${date.id}`;
 			if (before) arrows.push({ from: before.id, to: id, at_risk });
@@ -482,6 +490,10 @@ export function planOf(facts: PlanFacts) {
 				label: date.label,
 				on: date.due_on,
 				status: date.status,
+				...(date.review_reason && { review_reason: date.review_reason }),
+				...(date.source_reference && {
+					source_reference: date.source_reference,
+				}),
 				at_risk,
 			};
 		});
@@ -544,7 +556,7 @@ export function forecastAttention(
 		return null;
 	const risk = plan.rows
 		.filter((row) => row.kind === "critical_date")
-		.filter((row) => row.at_risk)
+		.filter((row) => row.status === "open" && row.at_risk)
 		.sort((a, b) => a.on.localeCompare(b.on) || a.id.localeCompare(b.id))[0];
 	if (!entered || entered > facts.today || !risk) return null;
 	let first = 0;

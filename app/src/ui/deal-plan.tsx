@@ -718,7 +718,12 @@ function PlanScreen(props: Inputs) {
     selectedFacts.status !== "cleared" &&
     selected &&
     (edit === "drop" || edit === "done")
-      ? { rowId: selected.id, id: selectedFacts.id, resolution: edit === "drop" ? "dropped" : "done" }
+      ? {
+          rowId: selected.id,
+          id: selectedFacts.id,
+          status: selectedFacts.status,
+          resolution: edit === "drop" ? "dropped" : "done",
+        }
       : undefined;
   const confirmation = reset ? "reset" : criticalEdit?.resolution;
   useLayoutEffect(() => {
@@ -754,7 +759,11 @@ function PlanScreen(props: Inputs) {
         if (reason)
           void update(
             `critical-dates/${criticalEdit.id.slice(14)}/resolve`,
-            { resolution: criticalEdit.resolution, reason },
+            {
+              resolution: criticalEdit.resolution,
+              reason,
+              ...(criticalEdit.status === "proposed" && { expected_status: "proposed" }),
+            },
             criticalEdit.resolution === "dropped" ? "Critical date dropped." : "Critical date marked done.",
           );
       }}
@@ -812,6 +821,22 @@ function PlanScreen(props: Inputs) {
       <h3>{selected.name}</h3>
       <p>{selected.kind === "step" ? selected.owner : PHASES[selected.phase]}</p>
       {selectedDate && <p>{selectedDate}</p>}
+      {selectedFacts?.kind === "critical_date" && (
+        <>
+          {selectedFacts.source_reference && <p>{selectedFacts.source_reference}</p>}
+          {selectedFacts.review_reason === "overdue" && <p>Review this overdue proposal before confirming.</p>}
+          {selectedFacts.review_reason === "conflict" && (
+            <p>Resolve the existing confirmed date before accepting this proposal.</p>
+          )}
+          {selectedFacts.review_reason === "superseded" && (
+            <p>
+              {selectedFacts.status === "open"
+                ? "The source changed. This confirmed date stays active until resolved."
+                : "This proposal no longer applies. Review the newer terms."}
+            </p>
+          )}
+        </>
+      )}
       {selected.kind === "todo" && selected.note && <p>{selected.note}</p>}
       {selectedTodo && <TodoProof row={selectedTodo} today={today} />}
       {props.mode === "plan" && props.openWorkflow?.items.has(selected.id) && selected.kind === "todo" && (
@@ -858,7 +883,9 @@ function PlanScreen(props: Inputs) {
             <button
               className="btn"
               type="button"
-              disabled={busy}
+              disabled={
+                busy || selectedFacts.review_reason === "conflict" || selectedFacts.review_reason === "superseded"
+              }
               onClick={() =>
                 void update(`critical-dates/${selectedFacts.id.slice(14)}/confirm`, {}, "Critical date confirmed.")
               }
