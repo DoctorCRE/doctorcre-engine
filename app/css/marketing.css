@@ -336,21 +336,49 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 .marketing-ad-form .marketing-ad-fields > label > :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
 .marketing-ad-check { display: inline-flex; align-items: center; gap: var(--space-2); }
 .marketing-ad-check input { margin: 0; accent-color: var(--accent-ink); }
-.marketing-ad-meter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-2); }
-.marketing-ad-meter meter { flex-basis: 100%; block-size: 8px; accent-color: var(--accent-ink); }
+.marketing-ad-meter { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-2); }
+.marketing-ad-meter > span:first-child { color: var(--fg-3); font-size: var(--font-size-small); }
+.marketing-ad-meter > span + span { font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
+.marketing-ad-meter meter { appearance: none; flex-basis: 100%; block-size: var(--space-2); border-radius: var(--radius-round); }
+.marketing-ad-meter meter::-webkit-meter-bar { block-size: 100%; background: var(--fill); border: 0; border-radius: var(--radius-round); }
+.marketing-ad-meter meter::-webkit-meter-optimum-value { background: var(--ad-meter-fill, var(--accent)); border-radius: var(--radius-round); }
+.marketing-ad-meter meter::-moz-meter-bar { background: var(--ad-meter-fill, var(--accent)); border-radius: var(--radius-round); }
+@supports selector(meter::-moz-meter-bar) {
+  .marketing-ad-meter meter { background: var(--fill); }
+}
 
 /* Paid ads reads like an ads manager: the month strip, the toolbar, then one table row per ad with its inspector under it. */
 .marketing-ad-summary, .marketing-ad-inspector { display: grid; gap: var(--space-3); min-inline-size: 0; }
 .marketing-ad-summary { padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
-.marketing-ad-summary h2 { font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
-.marketing-ad-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--space-3); }
-.marketing-ad-kpis > div { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.marketing-ad-summary h2 { font-size: var(--font-size-title); font-weight: var(--font-weight-strong); }
+.marketing-ad-ceiling { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-2) var(--space-4); }
+.marketing-ad-ceiling > :nth-child(2) { --ad-meter-fill: var(--fg-3); }
+.marketing-ad-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-2) var(--space-4); }
+.marketing-ad-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line-1);
+}
+.marketing-ad-kpis > div { display: grid; grid-template-rows: 1fr auto; align-items: end; gap: var(--space-1); min-inline-size: 0; }
 .marketing-ad-kpis dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-.marketing-ad-kpis dd { margin: 0; color: var(--fg-1); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
+.marketing-ad-kpis dd { margin: 0; color: var(--fg-1); font-size: var(--font-size-title); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; line-height: var(--line-height-title); }
 .marketing-ad-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-inline-size: 0; }
-.marketing-ad-filter { max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+.marketing fieldset.marketing-ad-filter { flex: 0 1 auto; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1); max-inline-size: 100%; }
+.marketing-ad-filter > .v2-segment { flex: none; min-block-size: var(--touch); font-size: var(--font-size-small); }
+.marketing-ad-filter > .v2-segment[aria-pressed="true"] { color: var(--accent-ink); }
+.marketing-ad-filter > .v2-segment:hover:not([aria-pressed="true"]) { background-color: var(--hover); }
+.marketing-ad-filter > .v2-segment::after { inset: 0; }
 .marketing-ad-month { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); }
+.marketing-ad-month select { min-block-size: var(--touch); }
 .marketing-ad-toolbar > .marketing-actions { margin-inline-start: auto; }
+@media (max-width: 420px) {
+  .marketing-ad-kpis { column-gap: var(--space-1); }
+  .marketing-ad-kpis dd { font-size: var(--font-size-body); line-height: var(--line-height-body); }
+  .marketing fieldset.marketing-ad-filter { display: grid; flex-basis: 100%; grid-template-columns: auto auto minmax(0, 1fr); }
+  .marketing-ad-filter > .v2-segment:last-child { grid-column: span 2; }
+}
 .marketing-ad-table { inline-size: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); font-variant-numeric: tabular-nums; }
 .marketing-ad-table th { padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--line-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); text-align: start; }
 .marketing-ad-table td { padding: var(--space-2) var(--space-3); border-block-start: 1px solid var(--line-1); vertical-align: top; }
