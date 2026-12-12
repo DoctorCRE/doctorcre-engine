@@ -118,7 +118,7 @@ function combineThreads(threads: EmailThread[]): EmailThread {
   const messages = new Map(threads.flatMap(({ messages }) => messages.map((message) => [message.id, message])));
   return {
     subject: threads.find(({ subject }) => subject)?.subject ?? null,
-    messages: [...messages.values()].sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt)),
+    messages: [...messages.values()].sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt)).reverse(),
   };
 }
 

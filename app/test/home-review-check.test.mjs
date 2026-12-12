@@ -84,6 +84,20 @@ test('Home keeps the exact filing choices from the proposal detail', async () =>
   }
 });
 
+test('Home orders emails by time, breaking ties with the last received entry first', async () => {
+  const detail = await loadEngineReview(async () => ({
+    ...filingProposal,
+    thread: [
+      { activity_id: 'a', happened_at: '2026-12-02T12:00:00Z', body: 'First offer', summary: 'Offered $32' },
+      { activity_id: 'b', happened_at: '2026-12-01T12:00:00Z', body: 'Request' },
+      { activity_id: 'c', happened_at: '2026-12-02T06:00:00-06:00', body: 'Revised offer' },
+    ],
+  }), filingItem);
+  assert.deepEqual(detail.thread.messages.map(({ id, summary }) => [id, summary]), [
+    ['c', null], ['a', 'Offered $32'], ['b', null],
+  ]);
+});
+
 test('A filing review uses the proposal email ID even if the thread shows a display copy', async () => {
   const thread = ['first', 'display-copy', 'latest'].map((activity_id, index) => ({
     activity_id, happened_at: `2026-11-0${index + 1}T12:00:00Z`, body: 'Example message',

@@ -1,4 +1,14 @@
-import { type ReactNode, type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { CurrentCallStep, callStepConflict, seenCallStep } from "../call-suggestion-step.tsx";
 import { cardDueLabel } from "../card-due";
 import { centralToday } from "../central-time";
@@ -9,6 +19,8 @@ import type { DraftEdit, DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { type DropCategory, dropCategoryForKey } from "./drop-reasons.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote, formatReplyQuote } from "./email-quote.ts";
+import { emailMainPoint } from "./email-signature.ts";
+import type { EmailThread } from "./email-thread.ts";
 import {
   draftReference,
   type EngineDraftReview,
@@ -87,6 +99,29 @@ const threadDate = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
 });
+const threadYear = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric" });
+
+function EarlierEmailSummary({ messages }: { messages: EmailThread["messages"] }) {
+  const year = threadYear.format(new Date());
+  return (
+    <ul className="home-email-summary">
+      {messages.map((message) => {
+        const date = new Date(message.occurredAt);
+        const sentYear = threadYear.format(date);
+        return (
+          <li key={message.id}>
+            <span>{emailMainPoint(message)}</span>
+            <time dateTime={message.occurredAt}>
+              {threadDate.format(date)}
+              {year !== sentYear && `, ${sentYear}`}
+            </time>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function EarlierText({ text, messageId }: { text: string; messageId?: string }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
@@ -213,7 +248,10 @@ function ProposalSource({ proposal }: { proposal: Suggestion }) {
   );
 }
 
+type JumpToEmail = (emailId: string, headingId?: string) => void;
+
 function ReviewSource({
+  jumpToEmail,
   review,
   answeredHeading,
   dealId = null,
@@ -223,7 +261,8 @@ function ReviewSource({
   onQuoteInReply,
 }: {
   review: Review | null;
-  answeredHeading?: (id: string) => { id?: string; ref?: Ref<HTMLHeadingElement>; tabIndex?: number };
+  jumpToEmail?: Ref<JumpToEmail>;
+  answeredHeading?: (id: string) => { id?: string; tabIndex?: number };
   dealId?: string | null;
   reviewHref?: string | null;
   canQuoteInReply?: boolean;
@@ -233,6 +272,15 @@ function ReviewSource({
   const thread = review && "thread" in review ? review.thread : undefined;
   const threadRef = useRef<HTMLElement>(null);
   const toolbarRef = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [latest, ...earlierMessages] = thread?.messages ?? [];
+  useImperativeHandle(jumpToEmail, () => (emailId, headingId) => {
+    if (!expanded && earlierMessages.some(({ id }) => id === emailId)) flushSync(() => setExpanded(true));
+    const targetId = headingId ?? `email-msg-${emailId}`;
+    const target = threadRef.current?.querySelector<HTMLElement>(`#${CSS.escape(targetId)}`);
+    target?.scrollIntoView({ block: "start" });
+    target?.focus({ preventScroll: true });
+  });
   const [selectedQuote, setSelectedQuote] = useState<EmailQuoteSelection | null>(null);
 
   useEffect(() => {
@@ -280,8 +328,37 @@ function ReviewSource({
     if (extracted) setSelectedQuote(extracted);
   }
 
+  function renderMessage({ id, sender, occurredAt, body, folded, sendOutcome }: EmailThread["messages"][number]) {
+    return (
+      <article key={id} id={`email-msg-${id}`} tabIndex={-1}>
+        <h5 {...answeredHeading?.(id)}>
+          From {sender || "unknown sender"} ·{" "}
+          <time dateTime={occurredAt}>{threadDate.format(new Date(occurredAt))}</time>
+        </h5>
+        {sendOutcome && <SendOutcomeBadge outcome={sendOutcome.outcome} />}
+        <p className="home-email-message-body" data-email-quote-source={id}>
+          {sourceExcerptText(body)}
+        </p>
+        {folded !== null && <EarlierText text={folded} messageId={id} />}
+      </article>
+    );
+  }
+
+  function renderEarlierEmails() {
+    if (!earlierMessages.length) return null;
+    return (
+      <>
+        {!expanded && <EarlierEmailSummary messages={earlierMessages} />}
+        <button type="button" className="btn btn-quiet" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Hide earlier emails" : `Show earlier emails (${earlierMessages.length})`}
+        </button>
+        {expanded && earlierMessages.map(renderMessage)}
+      </>
+    );
+  }
+
   if (thread)
-    return thread.messages.length ? (
+    return latest ? (
       <section
         ref={threadRef}
         className="home-email-thread"
@@ -292,19 +369,8 @@ function ReviewSource({
       >
         <h4>Email thread</h4>
         {thread.subject && <p>{sourceExcerptText(thread.subject)}</p>}
-        {thread.messages.map(({ id, sender, occurredAt, body, folded, sendOutcome }) => (
-          <article key={id} id={`email-msg-${id}`} tabIndex={-1}>
-            <h5 {...answeredHeading?.(id)}>
-              From {sender || "unknown sender"} ·{" "}
-              <time dateTime={occurredAt}>{threadDate.format(new Date(occurredAt))}</time>
-            </h5>
-            {sendOutcome && <SendOutcomeBadge outcome={sendOutcome.outcome} />}
-            <p className="home-email-message-body" data-email-quote-source={id}>
-              {sourceExcerptText(body)}
-            </p>
-            {folded !== null && <EarlierText text={folded} messageId={id} />}
-          </article>
-        ))}
+        {renderMessage(latest)}
+        {renderEarlierEmails()}
         {allowQuoteActions && selectedQuote && (
           <section
             ref={toolbarRef}
@@ -477,7 +543,7 @@ export function ReviewCard<Item extends ReviewItem>({
   const lock = useRef(false);
   const alive = useRef(true);
   const host = useRef<HTMLElement>(null);
-  const sourceHeading = useRef<HTMLHeadingElement>(null);
+  const jumpToEmail = useRef<JumpToEmail>(null);
   const sourceHeadingId = useId();
   const form = useRef<HTMLFormElement>(null);
   const draftSubject = useRef<HTMLInputElement>(null);
@@ -559,7 +625,7 @@ export function ReviewCard<Item extends ReviewItem>({
   const draftSourceId = savedDraft && "sourceActivityId" in savedDraft ? savedDraft.sourceActivityId : null;
   const answeredId =
     engineReply && reviewedItem.item_id.startsWith("reply_draft:") ? (draftSourceId ?? rowSourceId) : null;
-  const hasAnsweredMessage = thread?.messages.some(({ id }) => id === answeredId);
+  const answeredMessage = thread?.messages.find(({ id }) => id === answeredId);
   const editOperation = savedDraft?.operations.find((op) => op.verb === "edit-email-draft");
   const canSaveDraft = Boolean(editOperation && !evidence);
   const canEditDraft = canSaveDraft || Boolean(evidence && delivery?.outcome !== "failed");
@@ -604,11 +670,6 @@ export function ReviewCard<Item extends ReviewItem>({
     setReplyQuote(selection);
     editDraft({ subject: draft.subject, body: formatReplyQuote(selection, draft.body) });
     if (draftBody.current) draftBody.current.focus();
-  }
-  function jumpToQuotedMessage(emailId: string) {
-    const target = host.current?.querySelector<HTMLElement>(`#email-msg-${CSS.escape(emailId)}`);
-    target?.scrollIntoView({ block: "start" });
-    target?.focus({ preventScroll: true });
   }
   const canDeclineDraft = operations?.some((op) => op.verb === "dismiss-email-proposal");
   const editable =
@@ -1205,7 +1266,9 @@ export function ReviewCard<Item extends ReviewItem>({
       {children}
       <ReviewSource
         review={review}
-        answeredHeading={(id) => (id === answeredId ? { id: sourceHeadingId, ref: sourceHeading, tabIndex: -1 } : {})}
+        key={`${item.item_id}:${thread?.messages[0]?.id}`}
+        jumpToEmail={jumpToEmail}
+        answeredHeading={(id) => (id === answeredId ? { id: sourceHeadingId, tabIndex: -1 } : {})}
         dealId={reviewDealId(reviewedItem)}
         reviewHref={
           reviewedItem.item_id.startsWith("reply_draft:") || reviewedItem.item_id.startsWith("suggestion:")
@@ -1249,14 +1312,13 @@ export function ReviewCard<Item extends ReviewItem>({
             {proposalLed && !engineReply && suggestionFields}
             {review.kind === "reply_draft" && draft && (
               <>
-                {hasAnsweredMessage && (
+                {answeredMessage && (
                   <a
                     className="home-source-jump"
                     href={`#${sourceHeadingId}`}
                     onClick={(event) => {
                       event.preventDefault();
-                      sourceHeading.current?.scrollIntoView({ block: "start" });
-                      sourceHeading.current?.focus({ preventScroll: true });
+                      jumpToEmail.current?.(answeredMessage.id, sourceHeadingId);
                     }}
                   >
                     Jump to the source email
@@ -1363,7 +1425,7 @@ export function ReviewCard<Item extends ReviewItem>({
                     </label>
                     {replyQuote && (
                       <div className="home-reply-quote-chip">
-                        <button type="button" className="btn" onClick={() => jumpToQuotedMessage(replyQuote.emailId)}>
+                        <button type="button" className="btn" onClick={() => jumpToEmail.current?.(replyQuote.emailId)}>
                           Jump to quoted email{replyQuote.sender ? ` (${replyQuote.sender})` : ""}
                         </button>
                         <button

@@ -10,6 +10,7 @@ export type EmailThread = {
     sender: string | null;
     occurredAt: string;
     body: string;
+    summary: string | null;
     folded: string | null;
     sendOutcome: SendOutcome | null;
   }[];
@@ -34,6 +35,7 @@ export function emailThread(value: Record<string, unknown>): EmailThread {
             id,
             occurredAt,
             body,
+            summary: string(message.summary),
             sender: string(sender_name)?.trim().split(/\s+/, 1)[0] || null,
             folded: string(message.folded),
             sendOutcome: sendOutcome(message.send_outcome),

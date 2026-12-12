@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldEmailBody, splitSignature } from "../src/ui/home/email-signature.ts";
+import { emailMainPoint, foldEmailBody, splitSignature } from "../src/ui/home/email-signature.ts";
 
 const contacts = "P: (555) 010-0100 | F: 555.010.0101";
+
+test("earlier email points omit greetings, signatures and quoted headers", () => {
+  const point = (body: string, summary: string | null = null) => emailMainPoint({ sender: "Pat", summary, body });
+  assert.equal(point("Hi Lee,\nSend plans &amp; rates? Thanks!", "  "), "Pat: Send plans & rates?");
+  assert.equal(point("Old rates", "Pat approved $32.50/SF. More to come."), "Pat approved $32.50/SF.");
+  assert.equal(point("Full terms", "Parking confirmed by Pat."), "Parking confirmed by Pat.");
+  assert.equal(point("Rates increased to $35/SF. More details.", "From: Lee"), "Pat: Rates increased to $35/SF.");
+  assert.equal(point("From: Lee Example\nSent: Friday\nOld text"), "Pat: No preview");
+  assert.equal(point("Thanks,\nPat Example\npat@example.test"), "Pat: No preview");
+  const long = point(`Review ${"lease terms ".repeat(20)}`);
+  assert.ok(long.length < 100);
+  assert.match(long, /(?:lease|terms)…$/);
+});
 
 test("a trailing block of contact lines under a sign-off and name folds", () => {
   const body = [

@@ -1,3 +1,6 @@
+import type { EmailThread } from "./email-thread.ts";
+import { sourceExcerptText } from "./source-excerpt.ts";
+
 const signOffs = [
   "regards",
   "best regards",
@@ -116,6 +119,34 @@ const headerKey = /^[\s>]*\**(from|sent|date|to|cc|bcc|subject|importance|reply-
 const wroteLine = /^[\s>]*On\s[^\n]*,[^\n]*\bwrote:\s*$/i;
 const originalMessage = /^[\s>]*-{2,}\s*Original Message\s*-{2,}/i;
 const underscores = /^[\s>]*_{8,}\s*$/;
+
+function mainPoint(text: string) {
+  const start = sourceExcerptText(text)
+    .trim()
+    .replace(/^(?:hi|hello|hey|dear|good morning|good afternoon)\b[^.!?,\n]{0,40}(?:[,!]|\n)\s*/i, "");
+  if (
+    headerKey.test(start) ||
+    originalMessage.test(start) ||
+    /^(?:>|_{8,}|on .+ wrote:|sent from my |--\s)/i.test(start)
+  )
+    return "";
+  const [line = ""] = start.split(/\r?\n|(?<=[.!?])\s+|;\s+/, 1);
+  if (signOff.test(line) || legalNotice.test(line)) return "";
+  const point = line.trim().replace(/\s+/g, " ");
+  if (point.length <= 90) return point;
+  const short = point.slice(0, 89);
+  return `${short.replace(/\s+\S*$/, "") || short}…`;
+}
+
+export function emailMainPoint({
+  sender,
+  summary,
+  body,
+}: Pick<EmailThread["messages"][number], "sender" | "summary" | "body">) {
+  const point = mainPoint(summary ?? "") || mainPoint(body) || "No preview";
+  const words = point.toLowerCase().split(/[^\p{L}\p{N}’'-]+/u);
+  return sender && !words.includes(sender.toLowerCase()) ? `${sender}: ${point}` : point;
+}
 
 /** Whether a quoted reply header starts at `rows[at]`: a run of header lines, allowing a few wrapped lines between them, naming From and Sent or Date. */
 function replyHeader(rows: readonly string[], at: number) {

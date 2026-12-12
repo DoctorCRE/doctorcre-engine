@@ -34,6 +34,7 @@ const messages: {
 	at: string;
 	body: string;
 	messageId?: string;
+	summary?: string;
 	subject?: string;
 	conversation?: string;
 	split?: [authored: string, history: string];
@@ -43,6 +44,7 @@ const messages: {
 	{ id: 10, at: start, body: captured },
 	{
 		id: 11,
+		summary: "Sent suite plan",
 		at: start,
 		body: `  ${captured.replaceAll(" ", "\u2003\u0085")}\n`,
 		messageId: "<plan@example.test>",
@@ -182,8 +184,8 @@ before(async () => {
 	for (const message of messages) {
 		const activityId = id(message.id);
 		await db.query(
-			"insert into activity (id, kind, happened_at) values ($1, 'email', $2)",
-			[activityId, message.at],
+			"insert into activity (id, kind, happened_at, summary) values ($1, 'email', $2, $3)",
+			[activityId, message.at, message.summary ?? null],
 		);
 		await db.query(
 			`insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body, authored, history, imported)
@@ -239,6 +241,14 @@ const entry = (activity: number, body: string, folded: string | null) => ({
 	activity_id: id(activity),
 	body,
 	folded,
+});
+
+test("a grouped message carries the summary of the displayed email", async () => {
+	const entries = await thread();
+	assert.equal(
+		entries.find(({ activity_id }) => activity_id === id(11))?.summary,
+		"Sent suite plan",
+	);
 });
 
 test("shows one exact Message-ID across mailbox copies and joins its single missing-ID match", async () => {
