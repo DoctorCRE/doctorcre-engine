@@ -325,3 +325,17 @@ test("a second opinion keeps evidence and writing instructions without action re
 		/propose_save|propose_local_file|open-diagram|stage_skill_result|approve it live/,
 	);
 });
+
+test("Doc keeps revision metadata out of the proposed edits and distinguishes calculated costs", () => {
+	for (const prompt of [docPrompt, macDocPrompt]) {
+		assert.match(
+			prompt,
+			/new_email_revision.*omit source, target, draft_id and version/i,
+		);
+		assert.ok(
+			prompt.includes('{"kind":"new_email_revision","body":"<revised body>"}'),
+		);
+		assert.match(prompt, /calculated monthly cost.*quoted/i);
+		assert.match(prompt, /State a material uncertainty once/);
+	}
+});
