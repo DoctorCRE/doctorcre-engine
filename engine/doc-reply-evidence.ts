@@ -245,6 +245,7 @@ export async function docEvidenceAccess(
 
 export function stripPrivateDocEvidence(answer: Record<string, unknown>) {
 	const {
+		guidance_digest: _guidance,
 		ontology_observed: _ontology,
 		reply_observed: _observed,
 		...visibleAnswer

@@ -140,6 +140,7 @@ const turnClaim = z
 				value_label: z.string(),
 			}),
 		),
+		task_guidance: z.json().optional(),
 		standing_guidance: z
 			.array(
 				z.object({
@@ -179,6 +180,7 @@ function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 	const current = {
 		turn: claim.turn,
 		preferences: claim.preference_details,
+		...(claim.task_guidance && { task_guidance: claim.task_guidance }),
 		...(claim.standing_guidance?.length && {
 			standing_guidance: claim.standing_guidance,
 		}),
@@ -800,6 +802,8 @@ async function runLeadChild(
 				lead: claim.lead,
 				clarification: claim.clarification,
 				preferences: claim.preference_details,
+				standing_guidance: claim.standing_guidance,
+				task_guidance: claim.task_guidance,
 			}),
 			...(claim.run_with && {
 				model: claim.run_with.model,

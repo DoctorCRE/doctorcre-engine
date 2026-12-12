@@ -438,6 +438,8 @@ export type DocClaimState = {
 	mcp_used?: true;
 	read_source_refs?: Record<string, string[]>;
 	observed_knowledge?: ObservedKnowledge[];
+	guidance_digest?: string;
+	guidance_revisions?: { item_id: string; version: number }[];
 	template_drafts?: Record<string, TemplateDraftRecord>;
 	skill_read?: true;
 	skill_artifact?: SkillArtifact;

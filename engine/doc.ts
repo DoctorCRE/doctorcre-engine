@@ -112,6 +112,7 @@ import {
 	secondOpinionChoice,
 } from "./doc-models.ts";
 import { readDocOntologyPin } from "./doc-ontology.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import { preferenceAnswer, proposeDocPreference } from "./doc-preferences.ts";
 import {
 	discardDocReuse,
@@ -207,16 +208,19 @@ const contextId = z
 const recordContext = z.strictObject({
 	kind: z.enum(["deal", "lead", "client", "email"]),
 	id: contextId,
+	...playbookChoiceField,
 });
 const dealDocumentSkill = z.strictObject({
 	kind: z.literal("deal"),
 	id: contextId,
 	skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
+	...playbookChoiceField,
 });
 const leadDocumentSkill = z.strictObject({
 	kind: z.literal("lead"),
 	id: contextId,
 	skill: z.literal("lead_outreach"),
+	...playbookChoiceField,
 });
 const docSkillContext = z.union([
 	catchUpContext,
@@ -226,6 +230,7 @@ const docSkillContext = z.union([
 		kind: z.literal("vendor"),
 		id: contextId,
 		skill: z.literal("vendor_outreach"),
+		...playbookChoiceField,
 	}),
 ]);
 const documents = z
@@ -580,7 +585,7 @@ const actingLink = sql`link as materialized (select * from ${docLinkState(ACTING
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
 	t.has_question_files,
 	nullif(t.context - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft', '{}'::jsonb) as context,
-	t.answer - 'answered_model' as answer, t.idempotency_key,
+	t.answer - 'answered_model' - 'guidance_digest' as answer, t.idempotency_key,
 	t.context ->> 'second_opinion_of' as second_opinion_of,
 	t.answer -> 'answered_model' as answered_model,
 	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'

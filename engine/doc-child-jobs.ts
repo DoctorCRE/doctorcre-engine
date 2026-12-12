@@ -16,6 +16,7 @@ import type { DocChoice, DocChoices } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
 import { saveDocSkillUpdate } from "./doc-skill-updates.ts";
+import { claimGuidance } from "./doc-task-guidance.ts";
 import {
 	recordDocClaim,
 	recordDocTurnChange,
@@ -391,6 +392,13 @@ export async function claimChildJob(
 				? { question: exchange.question, answer: exchange.answer }
 				: null,
 			preference_details: await readDocClaimPreferences(tx),
+			...(
+				await claimGuidance(tx, {
+					kind: "lead",
+					id: job.lead_id,
+					skill: "lead_outreach",
+				})
+			).packet,
 			...model,
 		};
 	}

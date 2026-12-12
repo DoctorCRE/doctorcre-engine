@@ -2469,6 +2469,9 @@ function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraf
 function emailWriteNotice(error: unknown, action: EmailAction): EmailNotice {
   if (error instanceof DocRequestFailed) {
     const refusal = emailRefusal.safeParse(error.payload).data;
+    if (refusal?.error === "guidance_changed") {
+      return { kind: "message", text: "The guidance for this email changed. Ask Doc for a fresh draft." };
+    }
     if (refusal?.reason === "recipient_blocked" || refusal?.error === "recipient_blocked") {
       return { kind: "recipient_blocked", holdReason: refusal.hold_reason ?? null };
     }
@@ -2913,6 +2916,8 @@ function proposalRefusal(error: DocRequestFailed, draftId?: string) {
         link: href ? { href, label: refusal.next_step_id ? "Open existing next step" : "Open record" } : undefined,
       };
     }
+    case "guidance_changed":
+      return { text: "The guidance for this task changed. Ask Doc for a fresh proposal." };
     case "target_changed":
       return { text: "This record has changed. Open the record or ask Doc again." };
     case "already_confirmed":
@@ -3278,6 +3283,8 @@ function AppliedPlanLine({
 
 function planFailure(error: string) {
   switch (error) {
+    case "guidance_changed":
+      return "The guidance for this task changed. Ask Doc for a fresh proposal.";
     case "target_changed":
     case "version_conflict":
       return "The record has changed.";
@@ -4344,6 +4351,7 @@ const knowledgeCorrections = new Map([
   ],
 ]);
 const knowledgeConflicts = new Map([
+  ["guidance_changed", "The guidance for this task changed. Ask Doc for a fresh proposal."],
   ["already_confirmed", "This draft was already confirmed. Reload the chat to see the saved revision."],
   ["version_conflict", "Knowledge changed before the draft could save. Reload the chat and review the draft."],
   ["no_proposal", "This proposal is no longer available. Reload the chat to see the latest turn."],

@@ -47,7 +47,6 @@ import {
 	type judgmentClaimSchema,
 	type MailRecipients,
 } from "./doc-judgment-prompt.ts";
-import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import {
 	type DocWorkKind,
@@ -87,6 +86,7 @@ import {
 	type DocSkillUpdateKind,
 	saveDocSkillUpdate,
 } from "./doc-skill-updates.ts";
+import { claimGuidance } from "./doc-task-guidance.ts";
 import {
 	DocAnswerRefusal,
 	type DocClaimState,
@@ -538,7 +538,7 @@ async function claimDocTurn(
 			.where("id", "=", turn.id)
 			.execute();
 	const preference_details = await readDocClaimPreferences(tx);
-	const standing_guidance = await readDocStandingGuidance(tx);
+
 	const revision = docEmailContext.safeParse(context).data;
 	const emailQuote = emailQuoteContext.safeParse(context).data;
 	const documentClause = documentClauseContext.safeParse(context).data;
@@ -655,6 +655,22 @@ async function claimDocTurn(
 			!access.visibleContext.some(
 				({ kind, id }) => kind === "deal" && id === clause.id,
 			));
+	const { packet, digest, observed_knowledge } = await claimGuidance(
+		tx,
+		unavailable ? null : claimContext,
+	);
+	const guidance_revisions = [
+		...(packet.standing_guidance ?? []),
+		...(packet.task_guidance?.guidance ?? []),
+	].map(({ item_id, version }) => ({ item_id, version }));
+	if (packet.task_guidance || guidance_revisions.length)
+		await tx
+			.updateTable("doc_turn")
+			.set({
+				claim_state: sql`claim_state || ${JSON.stringify({ guidance_digest: digest, guidance_revisions, observed_knowledge })}::jsonb`,
+			})
+			.where("id", "=", turn.id)
+			.execute();
 	recordDocTurnChange(tx, turn.id, "working");
 	recordDocClaim(tx, "turn", turn.id, claim_until);
 	return {
@@ -666,7 +682,7 @@ async function claimDocTurn(
 			? { ...modelTurn, context: access.unavailable }
 			: modelTurn,
 		preference_details,
-		...(standing_guidance.length > 0 && { standing_guidance }),
+		...packet,
 		...(ontology_publication && { ontology_publication }),
 		...model,
 		...dispatch,
@@ -1586,6 +1602,10 @@ export async function finishDocTurn(
 			);
 			const withProvenance = {
 				...validated,
+				...(validated.proposal &&
+					turn.claim_state.guidance_digest && {
+						guidance_digest: turn.claim_state.guidance_digest,
+					}),
 				...(ontology.length && { ontology_observed: ontology }),
 				...(validated.proposal?.kind === "reply_draft" && {
 					reply_observed: unionDocObservations(
@@ -1757,8 +1777,14 @@ export async function finishDocTurn(
 						]
 					: [],
 		);
+		for (const revision of turn.claim_state.guidance_revisions ?? [])
+			revisions.push({ turn_id: turn.id, ...revision });
 		if (revisions.length)
-			await tx.insertInto("doc_knowledge_revision").values(revisions).execute();
+			await tx
+				.insertInto("doc_knowledge_revision")
+				.values(revisions)
+				.onConflict((c) => c.doNothing())
+				.execute();
 	}
 	if (
 		native &&
