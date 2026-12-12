@@ -107,6 +107,7 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 [aria-current="date"] .marketing-date { background-color: var(--accent-mark); color: var(--on-accent); }
 .marketing-empty { padding-inline: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); }
 .marketing-tile { display: grid; gap: var(--space-2); }
+.marketing :is(.marketing-row, .marketing-tile):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
 .marketing :is(.marketing-row, .marketing-tile):active { translate: 0 1px; }
 .marketing-tile.v2-card { padding: var(--space-2); }
 .marketing-tile .v2-card-meta { margin: 0; }
