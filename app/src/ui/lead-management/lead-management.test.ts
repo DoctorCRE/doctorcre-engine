@@ -10,7 +10,7 @@ import { act } from "react";
 import type {
   LeadCampaignScorecard,
   LeadCampaigns,
-  LeadHubCategories,
+  LeadHubCategoriesV2,
   LeadProfile,
   LeadProfileV2,
   LeadSops,
@@ -52,8 +52,9 @@ const ownerId = "00000000-0000-4000-8000-000000000004";
 const previewFingerprint = "a".repeat(64);
 
 const counts = { total: 2, email_ready: 1, verified_email: 1, walk_in: 0, in_sequence: 0, lease_24m: 0 };
-const categories: LeadHubCategories = {
-  schema_version: "lead-hub-categories.v1",
+const categories: LeadHubCategoriesV2 = {
+  schema_version: "lead-hub-categories.v2",
+  lease_renewal_24m: counts,
   categories: [{ play_category: "associate", ...counts }],
   associate_verticals: [{ vertical: "dental", ...counts }],
 };
@@ -211,9 +212,11 @@ test("Leads defaults to Board and keeps the workspace DOM and all five tab links
 });
 
 test("Categories drills into Associate Doctors and loads Dental prospects in the correct scope", async (t) => {
-  const view = await hub(t, "mode=live&tab=categories", (path) => {
-    if (path === "/categories") return categories;
-    assert.equal(path, "/candidates?play=associate&vertical=dental");
+  const view = await hub(t, "mode=live&tab=categories", (path, init) => {
+    if (path === "/categories?contract=lead-hub-categories.v2") return categories;
+    assert.equal(path, "/candidates/search");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(String(init.body)), { play: "associate", vertical: "dental" });
     return {
       candidates: [
         {
@@ -223,6 +226,8 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
           county: "Example",
           state: "FL",
           vertical: "dental",
+          play_category: "associate",
+          estimated_lease_on: null,
           action_channel: "email",
           email_status: "verified",
           enrolled_by: { first_name: "Alder", status: "draft" },
