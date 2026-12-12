@@ -282,6 +282,19 @@ test("the Plan, Board, national account count and nightly Updates share forecast
 			('${deal}', 'lease_commencement', '${addDays(today, 40)}', 'manual');
 		commit;`);
 	await db.query(await readSchema("seed-typical-lengths.sql"));
+	await t.test(
+		"a proposed milestone does not send a confirmed forecast alert",
+		async () => {
+			assert.deepEqual(await sweep(), [
+				200,
+				{ alerted: 0, unchanged: 0, cleared: 0 },
+			]);
+		},
+	);
+	await runSql(`begin; select set_config('engine.user_id', '${joeId}', true);
+		update critical_date set status='open', confirmed_by_user_id='${joeId}', confirmed_at=now()
+		where deal_id='${deal}' and kind='lease_commencement';
+		commit;`);
 	const attention = await nextTransaction(readerUrl, "read", async (tx) => {
 		const board = await readNextBoard(tx, { partner: "joe" });
 		const card = board.deals.find(({ id }) => id === deal);
