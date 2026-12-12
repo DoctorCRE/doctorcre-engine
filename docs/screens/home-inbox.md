@@ -14,6 +14,8 @@ When a scheduled meeting covers a deal follow-up, the step appears in the meetin
 
 A lead or vendor that has gone quiet past its follow-up date reads "You should follow up with <name>, it's been a while." Its pane shows the last contact's date, kind, and summary when known, and Ask Doc starts with "Want me to check in with an email?" Updates is no longer a separate screen; its address opens Home.
 
+A warm reply to a campaign appears under **Today** for the partner who sent the outreach. The pane shows the sequence, touch and reply time. **Open** goes to the lead profile. The move clears after that partner logs a follow-up on the lead.
+
 Mark done advances to the next move after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
 
 ## Schedule and boards

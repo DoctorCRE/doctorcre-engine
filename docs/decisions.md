@@ -137,3 +137,11 @@
 **A partner can propose or approve shared Knowledge from Doc.** Approval applies to the reviewed revision. A source attached to shared Knowledge must be accessible to both partners. A historical lesson does not silently replace approved guidance. [Knowledge draft decisions](knowledge-draft-v2/questions.md)
 
 **Say what matters in the fewest possible words (2026-12-10, #2687).** Every task, next step, note, touchpoint summary, status line, and UI label uses the fewest words possible while keeping concrete facts (object, numbers, deadline, why). Drop implied filler grammar; verbatim emails and full notes stay intact in Activity and evidence. [Design principles](design-principles.md#10-labels-and-wording-name-the-thing-and-skip-the-explanation)
+
+### Lead management Batch 2
+
+**Verify enrolled mailboxes before first outreach.** Use the paid mailbox check for enrolled recipients and local checks for the broader reservoir. [Batch 2 decisions](lead-management-batch2/decisions.md)
+
+**Start with one sending mailbox.** Keep Joe's Studio outbox active for the first week. Both partners can prepare batches and hold recipients. Dell can enable his own Studio outbox after the first week. [Batch 2 decisions](lead-management-batch2/decisions.md)
+
+**Check Florida formations each business morning.** Run Sunbiz capture at 7 a.m. Central from Monday through Saturday alongside practice website enrichment and enrolled mailbox checks. [Batch 2 decisions](lead-management-batch2/decisions.md)

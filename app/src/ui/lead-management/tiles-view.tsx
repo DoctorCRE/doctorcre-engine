@@ -7,7 +7,7 @@ import {
   type LeadVertical,
 } from "../../../../shared/lead-management-wire.ts";
 import { type Candidate, channelLabels, type LeadClient, playLabels, useLeadRead, verticalLabels } from "./client.ts";
-import { EmailBadge, LeadActions, ProfileLink } from "./profile-view.tsx";
+import { EmailBadge, EnrollmentBadge, LeadActions, ProfileLink } from "./profile-view.tsx";
 
 type Counts = Pick<LeadHubCategories["categories"][number], "total" | "email_ready" | "walk_in" | "in_sequence">;
 const emptyCounts: Counts = { total: 0, email_ready: 0, walk_in: 0, in_sequence: 0 };
@@ -158,13 +158,32 @@ function CandidateList({
                           {candidate.practice_name && candidate.practice_name !== candidate.name && (
                             <small>{candidate.practice_name}</small>
                           )}
+                          <EnrollmentBadge enrollment={candidate.enrolled_by} />
                         </th>
-                        <td>{candidate.county ?? "Unknown"}</td>
-                        <td>{verticalLabels[candidate.vertical]}</td>
                         <td>
+                          <small className="lead-management-compact-label" aria-hidden="true">
+                            County
+                          </small>
+                          {candidate.county ?? "Unknown"}
+                        </td>
+                        <td>
+                          <small className="lead-management-compact-label" aria-hidden="true">
+                            Vertical
+                          </small>
+                          {verticalLabels[candidate.vertical]}
+                        </td>
+                        <td>
+                          <small className="lead-management-compact-label" aria-hidden="true">
+                            Email status
+                          </small>
                           <EmailBadge status={candidate.email_status} />
                         </td>
-                        <td>{channelLabels[candidate.action_channel]}</td>
+                        <td>
+                          <small className="lead-management-compact-label" aria-hidden="true">
+                            Action channel
+                          </small>
+                          {channelLabels[candidate.action_channel]}
+                        </td>
                         <td>
                           <div className="lead-management-row-actions">
                             <ProfileLink id={candidate.id} mode={mode}>

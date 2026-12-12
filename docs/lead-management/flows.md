@@ -51,7 +51,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 
 - Runs weekly Sunday 20:30 Central (`com.doctorcre.lead-radar-weekly.plist`), fetching the public CMS NPPES weekly dissemination index (`https://download.cms.gov/nppes/NPI_Files.html`), selecting the newest available weekly zip within a 21-day tolerance (fixing the old `lead_signals.py` 8-day false-stale failure), streaming the zip in memory without keeping raw PII on disk, filtering to FL Panhandle + South Alabama territory ZIP prefixes (`323, 324, 325, 363, 364, 365, 366`) and counties (including Mobile, Baldwin, Houston AL!), excluding hospitals/DME/home-health/transport taxonomies, and emitting normalized candidates (`startup` for new Type-2 orgs, `associate` / `unclassified` for new Type-1 individuals) + `candidate_signal` rows.
 
-### LM-5 Studio CoStar / MLS Lease-Event CSV importer (`studio/lead-radar/costar-csv.ts`)
+### LM-5 Studio CoStar / MLS Lease-Event CSV importer (`shared/costar-csv.ts`)
 
 - Deterministic CLI command (`node studio/lead-radar/runtime.ts import-costar <file.csv>`) and Engine partner upload endpoint (`POST /api/engine/lead-management/imports/costar`) that parses CoStar/Crexi/MLS exports, computes `estimated_lease_on` (month precision `YYYY-MM-01`) + explicit `lease_estimate_source` ("CoStar lease-event estimate, month precision"), classifies T1/T2/T3 lease events, owner-occupiers, and institutional tenants, dedupes against existing `next.candidate` and `next.party` / `active_do_not_contact`, and tags no-email rows as `action_channel = "walk_in"`.
 

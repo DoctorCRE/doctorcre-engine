@@ -1,0 +1,59 @@
+import { sql, type Transaction } from "kysely";
+import type { HomeWarmReply } from "../../shared/home.ts";
+import type { DB } from "../next-database.d.ts";
+import { radarTimestamp } from "../territory-radar/snapshot.ts";
+import { sourcePractice } from "./hub.ts";
+
+export function partnerWarmRepliesSql(
+	userId: string,
+	limit: number,
+	now: string,
+) {
+	return sql`coalesce((
+		select jsonb_agg(row_to_json(warm))
+		from (
+			select e.id as enrollment_id, e.party_id, p.name, ${sourcePractice} as practice_name,
+				e.stopped_at as replied_at, q.name as sequence_name, touch.step_order as touch
+			from lead_sequence_enrollment e
+			join party p on p.id = e.party_id
+			join lead_sequence q on q.id = e.sequence_id
+			left join candidate c on c.id = e.candidate_id
+			left join lateral (
+				select s.step_order from lead_outreach_send s
+				where s.enrollment_id = e.id and s.sent_at <= e.stopped_at
+				order by s.sent_at desc, s.step_order desc limit 1
+			) touch on true
+			where e.owner_user_id = ${userId} and e.status = 'stopped_reply'
+				and e.stopped_at between ${now}::timestamptz - interval '30 days' and ${now}::timestamptz
+				and not exists (
+					select from activity_about aa join activity a on a.id = aa.activity_id
+					where aa.party_id = e.party_id and a.happened_at > e.stopped_at
+						and (a.from_party_id = ${userId} or a.changed_by_user_id = ${userId})
+				)
+			order by e.stopped_at desc, e.id desc limit ${limit}
+		) warm
+	), '[]'::jsonb)`;
+}
+
+export const formatWarmReply = ({
+	replied_at,
+	...row
+}: Omit<HomeWarmReply, "open_url">): HomeWarmReply => ({
+	...row,
+	replied_at: radarTimestamp(replied_at),
+	open_url: `/leads/${row.party_id}`,
+});
+
+export async function partnerWarmReplies(
+	db: Transaction<DB>,
+	userId: string,
+	limit: number,
+	now: string,
+): Promise<HomeWarmReply[]> {
+	const {
+		rows: [row],
+	} = await sql<{ warm_replies: Omit<HomeWarmReply, "open_url">[] }>`
+		select ${partnerWarmRepliesSql(userId, limit, now)} as warm_replies
+	`.execute(db);
+	return (row?.warm_replies ?? []).map(formatWarmReply);
+}

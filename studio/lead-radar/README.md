@@ -1,15 +1,26 @@
 # Studio Lead Radar
 
-The Studio captures new healthcare providers and lease events for the lead reservoir and checks reservoir email addresses. It sends everything to the Engine as the `lead_radar` job.
+Lead Radar sends capture and email-check results to the Engine as the `lead_radar` job.
 
-Set up the Studio as for [Territory Radar](../territory-radar/README.md): `npm ci` in the Engine checkout, the shared private Node environment file with `ENGINE_ORIGIN`, `ENGINE_ACCESS_CLIENT_ID` and `ENGINE_ACCESS_CLIENT_SECRET`, and the Studio clock on America/Chicago. Replace the path placeholders in the [weekly LaunchAgent](launchd/com.doctorcre.lead-radar-weekly.plist) and install it in the Studio login's GUI launchd domain. It runs Sunday at 20:30 Central.
+## Schedule
 
-Commands, run with the LaunchAgent's Node command and environment file:
+Set up the Studio as for [Territory Radar](../territory-radar/README.md). Run `npm ci` in the Engine checkout. Set the Studio time zone to `America/Chicago` and use its private Node environment file with `ENGINE_ORIGIN`, `ENGINE_ACCESS_CLIENT_ID` and `ENGINE_ACCESS_CLIENT_SECRET`.
 
-- `studio/lead-radar/runtime.ts weekly` reads the newest CMS NPPES weekly file from `download.cms.gov`, keeps new providers in the Florida Panhandle and South Alabama, then checks pending reservoir emails.
+- The [weekly LaunchAgent](launchd/com.doctorcre.lead-radar-weekly.plist) runs Sunday at 20:30 Central. It captures NPPES providers, checks for new PECOS releases and checks pending reservoir email addresses.
+- The [daily LaunchAgent](launchd/com.doctorcre.lead-radar-daily.plist) runs Monday through Saturday at 07:00 Central. It collects Sunbiz filings, checks practice websites and verifies pending email addresses.
+
+Add `SUNBIZ_SFTP_USER`, `SUNBIZ_SFTP_PASSWORD` and `SUNBIZ_SFTP_HOST_KEY` to the private environment file. Obtain the account from the [Florida Division of Corporations](https://dos.fl.gov/sunbiz/other-services/data-downloads/) and verify the server's SHA-256 fingerprint through a trusted source before pinning it in `SHA256:…` format. The morning run reads completed filing days, including the date of the last successful morning run.
+
+To upgrade enrolled addresses with a paid check, add `EMAIL_VERIFY_PROVIDER` (`millionverifier`, `neverbounce` or `zerobounce`) and `EMAIL_VERIFY_API_KEY`. Reservoir and practice website addresses use local syntax, role, disposable-domain and MX checks.
+
+Render the two plists with absolute paths for `NODE`, `INTAKE_ENV`, `ENGINE_CHECKOUT` and `LOG_DIR`. Run `plutil -lint` on the rendered files, install them in `~/Library/LaunchAgents` and bootstrap them in the Studio login's GUI domain. Use `launchctl print "gui/$(id -u)/com.doctorcre.lead-radar-daily"` to verify the daily service. Its log receives Engine receipts and skipped-candidate reasons.
+
+## Imports and manual checks
+
+Run these commands with the same Node executable and environment file.
+
 - `studio/lead-radar/runtime.ts import-costar <file.csv>` imports a CoStar, Crexi or MLS lease-event export.
-- `studio/lead-radar/runtime.ts verify-emails` checks up to 500 pending reservoir emails.
+- `studio/lead-radar/runtime.ts import-fl-doh <file>` imports a Florida MQA licensure CSV or TSV and prints the read, kept and skipped counts. Use the CLI for files above the Leads → Sources upload limit of 8 MiB.
+- `studio/lead-radar/runtime.ts verify-emails` checks up to 500 pending reservoir email addresses locally.
 
-Each command prints the Engine receipts on standard output. The NPPES file is read in memory and never saved.
-
-Email checks use local syntax, disposable-domain, role-address and DNS MX checks. To use a paid verifier instead, add `EMAIL_VERIFY_PROVIDER` (`millionverifier`, `neverbounce` or `zerobounce`) and `EMAIL_VERIFY_API_KEY` to the environment file.
+For a second outreach sender, follow [Second partner mailbox](../mail/README.md#second-partner-mailbox).

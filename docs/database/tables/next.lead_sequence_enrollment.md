@@ -55,14 +55,15 @@
 
 ## Indexes
 
-| Name                                  | Definition                                                                                                                                               |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| lead_sequence_enrollment_active_email | CREATE UNIQUE INDEX lead_sequence_enrollment_active_email ON next.lead_sequence_enrollment USING btree (recipient_email) WHERE (status = 'active'::text) |
-| lead_sequence_enrollment_batch        | CREATE INDEX lead_sequence_enrollment_batch ON next.lead_sequence_enrollment USING btree (batch_id, owner_user_id)                                       |
-| lead_sequence_enrollment_candidate    | CREATE INDEX lead_sequence_enrollment_candidate ON next.lead_sequence_enrollment USING btree (candidate_id)                                              |
-| lead_sequence_enrollment_party        | CREATE INDEX lead_sequence_enrollment_party ON next.lead_sequence_enrollment USING btree (party_id)                                                      |
-| lead_sequence_enrollment_pkey         | CREATE UNIQUE INDEX lead_sequence_enrollment_pkey ON next.lead_sequence_enrollment USING btree (id)                                                      |
-| lead_sequence_enrollment_sequence     | CREATE INDEX lead_sequence_enrollment_sequence ON next.lead_sequence_enrollment USING btree (sequence_id)                                                |
+| Name                                    | Definition                                                                                                                                                                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| lead_sequence_enrollment_batch          | CREATE INDEX lead_sequence_enrollment_batch ON next.lead_sequence_enrollment USING btree (batch_id, owner_user_id)                                                                                                         |
+| lead_sequence_enrollment_candidate      | CREATE INDEX lead_sequence_enrollment_candidate ON next.lead_sequence_enrollment USING btree (candidate_id)                                                                                                                |
+| lead_sequence_enrollment_held_candidate | CREATE UNIQUE INDEX lead_sequence_enrollment_held_candidate ON next.lead_sequence_enrollment USING btree (candidate_id) WHERE ((candidate_id IS NOT NULL) AND (status = ANY (ARRAY['draft_batch'::text, 'active'::text]))) |
+| lead_sequence_enrollment_held_email     | CREATE UNIQUE INDEX lead_sequence_enrollment_held_email ON next.lead_sequence_enrollment USING btree (recipient_email) WHERE (status = ANY (ARRAY['draft_batch'::text, 'active'::text]))                                   |
+| lead_sequence_enrollment_party          | CREATE INDEX lead_sequence_enrollment_party ON next.lead_sequence_enrollment USING btree (party_id)                                                                                                                        |
+| lead_sequence_enrollment_pkey           | CREATE UNIQUE INDEX lead_sequence_enrollment_pkey ON next.lead_sequence_enrollment USING btree (id)                                                                                                                        |
+| lead_sequence_enrollment_sequence       | CREATE INDEX lead_sequence_enrollment_sequence ON next.lead_sequence_enrollment USING btree (sequence_id)                                                                                                                  |
 
 ## Triggers
 

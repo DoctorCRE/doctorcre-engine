@@ -86,6 +86,37 @@ The legacy `com.carr.outlook-triage` moves messages in Outlook. Leave its dispos
 
 To roll back, boot out the three new labels and verify the sender has exited before restoring either old mail label. Reconcile unsettled attempts against Sent and keep the original ledger, cursor, and receipt files. Carry forward the current intake state and its binding before restarting the old intake. Bootstrap the saved `com.carr.outlook-intake` and `com.carr.outlook-outbox` plists only after reviewing that state and confirming that the new sender is stopped.
 
+## Second partner mailbox
+
+Enable Dell’s jobs after the Joe-only first week and at the approved cutover. Set up Dell’s intake and outbox in the GUI domain of the Studio login that can access Dell’s Outlook account.
+
+1. Create a private config file with mode 0600 and set `"owner": "dell"`. Use Dell’s Outlook profile, account address and folder account ID. Set the partner copy address and leave the time zone on `America/Chicago`.
+2. Set `intake_state`, `router_state`, `send_state` and `work_root` under a Dell-only private directory. Use a separate log directory. Carry forward Dell’s existing state and binding files if present. Rehearse with the exact interpreter and config using the `inspect` command in the disposable profile procedure above. Confirm the reported mailbox is `dell` and compare the intake and Sent counts against Dell’s mailbox.
+3. Render the [intake](launchd/com.doctorcre.outlook-intake.plist) and [outbox](launchd/com.doctorcre.outlook-outbox.plist) templates with Dell’s config and log paths. Set their internal `Label` values and file names to `com.doctorcre.outlook-intake-dell` and `com.doctorcre.outlook-outbox-dell`. Run `plutil -lint` and install both files with mode 0600 in `~/Library/LaunchAgents`.
+
+   ```sh
+   domain="gui/$(id -u)"
+   for job in intake outbox
+   do
+     label="com.doctorcre.outlook-$job-dell"
+     launchctl bootstrap "$domain" "$HOME/Library/LaunchAgents/$label.plist"
+     launchctl print "$domain/$label"
+   done
+   launchctl kickstart "$domain/com.doctorcre.outlook-intake-dell"
+   ```
+
+4. Check Dell’s logs, Engine mailbox and agenda. Confirm both services point to Dell’s config and use Dell’s bound state. Dell’s lead outreach starts after Dell approves a batch. Verify the first authorized send in Dell’s Sent folder and the Engine receipt.
+
+For rollback, boot out only Dell’s labels and use `launchctl print` to confirm both are absent. Keep Dell’s state and reconcile unsettled attempts against Dell’s Sent folder before restarting. Joe’s labels and state stay in place throughout.
+
+```sh
+domain="gui/$(id -u)"
+launchctl bootout "$domain/com.doctorcre.outlook-outbox-dell"
+launchctl bootout "$domain/com.doctorcre.outlook-intake-dell"
+launchctl print "$domain/com.doctorcre.outlook-outbox-dell"
+launchctl print "$domain/com.doctorcre.outlook-intake-dell"
+```
+
 ## Run the hermetic suite
 
 From the Engine checkout, run this command.

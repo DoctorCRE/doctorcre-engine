@@ -1,24 +1,26 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
+	type ActionChannel,
 	actionChannelSchema,
 	emailCheckStatusSchema,
 	LEAD_HUB_CATEGORIES_VERSION,
 	LEAD_PLAY_CATEGORIES,
-	LEAD_RADAR_BATCH_LIMIT,
-	LEAD_RADAR_INGEST_VERSION,
 	LEAD_VERTICALS,
 	type LeadHubCategories,
-	type LeadRadarIngest,
+	type LeadPlayCategory,
+	type LeadVertical,
 	leadPlayCategorySchema,
 	leadVerticalSchema,
 	leaseBucketSchema,
 } from "../../shared/lead-management.ts";
+import type { LeadEnrolledBy } from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	candidateFields,
 	classifyCandidate,
 	contactPhone,
+	leaseDates,
 } from "./classify.ts";
 import { LeadManagementError } from "./ingest.ts";
 
@@ -35,7 +37,16 @@ export const candidateQuery = z.strictObject({
 	limit: z.coerce.number().int().min(1).max(50).default(50),
 });
 
-export type CandidateRow = {
+export type StoredClassification = {
+	play_category: LeadPlayCategory;
+	vertical: LeadVertical;
+	action_channel: ActionChannel;
+	county: string | null;
+	state: string | null;
+	city: string | null;
+};
+
+export type CandidateRow = StoredClassification & {
 	id: string;
 	name: string;
 	source: string;
@@ -51,28 +62,41 @@ export type CandidateRow = {
 
 export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
 
-async function reservoir(tx: Transaction<DB>, cursor?: string, limit?: number) {
-	const { rows } = await sql<
-		CandidateRow & {
-			email_status: z.infer<typeof emailCheckStatusSchema>;
-			in_sequence: boolean;
-		}
-	>`
-		select c.id, c.name, c.source, c.source_row, c.qualification, c.created_at, c.status, c.reason,
-			c.promoted_party_id, c.estimated_lease_on::text, c.lease_estimate_source,
-			coalesce(ch.status, 'unverified') as email_status,
-			exists (select from lead_sequence_enrollment e where e.candidate_id = c.id and e.status = 'active') as in_sequence
-		from candidate c
-		left join candidate_email_check ch on ch.email = btrim(${sourceEmail})
-		where c.status = 'unreviewed' ${cursor ? sql`and c.id > ${cursor}` : sql``}
-		order by c.id ${limit ? sql`limit ${limit}` : sql``}
-	`.execute(tx);
-	const now = new Date();
-	return rows.map(({ source_row, ...row }) => ({
-		...row,
-		...classifyCandidate({ ...row, source_row }, now),
-	}));
+function sourceField(keys: string[]) {
+	return sql`(
+		select btrim(facts ->> key)
+		from (values (1, c.source_row), (2, c.source_row->'pool'), (3, c.source_row->'row')) source(priority, facts)
+		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
+		where jsonb_typeof(facts -> key) = 'string' and btrim(facts ->> key) <> ''
+		order by source.priority, alias.priority limit 1
+	)`;
 }
+
+export const sourcePractice = sql`coalesce(
+	${sourceField(["practice_name", "org_name", "organization_name"])},
+	case when ${sourceField(["occupancy"])} is not null then ${sourceField(["name"])} end
+)`;
+export const reservoirEmailStatus = sql`coalesce(ch.status, 'unverified')`;
+export const reservoirRows = sql`
+	from candidate c
+	left join candidate_email_check ch on ch.email = btrim(${sourceEmail})
+`;
+const activeSequence = sql`exists (
+	select from lead_sequence_enrollment e where e.candidate_id = c.id and e.status = 'active'
+)`;
+export const partnerFirstName = sql`split_part(btrim(p.name), ' ', 1)`;
+
+export function heldEnrollment(match: ReturnType<typeof sql>) {
+	return sql<LeadEnrolledBy>`
+		select ${partnerFirstName} as first_name,
+			case when e.status = 'active' then 'active' else 'draft' end as status
+		from lead_sequence_enrollment e join party p on p.id = e.owner_user_id
+		where e.status in ('draft_batch', 'active') and (${match})
+		order by (e.status = 'active') desc, e.changed_at desc, e.id desc limit 1
+	`;
+}
+
+const classificationColumns = sql`c.play_category, c.vertical, c.action_channel, c.county, c.state, c.city`;
 
 const blankCounts = () => ({
 	total: 0,
@@ -83,56 +107,64 @@ const blankCounts = () => ({
 	lease_24m: 0,
 });
 
-const leaseWithin24Months = (bucket: string | null) =>
-	bucket === "0_12m" || bucket === "12_24m";
-
-type TileCounts = ReturnType<typeof blankCounts>;
-type ReservoirCandidate = Awaited<ReturnType<typeof reservoir>>[number];
-
-function addCandidateToTile(tile: TileCounts, item: ReservoirCandidate) {
-	tile.total++;
-	if (item.email && item.email_status === "verified") tile.verified_email++;
-	if (
-		item.email &&
-		(item.email_status === "verified" || item.email_status === "mx_ok")
-	)
-		tile.email_ready++;
-	if (item.action_channel === "walk_in") tile.walk_in++;
-	if (item.in_sequence) tile.in_sequence++;
-	if (leaseWithin24Months(item.lease_bucket)) tile.lease_24m++;
+function leaseFilter(
+	window: z.infer<typeof candidateQuery>["lease_window"],
+	now: Date,
+) {
+	const { start, endYearOne, endYearTwo, endYearThree } = leaseDates(now);
+	switch (window) {
+		case "past_due":
+			return sql`c.estimated_lease_on < ${start}::date`;
+		case "0_12m":
+			return sql`c.estimated_lease_on >= ${start}::date and c.estimated_lease_on < ${endYearOne}::date`;
+		case "12_24m":
+			return sql`c.estimated_lease_on >= ${endYearOne}::date and c.estimated_lease_on < ${endYearTwo}::date`;
+		case "24_36m":
+			return sql`c.estimated_lease_on >= ${endYearTwo}::date and c.estimated_lease_on < ${endYearThree}::date`;
+		case "24m":
+			return sql`c.estimated_lease_on >= ${start}::date and c.estimated_lease_on < ${endYearTwo}::date`;
+		default:
+			return sql`true`;
+	}
 }
 
-function categoryTiles(items: ReservoirCandidate[]): LeadHubCategories {
-	const categories = new Map(
-		LEAD_PLAY_CATEGORIES.map((play_category) => [
-			play_category,
-			{ play_category, ...blankCounts() },
+export async function categories(
+	tx: Transaction<DB>,
+): Promise<LeadHubCategories> {
+	const { rows } = await sql<
+		ReturnType<typeof blankCounts> & {
+			play_category: LeadPlayCategory;
+			vertical: LeadVertical | null;
+		}
+	>`
+		select c.play_category, c.vertical, count(*)::int as total,
+			count(*) filter (where c.action_channel = 'email' and ch.status in ('verified', 'mx_ok'))::int as email_ready,
+			count(*) filter (where c.action_channel = 'email' and ch.status = 'verified')::int as verified_email,
+			count(*) filter (where c.action_channel = 'walk_in')::int as walk_in,
+			count(*) filter (where ${activeSequence})::int as in_sequence,
+			count(*) filter (where ${leaseFilter("24m", new Date())})::int as lease_24m
+		${reservoirRows}
+		where c.status = 'unreviewed'
+		group by grouping sets ((c.play_category), (c.play_category, c.vertical))
+		limit ${LEAD_PLAY_CATEGORIES.length * (1 + LEAD_VERTICALS.length)}
+	`.execute(tx);
+	const lookup = new Map(
+		rows.map(({ play_category, vertical, ...counts }) => [
+			`${play_category}:${vertical ?? ""}`,
+			counts,
 		]),
 	);
-	const associate_verticals = new Map(
-		LEAD_VERTICALS.map((vertical) => [
-			vertical,
-			{ vertical, ...blankCounts() },
-		]),
-	);
-	for (const item of items) {
-		const categoryTile = categories.get(item.play_category);
-		if (categoryTile) addCandidateToTile(categoryTile, item);
-		const verticalTile =
-			item.play_category === "associate"
-				? associate_verticals.get(item.vertical)
-				: undefined;
-		if (verticalTile) addCandidateToTile(verticalTile, item);
-	}
 	return {
 		schema_version: LEAD_HUB_CATEGORIES_VERSION,
-		categories: [...categories.values()],
-		associate_verticals: [...associate_verticals.values()],
+		categories: LEAD_PLAY_CATEGORIES.map((play_category) => ({
+			play_category,
+			...(lookup.get(`${play_category}:`) ?? blankCounts()),
+		})),
+		associate_verticals: LEAD_VERTICALS.map((vertical) => ({
+			vertical,
+			...(lookup.get(`associate:${vertical}`) ?? blankCounts()),
+		})),
 	};
-}
-
-export async function categories(tx: Transaction<DB>) {
-	return categoryTiles(await reservoir(tx));
 }
 
 export async function candidates(
@@ -151,43 +183,54 @@ export async function candidates(
 		cursor,
 		limit,
 	} = query;
-	const matches = (item: Awaited<ReturnType<typeof reservoir>>[number]) =>
-		(!play || item.play_category === play) &&
-		(!vertical || item.vertical === vertical) &&
-		(!action_channel || item.action_channel === action_channel) &&
-		(!email_status || item.email_status === email_status) &&
-		(!county ||
-			item.county?.toLowerCase() === county.replace(/ county$/, "")) &&
-		(!state || item.state === state) &&
-		(!lease_window ||
-			(lease_window === "24m"
-				? leaseWithin24Months(item.lease_bucket)
-				: item.lease_bucket === lease_window)) &&
-		(!q ||
-			[item.name, item.practice_name, item.city, item.email].some((value) =>
-				value?.toLowerCase().includes(q),
-			));
-	const matching: Awaited<ReturnType<typeof reservoir>> = [];
-	const scanSize = 250;
-	let after = cursor;
-	while (matching.length <= limit) {
-		const rows = await reservoir(tx, after, scanSize);
-		matching.push(...rows.filter(matches));
-		after = rows.at(-1)?.id;
-		if (rows.length < scanSize) break;
-	}
-	const items = matching.slice(0, limit);
+	const now = new Date();
+	const { rows } = await sql<
+		CandidateRow & {
+			email_status: z.infer<typeof emailCheckStatusSchema>;
+			in_sequence: boolean;
+			enrolled_by: LeadEnrolledBy | null;
+		}
+	>`
+		select c.id, c.name, c.source, c.source_row, c.qualification, c.created_at, c.status, c.reason,
+			c.promoted_party_id, c.estimated_lease_on::text, c.lease_estimate_source, ${classificationColumns},
+			${reservoirEmailStatus} as email_status, ${activeSequence} as in_sequence,
+			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = btrim(${sourceEmail})`)}) h) as enrolled_by
+		${reservoirRows}
+		where c.status = 'unreviewed'
+			${play ? sql`and c.play_category = ${play}` : sql``}
+			${vertical ? sql`and c.vertical = ${vertical}` : sql``}
+			${action_channel ? sql`and c.action_channel = ${action_channel}` : sql``}
+			${email_status ? sql`and ${reservoirEmailStatus} = ${email_status}` : sql``}
+			${county ? sql`and lower(c.county) = ${county.replace(/ county$/, "")}` : sql``}
+			${state ? sql`and c.state = ${state}` : sql``}
+			and (${leaseFilter(lease_window, now)})
+			${
+				q
+					? sql`and (
+				strpos(lower(c.name), ${q}) > 0 or strpos(lower(${sourcePractice}), ${q}) > 0
+				or strpos(lower(c.city), ${q}) > 0
+				or (c.action_channel = 'email' and strpos(${sourceEmail}, ${q}) > 0)
+			)`
+					: sql``
+			}
+			${cursor ? sql`and c.id > ${cursor}` : sql``}
+		order by c.id limit ${limit + 1}
+	`.execute(tx);
+	const items = rows.slice(0, limit).map(({ source_row, ...row }) => ({
+		...row,
+		...classifyCandidate({ ...row, source_row }, now),
+	}));
 	return {
 		candidates: items,
-		next_cursor: matching.length > limit ? (items.at(-1)?.id ?? null) : null,
+		next_cursor: rows.length > limit ? (items.at(-1)?.id ?? null) : null,
 	};
 }
 
 export function candidateById(tx: Transaction<DB>, id: string, lock = false) {
 	return sql<CandidateRow>`
 		select id, name, source, source_row, qualification, created_at, status, reason, promoted_party_id,
-			estimated_lease_on::text, lease_estimate_source
-		from candidate where id = ${id} ${lock ? sql`for update` : sql``}
+			estimated_lease_on::text, lease_estimate_source, play_category, vertical, action_channel, county, state, city
+		from candidate where id = ${id} limit 1 ${lock ? sql`for update` : sql``}
 	`
 		.execute(tx)
 		.then(({ rows }) => rows[0]);
@@ -241,7 +284,7 @@ export async function promoteCandidate(
 	const party = (
 		await sql<{ id: string }>`
 		insert into party (kind, name, city, npi, how_found)
-		select ${entity}, c.name, ${facts.city},
+		select ${entity}, c.name, ${candidate.city},
 			case when pg_input_is_valid(${npi}, 'npi') then ${npi}::npi end, 'public_records'
 		from candidate c
 		where c.id = ${id} and c.status = 'unreviewed'
@@ -347,261 +390,6 @@ export async function logWalkIn(
 		returning id, party_id
 	`.execute(tx)
 	).rows[0];
-}
-
-function readQuotedCsvField(csv: string, start: number) {
-	let field = "";
-	let index = start + 1;
-	while (index < csv.length) {
-		const quote = csv.indexOf('"', index);
-		if (quote < 0) throw new LeadManagementError(400, "invalid_csv");
-		field += csv.slice(index, quote);
-		if (csv[quote + 1] !== '"') {
-			const next = quote + 1;
-			const delimiter = csv[next];
-			if (
-				delimiter !== undefined &&
-				delimiter !== "," &&
-				delimiter !== "\n" &&
-				delimiter !== "\r"
-			)
-				throw new LeadManagementError(400, "invalid_csv");
-			return { field: field.trim(), next };
-		}
-		field += '"';
-		index = quote + 2;
-	}
-	throw new LeadManagementError(400, "invalid_csv");
-}
-
-function readPlainCsvField(csv: string, start: number) {
-	let index = start;
-	while (index < csv.length) {
-		const char = csv[index];
-		if (char === "," || char === "\n" || char === "\r") break;
-		if (char === '"') throw new LeadManagementError(400, "invalid_csv");
-		index++;
-	}
-	return { field: csv.slice(start, index).trim(), next: index };
-}
-
-function csvRecords(csv: string) {
-	const records: string[][] = [];
-	let fields: string[] = [];
-	let index = 0;
-	while (index < csv.length) {
-		const cell =
-			csv[index] === '"'
-				? readQuotedCsvField(csv, index)
-				: readPlainCsvField(csv, index);
-		fields.push(cell.field);
-		const sep = csv[cell.next];
-		if (sep === ",") {
-			index = cell.next + 1;
-			if (index === csv.length) fields.push("");
-			continue;
-		}
-		if (fields.some(Boolean)) records.push(fields);
-		fields = [];
-		index =
-			sep === "\r" && csv[cell.next + 1] === "\n"
-				? cell.next + 2
-				: cell.next + 1;
-	}
-	if (fields.some(Boolean)) records.push(fields);
-	return records;
-}
-
-const monthNames = [
-	"jan",
-	"feb",
-	"mar",
-	"apr",
-	"may",
-	"jun",
-	"jul",
-	"aug",
-	"sep",
-	"oct",
-	"nov",
-	"dec",
-];
-
-function leaseMonth(value: string) {
-	const iso = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/.exec(value);
-	const us = /^(\d{1,2})\/(?:\d{1,2}\/)?(\d{4}|\d{2})$/.exec(value);
-	const named = /^([a-z]{3})[a-z]*\.?[\s,-]+(\d{4})$/i.exec(value);
-	const year = iso?.[1] ?? us?.[2] ?? named?.[2];
-	const month =
-		iso?.[2] ??
-		us?.[1] ??
-		(named && String(monthNames.indexOf(named[1]?.toLowerCase() ?? "") + 1));
-	if (!year || !month) return null;
-	const fourDigits = year.length === 2 ? `20${year}` : year;
-	return (
-		z.iso.date().safeParse(`${fourDigits}-${month.padStart(2, "0")}-01`).data ??
-		null
-	);
-}
-
-const keyPart = (value: string | null) =>
-	(value ?? "")
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-|-$/g, "");
-const leaseTier = {
-	past_due: "T1",
-	"0_12m": "T1",
-	"12_24m": "T2",
-	"24_36m": "T3",
-};
-
-export function parseCoStar(csv: string, asOf: Date): LeadRadarIngest["items"] {
-	const [header, ...records] = csvRecords(csv.replace(/^\uFEFF/, ""));
-	if (!header || !records.length || records.length > LEAD_RADAR_BATCH_LIMIT)
-		throw new LeadManagementError(400, "invalid_csv");
-	const columns = header.map((column) =>
-		column
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "_")
-			.replace(/_$/, ""),
-	);
-	return records.map((record) => {
-		if (record.length !== columns.length)
-			throw new LeadManagementError(400, "invalid_csv");
-		const row = Object.fromEntries(
-			columns.map((column, index) => [column, record[index] ?? ""]),
-		);
-		const field = candidateFields(row);
-		const name = field(
-			"tenant_name",
-			"tenant",
-			"company_name",
-			"company",
-			"practice_name",
-			"business_name",
-			"name",
-			"occupant",
-		);
-		if (!name) throw new LeadManagementError(400, "invalid_csv");
-		const estimate = field(
-			"estimated_lease_on",
-			"lease_expiration_date",
-			"lease_expiration",
-			"lease_expiry",
-			"lease_end_date",
-			"lease_end",
-			"lease_event_date",
-			"expiration_date",
-			"lease_expires",
-			"exp_date",
-		);
-		const estimated_lease_on = estimate ? leaseMonth(estimate) : null;
-		if (estimate && !estimated_lease_on)
-			throw new LeadManagementError(400, "invalid_lease_date");
-		const address = field(
-			"property_address",
-			"building_address",
-			"street_address",
-			"address",
-		);
-		const city = field("city", "property_city");
-		const state = field("state", "property_state");
-		const suite = field("suite", "floor_suite", "unit");
-		const zip = field("zip", "zip_code", "postal_code");
-		const occupancy = field(
-			"occupancy_type",
-			"occupancy",
-			"owner_occupied",
-			"owner_tenant",
-			"tenant_type",
-			"classification",
-		);
-		const ownerOccupied =
-			/^(?:y|yes|true|owner|owner[ _-]occup(?:ied|ier)|owner user)$/i.test(
-				occupancy ?? "",
-			);
-		const kind = ownerOccupied
-			? "owner_occupier"
-			: /\b(?:hospital|health system|university|institutional)\b/i.test(
-						`${name} ${occupancy ?? ""}`,
-					)
-				? "institutional"
-				: "tenant";
-		const id = field(
-			"tenant_id",
-			"lease_id",
-			"comp_id",
-			"record_id",
-			"source_key",
-			"external_id",
-			"id",
-		);
-		const source_key = id
-			? `costar:${keyPart(id)}`
-			: `costar:${[name, address, suite, zip].map(keyPart).join("|")}`;
-		const monthStart = new Date(
-			Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth(), 1),
-		);
-		const { lease_bucket } = classifyCandidate(
-			{ source_row: {}, estimated_lease_on },
-			monthStart,
-		);
-		const tier = lease_bucket ? leaseTier[lease_bucket] : null;
-		const segment =
-			field("segment", "tier") ??
-			[tier, "lease event"].filter(Boolean).join(" ");
-		return {
-			source_key,
-			name,
-			qualification: segment,
-			source_row: {
-				segment,
-				play_category:
-					kind === "owner_occupier" ? "expansion" : "lease_renewal",
-				occupancy: kind,
-				lease_tier: tier,
-				practice_name: name,
-				kind: "company",
-				address,
-				suite,
-				zip,
-				city,
-				state,
-				county: field("county", "property_county"),
-				vertical: field("vertical", "specialty"),
-				email: field("email", "tenant_email", "contact_email"),
-				phone: field("phone", "tenant_phone", "contact_phone"),
-			},
-			estimated_lease_on,
-			lease_estimate_source: estimated_lease_on
-				? "CoStar lease-event estimate, month precision"
-				: null,
-			signals: [
-				{
-					signal_kind: "lease_event",
-					signal_date: estimated_lease_on,
-					summary: estimated_lease_on
-						? `Lease expires about ${estimated_lease_on.slice(0, 7)}`
-						: "Lease event without an expiration month",
-					source_url: null,
-					payload: { occupancy: kind, lease_tier: tier },
-				},
-			],
-		};
-	});
-}
-
-export function coStarBatch(csv: string): LeadRadarIngest {
-	const now = new Date();
-	return {
-		schema_version: LEAD_RADAR_INGEST_VERSION,
-		run_key: crypto.randomUUID(),
-		source_id: "costar-lease-csv",
-		started_at: now.toISOString(),
-		finished_at: now.toISOString(),
-		items: parseCoStar(csv, now),
-	};
 }
 
 export async function markProfileDnc(

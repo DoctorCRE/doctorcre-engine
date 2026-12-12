@@ -1,0 +1,44 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	accTitle: New capture lanes and practice contacts
+	medicare(["Medicare enrollment list publishes a new quarter"])
+	filings(["Florida new business filings arrive each weekday"])
+	license(["Partner drops in a Florida license export"])
+	registry(["Weekly provider registry lists practice websites"])
+	keep{{"In our territory and a healthcare practice?"}}
+	skip(["Left out: law firms, other regions, inactive filings"])
+	known{{"Already a doctor in the reservoir?"}}
+	attach["New evidence attaches to that doctor with no duplicate"]
+	add["New prospect sorted by play, specialty and county"]
+	hasemail{{"Has a practice email?"}}
+	website["Studio reads the practice website for a public practice email"]
+	check["Email check: free mail-server check or paid mailbox check"]
+	ready(["Prospect is ready for a partner outreach batch"])
+	walkin(["No usable email stays a walk-in or website lead"])
+
+	medicare --> keep
+	filings --> keep
+	license --> keep
+	registry --> keep
+	keep -.->|"No"| skip
+	keep -->|"Yes"| known
+	known -->|"Yes"| attach
+	known -->|"No"| add
+	attach --> hasemail
+	add --> hasemail
+	hasemail -->|"Yes"| check
+	hasemail -->|"No"| website
+	website -->|"Email found"| check
+	website -.->|"None found or a bot check"| walkin
+	check --> ready
+
+	class medicare,filings,license,registry,skip,ready,walkin terminal
+	class attach,add,check stage
+	class website worker
+	class keep,known,hasemail gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

@@ -1,9 +1,11 @@
 import { inflateRawSync } from "node:zlib";
-import type {
-	LeadPlayCategory,
-	LeadVertical,
-} from "../../shared/lead-management.ts";
-import { type CsvField, csvRecords, type LeadRadarItem } from "./costar-csv.ts";
+import { type CsvField, csvRecords } from "../../shared/csv.ts";
+import {
+	FL_PANHANDLE_ZIP3,
+	type LeadPlayCategory,
+	type LeadRadarItem,
+	type LeadVertical,
+} from "../../shared/lead-management-wire.ts";
 
 export const NPPES_SOURCE_ID = "nppes-weekly";
 export const NPPES_INDEX_URL = "https://download.cms.gov/nppes/NPI_Files.html";
@@ -12,7 +14,7 @@ const WEEKLY_TOLERANCE_DAYS = 21;
 const DAY = 86_400_000;
 
 const TERRITORY_ZIP3 = {
-	FL: ["323", "324", "325"],
+	FL: FL_PANHANDLE_ZIP3,
 	AL: ["363", "364", "365", "366"],
 } as const;
 
@@ -111,7 +113,7 @@ export function selectWeeklyFile(html: string, now: number): WeeklyFile {
 function readZipMember(
 	zip: Uint8Array,
 	match: (name: string) => boolean,
-): Uint8Array {
+): Uint8Array | null {
 	const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
 	let end = zip.byteLength - 22;
 	while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
@@ -141,7 +143,7 @@ function readZipMember(
 		if (method === 8) return inflateRawSync(body);
 		throw new Error("zip_method_unsupported");
 	}
-	throw new Error("nppes_member_missing");
+	return null;
 }
 
 const isProviderFile = (name: string) =>
@@ -168,7 +170,7 @@ function usDate(text: string | null): string | null {
 	return parts ? `${parts[3]}-${parts[1]}-${parts[2]}` : null;
 }
 
-function territory(state: string | null, zip: string | null) {
+export function territory(state: string | null, zip: string | null) {
 	const prefixes: readonly string[] | undefined =
 		state === "FL" || state === "AL" ? TERRITORY_ZIP3[state] : undefined;
 	return Boolean(zip && prefixes?.includes(zip.slice(0, 3)));
@@ -272,7 +274,54 @@ function readNppesWeekly(csv: string, file: WeeklyFile): LeadRadarItem[] {
 	return items;
 }
 
+function practiceWebsite(endpoint: string) {
+	const url = URL.parse(endpoint);
+	if (
+		url?.protocol !== "https:" ||
+		url.username ||
+		url.password ||
+		(url.port && url.port !== "443") ||
+		/(?:^|[.-])(?:fhir|api|hl7|interop)(?:[.-]|$)/i.test(url.hostname) ||
+		/(?:^|[/_-])(?:fhir|api|apis|hl7|smart|oauth2?|metadata|webservices|services|v[1-9]\d*)(?:[/_-]|$)/i.test(
+			url.pathname.replace(/%[0-9a-f]{2}/gi, (part) =>
+				String.fromCharCode(Number.parseInt(part.slice(1), 16)),
+			),
+		)
+	)
+		return null;
+	return url.href;
+}
+
 export function readNppesZip(zip: Uint8Array, file: WeeklyFile) {
-	const csv = new TextDecoder().decode(readZipMember(zip, isProviderFile));
-	return readNppesWeekly(csv, file);
+	const decoder = new TextDecoder();
+	const providers = readZipMember(zip, isProviderFile);
+	if (!providers) throw new Error("nppes_member_missing");
+	const items = readNppesWeekly(decoder.decode(providers), file);
+	const endpoints = readZipMember(
+		zip,
+		(name) =>
+			/(?:^|\/)endpoint_pfile_[^/]*\.csv$/i.test(name) &&
+			!/fileheader/i.test(name),
+	);
+	if (!endpoints) return items;
+
+	const byNpi = new Map(items.map((item) => [item.source_row.npi, item]));
+	for (const field of csvRecords(decoder.decode(endpoints), [
+		["NPI"],
+		["Endpoint Type", "Endpoint Type Code"],
+		["Endpoint"],
+	])) {
+		const item = byNpi.get(field("NPI"));
+		const endpoint = field("Endpoint");
+		if (!item || !endpoint) continue;
+		const type = field("Endpoint Type", "Endpoint Type Code")?.toUpperCase();
+		if (type === "DIRECT" || /^mailto:|^[^:/]+@/i.test(endpoint)) {
+			const signal = item.signals[0];
+			if (signal) signal.payload.direct_address_present = true;
+		} else if (!item.source_row.website_url && type !== "FHIR") {
+			const url = practiceWebsite(endpoint);
+			if (url) item.source_row.website_url = url;
+		}
+	}
+	return items;
 }

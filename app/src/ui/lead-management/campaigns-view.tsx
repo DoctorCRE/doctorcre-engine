@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import {
+  type EmailCheckStatus,
   LEAD_PLAY_CATEGORIES,
   LEAD_VERTICALS,
   type LeadCampaigns,
@@ -16,9 +17,11 @@ import {
   playLabels,
   useLeadMutation,
   useLeadRead,
+  verifierLabel,
   verticalLabels,
 } from "./client.ts";
 import { ProfileLink } from "./profile-view.tsx";
+import { ScorecardView } from "./scorecard-view.tsx";
 
 type Sequence = LeadCampaigns["sequences"][number];
 type Control = NonNullable<LeadCampaigns["control"]>;
@@ -251,6 +254,30 @@ function SequenceEditor({
 }
 
 type Recipient = { kind: "candidate" | "party"; id: string };
+const previewEmailLabels: Record<EmailCheckStatus, string> = {
+  verified: "Verified (paid)",
+  mx_ok: "Mail server OK",
+  unverified: "Unverified",
+  invalid: "Unverified",
+  role_address: "Unverified",
+};
+const exclusionLabels = new Map([
+  ["already_enrolled", "Already enrolled"],
+  ["candidate_already_reviewed", "Already reviewed"],
+  ["do_not_contact", "Do not contact"],
+  ["duplicate_email", "Same email as another recipient"],
+  ["email_missing", "No email address"],
+  ["invalid", "Invalid email address"],
+  ["mx_ok", "Mail server OK"],
+  ["role_address", "Shared mailbox"],
+  ["unverified", "Unverified"],
+]);
+
+function exclusionLabel({ reason, first_name }: EnrollmentPreview["excluded"][number]) {
+  if (reason === "held_by_partner") return first_name ? `Held by ${first_name}` : "Held by another partner";
+  return exclusionLabels.get(reason) ?? "Unavailable for enrollment";
+}
+
 function BatchWizard({
   client,
   sequences,
@@ -333,7 +360,7 @@ function BatchWizard({
                     <ProfileLink id={row.candidate_id} mode={mode}>
                       Open prospect
                     </ProfileLink>{" "}
-                    · {row.reason.replaceAll("_", " ")}
+                    · {exclusionLabel(row)}
                   </li>
                 ))}
               </ul>
@@ -344,6 +371,8 @@ function BatchWizard({
               <details key={`${message.recipient_email}:${message.step_order}`}>
                 <summary>
                   Touch {message.step_order} · {message.recipient_email} · {message.subject}
+                  {" · "}
+                  <span className="v2-tag">{previewEmailLabels[message.email_status]}</span>
                 </summary>
                 <p className="lead-management-script">{message.body}</p>
               </details>
@@ -526,6 +555,8 @@ export function CampaignsView({
   const control = useLeadRead(client.outreachControl);
   const sequences = useLeadRead(client.sequences);
   const queue = useLeadRead(client.outreachQueue);
+  const sources = useLeadRead(client.sources);
+  const scorecard = useLeadRead(client.scorecard);
   const refreshDispatch = () => {
     control.refresh();
     queue.refresh();
@@ -540,10 +571,17 @@ export function CampaignsView({
           onClick={() => {
             refreshDispatch();
             sequences.refresh();
+            sources.refresh();
+            scorecard.refresh();
           }}
         >
           Refresh campaigns
         </button>
+      </div>
+      <div className="lead-management-card">
+        {sources.state.kind === "ready" && <p>{verifierLabel(sources.state.data.verifier)}</p>}
+        {sources.state.kind === "loading" && <p role="status">Loading email check provider…</p>}
+        {sources.state.kind === "error" && <p role="alert">Email check provider unavailable.</p>}
       </div>
       <div className="lead-management-grid">
         {control.state.kind === "ready" && (
@@ -574,6 +612,14 @@ export function CampaignsView({
           <SequenceEditor client={client} sequences={sequences.state.data.sequences} refresh={sequences.refresh} />
         </div>
       )}
+      <section className="lead-management-stack">
+        <h3>Scorecard</h3>
+        {scorecard.state.kind === "ready" && <ScorecardView scorecard={scorecard.state.data} />}
+        {scorecard.state.kind === "loading" && <p role="status">Loading scorecard…</p>}
+        {scorecard.state.kind === "error" && (
+          <p role="alert">Could not load the scorecard. {scorecard.state.message}</p>
+        )}
+      </section>
     </>
   );
 }

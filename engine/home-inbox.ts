@@ -6,6 +6,7 @@ import type {
 	HomeDashboardCard,
 	HomeInbox,
 	HomeQuietFollowUp,
+	HomeWarmReply,
 } from "../shared/home.ts";
 import {
 	answerNextRead,
@@ -57,6 +58,10 @@ import {
 	stepTargetFields,
 } from "./home-steps.ts";
 import { readAgendaPreps } from "./home-today.ts";
+import {
+	formatWarmReply,
+	partnerWarmRepliesSql,
+} from "./lead-management/warm-replies.ts";
 import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
@@ -664,6 +669,11 @@ const quietFollowUpsColumn = (view: HomeView, userId: string) =>
 		? sql`(${partnerQuietFollowUps(userId, QUIET_LIMIT)})`
 		: sql`'[]'::jsonb`;
 
+const warmRepliesColumn = (view: HomeView, userId: string, now: string) =>
+	view === "home-inbox.v6"
+		? partnerWarmRepliesSql(userId, QUIET_LIMIT, now)
+		: sql`'[]'::jsonb`;
+
 async function readInboxSnapshot(
 	db: Transaction<DB>,
 	userId: string,
@@ -684,6 +694,7 @@ async function readInboxSnapshot(
 		attention: ReleasedAttentionItem[];
 		agenda: unknown;
 		quiet_follow_ups: Omit<HomeQuietFollowUp, "open_url">[];
+		warm_replies: Omit<HomeWarmReply, "open_url">[];
 	}>`
 		with visible_steps as materialized (
 			select s.*,
@@ -765,13 +776,22 @@ async function readInboxSnapshot(
 					? sql`(select a.snapshot from calendar_agenda a where a.user_id = ${userId}::uuid)`
 					: sql`null`
 			} as agenda,
-			${quietFollowUpsColumn(view, userId)} as quiet_follow_ups
+			${quietFollowUpsColumn(view, userId)} as quiet_follow_ups,
+			${warmRepliesColumn(view, userId, now)} as warm_replies
 	`.execute(db);
-	const today = bundle?.today ?? "";
-	const rows = bundle?.steps ?? [];
+	const {
+		today = "",
+		steps: rows = [],
+		completion_reviews = [],
+		draft_deliveries = [],
+		attention = [],
+		agenda = null,
+		quiet_follow_ups = [],
+		warm_replies = [],
+	} = bundle ?? {};
 	const preps =
-		view === "home-inbox.v6" && bundle?.agenda
-			? await readAgendaPreps(db, userId, bundle.agenda, now)
+		view === "home-inbox.v6" && agenda
+			? await readAgendaPreps(db, userId, agenda, now)
 			: noPreps;
 	const eligibleSteps = dashboard
 		? rows.filter((step) => homeStepEligible(step, today))
@@ -782,7 +802,7 @@ async function readInboxSnapshot(
 			.map((step) => step.id),
 	);
 	const reviews = new Map(
-		(bundle?.completion_reviews ?? [])
+		completion_reviews
 			.filter((review) => openStepIds.has(review.next_step_id))
 			.map((review) => [
 				review.next_step_id,
@@ -790,7 +810,7 @@ async function readInboxSnapshot(
 			]),
 	);
 	const preloadedDeliveries = new Map(
-		(bundle?.draft_deliveries ?? []).map((delivery) => [delivery.id, delivery]),
+		draft_deliveries.map((delivery) => [delivery.id, delivery]),
 	);
 	const names = await readOldRecordNames(
 		db,
@@ -836,7 +856,6 @@ async function readInboxSnapshot(
 		view === "home-inbox.v6" ? now : undefined,
 		requireMailbox,
 	);
-	const attention = bundle?.attention ?? [];
 	const docAttention =
 		view === "home-inbox.v6" && writer
 			? await readActionableDocAttention(writer, userId, now)
@@ -913,7 +932,8 @@ async function readInboxSnapshot(
 		today,
 		stepRows: rows,
 		preps: preps.briefs,
-		quiet: (bundle?.quiet_follow_ups ?? []).map(quietFollowUp),
+		quiet: quiet_follow_ups.map(quietFollowUp),
+		warmReplies: warm_replies.map(formatWarmReply),
 	};
 }
 
@@ -931,8 +951,15 @@ export async function readHomeInbox(
 	...args: Parameters<typeof readInboxSnapshot>
 ) {
 	const [, , view] = args;
-	const { items, attention, today, stepRows, preps, quiet } =
-		await readInboxSnapshot(...args);
+	const {
+		items,
+		attention,
+		today,
+		stepRows,
+		preps,
+		quiet,
+		warmReplies: warm_replies,
+	} = await readInboxSnapshot(...args);
 	const contract = {
 		ok: true,
 		home_mark_drop: true,
@@ -955,6 +982,7 @@ export async function readHomeInbox(
 			attention_sweep: attentionSweepCard(attention),
 			meeting_preps: preps,
 			quiet_follow_ups: quiet,
+			warm_replies,
 			reminders: group(open.filter((card) => card.tile === "reminders")),
 			inbox: group(open.filter((card) => card.tile === "inbox")),
 			waiting,

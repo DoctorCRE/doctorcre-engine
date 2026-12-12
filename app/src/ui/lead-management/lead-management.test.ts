@@ -8,9 +8,11 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type {
+  LeadCampaignScorecard,
   LeadCampaigns,
   LeadHubCategories,
   LeadProfile,
+  LeadProfileV2,
   LeadSops,
 } from "../../../../shared/lead-management-wire.ts";
 import { FixtureHtmlRewriter } from "../../../test/fixtures/worker-html.ts";
@@ -177,7 +179,8 @@ function browser(t: TestContext, path: string, html = leadsHtml) {
 function fixtureClient(handle: Handle) {
   return createLeadClient(async (path, init) => {
     assert.ok(path.startsWith("/api/engine/lead-management"));
-    return Response.json(handle(path.slice("/api/engine/lead-management".length), init));
+    const result = handle(path.slice("/api/engine/lead-management".length), init);
+    return result instanceof Response ? result : Response.json(result);
   });
 }
 
@@ -221,6 +224,7 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
           vertical: "dental",
           action_channel: "email",
           email_status: "verified",
+          enrolled_by: { first_name: "Alder", status: "draft" },
         },
       ],
       next_cursor: null,
@@ -237,6 +241,7 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
   );
   const profileLink = view.document.querySelector("table a");
   assert.equal(profileLink?.getAttribute("href"), `/leads/${candidateId}?mode=live`);
+  assert.equal(view.document.querySelector(".lead-management-enrollment")?.textContent, "Draft by Alder");
 });
 
 test("profile shows source and verification evidence and logs a visit into the timeline", async (t) => {
@@ -245,8 +250,13 @@ test("profile shows source and verification evidence and logs a visit into the t
   assert.ok(host);
   let visit: LeadProfile["timeline"][number] | undefined;
   const client = fixtureClient((path, init) => {
-    if (path === `/profile/${candidateId}`)
-      return visit ? { ...profile, timeline: [visit, ...profile.timeline] } : profile;
+    if (path === `/profile/${candidateId}?contract=lead-profile.v2`)
+      return {
+        ...profile,
+        schema_version: "lead-profile.v2",
+        enrolled_by: { first_name: "Alder", status: "active" },
+        timeline: visit ? [visit, ...profile.timeline] : profile.timeline,
+      } satisfies LeadProfileV2;
     assert.equal(path, "/walk-ins");
     const fields: unknown = JSON.parse(String(init.body));
     assert.ok(fields && typeof fields === "object" && "visited_at" in fields && typeof fields.visited_at === "string");
@@ -274,6 +284,7 @@ test("profile shows source and verification evidence and logs a visit into the t
   });
   const root = await act(async () => mountProfile(host, view.window.location, client));
   view.cleanups.push(() => root.unmount());
+  assert.equal(host.querySelector("header .lead-management-enrollment")?.textContent, "Enrolled by Alder");
   assert.match(
     host.textContent,
     /CoStar lease-event estimate.*Verified.*Example medical office expansion.*Example lease inquiry/,
@@ -281,6 +292,21 @@ test("profile shows source and verification evidence and logs a visit into the t
   await view.click("Log Walk-In");
   await view.click("Save visit");
   assert.match(host.textContent, /Walk-in · Spoke with staff/);
+});
+
+test("Profile accepts leads with no hold and the preceding Engine response", async () => {
+  const v2 = { ...profile, schema_version: "lead-profile.v2" };
+  await Promise.all(
+    [profile, v2, { ...v2, enrolled_by: null }].map(async (fixture) => {
+      const client = fixtureClient((path) => {
+        assert.equal(path, `/profile/${candidateId}?contract=lead-profile.v2`);
+        return fixture;
+      });
+      const result = await client.profile(candidateId, new AbortController().signal);
+      assert.equal(result.name, profile.name);
+      assert.equal(result.enrolled_by, null);
+    }),
+  );
 });
 
 test("SOP decisions reveal the next step and allow backtracking", async (t) => {
@@ -306,6 +332,7 @@ test("campaign outreach stays a draft until approval and can be paused", async (
     updated_at: timestamp,
   };
   const writes: string[] = [];
+  const totals = { enrolled: 6, sent: 6, replied: 1, positive: 1, bounced: 1, promoted: 1, deals_opened: 1 };
   const view = await hub(t, `mode=live&tab=campaigns&candidate=${candidateId}`, (path, init) => {
     if (init.method === "POST") writes.push(path);
     if (path === "/outreach/control") {
@@ -341,6 +368,33 @@ test("campaign outreach stays a draft until approval and can be paused", async (
           },
         ],
       };
+    if (path === "/sources")
+      return {
+        sources: [],
+        runs: [],
+        email_checks: {},
+        verifier: { provider: "millionverifier", paid: true, last_checked_at: timestamp },
+      };
+    if (path === "/campaigns/scorecard")
+      return {
+        schema_version: "lead-campaign-scorecard.v1",
+        generated_at: timestamp,
+        sequences: [
+          {
+            sequence_id: sequenceId,
+            slug: "example",
+            name: "Example sequence",
+            totals,
+            touches: [
+              { ...totals, step_order: 2, enrolled: 0, sent: 0, bounced: 0 },
+              { ...totals, step_order: 1, replied: 0, positive: 0, promoted: 0, deals_opened: 0 },
+            ],
+          },
+        ],
+        by_play: [{ ...totals, play_category: "associate" }],
+        by_vertical: [{ ...totals, vertical: "dental" }],
+        by_county: [{ ...totals, county: "Escambia" }],
+      } satisfies LeadCampaignScorecard;
     if (path === "/campaigns/enroll") {
       assert.deepEqual(JSON.parse(String(init.body)), {
         sequence_id: sequenceId,
@@ -349,23 +403,49 @@ test("campaign outreach stays a draft until approval and can be paused", async (
       });
       return {
         batch_id: batchId,
-        previews: [
-          {
-            recipient_email: "prospect@example.test",
-            step_order: 1,
-            subject: "Example subject",
-            body: "Hello, Example.",
-          },
-        ],
-        excluded: [],
+        previews: ["verified", "mx_ok", "unverified"].map((status, index) => ({
+          recipient_email: `prospect${index}@example.test`,
+          step_order: 1,
+          subject: "Example subject",
+          body: "Hello, Example.",
+          email_status: status,
+          checked_by: status === "verified" ? "millionverifier" : status === "mx_ok" ? "local-mx" : null,
+        })),
+        excluded: [{ candidate_id: ownerId, reason: "held_by_partner", first_name: "Briar" }],
       };
     }
     assert.equal(path, "/campaigns/approve-batch");
     assert.deepEqual(JSON.parse(String(init.body)), { batch_id: batchId, allow_mx_only: true });
     return { approved: 1, sends_queued: 1 };
   });
+  assert.match(view.document.body.textContent, /Paid check: MillionVerifier/);
+  const tables = Array.from(view.document.querySelectorAll<HTMLTableElement>(".lead-management-results table"));
+  assert.deepEqual(
+    tables.map((table) => table.caption?.textContent),
+    ["Example sequence", "By Play", "By Vertical", "By County"],
+  );
+  const [sequenceTable, playTable, verticalTable, countyTable] = tables;
+  assert.ok(sequenceTable && playTable && verticalTable && countyTable);
+  assert.deepEqual(
+    Array.from(sequenceTable.querySelectorAll("tbody tr"), (row) =>
+      Array.from(row.children, (cell) => cell.lastChild?.textContent),
+    ),
+    [
+      ["Touch 1", "6", "0", "0", "1", "0", "0"],
+      ["Touch 2", "0", "1", "1", "0", "1", "1"],
+      ["Touch 3", "0", "0", "0", "0", "0", "0"],
+    ],
+  );
+  assert.equal(playTable.querySelector("tbody th")?.textContent, "Associate Doctors");
+  assert.equal(verticalTable.querySelector("tbody th")?.textContent, "Dental");
+  assert.equal(countyTable.querySelector("tbody th")?.textContent, "Escambia");
   await view.click("Preview batch");
   assert.match(view.document.body.textContent, /Hello, Example\./);
+  assert.deepEqual(
+    Array.from(view.document.querySelectorAll(".lead-management-preview summary .v2-tag"), (tag) => tag.textContent),
+    ["Verified (paid)", "Mail server OK", "Unverified"],
+  );
+  assert.match(view.document.body.textContent, /Held by Briar/);
   assert.deepEqual(writes, ["/outreach/control", "/campaigns/enroll"]);
   await view.click("Approve Batch");
   await view.click("Pause All Outbound");
@@ -395,7 +475,7 @@ test("the App worker gates and serves a concrete lead profile URL", async (t) =>
   assert.match(await response.text(), /id="leadProfile"/);
 });
 
-test("Sources exposes live health and sends CoStar CSV as text", async (t) => {
+test("CoStar sends CSV as text and reads the import counts", async () => {
   const receipt = { items_new: 1, items_updated: 0, signals_added: 1 };
   const client = fixtureClient((path, init) => {
     assert.equal(path, "/imports/costar");
@@ -406,31 +486,72 @@ test("Sources exposes live health and sends CoStar CSV as text", async (t) => {
   });
   const csv = new File(["name,lease_expiration\nExample Practice,08/2027"], "example.csv", { type: "text/csv" });
   assert.deepEqual(await client.importCoStar(csv), receipt);
+});
 
-  const view = await hub(t, "mode=live&tab=sources", (path) => {
+test("Sources shows capture cadence and verifier mode and reports Florida import results", async (t) => {
+  const fileText = "name\tlicense\nExample Practice\tEXAMPLE";
+  let verifier: object = { provider: "local-mx", paid: false, last_checked_at: timestamp };
+  const uploads = [
+    Response.json({ error: "invalid_csv" }, { status: 400 }),
+    new Response(null, { status: 413 }),
+    Response.json({ read: 8, kept: 3, skipped: 5, runs: [] }),
+  ];
+  const status = [
+    ["nppes-weekly", "Weekly NPPES", "Weekly"],
+    ["costar-lease-csv", "CoStar Lease CSV", "Drop-in"],
+    ["pecos-quarterly", "Medicare Enrollment", "Quarterly"],
+    ["sunbiz-fl-daily", "Sunbiz Formations", "Daily"],
+    ["fl-doh-licensure", "Florida Licensure", "Drop-in"],
+    ["practice-website", "Practice Website Check", "Daily"],
+  ];
+  const view = await hub(t, "mode=live&tab=sources", (path, init) => {
+    if (path === "/imports/fl-doh") {
+      assert.equal(init.method, "POST");
+      assert.equal(new Headers(init.headers).get("content-type"), "text/plain");
+      assert.equal(init.body, fileText);
+      const response = uploads.shift();
+      assert.ok(response);
+      return response;
+    }
     assert.equal(path, "/sources");
     return {
-      sources: [
-        {
-          id: "nppes-weekly",
-          name: "NPPES",
-          enabled: true,
-          last_status: "ok",
-          last_ok_at: timestamp,
-          items_last_run: 1,
-        },
-        {
-          id: "pecos-quarterly",
-          name: "PECOS",
-          enabled: false,
-          last_status: null,
-          last_ok_at: null,
-          items_last_run: null,
-        },
-      ],
-      runs: [{ id: ownerId, source_id: "nppes-weekly", finished_at: timestamp, ...receipt }],
+      sources: status.map(([id, name]) => ({
+        id,
+        name,
+        enabled: true,
+        last_status: "ok",
+        last_ok_at: timestamp,
+        items_last_run: 1,
+      })),
+      runs: [],
       email_checks: { verified: 1 },
+      verifier,
     };
   });
-  assert.match(view.document.body.textContent, /Weekly NPPES.*PECOSUpcoming.*Email verification.*Recent run receipts/s);
+  const health = Array.from(view.document.querySelectorAll("section"), (section) => section.textContent);
+  for (const [, name, cadence] of status)
+    assert.ok(
+      health.some((text) => text.includes(`${name}${cadence}Up to date`)),
+      `Found ${name} health`,
+    );
+  assert.match(view.document.body.textContent, /Local mail-server checkLast check .*CT/);
+  assert.equal(view.document.querySelector("time")?.getAttribute("datetime"), timestamp);
+  const dropZone = view.document.querySelector('[aria-label="Import Florida licensure file"]')?.closest("label");
+  assert.ok(dropZone);
+  const event = view.document.createEvent("Event");
+  event.initEvent("drop", true, true);
+  Object.defineProperty(event, "dataTransfer", { value: { files: [new File([fileText], "sample.tsv")] } });
+  await act(() => dropZone.dispatchEvent(event));
+  await view.click("Import licensure file");
+  assert.match(view.document.body.textContent, /This file could not be read/);
+  await view.click("Import licensure file");
+  assert.match(view.document.body.textContent, /This file exceeds 8 MB/);
+  verifier = { provider: "millionverifier", paid: true, last_checked_at: timestamp };
+  await view.click("Import licensure file");
+  assert.match(view.document.body.textContent, /8 read · 3 kept · 5 skipped/);
+  assert.match(view.document.body.textContent, /Paid check: MillionVerifier/);
+  verifier = { provider: "future_provider", paid: true, last_checked_at: timestamp };
+  await view.click("Refresh source health");
+  assert.match(view.document.body.textContent, /Email check provider unavailable/);
+  assert.doesNotMatch(view.document.body.textContent, /future_provider/);
 });

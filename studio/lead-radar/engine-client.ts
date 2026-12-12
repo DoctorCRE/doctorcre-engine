@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
 	emailCheckStatusSchema,
+	type LeadRadarEnrich,
 	type LeadRadarIngest,
+	leadRadarEnrichSchema,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
 import type { EmailCheck } from "./verify-email.ts";
@@ -20,6 +22,19 @@ const candidateAddress = z
 	.refine((value) => !/[\s\0]/.test(value));
 const receipt = z.record(z.string(), z.json());
 const pending = z.strictObject({ emails: z.array(candidateAddress) });
+const sources = z.object({
+	sources: z.array(
+		z.object({
+			id: z.string(),
+			last_ok_at: z.iso.datetime({ offset: true }).nullable(),
+		}),
+	),
+});
+const pendingContacts = z.object({
+	candidates: z
+		.array(z.object({ id: z.uuid(), website_url: z.string() }))
+		.max(50),
+});
 const emailChecks = z.strictObject({
 	checks: z.array(
 		z
@@ -70,7 +85,7 @@ export function leadRadarClient(
 	}
 
 	// Posts are idempotent (run_key, email), so a transient failure resends the same body.
-	async function request(path: string, body?: unknown) {
+	async function request(path: string, body?: unknown, retry = true) {
 		const url = new URL(`/jobs/lead-radar/${path}`, config.ENGINE_ORIGIN);
 		const init: RequestInit =
 			body === undefined
@@ -81,7 +96,7 @@ export function leadRadarClient(
 						headers: { ...headers, "Content-Type": "application/json" },
 						redirect: "manual",
 					};
-		for (const delay of body === undefined ? [] : RETRY_DELAYS) {
+		for (const delay of body === undefined || !retry ? [] : RETRY_DELAYS) {
 			try {
 				return await once(url, init);
 			} catch (error) {
@@ -93,12 +108,26 @@ export function leadRadarClient(
 	}
 
 	return {
+		lastOkAt: async (sourceId: string) =>
+			sources
+				.parse(await request("sources"))
+				.sources.find(({ id }) => id === sourceId)?.last_ok_at ?? null,
+		pendingContacts: async () =>
+			pendingContacts.parse(await request("enrich/pending?limit=50"))
+				.candidates,
+		enrich: async (batch: LeadRadarEnrich) =>
+			receipt.parse(
+				await request("enrich", leadRadarEnrichSchema.parse(batch), false),
+			),
 		ingest: async (batch: LeadRadarIngest) =>
 			receipt.parse(
 				await request("ingest", leadRadarIngestSchema.parse(batch)),
 			),
 		pendingEmails: async (limit: number) =>
 			pending.parse(await request(`email-checks/pending?limit=${limit}`))
+				.emails,
+		enrolledEmails: async () =>
+			pending.parse(await request("email-checks/pending?upgrade=enrolled"))
 				.emails,
 		recordEmailChecks: async (checks: EmailCheck[]) =>
 			receipt.parse(

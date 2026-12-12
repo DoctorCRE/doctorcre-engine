@@ -4,6 +4,7 @@ import type {
 	LeadPlayCategory,
 	LeadVertical,
 } from "../../shared/lead-management.ts";
+import { copyTest } from "../test-copy.ts";
 import { classifyCandidate } from "./classify.ts";
 
 const today = new Date("2026-12-11T16:00:00Z");
@@ -12,8 +13,11 @@ const classify = (
 	estimated_lease_on: string | null = null,
 ) => classifyCandidate({ source_row, estimated_lease_on }, today);
 
-test("classifies copied reservoir segments and fresh capture plays", () => {
-	const examples: [string, LeadPlayCategory][] = [
+test("stored classification keeps the Batch 1 plays, specialties and channels", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	const plays: [string, LeadPlayCategory][] = [
 		["T2 Lease Events", "lease_renewal"],
 		["Associate Doctor", "associate"],
 		["NEW ENTITY - FORMATION", "startup"],
@@ -23,21 +27,7 @@ test("classifies copied reservoir segments and fresh capture plays", () => {
 		["Practice Transition and Exit", "transition"],
 		["Unconfirmed Solo", "unclassified"],
 	];
-	for (const [segment, expected] of examples)
-		assert.equal(
-			classify({ pool: { segment } }).play_category,
-			expected,
-			segment,
-		);
-	assert.equal(
-		classify({ play_category: "associate", state: "FL", from_state: "GA" })
-			.play_category,
-		"relocating",
-	);
-});
-
-test("normalizes vertical labels across copied and fresh rows", () => {
-	const examples: [string, LeadVertical][] = [
+	const verticals: [string, LeadVertical][] = [
 		["DDS", "dental"],
 		["MD / DO", "medical"],
 		["Advanced Practice Registered Nurse", "aprn"],
@@ -49,37 +39,86 @@ test("normalizes vertical labels across copied and fresh rows", () => {
 		["Veterinarian", "veterinary"],
 		["Other", "other"],
 	];
-	for (const [vertical, expected] of examples)
-		assert.equal(classify({ pool: { vertical } }).vertical, expected, vertical);
+	const cases = [
+		...plays.map(([segment, want]) => ({
+			facts: { pool: { segment } },
+			play: want,
+		})),
+		...verticals.map(([vertical, want]) => ({
+			facts: { pool: { vertical } },
+			vertical: want,
+		})),
+		{
+			facts: {
+				play_category: "associate",
+				state: "Florida",
+				from_state: "Georgia",
+				county: "Example County",
+			},
+			play: "relocating",
+			state: "FL",
+			county: "Example",
+		},
+		{
+			facts: {
+				pool: {
+					segment: "T1",
+					phone: "850-555-0101",
+					address: "Example suite",
+				},
+			},
+			channel: "walk_in",
+		},
+		{
+			facts: { play_category: "expansion", occupancy: "owner_occupier" },
+			channel: "walk_in",
+		},
+		{
+			facts: { segment: "Institutional", email: "not an email" },
+			channel: "walk_in",
+		},
+		{ facts: { segment: "Associate" }, channel: "research" },
+		{
+			facts: { segment: "T1", email: " Provider@Example.Test " },
+			channel: "email",
+		},
+	];
+	const { rows } = await database.db.query<{ passed: boolean }>(
+		`
+		select (play is null or play = next.candidate_play(facts, null))
+			and (vertical is null or vertical = next.candidate_vertical(facts))
+			and (channel is null or channel = next.candidate_action_channel(facts, null))
+			and (state is null or state = next.candidate_state(facts))
+			and (county is null or county = next.candidate_county(facts)) as passed
+		from jsonb_to_recordset($1) as i(facts jsonb, play text, vertical text, channel text, state text, county text)
+	`,
+		[JSON.stringify(cases)],
+	);
+	assert.deepEqual(
+		rows.map(({ passed }) => passed),
+		cases.map(() => true),
+	);
 });
 
-test("routes lease and occupancy leads to walk-ins when only a phone or street is available", () => {
-	const lease = classify(
-		{
-			pool: {
-				segment: "T1",
-				phone: "850-555-0101",
-				address: "Example suite",
-				org_name: "Example Practice",
+test("extracts contact facts and UTC lease buckets", () => {
+	assert.deepEqual(
+		classify(
+			{
+				pool: {
+					phone: "850-555-0101",
+					address: "Example suite",
+					org_name: "Example Practice",
+				},
 			},
+			"2027-05-01",
+		),
+		{
+			email: null,
+			phone: "850-555-0101",
+			practice_name: "Example Practice",
+			lease_bucket: "0_12m",
 		},
-		"2027-05-01",
 	);
-	assert.equal(lease.action_channel, "walk_in");
-	assert.equal(lease.email, null);
-	assert.equal(lease.practice_name, "Example Practice");
-	assert.equal(lease.lease_bucket, "0_12m");
-	assert.equal(
-		classify({ play_category: "expansion", occupancy: "owner_occupier" })
-			.action_channel,
-		"walk_in",
-	);
-	assert.equal(
-		classify({ segment: "Institutional", email: "not an email" })
-			.action_channel,
-		"walk_in",
-	);
-	assert.equal(classify({ segment: "Associate" }).action_channel, "research");
 	assert.equal(
 		classify({ segment: "T1", email: "  Provider@Example.Test  " }).email,
 		"provider@example.test",
