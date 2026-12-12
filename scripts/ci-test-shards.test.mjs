@@ -75,6 +75,25 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
+test("desktop light spreads the three slowest files from the five-minute timeout across existing jobs", () => {
+	const { browser } = matrices();
+	const jobs = browser.filter(
+		({ target, testShard }) => target === "app-desktop-light" && !testShard,
+	);
+	const slowFiles = [
+		"tests/regressions/marketing-spatial.e2e.ts",
+		"tests/regressions/charts-spatial.e2e.ts",
+		"tests/regressions/doc-chats-spatial.e2e.ts",
+	];
+	assert.equal(browser.length, 73);
+	assert.equal(jobs.length, 4);
+	assert.equal(
+		jobs.filter(({ files }) => files.some((file) => slowFiles.includes(file)))
+			.length,
+		slowFiles.length,
+	);
+});
+
 test("covers each regression file or all of its case slices on each target", () => {
 	const { browser } = matrices();
 	const shards = browser.filter(({ lane }) => lane === "regressions");

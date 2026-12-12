@@ -1,5 +1,5 @@
 {
-	"source": "Largest completed file-target totals from Linux Actions runs 48566619767 and 48567005639. For existing slices, the totals sum the case slices in each run and retain the prior proportions. Desktop-light Deal Tours uses proportions from two macOS case slices.",
+	"source": "Largest completed file-target totals from Linux Actions runs 48566619767 and 48567005639. For existing slices, the totals sum the case slices in each run and retain the prior proportions. Desktop-light Deal Tours uses proportions from two macOS case slices. For the eight files in the desktop-light job that timed out in run 48922012762, use the median of completed file times from that run and runs 48921672330, 48923098285, and 48925829930 wherever it raises the previous weight.",
 	"milliseconds": {
 		"app-desktop-dark": {
 			"tests/regressions/calendar-spatial.e2e.ts": 108670,
@@ -52,18 +52,18 @@
 		},
 		"app-desktop-light": {
 			"tests/regressions/calendar-spatial.e2e.ts": 81800,
-			"tests/regressions/charts-spatial.e2e.ts": 129930,
+			"tests/regressions/charts-spatial.e2e.ts": 189015,
 			"tests/regressions/clients-spatial.e2e.ts": [
 				66282, 73223, 3516, 4630, 2189
 			],
 			"tests/regressions/deal-client-portal-spatial.e2e.ts": 189300,
 			"tests/regressions/deal-documents-spatial.e2e.ts": 139490,
 			"tests/regressions/deal-tours-spatial.e2e.ts": [163943, 69827],
-			"tests/regressions/doc-chats-spatial.e2e.ts": 112860,
+			"tests/regressions/doc-chats-spatial.e2e.ts": 154895,
 			"tests/regressions/invoices-spatial.e2e.ts": 86530,
 			"tests/regressions/knowledge-spatial.e2e.ts": 161230,
 			"tests/regressions/lease-anniversaries-spatial.e2e.ts": 88560,
-			"tests/regressions/marketing-spatial.e2e.ts": 46140,
+			"tests/regressions/marketing-spatial.e2e.ts": 199625,
 			"tests/regressions/network-isolation.e2e.ts": 6320,
 			"tests/regressions/qa-001-account-menu.e2e.ts": 9020,
 			"tests/regressions/qa-002-light-titles.e2e.ts": 4330,
@@ -93,7 +93,7 @@
 			"tests/regressions/spatial-leads.e2e.ts": [69761, 30629],
 			"tests/regressions/spatial-navigation.e2e.ts": 34170,
 			"tests/regressions/spatial-overflow.e2e.ts": 68300,
-			"tests/regressions/spatial-parity.e2e.ts": 15420,
+			"tests/regressions/spatial-parity.e2e.ts": 16235,
 			"tests/regressions/spatial-surfaces.e2e.ts": 61880,
 			"tests/regressions/vendors-category-spatial.e2e.ts": 97010,
 			"tests/regressions/vendors-overview-spatial.e2e.ts": 48190,
