@@ -2125,7 +2125,24 @@ test("the scope authorship repair preserves rows and refuses invalid history", a
 	await db.query("rollback");
 	assert.deepEqual(await scope(), invalid);
 
+	await db.query(`
+		alter table knowledge_scope add constraint knowledge_scope_changed_by_a_user_or_a_job
+			check (num_nonnulls(changed_by_user_id, changed_by_job) = 1
+				and (changed_by_job is not null or changed_for_user_id is null)) not valid;
+	`);
+	await assert.rejects(db.query(repair), authorshipViolation);
+	await db.query("rollback");
+	assert.deepEqual(await scope(), invalid);
 	await setAuthors(null, "old_system");
+	await db.query(repair);
+	const validation = await db.query(`
+		select convalidated from pg_constraint where conrelid = 'knowledge_scope'::regclass
+			and conname = 'knowledge_scope_changed_by_a_user_or_a_job'
+	`);
+	assert.deepEqual(validation.rows, [{ convalidated: true }]);
+	await db.query(
+		"alter table knowledge_scope drop constraint knowledge_scope_changed_by_a_user_or_a_job",
+	);
 	await db.query(repair);
 	await db.query(repair);
 	assert.deepEqual(await scope(), original);
@@ -2134,6 +2151,27 @@ test("the scope authorship repair preserves rows and refuses invalid history", a
 	await assert.rejects(setAuthors(JOE, null, JOE), authorshipViolation);
 	await setAuthors(JOE, null);
 	await setAuthors(null, "old_system", JOE);
+});
+
+test("the scope repair refuses a different rule with the authorship name", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`
+		alter table knowledge_scope drop constraint knowledge_scope_changed_by_a_user_or_a_job,
+			add constraint knowledge_scope_changed_by_a_user_or_a_job check (true);
+	`);
+	const repair = await readSchema("restore-knowledge-scope-authorship.sql");
+	await assert.rejects(
+		db.query(repair),
+		/unexpected scope authorship constraint/,
+	);
+	await db.query("rollback");
+	const rule = await db.query(`
+		select pg_get_constraintdef(oid) as definition from pg_constraint
+		where conrelid = 'knowledge_scope'::regclass and conname = 'knowledge_scope_changed_by_a_user_or_a_job'
+	`);
+	assert.deepEqual(rule.rows, [{ definition: "CHECK (true)" }]);
 });
 
 test("BK-1 & BK-5: ontology tables enforce constraints, acyclic same-privacy supersession, forced RLS, change exclusion, and idempotent migration", async () => {
