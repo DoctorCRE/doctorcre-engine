@@ -321,13 +321,8 @@ function CandidateList({
                           )}
                           <EnrollmentBadge enrollment={candidate.enrolled_by} />
                         </th>
-                        <td>
-                          <small className="lead-management-compact-label" aria-hidden="true">
-                            County
-                          </small>
-                          {candidate.county ?? "Unknown"}
-                        </td>
-                        <td>
+                        <td className="lead-group-context">{candidate.county ?? "Unknown"}</td>
+                        <td className={filters.vertical === candidate.vertical ? "lead-group-context" : undefined}>
                           <small className="lead-management-compact-label" aria-hidden="true">
                             Vertical
                           </small>
@@ -347,13 +342,6 @@ function CandidateList({
                         </td>
                         <td>
                           <div className="lead-management-row-actions">
-                            <ProfileLink
-                              id={candidate.id}
-                              mode={mode}
-                              onClick={(event) => openProfile(candidate.id, event)}
-                            >
-                              Open profile
-                            </ProfileLink>
                             <LeadActions
                               client={client}
                               surface="categories"

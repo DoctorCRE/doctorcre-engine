@@ -64,7 +64,7 @@ function sharedNodes(deal: string, shared: SharingState["shareable"]): HTMLEleme
     ...(rest.length ? [rows(rest.map(row))] : []),
   ];
 }
-/** The client's portal as the client reads it: the website, what was shared, requested files, tours and messages. */
+/** The partner's summary includes requests addressed to different contacts. */
 export function clientViewNodes(view: ClientViewState) {
   const { deal, website, sharing, requests, tours, messages } = view;
   const seenBy = sharing?.contacts.filter(({ enrolled }) => enrolled).map(({ name }) => name) ?? [];
@@ -79,14 +79,14 @@ export function clientViewNodes(view: ClientViewState) {
       sharing === null
         ? "Couldn’t load who sees the portal."
         : seenBy.length
-          ? `Seen by ${seenBy.join(", ")}`
+          ? `Portal contacts · ${seenBy.join(", ")}`
           : "No one is in the portal yet.",
     ),
     column(
       section("client-view-website", "Website", site),
       section(
         "client-view-shared",
-        "Shared with you",
+        "Shared with clients",
         ...(!shared
           ? [unavailable("what is shared")]
           : shared.length
@@ -241,8 +241,13 @@ async function readClientView(deal: string, url: string): Promise<ClientViewStat
 }
 
 function mountClientView(host: HTMLElement, deal: string) {
-  host.replaceChildren(el("p", { role: "status" }, "Loading the client’s portal…"));
-  void readClientView(deal, host.dataset.url ?? "").then((view) => host.replaceChildren(...clientViewNodes(view)));
+  host.replaceChildren(el("p", { role: "status" }, "Loading shared items…"));
+  void readClientView(deal, host.dataset.url ?? "").then((view) => {
+    host.replaceChildren(...clientViewNodes(view));
+    // A fresh summary may have a different audience from the one loaded when this tab first opened.
+    if (view.sharing)
+      host.dispatchEvent(new CustomEvent("deal-client-portal-changed", { bubbles: true, detail: view.sharing }));
+  });
 }
 
 defineSection("deal-client-portal-client-view", mountClientView);

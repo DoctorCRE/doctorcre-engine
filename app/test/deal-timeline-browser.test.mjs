@@ -784,19 +784,30 @@ test('Overview names the signing date as recorded after the signing to-do is fin
  await page.getByRole('tabpanel',{name:'Plan'}).getByRole('button',{name:'Sign the lease',exact:true}).first().waitFor();
 });
 
-for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,true]]) test(`Deals Timeline expands one row per open deal at ${width} × ${height}`,async t=>{
+for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,false],[320,844,true],[390,844,true]]) for(const theme of ['light','dark']) test(`Deals Timeline expands one row per open deal at ${width} × ${height} in ${theme}`,async t=>{
  const {page}=await open(t,{width,height,touch,longName:touch});
+ await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
  const practiceNames=['Brookside Family Practice Renewal','Meadowbrook Family Practice Expansion','Stonebridge Orthodontics Expansion'];
  await page.evaluate(async ({planPhase,planRows,longDealName,practiceNames})=>{
   const {state}=await import('/js/pipeline.js');
   const get=state.client.getBoard.bind(state.client);
   const deadline={kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-10',status:'open',at_risk:false};
-  const walk={kind:'critical_date',id:'walk',phase:null,label:'Walk',on:'2026-10-27',status:'open',at_risk:false};
-  const timeline={phase_spans:[planPhase],rows:[...planRows,walk],arrows:[],dates:[deadline,walk],at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
+  const dates=[
+    {...deadline,id:'today',label:'Send',on:'2026-10-04'},
+    deadline,
+    {...deadline,id:'week',label:'Review',on:'2026-10-11'},
+    {...deadline,id:'later',label:'Tour',on:'2026-10-12'},
+    {...deadline,id:'risk',label:'Confirm survey',on:'2026-10-09',at_risk:true},
+    {...deadline,id:'walk',label:'Walk',on:'2026-10-27'},
+    {...deadline,id:'edge',label:'Last look',on:'2027-01-08'},
+    {...deadline,id:'long',label:'Extremely long synthetic milestone '.repeat(12).trim(),on:'2026-10-27'},
+  ];
+  const research={...planPhase,phase:'research',from_on:'2026-09-24',to_on:'2026-10-02',expected_from_on:null,expected_to_on:null};
+  const timeline={phase_spans:[research,planPhase],rows:[...planRows,...dates],arrows:[],dates,at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
-    const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',timeline}));
-    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell',timeline:{...timeline,dates:[],expected_signing_on:null}}));
+    const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',attention:{reason:'Client reply pending'},card_attention:{label:'Reply due'},timeline}));
+    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell',attention:null,card_attention:null,timeline:{...timeline,rows:planRows,dates:[],expected_signing_on:null}}));
     return {...board,board_from_engine:true,deals:[...rows,...more]};
   };
  },{planPhase,planRows,longDealName,practiceNames});
@@ -804,13 +815,53 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  const segmentSizes=()=>page.locator('#dealsBoardControls .v2-segment').evaluateAll(nodes=>[...new Set(nodes.map(node=>getComputedStyle(node).fontSize))]);
  const boardSizes=touch ? [] : await segmentSizes();
  // A phone has no view switcher; a ?view=timeline link opens the Timeline there.
- if(touch) await page.evaluate(async()=>{(await import('/js/pipeline.js')).state.view='timeline';});
+ if(touch) await page.evaluate(async()=>{
+  history.replaceState(history.state,'','/deals?view=timeline');
+  (await import('/js/pipeline.js')).state.view='timeline';
+ });
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
  if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
  assert.equal(await chart.locator('.deal-plan-legend [data-key="milestone"]').isVisible(),true);
  const expected=chart.locator('.deal-plan-legend').getByText('Expected',{exact:true});
- assert.equal(await expected.evaluate(node=>getComputedStyle(node,'::after').outlineStyle),'dashed');
+ const keys=await chart.locator('.deal-plan-legend > span').allTextContents();
+ assert.deepEqual(keys,['Recorded','Expected','Milestone','Due within 7 days','At risk','Needs attention']);
+ assert.deepEqual(await expected.evaluate(node=>{
+  const diamond=node.querySelector('i');
+  const text=document.createRange();
+  text.selectNodeContents(node.lastChild);
+  return {
+   bar:getComputedStyle(node,'::before').borderTopStyle, diamond:getComputedStyle(diamond).outlineStyle,
+   before:diamond.getBoundingClientRect().right<text.getBoundingClientRect().left,
+   keyGap:getComputedStyle(node.parentElement).columnGap,
+  };
+ }),{bar:'dashed',diamond:'dashed',before:true,keyGap:'12px'});
+ const primary=chart.getByRole('link',{name:longDealName,exact:true});
+ assert.equal(await primary.getAttribute('href'),'/deals?view=timeline&deal=d14');
+ assert.equal(await primary.getAttribute('aria-description'),'Client reply pending');
+ assert.equal(await chart.locator('[data-group="d14"] .timeline-group-meta svg circle').count(),1);
+ const tones=async locator=>Object.fromEntries(await locator.evaluateAll(nodes=>nodes.map(node=>[
+  node.getAttribute('title')?.split(' · ')[0]??node.querySelector('span').firstChild.textContent,
+  node.querySelector('i').getAttribute('data-tone'),
+ ])));
+ const dateTones={Send:'soon','LOI response deadline':'soon',Review:'soon',Tour:null,'Confirm survey':'late',Walk:null,'Last look':null};
+ const marks=chart.locator('[data-group="d14"] .timeline-group-date:not([title^="Extremely long"])');
+ assert.deepEqual(await tones(marks),dateTones);
+ if(!touch) {
+  const factual=await tones(chart.locator('.deal-plan-list li button'));
+  for(const name of ['Send','LOI response deadline','Review','Tour','Confirm survey']) {
+   assert.equal(factual[name],dateTones[name]??'default',name);
+  }
+  const attention=page.getByRole('button',{name:/Needs attention, 1/});
+  await attention.click();
+  assert.equal(await chart.locator('[data-group]').count(),1);
+  await attention.click();
+  await page.getByRole('button',{name:'Filter',exact:true}).click();
+  await page.getByRole('checkbox',{name:/Reply/}).click();
+  assert.equal(await chart.locator('[data-group]').count(),1);
+  await page.getByRole('checkbox',{name:/Reply/}).click();
+  await page.keyboard.press('Escape');
+ }
  const legendRadius=await chart.locator('.deal-plan-legend [data-key="milestone"]').evaluate(node=>
   getComputedStyle(node,'::before').borderTopLeftRadius);
  const diamonds=await chart.locator('.timeline-group-date > .timeline-glyph-diamond:not([data-tone]), .deal-plan-list li button > i:not([data-tone="soon"], [data-tone="late"])')
@@ -824,15 +875,48 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.equal(borderTopLeftRadius,legendRadius);
   assert.match(transform,/^matrix\(0\.7071\d*, 0\.7071\d*, -0\.7071\d*, 0\.7071\d*, 0, 0\)$/);
  }
- const slivers=await chart.locator('.timeline-group-date-label:not([data-covered])').evaluateAll(labels=>
-  labels.flatMap(label=> {
-   const bars=label.closest('.timeline-track').querySelectorAll('.timeline-phase-bar');
-   const barEnd=Math.max(...[...bars].map(bar=>bar.getBoundingClientRect().right));
-   const tail=barEnd-label.getBoundingClientRect().right;
-   const mask=parseFloat(getComputedStyle(label).getPropertyValue('--tail'));
-   return tail>0 && tail<24 && !(mask>=Math.ceil(tail)) ? [{name:label.textContent,tail,mask}] : [];
-  }));
- assert.deepEqual(slivers,[],'visible milestone labels leave a whole bar end or cover it');
+ const scroller=chart.locator('.timeline-scroll');
+ const captions=async()=>scroller.evaluate(async node=>{
+  await document.fonts.ready;
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const track=node.querySelector('[data-group="d14"] .timeline-track');
+  const left=node.querySelector('.timeline-corner').getBoundingClientRect().right+8;
+  const right=node.getBoundingClientRect().left+node.clientWidth-8;
+  const today=node.querySelector('.timeline-now').getBoundingClientRect();
+  const bars=[...track.querySelectorAll('.timeline-phase-bar, .timeline-glyph-diamond')].map(mark=>mark.getBoundingClientRect());
+  const labels=[...track.querySelectorAll('.timeline-group-date-label:not([data-covered]), .timeline-signing-date:not([data-covered])')];
+  const boxes=labels.map(label=>label.getBoundingClientRect());
+  return {
+   visible:labels.map(label=>label.textContent),
+   phases:track.querySelectorAll('.timeline-phase-bar').length,
+   marksAboveCenter:bars.every(mark=>Math.abs((mark.top+mark.bottom)/2-(track.getBoundingClientRect().top+track.getBoundingClientRect().height/2-8))<=0.5),
+   leftNames:labels.filter(label=>label.getBoundingClientRect().right<label.parentElement.querySelector('i').getBoundingClientRect().left).map(label=>label.textContent),
+   problems:labels.filter((label,index)=>{
+    const box=boxes[index];
+    const overlap=other=>box.left<other.right && box.right>other.left && box.top<other.bottom && box.bottom>other.top;
+    const style=getComputedStyle(label);
+    return box.left<left-0.5||box.right>right+0.5||overlap(today)||bars.some(overlap)
+      ||boxes.some((other,i)=>i!==index&&overlap(other))||style.backgroundColor!=='rgba(0, 0, 0, 0)'||style.boxShadow!=='none';
+   }).map(label=>label.textContent),
+  };
+ });
+ const opening=await captions();
+ assert.deepEqual(opening.problems,[]);
+ assert.equal(opening.phases,2);
+ assert.equal(opening.marksAboveCenter,true);
+ await scroller.evaluate(node=>{
+  const glyph=node.querySelector('[title^="Last look"] i').getBoundingClientRect();
+  const edge=node.getBoundingClientRect().left+node.clientWidth;
+  node.scrollLeft+=glyph.right-edge+20;
+ });
+ const end=await captions();
+ assert.deepEqual(end.problems,[]);
+ if(!touch) {
+  assert.ok(end.visible.includes('Last look'),JSON.stringify(end));
+  assert.ok(end.leftNames.includes('Last look'),JSON.stringify(end));
+ }
+ assert.ok(end.visible.every(name=>!name.startsWith('Extremely long')));
+ await page.locator('#boardTimelineTools').getByRole('button',{name:'Today',exact:true}).click();
  const initialZoom=page.locator('#boardTimelineTools').getByRole('button',{name:touch?'Month':'Week',exact:true});
  assert.equal(await initialZoom.getAttribute('aria-pressed'),'true');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
@@ -852,6 +936,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.equal(await chart.locator('.deal-plan-list').evaluate(rail => getComputedStyle(rail).borderInlineEndWidth), '1px');
   assert.equal(await chart.locator('.deal-plan-list li button:has-text("LOI response deadline") i').first().getAttribute('data-tone'),'soon');
   assert.equal(await chart.locator('.deal-plan-legend').getByText('Due within 7 days').isVisible(),true);
+  assert.match(await chart.getByRole('button',{name:/^Next two weeks/}).innerText(),/Next two weeks\s+1/);
   const savedViews=chart.locator('.deal-plan-list > button');
   assert.deepEqual(await savedViews.evaluateAll(nodes=>nodes.map(button=>Math.round(button.getBoundingClientRect().height))),[32,32,32,32]);
   assert.deepEqual(await segmentSizes(),boardSizes);
@@ -868,20 +953,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   await mine.click();
   assert.equal(await groups.count(),24);
  }
- if(touch) {
-  await t.test('Expected reads with its diamond, separate from Milestone',async()=>{
-   const gaps=await expected.evaluate(node=>{
-    const milestone=node.nextElementSibling;
-    const diamond=getComputedStyle(node,'::after');
-    const marker=getComputedStyle(milestone,'::before');
-    const protrusion=(parseFloat(diamond.inlineSize)*Math.SQRT2-parseFloat(diamond.inlineSize))/2;
-    const textToDiamond=parseFloat(diamond.marginInlineStart)-protrusion;
-    const diamondRight=node.getBoundingClientRect().right-parseFloat(diamond.marginInlineEnd)+protrusion;
-    const markerLeft=milestone.getBoundingClientRect().left+parseFloat(marker.marginInlineStart)-protrusion;
-    return {textToDiamond,between:markerLeft-diamondRight};
-   });
-   assert.ok(gaps.between>=3*gaps.textToDiamond,JSON.stringify(gaps));
-  });
+ {
   const dates=await chart.locator('.timeline-scroll').evaluate(node=>{
    const box=node.getBoundingClientRect();
    const corner=node.querySelector('.timeline-corner').getBoundingClientRect();
@@ -893,14 +965,27 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
     rect.left<today.right && rect.right>today.left && rect.top<today.bottom && rect.bottom>today.top);
    return {labels:visible.map(({label})=>label),overlap};
   });
-  assert.ok(dates.labels.length>=2,`Month shows ${dates.labels.length} full date labels`);
+  assert.ok(dates.labels.length>=(width===320?1:2),`Zoom shows ${dates.labels.length} full date labels`);
   assert.equal(dates.overlap,false,'Date labels clear Today');
-  assert.ok(dates.labels.includes('5'),`Monday Oct 5 is visible after Sunday Oct 4: ${dates.labels}`);
+  if(width!==320) assert.ok(dates.labels.includes('5'),`Monday Oct 5 is visible after Sunday Oct 4: ${dates.labels}`);
+ }
+ if(touch) {
   assert.ok(await chart.locator('.deal-plan-footer').evaluate(node=>node.scrollHeight<=node.clientHeight));
   const footer=await chart.locator('.deal-plan-footer').boundingBox();
   const nav=await page.locator('.app-phone-navigation').boundingBox();
   assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);
-  assert.equal(Math.round((await groups.first().boundingBox()).height),88);
+  assert.equal(Math.round((await groups.first().boundingBox()).height),80);
+  const tools=await page.locator('#boardTimelineTools :is(select,button)').evaluateAll(nodes=>nodes.map(node=>{
+   const {top,width,height}=node.getBoundingClientRect();
+   return {top,width,height};
+  }));
+  assert.ok(tools.every(tool=>tool.height>=44 && tool.width>=44),JSON.stringify(tools));
+  if(width===390) {
+   assert.equal(new Set(tools.map(tool=>tool.top)).size,1,JSON.stringify(tools));
+   const bottom=await scroller.evaluate(node=>node.getBoundingClientRect().bottom);
+   const fifth=await groups.nth(4).boundingBox();
+   assert.ok(fifth.y+fifth.height<=bottom+0.5,JSON.stringify({fifth,bottom}));
+  }
   await t.test('Updated and its refresh target clear the bottom menu',async()=>{
    const status=await page.locator('#appStatusLine').boundingBox();
    assert.ok(status.y+status.height<=nav.y,`Updated ends ${status.y+status.height-nav.y}px below the menu top`);
@@ -935,7 +1020,6 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    await scroller.evaluate(node=>{node.scrollLeft=0;});
   });
   assert.deepEqual(await practiceLabels.locator('.timeline-name-text').evaluateAll(nodes=>nodes.filter(node=>node.scrollHeight>node.clientHeight+1).map(node=>node.textContent)),[]);
-  const primary=chart.getByRole('link',{name:longDealName,exact:true});
   const name=primary.locator('.timeline-name-text');
   const textHeight=await name.evaluate(node=>{
    const line=parseFloat(getComputedStyle(node).lineHeight);
@@ -983,26 +1067,51 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    };
   });
   assert.ok(bounds.borderBottom-bounds.visibleBottom>=11.5,JSON.stringify(bounds));
-  assert.equal(bounds.first,148,JSON.stringify(bounds));
+  assert.equal(bounds.first,160,JSON.stringify(bounds));
   // The chart shares the fixed-height workspace with Add deal and the freshness footer.
-  assert.equal(bounds.fullyVisible,width===1280?10:16,JSON.stringify(bounds));
+  assert.equal(bounds.fullyVisible,{1280:10,1440:16,1920:21}[width],JSON.stringify(bounds));
   assert.ok(bounds.borderBottom<=height,JSON.stringify(bounds));
+  for(const region of [scroller,chart.locator('.deal-plan-list')]) {
+   const reached=await region.evaluate(node=>{
+    node.scrollTop=node.scrollHeight;
+    const end=Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<=1;
+    node.scrollTop=0;
+    return end;
+   });
+   assert.equal(reached,true);
+  }
  }
  assert.equal(await chart.locator('.timeline-scroll').evaluate(node=>node.scrollWidth>node.clientWidth),true);
  assert.equal(await chart.getByRole('button',{name:'Sign the lease',exact:true}).count(),0);
- await chart.getByRole('button',{name:/Show rows for Example active deal/}).click();
+ const disclosure=chart.getByRole('button',{name:/Show rows for Example active deal/});
+ assert.match(await disclosure.getAttribute('aria-describedby'),/-dates-d14$/);
+ if(touch) {
+  assert.ok((await disclosure.boundingBox()).width>=44 && (await disclosure.boundingBox()).height>=44);
+  await disclosure.tap();
+ } else {
+  await disclosure.focus();
+  await page.keyboard.press('Enter');
+ }
  await chart.getByRole('button',{name:'Sign the lease',exact:true}).first().waitFor();
- await page.getByRole('button',{name:'Month',exact:true}).click();
- assert.equal(await chart.locator('.timeline').getAttribute('data-day-width'),'4');
+ await disclosure.click();
+ const zoom=page.getByRole('button',{name:touch?'Week':'Month',exact:true});
+ await zoom.click();
+ assert.equal(await zoom.getAttribute('aria-pressed'),'true');
+ await page.setViewportSize({width:width-8,height});
+ assert.deepEqual((await captions()).problems,[]);
+ await page.setViewportSize({width,height});
  await mkdir(new URL('out/test-artifacts/',root),{recursive:true});
- await page.screenshot({path:new URL(`out/test-artifacts/deals-timeline-${width}.png`,root).pathname});
+ await page.screenshot({path:new URL(`out/test-artifacts/deals-timeline-${width}-${theme}.png`,root).pathname});
  if(touch) {
   await chart.getByRole('link',{name:/Example active deal with a longer heading/}).click();
   const title=page.getByRole('heading',{name:longDealName});
   await title.waitFor();
   const bounds=await title.evaluate(node=>({height:node.clientHeight,contentHeight:node.scrollHeight,width:node.clientWidth,contentWidth:node.scrollWidth,lineHeight:getComputedStyle(node).lineHeight}));
-  assert.ok(bounds.height===bounds.contentHeight && bounds.width===bounds.contentWidth,JSON.stringify(bounds));
-
+  if(width===390) assert.ok(bounds.height===bounds.contentHeight && bounds.width===bounds.contentWidth,JSON.stringify(bounds));
+  assert.equal(new URL(page.url()).searchParams.get('deal'),'d14');
+  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
+  await page.waitForURL(url=>url.searchParams.get('view')==='timeline'&&!url.searchParams.has('deal'));
+  await chart.waitFor();
  }
 });
 

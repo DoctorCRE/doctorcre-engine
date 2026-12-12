@@ -1,7 +1,7 @@
 /* Calendar: layout only, on css/tokens.css and css/primitives.css.
  *
  * A computer shows the month (or week) as a seven-column grid filling the sheet, with the chosen day's events in the
- * docked 328px pane. js/calendar.js measures how many 22px chips a day holds and
+ * docked 296px pane. js/calendar.js measures how many 22px chips a day holds and
  * folds the rest into "+N more". A phone reads the month and week as rows by day and opens on List: a week strip over
  * the agenda.
  */
@@ -44,7 +44,7 @@
   min-block-size: 0;
   min-inline-size: 0;
 }
-.cal-pane-host { display: grid; inline-size: 328px; min-block-size: 0; border-inline-start: 1px solid var(--line-1); }
+.cal-pane-host { display: grid; inline-size: 296px; min-block-size: 0; border-inline-start: 1px solid var(--line-1); }
 .cal-pane-host > .v2-pane { inline-size: 100%; }
 .cal-pane-host[hidden] { display: none; }
 .cal-notices { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-5) 0; }
@@ -89,8 +89,9 @@
   border-block-start: 1px solid var(--line-1);
 }
 .cal-day + .cal-day { border-inline-start: 1px solid var(--line-1); }
-.cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); --cal-chosen: color-mix(in oklab, var(--bg-overlay) 88%, var(--info)); }
-:root[data-theme="light"] .cal-grid { --cal-out-month: var(--bg-sheet); --cal-chosen: color-mix(in oklab, var(--bg-sheet) 88%, var(--info)); }
+/* Days outside the month sit one quiet step below the month's own days, never a near-black hole. */
+.cal-grid { --cal-out-month: var(--bg-sheet); --cal-out-month-ink: var(--fg-3); --cal-chosen: color-mix(in oklab, var(--bg-overlay) 88%, var(--info)); }
+:root[data-theme="light"] .cal-grid { --cal-chosen: color-mix(in oklab, var(--bg-sheet) 88%, var(--info)); }
 :root[data-theme="light"] .cal-grid .cal-day { border-color: var(--line-2); }
 .cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
 .cal-day[data-out-month="true"] { padding: var(--space-1) var(--space-2); background-color: var(--cal-out-month); }
@@ -129,13 +130,14 @@
 .cal-day[data-out-month="true"] .cal-day-num { color: var(--cal-out-month-ink); font-weight: var(--font-weight-regular); }
 .cal-chips { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
 
+/* A chip spends its width on the title: a tight mark, a short time and almost no inset. */
 .cal-chip {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 3px;
   block-size: var(--cal-chip);
   min-inline-size: 0;
-  padding-inline: 4px;
+  padding-inline: 3px;
   border-radius: var(--radius-1);
   color: var(--fg-1);
   font-size: var(--font-size-small);
@@ -232,6 +234,10 @@
 .cal-day-entry h3 { margin: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
 .cal-day-entry[data-past="true"] h3 { color: var(--fg-2); }
 .cal-day-entry .v2-row-meta:empty { display: none; }
+/* The kind's mark sits first in the pane and the list, and a short last word never wraps alone. */
+:is(.cal-day-entry, .cal-agenda-row) .v2-row-meta { align-items: center; text-wrap: pretty; }
+:is(.cal-day-entry, .cal-agenda-row) .v2-row-meta > .cal-glyph { align-self: center; }
+.cal-entry-for { text-wrap: pretty; }
 .cal-entry-for, .cal-entry-when { margin: var(--space-1) 0 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .cal-day-next { margin-block-start: var(--space-4); }
 .cal-day-next-heading { margin: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }

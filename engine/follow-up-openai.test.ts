@@ -3,8 +3,10 @@ import { type TestContext, test } from "node:test";
 import { sql, type Transaction } from "kysely";
 import { recordEmail } from "./activity/next-record.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
+import { readDocMailPriorities } from "./doc-mail.ts";
 import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
-import { nextTransaction } from "./next-connection.ts";
+import { readHomeUpdates } from "./home-inbox-reviews-updates.ts";
+import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { doorTest } from "./test-door.ts";
 import { countDriverCalls } from "./test-driver-calls.ts";
@@ -426,17 +428,25 @@ test("expired leases are reclaimed, a stale result cannot save, and one live res
 	assert.equal(current.id, stale.id);
 	assert.notEqual(current.claim_id, stale.claim_id);
 	const outcome = { kind: "answered", reply: followUpAnswer } as const;
-	await run((tx) => finishFollowUp(tx, stale, { kind: "credits_exhausted" }));
+	const noGuidance = async () => false;
+	await run((tx) =>
+		finishFollowUp(tx, stale, { kind: "credits_exhausted" }, noGuidance),
+	);
 	assert.deepEqual(
 		(await db.query("select paused from follow_up_dispatch")).rows,
 		[{ paused: false }],
 	);
-	assert.equal(await run((tx) => finishFollowUp(tx, stale, outcome)), null);
+	assert.equal(
+		await run((tx) => finishFollowUp(tx, stale, outcome, noGuidance)),
+		null,
+	);
 	assert.equal((await db.query("select from reply_draft")).rowCount, 0);
-	const saved = await run((tx) => finishFollowUp(tx, current, outcome));
+	const saved = await run((tx) =>
+		finishFollowUp(tx, current, outcome, noGuidance),
+	);
 	assert.ok(saved);
 	assert.deepEqual(
-		await run((tx) => finishFollowUp(tx, current, outcome)),
+		await run((tx) => finishFollowUp(tx, current, outcome, noGuidance)),
 		saved,
 	);
 	assert.deepEqual(
@@ -578,4 +588,167 @@ test("the database guards follow-up deduplication and job-lane access", async (t
 	} finally {
 		await db.query("rollback");
 	}
+});
+
+async function addMailRule(f: Fixture, target: string) {
+	const id = crypto.randomUUID();
+	await f.db.query(`
+		begin;
+		set local engine.user_id = '${f.owner}';
+		insert into knowledge_item (id, kind) values ('${id}', 'company_rule');
+		insert into knowledge_revision (item_id, version, title, notes, gate_on)
+			values ('${id}', 1, 'Site tour review', 'Private review instructions.', array['email_draft', 'deal_save']);
+		insert into knowledge_source (item_id, version, locator) values ('${id}', 1, 'Example guide');
+		insert into knowledge_scope (item_id, version, deal_id) values ('${id}', 1, '${target}');
+		insert into knowledge_topic (slug, label) values ('example_tour', 'Tour') on conflict do nothing;
+		insert into knowledge_revision_topic (item_id, version, topic) values ('${id}', 1, 'example_tour');
+		select decide_knowledge_revision('${id}', 1, 'draft', 'proposed');
+		select decide_knowledge_revision('${id}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+		commit;
+	`);
+}
+
+test("current deal rules send replies and suggested steps to Doc without sharing the rule with a job", async (t) => {
+	const f = await fixture(t);
+	const activity_id = await quietEmail(f.db, f.deal, f.owner, "Guided reply");
+	await addMailRule(f, f.deal);
+	const job = { job: "mail_capture", for_user: "joe" };
+	const common = { activity_id, evidence: followUpAnswer.quote };
+	for (const [path, candidate] of [
+		["reply-drafts", { subject: "Re: Site tour", body: "I can make it." }],
+		[
+			"proposals",
+			{ kind: "next_step", deal_id: f.deal, what: "Confirm the tour" },
+		],
+	] as const) {
+		const [status, answer] = await f.save(job, path, {
+			idempotency_key: crypto.randomUUID(),
+			...common,
+			...candidate,
+		});
+		assert.equal(status, 200, JSON.stringify(answer));
+		assert.deepEqual(answer, { status: "review_in_doc" });
+	}
+	const updates = await nextPartnerRead(f.connectionString, "joe", (db) =>
+		readHomeUpdates(db, f.owner, 20, "updates"),
+	);
+	assert.equal(updates.length, 1);
+	assert.equal(
+		updates[0]?.open_url,
+		`/doc-chats?email=${activity_id}&workflow=email_reply`,
+	);
+	assert.ok(!JSON.stringify(updates).includes("Private review instructions."));
+	await f.sweep();
+	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+	assert.equal((await f.db.query("select from proposal")).rowCount, 0);
+});
+
+test("another deal's rule cannot block a draft, but approval for this deal during the request prevents saving it", async (t) => {
+	const f = await fixture(t);
+	await quietEmail(f.db, f.deal, f.owner, "Late guidance");
+	await addMailRule(f, await quietDeal(f.db, f.owner));
+	await f.sweep();
+	const fetch = t.mock.method(globalThis, "fetch", async () => {
+		await addMailRule(f, f.deal);
+		return openAiReply();
+	});
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	await fetch.mock.calls[0]?.result;
+	assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+});
+
+test("approving a new rule between preview and acceptance blocks pending machine suggestions", async (t) => {
+	const f = await fixture(t);
+	const activity_id = await quietEmail(f.db, f.deal, f.owner, "Late rule");
+	const job = { job: "mail_capture", for_user: "joe" };
+	const common = { activity_id, evidence: followUpAnswer.quote };
+	const [draftStatus, draft] = await f.save(job, "reply-drafts", {
+		idempotency_key: crypto.randomUUID(),
+		...common,
+		subject: "Re: Site tour",
+		body: "Tomorrow works.",
+	});
+	assert.equal(draftStatus, 201, JSON.stringify(draft));
+	const [stepStatus, step] = await f.save(job, "proposals", {
+		idempotency_key: crypto.randomUUID(),
+		...common,
+		kind: "next_step",
+		deal_id: f.deal,
+		what: "Confirm the tour",
+	});
+	assert.equal(stepStatus, 201, JSON.stringify(step));
+	await addMailRule(f, f.deal);
+	const partner = { user: "joe" };
+	const [status, refusal] = await f.save(
+		partner,
+		`reply-drafts/${draft.draft_id}/submission`,
+		{
+			idempotency_key: crypto.randomUUID(),
+			version: 1,
+			to: `${f.deal}@example.test`,
+			cc: "partner@example.test",
+			subject: "Re: Site tour",
+			body: "Tomorrow works.",
+			document_ids: [],
+		},
+	);
+	assert.equal(status, 409, JSON.stringify(refusal));
+	assert.equal(refusal.reason, "review_in_doc");
+	const path = `proposals/${step.proposal_id}/decision`;
+	const [decision, error] = await f.save(partner, path, {
+		idempotency_key: crypto.randomUUID(),
+		decision: "accept",
+	});
+	assert.equal(decision, 409, JSON.stringify(error));
+	assert.equal(error.reason, "review_in_doc");
+	assert.equal(
+		(
+			await f.save(partner, path, {
+				idempotency_key: crypto.randomUUID(),
+				decision: "dismiss",
+			})
+		)[0],
+		200,
+	);
+	assert.equal(
+		(await f.db.query("select from reply_draft where status = 'approved'"))
+			.rowCount,
+		0,
+	);
+});
+
+test("an ambiguous mail review stays in the exact partner's Doc priorities until mailbox access changes", async (t) => {
+	const f = await fixture(t);
+	const activity_id = await quietEmail(f.db, f.deal, f.owner, "Uncertain deal");
+	const other = await quietDeal(f.db, f.owner);
+	await f.db.query(`begin; set local engine.job = 'old_system';
+		insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${other}');
+		commit;`);
+	const [status, answer] = await f.save(
+		{ job: "mail_capture", for_user: "joe" },
+		"reply-drafts",
+		{
+			idempotency_key: crypto.randomUUID(),
+			activity_id,
+			evidence: followUpAnswer.quote,
+			subject: "Re: Site tour",
+			body: "Tomorrow works.",
+		},
+	);
+	assert.equal(status, 200, JSON.stringify(answer));
+	assert.deepEqual(answer, { status: "review_in_doc" });
+	const priorities = () =>
+		nextPartnerRead(f.connectionString, "joe", (db) =>
+			readDocMailPriorities(db, f.owner),
+		);
+	assert.deepEqual(
+		(await priorities()).map((item) => item.record.ref.id),
+		[activity_id],
+	);
+	await revokeMailbox(f, activity_id);
+	assert.deepEqual(await priorities(), []);
 });

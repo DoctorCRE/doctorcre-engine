@@ -79,6 +79,7 @@
     "tests/regressions/doc-chats-spatial.e2e.ts",
     "tests/regressions/invoices-spatial.e2e.ts",
     "tests/regressions/knowledge-spatial.e2e.ts",
+    "tests/regressions/lead-campaign-results.e2e.ts",
     "tests/regressions/lead-prospect-list.e2e.ts",
     "tests/regressions/lease-anniversaries-spatial.e2e.ts",
     "tests/regressions/marketing-spatial.e2e.ts",

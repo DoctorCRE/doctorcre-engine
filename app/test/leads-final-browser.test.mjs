@@ -45,20 +45,20 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
   const bounds = await claim.boundingBox();
   assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, `Claim is on the first screen: ${JSON.stringify(bounds)}`);
   assert.equal(await page.locator('.lead-card').nth(1).getByRole('button', { name: 'Claim', exact: true }).count(), 0, 'owned leads cannot be claimed');
-  assert.equal(await page.locator('[data-stage="qualified"] [data-claim]').count(), 0, 'Claim waits only in the first lane');
-  assert.equal(await page.locator('[data-stage="qualified"] .v2-tag').filter({ hasText: 'Unclaimed' }).count(), 2);
+  assert.equal(await page.locator('[data-stage="qualified"] [data-claim]').count(), 2, 'Claim is offered on unclaimed leads across active stages');
+  assert.equal(await page.locator('[data-stage="qualified"] .lead-unclaimed').count(), 0);
   const owned = page.locator('.lead-card').nth(1);
   await owned.getByText('Follow-up late').waitFor();
   assert.deepEqual(await owned.locator('[data-lead-name], .lead-owner .sr-only, .v2-tag').allTextContents(), [
-    'Dr. Example 2', 'Example-partner', 'Follow-up late',
+    'Follow-up late', 'Dr. Example 2', 'Example-partner',
   ]);
   assert.equal(await page.locator('.lead-card .v2-tag[data-status="danger"]').count(), 1);
   const unclaimed = page.locator('.lead-card').first();
   assert.equal(await unclaimed.locator('[data-lead-name]').textContent(), 'Dr. Example 1');
   assert.equal(await unclaimed.getByRole('button', { name: 'Claim', exact: true }).count(), 1);
-  await expect(owned.locator('.lead-open')).toHaveAccessibleDescription('Example-partner Follow-up late Dental · Pensacola, FL');
+  await expect(owned.locator('.lead-open')).toHaveAccessibleDescription('Follow-up late Example-partner Dental · Pensacola, FL');
   await expect(unclaimed.locator('.lead-open')).toHaveAccessibleDescription('Dental · Pensacola, FL');
-  await expect(page.locator('[data-stage="qualified"] .lead-open').first()).toHaveAccessibleDescription(/^Unclaimed\b/);
+  await expect(page.locator('[data-stage="qualified"] .lead-open').first()).toHaveAccessibleDescription('Dental · Pensacola, FL');
   assert.equal(await unclaimed.locator('.lead-open').evaluate(button =>
     (button.getAttribute('aria-describedby') ?? '').split(' ').some(id => document.getElementById(id)?.matches('[data-claim]'))), false, 'Claim is never read as a fact');
   for (const card of [owned, unclaimed])

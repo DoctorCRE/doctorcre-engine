@@ -58,5 +58,6 @@ export function followUpBindings(connectionString: string) {
 		FOLLOW_UP_OPENAI_API_KEY: "fixture-openai",
 		FOLLOW_UP_OPENAI_MODEL: "fixture-model",
 		DATABASE_WRITER: { connectionString },
+		DATABASE: { connectionString },
 	};
 }

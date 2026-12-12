@@ -10,6 +10,7 @@ const settingsPath = "/settings?mode=live";
 
 const computerSizes = [
   { width: 1024, height: 768 },
+  { width: 1280, height: 640 },
   { width: 1280, height: 720 },
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
@@ -129,6 +130,7 @@ test(
     await openSettings(app, browser);
     const save = browser.locator("#prefSave");
     const warnings = browser.locator("#dateReminderSettings button").filter({ hasText: /^Save warning settings$/ });
+    const morning = browser.locator("#dateReminderSettings button").filter({ hasText: /^Save morning summary$/ });
     await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
     await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
     const start = await browser.locator("#quietStart").inputValue();
@@ -137,11 +139,23 @@ test(
     await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
     await browser.locator("#quietStart").fill(start);
     await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
-    await browser.locator("#dateReminderSettings .date-reminder-settings__input").first().fill("12");
+    const leadDays = browser.locator("#dateReminderSettings .date-reminder-settings__input").first();
+    const confirmedDays = await leadDays.inputValue();
+    await leadDays.fill("12");
     await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--primary/);
     await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
     // At most one orange button per changed section, never on a section at rest.
     expect(await browser.locator(".settings .v2-btn--primary").count()).toBe(1);
+    await leadDays.fill(confirmedDays);
+    await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    const delivery = browser.locator("#morning-summary-delivery-time");
+    const confirmedTime = await delivery.inputValue();
+    await delivery.fill("08:45");
+    await expect.poll(() => morning.getAttribute("class")).toMatch(/v2-btn--primary/);
+    await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    await delivery.fill(confirmedTime);
+    await expect.poll(() => morning.getAttribute("class")).toMatch(/v2-btn--secondary/);
   },
 );
 
@@ -180,8 +194,10 @@ for (const [theme, assist] of themes)
         "text field edge",
         "select edge",
         "textarea edge",
-        "switch edge",
-        "checked switch edge",
+        "switch track",
+        "checked switch track",
+        "switch thumb",
+        "checked switch thumb",
         "error field edge",
         "focus ring",
       ]),
@@ -331,10 +347,13 @@ function settingsFit(browser: Browser) {
       column: { width: column.width, left: column.left, centre: column.left + column.width / 2 },
       bandLinks: [...document.querySelectorAll(".settings-nav a")].filter((node) => node.checkVisibility()).length,
       // Sections are divided by full-width 1px hairlines, never a heavier or coloured edge.
-      hairlines: shown(".settings-group, .card")
-        .map((node) => getComputedStyle(node))
-        .filter((style) => style.borderBottomWidth !== "1px" || style.borderLeftWidth !== "0px")
-        .map((style) => `${style.borderBottomWidth} ${style.borderLeftWidth}`),
+      hairlines: shown(".settings-group, .card").flatMap((node) => {
+        const style = getComputedStyle(node);
+        const top = node.id === "app-status" ? "0px" : "1px";
+        return style.borderTopWidth === top && style.borderBottomWidth === "0px" && style.borderLeftWidth === "0px"
+          ? []
+          : [node.id || node.className];
+      }),
       clipped: shown("button, h2, h3, a, .setting-name")
         .filter((node) => node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
@@ -423,12 +442,20 @@ function settingsContrast(browser: Browser) {
       'input:not([type="checkbox"], [type="radio"], [type="hidden"]), .setting-switch, select, textarea, .btn',
     )
       .filter((node) => !node.matches(":disabled"))
-      .map((node): [string, number, string] => {
-        // A switch draws its track inside its wider tap target, so the track carries the painted edge.
-        const style = getComputedStyle(node, node.matches(".setting-switch") ? "::before" : null);
+      .flatMap((node): [string, number, string][] => {
+        const id = node.id || node.textContent?.trim() || node.className;
+        if (node.matches(".setting-switch")) {
+          const track = getComputedStyle(node, "::before");
+          const thumb = getComputedStyle(node, "::after");
+          return [
+            [`${kind(node)} track`, ratio(track.backgroundColor, backdrop(node.parentElement)), id],
+            [`${kind(node)} thumb`, ratio(thumb.backgroundColor, channels(track.backgroundColor)), id],
+          ];
+        }
+        const style = getComputedStyle(node);
         const painted = Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none";
         const value = painted ? ratio(style.borderTopColor, backdrop(node.parentElement)) : 0;
-        return [`${kind(node)} edge`, value, node.id || node.textContent?.trim() || node.className];
+        return [[`${kind(node)} edge`, value, id]];
       });
     const surface = document.querySelector(".settings-pane") ?? document.body;
     const marks: [string, number][] = dialog
@@ -581,6 +608,7 @@ function touchFit(browser: Browser) {
   return browser.evaluate(() => {
     const surface = document.querySelector(".settings");
     const controls = [
+      ...document.querySelectorAll(".settings-nav a[href]"),
       ...(surface?.querySelectorAll(
         'button, a[href], input:not([type="checkbox"], [type="radio"], [type="hidden"]), .setting-switch, select, textarea, label:has(> input[type="checkbox"]:not(.setting-switch))',
       ) ?? []),
