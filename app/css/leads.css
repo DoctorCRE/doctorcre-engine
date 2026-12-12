@@ -123,7 +123,7 @@
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
 .lead-source:has(> .lead-place) { display: flex; white-space: pre; }
-.lead-specialty { flex: 0 1000 auto; min-inline-size: 2em; overflow: hidden; text-overflow: ellipsis; }
+.lead-specialty { flex: 0 1000000 auto; min-inline-size: 2em; overflow: hidden; text-overflow: ellipsis; }
 .lead-place { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Every card ends on one row: the source, then the owner's initial, Unclaimed or Claim at its end, as a Deals card
  * keeps its owner in one trailing column. A tag waits on its own line above, so the owner never moves. */
