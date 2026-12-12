@@ -1,7 +1,7 @@
 name: check
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested, destroyed]
   push:
@@ -11,8 +11,7 @@ permissions:
 env:
   NODE_COMPILE_CACHE: ${{ github.workspace }}/out/node-compile-cache
 concurrency:
-  # Editing a description must never cancel the tests for its commit.
-  group: check-${{ github.event_name }}-${{ github.event.action == 'edited' && !github.event.changes.base && 'body-' || '' }}${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
+  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.event.action == 'destroyed') }}
 jobs:
   queued:
@@ -47,7 +46,7 @@ jobs:
 
   changes:
     needs: queued
-    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' && github.event.action != 'destroyed' && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
+    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' && github.event.action != 'destroyed' && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.shards.outputs.app }}
@@ -492,7 +491,7 @@ jobs:
           retention-days: 2
 
   check:
-    name: ${{ (github.event.pull_request.draft || (github.event.action == 'edited' && !github.event.changes.base)) && 'pr-body' || 'check' }}
+    name: ${{ github.event.pull_request.draft && 'pr-body' || 'check' }}
     if: always() && github.event.action != 'destroyed'
     permissions:
       contents: read
@@ -511,7 +510,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Require all applicable jobs to pass
-        if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
+        if: ${{ !github.event.pull_request.draft }}
         env:
           QUEUED: ${{ needs.queued.result }}
           VERIFIED: ${{ needs.queued.outputs.verified }}
