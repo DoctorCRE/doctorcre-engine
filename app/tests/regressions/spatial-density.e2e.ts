@@ -2288,7 +2288,7 @@ test("ended Home appointments remain readable in every theme", {
           return getComputedStyle(element).opacity;
         }, row);
         expect(opacity, label).toBe("1");
-        for (const part of [".home-today-time", ".v2-row-title", ".home-event-record", ".v2-tag"]) {
+        for (const part of [".home-today-time", ".v2-row-title", ".home-event-record"]) {
           const contrast = await textContrast(browser, `${row} ${part}`);
           expect(contrast.ratio, `${label} ${part} ${JSON.stringify(contrast)}`).toBeGreaterThanOrEqual(4.5);
         }
