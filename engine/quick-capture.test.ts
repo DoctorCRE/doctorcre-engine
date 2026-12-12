@@ -10,7 +10,10 @@ import {
 	selectSubject,
 	undoRequest,
 } from "../shared/capture.ts";
-import { SEARCH_RECORDS_VERSION } from "../shared/search.ts";
+import {
+	SEARCH_RECORDS_VERSION,
+	type SearchRecordsResponse,
+} from "../shared/search.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -62,7 +65,7 @@ async function records(query: string) {
 		{ SEARCH_READ_SCHEMA: "next" },
 	);
 	assert.equal(response.status, 200);
-	return await response.json();
+	return response.json<SearchRecordsResponse>();
 }
 const subjectsFor = async (name: string) =>
 	resolveCaptureSubject(await records(name), name);
