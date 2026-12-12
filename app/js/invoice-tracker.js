@@ -11,9 +11,7 @@ import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
 import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, daysPastDue, SPLIT_PENDING } from './invoice-tracker-model.js';
-const compactMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
-const summaryMoney = amount => amount === 0 ? invoiceMoney(amount) : compactMoney.format(amount);
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
 const ageText = row => row.age === null ? '—' : row.status === 'paid' ? `Paid in ${row.age} days` : `${row.age} days open`;
@@ -170,14 +168,14 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   function renderSummary(owned) {
     const totals = invoiceSummary(owned);
     const knownTotal = totals.unpaid === 0 || totals.unpaid > totals.unknown;
-    $('invoiceOwed').textContent = knownTotal ? summaryMoney(totals.owed) : '—';
+    $('invoiceOwed').textContent = knownTotal ? invoiceMoney(totals.owed) : '—';
     const overdue = owned.filter(row => row.overdue).length;
     $('invoiceUnpaid').replaceChildren(`${totals.unpaid} unpaid`,
       ...(overdue ? [' · ', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`)] : []),
       missingAmounts(totals.unknown));
     const largest = Math.max(0, ...totals.buckets.map(bucket => bucket.amount));
     paint($('invoiceAging'), ...totals.buckets.map(({ label, index, count, unknown, amount }) => {
-      const money = count === 0 || count > unknown ? summaryMoney(amount) : '—';
+      const money = count === 0 || count > unknown ? invoiceMoney(amount) : '—';
       const segment = element('button', {
         type: 'button', class: 'invoice-age v2-btn v2-btn--secondary', 'data-age': index,
         'data-invoice-key': `age:${index}`, 'aria-pressed': age === index,

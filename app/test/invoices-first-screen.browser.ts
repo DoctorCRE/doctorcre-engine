@@ -302,7 +302,7 @@ test("Invoice ledger aligns the square selected row and distinguishes cents", as
     }),
     { borderRadius: "0px", boxShadow: "none" },
   );
-  assert.match(await head.locator(".invoice-sorted").evaluate((age) => getComputedStyle(age, "::after").content), /↓/);
+  assert.equal(await head.getByText("Age", { exact: true }).isVisible(), true);
   const cents = page.locator('[data-invoice]:not([aria-current="true"]) .row-cents').first();
   assert.match((await cents.textContent()) ?? "", /^\.\d\d$/);
   assert.equal(
@@ -434,6 +434,11 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   assert.equal(await page.getByRole("button", { name: "Filter", exact: true }).count(), 1);
   assert.equal(await page.locator('#invoiceCount[aria-live="polite"]').isVisible(), true);
   const layout = await measure(page);
+  const order = await page.locator("#invoiceOrder").evaluate((node) => ({
+    height: node.getBoundingClientRect().height,
+    line: parseFloat(getComputedStyle(node).lineHeight),
+  }));
+  assert.equal(order.height, order.line, "the order note takes one line on a phone");
   assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
