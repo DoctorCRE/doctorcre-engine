@@ -4,7 +4,7 @@ Home collects the moves, decisions, and meetings that need a partner's attention
 
 ## Your Moves
 
-Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting prep and reviews, partner asks, and quiet leads and vendors. All, Email, and Tasks filter it in one click; Tasks holds every move that is not an email. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded.
+Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting prep and reviews, partner asks, and quiet leads and vendors. All, Email, and Tasks filter it in one click; Tasks holds every move that is not an email. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded. Nudges sit last.
 
 Home and Today leave out steps on parked deals and steps opened or due before a deal closed or died; the Deal Page still lists them. A step added after closing, such as a commission follow-up, still appears. An email that only copies the partner on mail addressed to someone else gets a summary but no move.
 
@@ -12,7 +12,7 @@ A row shows the instruction, record, and due date when known. Category labels he
 
 When a scheduled meeting covers a deal follow-up, the step appears in the meeting prep's talking points with its due date. Your Moves and the Home badge drop the standalone reminder. The prep also shows recent deal activity. Open deal goes to the linked deal, and Ask Doc uses the deal's context.
 
-A lead or vendor that has gone quiet past its follow-up date reads "You should follow up with <name>, it's been a while." Its pane shows the last contact's date, kind, and summary when known, and Ask Doc starts with "Want me to check in with an email?" Updates is no longer a separate screen; its address opens Home.
+A lead or vendor that has gone quiet past its follow-up date reads "You should follow up with <name>, it's been a while." It sits under Nudges, a reminder with no due date, and never counts as late or overdue. Its pane shows the last contact's date, kind, and summary when known, and Ask Doc starts with "Want me to check in with an email?" Updates is no longer a separate screen; its address opens Home.
 
 A warm reply to a campaign appears under **Today** for the partner who sent the outreach. The pane shows the sequence, touch and reply time. **Open** goes to the lead profile. The move clears after that partner logs a follow-up on the lead.
 
