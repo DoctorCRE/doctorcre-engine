@@ -6,8 +6,10 @@ import type {
 	NationalAccountOwner,
 	NationalAccountOwnerReceipt,
 	NationalAccountOwnerRequest,
+	NationalAccountRollup,
 } from "../../shared/deals.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
+import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -196,6 +198,72 @@ async function changeOwner(
 	return { account_client_id, owner };
 }
 
+const isTodoKey = (value: string) => /^[a-z][a-z0-9_]*$/.test(value);
+
+function parseRollup(params: URLSearchParams) {
+	const refused = checkFields(params, ["on", "checks"]);
+	if (refused) return refused;
+	const on = params.get("on");
+	const checks = params.get("checks")?.split(",") ?? null;
+	if (on !== null && !isCalendarDate(on))
+		return new Refusal(400, "invalid_field_value", { fields: ["on"] });
+	if (checks && !checks.every(isTodoKey))
+		return new Refusal(400, "invalid_field_value", { fields: ["checks"] });
+	return { on, checks };
+}
+
+// A deal belongs to the account its location was in on the day it was referred, so a transfer never moves earlier referrals.
+const rollupOf = (
+	account: string,
+	{ on, checks }: Exclude<ReturnType<typeof parseRollup>, Refusal>,
+) => sql<NationalAccountRollup>`
+	with day as (
+		select coalesce(${on}::date, ${today}) as on
+	), member as (
+		select b.location_id, p.name, b.started_on
+		from client_brand b join party p on p.id = b.location_id cross join day
+		where b.brand_id = ${account}::uuid and daterange(b.started_on, b.ended_on) @> day.on
+	), referred as (
+		select m.location_id, d.id as deal_id, d.name, u.slug as owner, d.market_id,
+			s.phase, s.cohort, referral.on as referred_on
+		from member m
+		join deal_party c on c.party_id = m.location_id and c.role = 'client'
+		join deal d on d.id = c.deal_id
+		join app_user u on u.id = d.owner_user_id
+		join deal_state s on s.deal_id = d.id
+		cross join lateral (select (d.created_at at time zone 'America/Chicago')::date as on) referral
+		cross join day
+		where referral.on <= day.on
+			and exists (select from client_brand h where h.location_id = m.location_id
+				and h.brand_id = ${account}::uuid and daterange(h.started_on, h.ended_on) @> referral.on)
+	), location_deal as (
+		select r.location_id, jsonb_agg(jsonb_build_object(
+			'deal_id', r.deal_id, 'name', r.name, 'owner', r.owner, 'referred_on', r.referred_on,
+			'phase', r.phase, 'cohort', r.cohort,
+			'missing', coalesce((select jsonb_agg(jsonb_build_object('todo_key', w.todo_key, 'label', w.label) order by w.n)
+				from workflow_steps_for_deal(r.deal_id) with ordinality
+					as w(workflow_id, version, selector, template_state, phase, position, todo_key, label, n)
+				left join deal_todo_progress t on (t.deal_id, t.todo_key) = (r.deal_id, w.todo_key)
+				where t.completed_at is null and t.skip_reason is null
+					and (${checks}::text[] is null or w.todo_key = any(${checks}::text[]))), '[]'),
+			'files', coalesce((select jsonb_agg(f.name order by f.name) from document f
+				where f.deal_id = r.deal_id and not exists (select from document n where n.supersedes_id = f.id)), '[]')
+		) order by r.referred_on, r.deal_id) as deals
+		from referred r group by r.location_id
+	), overlap as (
+		select r.market_id, k.name as market, jsonb_agg(distinct r.location_id order by r.location_id) as location_ids
+		from referred r join market k on k.id = r.market_id
+		where r.cohort = 'open'
+		group by r.market_id, k.name
+		having count(distinct r.location_id) > 1
+	)
+	select day.on::text as on,
+		coalesce((select jsonb_agg(jsonb_build_object('location_id', m.location_id, 'name', m.name,
+			'member_since', m.started_on, 'deals', coalesce(l.deals, '[]')) order by m.name, m.location_id)
+			from member m left join location_deal l using (location_id)), '[]') as locations,
+		coalesce((select jsonb_agg(to_jsonb(o) order by o.market, o.market_id) from overlap o), '[]') as territory_overlaps
+	from day`;
+
 export const nationalAccounts = new Hono<NextSaveEnv>()
 	.get("/markets", async (c) => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
@@ -226,6 +294,22 @@ export const nationalAccounts = new Hono<NextSaveEnv>()
 				.select(["p.id as party_id", "p.name", "p.kind"])
 				.orderBy("p.name")
 				.execute();
+		});
+	})
+	.get("/national-accounts/:account/rollup", async (c) => {
+		const query = parseRollup(new URL(c.req.url).searchParams);
+		if (query instanceof Refusal) return refuse(c, query);
+		const account = c.req.param("account");
+		if (!isUuid(account)) return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(c, "read-national-account-rollup", async (db) => {
+			const brand = await db
+				.selectFrom("national_account")
+				.select("party_id")
+				.where("party_id", "=", account)
+				.executeTakeFirst();
+			if (!brand) return new Refusal(404, "not_found");
+			const { rows } = await rollupOf(account, query).execute(db);
+			return rows[0];
 		});
 	})
 	.post("/national-accounts", (c) =>

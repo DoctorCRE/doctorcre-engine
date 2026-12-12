@@ -240,6 +240,209 @@ test("a handoff to the current owner leaves the dated ownership rows unchanged",
 	]);
 });
 
+const FORMER_BRAND = randomUUID();
+const NEW_BRAND = randomUUID();
+const MOVED = randomUUID();
+const SECOND = randomUUID();
+const THIRD = randomUUID();
+const EARLIER_DEAL = randomUUID();
+const MOVED_DEAL = randomUUID();
+const SECOND_DEAL = randomUUID();
+const THIRD_DEAL = randomUUID();
+const LOST_DEAL = randomUUID();
+const SHARED_MARKET = randomUUID();
+const OWN_MARKET = randomUUID();
+const REPLACED_FILE = randomUUID();
+const earlierFile = "Example Earlier Lease.pdf";
+const privateFile = "Example Private Plan.pdf";
+
+async function rollupFixture() {
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into how_found values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${FORMER_BRAND}', 'company', 'Example Former Brand', null),
+			('${NEW_BRAND}', 'company', 'Example New System', null),
+			('${MOVED}', 'company', 'Example Moved Location', 'referral'),
+			('${SECOND}', 'company', 'Example Second Location', 'referral'),
+			('${THIRD}', 'company', 'Example Third Location', 'referral');
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into party_role (party_id, role) values ('${FORMER_BRAND}', 'national_account'),
+			('${NEW_BRAND}', 'national_account'), ('${MOVED}', 'client'), ('${SECOND}', 'client'),
+			('${THIRD}', 'client');
+		insert into national_account (party_id) values ('${FORMER_BRAND}'), ('${NEW_BRAND}');
+		insert into national_account_owner (account_id, owner_id, started_on)
+			values ('${FORMER_BRAND}', '${JOE}', '2020-01-01'), ('${NEW_BRAND}', '${DELL}', '2020-01-01');
+		insert into client (party_id) values ('${MOVED}'), ('${SECOND}'), ('${THIRD}');
+		insert into client_brand (location_id, brand_id, started_on, ended_on) values
+			('${MOVED}', '${FORMER_BRAND}', '2021-01-01', '2024-06-01'),
+			('${MOVED}', '${NEW_BRAND}', '2024-06-01', null),
+			('${SECOND}', '${NEW_BRAND}', '2022-01-01', null),
+			('${THIRD}', '${NEW_BRAND}', '2022-01-01', null);
+		insert into market (id, name) values ('${SHARED_MARKET}', 'Example Shared Market'),
+			('${OWN_MARKET}', 'Example Own Market');
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'), ('other', 'Other')
+			on conflict do nothing;
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed', 'dead']) phase
+		on conflict do nothing;
+		select seed_knowledge_workflows();
+		insert into deal (id, name, kind, owner_user_id, market_id, created_at) values
+			('${EARLIER_DEAL}', 'Example Earlier Lease', 'lease', '${JOE}', '${SHARED_MARKET}', '2023-03-01 12:00-06'),
+			('${MOVED_DEAL}', 'Example Moved Lease', 'lease', '${DELL}', '${OWN_MARKET}', '2025-02-01 12:00-06'),
+			('${SECOND_DEAL}', 'Example Second Lease', 'lease', '${JOE}', '${SHARED_MARKET}', '2025-03-01 12:00-06'),
+			('${THIRD_DEAL}', 'Example Third Purchase', 'purchase', '${DELL}', '${SHARED_MARKET}', '2025-04-01 12:00-06'),
+			('${LOST_DEAL}', 'Example Lost Lease', 'lease', '${JOE}', '${OWN_MARKET}', '2025-05-01 12:00-06');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+			values ('${LOST_DEAL}', '2025-05-02 12:00-06', 'dead', 'Example reason');
+		insert into deal_party (deal_id, party_id, role) values
+			('${EARLIER_DEAL}', '${MOVED}', 'client'), ('${MOVED_DEAL}', '${MOVED}', 'client'),
+			('${SECOND_DEAL}', '${SECOND}', 'client'), ('${SECOND_DEAL}', '${MOVED}', 'landlord'),
+			('${THIRD_DEAL}', '${THIRD}', 'client'), ('${LOST_DEAL}', '${SECOND}', 'client');
+		insert into document_kind values ('other', 'Other') on conflict do nothing;
+		insert into document (id, deal_id, name, kind, r2_key, content_type, sha256, bytes) values
+			('${REPLACED_FILE}', '${SECOND_DEAL}', 'Example Replaced Plan.pdf', 'other', 'example/replaced',
+				'application/pdf', repeat('c', 64), 20);
+		insert into document (deal_id, name, kind, r2_key, content_type, sha256, bytes, version, supersedes_id) values
+			('${EARLIER_DEAL}', '${earlierFile}', 'other', 'example/earlier', 'application/pdf', repeat('a', 64), 20, 1, null),
+			('${SECOND_DEAL}', '${privateFile}', 'other', 'example/private', 'application/pdf', repeat('b', 64), 20,
+				2, '${REPLACED_FILE}');
+		insert into deal_todo_progress (deal_id, todo_key, completed_at)
+			values ('${SECOND_DEAL}', 'requirements', '2025-03-02 12:00-06');
+		commit;`);
+	await db.query(`begin; select set_config('engine.user_id', '${DELL}', true);
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed'),
+			decide_knowledge_revision(id, 1, 'proposed', 'approved', '2020-01-01', '2020-01-01')
+		from workflow; commit;`);
+}
+
+type Rollup = {
+	on: string;
+	locations: {
+		location_id: string;
+		name: string;
+		deals: {
+			deal_id: string;
+			owner: string;
+			referred_on: string;
+			missing: { todo_key: string }[];
+			files: string[];
+		}[];
+	}[];
+	territory_overlaps: { market_id: string; location_ids: string[] }[];
+};
+
+async function rollup(account: string, query = "") {
+	const response = await request(
+		joe,
+		`national-accounts/${account}/rollup${query}`,
+		{ method: "GET" },
+	);
+	assert.equal(response.status, 200);
+	return (await response.json()) as Rollup;
+}
+
+const location = (view: Rollup, id: string) =>
+	view.locations.find((row) => row.location_id === id);
+
+test("a franchise transfer moves the current rollup and leaves earlier referrals with the former account", async () => {
+	await rollupFixture();
+	const current = await rollup(NEW_BRAND);
+	assert.deepEqual(
+		current.locations.map((row) => row.location_id).sort(),
+		[MOVED, SECOND, THIRD].sort(),
+	);
+	assert.deepEqual(
+		location(current, MOVED)?.deals.map((deal) => deal.deal_id),
+		[MOVED_DEAL],
+	);
+	assert.equal(location(await rollup(FORMER_BRAND), MOVED), undefined);
+
+	const before = await rollup(FORMER_BRAND, "?on=2023-06-01");
+	assert.equal(before.on, "2023-06-01");
+	const earlier = location(before, MOVED)?.deals ?? [];
+	assert.deepEqual(
+		earlier.map(({ missing: _, ...deal }) => deal),
+		[
+			{
+				deal_id: EARLIER_DEAL,
+				name: "Example Earlier Lease",
+				owner: "joe",
+				referred_on: "2023-03-01",
+				phase: null,
+				cohort: "open",
+				files: [earlierFile],
+			},
+		],
+	);
+	const newBefore = await rollup(NEW_BRAND, "?on=2023-06-01");
+	assert.equal(location(newBefore, MOVED), undefined);
+	assert.deepEqual(location(newBefore, SECOND)?.deals, []);
+	const refused = await request(
+		joe,
+		`national-accounts/${NEW_BRAND}/rollup?on=2023-02-30`,
+		{ method: "GET" },
+	);
+	assert.equal(refused.status, 400);
+	const unknown = await request(joe, `national-accounts/${MOVED}/rollup`, {
+		method: "GET",
+	});
+	assert.equal(unknown.status, 404);
+});
+
+test("each location's update holds only its own deals and files", async () => {
+	const view = await rollup(NEW_BRAND);
+	const moved = JSON.stringify(location(view, MOVED));
+	for (const other of [SECOND_DEAL, privateFile, "Example Second", earlierFile])
+		assert.ok(!moved.includes(other), `${other} stays out of another update`);
+	assert.deepEqual(location(view, SECOND)?.deals[0]?.files, [privateFile]);
+	assert.ok(!JSON.stringify(view).includes(earlierFile));
+});
+
+test("deals in one market across locations are flagged as overlapping territory", async () => {
+	const view = await rollup(NEW_BRAND);
+	assert.deepEqual(view.territory_overlaps, [
+		{
+			market_id: SHARED_MARKET,
+			market: "Example Shared Market",
+			location_ids: [SECOND, THIRD].sort(),
+		},
+	]);
+	const earlier = await rollup(FORMER_BRAND, "?on=2023-06-01");
+	assert.deepEqual(earlier.territory_overlaps, []);
+});
+
+test("each location deal keeps its deal owner and its own program's missing checks", async () => {
+	const view = await rollup(
+		NEW_BRAND,
+		"?checks=requirements,representation,financing_prework",
+	);
+	const deal = (place: string) => location(view, place)?.deals[0];
+	const missing = (place: string) =>
+		deal(place)?.missing.map((step) => step.todo_key);
+	assert.equal(deal(MOVED)?.owner, "dell");
+	assert.equal(deal(SECOND)?.owner, "joe");
+	assert.equal(deal(THIRD)?.owner, "dell");
+	assert.deepEqual(missing(MOVED), ["representation", "requirements"]);
+	assert.deepEqual(missing(SECOND), ["representation"]);
+	assert.deepEqual(missing(THIRD), [
+		"representation",
+		"requirements",
+		"financing_prework",
+	]);
+	const all = await rollup(NEW_BRAND);
+	assert.ok(
+		(location(all, SECOND)?.deals[0]?.missing.length ?? 0) > 1,
+		"without checks every program step still open is missing",
+	);
+	const unknown = await request(
+		joe,
+		`national-accounts/${NEW_BRAND}/rollup?checks=Not A Check`,
+		{ method: "GET" },
+	);
+	assert.equal(unknown.status, 400);
+});
+
 test("the door and the database reject an app user outside Joe and Dell", async () => {
 	assert.equal(
 		(await add(args({ name: "Example Refused", owner: "example" })))[0],

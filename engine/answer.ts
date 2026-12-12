@@ -384,6 +384,7 @@ export type Verb =
 	| "read-market-terms"
 	| "read-markets"
 	| "read-national-account-locations"
+	| "read-national-account-rollup"
 	| "read-party"
 	| "read-proposal"
 	| "read-preferences"
