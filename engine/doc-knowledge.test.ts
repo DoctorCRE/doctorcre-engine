@@ -60,6 +60,8 @@ async function revision({
 	phase = null,
 	concept = null,
 	expiresIn = null,
+	topicSlug = topic,
+	clientScope = null,
 }: {
 	id?: string;
 	version?: number;
@@ -80,6 +82,8 @@ async function revision({
 	phase?: string | null;
 	concept?: string | null;
 	expiresIn?: number | null;
+	topicSlug?: string;
+	clientScope?: string | null;
 } = {}) {
 	await db.query("begin");
 	try {
@@ -117,12 +121,12 @@ async function revision({
 		assert.ok(source);
 		await db.query(
 			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, $3)",
-			[id, version, topic],
+			[id, version, topicSlug],
 		);
-		if (phase || concept)
+		if (phase || concept || clientScope)
 			await db.query(
-				"insert into knowledge_scope (item_id, version, phase, concept) values ($1, $2, $3, $4)",
-				[id, version, phase, concept],
+				"insert into knowledge_scope (item_id, version, phase, concept, client_party_id) values ($1, $2, $3, $4, $5)",
+				[id, version, phase, concept, clientScope],
 			);
 		if (supersedes)
 			await db.query(
@@ -561,4 +565,86 @@ test("Doc loads exact citable revisions, pins reference lessons, and keeps share
 	const legacy = send(credential, await claim(owner));
 	const { playbooks } = await tool(legacy, "read_playbook", { topic });
 	assert.equal(playbooks[0].playbook.item_id, livePlaybook.id);
+});
+
+async function financingOf(request: ReturnType<typeof send>) {
+	const result = await tool(request, "read_guidance", {
+		topic: "financing",
+		deal_id: deal,
+	});
+	return { result, text: JSON.stringify(result) };
+}
+
+test("Doc never quotes a dated or expired lender program and asks for a reconfirmation", async () => {
+	await seedLender();
+	const dated = await revision({
+		kind: "lender_term",
+		age: 100,
+		topicSlug: "financing",
+	});
+	const expired = await revision({
+		kind: "lender_term",
+		age: 10,
+		expiresIn: -1,
+		topicSlug: "financing",
+	});
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner, { kind: "deal", id: deal }));
+	const { items, unavailable_ids } = await tool(
+		request,
+		"read_knowledge_items",
+		{ item_ids: [dated.id, expired.id] },
+	);
+	assert.deepEqual(unavailable_ids, [expired.id]);
+	assert.partialDeepStrictEqual(items[0], {
+		item_id: dated.id,
+		amount: null,
+		notes: null,
+		reconfirm: "Dated lender terms. Do not quote any figure as current. Ask the lender to reconfirm them.",
+	});
+	const { result, text } = await financingOf(request);
+	assert.equal(result.financing.status, "lenders_matched");
+	assert.equal(result.financing.lenders[0].programs[0].terms.length, 0);
+	assert.match(
+		result.financing.lenders[0].programs[0].reconfirm,
+		/Ask Example Lender to reconfirm Example Program/,
+	);
+	assert.equal(text.includes("250000"), false);
+});
+
+test("Doc asks to verify financing when no lender matches and never assumes cash", async () => {
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner, { kind: "deal", id: deal }));
+	const { result } = await financingOf(request);
+	assert.partialDeepStrictEqual(result.financing, {
+		status: "verify_financing",
+		prompts: [
+			"No lender is matched to this deal. Verify how the client will finance the purchase. Do not assume an all-cash purchase.",
+		],
+		lenders: [],
+		pfs_request: { template_key: "financials", channel: "secure_exchange", review: "partner" },
+	});
+});
+
+test("Doc keeps another client's lender terms and name out of financing", async () => {
+	await seedLender();
+	const rival = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${rival}', 'company', 'Example Rival Clinic', 'referral');
+		insert into party_role (party_id, role) values ('${rival}', 'client');
+		commit;
+	`);
+	const private_term = await revision({
+		kind: "lender_term",
+		topicSlug: "financing",
+		clientScope: rival,
+	});
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner, { kind: "deal", id: deal }));
+	const { result, text } = await financingOf(request);
+	assert.deepEqual(result.financing.lenders[0].programs[0].terms, []);
+	for (const leaked of [private_term.id, "250000", "Example Rival Clinic", rival])
+		assert.equal(text.includes(leaked), false, leaked);
 });
