@@ -49,6 +49,7 @@ const callsToAction = [
   ["CONTACT_US", "Contact us"],
   ["SIGN_UP", "Sign up"],
 ] as const;
+const externalUrlChoice = "external-url";
 const placeKinds = ["city", "region", "zip"] as const;
 type Place = AdVersion["audience"]["places"][number];
 type Interest = AdVersion["audience"]["interests"][number];
@@ -74,15 +75,44 @@ const interestRow = (interest?: Interest) => ({
   name: interest?.name ?? "",
 });
 
+function AdDestinationFields({ offers = [] }: { offers: PaidAds["inquiry_offers"] }) {
+  const [choice, setChoice] = useState("");
+  return (
+    <>
+      {offers.length > 0 && (
+        <label>
+          Destination
+          <select name="offer" required value={choice} onChange={(event) => setChoice(event.currentTarget.value)}>
+            <option value="">Choose a destination</option>
+            {offers.map(({ slug, label }) => (
+              <option key={slug} value={slug}>
+                {label}
+              </option>
+            ))}
+            <option value={externalUrlChoice}>External URL</option>
+          </select>
+        </label>
+      )}
+      {(!offers.length || choice === externalUrlChoice) && (
+        <label>
+          Destination URL <input name="destination" type="url" required pattern={"https://\\S+"} />
+        </label>
+      )}
+    </>
+  );
+}
+
 function AdForm({
   ad,
   posts,
+  offers,
   busy,
   submit,
   cancel,
 }: {
   ad?: Ad;
   posts: PaidAds["promotable_posts"];
+  offers?: PaidAds["inquiry_offers"];
   busy: boolean;
   submit: Submission;
   cancel: () => void;
@@ -167,7 +197,7 @@ function AdForm({
         {
           post_id: postId,
           name: field("name"),
-          destination: field("destination"),
+          ...(fields.has("destination") ? { destination: field("destination") } : { offer: field("offer") }),
           version: input,
         },
         "Ad draft saved.",
@@ -194,9 +224,7 @@ function AdForm({
             <label>
               Ad name <input name="name" required maxLength={80} />
             </label>
-            <label>
-              Destination URL <input name="destination" type="url" required pattern={"https://\\S+"} />
-            </label>
+            <AdDestinationFields offers={offers} />
           </div>
         )}
         {!ad && post && <p className="marketing-muted">{post.text}</p>}
@@ -874,7 +902,9 @@ export function PaidAdsTab({
           <p>Stop every approved, building, running and paused ad now? Stopping is final.</p>
         </Confirm>
       )}
-      {interaction?.kind === "new" && <AdForm posts={posts} busy={busy} submit={submit} cancel={cancel} />}
+      {interaction?.kind === "new" && (
+        <AdForm posts={posts} offers={read.data.inquiry_offers} busy={busy} submit={submit} cancel={cancel} />
+      )}
       {!ads.length ? (
         <p>No paid ads yet.</p>
       ) : !shown.length ? (
