@@ -381,6 +381,7 @@ export type Verb =
 	| "read-home-today-v1"
 	| "read-invoice-tracker"
 	| "read-knowledge"
+	| "read-market-survey"
 	| "read-market-terms"
 	| "read-markets"
 	| "read-national-account-locations"

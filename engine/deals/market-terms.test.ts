@@ -71,6 +71,7 @@ before(async () => {
 			('${unsignedLease}', 1, '${signed}', null, '2031-05-31', 27, null, null),
 			('${dealless}', 1, '${signed}', '2026-02-01', '2031-05-31', 99, null, null);
 		commit;`);
+	await seedSurvey();
 });
 after(cleanup);
 
@@ -187,4 +188,207 @@ test("refuses a date that is not a calendar date, a deal that is not an id, and 
 		await save(user, "market-terms?submarket=Example North", {}, "GET"),
 		[400, {}],
 	);
+});
+
+const surveyDeal = randomUUID();
+const suiteA = randomUUID();
+const suiteB = randomUUID();
+const surveyPath = `deals/${surveyDeal}/market-survey`;
+const surveyInput = {
+	subject_property_id: northClinic,
+	as_of: "2026-04-01",
+	preferred_by: "2026-05-01",
+};
+const header =
+	"Address,Suite,Size,Rate,Rate basis,Available,Checked on,Use restriction";
+const listing =
+	'2 EXAMPLE North Road,Suite A,"2,000 SF",$2,SF/month,Now,3/2/2026,Allowed';
+const file = (...rows: string[]) => ({
+	name: "Example listings.csv",
+	csv: [header, ...rows].join("\n"),
+});
+
+async function seedSurvey() {
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values ('${surveyDeal}', 'Example Search', '${partner}');
+		insert into deal_property values ('${surveyDeal}', '${northClinic}'), ('${surveyDeal}', '${northDental}');
+		insert into space_need (deal_id, name, min_sf, max_sf, max_rate_sf_yr, market_id, space_type)
+			select '${surveyDeal}', 'Example office', 1800, 2200, 30, id, 'Dental' from market where name = 'Example North';
+		insert into suite (id, property_id, label, area_sf) values
+			('${suiteA}', '${northDental}', 'A', null), ('${suiteB}', '${northDental}', 'B', 2100),
+			(gen_random_uuid(), '${northClinic}', 'A', 2100);
+		insert into building_ownership (property_id, party_id, kind, source, ended_on) values
+			('${northDental}', '${landlord}', 'listing_agent', 'Example flyer', null),
+			('${northDental}', '${tenant}', 'landlord_rep', 'Former contact', '2025-01-01');
+		commit;`);
+}
+
+async function survey(...rows: string[]) {
+	const [status, body] = await save(user, surveyPath, {
+		...surveyInput,
+		...(rows.length && { file: file(...rows) }),
+	});
+	assert.equal(status, 200, JSON.stringify(body));
+	return body;
+}
+
+test("the market survey matches two suites separately and normalizes size, rent and availability", async () => {
+	const result = await survey(
+		listing,
+		"2 Example North Road,B,,28,SF/year,6/1/2026,2026-04-01,allowed",
+	);
+	assert.partialDeepStrictEqual(result, {
+		as_of: surveyInput.as_of,
+		shortlist: [
+			{
+				property_id: northDental,
+				suite_id: suiteA,
+				area_sf: 2000,
+				rate_sf_yr: 24,
+				available_on: "2026-03-02",
+				preference: "met",
+				source: "Example listings.csv",
+				checked_on: "2026-03-02",
+			},
+			{
+				suite_id: suiteB,
+				area_sf: 2100,
+				rate_sf_yr: 28,
+				available_on: "2026-06-01",
+				preference: "missed",
+			},
+		],
+	});
+	assert.deepEqual(result.verification_queue, []);
+});
+
+test("the market survey sends stale availability to the current listing broker", async () => {
+	const result = await survey(listing.replace("3/2", "3/1"));
+	assert.deepEqual(result.shortlist, []);
+	assert.ok(Array.isArray(result.verification_queue));
+	assert.deepEqual(result.verification_queue[0].unresolved, [
+		"Stale availability",
+	]);
+	assert.deepEqual(result.verification_queue[0].brokers, [
+		{ party_id: landlord, name: "Example Landlord", source: "Example flyer" },
+	]);
+});
+
+test("the market survey keeps missing use restrictions unknown even for the requested building type", async () => {
+	const result = await survey(listing.replace("Allowed", ""));
+	assert.deepEqual(result.shortlist, []);
+	assert.partialDeepStrictEqual(result.verification_queue, [
+		{
+			suite_id: suiteA,
+			use_restriction: "unknown",
+			unresolved: ["Use restriction"],
+		},
+		{ suite_id: suiteB, use_restriction: "unknown", source: null },
+	]);
+});
+
+test("the market survey never compares the subject, even in a supplied file", async () => {
+	const result = await survey(
+		listing,
+		listing.replace("2 EXAMPLE", "1 Example"),
+	);
+	assert.deepEqual(result.rejected, []);
+	assert.ok(
+		Array.isArray(result.shortlist) && Array.isArray(result.verification_queue),
+	);
+	assert.deepEqual(
+		[...result.shortlist, ...result.verification_queue].map(
+			(row) => row.property_id,
+		),
+		[northDental, northDental],
+	);
+	assert.equal(
+		(
+			await save(user, surveyPath, {
+				...surveyInput,
+				subject_property_id: southClinic,
+			})
+		)[0],
+		404,
+	);
+});
+
+test("the market survey refreshes the export and deal requirements without softening hard limits", async () => {
+	const changed = listing.replace("$2,", "$3,");
+	assert.partialDeepStrictEqual((await survey(changed)).rejected, [
+		{ suite_id: suiteA, failed: ["Rate"] },
+	]);
+	await db.query(`begin; set local engine.job = 'old_system';
+		update space_need set max_rate_sf_yr = 36, must_haves = 'Covered entrance' where deal_id = '${surveyDeal}'; commit;`);
+	try {
+		const result = await survey(
+			changed,
+			"2 Example North Road,B,1750,26,SF/year,Now,2026-04-01,prohibited",
+		);
+		assert.partialDeepStrictEqual(result.verification_queue, [
+			{ suite_id: suiteA, unresolved: ["Covered entrance"] },
+		]);
+		assert.partialDeepStrictEqual(result.rejected, [
+			{ suite_id: suiteB, failed: ["Size", "Use restriction"] },
+		]);
+	} finally {
+		await db.query(`begin; set local engine.job = 'old_system';
+			update space_need set max_rate_sf_yr = 30, must_haves = null where deal_id = '${surveyDeal}'; commit;`);
+	}
+});
+
+test("the market survey refuses an unusable file or missing subject and can start with inventory alone", async () => {
+	assert.equal(
+		(
+			await save(user, surveyPath, { ...surveyInput, file: file("invalid") })
+		)[0],
+		400,
+	);
+	assert.equal(
+		(await save(user, surveyPath, { as_of: surveyInput.as_of }))[0],
+		400,
+	);
+	assert.partialDeepStrictEqual((await survey()).verification_queue, [
+		{ suite_id: suiteA },
+		{ suite_id: suiteB },
+	]);
+});
+
+test("the market survey uses the latest dated quote and leaves conflicting quotes unresolved", async () => {
+	const newer = listing
+		.replace("3/2", "3/3")
+		.replace("$2,SF/month", "$4500,month");
+	const future = listing.replace("3/2", "4/2").replace("Allowed", "prohibited");
+	assert.partialDeepStrictEqual(
+		(await survey(listing, future, newer)).shortlist,
+		[{ suite_id: suiteA, rate_sf_yr: 27, checked_on: "2026-03-03" }],
+	);
+	const conflict = await survey(
+		listing,
+		listing.replace("Allowed", "prohibited"),
+	);
+	assert.deepEqual(conflict.shortlist, []);
+	assert.partialDeepStrictEqual(conflict.verification_queue, [
+		{ suite_id: suiteA, unresolved: ["Conflicting listings"] },
+	]);
+});
+
+test("the market survey keeps punctuation in suite identifiers and holds unmatched buildings for a call", async () => {
+	const result = await survey(
+		listing.replace("Suite A", "B-2"),
+		listing.replace("Suite A", "B2"),
+		listing.replace("2 EXAMPLE", "4 Example"),
+	);
+	assert.partialDeepStrictEqual(result.shortlist, [
+		{ suite: "B-2" },
+		{ suite: "B2" },
+	]);
+	assert.partialDeepStrictEqual(result.verification_queue, [
+		{
+			property_id: null,
+			address: "4 Example North Road",
+			unresolved: ["Building"],
+		},
+	]);
 });
