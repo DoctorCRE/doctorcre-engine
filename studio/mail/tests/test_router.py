@@ -369,12 +369,17 @@ class OfferTourTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assertEqual(self.writes(tours=[{**TOUR_ROW, **fields}]), [])
 
-    def test_duplicates_use_the_central_offer_day_and_non_cancelled_tour_date(self):
+    def test_same_day_summaries_do_not_hide_term_or_route_changes(self):
         context = self.deals[DEAL]
         existing = {"property_id": FIRST_PROPERTY, "from_party_id": CLIENT, "offered_at": "2026-12-01T20:00:00Z"}
         context["offers"] = [existing]
         context["tour_plans"] = [{"planned_on": TOUR_ROW["planned_on"], "cancelled_at": None, "completed": True}]
-        self.assertEqual(self.writes([OFFER_ROW], [TOUR_ROW]), [])
+        counter = {**OFFER_ROW, "rent_per_sf_yr": 24, "evidence": "The revised rent is $24."}
+        mail = {**self.mail, "body": self.mail["body"] + " " + counter["evidence"]}
+        rows = self.writes([OFFER_ROW, counter], [TOUR_ROW], mail)
+        self.assertEqual([path for path, _ in rows], [OFFER_PATH, OFFER_PATH, TOUR_PATH])
+        self.assertNotEqual(rows[0][1]["idempotency_key"], rows[1][1]["idempotency_key"])
+        self.assertEqual(self.writes([OFFER_ROW, OFFER_ROW]), self.writes([OFFER_ROW]))
         self.assertEqual([path for path, _ in self.writes([{**OFFER_ROW, "offered_at": "2026-12-02T06:00:00Z"}])],
                          [OFFER_PATH])
         context["offers"] = [{**existing, "from_party_id": COMPANY}]

@@ -601,6 +601,7 @@ async function openDeal(
             ],
           });
         if (path.endsWith("/tours")) return Response.json({ tours: [], past_tours: [] });
+        if (path.endsWith("/mail-changes")) return Response.json({ changes: [] });
         if (path.endsWith("/held-invoices")) return Response.json({ invoices: [], payments: [] });
         const visits = /^\/api\/engine\/records\/deal\/([^/]+)\/visits$/.exec(path);
         if (visits)
@@ -1841,4 +1842,44 @@ test("Documents shows filed files as picture cards by default, with a List choic
       assert.equal((await overflow(page, { columns: false })).horizontal, 0);
       assert.deepEqual(errors, []);
     });
+});
+
+test("mail changes show source and values before recording a revised offer", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, errors } = await openDeal(t, browser, siteDeal, { width: 390, height: 844, touch: true });
+  const change = {
+    id: id(321),
+    version: "a".repeat(64),
+    subject: "Revised rent",
+    evidence: "Rent is now $28.",
+    received_at: "2026-12-06T22:30:00Z",
+    kind: "offer",
+    title: "Round 1 · Example Way",
+    reported_acceptance: false,
+    differences: [{ label: "Rent ($/sf/year)", before: "30", after: "28" }],
+    actions: ["round", "dismiss"],
+  };
+  const requests: unknown[] = [];
+  const path = `/api/engine/deals/${siteDeal}/mail-changes`;
+  await page.route(`**${path}**`, async (route) => {
+    if (route.request().method() === "POST") {
+      assert.equal(new URL(route.request().url()).pathname, `${path}/${change.id}/decision`);
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { status: "saved" } });
+    }
+    return route.fulfill({ json: { changes: requests.length ? [] : [change] } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Review email changes (1)" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review email changes" });
+  await expect(dialog).toContainText(change.evidence);
+  await expect(dialog).toContainText("30");
+  await expect(dialog).toContainText("28");
+  assert.equal(requests.length, 0);
+  await dialog.getByRole("button", { name: "Record new round" }).click();
+  await expect(dialog).not.toBeVisible();
+  assert.equal(requests.length, 1);
+  assert.partialDeepStrictEqual(requests[0], { action: "round", version: change.version });
+  assert.deepEqual(errors, []);
 });

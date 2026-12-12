@@ -426,3 +426,9 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   .dcc-way { justify-content: center; min-inline-size: 44px; min-block-size: 44px; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }
+
+.dcc-mail-change { overflow-wrap: anywhere; }
+.dcc-mail-change blockquote { margin: var(--space-3) 0; padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-2); }
+.dcc-mail-change table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.dcc-mail-change :is(th, td) { vertical-align: top; text-align: start; padding: var(--space-2); border-block-end: 1px solid var(--line-1); }
+.dcc-mail-change .btn { min-block-size: 44px; }

@@ -138,6 +138,8 @@
 
 **Say what matters in the fewest possible words (2026-12-10, #2687).** Every task, next step, note, touchpoint summary, status line, and UI label uses the fewest words possible while keeping concrete facts (object, numbers, deadline, why). Drop implied filler grammar; verbatim emails and full notes stay intact in Activity and evidence. [Design principles](design-principles.md#10-labels-and-wording-name-the-thing-and-skip-the-explanation)
 
+**Review conflicting mail on a deal (#2779).** The same calendar day can contain several counteroffers or tour routes. Preserve the source for each report and hold changes and reported acceptances for a partner to verify. Recording a report grants no authority to negotiate or send. [Deals](screens/deals.md#overview)
+
 ### Lead management Batch 2
 
 **Verify enrolled mailboxes before first outreach.** Use the paid mailbox check for enrolled recipients and local checks for the broader reservoir. [Batch 2 decisions](lead-management-batch2/decisions.md)

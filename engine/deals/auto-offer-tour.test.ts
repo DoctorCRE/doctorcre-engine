@@ -34,6 +34,7 @@ async function fixture(t: TestContext) {
 		insert into email (activity_id, sender, subject, body, message_id) values
 			('${activity_id}', 'sender@example.test', 'Example deal tour confirmation', '${evidence}', '<example-linked@example.test>'),
 			('${unlinked}', 'sender@example.test', 'Example deal tour confirmation', '${evidence}', '<example-unlinked@example.test>');
+		insert into email_mailbox (activity_id, user_id) values ('${activity_id}', '${owner}');
 		insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${deal}'), ('${meeting}', '${deal}');
 		insert into activity_about (activity_id, party_id) values ('${unlinked}', '${party}');
 	`);
@@ -53,12 +54,38 @@ async function fixture(t: TestContext) {
 		planned_on: "2026-09-04",
 		stops: [{ property_id: first }],
 	});
+	const partner = { user: "example" };
+	const review = `deals/${deal}/mail-changes`;
+	const pending = async () => {
+		const [status, result] = await save(partner, review, {}, "GET");
+		assert.equal(status, 200, JSON.stringify(result));
+		return result.changes as {
+			id: string;
+			version: string;
+			evidence: string;
+			differences: { label: string; before: string; after: string }[];
+		}[];
+	};
+	const decide = (
+		item: { id: string; version: string },
+		action: string,
+		key = randomUUID(),
+	) =>
+		save(partner, `${review}/${item.id}/decision`, {
+			action,
+			version: item.version,
+			idempotency_key: key,
+		});
 	const path = (kind: string, id = deal) => `/jobs/deals/${id}/${kind}`;
 	const postOffer = (fields: object = {}) =>
 		save(mailCapture, path("auto-offers"), { ...offer(), ...fields });
 	const postTour = (fields: object = {}) =>
 		save(mailCapture, path("auto-tour-plans"), { ...tour(), ...fields });
 	return {
+		pending,
+		decide,
+		activity_id,
+		owner,
 		db,
 		deal,
 		party,
@@ -148,8 +175,9 @@ test("offers validate their property, party, dates, and numeric terms", async (t
 	}
 });
 
-test("offers increment rounds, replay, and preserve same-day and accepted offers", async (t) => {
-	const { db, deal, party, first, offer, postOffer } = await fixture(t);
+test("offers replay, increment rounds and require verification of reported acceptance", async (t) => {
+	const { db, deal, party, first, offer, postOffer, pending, decide } =
+		await fixture(t);
 	const request = {
 		...offer(),
 		evidence: `  ${evidence}  `,
@@ -175,29 +203,42 @@ test("offers increment rounds, replay, and preserve same-day and accepted offers
 	]);
 	assert.deepEqual(
 		await postOffer({
-			offered_at: "2026-09-02T17:00:00-05:00",
-			rent_per_sf_yr: 99,
+			...request,
+			idempotency_key: randomUUID(),
+			rent_per_sf_yr: 23.75,
 		}),
 		[200, { ...original, status: "already_present" }],
 	);
 
-	const [accepted, second] = await postOffer({
+	const [reported, held] = await postOffer({
 		status: "accepted",
 		answers_round: 1,
 		offered_at: "2026-09-03T05:00Z",
 		expires_on: "2026-09-15",
 		commencement_on: "2026-10-01",
 	});
+	assert.equal(reported, 200, JSON.stringify(held));
+	assert.equal(held.status, "pending");
+	const [report] = await pending();
+	assert.ok(report);
+	assert.equal(
+		(await db.query("select * from offer where status='accepted'")).rowCount,
+		0,
+	);
+	const [accepted, second] = await decide(report, "round");
 	assert.equal(accepted, 200, JSON.stringify(second));
 	assert.partialDeepStrictEqual(second, {
 		status: "saved",
 		deal_id: deal,
 		round: 2,
 	});
-	const [conflict, refused] = await postOffer({
+	await postOffer({
 		status: "accepted",
 		offered_at: "2026-09-04T05:00:00Z",
 	});
+	const [other] = await pending();
+	assert.ok(other);
+	const [conflict, refused] = await decide(other, "round");
 	assert.equal(conflict, 409, JSON.stringify(refused));
 	assert.equal(refused.error, "accepted_offer_already_exists");
 	const { rows } = await db.query(
@@ -277,14 +318,17 @@ test("tours validate the itinerary and create ordered stops without replacing an
 		200,
 		{ ...original, replayed: true },
 	]);
-	assert.deepEqual(await postTour({ notes: "A replacement" }), [
-		200,
-		{
-			status: "already_present",
-			deal_id: deal,
-			tour_plan_id: original.tour_plan_id,
-		},
-	]);
+	assert.deepEqual(
+		await postTour({ ...request, idempotency_key: randomUUID() }),
+		[
+			200,
+			{
+				status: "already_present",
+				deal_id: deal,
+				tour_plan_id: original.tour_plan_id,
+			},
+		],
+	);
 	const { rows } = await db.query(
 		`
 		select t.planned_on::text, t.planned_start_time, t.notes,
@@ -342,4 +386,126 @@ test("concurrent mail saves assign each new offer a round and create only one to
 		"saved",
 	]);
 	assert.equal(tours[0]?.[1].tour_plan_id, tours[1]?.[1].tour_plan_id);
+});
+
+test("a changed counter is held once for the mailbox partner, then appends without changing the first round", async (t) => {
+	const { db, deal, unlinked, postOffer, pending, decide } = await fixture(t);
+	await db.query(
+		"insert into activity_about(activity_id,deal_id) values ($1,$2)",
+		[unlinked, deal],
+	);
+	const [saved] = await postOffer({ rent_per_sf_yr: 30 });
+	assert.equal(saved, 200);
+	const [, corroboration] = await postOffer({
+		activity_id: unlinked,
+		rent_per_sf_yr: "30.00",
+	});
+	assert.equal(corroboration.status, "already_present");
+	assert.equal(
+		(
+			await db.query(
+				"select 1 from deal_mail_change where decision = 'duplicate' and activity_id=$1",
+				[unlinked],
+			)
+		).rowCount,
+		1,
+	);
+	const counter = {
+		activity_id: unlinked,
+		rent_per_sf_yr: 28,
+		expires_on: "2026-09-07",
+	};
+	const attempts = await Promise.all([postOffer(counter), postOffer(counter)]);
+	for (const [status, answer] of attempts) {
+		assert.equal(status, 200, JSON.stringify(answer));
+		assert.equal(answer.status, "pending");
+	}
+	assert.deepEqual(await pending(), []);
+	await db.query(
+		"insert into email_mailbox(activity_id,user_id) select $1,id from app_user where slug='example'",
+		[unlinked],
+	);
+	const rows = await pending();
+	assert.equal(rows.length, 1);
+	const change = rows[0];
+	assert.ok(change);
+	assert.equal(change.evidence, evidence);
+	assert.ok(
+		change.differences.some((d) => d.before === "30" && d.after === "28"),
+	);
+	const key = randomUUID();
+	const [status, answer] = await decide(change, "round", key);
+	assert.equal(status, 200, JSON.stringify(answer));
+	assert.deepEqual(await decide(change, "round", key), [
+		200,
+		{ ...answer, replayed: true },
+	]);
+	assert.equal((await decide(change, "dismiss"))[0], 409);
+	assert.deepEqual(await pending(), []);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select round, rent_per_sf_yr::int as rent, status from offer order by round",
+			)
+		).rows,
+		[
+			{ round: 1, rent: 30, status: "open" },
+			{ round: 2, rent: 28, status: "open" },
+		],
+	);
+	assert.deepEqual((await db.query("select status from critical_date")).rows, [
+		{ status: "proposed" },
+	]);
+	assert.equal((await postOffer(counter))[1].status, "already_present");
+});
+test("reordered stops require review and edits invalidate a pending choice", async (t) => {
+	const { db, first, second, postTour, pending, decide } = await fixture(t);
+	const stops = [{ property_id: first }, { property_id: second }];
+	const [, original] = await postTour({ stops });
+	const edit = { stops: stops.toReversed(), planned_start_time: "10:30" };
+	assert.equal((await postTour(edit))[1].status, "pending");
+	const [change] = await pending();
+	assert.ok(change);
+	assert.ok(
+		change.differences.some(
+			(row) =>
+				row.before.includes("1 Example Way") &&
+				row.after.includes("2 Example Way"),
+		),
+	);
+	await db.query("update tour_plan set notes='New instructions' where id=$1", [
+		original.tour_plan_id,
+	]);
+	assert.equal((await decide(change, "replace"))[0], 409);
+	const [fresh] = await pending();
+	assert.ok(fresh);
+	assert.notEqual(change.version, fresh.version);
+	const [status, answer] = await decide(fresh, "replace");
+	assert.equal(status, 200, JSON.stringify(answer));
+	assert.deepEqual(
+		(await db.query("select property_id from tour_stop order by position"))
+			.rows,
+		edit.stops,
+	);
+	assert.equal(
+		(await db.query("select notes from tour_plan")).rows[0].notes,
+		"New instructions",
+	);
+	assert.deepEqual(await pending(), []);
+});
+test("a dismissed same-day tour remains dismissed on replay and a genuinely separate tour can be added", async (t) => {
+	const { postTour, pending, decide, db } = await fixture(t);
+	await postTour();
+	const change = { planned_start_time: "14:00" };
+	await postTour(change);
+	const [item] = await pending();
+	assert.ok(item);
+	assert.equal((await decide(item, "dismiss"))[0], 200);
+	await postTour(change);
+	assert.deepEqual(await pending(), []);
+	await postTour({ planned_start_time: "15:00" });
+	const [later] = await pending();
+	assert.ok(later);
+	assert.equal((await decide(later, "separate"))[0], 200);
+	assert.equal((await db.query("select * from tour_plan")).rowCount, 2);
 });

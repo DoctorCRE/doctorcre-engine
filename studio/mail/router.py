@@ -459,8 +459,8 @@ def offer_writes(mail, deal, open_deals, offers):
     context = open_deals.get(deal, {})
     properties = {p["property_id"] for p in context.get("properties", [])}
     participants = {(p["party_id"], p["role"]) for p in context.get("participants", [])}
-    existing = {(o["property_id"], o["from_party_id"], central_offer_day(o["offered_at"]))
-                for o in context.get("offers", [])}
+    # Only the Engine has the complete filed terms and current itinerary under lock.
+    provided = set()
     for item in offers[:2]:
         if not isinstance(item, dict):
             continue
@@ -468,15 +468,16 @@ def offer_writes(mail, deal, open_deals, offers):
         property_id, party, role = item.get("property_id"), item.get("from_party_id"), item.get("from_role")
         day = central_offer_day(item.get("offered_at", mail.get("happened_at")))
         if (not evidence or not day or not all(isinstance(value, str) for value in (property_id, party, role))
-                or property_id not in properties or (party, role) not in participants
-                or (property_id, party, day) in existing):
+                or property_id not in properties or (party, role) not in participants):
             continue
         terms = offer_terms(item)
         if terms is None:
             continue
         fields = {"property_id": property_id, "from_party_id": party, "from_role": role, **terms}
-        existing.add((property_id, party, day))
-        yield f"/jobs/deals/{deal}/auto-offers", extraction_request(mail, deal, "auto-offer", evidence, fields)
+        request = extraction_request(mail, deal, "auto-offer", evidence, fields)
+        if request["idempotency_key"] not in provided:
+            provided.add(request["idempotency_key"])
+            yield f"/jobs/deals/{deal}/auto-offers", request
 
 
 def valid_tour_time(item):
@@ -489,13 +490,12 @@ def tour_plan_writes(mail, deal, open_deals, tour_plans):
         return
     context = open_deals.get(deal, {})
     properties = {p["property_id"] for p in context.get("properties", [])}
-    existing = {p["planned_on"] for p in context.get("tour_plans", []) if not p.get("cancelled_at")}
     for item in tour_plans[:1]:
         if not isinstance(item, dict):
             continue
         evidence = extraction_quote(mail, item)
         planned_on, stops = item.get("planned_on"), item.get("stops")
-        if (not evidence or not calendar_date(planned_on) or planned_on in existing
+        if (not evidence or not calendar_date(planned_on)
                 or not valid_tour_time(item) or not isinstance(stops, list) or not 1 <= len(stops) <= 20):
             continue
         if not all(isinstance(stop, dict) and isinstance(stop.get("property_id"), str)
