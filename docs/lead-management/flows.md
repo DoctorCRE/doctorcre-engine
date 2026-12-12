@@ -125,6 +125,8 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 
 ### LM-15 Studio Staggered Outlook Dispatcher (`studio/mail/lead_outreach.py` + `studio/mail/outbox.py`)
 
+- Preview binds the sender, template version, original recipients and complete message fingerprint to the enrollment IDs. The Engine checks the current addresses at approval, even for an older App that omits the fingerprint. Partners must preview older pending drafts again. Completed approvals still replay.
+- An opted-in mail server check can hold a place in the queue. The due read requires `verified` from a supported paid verifier before any touch. See [the enrolled-only verification decision](../lead-management-batch2/decisions.md).
 - Inside the existing `com.doctorcre.outlook-outbox` sweep loop (`studio/mail/outbox.py:sweep`), calls `sweep_lead_outreach(...)`:
   1. Fetches `GET /jobs/lead-outreach/due?owner=<slug>&limit=3` (`Engine-Job: lead_outreach`, `Engine-For-User: <owner>`).
   2. For each due send (`scheduled_for <= now`), calls `POST /jobs/mail-contact-policy` with `[recipient_email]` — if `blocked: true`, aborts and posts `status: "cancelled", reason: "do_not_contact"`.

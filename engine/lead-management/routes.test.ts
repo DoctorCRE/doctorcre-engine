@@ -224,7 +224,7 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 		insert into candidate_email_check (email, status, provider, checked_at)
 		select entry || '@example.test',
 			case entry when 'invalid' then 'invalid' when 'mx' then 'mx_ok' else 'verified' end,
-			'example', now() from unnest($1::text[]) entry
+			'millionverifier', now() from unnest($1::text[]) entry
 	`,
 		[[...examples, "worked"]],
 	);
@@ -588,6 +588,74 @@ test("campaign approval queues the reviewed touches and rejects edits from anoth
 	assert.partialDeepStrictEqual(await expectJson(await approve(fresh)), {
 		replayed: true,
 	});
+});
+
+test("a campaign approves only the reviewed sender and current address even without a client fingerprint", async (t) => {
+	const { db, partner } = await setup(t);
+	await db.query(`insert into candidate_email_check (email, status, provider, checked_at)
+		values ('worked@example.test', 'verified', 'millionverifier', now())`);
+	const preview = () =>
+		partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			party_ids: [lead],
+			allow_mx_only: false,
+		}).then((response) => expectJson<{ batch_id: string }>(response));
+	const approve = (batch_id: string) =>
+		partner("/campaigns/approve-batch", { batch_id, allow_mx_only: false });
+	for (const statement of [
+		"update lead_sequence_step set body_template = 'Changed words' where step_order = 1",
+		`update party set name = 'Changed Sender' where id = '${owner}'`,
+		`update party_email set address = 'different@example.test' where party_id = '${lead}'`,
+	]) {
+		const batch = await preview();
+		await db.query(statement);
+		assert.deepEqual(await expectJson(await approve(batch.batch_id), 409), {
+			error: "batch_preview_changed",
+		});
+		assert.equal(
+			(await db.query("select from lead_outreach_send")).rowCount,
+			0,
+		);
+	}
+});
+
+test("an opted-in MX preview can wait for an enrolled paid check and never releases on local MX alone", async (t) => {
+	const { db, partner, job } = await setup(t);
+	await db.query(`insert into candidate_email_check (email, status, provider, checked_at)
+		values ('worked@example.test', 'mx_ok', 'local-mx', now())`);
+	const batch = await expectJson<{ batch_id: string }>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			party_ids: [lead],
+			allow_mx_only: true,
+		}),
+	);
+	await expectJson(
+		await partner("/campaigns/approve-batch", {
+			batch_id: batch.batch_id,
+			allow_mx_only: true,
+		}),
+	);
+	await db.query(
+		"update lead_outreach_send set scheduled_for = '2025-03-07T13:15:00Z' where step_order = 1",
+	);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-10T14:15:00Z"),
+	});
+	const due = async () =>
+		leadOutreachDueSchema.parse(
+			await expectJson(await job("/lead-outreach/due?owner=example_partner")),
+		).sends;
+	assert.equal((await due()).length, 0);
+	await db.query(
+		"update candidate_email_check set status = 'verified' where email = 'worked@example.test'",
+	);
+	assert.equal((await due()).length, 0);
+	await db.query(
+		"update candidate_email_check set provider = 'millionverifier' where email = 'worked@example.test'",
+	);
+	assert.equal((await due()).length, 1);
 });
 
 test("partner holds, profile contracts and paid verifier upgrade share the enrollment", async (t) => {

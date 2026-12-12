@@ -24,6 +24,7 @@ import {
 
 export {
 	type ActionChannel,
+	EMAIL_VERIFIER_PROVIDERS,
 	type EmailCheckStatus,
 	LEAD_CAMPAIGNS_VERSION,
 	LEAD_HUB_CATEGORIES_VERSION,
