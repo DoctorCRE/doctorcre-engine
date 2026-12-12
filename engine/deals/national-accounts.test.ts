@@ -443,6 +443,22 @@ test("each location deal keeps its deal owner and its own program's missing chec
 	assert.equal(unknown.status, 400);
 });
 
+test("a step proved by recorded evidence is not missing while an unproved step still is", async () => {
+	const property = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into property (id, address) values ('${property}', '100 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${THIRD_DEAL}', '${property}');
+		insert into deal_party (deal_id, party_id, role) values ('${THIRD_DEAL}', '${SECOND}', 'landlord');
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status)
+		values ('${THIRD_DEAL}', '${property}', 1, '${SECOND}', 'landlord', '2025-04-02 12:00-06', 'accepted');
+		commit;`);
+	const view = await rollup(NEW_BRAND, "?checks=business_terms,representation");
+	const missing = (place: string) =>
+		location(view, place)?.deals[0]?.missing.map((step) => step.todo_key);
+	assert.deepEqual(missing(THIRD), ["representation"]);
+	assert.deepEqual(missing(SECOND), ["representation", "business_terms"]);
+});
+
 test("the door and the database reject an app user outside Joe and Dell", async () => {
 	assert.equal(
 		(await add(args({ name: "Example Refused", owner: "example" })))[0],

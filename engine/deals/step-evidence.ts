@@ -144,12 +144,9 @@ export function settleSteps({
 	progress,
 }: {
 	today: string;
-	steps: readonly {
-		todo_key: string;
-		phase: string;
-		track: string;
-		completion_mode: string;
-	}[];
+	steps: readonly ({ todo_key: string } & Partial<
+		Record<"phase" | "track" | "completion_mode", string>
+	>)[];
 	evidence: readonly EvidenceRow[];
 	progress: readonly StepProgress[];
 }): SettledStep[] {

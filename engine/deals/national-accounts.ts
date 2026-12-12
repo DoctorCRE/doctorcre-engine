@@ -26,6 +26,8 @@ import {
 import { SaveRefusal } from "../save.ts";
 import { latestChange } from "../seen-change.ts";
 import { currentAccountLocations } from "./national-market.ts";
+import { stepEvidenceOf } from "./plan-read.ts";
+import { type EvidenceRow, settleSteps } from "./step-evidence.ts";
 
 const isAccountOwner = (value: unknown): value is NationalAccountOwner =>
 	value === "joe" || value === "dell";
@@ -212,11 +214,49 @@ function parseRollup(params: URLSearchParams) {
 	return { on, checks };
 }
 
+type RollupLocation = NationalAccountRollup["locations"][number];
+type RollupDeal = RollupLocation["deals"][number];
+type UnsettledRollup = Omit<NationalAccountRollup, "locations"> & {
+	locations: (Omit<RollupLocation, "deals"> & {
+		deals: (RollupDeal & { step_evidence: EvidenceRow[] })[];
+	})[];
+};
+
+// A step the partners have not checked is still missing unless recorded evidence proves it.
+function settleRollup({
+	locations,
+	...rollup
+}: UnsettledRollup): NationalAccountRollup {
+	const unproved = ["open", "conflict"];
+	return {
+		...rollup,
+		locations: locations.map((place) => ({
+			...place,
+			deals: place.deals.map(({ step_evidence, missing, ...deal }) => {
+				const open = new Set(
+					settleSteps({
+						today: rollup.on,
+						steps: missing,
+						evidence: step_evidence,
+						progress: [],
+					}).flatMap((step) =>
+						unproved.includes(step.state) ? [step.todo_key] : [],
+					),
+				);
+				return {
+					...deal,
+					missing: missing.filter((step) => open.has(step.todo_key)),
+				};
+			}),
+		})),
+	};
+}
+
 // A deal belongs to the account its location was in on the day it was referred, so a transfer never moves earlier referrals.
 const rollupOf = (
 	account: string,
 	{ on, checks }: Exclude<ReturnType<typeof parseRollup>, Refusal>,
-) => sql<NationalAccountRollup>`
+) => sql<UnsettledRollup>`
 	with day as (
 		select coalesce(${on}::date, ${today}) as on
 	), member as (
@@ -246,6 +286,7 @@ const rollupOf = (
 				left join deal_todo_progress t on (t.deal_id, t.todo_key) = (r.deal_id, w.todo_key)
 				where t.completed_at is null and t.skip_reason is null
 					and (${checks}::text[] is null or w.todo_key = any(${checks}::text[]))), '[]'),
+			'step_evidence', ${stepEvidenceOf(sql`r.deal_id`)},
 			'files', coalesce((select jsonb_agg(f.name order by f.name) from document f
 				where f.deal_id = r.deal_id and not exists (select from document n where n.supersedes_id = f.id)), '[]')
 		) order by r.referred_on, r.deal_id) as deals
@@ -309,7 +350,7 @@ export const nationalAccounts = new Hono<NextSaveEnv>()
 				.executeTakeFirst();
 			if (!brand) return new Refusal(404, "not_found");
 			const { rows } = await rollupOf(account, query).execute(db);
-			return rows[0];
+			return rows[0] && settleRollup(rows[0]);
 		});
 	})
 	.post("/national-accounts", (c) =>
