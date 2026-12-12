@@ -4,6 +4,7 @@ import type {
   PlaybookKind,
   PlaybookPhase,
   PlaybookPlacement,
+  PlaybookRepresentation,
   PlaybookRole,
   PlaybookStatus,
   PlaybookStep,
@@ -90,4 +91,22 @@ export function boardGates(graph: DealPlaybook, kind: KindFilter, phase: Playboo
 export function phaseAdvisories(graph: DealPlaybook, target: PlaybookPhase) {
   const position = (phase: PlaybookPhase) => graph.phases.findIndex(({ id }) => id === phase);
   return (graph.deal?.advisories ?? []).filter((advisory) => position(advisory.target_phase) <= position(target));
+}
+
+export function representationNotice({ agreement, skip_reason, outreach }: PlaybookRepresentation) {
+  const filed =
+    agreement.status === "none"
+      ? "No representation agreement is filed."
+      : agreement.status === "sent"
+        ? `Sent, not yet signed: ${agreement.sent.name}.`
+        : agreement.status === "executed"
+          ? `Signed: ${agreement.signed.name}.`
+          : `A replacement is out for signature: ${agreement.sent.name}. The signed version on file is ${agreement.signed.name}.`;
+  const next =
+    outreach === "clear"
+      ? skip_reason !== null && agreement.status !== "executed"
+        ? `Skipped: ${skip_reason}`
+        : null
+      : "Confirm who we represent and any exclusivity before contacting a landlord or broker.";
+  return [filed, next].filter((line) => line !== null);
 }

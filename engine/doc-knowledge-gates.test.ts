@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test as nodeTest } from "node:test";
+import { agreementOf, representationOf } from "./deals/representation.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	cleanup,
+	client,
 	db,
 	deal,
 	env,
 	issue,
+	listingAgent,
 	owner,
 	saveAnswer,
 	send,
@@ -301,6 +304,151 @@ test("deal saves check only applicable action rules at proposal and completion w
 		204,
 	);
 });
+
+test("counterparty outreach waits for a signed representation agreement or a recorded waiver", async () => {
+	const kinds = ["representation_agreement", "signed_representation_agreement"];
+	const file = (kind: string, key: string, created: string) => `
+		insert into document (deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${deal}', 'Example ${kind}.pdf', 'deal_documents', 'example/${key}', 'application/pdf',
+			repeat('a', 64), 10, '${kind}', '${created}');`;
+	await db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('${kinds[0]}', 'Representation agreement'),
+			('${kinds[1]}', 'Signed representation agreement');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${listingAgent}', 'broker@example.test', 'work', true),
+			('${client}', 'practice@example.test', 'work', true);
+		${file(kinds[0] ?? "", "sent", "2026-12-01")}
+		commit;
+	`);
+	const { request } = await openClaim("Email the listing broker.");
+	const { brokerage_context } = await readDeal(request);
+	assert.partialDeepStrictEqual(brokerage_context.representation, {
+		agreement: { status: "sent", sent: { version: 1 } },
+		skip_reason: null,
+		outreach: "unconfirmed",
+	});
+	const email = (recipients: string[]) => ({
+		kind: "new_email",
+		source: dealKey,
+		recipients,
+		subject: "Example introduction",
+		body: "Hello from the example client's broker.",
+	});
+	const refusal = {
+		status: 422,
+		error: "representation_unconfirmed",
+		agreement: "sent",
+	};
+	assert.deepEqual(
+		JSON.parse(
+			await tool(request, "propose_save", email(["broker@example.test"]), true),
+		),
+		refusal,
+	);
+	assert.equal(
+		(await tool(request, "propose_save", email(["practice@example.test"])))
+			.kind,
+		"new_email",
+	);
+	await db.query(
+		`begin; set local engine.job = 'old_system'; ${file(kinds[1] ?? "", "signed", "2026-12-02")} commit;`,
+	);
+	assert.partialDeepStrictEqual(
+		(await readDeal(request)).brokerage_context.representation,
+		{
+			agreement: { status: "executed" },
+			outreach: "clear",
+		},
+	);
+	assert.equal(
+		(await tool(request, "propose_save", email(["broker@example.test"]))).kind,
+		"new_email",
+	);
+	await db.query(
+		`begin; set local engine.job = 'old_system'; ${file(kinds[0] ?? "", "replacement", "2026-12-03")} commit;`,
+	);
+	assert.deepEqual(
+		JSON.parse(
+			await tool(request, "propose_save", email(["broker@example.test"]), true),
+		),
+		{ ...refusal, agreement: "replacement_sent" },
+	);
+});
+
+test("outreach to a migrated landlord or a landlord's broker waits for a representation agreement", async () => {
+	await db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('property_owner', 'Property owner'), ('landlord_rep', 'Landlord rep');
+		insert into party_email (party_id, address, label, is_primary)
+		values ('${listingAgent}', 'broker@example.test', 'work', true);
+		insert into document_kind (slug, label) values ('representation_agreement', 'Representation agreement');
+		insert into document (deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${deal}', 'Example sent.pdf', 'deal_documents', 'example/sent', 'application/pdf',
+			repeat('a', 64), 10, 'representation_agreement', '2026-12-01');
+		delete from deal_party where deal_id = '${deal}' and party_id = '${listingAgent}';
+		commit;
+	`);
+	const { request } = await openClaim("Email the landlord side.");
+	await readDeal(request);
+	for (const role of ["property_owner", "landlord_rep"]) {
+		await db.query(`
+			begin; set local engine.job = 'old_system';
+			delete from deal_party where deal_id = '${deal}' and party_id = '${listingAgent}';
+			insert into deal_party (deal_id, party_id, role) values ('${deal}', '${listingAgent}', '${role}');
+			commit;
+		`);
+		assert.deepEqual(
+			JSON.parse(
+				await tool(
+					request,
+					"propose_save",
+					{
+						kind: "new_email",
+						source: dealKey,
+						recipients: ["broker@example.test"],
+						subject: "Example introduction",
+						body: "Hello from the example client's broker.",
+					},
+					true,
+				),
+			),
+			{ status: 422, error: "representation_unconfirmed", agreement: "sent" },
+			role,
+		);
+	}
+});
+
+nodeTest(
+	"only a signed agreement or a recorded waiver clears outreach, and a newer unsigned file reopens it",
+	() => {
+		const file = (kind: string, name: string) => ({
+			document_id: randomUUID(),
+			name,
+			version: 1,
+			kind,
+		});
+		const sent = file("representation_agreement", "Example sent.pdf");
+		const signed = file(
+			"signed_representation_agreement",
+			"Example signed.pdf",
+		);
+		const replacement = file(
+			"representation_agreement",
+			"Example replacement.pdf",
+		);
+		const outreach = (
+			files: Parameters<typeof agreementOf>[0],
+			waiver: string | null = null,
+		) => representationOf(agreementOf(files), waiver).outreach;
+		assert.equal(outreach([]), "unconfirmed");
+		assert.equal(outreach([sent]), "unconfirmed");
+		assert.equal(outreach([signed, sent]), "clear");
+		assert.equal(outreach([replacement, signed, sent]), "unconfirmed");
+		assert.equal(outreach([sent], "Example waiver"), "clear");
+		assert.equal(outreach([], "Example waiver"), "clear");
+	},
+);
 
 test("factual deal lookups skip advisory rules even with an active posture", async () => {
 	await competingDeal();

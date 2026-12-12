@@ -122,6 +122,8 @@ On a phone the website starts with the site line; the tab strip names it.
 
 The deal page opens the Workflow playbook tab with that deal’s progress and a link back. The shared approved playbook advises, including why a phase may need more evidence. A partner can proceed with open proof and provide a reason. A post-close follow-up remains client work outside the deal phases. [Knowledge playbook](knowledge.md#deal-workflow-playbook)
 
+The Representation step separates a sent agreement from a signed one. Only a signed file completes it from mail. Doc refuses a draft to a listing agent, landlord or landlord's broker until a signed agreement is filed or a partner skips the step with a reason, and a replacement agreement on file refuses a template proposal Doc made under the earlier one in the same chat turn; drafts already saved stay as they are.
+
 <a name="wiring-1"></a>
 
 ### Wiring

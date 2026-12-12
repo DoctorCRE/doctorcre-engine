@@ -1712,9 +1712,21 @@ test("a deal email skill drafts from a company template and hands the draft to t
 	const input = { template_key: "testimonial_request" };
 	await tool(request, "draft_from_template", input, true);
 	await tool(request, "read", { source: `deal:${deal}` });
+	const filing = (
+		key: string,
+		version: number,
+		supersedes: string,
+	) => `begin; set local engine.job = 'old_system';
+		insert into document_kind values ('representation_agreement', 'Representation agreement') on conflict do nothing;
+		insert into document (deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${deal}', 'Example agreement.pdf', 'deal_documents', 'example/${key}', 'application/pdf',
+			repeat('a', 64), 10, 'representation_agreement', ${version}, ${supersedes});
+		commit;`;
+	await db.query(filing("sent", 1, "null"));
 	const drafted = await tool(request, "draft_from_template", input);
 	assert.partialDeepStrictEqual(drafted, {
 		status: "drafted",
+		agreement: { status: "sent" },
 		subject: "Example thanks for Example Cedar Lease",
 		body: "Hi Example, example closing words on [[FILL: Closing date]].",
 		unfilled: [{ kind: "fill", field: "body", label: "Closing date" }],
@@ -1737,6 +1749,33 @@ test("a deal email skill drafts from a company template and hands the draft to t
 				label: "Example Cedar Lease",
 				href: `/deals?deal=${deal}`,
 			},
+		},
+	);
+	const { rows } = await db.query<{ id: string }>(
+		"select id from document where deal_id = $1 and kind = 'representation_agreement'",
+		[deal],
+	);
+	await db.query(filing("replacement", 2, `'${rows[0]?.id}'`));
+	assert.deepEqual(
+		JSON.parse(
+			await tool(
+				request,
+				"propose_save",
+				{
+					kind: "new_email",
+					source: `deal:${deal}`,
+					recipients: ["client@example.test"],
+					subject: drafted.subject,
+					body: drafted.body,
+				},
+				true,
+			),
+		),
+		{
+			status: 422,
+			error: "template_scope_replaced",
+			template_key: "testimonial_request",
+			template_name: "Testimonial request",
 		},
 	);
 });

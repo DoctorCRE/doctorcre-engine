@@ -214,6 +214,11 @@ test("the Deal path and overlay use the same revision before and after workflow 
 	});
 	assert.equal(deal?.progress.example_key_handoff?.status, "open");
 	assert.equal(deal?.next_todo_key, "example_key_handoff");
+	assert.deepEqual(deal?.representation, {
+		agreement: { status: "none" },
+		skip_reason: null,
+		outreach: "unconfirmed",
+	});
 	assert.equal(deal?.advisories.length, 1);
 });
 
