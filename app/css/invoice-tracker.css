@@ -79,6 +79,20 @@
   min-block-size: 0;
   min-inline-size: 0;
 }
+#billingReview {
+  padding: var(--space-2) var(--space-5);
+  border-block-end: 1px solid var(--line-1);
+  font-size: var(--font-size-small);
+  max-block-size: 32dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#billingReview summary { cursor: pointer; font-weight: var(--font-weight-strong); }
+#billingReview h3 { margin-block: var(--space-3) var(--space-1); font: inherit; font-weight: var(--font-weight-strong); }
+#billingReview ul { margin: 0; padding-inline-start: var(--space-4); }
+#billingReview li { padding-block: var(--space-1); }
+#billingReview a { text-decoration: underline; }
+
 .invoice-summary {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

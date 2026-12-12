@@ -25,7 +25,26 @@ type InvoiceTrackerEntry = {
 	is_national_account?: boolean;
 };
 
+export type BillingReview = {
+	earned: {
+		deal_id: string;
+		name: string;
+		trigger: "lease_signed" | "purchase_closed";
+		triggered_on: string;
+		unbilled: string | null;
+	}[];
+	receipts: {
+		name: string;
+		amount: string;
+		email_date: string;
+		copies: number;
+		status: "candidate" | "unmatched" | "recorded" | "conflict";
+		payment_id: string | null;
+	}[];
+};
+
 export type InvoiceTracker = {
+	billing_review?: BillingReview;
 	schema_version: "invoice-tracker.v1";
 	actor: string;
 	entries: InvoiceTrackerEntry[];
