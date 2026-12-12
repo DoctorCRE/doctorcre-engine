@@ -1674,6 +1674,7 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 	const company = randomUUID();
 	const hunt = randomUUID();
 	const lunch = randomUUID();
+	const dealHunt = randomUUID();
 	const action = formerlyHidden;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
@@ -1693,6 +1694,9 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 		update next_step set what = 'Check the lease. Confirm the revised term with the team.' where id = '${action}';
 		update next_step set call_contact_party_id = '${person}', item_title = null,
 			what = 'Send parking study to landlord. Confirm receipt tomorrow.' where id = '${followUp}';
+		insert into next_step (id, deal_id, owner_party_id, what, item_title, source_ref, call_activity_id, call_evidence_quote)
+			values ('${dealHunt}', '${deal}', '${owner}', 'Find a surveyor', 'Find a surveyor', 'vendor_hunt_2',
+				'${call}', 'Check the survey requirements.');
 		commit;`);
 	const response = await request(
 		user,
@@ -1740,4 +1744,8 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 		contact: null,
 	});
 	assert.match(String(card(followUp)?.why), /Confirm receipt tomorrow/);
+	assert.partialDeepStrictEqual(card(dealHunt), {
+		task_category: "Vendor Hunt",
+		contact: null,
+	});
 });

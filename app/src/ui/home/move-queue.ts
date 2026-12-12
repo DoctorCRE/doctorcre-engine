@@ -1,4 +1,5 @@
 import type { HomeContact, HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
+import { homeOutreachContact } from "../../../../shared/home.ts";
 import { centralToday } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
@@ -70,11 +71,15 @@ function contactLine(contact: HomeContact, practice?: string | null) {
   return [name, [...new Set(work)].join(" / "), location].filter(Boolean).join(" · ");
 }
 
+function isDealStep(item: InboxItem) {
+  return Boolean(item.deal_id || item.open_url?.startsWith("/deals?deal="));
+}
+
 function taskCategory(item: InboxItem, partner: string) {
   if (item.partnerAsk) return `From ${partner}`;
   if (item.taskCategory) return item.taskCategory;
   if (item.knowledgeReviewUrl) return "Knowledge";
-  if (item.deal_id || item.open_url?.startsWith("/deals?deal=")) return "Deals";
+  if (isDealStep(item)) return "Deals";
   if (item.open_url?.startsWith("/leads") || item.open_url?.startsWith("/deals?prospect=")) return "Leads";
   if (item.open_url?.startsWith("/relationships")) return "Vendor Nurture";
   if (item.open_url?.startsWith("/clients")) return "Clients";
@@ -100,14 +105,15 @@ export function queueMoves(
     const late = tile === "reminders" ? (item.days_late ?? 0) : 0;
     const email = isEmailItem(item) && !item.action_id;
     const emailTag = email ? queueTagForItem(item, partner) : null;
+    const contact = isDealStep(item) ? null : homeOutreachContact(item.taskCategory, item.contact);
     const group = itemGroup(waiting, late, item.due_on, today);
     return {
       kind: "item",
       item,
       id: cardKey(item),
-      title: item.contact ? contactLine(item.contact) : item.title,
-      record: item.contact && !item.deal_id ? null : item.context_label,
-      contact: item.contact ?? null,
+      title: contact ? contactLine(contact) : item.title,
+      record: contact ? null : item.context_label,
+      contact,
       category: emailTag?.label ?? taskCategory(item, partner),
       status: waiting
         ? "hold"

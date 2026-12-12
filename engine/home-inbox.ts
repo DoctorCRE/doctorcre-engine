@@ -9,6 +9,7 @@ import type {
 	HomeQuietFollowUp,
 	HomeWarmReply,
 } from "../shared/home.ts";
+import { homeOutreachContact } from "../shared/home.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -147,7 +148,7 @@ function stepSelect(
 	return sql`
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
-			${view === "home-inbox.v6" ? sql`${homeContact(sql`coalesce(s.party_id, contact.id)`, today)} as contact,` : sql``}
+			${view === "home-inbox.v6" ? sql`${homeContact(sql`s.party_id`, today)} as contact,` : sql``}
 			s.due_on, s.repeat_cadence, items.step_items, s.created_at,
 			case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
 				and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
@@ -311,7 +312,9 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 		...copy,
 		...(task_category && {
 			task_category,
-			contact: heading ? null : step.contact,
+			contact: heading
+				? null
+				: homeOutreachContact(task_category, step.contact),
 		}),
 		primary_action: done ? "Open" : "Mark done",
 		activity_at: iso(step.activity_at),

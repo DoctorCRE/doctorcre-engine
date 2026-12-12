@@ -214,7 +214,7 @@ Steps `LM-1`..`LM-21` extend the Batch 1 drawing in [../lead-management/flows.md
 ### LM-21 Home → Today warm reply card
 
 - Inputs: `warm_replies` (LM-12).
-- Result: `dashboard-read.ts` parses `warm_replies` like `quiet_follow_ups`. `move-queue.ts` adds a `warm_reply` move in the Today group titled "Warm reply from <name>", with facts for sequence, touch and reply time, and **Open** to `/leads/<party_id>`. `docs/screens/home-inbox.md` and `docs/screens/leads.md` describe the new cards and tabs.
+- Result: Under **Today**, the **Leads** tag comes first, followed by the contact's name and any available company, specialty and location. The pane shows why to follow up, the sequence, touch and reply time. **Open** goes to `/leads/<party_id>`.
 - Saved fields: none.
 - Effects: the partner opens the lead profile from Today in one tap.
 

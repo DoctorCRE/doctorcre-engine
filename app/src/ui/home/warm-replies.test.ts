@@ -51,14 +51,20 @@ test("deal work and other non-outreach tasks keep their action without a check-i
   } as const;
   for (const [taskCategory, deal_id, open_url] of [
     ["Deals", item.deal_id, item.open_url],
-    ["Vendor Hunt", item.deal_id, item.open_url],
+    ["Deals", null, null],
+    ["Vendor Hunt", item.deal_id, null],
     ["Vendor Hunt", null, item.open_url],
     ["Marketing", null, null],
     ["Knowledge", null, null],
   ] as const) {
     const reminders = [{ ...item, deal_id, open_url, taskCategory, contact }];
     const [move] = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
-    assert.partialDeepStrictEqual(move, { category: taskCategory, title, record: homeReminder.context_label, contact: null });
+    assert.partialDeepStrictEqual(move, {
+      category: taskCategory,
+      title,
+      record: homeReminder.context_label,
+      contact: null,
+    });
   }
 });
 

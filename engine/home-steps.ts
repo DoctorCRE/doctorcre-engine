@@ -199,16 +199,16 @@ export function homeTaskCategory(step: {
 	source_ref: string | null;
 	has_vendor_role: boolean;
 	deal_id: string | null;
+	building_deal_id: string | null;
 	party_id: string | null;
 	prospect: boolean;
 }): HomeTaskCategory {
 	const wording = `${step.what} ${step.source_ref ?? ""}`
 		.trim()
 		.replace(/[_-]+/g, " ");
-	if (
-		/\bvendor hunt\b/i.test(wording) ||
-		(step.has_vendor_role && /\bfirst contact\b/i.test(wording))
-	)
+	if (/\bvendor hunt\b/i.test(wording)) return "Vendor Hunt";
+	if (step.deal_id || step.building_deal_id) return "Deals";
+	if (step.has_vendor_role && /\bfirst contact\b/i.test(wording))
 		return "Vendor Hunt";
 	if (
 		step.has_vendor_role ||
@@ -217,7 +217,6 @@ export function homeTaskCategory(step: {
 		)
 	)
 		return "Vendor Nurture";
-	if (step.deal_id) return "Deals";
 	if (/^marketing\b/i.test(wording)) return "Marketing";
 	if (/^knowledge\b/i.test(wording)) return "Knowledge";
 	if (step.party_id)

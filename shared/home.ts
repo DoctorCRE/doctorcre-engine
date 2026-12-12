@@ -54,6 +54,18 @@ export type HomeContact = {
 	email: string | null;
 };
 
+export function homeOutreachContact(
+	category: HomeTaskCategory | undefined,
+	contact?: HomeContact | null,
+) {
+	return category === "Vendor Hunt" ||
+		category === "Vendor Nurture" ||
+		category === "Leads" ||
+		category === "Clients"
+		? (contact ?? null)
+		: null;
+}
+
 export type HomeWarmReply = {
 	contact?: HomeContact | null;
 	enrollment_id: string;
