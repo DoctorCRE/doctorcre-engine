@@ -50,4 +50,28 @@ business data.
 
 Run `npm run test:migration` for legacy copy changes, `npm run test:compare` for comparison changes, or `npm run test:all` to include both sets in the Engine run.
 
-For a catalog comparison, run `npm run schema:drift` with the disposable server above and an authorized read-only `SCHEMA_DATABASE_URL`. The tool compares catalogs without querying business rows.
+### Manual schema comparison
+
+Use the disposable PostgreSQL 18 server above for the reference database. Set
+`SCHEMA_DATABASE_URL` to the target with a read-only login. Run
+`npm run schema:drift -- --next` to compare the target's `next` and
+`next_partner` schemas with the fresh database setup used by the Engine check.
+Use the same PostgreSQL major version on both servers.
+
+The comparison covers table columns and constraints, domain constraints, index
+definitions and validity, user-defined triggers, foreign key enforcement
+triggers, enum labels and order, row security settings and policies, view
+definitions and options, sequence definitions, and functions and procedures.
+It compares view and security definer routine owners by role name, treating
+each schema's own role as equivalent across installations. It reads catalogs
+in read-only transactions and prints object names.
+Business rows, sequence positions, grants, and role memberships are outside its
+coverage.
+
+`Missing` and `Changed` make the command exit 1. A missing or changed rule on a
+table reports the table's name. A target-only relation, domain, or routine is
+reported as `Additional` and by itself exits 0. An added rule on an existing
+table counts as a change. A comparison that cannot run exits 2.
+
+Run `npm run schema:drift` for the legacy `public` and `ops` comparison against
+the legacy snapshot.
