@@ -107,6 +107,39 @@ test("a second task on a record that already has an open step is reported, not l
   assert.match(panel.textContent ?? "", /already have an open step/);
 });
 
+test("capture reports lookup, save and undo failures without logging private text", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const fail = async () => {
+    throw new TypeError("Example private dictation");
+  };
+  const lookup = mount({ find: fail });
+  lookup.type("Twin Example Clinic", "Note: Example private dictation");
+  await lookup.settle();
+  assert.match(lookup.panel.textContent ?? "", /Could not look up/);
+
+  const { type, settle, button, panel } = mount({
+    find: async () => ({ ...twins, parties: twins.parties.slice(0, 1) }),
+    save: async (plan) => (plan.route === "activities" ? fail() : { next_step_id: "step", change_id: 7 }),
+    undo: fail,
+  });
+  type("Twin Example Clinic", "Note: Example private dictation\nTask: Call the example lender");
+  await settle();
+  button("Save")?.click();
+  await settle();
+  assert.match(panel.textContent ?? "", /Could not save.*Saved\./);
+  button("Undo")?.click();
+  await settle();
+  assert.match(panel.textContent ?? "", /Could not undo/);
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      ["Could not look up a Quick Add record.", { name: "TypeError" }],
+      ["Could not save a Quick Add item.", { name: "TypeError" }],
+      ["Could not undo a Quick Add item.", { name: "TypeError" }],
+    ],
+  );
+});
+
 test("the host posts steps and notes to their routes and maps an Engine version conflict to changed", async () => {
   const posts: [string, string, object][] = [];
   const host = createCaptureHost({
