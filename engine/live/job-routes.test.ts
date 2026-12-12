@@ -21,11 +21,12 @@ before(async () => {
 		insert into job values ('capture', 'Example listener'), ('call_capture', 'Example capture');
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${userId}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${userId}', '${partner.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${userId}', '${partner.user}', true);
 		insert into activity (id, kind, happened_at) values ('${emailId}', 'email', '2026-01-01T12:00:00Z');
 		insert into activity_about (activity_id, party_id) values ('${emailId}', '${userId}');
 		insert into email (activity_id, message_id, sender, subject, body)
 		values ('${emailId}', 'example-message', 'sender@example.test', 'Example message', 'Please reply');
+		insert into email_mailbox (activity_id, user_id) values ('${emailId}', '${userId}');
 		commit;`);
 });
 after(cleanup);

@@ -321,7 +321,7 @@ export async function readHomeUpdates(
 			u.event_key, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id, ${docSkillTarget},
 			u.created_at as activity_at, u.checklist_item_ref, u.property_id,
 			item.item_title as checklist_item_title,
-			mail.review_id as mail_review_id,
+			null::uuid as mail_review_id,
 			dashboard.eligible as dashboard_eligible,
 			coalesce(property.name, property.address) as property_label,
 			coalesce(update_change.id, 0)::text as source_version,
@@ -333,15 +333,8 @@ export async function readHomeUpdates(
 		left join party p on p.id = coalesce(u.lead_id, u.vendor_id)
 		left join next_partner.next_step item on item.deal_id = u.deal_id
 			and 'deal-item:' || item.id::text = u.checklist_item_ref
-		left join lateral (
-			select m.activity_id as review_id from activity_about a
-			join email_mailbox m on m.activity_id = a.activity_id and m.user_id = u.user_id
-			where u.what in (${reviewEmail}, ${reviewStep}) and a.deal_id = u.deal_id
-				and u.id = ${mailReviewId}
-			limit 1
-		) mail on true
 		cross join lateral (
-			select (mail.review_id is not null or u.kind <> 'update' or u.checklist_item_ref is not null)
+			select (u.kind <> 'update' or u.checklist_item_ref is not null)
 				and case
 					when item.due_on > ${today} then item.item_title is null
 					when item.status = 'open' and item.owner_party_id = u.user_id then exists (
@@ -361,6 +354,22 @@ export async function readHomeUpdates(
 			on mark_change.record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
 		${pageFirst ? order : sql`${where} ${order} limit ${limit}`}
 	`.execute(db);
+	const reviews = rows.filter(
+		(row) => row.title === reviewEmail || row.title === reviewStep,
+	);
+	if (reviews.length) {
+		const { rows: matches } = await sql<{ id: string; activity_id: string }>`
+			select u.id, m.activity_id from next_partner.home_update u
+			join email_mailbox m on m.user_id = u.user_id and u.id = ${mailReviewId}
+			join activity_about a on a.activity_id = m.activity_id and a.deal_id = u.deal_id
+			where u.user_id = ${userId} and u.id = any(${reviews.map((row) => row.id)}::uuid[])
+		`.execute(db);
+		const links = new Map(matches.map((row) => [row.id, row.activity_id]));
+		for (const review of reviews) {
+			review.mail_review_id = links.get(review.id) ?? null;
+			if (review.mail_review_id) review.dashboard_eligible = true;
+		}
+	}
 	return rows.map((update) => {
 		const tourFeedback = update.kind === "tour_feedback";
 		const warning =
