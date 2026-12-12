@@ -162,7 +162,8 @@
   }
   .lead-management-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lead-management-filters label:first-child { grid-column: 1 / -1; }
-  .lead-management-filters :is(.v2-btn, .v2-field) { min-block-size: 44px; }
+  .lead-management-filters :is(.v2-btn, .v2-field),
+  .lead-management-section-head a.v2-btn { min-block-size: 44px; }
   .lead-management-table { max-block-size: none; overflow: visible; }
   .lead-management-table :is(table, tbody) { display: block; }
   .lead-management-table thead {
