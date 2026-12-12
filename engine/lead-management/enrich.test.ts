@@ -160,6 +160,7 @@ test("job sources formats saved last_ok_at as UTC ISO-8601 for the Studio client
 				app.request(`${url.pathname}${url.search}`, { ...init, headers }, env),
 			);
 		},
+		async () => {},
 	);
 	await client.ingest({
 		schema_version: LEAD_RADAR_INGEST_VERSION,
