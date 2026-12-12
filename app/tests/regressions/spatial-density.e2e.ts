@@ -116,7 +116,7 @@ const budgets: Budget[] = [
     // The board well's 12px padding, then each lane's label and count (master spec 3.3).
     firstRecord: contentTop + 12 + headingRow,
     data: 25,
-    // Allow a two-row phase strip (266px on an 844px screen).
+    // Keep the 266px chrome budget on an 844px screen with a scrolling phase strip.
     phoneChrome: 31.6,
     prepare: busyBoard,
   },
