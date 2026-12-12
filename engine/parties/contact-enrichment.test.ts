@@ -265,7 +265,8 @@ const partner = { user: "example" };
 test("review sets each candidate beside the current channels with its evidence and holder", async (t) => {
 	const { db, party, colleague, activity_id, save } = await fixture(t);
 	await db.query(`set engine.job = 'old_system';
-		insert into party_email (party_id, address, label, is_primary) values ('${party}', 'old@example.net', 'work', true);
+		insert into party_email (party_id, address, label, is_primary) values
+			('${party}', 'old@example.net', 'work', true), ('${party}', 'a-first@example.net', 'personal', false);
 		insert into party_phone (party_id, number, label, is_primary) values
 			('${colleague}', '+12025550102', 'work', true);`);
 	const query = new URLSearchParams({
@@ -283,7 +284,14 @@ test("review sets each candidate beside the current channels with its evidence a
 	assert.deepEqual(review, {
 		party_id: party,
 		current: {
-			emails: [{ address: "old@example.net", label: "work", is_primary: true }],
+			emails: [
+				{ address: "old@example.net", label: "work", is_primary: true },
+				{
+					address: "a-first@example.net",
+					label: "personal",
+					is_primary: false,
+				},
+			],
 			phones: [],
 		},
 		candidates: [
@@ -370,7 +378,11 @@ test("a new signature never replaces a verified primary until a partner confirms
 	]);
 	const [status, saved] = await confirm({});
 	assert.equal(status, 200, JSON.stringify(saved));
-	assert.equal(saved.status, "updated");
+	assert.partialDeepStrictEqual(saved, {
+		status: "updated",
+		is_primary: true,
+		value: sender,
+	});
 	assert.deepEqual(await emails(), [
 		{ address: "old@example.net", label: "work", is_primary: false },
 		{ address: sender, label: "work", is_primary: true },
