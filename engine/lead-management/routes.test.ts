@@ -1237,6 +1237,33 @@ test("vacation mail pauses follow-ups until a genuine response or opt-out", asyn
 	);
 });
 
+test("a newer automatic reply cannot hide an opt-out when a receipt arrives late", async (t) => {
+	const { db, send, sentAt } = await queuedOutreach(t, ["optout"]);
+	await db.query(`
+		begin;
+		set local engine.job = 'mail_capture';
+		with captured as (
+			insert into activity (kind, happened_at) values
+				('email', '${sentAt}'::timestamptz - interval '10 seconds'),
+				('email', '${sentAt}')
+			returning id, happened_at
+		), mail as (
+			insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'optout@example.test', 'Re: Example',
+				case when happened_at < '${sentAt}' then 'Please remove me' else 'I am on vacation' end
+			from captured returning activity_id
+		)
+		insert into email_mailbox (activity_id, user_id) select activity_id, '${owner}' from mail;
+		commit;
+	`);
+	await send("optout@example.test");
+	assert.deepEqual(
+		(await db.query("select status, party_id from lead_sequence_enrollment"))
+			.rows,
+		[{ status: "stopped_dnc", party_id: null }],
+	);
+});
+
 test("a forwarded failure cannot invalidate another enrolled address", async (t) => {
 	const { db, inbound } = await queuedOutreach(t, [
 		"forwarder",

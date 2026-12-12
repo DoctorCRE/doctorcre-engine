@@ -116,12 +116,15 @@ test("delivery reports match the failed recipient even when the copied message n
 test("automatic and empty replies pause outreach without claiming engagement", () => {
 	for (const mail of [
 		{ subject: "Away on vacation" },
+		{ subject: "Vacation" },
+		{ subject: "Automated message: Example" },
 		{ subject: "Out of office" },
 		{ subject: "Automatic reply: Example" },
 		{ subject: "Re: OOO until Monday" },
 		{ subject: "Auto-response: Example" },
 		{ authored: "Thanks for writing. I’m currently out of the office." },
 		{ authored: "I am on vacation until Monday." },
+		{ authored: "Thank you for writing. I am currently away from the office." },
 		{ authored: "This is an automated response." },
 		{ authored: "Auto-Submitted: auto-replied\nThanks!" },
 		{ authored: "> Previous message" },
@@ -144,6 +147,8 @@ test("only the sender's own opt-out stops future contact", () => {
 		"> To unsubscribe or stop receiving these emails...\n> Please remove me",
 		"-----Original Message-----\nStop emailing me",
 		"On Mon, Dec 7, 2026, Example wrote: Please unsubscribe me",
+		"On Mon, Example wrote: Please unsubscribe me",
+		"From: example partner <partner@example.test>\nSent: Monday, December 7, 2026\nSubject: Example\nUnsubscribe",
 	]) {
 		const classify = (text: string) =>
 			outreachResponse({ ...inbound, authored: `${text}\n${history}` })?.kind;
@@ -154,6 +159,10 @@ test("only the sender's own opt-out stops future contact", () => {
 		);
 		assert.equal(classify("Please remove me from your list"), "stopped_dnc");
 		assert.equal(classify("Stop"), "stopped_dnc");
+		assert.equal(
+			classify("I get > 10 emails a week. Please remove me."),
+			"stopped_dnc",
+		);
 	}
 });
 
@@ -173,7 +182,7 @@ test("a delivery subject alone cannot implicate a signature or forwarded recipie
 			...report,
 			sender: "mailer-daemon@example.test",
 			authored:
-				"Final-Recipient: rfc822; Failed@example.test\nAction: failed\n\nFinal-Recipient: rfc822; delivered@example.test\nAction: delivered\n\n" +
+				"Final-Recipient: rfc822; Failed@example.test\nAction: failed\nFinal-Recipient: rfc822; delivered@example.test\nAction: delivered\n\nFinal-Recipient: rfc822; delayed@example.test\nStatus: 4.2.2\n\n" +
 				report.authored,
 		}),
 		{ kind: "stopped_bounce", recipients: ["failed@example.test"] },
