@@ -42,7 +42,7 @@ export function knowledgeSources(
 		.orderBy("source.id");
 }
 
-// Shared evidence is a source every partner can open, whatever the editor sees.
+// A definer check, because the approving partner's own reads hide single-partner sources.
 async function sharedEvidenceMissing(
 	tx: Transaction<DB>,
 	{ item_id, version }: KnowledgeRevisionKey,
@@ -50,15 +50,7 @@ async function sharedEvidenceMissing(
 	const {
 		rows: [check],
 	} = await sql<{ missing: boolean }>`
-		select item.private_to_user_id is null and (
-			not exists (select from knowledge_source source
-				where (source.item_id, source.version) = (${item_id}::uuid, ${version}))
-			or exists (select from knowledge_source source
-				where (source.item_id, source.version) = (${item_id}::uuid, ${version}) and exists (
-					select from app_user u where u.is_account_partner and not knowledge_source_accessible_to(
-						u.id, source.activity_id, source.document_id, source.deal_id)))
-		) as missing
-		from knowledge_item item where item.id = ${item_id}::uuid
+		select knowledge_shared_evidence_missing(${item_id}::uuid, ${version}) as missing
 	`.execute(tx);
 	return check?.missing === true;
 }

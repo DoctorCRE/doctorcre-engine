@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { z } from "zod";
 import { runNextSave } from "../next-save.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { recheckFocus, recheckQuestion } from "./refresh.ts";
 import { knowledgeCategoryOf } from "./review.ts";
@@ -121,6 +122,7 @@ async function term({
 	notes = null,
 	locator = "Example Lender Sheet",
 	activity = null,
+	alsoActivity = null,
 	observed = checked + 100,
 	workflow = null,
 	supersedes = null,
@@ -136,6 +138,7 @@ async function term({
 	notes?: string | null;
 	locator?: string;
 	activity?: string | null;
+	alsoActivity?: string | null;
 	observed?: number | null;
 	workflow?: string | null;
 	supersedes?: string | null;
@@ -171,6 +174,11 @@ async function term({
 			values ($1, $2, $3, $4, knowledge_business_day() - $5::integer)`,
 			[item, version, activity ? null : locator, activity, observed],
 		);
+		if (alsoActivity)
+			await db.query(
+				"insert into knowledge_source (item_id, version, activity_id) values ($1, $2, $3)",
+				[item, version, alsoActivity],
+			);
 		await db.query(
 			"insert into knowledge_scope (item_id, version, practice_type) values ($1, $2, 'dental')",
 			[item, version],
@@ -1599,6 +1607,56 @@ test("a shared revision cannot be approved until both partners can see its evide
 	assert.equal(approved.revision.status, "approved");
 });
 
+test("a shared revision with one shared locator and one Joe-only email is refused for Dell until the email is shared", async () => {
+	const email = await joeOnlyEmail();
+	const { item } = await term({
+		title: "Example mixed evidence loan limit",
+		alsoActivity: email,
+	});
+	const today = await businessDay();
+	const approve = (user: "joe" | "dell") =>
+		request(`${knowledge}/${item}/1/decision`, user, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		});
+	for (const user of ["dell", "joe"] as const)
+		assert.partialDeepStrictEqual(await answer(await approve(user), 422), {
+			error: "knowledge_source_unavailable",
+		});
+	const waiting = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(waiting.revision.status, "proposed");
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
+		commit;
+	`);
+	await answer(await approve("dell"));
+});
+
+test("the shared evidence check installs the same on an upgraded database and replays", async () => {
+	const migration = await readSchema("add-knowledge-shared-evidence-check.sql");
+	const definition = async () => {
+		const { rows } = await db.query<{ definition: string }>(
+			"select pg_get_functiondef('knowledge_shared_evidence_missing(uuid,integer)'::regprocedure) as definition",
+		);
+		return rows;
+	};
+	const fresh = await definition();
+	await db.query(
+		"drop function knowledge_shared_evidence_missing(uuid, integer)",
+	);
+	await db.query(migration);
+	await db.query(migration);
+	assert.deepEqual(await definition(), fresh);
+});
+
 test("private facts, their source titles, and a private lesson stay out of the shared refresh and its corrections", async () => {
 	const privateTitle = "Example Private Source Title";
 	const hidden = await term({
@@ -1661,6 +1719,22 @@ test("each kind of due guidance gets its own recheck question that names the sou
 		[{ kind: "lender_term", loan_program: "Example Program" }, "lender"],
 		[{ topics: topics("vendor_relationships") }, "vendor"],
 		[{ kind: "market_observation", measure: "asking_rent" }, "market"],
+		[
+			{
+				kind: "market_observation",
+				measure: "practice_count",
+				scopes: [{ practice_type: "dental" }],
+			},
+			"market",
+		],
+		[
+			{
+				kind: "market_observation",
+				measure: "asking_rent",
+				topics: topics("site_selection"),
+			},
+			"market",
+		],
 		[{ kind: "rule_of_thumb", measure: "space_per_operatory" }, "term"],
 		[{ kind: "company_rule" }, "office"],
 	] as const;
@@ -1680,7 +1754,7 @@ test("each kind of due guidance gets its own recheck question that names the sou
 		assert.match(question, /"Example Source", last observed 2026-01-02/);
 		questions.add(question);
 	}
-	assert.equal(questions.size, cases.length);
+	assert.equal(questions.size, new Set(cases.map(([, focus]) => focus)).size);
 	assert.match(
 		recheckQuestion(
 			{ title: "Example title", focus: "office", loan_program: null },

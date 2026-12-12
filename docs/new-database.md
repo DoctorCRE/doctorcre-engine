@@ -289,7 +289,7 @@ A file or side effect requires a partner's approval for the exact proposed actio
 
 Distinguish live records from approved guidance and from historical evidence. Use an exact source reference where available. When the evidence cannot settle a question, say what is missing. Model choice affects who answers a turn. It does not change who has authority over records, starts or saves.
 
-[Ontology](../schema/add-ontology.sql), [Knowledge store](../schema/add-knowledge-store.sql), [Doc knowledge draft source lock](../schema/add-doc-knowledge-draft-source-lock.sql).
+[Ontology](../schema/add-ontology.sql), [Knowledge store](../schema/add-knowledge-store.sql), [Doc knowledge draft source lock](../schema/add-doc-knowledge-draft-source-lock.sql), [Knowledge shared evidence check](../schema/add-knowledge-shared-evidence-check.sql).
 
 ### Connect a Mac to Doc
 
