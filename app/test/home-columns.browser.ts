@@ -778,11 +778,11 @@ for (const width of [1440, 1280, 390]) {
       };
       const reminders = group([
         card(71, "First contact", { ...vendor, task_category: "Vendor Hunt", why }),
-        card(72, "Ask about a coaching lunch", {
+        card(72, "Do not schedule lunch", {
           ...vendor,
           task_category: "Vendor Nurture",
           contact: { ...contact, email: null, company: contact.name, location: null },
-          why: "90-day vendor cadence.",
+          why: "No lender introduction or lease renewal.",
         }),
         { ...step, party_id: id(71), task_category: "Deals", contact },
       ]);
@@ -856,7 +856,10 @@ for (const width of [1440, 1280, 390]) {
       await rows.nth(1).click();
       await expect(draft).toContainText("Add email on record");
       await expect(draft.getByRole("link")).toHaveCount(0);
-      assert.match(await message.inputValue(), /lunch/i);
+      assert.doesNotMatch(
+        [await subject.inputValue(), await message.inputValue()].join(" "),
+        /lunch|introduction|lease|renewal/i,
+      );
       if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
       await rows.last().click();
       await expect(draft).toHaveCount(0);

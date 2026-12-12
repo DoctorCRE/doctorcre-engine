@@ -414,85 +414,57 @@ test("Home reminders reload saved progress for the exact legacy step and bullet"
 	}
 });
 
-test("Home separates vendor introductions from cultivation and keeps other work in its category", () => {
-	for (const [what, vendor, category] of [
-		["First contact for a new referral", true, "Vendor Hunt"],
-		["Research the vendor-hunt lane", false, "Vendor Hunt"],
-		["Follow up on the lender intro", true, "Vendor Nurture"],
-		["Schedule a coaching lunch", true, "Vendor Nurture"],
-		["Follow up on deal cultivation", true, "Vendor Nurture"],
-		[
-			"Periodic touch: Example Firm. 90-day vendor cadence.",
-			true,
-			"Vendor Nurture",
-		],
-		["Call about the proposal", false, "Deals"],
-		["Marketing: update the campaign", false, "Marketing"],
-		["Knowledge: review the playbook", false, "Knowledge"],
-	] as const) {
-		assert.equal(
-			homeTaskCategory({
-				what,
-				has_vendor_role: vendor,
-				prospect: false,
-				source_ref: null,
-				deal_id: null,
-				building_deal_id: null,
-				party_id: null,
-			}),
-			category,
-			what,
-		);
+const untyped = {
+	deal_id: null,
+	building_deal_id: null,
+	party_id: null,
+	has_vendor_role: false,
+	prospect: false,
+	source_ref: null,
+	what: "Update password",
+};
+
+test("Home keeps deal actions in Deals regardless of wording and references", () => {
+	const deal = randomUUID();
+	for (const target of [{ deal_id: deal }, { building_deal_id: deal }]) {
+		for (const what of ["Do not start vendor hunt", "Send the parking study"]) {
+			const step = { ...untyped, ...target, what };
+			assert.equal(homeTaskCategory(step), "Deals", what);
+			const imported = { ...step, source_ref: "vendor_hunt_2" };
+			assert.equal(homeTaskCategory(imported), "Deals", what);
+		}
 	}
 });
 
-test("Home recognizes party and source metadata when the instruction is just a call", () => {
-	const step = {
-		what: "Call tomorrow",
-		has_vendor_role: false,
-		party_id: randomUUID(),
-		deal_id: null,
-		building_deal_id: null,
-		source_ref: null,
-		prospect: false,
-	};
-	assert.equal(homeTaskCategory(step), "Clients");
-	assert.equal(homeTaskCategory({ ...step, prospect: true }), "Leads");
-	assert.equal(
-		homeTaskCategory({ ...step, source_ref: "vendor_hunt_2" }),
-		"Vendor Hunt",
-	);
-	assert.equal(
-		homeTaskCategory({ ...step, has_vendor_role: true }),
-		"Vendor Nurture",
-	);
+test("Untyped work stays a Task even with a category in the wording", () => {
+	for (const what of [
+		"Update password",
+		"Marketing: file notes",
+		"Knowledge: read notes",
+	]) {
+		const step = { ...untyped, what };
+		assert.equal(homeTaskCategory(step), "Task", what);
+	}
 });
 
-test("Home keeps a vendor's deal work in Deals unless the step names a vendor hunt", () => {
-	const step = {
-		what: "Send parking study to landlord",
-		has_vendor_role: true,
-		party_id: randomUUID(),
-		deal_id: randomUUID(),
-		building_deal_id: null,
-		source_ref: null,
-		prospect: false,
-	};
-	assert.equal(homeTaskCategory(step), "Deals");
-	assert.equal(
-		homeTaskCategory({ ...step, what: "First contact with landlord" }),
-		"Deals",
-	);
-	assert.equal(
-		homeTaskCategory({
-			...step,
-			deal_id: null,
-			building_deal_id: step.deal_id,
-		}),
-		"Deals",
-	);
-	assert.equal(
-		homeTaskCategory({ ...step, source_ref: "vendor_hunt_2" }),
-		"Vendor Hunt",
-	);
+test("Party roles distinguish leads and clients without guessing from prose", () => {
+	const party = { ...untyped, party_id: randomUUID() };
+	for (const what of [
+		"Review lead paint",
+		"First contact",
+		"Do not schedule lunch",
+	]) {
+		const step = { ...party, what };
+		assert.equal(homeTaskCategory(step), "Task", what);
+		assert.equal(homeTaskCategory({ ...step, prospect: true }), "Leads");
+		assert.equal(
+			homeTaskCategory({ ...step, party_role: "client" }),
+			"Clients",
+		);
+		assert.equal(homeTaskCategory({ ...step, has_vendor_role: true }), "Task");
+		assert.equal(
+			homeTaskCategory({ ...step, has_vendor_role: true, prospect: true }),
+			"Task",
+		);
+	}
 });

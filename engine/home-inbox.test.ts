@@ -1668,7 +1668,7 @@ test("v6 Home includes a warm reply until that partner logs follow-up", async (t
 	assert.deepEqual(await read(), []);
 });
 
-test("Your Moves reads the current vendor contact once and keeps full instructions off the title", async (t) => {
+test("Your Moves keeps ordinary vendor steps visible without assuming outreach", async (t) => {
 	const { db, request } = await homeFixture(t);
 	const person = randomUUID();
 	const company = randomUUID();
@@ -1678,24 +1678,19 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 	const action = formerlyHidden;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into census_county (county_fips, name, state) values ('12001', 'Example', 'FL');
-		insert into party (id, kind, name, city, county_fips) values
-			('${person}', 'person', 'Alex Rivera', 'Tampa', '12001'),
-			('${company}', 'company', 'Meridian Dental Advisors', null, null);
-		insert into party_company (person_id, company_id, ended_on) values
-			('${person}', '${company}', null), ('${person}', '${client}', '2001-01-01');
-		insert into party_role (party_id, role) values ('${company}', 'vendor');
-		insert into vendor_vertical (party_id, vertical) values ('${company}', 'Practice Management'), ('${company}', 'Strategy');
-		insert into party_email (party_id, address, label, is_primary) values
-			('${person}', 'other@example.test', 'personal', false), ('${person}', 'alex@example.test', 'work', true);
+		insert into party (id, kind, name) values
+			('${person}', 'person', 'Alex Rivera'), ('${company}', 'company', 'Example Advisors');
+		insert into party_company (person_id, company_id) values ('${person}', '${company}');
+		update party set how_found = 'referral' where id = '${company}';
+		insert into party_role (party_id, role) values ('${company}', 'vendor'), ('${company}', 'client');
 		insert into next_step (id, party_id, owner_party_id, what) values
-			('${hunt}', '${person}', '${owner}', 'First contact — practice-management lane (vendor hunt #2). These firms hear about expansions early.'),
-			('${lunch}', '${company}', '${owner}', 'Relationship touch — Meridian Dental Advisors. 90-day vendor cadence. Ask about a coaching lunch.');
+			('${hunt}', '${person}', '${owner}', 'First contact with a vendor. Do not start vendor hunt.'),
+			('${lunch}', '${company}', '${owner}', 'Do not schedule lunch');
 		update next_step set what = 'Check the lease. Confirm the revised term with the team.' where id = '${action}';
 		update next_step set call_contact_party_id = '${person}', item_title = null,
 			what = 'Send parking study to landlord. Confirm receipt tomorrow.' where id = '${followUp}';
 		insert into next_step (id, deal_id, owner_party_id, what, item_title, source_ref, call_activity_id, call_evidence_quote)
-			values ('${dealHunt}', '${deal}', '${owner}', 'Find a surveyor', 'Find a surveyor', 'vendor_hunt_2',
+			values ('${dealHunt}', '${deal}', '${owner}', 'Do not start vendor hunt', 'Find a surveyor', 'vendor_hunt_2',
 				'${call}', 'Check the survey requirements.');
 		commit;`);
 	const response = await request(
@@ -1715,25 +1710,16 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 	const card = (id: string) => cards.find((row) => row.action_id === id);
 	assert.equal(cards.filter((row) => row.action_id === hunt).length, 1);
 	assert.partialDeepStrictEqual(card(hunt), {
-		task_category: "Vendor Hunt",
-		title: "Make an introduction",
-		contact: {
-			kind: "person",
-			name: "Alex Rivera",
-			company: "Meridian Dental Advisors",
-			vertical: "Practice Management",
-			location: "Tampa, FL",
-			email: "alex@example.test",
-		},
+		task_category: "Task",
+		title: "First contact with a vendor",
+		contact: null,
 	});
-	assert.match(
-		String(card(hunt)?.why),
-		/practice-management.*expansions early/,
-	);
-	assert.doesNotMatch(String(card(hunt)?.why), /vendor hunt #/i);
-	assert.equal(card(lunch)?.task_category, "Vendor Nurture");
-	assert.equal(card(lunch)?.title, "Ask about a coaching lunch");
-	assert.match(String(card(lunch)?.why), /90-day vendor cadence/);
+	assert.match(String(card(hunt)?.why), /Do not start vendor hunt/);
+	assert.partialDeepStrictEqual(card(lunch), {
+		task_category: "Task",
+		title: "Do not schedule lunch",
+		contact: null,
+	});
 	assert.equal(card(action)?.task_category, "Deals");
 	assert.equal(card(action)?.title, "Check the lease");
 	assert.match(String(card(action)?.why), /Confirm the revised term/);
@@ -1745,7 +1731,7 @@ test("Your Moves reads the current vendor contact once and keeps full instructio
 	});
 	assert.match(String(card(followUp)?.why), /Confirm receipt tomorrow/);
 	assert.partialDeepStrictEqual(card(dealHunt), {
-		task_category: "Vendor Hunt",
+		task_category: "Deals",
 		contact: null,
 	});
 });
