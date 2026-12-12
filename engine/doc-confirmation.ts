@@ -243,6 +243,7 @@ export async function confirmDocSave(
 				turn.state === "answered" &&
 				isArguments(turn.answer) &&
 				isArguments(turn.answer.proposal) &&
+				turn.answer.proposal.kind !== "knowledge_draft" &&
 				!(await currentProposalGuidance(
 					tx,
 					turn_id,

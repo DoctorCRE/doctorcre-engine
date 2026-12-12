@@ -580,7 +580,7 @@ const actingLink = sql`link as materialized (select * from ${docLinkState(ACTING
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
 	t.has_question_files,
 	nullif(t.context - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft', '{}'::jsonb) as context,
-	t.answer - 'answered_model' as answer, t.idempotency_key,
+	t.answer - 'answered_model' - 'guidance_digest' as answer, t.idempotency_key,
 	t.context ->> 'second_opinion_of' as second_opinion_of,
 	t.answer -> 'answered_model' as answered_model,
 	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
