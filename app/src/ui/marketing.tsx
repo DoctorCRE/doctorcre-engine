@@ -461,10 +461,11 @@ type PartnerFilter = {
 };
 
 function PartnerSwitcher({ options, choose }: PartnerFilter) {
-  if (options.length === 0) return null;
+  const scope = options.filter(({ id }) => id === "all" || id === null);
+  if (scope.length === 0) return null;
   return (
     <fieldset className="v2-segmented marketing-scope" aria-label="Partner view">
-      {options.map(({ id, label, checked }) => (
+      {scope.map(({ id, label, checked }) => (
         <button
           key={id ?? "mine"}
           type="button"
@@ -672,11 +673,12 @@ function QueueTools({
   return (
     <>
       <button
-        className="v2-btn v2-btn--ghost"
+        className="v2-btn v2-btn--secondary"
         type="button"
         aria-pressed={queueFocus === "review"}
         onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
       >
+        {waiting > 0 && <span className="v2-status-glyph" data-status="warn" aria-hidden="true" />}
         {waiting} {waiting === 1 ? "needs" : "need"} approval
       </button>
       {filter}
@@ -733,8 +735,10 @@ function MarketingStrip({
   queue: Omit<Parameters<typeof QueueTools>[0], "filter"> | null;
   warning: ReactNode;
 }) {
-  const filter = (queue || (phone && partner.options.length > 0)) && (
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const filter = (queue || partner.options.length > 0) && (
     <button
+      ref={filterButton}
       className="v2-btn v2-btn--quiet"
       type="button"
       aria-haspopup="menu"
@@ -742,7 +746,7 @@ function MarketingStrip({
       onClick={(event) =>
         openFilter(
           event.currentTarget,
-          phone ? partner : null,
+          partner,
           queue && {
             platform: queue.platform,
             focus: queue.queueFocus,
@@ -756,16 +760,36 @@ function MarketingStrip({
       Filter
     </button>
   );
-  const phoneTools = (
+  const owner = partner.options.find(({ id, checked }) => checked && id !== "all" && id !== null);
+  const ownerChip = owner && (
+    <span className="v2-chip">
+      {owner.label}
+      <button
+        type="button"
+        aria-label={`Remove ${owner.label} filter`}
+        onClick={() => {
+          partner.choose(null);
+          filterButton.current?.focus();
+        }}
+      >
+        {glyph("M18 6 6 18M6 6l12 12")}
+      </button>
+    </span>
+  );
+  const tools = phone ? (
     <>
       {filter}
       {warning}
     </>
+  ) : (
+    filter
   );
   return (
     <div className="marketing-strip">
       {!phone && <PartnerSwitcher {...partner} />}
-      {queue ? <QueueTools {...queue} filter={phone ? phoneTools : filter} /> : phone && phoneTools}
+      {!phone && ownerChip}
+      {queue ? <QueueTools {...queue} filter={tools} /> : tools}
+      {phone && ownerChip}
       {!phone && warning}
     </div>
   );

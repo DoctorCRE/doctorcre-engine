@@ -763,6 +763,12 @@ export function clientTiles(counts) {
   ];
 }
 
+/** Split client tiles into populated categories (All always first) and empty ones, keeping each group's order. */
+export const splitClientTiles = (tiles) => ({
+  populated: tiles.filter((tile) => tile.key === "all" || tile.count > 0),
+  empty: tiles.filter((tile) => tile.key !== "all" && tile.count === 0),
+});
+
 /** The words under a client tile's strip, in the order its stages are read. */
 export const CLIENT_STAGE_WORDS = { open_deal: "Open deal", past_client: "Past client", no_deal_yet: "No deal yet" };
 
@@ -793,6 +799,17 @@ export function vendorTiles(summary) {
     ...(summary.no_category.count > 0 ? [{ key: "no_category", label: "No category", count: summary.no_category.count, relationship: summary.no_category.relationship, place: { no_category: "true" } }] : []),
   ];
 }
+
+const PIPELINE = ["core", "established", "building", "prospective"];
+const HELD = ["not_rated", "parked", "avoid"];
+
+export const vendorTileMix = (relationship) => ({
+  pipeline: PIPELINE.map((key) => ({ key, n: relationship[key] ?? 0 })),
+  held: HELD.filter((key) => relationship[key] > 0).map((key) => ({ key, n: relationship[key] })),
+});
+
+export const vendorsInSeveralCategories = (summary) =>
+  summary.no_category.count + summary.categories.reduce((sum, category) => sum + category.count, 0) > summary.all.count;
 
 /** Whether a list answer holds every vendor it counts, as a category answers. */
 export const holdsWholeList = (payload) => payload.page_count === 1 && payload.rows.length === payload.total;

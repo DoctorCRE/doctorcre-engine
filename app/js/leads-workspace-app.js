@@ -430,7 +430,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // A state, not an action: an outlined tag that never reads as the filled Claim button.
   const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null, "title": "Unclaimed" }, "Unclaimed");
   const leadStatus = (status, id) => status ? badge(status.label, status.tone, id) : "";
-  const leadSource = lead => inquiries.card(lead) || [lead.specialty || lead.vertical, leadMarket(lead)].filter(Boolean).join(" · ");
+  // The place tells two practices apart, so the specialty gives way first.
+  const leadSource = lead => {
+    const offer = inquiries.card(lead);
+    if (offer) return [offer];
+    const specialty = lead.specialty || lead.vertical, place = leadMarket(lead);
+    return [specialty && el("span", { "class": "lead-specialty" }, specialty), specialty && place ? " · " : "",
+      place && el("span", { "class": "lead-place" }, place)].filter(Boolean);
+  };
   // The owner's initial, or the lead's one card action: Claim, only while it waits unclaimed in the first lane.
   function ownerMark(lead, lane, id) {
     if (lead.owner) {
@@ -449,14 +456,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const tags = select || status ? el("div", { "class": "lead-tags" }, select, status) : "";
     const sourceId = `lead-source-${lead.id}`;
     // Claim has no ID and stays a separate control.
-    const describedBy = [owner.id, status && status.id, source && sourceId].filter(Boolean).join(" ") || null;
+    const describedBy = [owner.id, status && status.id, source.length && sourceId].filter(Boolean).join(" ") || null;
     return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "draggable": editable, "data-status": attentionBadge?.tone === "danger" ? "danger" : null },
       el("h3", { "class": "v2-card-title" },
         el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": describedBy },
           el("span", { "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)))),
       el("div", { "class": "v2-card-meta" }, owner),
       tags,
-      source ? el("p", { "class": "lead-source", "id": sourceId }, source) : "",
+      source.length ? el("p", { "class": "lead-source", "id": sourceId }, ...source) : "",
       editable ? "" : el("p", { "class": "lead-source" }, readOnlyMessage),
     );
   }
@@ -470,7 +477,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
         "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
         el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(attentionBadge), source ? el("span", { "class": "lead-source" }, source) : ""),
+        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(attentionBadge), source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
       ),
       selectionControl(lead),
       claim,

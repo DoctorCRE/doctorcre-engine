@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { centralInstant } from "./central-time.ts";
 import { words } from "./knowledge-values.tsx";
 import {
@@ -116,7 +116,7 @@ export const BadgeView = ({ badge }: { badge: Badge }) =>
   );
 
 const mediaUrl = (documentId: string) => `/api/engine/marketing/media/${encodeURIComponent(documentId)}`;
-export const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
+const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
 const isVideo = (media: { media_type: string }) => media.media_type.startsWith("video/");
 const mediaTag = (media: { media_type: string }) =>
   media.media_type === "application/pdf" ? "PDF" : isVideo(media) ? "Video" : "File";
@@ -582,6 +582,9 @@ export function Review({
   const [safeZones, setSafeZones] = useState(false);
   const [vertical, setVertical] = useState(false);
   const [annotationPosition, setAnnotationPosition] = useState<number | null>(null);
+  const [captionOpen, setCaptionOpen] = useState(false);
+  const [captionClamped, setCaptionClamped] = useState(false);
+  const captionRef = useRef<HTMLElement>(null);
   const root = useRef<HTMLElement>(null);
   const open = mine && post.can_review && (post.status === "drafted" || post.status === "scheduled");
   const editing = open ? draft : null;
@@ -708,6 +711,17 @@ export function Review({
   const platform = platformLabels[post.platform] ?? words(post.platform);
   const feed = preview === "feed" && !editing;
   const fold = feed ? feedFold(post.platform, post.text?.body ?? "") : null;
+  const captionBody = post.text?.body ?? "";
+  const showingCaption = view === "details" && editing === null && fold === null;
+  useLayoutEffect(() => {
+    const node = captionRef.current;
+    if (!showingCaption || !node || captionOpen) return;
+    const measure = () => setCaptionClamped(captionBody.length > 0 && node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [captionOpen, showingCaption, captionBody]);
   const reshow = feed && post.platform === "instagram" && post.format === "photo_set" && post.media.length >= 2;
   const length = editing ? Array.from(editing.body).length : 0;
   const overLimit = post.platform === "x" && length > 280;
@@ -834,15 +848,25 @@ export function Review({
         ) : (
           <>
             <section
-              className="marketing-caption"
+              ref={captionRef}
+              id="marketing-caption-text"
+              className={captionOpen ? "marketing-caption is-open" : "marketing-caption"}
               aria-label="Caption"
-              ref={(region) => {
-                if (region) region.tabIndex = 0;
-              }}
             >
               {fold?.shown ?? post.text?.body ?? "No text yet."}
               {fold && <span className="marketing-fold-more">… more</span>}
             </section>
+            {!fold && (captionOpen || captionClamped) && (
+              <button
+                className="v2-btn v2-btn--quiet"
+                type="button"
+                aria-expanded={captionOpen}
+                aria-controls="marketing-caption-text"
+                onClick={() => setCaptionOpen(!captionOpen)}
+              >
+                {captionOpen ? "Show less" : "Show more"}
+              </button>
+            )}
             {fold && (
               <p className="marketing-muted">
                 {platform} folds at {fold.limit} characters · {fold.hidden} hidden

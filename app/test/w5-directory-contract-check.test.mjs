@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chosenRelationships, clientTile, clientTiles, echoesQuery, filterChips, holdsWholeList, isPracticeTile, listRequestUrl, practiceTileAnswer, practiceTileTypes, practiceTypeTile, relationshipCounts, relationshipValid, sameQuery, showsClientTiles, showsVendorTiles, tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, parseViewState, vendorTiles, viewHref } from '../js/workspace-business-model.js';
+import { chosenRelationships, clientTile, clientTiles, echoesQuery, filterChips, holdsWholeList, isPracticeTile, listRequestUrl, practiceTileAnswer, practiceTileTypes, practiceTypeTile, relationshipCounts, relationshipValid, sameQuery, showsClientTiles, showsVendorTiles, splitClientTiles, tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, parseViewState, vendorsInSeveralCategories, vendorTileMix, vendorTiles, viewHref } from '../js/workspace-business-model.js';
 import { clientTileGroupOf } from '../../shared/directory.ts';
 import { directoryFixture } from './fixtures/vendor-directory.synthetic.mjs';
 
@@ -528,6 +528,27 @@ test("The tiles lead with All vendors, list categories with vendors by name and 
   assert.equal(vendorTiles({ ...summary, no_category: counts(0) }).at(-1)?.key, "lender", "no empty No category tile");
 });
 
+test("Vendor tiles keep all four stages in place and show only held counts above zero", () => {
+  assert.deepEqual(vendorTileMix({ avoid: 1, prospective: 3, parked: 0, core: 2, building: 0, not_rated: 5 }), {
+    pipeline: [
+      { key: "core", n: 2 },
+      { key: "established", n: 0 },
+      { key: "building", n: 0 },
+      { key: "prospective", n: 3 },
+    ],
+    held: [{ key: "not_rated", n: 5 }, { key: "avoid", n: 1 }],
+  });
+  assert.deepEqual(vendorTileMix({ parked: 2 }).held, [{ key: "parked", n: 2 }]);
+});
+
+test("Vendor categories overlap only when memberships plus uncategorized vendors exceed All vendors", () => {
+  const summary = { all: { count: 49 }, no_category: { count: 0 }, categories: [{ count: 24 }, { count: 27 }] };
+  assert.equal(vendorsInSeveralCategories(summary), true);
+  summary.categories[1].count = 25;
+  assert.equal(vendorsInSeveralCategories(summary), false);
+  assert.equal(vendorsInSeveralCategories({ ...summary, no_category: { count: 1 } }), true);
+});
+
 const clients = (search) => parseViewState("/clients", search)?.query ?? assert.fail("a clients address");
 const mix = (total, open_deal = 0, past_client = 0) => ({ total, open_deal, past_client, no_deal_yet: total - open_deal - past_client });
 
@@ -622,6 +643,47 @@ test("Client tiles lead with All, give each kind of practice less its national a
   );
   assert.deepEqual(practiceTileTypes(counts, "dental"), ["Dental", "Orthodontics"]);
   assert.deepEqual(practiceTileTypes(counts, "wellness"), []);
+});
+
+test("Client tiles split populated categories before empty ones while keeping All first", () => {
+  const counts = {
+    all: mix(40, 6, 10),
+    national_accounts: { accounts: 2, ...mix(7, 2, 1) },
+    practice_types: [
+      { practice_type: "Dental", ...mix(14, 3, 4) },
+      { practice_type: "Orthodontics", ...mix(2, 0, 1) },
+      { practice_type: "Dermatology", ...mix(5, 1, 1) },
+      { practice_type: "Primary care", ...mix(6, 1, 2) },
+      { practice_type: "Veterinary", ...mix(4, 1, 0) },
+      { practice_type: "Other", ...mix(3) },
+    ],
+    not_set: mix(6),
+    national: {
+      all: mix(7, 2, 1),
+      national_accounts: { accounts: 2, ...mix(7, 2, 1) },
+      practice_types: [{ practice_type: "Dental", ...mix(5, 1, 1) }, { practice_type: "Primary care", ...mix(2, 1, 0) }],
+      not_set: mix(0),
+    },
+  };
+  const split = splitClientTiles(clientTiles(counts));
+  assert.deepEqual(split.populated.map(({ key }) => key), ["all", "dental", "medical", "veterinary", "national"]);
+  assert.deepEqual(split.empty.map(({ key }) => key), ["chiropractic", "wellness", "optometry"]);
+
+  const zero = {
+    all: mix(0),
+    national_accounts: { accounts: 0, ...mix(0) },
+    practice_types: [],
+    not_set: mix(0),
+    national: {
+      all: mix(0),
+      national_accounts: { accounts: 0, ...mix(0) },
+      practice_types: [],
+      not_set: mix(0),
+    },
+  };
+  const allZero = splitClientTiles(clientTiles(zero));
+  assert.deepEqual(allZero.populated.map(({ key }) => key), ["all"]);
+  assert.deepEqual(allZero.empty.map(({ key }) => key), ["chiropractic", "dental", "medical", "wellness", "veterinary", "optometry", "national"]);
 });
 
 test("A practice tile answers whole: its clients only, by name, as one list", () => {

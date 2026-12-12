@@ -264,6 +264,7 @@ const names = (page: Page) => chatList(page).locator(".doc-chat__chat-name").all
 const chatRow = (page: Page, name: string) => chatList(page).locator("li").filter({ hasText: name });
 
 async function rowAction(page: Page, name: string, action: string) {
+  await chatRow(page, name).getByRole("link").first().focus();
   await chatRow(page, name).getByRole("button", { name: "Chat actions" }).click();
   await chatRow(page, name).getByRole("button", { name: action, exact: true }).click();
 }

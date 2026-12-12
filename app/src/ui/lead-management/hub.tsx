@@ -4,7 +4,7 @@ import type { NonBoardTab } from "./hub-views.tsx";
 
 const tabs = [
   ["categories", "Categories"],
-  ["board", "Board"],
+  ["board", "Pipeline"],
   ["campaigns", "Campaigns"],
   ["sops", "SOPs"],
   ["sources", "Sources"],
@@ -18,8 +18,9 @@ function parseTab(value: string | null): Tab {
 
 function renderTabs(tabsHost: HTMLElement, active: Tab, params: URLSearchParams) {
   const doc = tabsHost.ownerDocument;
-  const bar = doc.createElement("div");
-  bar.className = "v2-segmented lead-management-tabs";
+  const bar = doc.createElement("nav");
+  bar.className = "lead-management-tabs";
+  bar.setAttribute("aria-label", "Lead pages");
   for (const [key, label] of tabs) {
     const query = new URLSearchParams({ tab: key });
     for (const name of ["mode", "actor"]) {
@@ -27,12 +28,26 @@ function renderTabs(tabsHost: HTMLElement, active: Tab, params: URLSearchParams)
       if (value !== null) query.set(name, value);
     }
     const link = doc.createElement("a");
-    link.className = key === active ? "v2-segment is-selected" : "v2-segment";
+    link.className = "v2-tab";
     link.href = `/leads?${query}`;
     if (key === active) link.setAttribute("aria-current", "page");
     link.textContent = label;
     bar.append(link);
   }
+  bar.addEventListener("keydown", (event) => {
+    const links = [...bar.querySelectorAll("a")];
+    const index = links.findIndex((link) => link === doc.activeElement);
+    if (index < 0) return;
+    const target = new Map([
+      ["ArrowLeft", (index + links.length - 1) % links.length],
+      ["ArrowRight", (index + 1) % links.length],
+      ["Home", 0],
+      ["End", links.length - 1],
+    ]).get(event.key);
+    if (target === undefined) return;
+    event.preventDefault();
+    links[target]?.focus();
+  });
   tabsHost.replaceChildren(bar);
 }
 
