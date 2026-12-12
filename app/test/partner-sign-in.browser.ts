@@ -8,6 +8,7 @@ import { createInvoiceFixture, invoiceTrackerFixture } from "../js/invoice-track
 import { isRetiredPage } from "../js/routes.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { centralToday } from "../src/ui/central-time.ts";
 import { chromium, returnToTab, WAIT_MS } from "./browser-harness.mjs";
 import carrReply from "./fixtures/action-link-reply.v2.json" with { type: "json" };
 import anniversaries from "./fixtures/client-anniversary-panel/recordings.json" with { type: "json" };
@@ -1589,6 +1590,16 @@ const first = "44444444-4444-4444-8444-444444444444";
 const second = "55555555-5555-4555-8555-555555555555";
 const added = "66666666-6666-4666-8666-666666666666";
 const tours = `/api/engine/deals/${dealId}/tours`;
+const tourDay = (daysAhead: number) => {
+  const day = new Date(`${centralToday(new Date())}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + daysAhead);
+  return day.toISOString().slice(0, 10);
+};
+const longDate = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
+const plannedDay = tourDay(14);
+const laterDay = tourDay(15);
+const plannedLabel = longDate.format(new Date(plannedDay));
+const laterLabel = longDate.format(new Date(laterDay));
 const preview = "November 24, 2026\n\n1. Example Clinic, 10 Example Way\n2. 30 Example Way";
 const clinic = { id: first, name: "Example Clinic", address: "10 Example Way" };
 const annex = { id: second, name: null, address: "20 Example Way" };
@@ -1687,7 +1698,7 @@ function tourFixture(t: TestContext, planned = false, cancellationGates?: Readon
   const properties = [clinic, annex];
   const writes: Draft[] = [];
   let saved: Plan | undefined = planned
-    ? { planned_on: "2026-11-24", notes: "Original notes", stops: [{ property_id: first }, { property_id: second }] }
+    ? { planned_on: plannedDay, notes: "Original notes", stops: [{ property_id: first }, { property_id: second }] }
     : undefined;
   const plan = `${tours}/${tour}`;
   let revision = planned ? 1 : 0;
@@ -1786,7 +1797,7 @@ function tourFixture(t: TestContext, planned = false, cancellationGates?: Readon
           saved && !meeting
             ? [{ id: tour, planned_on: saved.planned_on, planned_start_time: saved.planned_start_time ?? null }]
             : [];
-        if (cancellationGates) plans.push({ id: laterTour, planned_on: "2026-11-25", planned_start_time: null });
+        if (cancellationGates) plans.push({ id: laterTour, planned_on: laterDay, planned_start_time: null });
         return route.fulfill({ json: { tours: plans.filter(({ id }) => !cancelledTours.has(id)), past_tours: [] } });
       }
       if (path === `${tours}/${tour}/stop-list`) return route.fulfill({ json: { text: preview } });
@@ -1803,7 +1814,7 @@ function tourFixture(t: TestContext, planned = false, cancellationGates?: Readon
           revision,
           id,
           deal_id: dealId,
-          planned_on: id === tour ? saved.planned_on : "2026-11-25",
+          planned_on: id === tour ? saved.planned_on : laterDay,
           stops,
           completed_activity_id: meeting?.activity_id ?? null,
           cancelled_at: cancelledTours.has(id) ? cancelledAt : null,
@@ -1915,11 +1926,11 @@ test("empty Tours and Documents fold into Overview, and a tour's start time save
   await page.getByRole("button", { name: "Plan a tour" }).click();
   await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
   await tourButton(page, "Plan tour").click();
-  await page.getByLabel("Tour date").fill("2026-11-24");
+  await page.getByLabel("Tour date").fill(plannedDay);
   await page.getByLabel("Start time (optional)").fill("14:30");
   await tourButton(page, "Add Example Clinic, 10 Example Way").click({ timeout: 5000 });
   await tourButton(page, "Save tour").click();
-  const row = page.locator("#workspace-tours summary", { hasText: "November 24, 2026 at 2:30 PM" });
+  const row = page.locator("#workspace-tours summary", { hasText: `${plannedLabel} at 2:30 PM` });
   await row.waitFor();
   assert.equal(fixture.writes[0]?.planned_start_time, "14:30");
   // The saved tour's row opens on its own.
@@ -1928,7 +1939,7 @@ test("empty Tours and Documents fold into Overview, and a tour's start time save
   assert.equal(await start.inputValue(), "14:30");
   await start.fill("");
   await tourButton(page, "Save tour").click();
-  await page.locator("#workspace-tours summary", { hasText: /^November 24, 2026$/ }).waitFor();
+  await page.locator("#workspace-tours summary", { hasText: new RegExp(`^${plannedLabel}$`) }).waitFor();
   assert.equal(fixture.writes[1]?.planned_start_time, null);
 });
 
@@ -1957,7 +1968,7 @@ test("partners plan, open, and copy a tour using a linked property at phone widt
   assert.equal(destination.searchParams.get("tab"), "tours");
   await joe.getByText("No planned tours.", { exact: true }).waitFor();
   await button("Plan tour").click();
-  await joe.getByLabel("Tour date").fill("2026-11-24");
+  await joe.getByLabel("Tour date").fill(plannedDay);
   await button("Save tour").click();
   await joe.getByText("Add at least one property.").waitFor();
   const search = async (query: string) => {
@@ -1985,7 +1996,7 @@ test("partners plan, open, and copy a tour using a linked property at phone widt
   assert.equal(await joe.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   fixture.fail(false);
   await button("Save tour").click();
-  await joe.locator("#workspace-tours summary", { hasText: "November 24, 2026" }).waitFor();
+  await joe.locator("#workspace-tours summary", { hasText: plannedLabel }).waitFor();
   const stops = [{ property_id: first }, { address: "30 Example Way", name: null }];
   assert.deepEqual(
     fixture.writes.map((draft) => draft.stops),
@@ -2006,7 +2017,7 @@ test("partners plan, open, and copy a tour using a linked property at phone widt
     .or(dell.getByRole("button", { name: "Plan a tour" }))
     .filter({ visible: true })
     .click();
-  const listed = dell.locator("#workspace-tours summary", { hasText: "November 24, 2026" });
+  const listed = dell.locator("#workspace-tours summary", { hasText: plannedLabel });
   await listed.waitFor();
   assert.equal(await listed.count(), 1);
   await listed.click();
@@ -2123,7 +2134,7 @@ test("double-tapping a linked property and picking it in search saves one stop",
     .filter({ visible: true })
     .click();
   await tourButton(page, "Plan tour").click();
-  await page.getByLabel("Tour date").fill("2026-11-24");
+  await page.getByLabel("Tour date").fill(plannedDay);
 
   const suggestions = page.getByRole("list", { name: "Deal properties" });
   const linked = suggestions.getByRole("button", { name: /10 Example Way/ });
@@ -2141,7 +2152,7 @@ test("double-tapping a linked property and picking it in search saves one stop",
   await match.tap({ force: true });
   const rows = await page.getByRole("list", { name: "Tour stops" }).getByRole("listitem").count();
   await tourButton(page, "Save tour").click();
-  await page.getByText("November 24, 2026", { exact: true }).waitFor();
+  await page.getByText(plannedLabel, { exact: true }).waitFor();
   assert.deepEqual({ rows, stops: fixture.writes[0]?.stops }, { rows: 1, stops: [{ property_id: first }] });
   assert.ok(linkedDisabled && matchDisabled);
   assert.equal(linkedMarkedAdded, 1);
@@ -2157,7 +2168,7 @@ test("removing and re-adding a stop preserves the other stops' order", async (t)
     .filter({ visible: true })
     .click();
   await tourButton(page, "Plan tour").click();
-  await page.getByLabel("Tour date").fill("2026-11-24");
+  await page.getByLabel("Tour date").fill(plannedDay);
   await tourButton(page, "Add Example Clinic, 10 Example Way").click();
   await tourButton(page, "Add 20 Example Way").click();
   await page.getByLabel("Property name or address").fill("30 Example Way");
@@ -2175,7 +2186,7 @@ test("removing and re-adding a stop preserves the other stops' order", async (t)
   assert.equal(await tourButton(page, "Add Example Clinic, 10 Example Way").isEnabled(), true);
   await match.click();
   await tourButton(page, "Save tour").click();
-  await page.getByText("November 24, 2026", { exact: true }).waitFor();
+  await page.getByText(plannedLabel, { exact: true }).waitFor();
   assert.deepEqual(fixture.writes[0]?.stops, [
     { property_id: second },
     { address: "30 Example Way", name: null },
@@ -2196,9 +2207,9 @@ test("tour planner can search and save when the deal read omits properties", asy
   await page.getByLabel("Property name or address").fill(annex.address);
   await tourButton(page, "Search properties").click();
   await tourButton(page, annex.address).click();
-  await page.getByLabel("Tour date").fill("2026-11-24");
+  await page.getByLabel("Tour date").fill(plannedDay);
   await tourButton(page, "Save tour").click();
-  await page.getByText("November 24, 2026", { exact: true }).waitFor();
+  await page.getByText(plannedLabel, { exact: true }).waitFor();
   assert.deepEqual(fixture.writes[0]?.stops, [{ property_id: second }]);
 });
 
@@ -2212,7 +2223,7 @@ test("an unavailable tour stop is named and the remaining draft can be saved", a
     .filter({ visible: true })
     .click();
   await button("Plan tour").click();
-  await page.getByLabel("Tour date").fill("2026-11-24");
+  await page.getByLabel("Tour date").fill(plannedDay);
   await page.getByLabel("Tour notes (optional)").fill("Bring the floor plan");
   for (const property of [clinic, annex]) {
     await page.getByLabel("Property name or address").fill(property.address);
@@ -2224,25 +2235,25 @@ test("an unavailable tour stop is named and the remaining draft can be saved", a
   await page
     .getByText("20 Example Way is no longer available. Remove or reselect this stop.", { exact: true })
     .waitFor({ timeout: 5000 });
-  assert.equal(await page.getByLabel("Tour date").inputValue(), "2026-11-24");
+  assert.equal(await page.getByLabel("Tour date").inputValue(), plannedDay);
   assert.equal(await page.getByLabel("Tour notes (optional)").inputValue(), "Bring the floor plan");
   const stops = page.getByRole("list", { name: "Tour stops" }).getByRole("listitem");
   assert.equal(await stops.count(), 2);
   await stops.filter({ hasText: annex.address }).getByRole("button", { name: "Remove" }).click();
   await button("Save tour").click();
-  await page.locator("#workspace-tours summary", { hasText: "November 24, 2026" }).waitFor();
+  await page.locator("#workspace-tours summary", { hasText: plannedLabel }).waitFor();
   assert.equal(fixture.writes.length, 2);
   assert.deepEqual(fixture.writes[1]?.stops, [{ property_id: first }]);
   assert.equal(fixture.writes[1]?.notes, "Bring the floor plan");
 });
 
-async function openPlannedTour(page: Page, day = 24) {
+async function openPlannedTour(page: Page) {
   await page
     .getByRole("tab", { name: "Tours", exact: true })
     .or(page.getByRole("button", { name: "Plan a tour" }))
     .filter({ visible: true })
     .click();
-  await page.locator("#workspace-tours summary", { hasText: `November ${day}, 2026` }).click({ timeout: 5000 });
+  await page.locator("#workspace-tours summary", { hasText: plannedLabel }).click({ timeout: 5000 });
 }
 const tourButton = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -2257,13 +2268,13 @@ test("partners edit a tour, keep refused edits, and reload a newer plan", async 
     await openPlannedTour(page);
     await tourButton(page, "Edit tour").click({ timeout: 5000 });
   }
-  await joe.getByLabel("Tour date").fill("2026-11-25");
+  await joe.getByLabel("Tour date").fill(laterDay);
   await joe.getByLabel("Tour notes (optional)").fill("Bring the new floor plan");
   await tourButton(joe, "Move up").press("Enter");
   fixture.fail(true);
   await tourButton(joe, "Save tour").tap();
   await joe.getByRole("alert").filter({ hasText: "Check the properties in the stop list." }).waitFor();
-  assert.equal(await joe.getByLabel("Tour date").inputValue(), "2026-11-25");
+  assert.equal(await joe.getByLabel("Tour date").inputValue(), laterDay);
   assert.equal(await joe.getByLabel("Tour notes (optional)").inputValue(), "Bring the new floor plan");
   assert.equal(await joe.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   fixture.fail(false);
@@ -2280,7 +2291,7 @@ test("partners edit a tour, keep refused edits, and reload a newer plan", async 
   await reader.locator("#workspace-tours details[open] summary").click();
   await openPlannedTour(reader);
   for (const page of [joe, dell, reader]) {
-    await page.locator("#workspace-tours details[open] summary", { hasText: "November 25, 2026" }).waitFor();
+    await page.locator("#workspace-tours details[open] summary", { hasText: laterLabel }).waitFor();
     await page.getByText("Bring the new floor plan", { exact: true }).waitFor();
     assert.deepEqual(await page.getByRole("list", { name: "Tour stops" }).getByRole("listitem").allTextContents(), [
       annex.address,
@@ -2296,11 +2307,11 @@ test("finishing a tour records one meeting through a lost response and a second 
   for (const page of [joe, dell]) {
     await openPlannedTour(page);
     await tourButton(page, "Mark done").click({ timeout: 5000 });
-    assert.equal(await page.getByLabel("Visit date").inputValue(), "2026-11-24");
+    assert.equal(await page.getByLabel("Visit date").inputValue(), plannedDay);
     assert.equal(await page.getByLabel("Local time").inputValue(), "");
     await page.getByLabel("Local time").fill("14:35");
   }
-  await joe.getByLabel("Visit date").fill("2026-11-25");
+  await joe.getByLabel("Visit date").fill(laterDay);
   const visited = joe.getByRole("list", { name: "Visited properties" }).getByRole("listitem");
   assert.equal(await visited.count(), 2);
   await visited.filter({ hasText: annex.address }).getByRole("button", { name: "Remove" }).tap();
@@ -2321,7 +2332,12 @@ test("finishing a tour records one meeting through a lost response and a second 
   assert.equal(fixture.completions.length, 3);
   assert.deepEqual(fixture.completions[0], fixture.completions[1]);
   assert.notEqual(fixture.completions[2]?.idempotency_key, fixture.completions[0]?.idempotency_key);
-  assert.equal(fixture.completions[0]?.happened_at, "2026-11-25T20:35:00.000Z");
+  assert.equal(
+    new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Chicago", dateStyle: "short", timeStyle: "short" }).format(
+      new Date(fixture.completions[0]?.happened_at ?? ""),
+    ),
+    `${laterDay} 14:35`,
+  );
   assert.deepEqual(fixture.completions[0]?.visited_stops, [
     { property_id: first },
     { address: "30 Example Way", name: null },
@@ -2375,8 +2391,8 @@ test("overlapping tour cancellations both leave Planned tours and reach Activity
     ]),
   ).open();
   await openPlannedTour(page);
-  const firstRow = page.locator("#workspace-tours details", { hasText: "November 24, 2026" });
-  const secondRow = page.locator("#workspace-tours details", { hasText: "November 25, 2026" });
+  const firstRow = page.locator("#workspace-tours details", { hasText: plannedLabel });
+  const secondRow = page.locator("#workspace-tours details", { hasText: laterLabel });
   await secondRow.locator("summary").click();
   for (const [row, id] of [
     [firstRow, tour],
