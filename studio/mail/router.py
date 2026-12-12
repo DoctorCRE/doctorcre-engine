@@ -552,7 +552,10 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
             subject = subject if subject.lower().startswith("re:") else ("Re: " + subject).rstrip()
             if not isinstance(body, str) or not body.strip() or len(body) > 20_000 or len(subject) > 998:
                 continue
-            endpoint, request = "/jobs/reply-drafts", {**common, "body": body, "subject": subject}
+            endpoint, request = "/jobs/reply-drafts", {
+                **common, "body": body, "subject": subject,
+                "idempotency_key": key("studio-mail-router", event, kind, config.owner),
+            }
         elif kind == "email_lead":
             address, summary = sender.get("address") or "", item.get("what")
             if (not ADDRESS.fullmatch(address) or sender.get("internal") or sender.get("party_id")
