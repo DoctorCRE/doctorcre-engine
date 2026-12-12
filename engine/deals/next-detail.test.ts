@@ -937,7 +937,7 @@ test("the deal summary shows each partner only their own mailbox follow-ups", as
 	assert.match(own, /Example private counter for the broker/);
 	assert.match(
 		own,
-		/Example Private Broker emailed [^:]+: Example private summary/,
+		/Example private summary \(email from Example Private Broker on \w+\)/,
 	);
 	assert.match(own, /Example Unfiled Sender/);
 	assert.doesNotMatch(await summaryOf("dell", dell), leaks);

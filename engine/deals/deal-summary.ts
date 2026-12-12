@@ -29,6 +29,9 @@ export type DealSummaryFacts = {
 	}[];
 	next_critical_date: { kind: Text; due_on: Text } | null;
 	correspondence: DealCorrespondence[];
+	client_name: Text;
+	client_email: Text;
+	participants: { name: Text; email: Text; role: Text; actor?: Text }[];
 	email_follow_ups: { title: string }[];
 	holders: { display_name: string }[];
 	thread: DealNote[];
@@ -60,9 +63,8 @@ const clip = (text: string, max: number) => {
 const plural = (total: number, noun: string) =>
 	`${total} ${noun}${total === 1 ? "" : "s"}`;
 
-// Partner slugs read as their first names on screen ("joe" -> "Joe").
-const partnerName = (slug: string) =>
-	slug.charAt(0).toUpperCase() + slug.slice(1);
+const capitalize = (text: string) =>
+	text.charAt(0).toUpperCase() + text.slice(1);
 
 const daysUntil = (today: string, day: string) =>
 	Math.round((Date.parse(day) - Date.parse(today)) / DAY_MS);
@@ -242,8 +244,6 @@ function contextLine(facts: DealSummaryFacts, signal: Signal | null) {
 
 type EmailEntry = Extract<DealCorrespondence, { kind: "email" }>;
 
-const senderOf = (email: EmailEntry) => email.sender_name ?? email.sender;
-
 const firstLine = (text: Text) => text?.trim().split("\n")[0]?.trim() ?? "";
 
 // A capital and at most one lowercase letter before the stop is a title
@@ -314,21 +314,114 @@ function tourBeat({ properties, today }: DealSummaryFacts) {
 	);
 }
 
-function emailLine(email: EmailEntry, today: string, on: string) {
-	const summary = clause(email.summary, email.happened_at, today);
-	const subject = email.subject.trim();
-	const sender = senderOf(email);
-	return summary
-		? `${sender} emailed ${on}: ${summary}`
-		: subject
-			? `${sender} emailed ${on} about ${clip(subject, CLAUSE_MAX)}`
-			: `${sender} emailed ${on}`;
+const normalized = (text?: Text) =>
+	text?.trim().toLowerCase().replace(/\s+/g, " ") ?? "";
+
+function emailSender(email: EmailEntry, facts: DealSummaryFacts) {
+	const contacts = [
+		...facts.participants,
+		{
+			name: facts.client_name,
+			email: facts.client_email,
+			role: "client",
+			actor: null,
+		},
+	];
+	const address = normalized(email.sender);
+	const name = normalized(email.sender_name);
+	const contact =
+		contacts.find((item) => address && normalized(item.email) === address) ??
+		contacts.find((item) => name && normalized(item.name) === name);
+	const partner = contact?.actor ?? name;
+	if (partner === "joe" || partner === "dell") return capitalize(partner);
+	const role = normalized(contact?.role);
+	return role
+		? role
+				.split(/[_\s]+/)
+				.map(capitalize)
+				.join(" ")
+		: email.sender_name?.trim() || email.sender;
 }
 
-function emailBeat({ correspondence, today }: DealSummaryFacts) {
-	const email = correspondence.find((entry) => entry.kind === "email");
+const centralDate = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "America/Chicago",
+});
+const weekday = new Intl.DateTimeFormat("en-US", {
+	weekday: "long",
+	timeZone: "UTC",
+});
+
+function emailWhen(day: string, today: string) {
+	const diff = daysUntil(today, day);
+	if (diff === 0) return "today";
+	if (diff === -1) return "yesterday";
+	return diff >= -6 && diff <= -2
+		? `on ${weekday.format(Date.parse(day))}`
+		: `on ${shortDay(day, today)}`;
+}
+
+const streetTypes: Record<string, string> = {
+	avenue: "ave",
+	street: "st",
+	road: "rd",
+	boulevard: "blvd",
+	drive: "dr",
+	lane: "ln",
+	parkway: "pkwy",
+	highway: "hwy",
+};
+
+const street = (address?: string) =>
+	normalized(address).replace(/\b[a-z]+\.?(?=,|$)/, (word) => {
+		const type = word.replace(/\.$/, "");
+		return streetTypes[type] ?? type;
+	});
+
+function emailTopic(
+	subject: string,
+	properties: DealSummaryFacts["properties"],
+) {
+	const clean = subject.trim().replace(/^(?:(?:re|fwd?)\s*:\s*)+/i, "");
+	const [, prefix, rest] = /^(.+?)(?:\s+[-–—|]|:)\s+(.+)$/.exec(clean) ?? [];
+	const key = normalized(prefix);
+	const location = street(prefix);
+	const known =
+		rest &&
+		properties.some(
+			({ name, address }) =>
+				normalized(name) === key ||
+				street(address) === location ||
+				street(address.split(",")[0]) === location,
+		);
+	const topic = known ? rest : clean;
+	if (
+		topic !== topic.toUpperCase() &&
+		!/^(?:[A-Z][a-z]+ ){2,}[A-Z][a-z]+$/.test(topic)
+	)
+		return topic;
+	return capitalize(
+		topic.replace(/\b[A-Za-z]+\b/g, (word) =>
+			/^(?:LOI|PSA|TI|HVAC)$/.test(word) ? word : word.toLowerCase(),
+		),
+	);
+}
+
+function emailLine(email: EmailEntry, facts: DealSummaryFacts, max: number) {
+	const day = centralDate.format(new Date(email.happened_at));
+	const from = `from ${emailSender(email, facts)} ${emailWhen(day, facts.today)}`;
+	const summary = settled(lead(email.summary, CLAUSE_MAX), day, facts.today);
+	const topic = summary || emailTopic(email.subject, facts.properties);
+	if (!topic) return clip(`Email ${from}`, max);
+	const suffix = summary ? ` (email ${from})` : ` emailed ${from}`;
+	return clip(clip(topic, Math.max(1, max - suffix.length)) + suffix, max);
+}
+
+function emailBeat(facts: DealSummaryFacts) {
+	const email = facts.correspondence.find((entry) => entry.kind === "email");
 	return email
-		? beat(email.happened_at, today, (on) => emailLine(email, today, on))
+		? beat(email.happened_at, facts.today, () =>
+				emailLine(email, facts, HEADLINE_MAX),
+			)
 		: null;
 }
 
@@ -367,7 +460,7 @@ function noteBeat({ thread, today }: DealSummaryFacts) {
 		({ created_at }) => created_at,
 	);
 	if (!note) return null;
-	const who = note.actor ? partnerName(note.actor) : "A partner";
+	const who = note.actor ? capitalize(note.actor) : "A partner";
 	return beat(
 		note.created_at,
 		today,
@@ -408,12 +501,8 @@ function movement(facts: DealSummaryFacts) {
 // Link captures are filing records, not something anyone said.
 const LINK_CAPTURE = /^links from /i;
 
-function lastNote({
-	thread,
-	correspondence,
-	activities,
-	today,
-}: DealSummaryFacts) {
+function lastNote(facts: DealSummaryFacts) {
+	const { thread, correspondence, activities, today } = facts;
 	const notes = thread
 		.filter(
 			({ origin, text }) =>
@@ -439,10 +528,9 @@ function lastNote({
 	);
 	const at = latest?.happened_at;
 	if (!latest || !at || stamp(at) < arcStart(today)) return null;
+	if (latest.kind === "email") return emailLine(latest, facts, NOTE_MAX);
 	const day = at.slice(0, 10);
 	const on = shortDay(day, today);
-	if (latest.kind === "email")
-		return clip(emailLine(latest, today, on), NOTE_MAX);
 	const line = settled(
 		lead(latest.kind === "meeting" ? latest.title : latest.text, NOTE_MAX),
 		at,
@@ -451,7 +539,7 @@ function lastNote({
 	if (latest.kind === "meeting")
 		return `${line || "Meeting"} ${day < today ? "held" : "planned for"} ${on}`;
 	if (!line) return `Call (${on})`;
-	const text = line.charAt(0).toUpperCase() + line.slice(1);
+	const text = capitalize(line);
 	return mentionedDays(line, at).length ? text : `${text} (${on})`;
 }
 
@@ -465,7 +553,7 @@ function waitingOn(facts: DealSummaryFacts): DealSummaryBrief["waiting_on"] {
 		};
 	const step = openSteps(facts).find(({ owner }) => owner);
 	return step?.owner
-		? { role: "", name: partnerName(step.owner), reason: step.title }
+		? { role: "", name: capitalize(step.owner), reason: step.title }
 		: null;
 }
 

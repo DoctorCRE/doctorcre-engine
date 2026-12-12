@@ -17,6 +17,9 @@ const quiet: DealSummaryFacts = {
 	next_actions: [],
 	next_critical_date: null,
 	correspondence: [],
+	client_name: null,
+	client_email: null,
+	participants: [],
 	email_follow_ups: [],
 	holders: [],
 	thread: [],
@@ -54,6 +57,145 @@ const email = (happened_at: string, summary: string | null) => ({
 	sender_name: "Example Landlord",
 	subject: "Example revised terms",
 	summary,
+});
+
+const budgetEmail = {
+	...email("2026-12-11T03:30:00Z", null),
+	sender: "builder@example.test",
+	sender_name: "Alex Example",
+	subject: "Re: FW: Fwd: 100 Example Ave - Preliminary Remodel Budgets",
+};
+
+const budgetDeal: DealSummaryFacts = {
+	...quiet,
+	today: "2026-12-12",
+	properties: [
+		{
+			name: "Example Plaza",
+			address: "100 Example Avenue, Sample City",
+			toured_at: null,
+		},
+	],
+	participants: [
+		{ name: "Alex Example", email: null, role: "architect" },
+		{
+			name: "Example Construction",
+			email: "Builder@EXAMPLE.test",
+			role: "general_contractor",
+		},
+	],
+	correspondence: [budgetEmail],
+};
+
+test("the topic leads, the sender address beats a name match, and Thursday evening stays Thursday in Central time", () => {
+	const line =
+		"Preliminary remodel budgets emailed from General Contractor on Thursday";
+	assert.partialDeepStrictEqual(buildDealSummaryBrief(budgetDeal), {
+		headline: line,
+		narrative: `${line}.`,
+		last_note: line,
+	});
+});
+
+test("email topics drop only a matching property and keep industry acronyms", () => {
+	for (const [subject, topic] of [
+		["Example Plaza — HVAC REPAIR ESTIMATES", "HVAC repair estimates"],
+		["100 Example Avenue – LOI and PSA", "LOI and PSA"],
+		["100 Example Avenue, Sample City: TI allowance", "TI allowance"],
+		["EXAMPLE PLAZA | LOI", "LOI"],
+		["Re: 100 Other Ave - HVAC", "100 Other Ave - HVAC"],
+		["100 Example St - TI", "100 Example St - TI"],
+		["100 Example Ave, Other City - LOI", "100 Example Ave, Other City - LOI"],
+		["Budget - revised", "Budget - revised"],
+	] as const) {
+		const brief = buildDealSummaryBrief({
+			...budgetDeal,
+			correspondence: [{ ...budgetEmail, subject }],
+		});
+		assert.equal(
+			brief?.last_note,
+			`${topic} emailed from General Contractor on Thursday`,
+		);
+	}
+});
+
+test("email attribution uses the normalized full name, client, partner or recorded sender", () => {
+	for (const [sender, sender_name, label] of [
+		["unknown@example.test", "  ALEX   Example ", "Architect"],
+		["client@example.test", null, "Client"],
+		["other@example.test", "Example Client", "Client"],
+		["partner@example.test", "Example Partner", "Dell"],
+		["unknown@example.test", "joe", "Joe"],
+		["unknown@example.test", "Alex", "Alex"],
+		["unknown@example.test", "  ", "unknown@example.test"],
+		["unknown@example.test", null, "unknown@example.test"],
+	] as const) {
+		const brief = buildDealSummaryBrief({
+			...budgetDeal,
+			client_name: "Example Client",
+			client_email: "CLIENT@example.test",
+			participants: [
+				...budgetDeal.participants,
+				{
+					name: "Example Partner",
+					email: "partner@example.test",
+					role: "support",
+					actor: "dell",
+				},
+			],
+			correspondence: [
+				{ ...budgetEmail, sender, sender_name, subject: "Draft" },
+			],
+		});
+		assert.equal(brief?.last_note, `Draft emailed from ${label} on Thursday`);
+	}
+});
+
+test("a summary leads with the news and credits the sender's deal role", () => {
+	const brief = buildDealSummaryBrief({
+		...budgetDeal,
+		correspondence: [
+			{
+				...budgetEmail,
+				summary: "The TI estimate dropped. More details attached.",
+			},
+		],
+	});
+	assert.equal(
+		brief?.last_note,
+		"The TI estimate dropped (email from General Contractor on Thursday)",
+	);
+});
+
+test("email dates use Central calendar days through six days back", () => {
+	for (const [at, when] of [
+		["2026-12-12T06:00:00Z", "today"],
+		["2026-12-12T05:59:59Z", "yesterday"],
+		["2026-12-06T17:00:00Z", "on Sunday"],
+		["2026-12-05T17:00:00Z", "on Dec 5"],
+		["2026-12-13T17:00:00Z", "on Dec 13"],
+	] as const) {
+		const brief = buildDealSummaryBrief({
+			...budgetDeal,
+			correspondence: [email(at, null)],
+		});
+		assert.equal(
+			brief?.last_note,
+			`Example revised terms emailed from Example Landlord ${when}`,
+		);
+	}
+});
+
+test("long email topics leave room for the sender and day", () => {
+	const brief = buildDealSummaryBrief({
+		...budgetDeal,
+		correspondence: [{ ...budgetEmail, subject: "Estimate ".repeat(30) }],
+	});
+	assert.ok(brief?.last_note && brief.last_note.length <= 100);
+	assert.match(
+		brief.last_note,
+		/… emailed from General Contractor on Thursday$/,
+	);
 });
 
 test("a deal with only its phase gets a plain fallback summary", () => {
@@ -97,9 +239,9 @@ test("the latest email summary and open offer drive the synthesis", () => {
 	assert.deepEqual(brief, {
 		headline: "Open offer from Example Landlord",
 		narrative:
-			"Example Landlord emailed Mar 9: the landlord accepted the TI ask.",
+			"The landlord accepted the TI ask (email from Example Landlord yesterday).",
 		last_note:
-			"Example Landlord emailed Mar 9: the landlord accepted the TI ask",
+			"The landlord accepted the TI ask (email from Example Landlord yesterday)",
 		context_line: "Next: Example send the counter, due Mar 20",
 		waiting_on: {
 			role: "",
@@ -332,7 +474,7 @@ test("recent tours, emails, notes, calls and offers read as shorthand, newest fi
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord emailed Mar 9: the landlord accepted the TI ask. Dell noted Mar 7: the client prefers the corner suite. Round 2 offer from Example Landlord Mar 6.",
+		"The landlord accepted the TI ask (email from Example Landlord yesterday). Dell noted Mar 7: the client prefers the corner suite. Round 2 offer from Example Landlord Mar 6.",
 	);
 	assert.equal(
 		brief?.context_line,
@@ -340,7 +482,7 @@ test("recent tours, emails, notes, calls and offers read as shorthand, newest fi
 	);
 	assert.equal(
 		brief?.last_note,
-		"Example Landlord emailed Mar 9: the landlord accepted the TI ask",
+		"The landlord accepted the TI ask (email from Example Landlord yesterday)",
 	);
 	assert.doesNotMatch(
 		brief?.narrative ?? "",
@@ -393,7 +535,7 @@ test("an ended deal keeps its recent arc but claims no next step", () => {
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord emailed Mar 9: the client chose another site.",
+		"The client chose another site (email from Example Landlord yesterday).",
 	);
 });
 
@@ -404,8 +546,8 @@ test("an email with a blank subject and no summary reads cleanly", () => {
 			{ ...email("2026-03-09T15:00:00.000Z", null), subject: "" },
 		],
 	});
-	assert.equal(brief?.headline, "Example Landlord emailed Mar 9");
-	assert.equal(brief?.narrative, "Example Landlord emailed Mar 9.");
+	assert.equal(brief?.headline, "Email from Example Landlord yesterday");
+	assert.equal(brief?.narrative, "Email from Example Landlord yesterday.");
 	assert.doesNotMatch(
 		`${brief?.headline} ${brief?.narrative}`,
 		/: ?$|, ,| {2}|,\s*\./,
@@ -621,7 +763,7 @@ test("a newer email without a summary supersedes a partner note", () => {
 	});
 	assert.equal(
 		brief?.last_note,
-		"Example Landlord emailed Mar 9 about Example revised terms",
+		"Example revised terms emailed from Example Landlord yesterday",
 	);
 });
 
@@ -726,7 +868,7 @@ test("an event dated before today reads as held, and one on or after today as pl
 	});
 	assert.equal(
 		attended?.narrative,
-		"Example Landlord emailed Nov 30: Example Doctor attended the site walk held 2026-12-04.",
+		"Example Doctor attended the site walk held 2026-12-04 (email from Example Landlord on Nov 30).",
 	);
 });
 
@@ -765,12 +907,12 @@ test("a critical date already past reads as was due", () => {
 test("a date from another year carries its year", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
-		today: "2026-01-05",
+		today: "2026-01-06",
 		correspondence: [email("2025-12-30T15:00:00.000Z", null)],
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord emailed Dec 30, 2025 about Example revised terms.",
+		"Example revised terms emailed from Example Landlord on Dec 30, 2025.",
 	);
 });
 
