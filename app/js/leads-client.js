@@ -98,7 +98,7 @@ export function createLeadBoardClient(options = {}) {
     },
   }, options.docContext === false ? null : undefined);
   // Added after observation: the Leads page publishes this read itself, once the identity check agrees.
-  client.getWorkspace = async () => validateLeadWorkspace(await rpc("lead-board", { workspace: "leads" }));
+  client.getWorkspace = async group => validateLeadWorkspace(await rpc("lead-board", { workspace: "leads", ...(group && { group }) }));
   return client;
 }
 
