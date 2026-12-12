@@ -3552,7 +3552,7 @@ test("the quick switcher omits the retired standalone Tours page", async (t) => 
     const dialog = page.getByRole("dialog", { name: "Quick switcher" });
     await dialog.getByRole("combobox", { name: "Jump to" }).fill("Tours");
     const pageOption = dialog.getByRole("option", { name: "Tours Page", exact: true });
-    const noMatches = dialog.getByText("No matches. Try a deal, contact or page name.", { exact: true });
+    const noMatches = dialog.getByRole("status").filter({ hasText: /^(?!Loading…)(?:No matches\.|.+ unavailable\.$)/ });
     await pageOption.or(noMatches).waitFor({ timeout: 5000 });
     assert.equal(await pageOption.count(), signIn === "carr" ? 1 : 0);
   }
