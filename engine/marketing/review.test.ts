@@ -63,7 +63,7 @@ const bindings = { DATABASE_WRITER: { connectionString } };
 
 function request(
 	path: string,
-	fields: Record<string, string | number>,
+	fields: Record<string, string | number | boolean>,
 	partner = "partner_a",
 ) {
 	return app.request(
@@ -80,7 +80,7 @@ function request(
 function review(
 	id: string,
 	action: string,
-	fields: Record<string, string | number>,
+	fields: Record<string, string | number | boolean>,
 	partner?: string,
 ) {
 	return request(`marketing/posts/${id}/${action}`, fields, partner);
