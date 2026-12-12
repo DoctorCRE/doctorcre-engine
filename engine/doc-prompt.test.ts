@@ -337,5 +337,9 @@ test("Doc keeps revision metadata out of the proposed edits and distinguishes ca
 		);
 		assert.match(prompt, /calculated monthly cost.*quoted/i);
 		assert.match(prompt, /State a material uncertainty once/);
+		assert.match(
+			prompt,
+			/recipients.*array of lowercase email address strings/,
+		);
 	}
 });

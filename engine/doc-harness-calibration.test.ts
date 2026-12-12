@@ -526,6 +526,27 @@ async function calibrate(t: TestContext, template?: string) {
 				);
 				assert.deepEqual(await (await turn.finish(payload)).json(), refusal);
 				await tool(request, "read", { source: dealSource });
+				const malformed = {
+					...payload,
+					proposal: {
+						...draft,
+						recipients: [
+							{ name: "Example buyer", email: "buyer@example.test" },
+						],
+					},
+				};
+				const correctedField = {
+					status: 422,
+					error: "invalid_answer_shape",
+					fields: ["proposal.recipients.0"],
+				};
+				assert.deepEqual(
+					JSON.parse(await tool(request, "validate_answer", malformed, true)),
+					correctedField,
+				);
+				const response = await turn.finish(malformed);
+				assert.equal(response.status, 422);
+				assert.deepEqual(await response.json(), correctedField);
 				await finish(turn, payload);
 			},
 		);
