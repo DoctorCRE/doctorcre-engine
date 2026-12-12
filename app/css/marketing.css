@@ -59,7 +59,10 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 #appToolsSlot > .marketing-band.is-compact { gap: var(--space-1); }
 .marketing-band.is-compact .v2-segment { padding-inline: var(--space-1); }
 .marketing-menu-label { margin: 0; padding: var(--space-2) var(--space-2) var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-#marketingStatus { display: flex; gap: var(--space-2); margin-inline-start: auto; }
+.marketing-tabs [id="marketing-tab-templates"] { display: block; text-transform: lowercase; }
+.marketing-tabs [id="marketing-tab-templates"]::first-letter { text-transform: uppercase; }
+#marketingStatus { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-inline-start: auto; font-variant-numeric: tabular-nums; color: var(--fg-2); }
+#marketingStatus > span { white-space: nowrap; }
 #marketingStatus > span + span::before { content: "·" / ""; margin-inline-end: var(--space-2); }
 
 /* Content fills the sheet; each tab scrolls inside itself, so the page never does on a computer. */
@@ -104,6 +107,7 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 [aria-current="date"] .marketing-date { background-color: var(--accent-mark); color: var(--on-accent); }
 .marketing-empty { padding-inline: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); }
 .marketing-tile { display: grid; gap: var(--space-2); }
+.marketing :is(.marketing-row, .marketing-tile):active { translate: 0 1px; background-color: var(--pressed); }
 .marketing-tile.v2-card { padding: var(--space-2); }
 .marketing-tile .v2-card-meta { margin: 0; }
 .marketing-tile-words { overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
@@ -125,7 +129,7 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-tile.is-selected:is(:focus-visible, [data-preview-state="focus"]) { box-shadow: inset 0 0 0 2px var(--focus); }
 /* A narrow day keeps two lines of a text post's words, so none is cut through the middle. */
 @container (max-width: 160px) { .marketing-tile .marketing-thumb-words { -webkit-line-clamp: 2; } }
-.marketing-thumb { display: block; box-sizing: border-box; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 4; border-radius: var(--radius-1); object-fit: cover; background-color: var(--fill); }
+.marketing-thumb { display: block; box-sizing: border-box; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 4; border-radius: var(--radius-1); object-fit: contain; background-color: var(--fill); }
 .marketing-thumb.is-text { display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-1); padding: var(--space-2); overflow: hidden; }
 .marketing-thumb-words {
   display: -webkit-box;
@@ -146,8 +150,16 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-row > .marketing-thumb { grid-row: 1 / span 3; inline-size: 48px; }
 /* A 48px face is too small to read, so its words stay for screen readers and the fill shows only the format. */
 .marketing-thumb.is-text { position: relative; }
-.marketing-thumb.is-video { display: grid; place-items: center; }
-.marketing-thumb.is-video .v2-icon { inline-size: 20px; block-size: 20px; color: var(--fg-2); }
+.marketing-thumb.is-video {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-1);
+  background-color: var(--bg-app);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.marketing-thumb.is-video .v2-icon { box-sizing: content-box; inline-size: 20px; block-size: 20px; color: var(--fg-2); padding: 2px; border: 1px solid var(--ring); border-radius: var(--radius-round); }
+.marketing-row .marketing-thumb.is-video .marketing-thumb-kind { display: none; }
 .marketing-tile .marketing-image-caption { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .marketing-row .marketing-thumb.is-text { justify-content: flex-end; padding: var(--space-1); }
 .marketing-row .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -249,8 +261,15 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-switcher:has(> .marketing-thumbs) { --marketing-media: min(480px, 100vh - 544px); }
 }
 @media (min-width: 1024px) and (max-height: 760px) {
-  /* A short window scrolls the pane body under the pinned actions, so the slide keeps most of the preview's width. */
-  .marketing-dock { --marketing-media: 240px; }
+  .marketing-dock { --marketing-media: clamp(96px, 100vh - 488px, 240px); }
+  .marketing-dock .marketing-switcher:has(> .marketing-thumbs) { --marketing-media: max(80px, 100vh - 552px); }
+  .marketing-dock .marketing-preview:not(:has([aria-controls="marketing-caption-text"])) :is(.marketing-image-button, .marketing-slide img) { inline-size: 100%; }
+  .marketing-dock .marketing-pane-status { margin-block-end: var(--space-2); }
+  .marketing-dock .marketing-preview { display: flex; flex-wrap: wrap; padding: var(--space-2); gap: var(--space-1) var(--space-3); }
+  .marketing-dock .marketing-preview > :not(.v2-btn) { inline-size: 100%; min-inline-size: 0; }
+  .marketing-dock .marketing-switcher { gap: var(--space-1); }
+  .marketing-dock .marketing-detail .v2-pane-title { margin-block: 0 var(--space-1); }
+  .marketing-dock .marketing-section:has(> .marketing-quality) { margin-block-start: var(--space-1); }
   .marketing-dock :is(.marketing-slide iframe, .marketing-video video) { block-size: var(--marketing-media); }
 }
 
@@ -496,6 +515,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-tile.v2-card { grid-template-columns: 48px minmax(0, 1fr); align-items: center; column-gap: var(--space-3); min-block-size: 64px; padding: var(--space-2); }
   .marketing-tile > .marketing-thumb { grid-row: 1 / span 3; inline-size: 48px; }
   .marketing-tile > :not(.marketing-thumb, .sr-only) { grid-column: 2; }
+  .marketing-tile .marketing-thumb.is-video .marketing-thumb-kind { display: none; }
   .marketing-tile .marketing-thumb.is-text { justify-content: flex-end; padding: var(--space-1); }
   .marketing-tile .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .marketing-tile .v2-card-meta { justify-content: flex-start; }
