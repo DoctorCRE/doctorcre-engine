@@ -7,7 +7,7 @@ import { everythingAboutMarket } from "../knowledge/market.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { isArguments } from "../save-door.ts";
-import { copyTest } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { nextChecklistStep } from "./checklist.ts";
 import { workflowSuggestions } from "./workflow-suggestions.ts";
@@ -40,6 +40,16 @@ const run = (key = randomUUID()) => save(job, path, { idempotency_key: key });
 const what = "RFP / LOI versions and submission";
 const counters = "Live terms comparison and counters";
 const evidence = "Checklist · next in Negotiating";
+const asPartnerA = (statements: string) =>
+	db
+		.query(`begin;
+		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${partnerA}', true);
+		${statements}
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
 
 before(async () => {
 	await setup();
@@ -713,4 +723,179 @@ test("a keyed suggestion that becomes ineligible leaves pending reads and is ret
 	assert.ok(replacement);
 	assert.notEqual(replacement.id, original.id);
 	assert.equal(replacement.todo_key, original.todo_key);
+});
+
+test("a newer executed lease withdraws only its finished suggestion and names the proof", async () => {
+	const [signed, unsigned, advanced, client, property, file, leaseId] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await asPartnerA(`
+		insert into phase (slug, label) values ('closing', 'Closing'), ('legal', 'Legal') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id) values
+			('${signed}', 'Example Signed Lease', 'lease', '${partnerA}'),
+			('${unsigned}', 'Example Unsigned Lease', 'lease', '${partnerA}'),
+			('${advanced}', 'Example Advanced Lease', 'lease', '${partnerA}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${signed}', '2026-01-01T12:00:00Z', 'closing'),
+			('${unsigned}', '2026-01-01T12:00:00Z', 'closing'),
+			('${advanced}', '2026-01-01T12:00:00Z', 'negotiation');`);
+	const suggestion = async (deal: string) =>
+		(
+			await db.query<{ id: string; todo_key: string }>(
+				"select id, todo_key from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
+				[deal],
+			)
+		).rows;
+	assert.equal((await run())[0], 200);
+	const [obsolete] = await suggestion(signed);
+	const [untouched] = await suggestion(unsigned);
+	const [overtaken] = await suggestion(advanced);
+	assert.equal(obsolete?.todo_key, "executed_lease");
+	assert.equal(untouched?.todo_key, "executed_lease");
+
+	await asPartnerA(`
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Signed Clinic', 'referral');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into deal_party (deal_id, party_id, role) values ('${signed}', '${client}', 'client');
+		insert into property (id, address) values ('${property}', '200 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${signed}', '${property}');
+		insert into document (id, name, r2_key) values ('${file}', 'Example executed lease', 'example-signed-lease');
+		insert into lease (id, party_id, property_id, deal_id) values ('${leaseId}', '${client}', '${property}', '${signed}');
+		insert into lease_version (lease_id, version, document_id, executed_on, expiration_on) values
+			('${leaseId}', 1, '${file}', '2026-02-15', '2036-02-15');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${advanced}', '2026-02-01T12:00:00Z', 'legal');`);
+	assert.equal((await run())[0], 200);
+
+	const withdrawal = async (proposal: string | undefined) =>
+		(
+			await db.query(
+				"select status, withdrawn_reason from proposal where id = $1",
+				[proposal],
+			)
+		).rows;
+	assert.deepEqual(await withdrawal(obsolete?.id), [
+		{
+			status: "withdrawn",
+			withdrawn_reason:
+				"Executed lease / amendment is done: Example executed lease",
+		},
+	]);
+	assert.deepEqual(await withdrawal(overtaken?.id), [
+		{ status: "withdrawn", withdrawn_reason: "Deal moved to Legal" },
+	]);
+	await assert.rejects(
+		db.query(`begin; set local role engine;
+			set local engine.job = 'workflow_suggestions'; set local engine.user_id = '';
+			update proposal set withdrawn_reason = 'Example rewrite' where id = '${obsolete?.id}';
+			commit;`),
+		{ constraint: "proposal_withdrawal_actor" },
+	);
+	await db.query("rollback");
+	assert.notEqual((await suggestion(signed))[0]?.todo_key, "executed_lease");
+	assert.deepEqual(await suggestion(unsigned), [untouched]);
+	const { rows: commitments } = await db.query(
+		"select status from next_step where id = $1",
+		[openStep],
+	);
+	assert.deepEqual(commitments, [{ status: "open" }]);
+});
+
+test("the withdrawal reason migration lets only the job name a reason, once, and can run twice", async (t) => {
+	const old = copyTest();
+	await old.setup();
+	t.after(old.cleanup);
+	const [owner, deal] = [randomUUID(), randomUUID()];
+	await old.db.query(`revoke update (withdrawn_reason) on proposal from engine;
+		create or replace trigger withdraw_workflow_suggestion before insert or update of status on proposal
+			for each row when (new.status = 'withdrawn') execute function withdraw_workflow_suggestion();
+		begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Partner A Example');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Migrated Deal', 'lease', '${owner}');
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key)
+			values ('workflow_step', 'Checklist · next in Closing', 'workflow_suggestions', '${deal}',
+				'Executed lease / amendment', 'executed_lease');
+		commit;`);
+	const migration = await readSchema("add-workflow-withdrawal-reasons.sql");
+	await old.db.query(migration);
+	await old.db.query(migration);
+	const asJob = (change: string) =>
+		old.db.query(`begin; set local role engine;
+			set local engine.job = 'workflow_suggestions'; set local engine.user_id = '';
+			update proposal set ${change} where deal_id = '${deal}';
+			commit;`);
+	await asJob(
+		"status = 'withdrawn', withdrawn_reason = 'Executed lease / amendment is done: Example lease'",
+	);
+	await assert.rejects(asJob("withdrawn_reason = 'Example rewrite'"), {
+		constraint: "proposal_withdrawal_actor",
+	});
+	await old.db.query("rollback");
+	const { rows } = await old.db.query(
+		`select p.withdrawn_reason, f.proconfig from proposal p,
+			pg_proc f where f.oid = 'withdraw_workflow_suggestion()'::regprocedure and p.deal_id = $1`,
+		[deal],
+	);
+	assert.deepEqual(rows, [
+		{
+			withdrawn_reason: "Executed lease / amendment is done: Example lease",
+			proconfig: ["search_path=pg_catalog, next, pg_temp"],
+		},
+	]);
+});
+
+test("re-evaluation keeps a snoozed commitment's return date while withdrawing the suggestion it replaced", async () => {
+	const [deal, step] = [randomUUID(), randomUUID()];
+	await asPartnerA(`
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Snoozed Deal', 'lease', '${partnerA}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-01-01T12:00:00Z', 'negotiation');`);
+	assert.equal((await run())[0], 200);
+	const {
+		rows: [suggested],
+	} = await db.query<{ id: string }>(
+		"select id from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
+		[deal],
+	);
+	assert.ok(suggested);
+	await asPartnerA(`
+		insert into next_step (id, deal_id, what, owner_party_id, due_on, hold_until) values
+			('${step}', '${deal}', 'Send the LOI draft', '${partnerA}', '2030-01-10', '2030-01-03');
+		insert into home_mark (user_id, next_step_id, disposition, snoozed_until) values
+			('${partnerA}', '${step}', 'snoozed', '2030-01-05T15:00:00Z');`);
+	const held = async () =>
+		(
+			await db.query(
+				`select s.status, s.due_on::text, s.hold_until::text, m.snoozed_until
+				from next_step s join home_mark m on m.next_step_id = s.id where s.id = $1`,
+				[step],
+			)
+		).rows;
+	const before = await held();
+	assert.equal((await run())[0], 200);
+	assert.equal((await run())[0], 200);
+	assert.deepEqual(await held(), before);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select status, withdrawn_reason from proposal where id = $1",
+				[suggested.id],
+			)
+		).rows,
+		[
+			{
+				status: "withdrawn",
+				withdrawn_reason: "To-do is no longer eligible for this deal",
+			},
+		],
+	);
 });
