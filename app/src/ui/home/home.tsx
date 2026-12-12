@@ -718,7 +718,7 @@ function Inbox({
   });
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const deals = useHomeDeals(redesigned);
-  const comingUpDates = useComingUpDates(redesigned, meetingDay);
+  const comingUpDates = useComingUpDates(redesigned, meetingDay, actor);
   // The rail follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
   const agenda = meetings.data?.agenda;
   const scheduleDay = agenda?.day === "tomorrow" ? agenda.date : meetingDay;
@@ -733,7 +733,16 @@ function Inbox({
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
   const quietFollowUps = (query.data && "quiet_follow_ups" in query.data && query.data.quiet_follow_ups) || EMPTY_QUIET;
   const meetingPreps = snapshotPreps(query.data);
-  const queueKnown = !query.isPending && !query.isError && !meetings.isPending && !meetings.isError;
+  const incomplete = query.data && "grouped" in query.data ? query.data.incomplete : undefined;
+  const queueKnown =
+    query.isSuccess &&
+    !query.isFetching &&
+    !incomplete?.length &&
+    meetings.isSuccess &&
+    !meetings.isFetching &&
+    !meetings.data.incomplete &&
+    comingUpDates.loaded &&
+    !comingUpDates.isError;
   const scheduleModalRows = useMeetingRows(meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
@@ -1376,6 +1385,13 @@ function Inbox({
   );
   const filteredMoves = moves.filter((move) => moveMatches(move, filter));
   const visibleMoves = filteredMoves.filter((move) => waitingOpen || move.group !== "Waiting");
+  const emptyText = filteredMoves.length
+    ? "Open Waiting to review deferred moves."
+    : filter === "email"
+      ? "No open email moves"
+      : filter === "tasks"
+        ? "No open tasks"
+        : "No open moves";
   const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
   const queue = redesigned
     ? visibleMoves.flatMap((move) => (move.kind === "item" ? [move.item] : []))
@@ -2279,6 +2295,7 @@ function Inbox({
             refresh={() => {
               void query.refetch();
               void meetings.refetch();
+              void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
             }}
@@ -2461,8 +2478,17 @@ function Inbox({
                   Meeting reviews unavailable.
                 </p>
               )}
-              {/* Meeting reviews are moves too, so the queue is empty only once they have been read. */}
-              {!visibleMoves.length && phone && queueKnown && <p className="home-read-message">No open moves</p>}
+              {!meetings.isError && meetings.data?.incomplete && (
+                <p className="home-read-message" role="status">
+                  Check Outlook for missing meetings.
+                </p>
+              )}
+              {incomplete?.map((label) => (
+                <p key={label} className="home-read-message" role="status">
+                  {label} unavailable.
+                </p>
+              ))}
+              {!visibleMoves.length && phone && queueKnown && <p className="home-read-message">{emptyText}</p>}
             </div>
           </section>
           <section className="home-focus" aria-label="Selected move">
@@ -2471,9 +2497,9 @@ function Inbox({
             ) : (
               <div className="home-focus-empty">
                 <div className="home-band" />
-                {queueKnown && (
+                {!phone && !visibleMoves.length && queueKnown && (
                   <>
-                    <p>No open moves</p>
+                    <p>{emptyText}</p>
                     <NextMeeting rows={scheduleModalRows} today={scheduleDay} tomorrow={scheduleTomorrow} />
                   </>
                 )}

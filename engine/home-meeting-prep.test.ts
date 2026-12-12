@@ -568,3 +568,88 @@ test("the prep summary keeps titled names and street abbreviations and never dou
 		);
 	}
 });
+
+test("a stale or cancelled meeting releases its reminder exactly once and never revives a parked step", async (t) => {
+	t.after(() => storeAgenda(joe, intro, morning, visit, shared));
+	const assertReleased = async (at: string) => {
+		const [{ body: home }, { body: day }] = await Promise.all([
+			inbox(joe, at),
+			today(joe, at),
+		]);
+		assert.deepEqual(home.meeting_preps, []);
+		for (const cards of [
+			home.reminders.items.map((item) => ({
+				id: item.source_id,
+				covered: "covered_by_meeting" in item,
+			})),
+			day.reminders.late.map((item) => ({
+				id: item.id,
+				covered: "covered_by_meeting" in item,
+			})),
+		]) {
+			assert.deepEqual(
+				cards.filter(({ id }) => id === checkIn || id === parkedStep),
+				[{ id: checkIn, covered: false }],
+			);
+		}
+	};
+	// The saved Outlook observation is over 18 hours old even though the visit is still upcoming.
+	await assertReleased(central("14", "09:00"));
+	for (const replay of [1, 2]) {
+		await storeAgenda(joe, intro, morning, shared);
+		await assertReleased(afternoon);
+		assert.equal(
+			(await db.query("select status from next_step where id=$1", [checkIn]))
+				.rows[0].status,
+			"open",
+			String(replay),
+		);
+	}
+});
+
+test("a deferred step stays in Waiting, outside meeting prep and today's actions", async (t) => {
+	t.after(() =>
+		asOldStep(`delete from home_mark where next_step_id = '${checkIn}'`),
+	);
+	await asOldStep(`insert into home_mark (user_id, next_step_id, waiting_on_party_id, waiting_reason)
+		values ('${joe}', '${checkIn}', '${dell}', 'Awaiting the new terms')`);
+	const [home, day] = await Promise.all([
+		inbox(joe, afternoon),
+		today(joe, afternoon),
+	]);
+	assert.ok(home.body.waiting.items.some((card) => card.source_id === checkIn));
+	assert.deepEqual(
+		home.body.meeting_preps?.map((brief) => brief.talking_points),
+		[[]],
+	);
+	assert.ok(!day.body.reminders.late.some((item) => item.id === checkIn));
+});
+
+test("Home and meeting prep use the same snooze return instant", async (t) => {
+	t.after(() =>
+		asOldStep(`delete from home_mark where next_step_id = '${checkIn}'`),
+	);
+	const returns = central("13", "16:00");
+	await asOldStep(`insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
+		values ('${joe}', '${checkIn}', 'snoozed', '${returns}')`);
+	const held = (await inbox(joe, afternoon)).body;
+	assert.equal(
+		held.waiting.items.find((row) => row.source_id === checkIn)?.returns_at,
+		returns,
+	);
+	assert.deepEqual(
+		held.meeting_preps?.map((brief) => brief.talking_points),
+		[[]],
+	);
+	const open = (await inbox(joe, returns)).body;
+	assert.equal(
+		open.waiting.items.some((row) => row.source_id === checkIn),
+		false,
+	);
+	assert.deepEqual(
+		open.meeting_preps?.flatMap((brief) =>
+			brief.talking_points.map((p) => p.step_id),
+		),
+		[checkIn],
+	);
+});

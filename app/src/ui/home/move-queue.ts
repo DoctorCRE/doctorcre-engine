@@ -1,5 +1,5 @@
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
-import { centralToday } from "../central-time.ts";
+import { centralToday, centralWallTime } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, queueTagForItem } from "./bento.ts";
@@ -151,21 +151,37 @@ export function queueMoves(
       due: `${prep.day_label} · ${formatClock(start)}`,
     };
   });
-  const quietMoves = quiet.map((contact): HomeMove => {
-    const group = itemGroup(false, contact.days_overdue, contact.due_on, today);
-    return {
-      kind: "quiet",
-      quiet: contact,
-      id: `quiet:${contact.subject_type}:${contact.subject_id}`,
-      title: `You should follow up with ${contact.name}, it's been a while`,
-      record: null,
-      category: contact.subject_type === "lead" ? "Lead" : "Vendor",
-      status: undefined,
-      filter: "tasks",
-      group,
-      due: groupDue(group, dueText(contact.due_on, today, contact.days_overdue)),
-    };
-  });
+  // An actionable reply supersedes the same lead's inactivity prompt only through the reply day.
+  const replied = new Map<string, string>();
+  for (const reply of warmReplies) {
+    const day = centralToday(new Date(reply.replied_at));
+    if (day > (replied.get(reply.party_id) ?? "")) replied.set(reply.party_id, day);
+  }
+  const quietMoves = quiet
+    .filter((contact) => {
+      const answer = replied.get(contact.party_id);
+      return (
+        contact.subject_type !== "lead" ||
+        !answer ||
+        contact.due_on > answer ||
+        (contact.last_contact_on !== null && contact.last_contact_on > answer)
+      );
+    })
+    .map((contact): HomeMove => {
+      const group = itemGroup(false, contact.days_overdue, contact.due_on, today);
+      return {
+        kind: "quiet",
+        quiet: contact,
+        id: `quiet:${contact.subject_type}:${contact.subject_id}`,
+        title: `You should follow up with ${contact.name}, it's been a while`,
+        record: null,
+        category: contact.subject_type === "lead" ? "Lead" : "Vendor",
+        status: undefined,
+        filter: "tasks",
+        group,
+        due: groupDue(group, dueText(contact.due_on, today, contact.days_overdue)),
+      };
+    });
   const warmReplyMoves = warmReplies.map(
     (reply): WarmReplyMove => ({
       kind: "warm_reply",
@@ -185,16 +201,27 @@ export function queueMoves(
       openHref: reply.open_url,
     }),
   );
-  const moves = [...items, ...meetingMoves, ...dateMoves, ...warmReplyMoves, ...quietMoves];
+  // The Engine validates card identities. Supplemental sources can repeat the same occurrence on refresh.
+  const extra = new Map<string, QueueMove>();
+  for (const move of [...dateMoves, ...prepMoves, ...warmReplyMoves, ...meetingMoves, ...quietMoves])
+    if (!extra.has(move.id)) extra.set(move.id, move);
+  const moves: QueueMove[] = [...items, ...extra.values()];
   return moveGroups.flatMap((group) => {
     const queued = moves.filter((move) => move.group === group);
-    const preparations = prepMoves.filter((move) => move.group === group);
-    if (!preparations.length) return queued;
-    return [
-      ...preparations,
-      ...queued.filter((move) => move.kind === "meeting"),
-      ...queued.filter((move) => move.kind !== "meeting"),
-    ];
+    if (group === "Waiting" || group === "Overdue") return queued;
+    const hasPrep = queued.some((move) => move.kind === "prep");
+    function priority(move: QueueMove) {
+      if (move.kind === "date" || move.kind === "prep") return 0;
+      if (move.kind === "warm_reply") return 1;
+      if (move.kind === "meeting" && hasPrep) return 2;
+      return 3;
+    }
+    function scheduled(move: QueueMove) {
+      if (move.kind === "date") return move.date.day;
+      if (move.kind === "prep") return centralWallTime(new Date(move.prep.start_at));
+      return "";
+    }
+    return queued.sort((a, b) => priority(a) - priority(b) || scheduled(a).localeCompare(scheduled(b)));
   });
 }
 

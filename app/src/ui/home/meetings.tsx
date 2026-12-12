@@ -73,7 +73,9 @@ export async function readMeetings(signal: AbortSignal) {
       });
   }
   const agenda = agendaOf({ today: answer.today, agenda_day: calendar.agenda_day, agenda_date: calendar.agenda_date });
-  return { actor, items, reviews, deals, agenda };
+  // Partial can also be the normal confirmation notice accompanying an outcome review.
+  const incomplete = calendar.meetings_may_be_missing === true || (calendar.state === "partial" && !reviews.length);
+  return { actor, items, reviews, deals, agenda, incomplete };
 }
 export type MeetingRead = Awaited<ReturnType<typeof readMeetings>>;
 

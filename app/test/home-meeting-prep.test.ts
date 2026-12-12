@@ -168,3 +168,71 @@ test("a Today label also files a prep in Today", () => {
   assert.equal(move?.group, "Today");
   assert.equal(move?.due, "Today · 10:30 AM");
 });
+
+test("a cancelled, changed or missing prep restores the original action, including on replay", async (t) => {
+  let payload: object;
+  t.mock.method(globalThis, "fetch", async (path: string) =>
+    Response.json(path.endsWith("held-steps") ? { automatic_resolutions: [] } : payload),
+  );
+  for (const [preps, expected] of [
+    [[meetingPrep], 0],
+    [[], 1],
+    [[], 1],
+    [[{ ...meetingPrep, talking_points: [] }], 1],
+    [[{ ...meetingPrep, start_at: "2026-11-26T15:00:00Z" }], 1],
+    [[{ ...meetingPrep, deal_id: "different-deal" }], 1],
+    [[{ ...meetingPrep, subject: null }], 1],
+  ] as const) {
+    payload = {
+      ...homeReminderDashboard,
+      reminders: { count: 1, items: [coveredReminder] },
+      meeting_preps: preps,
+    };
+    const dashboard = await readDashboard(new AbortController().signal);
+    assert.equal(dashboard.items.filter((item) => !item.covered_by_meeting).length, expected);
+    assert.equal(dashboard.items[0]?.action_id, coveredReminder.action_id);
+  }
+});
+
+test("replayed prep and critical dates appear once, with the nearest date before later prep", () => {
+  const date = { id: "test-date", dealId: "test-deal", dealName: "Example deal", kind: "Expiry", day: "2026-11-26" };
+  const later = {
+    ...meetingPrep,
+    day_label: "Friday",
+    start_at: "2026-11-27T16:00:00Z",
+    end_at: "2026-11-27T17:00:00Z",
+  };
+  const moves = queueMoves({ reminders: [], inbox: [], waiting: [] }, [date, date], [], [], "2026-11-25", "Partner", [
+    later,
+    later,
+  ]);
+  assert.deepEqual(
+    moves.map((move) => move.kind),
+    ["date", "prep"],
+  );
+});
+
+test("a malformed completion or follow-up keeps other moves and marks the affected input incomplete", async (t) => {
+  t.mock.method(globalThis, "fetch", async (path: string) =>
+    Response.json(
+      path.endsWith("held-steps")
+        ? { automatic_resolutions: [null] }
+        : { ...homeReminderDashboard, quiet_follow_ups: [null] },
+    ),
+  );
+  const dashboard = await readDashboard(new AbortController().signal);
+  assert.equal(dashboard.items.length, 1);
+  assert.deepEqual(dashboard.incomplete, ["Automatic completions", "Follow-ups"]);
+});
+
+test("a Central evening prep precedes tomorrow's commitment across midnight UTC", () => {
+  const date = { id: "test-date", dealId: "test-deal", dealName: "Example deal", kind: "Expiry", day: "2026-11-27" };
+  const evening = { ...meetingPrep, start_at: "2026-11-27T01:00:00Z", end_at: "2026-11-27T01:30:00Z" };
+  const moves = queueMoves({ reminders: [], inbox: [], waiting: [] }, [date], [], [], "2026-11-25", "Partner", [
+    evening,
+  ]);
+  assert.deepEqual(
+    moves.map((move) => move.kind),
+    ["prep", "date"],
+  );
+});
