@@ -1252,7 +1252,6 @@ const refreshFact = z.looseObject({
 			version: z.number(),
 			status: z.string(),
 			source_observed_on: z.string().nullable(),
-			publishable: z.boolean(),
 		}),
 	),
 	workflows: z.array(
@@ -1263,9 +1262,9 @@ const refreshRead = z.object({
 	groups: z.array(
 		z.looseObject({
 			source: z.looseObject({
+				key: z.string(),
 				locator: z.string().nullable(),
 				observed_on: z.string().nullable(),
-				shared: z.boolean(),
 			}),
 			facts: z.array(refreshFact),
 		}),
@@ -1362,6 +1361,7 @@ test("refresh groups due shared facts by dated source, asks a recheck question p
 	const sheet = "Example Refresh Lender Sheet";
 	const handbook = "Example Refresh Office Handbook";
 	const workflow = await workflowId();
+	const email = await joeOnlyEmail();
 	const limit = await term({
 		title: "Example refresh loan limit",
 		state: "approved",
@@ -1369,6 +1369,12 @@ test("refresh groups due shared facts by dated source, asks a recheck question p
 	});
 	const fee = await term({
 		title: "Example refresh loan fee",
+		state: "approved",
+		locator: sheet,
+		observed: 150,
+	});
+	const rate = await term({
+		title: "Example refresh loan rate",
 		state: "approved",
 		locator: sheet,
 	});
@@ -1394,20 +1400,39 @@ test("refresh groups due shared facts by dated source, asks a recheck question p
 		title: "Example refresh loan fee correction",
 		observed: null,
 	});
+	await term({
+		item: rate.item,
+		version: 2,
+		title: "Example refresh loan rate correction",
+		activity: email,
+		observed: 3,
+	});
+	const successor = await term({
+		title: "Example refresh office rule replacement",
+		kind: "company_rule",
+		notes: "Example office notes",
+		locator: "Example Refresh Replacement Source",
+		observed: 3,
+		supersedes: rule.item,
+	});
 
-	const { groups } = await refresh();
+	const { groups } = await refresh("joe");
+	const keys = groups.map((group) => group.source.key);
+	assert.deepEqual(
+		keys,
+		keys.toSorted((a, b) => a.localeCompare(b)),
+	);
 	const lender = groups.find((group) => group.source.locator === sheet);
 	assert.ok(lender);
 	assert.deepEqual(
 		lender.facts.map((fact) => fact.item_id).sort(),
-		[limit.item, fee.item].sort(),
+		[limit.item, fee.item, rate.item].sort(),
 	);
-	assert.equal(lender.source.shared, true);
 	assert.equal(
 		lender.source.observed_on,
 		(
 			await db.query<{ day: string }>(
-				"select (knowledge_business_day() - 200)::text as day",
+				"select (knowledge_business_day() - 150)::text as day",
 			)
 		).rows[0]?.day,
 	);
@@ -1417,34 +1442,63 @@ test("refresh groups due shared facts by dated source, asks a recheck question p
 	assert.match(first.question, /Example refresh loan limit/);
 	assert.match(first.question, new RegExp(sheet));
 	assert.deepEqual(first.stale_reasons, ["check_due"]);
-	assert.deepEqual(
-		first.corrections.map(({ version, status, publishable }) => ({
-			version,
-			status,
-			publishable,
-		})),
-		[{ version: 2, status: "proposed", publishable: true }],
-	);
-	assert.notEqual(first.corrections[0]?.source_observed_on, null);
-	const undated = lender.facts.find((fact) => fact.item_id === fee.item);
-	assert.deepEqual(
-		undated?.corrections.map(({ source_observed_on, publishable }) => ({
-			source_observed_on,
-			publishable,
-		})),
-		[{ source_observed_on: null, publishable: false }],
-	);
+	const corrections = (item: string) =>
+		lender.facts
+			.find((fact) => fact.item_id === item)
+			?.corrections.map(({ version, status, source_observed_on }) => ({
+				version,
+				status,
+				dated: source_observed_on !== null,
+			}));
+	assert.deepEqual(corrections(limit.item), [
+		{ version: 2, status: "proposed", dated: true },
+	]);
+	assert.deepEqual(corrections(fee.item), [
+		{ version: 2, status: "proposed", dated: false },
+	]);
+	assert.deepEqual(corrections(rate.item), [
+		{ version: 2, status: "proposed", dated: true },
+	]);
 
 	const office = groups.find((group) => group.source.locator === handbook);
 	assert.deepEqual(
-		office?.facts.map(({ item_id, focus, workflows }) => ({
+		office?.facts.map(({ item_id, focus, corrections, workflows }) => ({
 			item_id,
 			focus,
-			workflows: workflows.map((row) => row.workflow_id),
+			corrections: corrections.map(({ item_id }) => item_id),
+			workflows,
 		})),
-		[{ item_id: rule.item, focus: "office", workflows: [workflow.id] }],
+		[
+			{
+				item_id: rule.item,
+				focus: "office",
+				corrections: [successor.item],
+				workflows: [{ workflow_id: workflow.id, title: workflow.title }],
+			},
+		],
 	);
-	assert.equal(office?.facts[0]?.workflows[0]?.title, workflow.title);
+});
+
+test("a due fact backed by a private email shows its owner the group without the email's title and hides it from the other partner", async () => {
+	const email = await joeOnlyEmail();
+	const { item } = await term({
+		title: "Example evidence-only-for-one term",
+		state: "approved",
+		activity: email,
+	});
+	const mine = await refresh("joe");
+	const group = mine.groups.find((row) =>
+		row.facts.some((fact) => fact.item_id === item),
+	);
+	assert.partialDeepStrictEqual(group?.source, {
+		kind: "email",
+		locator: null,
+	});
+	assert.equal(
+		JSON.stringify(mine).includes("Example private email title"),
+		false,
+	);
+	assert.equal(JSON.stringify(await refresh("dell")).includes(item), false);
 });
 
 test("a newer approved term supersedes the old one for new drafts while an earlier answer keeps its pinned source", async () => {

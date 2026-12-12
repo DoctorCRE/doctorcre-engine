@@ -42,12 +42,7 @@ export function knowledgeSources(
 		.orderBy("source.id");
 }
 
-// Shared evidence is a source every partner can open, whatever the viewer sees.
-export const sourceUnshared = sql<boolean>`exists (
-	select from app_user u where u.is_account_partner
-		and not knowledge_source_accessible_to(u.id, source.activity_id, source.document_id, source.deal_id)
-)`;
-
+// Shared evidence is a source every partner can open, whatever the editor sees.
 async function sharedEvidenceMissing(
 	tx: Transaction<DB>,
 	{ item_id, version }: KnowledgeRevisionKey,
@@ -59,7 +54,9 @@ async function sharedEvidenceMissing(
 			not exists (select from knowledge_source source
 				where (source.item_id, source.version) = (${item_id}::uuid, ${version}))
 			or exists (select from knowledge_source source
-				where (source.item_id, source.version) = (${item_id}::uuid, ${version}) and ${sourceUnshared})
+				where (source.item_id, source.version) = (${item_id}::uuid, ${version}) and exists (
+					select from app_user u where u.is_account_partner and not knowledge_source_accessible_to(
+						u.id, source.activity_id, source.document_id, source.deal_id)))
 		) as missing
 		from knowledge_item item where item.id = ${item_id}::uuid
 	`.execute(tx);

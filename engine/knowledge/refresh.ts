@@ -16,7 +16,6 @@ import type { DatabaseEnv } from "../reader.ts";
 import {
 	type Categorized,
 	knowledgeCategoryOf,
-	sourceUnshared,
 	staleRevisions,
 } from "./review.ts";
 
@@ -84,23 +83,18 @@ type Due = {
 	sources: KnowledgeSource[];
 };
 
-export function groupDueFacts(
-	due: readonly Due[],
-	shared: ReadonlyMap<string, boolean>,
-) {
+export function groupDueFacts(due: readonly Due[]) {
 	const groups = new Map<string, KnowledgeRefreshGroup>();
 	for (const { fact, loan_program, sources } of due)
 		for (const source of sources) {
 			const { kind, id } = sourceKey(source);
-			const open = shared.get(source.id) === true;
-			const key = open ? `${kind}:${id}` : `private:${source.id}`;
+			const key = `${kind}:${id}`;
 			const group = groups.get(key) ?? {
 				source: {
 					key,
 					kind,
-					locator: open ? source.locator : null,
+					locator: source.locator,
 					observed_on: null,
-					shared: open,
 				},
 				facts: [],
 			};
@@ -129,13 +123,9 @@ function pendingCorrections(db: Transaction<DB>, itemIds: string[]) {
 	const pending = sql`
 		select r.item_id, r.version, r.status, r.title,
 			(select max(source.observed_on)::text from knowledge_source source
-				where (source.item_id, source.version) = (r.item_id, r.version)) as source_observed_on,
-			exists (select from knowledge_source source
-				where (source.item_id, source.version) = (r.item_id, r.version) and source.observed_on is not null)
-			and not exists (select from knowledge_source source
-				where (source.item_id, source.version) = (r.item_id, r.version) and ${sourceUnshared}) as publishable
+				where (source.item_id, source.version) = (r.item_id, r.version)) as source_observed_on
 		from knowledge_revision r join knowledge_item i on i.id = r.item_id
-		where r.status in ('draft', 'proposed') and i.private_to_user_id is null and i.kind <> 'lesson'
+		where r.status in ('draft', 'proposed') and i.kind <> 'lesson'
 			and r.version = (select max(latest.version) from knowledge_revision latest where latest.item_id = r.item_id)`;
 	return sql<
 		KnowledgeRefreshCorrection & { target_item_id: string }
@@ -171,13 +161,7 @@ export async function readKnowledgeRefresh(
 		.execute();
 	if (!rows.length) return { groups: [], superseded: [] };
 	const itemIds = [...new Set(rows.map((row) => row.item_id))];
-	const sourceIds = rows.flatMap((row) => row.sources.map(({ id }) => id));
-	const [sharing, corrections, scoped] = await Promise.all([
-		sql<{ id: string; shared: boolean }>`
-			select source.id, not ${sourceUnshared} as shared from knowledge_source source
-			where source.id = any(${sourceIds}::uuid[])`
-			.execute(db)
-			.then(({ rows }) => new Map(rows.map(({ id, shared }) => [id, shared]))),
+	const [corrections, scoped] = await Promise.all([
 		pendingCorrections(db, itemIds),
 		sql<KnowledgeRevisionKey & { workflow_id: string; title: string }>`
 			select s.item_id, s.version, s.workflow_id,
@@ -205,17 +189,11 @@ export async function readKnowledgeRefresh(
 					corrections: corrections
 						.filter((fix) => fix.target_item_id === row.item_id)
 						.map(({ target_item_id: _target, ...fix }) => fix),
-					workflows: [
-						...(row.kind === "workflow"
-							? [{ workflow_id: row.item_id, title: row.title }]
-							: []),
-						...scoped
-							.filter((scope) => sameKey(scope, row))
-							.map(({ workflow_id, title }) => ({ workflow_id, title })),
-					],
+					workflows: scoped
+						.filter((scope) => sameKey(scope, row))
+						.map(({ workflow_id, title }) => ({ workflow_id, title })),
 				},
 			})),
-			sharing,
 		),
 		superseded: rows.flatMap(
 			({ superseded_by, sources, item_id, version, title }) =>

@@ -98,7 +98,6 @@ export type KnowledgeRefreshCorrection = KnowledgeRevisionKey & {
 	status: "draft" | "proposed";
 	title: string;
 	source_observed_on: string | null;
-	publishable: boolean;
 };
 
 export type KnowledgeRefreshFact = KnowledgeRevisionKey & {
@@ -118,7 +117,6 @@ export type KnowledgeRefreshGroup = {
 		kind: "locator" | "document" | "email" | "deal";
 		locator: string | null;
 		observed_on: string | null;
-		shared: boolean;
 	};
 	facts: KnowledgeRefreshFact[];
 };
