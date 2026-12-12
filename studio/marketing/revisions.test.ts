@@ -94,6 +94,14 @@ const jpeg = {
 } satisfies Awaited<
 	ReturnType<Parameters<typeof runVisualRevisions>[2]["renderVisual"]>
 >["file"];
+const guidance = {
+	item_id: id(501),
+	version: 2,
+	title: "Keep the chart legible",
+	notes: "Label the scale",
+	topic: "marketing_visuals",
+	status: "approved",
+};
 const clean = { clearance: 25, overflow: false, min_contrast: 4.5 };
 
 function engine(
@@ -115,6 +123,14 @@ function engine(
 		},
 		async (input, request) => {
 			const url = new URL(String(input));
+			if (url.pathname === "/intake/marketing-guidance") {
+				assert.ok(url.searchParams.get("post_id"));
+				return Response.json({
+					hash: "f".repeat(64),
+					shared: false,
+					entries: [guidance],
+				});
+			}
 			if (url.pathname === "/intake/posts") {
 				assert.equal(request?.method ?? "GET", "GET");
 				const week = url.searchParams.get("week");
@@ -149,7 +165,8 @@ function engine(
 				"application/json",
 			);
 			assert.equal(typeof request.body, "string");
-			const body = JSON.parse(String(request.body));
+			const { guidance_hash, ...body } = JSON.parse(String(request.body));
+			assert.equal(guidance_hash, "f".repeat(64));
 			assert.deepEqual(Object.keys(body).sort(), ["document_id", "position"]);
 			attachments.push({ post_id: postId, ...body });
 			const refusal = refusals[postId];
@@ -236,6 +253,7 @@ test("passes measured prepared JPEGs through the critic and attaches just the re
 		{
 			async revise(input) {
 				assert.deepEqual(input.revision, revision(2, 2));
+				assert.deepEqual(input.knowledge, [guidance]);
 				assert.equal(input.brandMarkAvailable, false);
 				return jpeg;
 			},

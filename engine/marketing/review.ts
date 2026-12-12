@@ -10,6 +10,7 @@ import type { NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, runNextSave } from "../next-save.ts";
 import { isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { postGuidance } from "./guidance.ts";
 import { scanPostIdentifiers } from "./identifier-scan.ts";
 import { proposeEditLesson } from "./lessons.ts";
 
@@ -305,6 +306,8 @@ async function reviewPost(
 	if (!latest || latest.version !== base)
 		return { status: 409, body: { error: "version_conflict" } };
 
+	if (approve && !(await postGuidance(tx, id)))
+		return { status: 409, body: { error: "guidance_changed" } };
 	if (request.action === "approval") {
 		await approvePost(tx, id, post, base);
 		return {

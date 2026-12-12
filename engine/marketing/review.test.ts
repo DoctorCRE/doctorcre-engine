@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
+import { marketingGuidance } from "../../shared/marketing-guidance.ts";
+import { intake } from "../post-intake.ts";
 import type { WriterEnv } from "../save.ts";
 import type { SessionEnv } from "../session.ts";
 import { copyTest } from "../test-copy.ts";
@@ -254,4 +256,49 @@ test("an edit reopens explicit approval and appends only to the editing partner'
 		{ outcome: "approved", text_version: 3, changed_by_user_id: partnerA },
 		{ outcome: "edited", text_version: 3, changed_by_user_id: partnerB },
 	]);
+});
+
+test("approval checks the guidance behind the exact account's draft before recording a review", async () => {
+	const id = await draft();
+	const read = () =>
+		intake.request(`/marketing-guidance?post_id=${id}`, {}, bindings);
+	const initial = await read();
+	assert.equal(initial.status, 200);
+	const { hash } = marketingGuidance.parse(await initial.json());
+	await db.query("update post set guidance_hash = $2 where id = $1", [
+		id,
+		hash,
+	]);
+	for (const owner of [partnerB, partnerA]) {
+		const item = randomUUID();
+		await db.query(`
+			begin;
+			set local engine.job = '';
+			set local engine.user_id = '${owner}';
+			insert into knowledge_item (id, kind, private_to_user_id) values ('${item}', 'playbook', '${owner}');
+			insert into knowledge_revision (item_id, title, notes) values ('${item}', 'Example voice', 'Use a short opening.');
+			insert into knowledge_revision_topic (item_id, version, topic) values ('${item}', 1, 'marketing_voice');
+			insert into knowledge_source (item_id, version, locator) values ('${item}', 1, 'https://example.invalid/guide');
+			select decide_knowledge_revision('${item}', 1, 'draft', 'proposed');
+			select decide_knowledge_revision('${item}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+			commit;
+		`);
+		assert.equal((await read()).status, owner === partnerB ? 200 : 409);
+	}
+	const edit = await review(id, "text", {
+		base_version: 1,
+		approve: true,
+		body: "Check the lease.",
+	});
+	assert.equal(edit.status, 409);
+	const answer = await review(id, "approval", { text_version: 1 });
+	assert.equal(answer.status, 409);
+	assert.deepEqual(await answer.json(), { error: "guidance_changed" });
+	const state = await db.query("select status from post where id = $1", [id]);
+	assert.equal(state.rows[0].status, "drafted");
+	assert.equal(
+		(await review(id, "cancellation", { reason: "Prepare a fresh draft" }))
+			.status,
+		200,
+	);
 });

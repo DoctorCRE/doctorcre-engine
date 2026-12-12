@@ -630,6 +630,25 @@ describe("brain on the partner door", () => {
 		assert.deepEqual(body.averages, before.averages);
 	});
 
+	test("the drafting account sees the effective revision without future, expired, proposed or other-owner rules", async () => {
+		await db.query("begin; set local engine.job = 'intake'");
+		try {
+			const { rows } = await db.query(
+				"select item_id, version from jsonb_to_recordset(marketing_guidance($1)) as r(item_id uuid, version integer) order by item_id",
+				[id(4)],
+			);
+			assert.deepEqual(
+				rows,
+				[41, 42, 43, 44, 45, 48].map((n) => ({
+					item_id: id(n),
+					version: n === 41 ? 2 : 1,
+				})),
+			);
+		} finally {
+			await db.query("rollback");
+		}
+	});
+
 	test("brain selects eligible revisions and PostgreSQL RLS limits each partner to their own voice", async () => {
 		const { rows } = await db.query(`
 			select knowledge_business_day()::text as today, (knowledge_business_day() - 2)::text as earlier

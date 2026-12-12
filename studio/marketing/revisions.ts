@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { isUuid } from "../../engine/uuid.ts";
+import { marketingGuidance } from "../../shared/marketing-guidance.ts";
 import { visualCopyBlocks, visualSpec } from "./formats.ts";
 import { centralDate, type Intake, jsonPost } from "./intake.ts";
 import {
@@ -97,6 +98,7 @@ export const visualProposal = z
 type Post = z.infer<typeof postShape>;
 type Revision = z.infer<typeof revisionShape>;
 type Task = { post: Post; revision: Revision };
+type Guidance = z.infer<typeof marketingGuidance>;
 type Proposal = z.infer<typeof visualProposal>;
 type Jpeg = {
 	bytes: Uint8Array<ArrayBuffer>;
@@ -120,6 +122,7 @@ type FailureCounts = Record<string, number>;
 type Adapters = {
 	revise(
 		input: Task & {
+			knowledge: Guidance["entries"];
 			brandMarkAvailable: boolean;
 			previous?: QA;
 			reference?: Reference;
@@ -361,6 +364,7 @@ async function reviseSlide(
 	task: Task,
 	options: Options,
 	adapters: Adapters,
+	knowledge: Guidance["entries"],
 	reference?: Reference,
 ): Promise<Redraw> {
 	let previous: QA = { findings: [] };
@@ -368,6 +372,7 @@ async function reviseSlide(
 		try {
 			const output = await adapters.revise({
 				...task,
+				knowledge,
 				brandMarkAvailable:
 					Boolean(options.brandMarkAvailable) && task.post.platform !== "x",
 				...(reference && { reference }),
@@ -399,8 +404,24 @@ async function replaceSlide(
 	intake: Intake,
 ): Promise<Failure | undefined> {
 	const { post, revision } = task;
+	let guidance: Guidance;
+	try {
+		guidance = await intake(
+			`/intake/marketing-guidance?post_id=${post.id}`,
+			marketingGuidance,
+		);
+	} catch (error) {
+		return {
+			post_id: post.id,
+			revision_id: revision.id,
+			position: revision.position,
+			attempts: 0,
+			stage: "quality",
+			findings: [errorFinding(error)],
+		};
+	}
 	const result = await withReference(task, adapters, (reference) =>
-		reviseSlide(task, options, adapters, reference),
+		reviseSlide(task, options, adapters, guidance.entries, reference),
 	);
 	const details = {
 		post_id: post.id,
@@ -429,7 +450,11 @@ async function replaceSlide(
 		await intake(
 			`/intake/posts/${post.id}/media`,
 			postShape,
-			jsonPost({ position: revision.position, document_id }),
+			jsonPost({
+				position: revision.position,
+				document_id,
+				guidance_hash: guidance.hash,
+			}),
 		);
 	} catch (error) {
 		return { ...details, stage, findings: [errorFinding(error)] };
