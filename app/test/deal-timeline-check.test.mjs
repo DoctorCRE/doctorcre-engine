@@ -718,3 +718,22 @@ test('a filter holding only imported rows opens its fold', () => {
   const { element } = activityView(activityDocument, detail, { now: activityNow, filter: 'notes', ports: activityPorts });
   assert.equal(element.querySelector('details.activity-imported[data-activity-kind="notes"]').open, true);
 });
+
+test('a long note row leads with its first sentence and the opened note keeps every word', () => {
+  const when = '2026-11-17T20:00:00Z';
+  const prose = 'Walked the example suite with the landlord today. They will repaint the waiting room and replace the carpet before move-in, and the parking count stays the same.';
+  const long = 'Example landlord agreed to cover the waiting room repaint plus new carpet and signage without a rent change';
+  const detail = { thread: [
+    { id: 'walk', kind: 'note', text: prose, created_at: when },
+    { id: 'long', kind: 'note', text: long, created_at: when },
+  ] };
+  const items = activityItems(detail, { now: activityNow, ports: activityPorts });
+  const walk = items.find(item => item.id === 'walk');
+  assert.equal(walk.title, 'Walked the example suite with the landlord today.');
+  assert.equal(walk.text, prose);
+  const cut = items.find(item => item.id === 'long');
+  assert.ok(cut.title.endsWith('…') && cut.title.length <= 73, cut.title);
+  assert.ok(long.startsWith(cut.title.slice(0, -1)), cut.title);
+  const opened = activityView(activityDocument, detail, { now: activityNow, ports: activityPorts, open: walk.key });
+  assert.equal(opened.element.querySelector('#activityPaneTitle').textContent, prose);
+});

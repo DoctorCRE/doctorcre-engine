@@ -208,7 +208,8 @@ for (const width of [1280, 1440]) {
         layout.gaps.every((gap) => gap <= 1),
         JSON.stringify(layout),
       );
-      assert.equal(layout.track, "rgba(0, 0, 0, 0)");
+      // Status sits in the same filled frame as Local and National accounts.
+      assert.notEqual(layout.track, "rgba(0, 0, 0, 0)");
       assert.equal((await measure(page)).pageScroll, 0);
     });
   }
@@ -499,7 +500,8 @@ test("Invoices separates Local and National accounts beside the title, as on Dea
     assert.equal(track.track, 28, JSON.stringify(sizing));
     assert.ok(track.segments.every((height) => height === 24));
   }
-  assert.notEqual(sizing[1]?.selectedFill, sizing[0]?.selectedFill);
+  // Status and scope read as one kind of control: the chosen segment lifts the same way in both.
+  assert.equal(sizing[1]?.selectedFill, sizing[0]?.selectedFill);
   assert.equal(sizing[1]?.selectedShadow, "none");
   const names = () =>
     rows.evaluateAll((nodes) => nodes.map((node) => node.querySelector(".v2-row-title")?.textContent));

@@ -148,6 +148,7 @@
 /* Every filter shows: the chips sit close and wrap to a second line before any is hidden. */
 #workspace-activity .chip-bar { flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 #workspace-activity .chip-bar > .chip { flex: none; padding-inline: var(--space-2); border-radius: var(--radius-2); }
+#workspace-activity .chip-bar > .chip { gap: var(--space-1); }
 /* The chosen filter carries an edge, not only a tint, so it reads as chosen in every theme. */
 #workspace-activity .chip[aria-pressed="true"] { background: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 
@@ -172,8 +173,9 @@
 #workspace-activity .activity-message:first-child { border-block-start: 0; padding-block-start: 0; }
 
 /*
- * Computer: Activity is one flush surface under the deal header, like Overview and Plan (owner, 2026-12-04), and
- * the page never scrolls. An opened item takes the bar's right side, under the note box, Find and the time.
+ * Computer: Activity is one flush surface under the deal header, like Overview and Plan (owner, 2026-12-04), on the
+ * page's own left edge with no box of its own, and the page never scrolls. An opened item takes the bar's right side,
+ * under the note box and Find; the update time rests quietly at the foot.
  */
 @media (min-width: 1024px) {
   #workspace-activity { --activity-ground: var(--bg-sheet); }
@@ -181,18 +183,15 @@
   #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
     flex: 1;
-    grid-template: auto auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
+    grid-template: auto auto minmax(0, 1fr) auto / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
     align-items: stretch;
     min-height: 0;
     margin: 0;
-    border: 1px solid var(--line-1);
-    border-radius: var(--radius-3);
-    background: var(--bg-sheet);
     overflow: clip;
   }
-  #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 4; align-self: center; }
-  #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) var(--space-3); }
-  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-self: center; justify-self: start; max-inline-size: calc(100% - var(--space-3)); margin-inline-start: var(--space-3); }
+  #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 4 / 2 / -1; align-self: center; justify-self: end; }
+  #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 4 / 1 / 5 / -1; justify-self: end; min-block-size: 24px; border-block-start: 0; color: var(--fg-3); font-size: var(--font-size-small); }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-self: center; justify-self: start; max-inline-size: 100%; }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-area: 1 / 3; align-self: center; max-inline-size: none; padding-inline: var(--space-3) var(--space-2); }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { align-self: stretch; align-content: center; padding-block: var(--space-2); border-inline-start: 1px solid var(--line-1); }
   #workspace-activity > .deal-activity:not([data-open]) > .activity-side > .activity-note { border-inline-start-color: transparent; }
@@ -221,8 +220,8 @@
     #workspace-activity .activity-list h3 { box-shadow: 0 1px 0 var(--line-1); }
   }
   #workspace-activity .activity-list .activity-row:last-child { border-block-end: 0; }
-  /* Rows and the imported labels share the 12px inset. */
-  #workspace-activity .activity-imported > summary { padding-inline: var(--space-3); }
+  /* Month headings, rows and the imported labels start on the page's own edge, the same edge as the filters. */
+  #workspace-activity :is(.activity-list h3, .activity-open, .activity-imported > summary) { padding-inline: 0 var(--space-2); }
   #workspace-activity .activity-open > .v2-row-next { display: block; inline-size: 12px; text-align: center; }
   /* A hairline fold marks rows or text hidden below the pane's frame. */
   #workspace-activity :is(.activity-list, .activity-pane)::after {

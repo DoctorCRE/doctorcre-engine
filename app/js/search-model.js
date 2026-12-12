@@ -199,7 +199,7 @@ const SEARCH_GROUPS = Object.freeze([
   Object.freeze({ id: "leads", label: "Leads", source: "parties", kind: "lead" }),
   Object.freeze({ id: "clients", label: "Clients", source: "parties", kind: "client" }),
   Object.freeze({ id: "vendors", label: "Vendors", source: "parties", kind: "vendor" }),
-  Object.freeze({ id: "organizations", label: "Organizations", source: "organizations", kind: null }),
+  Object.freeze({ id: "organizations", label: "Companies", source: "organizations", kind: null }),
   Object.freeze({ id: "deals", label: "Deals", source: "deals", kind: null }),
   Object.freeze({ id: "connections", label: "Connections", source: "connections", kind: null }),
   Object.freeze({ id: "lead_client_links", label: "Lead and client links", source: "lead_client_links", kind: null }),
@@ -394,7 +394,8 @@ export function displaySearchGroups(payload, kinds = []) {
       name: row.name,
       scopes: row.deals.length ? [...scopes, "deals_via_link"] : scopes,
       group: roleGroups[row.roles.find(role => role !== "lead") || row.roles[0]] || scopes[0],
-      meta: [...(row.roles.length ? row.roles.map(role => roleLabels[role]) : [row.kind === "person" ? "Person" : "Company"]), row.city].filter(Boolean),
+      roles: row.roles.map(role => roleLabels[role]),
+      city: row.city,
       link: partyLink(row),
       deals: row.deals.filter(deal => !listedDeals.has(deal.id))
         .map(deal => ({ name: deal.name, ref: displayDealRef(deal.ref), link: recordLink("deals", "deal", deal.id) })),

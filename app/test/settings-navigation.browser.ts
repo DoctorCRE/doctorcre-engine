@@ -324,7 +324,7 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
         assert.equal(await shortcuts.evaluate((row) => getComputedStyle(row).borderTopWidth), "1px");
         if (width === 390) {
           const [status, topbar] = await Promise.all([
-            page.locator("#appStatusTitle").boundingBox(),
+            page.locator("#appStatusHeadline").boundingBox(),
             page.locator("#appTopbar .app-layout-title").boundingBox(),
           ]);
           assert.ok(status && topbar && Math.abs(status.x - topbar.x) <= 0.5, "App status aligns with the page title");

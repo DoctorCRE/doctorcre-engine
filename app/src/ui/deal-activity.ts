@@ -182,6 +182,17 @@ function propertyLine(
   return address ? [name ? `${name}, ${address}` : address] : [];
 }
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+const TOPIC_LENGTH = 72;
+
+/** A note's row leads with its first line's first sentence, cut at a word; the opened note keeps every word. */
+function noteTopic(note: string): string {
+  const line = oneLine(note.split("\n").find((part) => part.trim()) ?? "");
+  const sentence = line.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? line;
+  if (sentence.length <= TOPIC_LENGTH) return sentence;
+  const cut = sentence.slice(0, TOPIC_LENGTH + 1);
+  const space = cut.lastIndexOf(" ");
+  return `${cut.slice(0, space > TOPIC_LENGTH / 2 ? space : TOPIC_LENGTH).replace(/[\s,;:.-]+$/, "")}…`;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -264,7 +275,7 @@ function sameDocument(event: WireFields<NextDealChangeEvent>, ids: Set<string>, 
 }
 
 function push(items: ActivityItem[], row: ItemFacts, now: Date, ports: ActivityPorts, undated = false): void {
-  const title = oneLine(row.title);
+  const title = row.filter === "notes" ? noteTopic(row.title) : oneLine(row.title);
   if (!title) return;
   const stamp = stamped(row.when, now, ports) ?? (undated ? { when: "", day: "", caption: "Date not recorded" } : null);
   if (!stamp) return;
@@ -744,13 +755,15 @@ export function renderDealActivity(document: Document, detail: unknown, options:
       el(
         "div",
         { class: "chip-bar", role: "group", "aria-label": "Activity filter" },
-        FILTERS.map(([id, label]) =>
-          el(
+        FILTERS.map(([id, label]) => {
+          const count = items.filter((item) => item.filter === id).length;
+          return el(
             "button",
             { type: "button", class: "chip", "data-activity-filter": id, "aria-pressed": selected === id },
             label,
-          ),
-        ),
+            count ? el("span", { class: "v2-count", "aria-hidden": "true" }, String(count)) : null,
+          );
+        }),
       ),
       known
         ? null

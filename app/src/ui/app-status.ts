@@ -46,6 +46,12 @@ function mountAppStatus(section: HTMLElement) {
   const detail = section.querySelector<HTMLElement>("#appStatusDetail");
   const button = section.querySelector<HTMLButtonElement>("#appStatusRefresh");
   if (!headline || !detail || !button) return;
+  const about = section.ownerDocument.createElement("details");
+  about.className = "app-release";
+  about.hidden = true;
+  const summary = section.ownerDocument.createElement("summary");
+  summary.textContent = "Release details";
+  section.append(about);
   const glyph = section.ownerDocument.createElement("span");
   glyph.className = "v2-status-glyph";
   glyph.setAttribute("aria-hidden", "true");
@@ -70,20 +76,23 @@ function mountAppStatus(section: HTMLElement) {
     headline.replaceChildren(glyph, model.statusHeadline({ release }).headline);
     if (release.state !== "read") {
       detail.textContent = "App build unknown";
+      about.hidden = true;
     } else {
       const { build, environment, updatedAt } = releaseFacts(release.payload);
       const stamp = (iso: string) =>
         central(iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+      detail.textContent = `Checked ${central(release.observed_at, {})}`;
+      // The build and release time are for support, so they wait behind a closed disclosure.
       const facts = [
         build && environment ? `App build ${build} · ${environment}` : "App build unknown",
         updatedAt ? `Updated ${stamp(updatedAt)}` : "Release time unavailable",
-        `Checked ${central(release.observed_at, {})}`,
       ].map((fact) => {
-        const group = section.ownerDocument.createElement("span");
-        group.textContent = fact;
-        return group;
+        const line = section.ownerDocument.createElement("p");
+        line.textContent = fact;
+        return line;
       });
-      detail.replaceChildren(...facts);
+      about.replaceChildren(summary, ...facts);
+      about.hidden = false;
     }
     button.disabled = false;
   };

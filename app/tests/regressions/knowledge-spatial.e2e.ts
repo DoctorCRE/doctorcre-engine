@@ -201,7 +201,7 @@ test(
           tileLeft: tiles[0]?.getBoundingClientRect().left ?? 0,
           tileRight: Math.max(...tiles.map((tile) => tile.getBoundingClientRect().right)),
           separators,
-          evidence: bounds(".knowledge-row-version").map((box) => box.left),
+          evidence: bounds(".knowledge-row-evidence").map((box) => box.width),
           deadlines: bounds(".knowledge-due").map((box) => box.right),
           heights: rows.map((row) => row.getBoundingClientRect().height),
           allVisible: [...tiles, ...rows].every((node) => {
@@ -211,8 +211,8 @@ test(
         };
       });
       expect(fit.allVisible).toBe(true);
-      expect(fit.evidence.length).toBe(3);
-      expect(Math.max(...fit.evidence) - Math.min(...fit.evidence)).toBeLessThanOrEqual(1);
+      // A wide row leaves the version and last check to the opened revision.
+      expect(fit.evidence).toEqual([0, 0, 0]);
       expect(fit.deadlines.length).toBe(2);
       expect(Math.max(...fit.deadlines) - Math.min(...fit.deadlines)).toBeLessThanOrEqual(1);
       for (const [left, right, height] of fit.separators) {

@@ -1409,6 +1409,8 @@ for (const [state, path, prepare] of activityStates)
       // The bar never moves or wraps when an item opens.
       expect(open.bar, report).toEqual(list.bar);
       expect(list.barRows, report).toBe(1);
+      // The update time sits under the list, not in the bar.
+      expect((list.foot?.[1] ?? 0) >= (list.list?.[1] ?? 0) + (list.list?.[3] ?? 0), report).toBe(true);
       // The list starts where it did, and the opened item takes a fair share beside it.
       expect(open.list?.[1], report).toBe(list.list?.[1]);
       expect(open.list?.[2] ?? 0, report).toBeGreaterThanOrEqual(320);
@@ -1619,7 +1621,7 @@ test("B3 Deal Activity keeps the chosen filter in view when an item opens and cl
     const chosen = document.querySelector('#workspace-activity .chip[aria-pressed="true"]');
     const box = chosen?.getBoundingClientRect();
     return {
-      chosen: chosen?.textContent?.trim() ?? null,
+      chosen: chosen?.firstChild?.textContent?.trim() ?? null,
       inside: Boolean(bar && box && box.left >= bar.left - 1 && box.right <= bar.right + 1),
     };
   });
@@ -1704,9 +1706,11 @@ function activityFit(browser: Browser) {
       const box = node?.getBoundingClientRect();
       return box ? [box.x, box.y, box.width, box.height].map(Math.round) : null;
     };
-    const bar = [".chip-bar", ".activity-note", "[data-activity-find]", ".deal-freshness"].map(
+    // The update time rests at the foot, so the bar is the filters, the note box and Find.
+    const bar = [".chip-bar", ".activity-note", "[data-activity-find]"].map(
       (selector) => root?.querySelector(selector) ?? null,
     );
+    const foot = root?.querySelector(".deal-freshness");
     const list = root?.querySelector(".activity-list");
     const pane = root?.querySelector(".activity-pane");
     const box = slot?.getBoundingClientRect();
@@ -1729,6 +1733,7 @@ function activityFit(browser: Browser) {
         }),
       ).size,
       list: rect(list),
+      foot: rect(foot),
       pane: rect(pane),
       paneShare: pane && surface ? pane.getBoundingClientRect().width / surface.width : 0,
       // Panes stay inside the surface's frame and scroll on their own.

@@ -162,12 +162,19 @@ test("Search tells two people who share a name apart", {
 }, async ({ app, browser }) => {
   await prepare(app, browser, heavy);
   await openSearch(app, browser, heavy);
+  // The group heading names the kind, so each row's second line adds only where the person is.
   const metas = await browser.evaluate(() =>
     [...document.querySelectorAll(".search-row")]
       .filter((row) => row.querySelector("h3")?.textContent === "Avery Example")
-      .map((row) => row.querySelector(".search-meta")?.textContent ?? ""),
+      .map((row) => [
+        row.closest("section")?.getAttribute("aria-label") ?? "",
+        row.querySelector(".search-meta")?.textContent ?? "",
+      ]),
   );
-  expect(metas).toEqual(["Lead · Demoville", "Client · Sampleton"]);
+  expect(metas).toEqual([
+    ["Leads", "Demoville"],
+    ["Clients", "Sampleton"],
+  ]);
   // Every linked deal stays a whole, readable link: none is squeezed to a letter.
   const squeezed = await browser.evaluate(() =>
     [...document.querySelectorAll(".search-deal-links a")]
@@ -208,14 +215,14 @@ test("Search reads top to bottom on a phone and a small touch screen", {
     const { measured, ...phone } = await searchPhone(browser);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
     expect(phone.sideways, report).toBeLessThanOrEqual(0);
-    // The scope pills keep one row and slide sideways.
-    expect(phone.chipRows.scope, report).toBe(1);
+    // The scope pills wrap onto as many rows as they need, whole, rather than sliding one under the screen edge.
+    expect(phone.chipRows.scope, report).toBeGreaterThanOrEqual(1);
     expect({ recent: phone.chipRows.recent, views: phone.chipRows.views }, report).toEqual({ recent: 1, views: 1 });
     expect(phone.clipped, report).toEqual([]);
     expect(phone.small, report).toEqual([]);
     // The one-letter recent search and saved view are the narrowest targets on the screen.
     expect(measured, report).toEqual(expect.arrayContaining(["Q", "A"]));
-    expect(phone.scopeSlides, report).toBe(true);
+    expect(phone.scopeSlides, report).toBe(false);
     // The last row and Save clear the bottom menu once the page scrolls to them.
     expect(phone.covered, report).toEqual([]);
   }
