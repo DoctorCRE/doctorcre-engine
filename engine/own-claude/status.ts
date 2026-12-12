@@ -143,9 +143,10 @@ export async function projectProposal(
 			Boolean(visible),
 		);
 	if (deadline <= new Date()) return { status: "expired", proposal_id };
-	return visible
-		? pendingProjection(row, origin)
-		: { status: "unavailable", proposal_id };
+	if (!visible) return { status: "unavailable", proposal_id };
+	return visible.requirements_changed
+		? { status: "stale", proposal_id }
+		: pendingProjection(row, origin);
 }
 
 export function saveStatus(

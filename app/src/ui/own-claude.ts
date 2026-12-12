@@ -27,7 +27,7 @@ const dateTime = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeSty
 export function claudePermissionDescription(scope: ClaudeScope): string {
   switch (scope) {
     case "mcp:read":
-      return "Read your deals, clients, leads, vendors, and recent activity";
+      return "Read your deals, clients, leads, vendors, and recent activity. Deal details automatically include applicable save requirements and relevant Knowledge notes and sources you can access.";
     case "mcp:propose":
       return "Propose saves for you to confirm in DoctorCRE (nothing saves without your confirmation)";
     case "offline_access":
