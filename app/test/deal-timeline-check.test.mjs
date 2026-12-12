@@ -737,3 +737,26 @@ test('a long note row leads with its first sentence and the opened note keeps ev
   const opened = activityView(activityDocument, detail, { now: activityNow, ports: activityPorts, open: walk.key });
   assert.equal(opened.element.querySelector('#activityPaneTitle').textContent, prose);
 });
+
+test('a digest does not collapse imported notes that only share an opening sentence', () => {
+  const created_at = '2026-11-17T22:00:00Z';
+  const thread = [
+    {
+      id: 'same-opening-1', kind: 'note', origin: 'ai_import', created_at,
+      text: 'Walked the example suite today. Landlord agreed to replace the roof.',
+    },
+    {
+      id: 'same-opening-2', kind: 'note', origin: 'ai_import', created_at: '2026-11-17T21:00:00Z',
+      text: 'Walked the example suite today. Tenant requested extra parking spaces.',
+    },
+  ];
+  const { element } = activityView(activityDocument, {
+    ...activitySample(), thread,
+    note_digests: [{
+      text: 'Walked the example suite today. (2 notes)', origin: 'ai_import',
+      count: 2, latest_at: created_at, source_note_ids: thread.map(note => note.id),
+    }],
+  }, { now: activityNow, filter: 'notes', ports: activityPorts });
+  const rows = element.querySelectorAll('[data-activity-kind="notes"].activity-imported [data-activity-open]');
+  assert.deepEqual([...rows].map(node => node.dataset.activityOpen), ['notes:same-opening-1', 'notes:same-opening-2']);
+});

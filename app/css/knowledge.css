@@ -160,15 +160,23 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 /* On a narrow row the version and the check date share one line, so a dot keeps them apart. */
 .knowledge-row-version + .knowledge-row-checked::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
 @container (min-width: 48rem) {
-  /* A wide row reads title, reason and deadline; the version and last check wait in the opened revision. */
-  .knowledge-list .v2-row {
+  /* A wide revision row reads title, reason and deadline; version and last check wait in the opened revision. */
+  .knowledge-list .v2-row:not(.knowledge-town) {
     grid-template-columns: minmax(0, 1fr) 12rem 1rem;
     grid-template-areas: "title deadline glyph" "reason deadline glyph";
     align-content: center; row-gap: 0;
   }
+  /* Town confirmations do not open a detail pane, so their source locator stays visible on wide screens. */
+  .knowledge-list .v2-row.knowledge-town {
+    grid-template-columns: minmax(0, 1fr) 14rem 12rem 1rem;
+    grid-template-areas: "title version deadline glyph" "reason checked deadline glyph";
+    align-content: center; row-gap: 0;
+  }
   .knowledge-list .v2-row-title { grid-area: title; }
   .knowledge-row-context { display: contents; }
-  .knowledge-row-evidence { display: none; }
+  .knowledge-list button.v2-row .knowledge-row-evidence { display: none; }
+  .knowledge-list .knowledge-town .knowledge-row-evidence { display: contents; }
+  .knowledge-list .knowledge-town .knowledge-row-version { grid-area: version; }
   .knowledge-row-reason { grid-area: reason; }
   .knowledge-row-context > .knowledge-due { grid-area: deadline; justify-self: end; }
   .knowledge-row-chevron { grid-area: glyph; }

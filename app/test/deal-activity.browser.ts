@@ -351,18 +351,17 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         await activity.locator(".activity-row > button.activity-open").count(),
       );
       if (width === 1440 && theme === "light") {
-        // The update time rests at the foot, under the list, not in the filter bar.
-        const foot = await panel.evaluate((surface) => {
+        const insets = await panel.evaluate((surface) => {
           const time = surface.querySelector(".deal-freshness time");
           const filters = surface.querySelector(".activity-side > .chip-bar");
-          const list = surface.querySelector(".activity-list");
-          if (!time || !filters || !list) throw Error("Missing Activity toolbar");
+          if (!time || !filters) throw Error("Missing Activity toolbar");
+          const box = surface.getBoundingClientRect();
           return {
-            belowList: time.getBoundingClientRect().top >= list.getBoundingClientRect().bottom - 0.5,
-            belowFilters: time.getBoundingClientRect().top > filters.getBoundingClientRect().bottom,
+            right: box.right - time.getBoundingClientRect().right,
+            left: filters.getBoundingClientRect().left - box.left,
           };
         });
-        assert.deepEqual(foot, { belowList: true, belowFilters: true });
+        assert.ok(Math.abs(insets.right - insets.left) <= 1, JSON.stringify(insets));
         await chips.getByRole("button", { name: "Calls and meetings", exact: true }).click();
         const call = activity.getByRole("button", { name: /Called the landlord/ });
         assert.match((await call.locator("time").textContent()) ?? "", /Nov 15.*9:00 AM/);

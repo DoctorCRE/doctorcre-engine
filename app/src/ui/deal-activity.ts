@@ -184,9 +184,9 @@ function propertyLine(
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 const TOPIC_LENGTH = 72;
 
-/** A note's row leads with its first line's first sentence, cut at a word; the opened note keeps every word. */
+/** A note's row leads with its opening sentence, cut at a word; the opened note keeps every word. */
 function noteTopic(note: string): string {
-  const line = oneLine(note.split("\n").find((part) => part.trim()) ?? "");
+  const line = oneLine(note);
   const sentence = line.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? line;
   if (sentence.length <= TOPIC_LENGTH) return sentence;
   const cut = sentence.slice(0, TOPIC_LENGTH + 1);
@@ -292,8 +292,8 @@ function collapseRepeats(items: ActivityItem[], digests: unknown): ActivityItem[
     const [newest, ...older] = members;
     const label = text(digest.text);
     if (!newest || !older.length || !label) continue;
-    const title = newest.title.toLowerCase();
-    if (older.some((item) => item.title.toLowerCase() !== title)) continue;
+    const body = oneLine(newest.text).toLowerCase();
+    if (older.some((item) => oneLine(item.text).toLowerCase() !== body)) continue;
     newest.title = label;
     for (const item of older) dropped.add(item);
   }

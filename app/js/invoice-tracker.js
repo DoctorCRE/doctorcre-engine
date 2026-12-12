@@ -14,13 +14,8 @@ import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoi
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
+const ageText = row => row.age === null ? '—' : row.status === 'paid' ? `Paid in ${row.age} days` : `${row.age} days open`;
 const dayCount = days => `${days} ${days === 1 ? 'day' : 'days'}`;
-/** An overdue row counts days past due, in the same words as its detail; others count days open. */
-function ageText(row, day) {
-  const late = row.overdue ? daysPastDue(row, day) : null;
-  if (late !== null && late > 0) return `${dayCount(late)} overdue`;
-  return row.age === null ? '—' : row.status === 'paid' ? `Paid in ${row.age} days` : `${row.age} days open`;
-}
 const isEarlierVersion = (version, current) => current != null && (version === null || version < current);
 const paymentRefusals = new Map([
   ['version_conflict', 'Invoice changed before the payment could be saved.'],
@@ -202,7 +197,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const money = row.amount === null
       ? element('span', { class: 'row-money', 'data-empty': 'true' }, amount)
       : element('span', { class: 'row-money' }, amount.slice(0, decimal), element('span', { class: 'row-cents' }, amount.slice(decimal)));
-    const ageLabel = ageText(row, today());
+    const ageLabel = ageText(row);
     const partner = ownerLabel(row.owner);
     return element('button', {
       type: 'button', class: `invoice-row v2-row${row.key === selected ? ' is-selected' : ''}`,
