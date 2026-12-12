@@ -141,7 +141,7 @@ function paneParts(found) {
   return [
     el("header", { class: "v2-pane-band" },
       el("fieldset", { class: "v2-segmented", "aria-label": "Result view" }, segment("details", "Details"), segment("doc", "Doc")),
-      row.link ? el("a", { class: "v2-btn v2-btn--quiet", href: row.link, "aria-keyshortcuts": "Enter" }, "Open") : "",
+      row.link ? el("a", { class: "v2-btn v2-btn--primary", href: row.link, "aria-keyshortcuts": "Enter" }, "Open") : "",
       el("button", { class: "v2-btn v2-btn--quiet", type: "button", "data-pane-close": "" }, "Close"),
     ),
     el("div", { class: "v2-pane-body" }, body),
@@ -469,8 +469,8 @@ function wire() {
       if (event.target.closest("[data-pane-close]")) closePane();
     });
   }
-  $("searchPane")?.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") { event.preventDefault(); closePane(); }
+  $("searchBody")?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && view.selected) { event.preventDefault(); closePane(); }
   });
   $("searchSheet")?.addEventListener("cancel", (event) => { event.preventDefault(); closePane(); });
   globalThis.matchMedia?.(TOUCH_LAYOUT).addEventListener?.("change", () => render());
