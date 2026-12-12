@@ -2005,6 +2005,175 @@ test("client merges keep one identical sourced scope and override and refuse con
 		);
 	}));
 
+test("the ontology upgrade replaces legacy selectors and preserves other scope rules on replay", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase');
+		insert into phase (slug, label) values ('negotiation', 'Negotiation'), ('legal', 'Legal');
+		alter table knowledge_scope
+			drop constraint knowledge_scope_has_selector,
+			drop constraint knowledge_scope_unique_selectors,
+			add check (num_nonnulls(deal_kind, practice_type, practice_stage, market_id, client_party_id,
+				deal_id, workflow_id, todo_key) > 0),
+			add unique nulls not distinct (item_id, version, deal_kind, practice_type, practice_stage, market_id,
+				market_city, client_party_id, deal_id, workflow_id, todo_key),
+			add constraint scope_one_ontology_selector check (num_nonnulls(phase, concept) <= 1),
+			add constraint scope_one_per_phase unique (item_id, version, phase);
+	`);
+	const item = await createItem(db, "company_rule");
+	await draft(db, { item, version: 1, title: "Example scope upgrade" });
+	await db.query(
+		"insert into knowledge_scope (item_id, version, deal_kind) values ($1, 1, 'lease')",
+		[item],
+	);
+	const migration = await readSchema("add-brokerage-ontology.sql");
+	await db.query("alter table knowledge_scope disable trigger stamp_change");
+	for (let run = 0; run < 2; run++) {
+		await db.query(migration);
+		await assert.rejects(
+			db.query(
+				"update knowledge_scope set changed_by_job = null where item_id = $1",
+				[item],
+			),
+			{
+				code: "23514",
+				constraint: "knowledge_scope_changed_by_a_user_or_a_job",
+			},
+		);
+	}
+	await db.query("alter table knowledge_scope enable trigger stamp_change");
+	await db.query(
+		`insert into knowledge_scope (item_id, version, phase, concept) values
+			($1, 1, 'negotiation', null), ($1, 1, null, 'cash_deal_cya')`,
+		[item],
+	);
+	await assert.rejects(
+		db.query("insert into knowledge_scope (item_id, version) values ($1, 1)", [
+			item,
+		]),
+		{ code: "23514", constraint: "knowledge_scope_has_selector" },
+	);
+	await assert.rejects(
+		db.query(
+			"insert into knowledge_scope (item_id, version, concept) values ($1, 1, 'cash_deal_cya')",
+			[item],
+		),
+		{ code: "23505", constraint: "knowledge_scope_unique_selectors" },
+	);
+	await assert.rejects(
+		db.query(
+			"insert into knowledge_scope (item_id, version, phase, concept) values ($1, 1, 'legal', 'cash_deal_cya')",
+			[item],
+		),
+		{ code: "23514", constraint: "scope_one_ontology_selector" },
+	);
+	await assert.rejects(
+		db.query(
+			"insert into knowledge_scope (item_id, version, phase, deal_kind) values ($1, 1, 'negotiation', 'purchase')",
+			[item],
+		),
+		{ code: "23505", constraint: "scope_one_per_phase" },
+	);
+});
+
+test("the scope authorship repair preserves rows and refuses invalid history", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${JOE}', 'person', 'Example Partner One');
+		insert into app_user (id, slug, is_account_partner) values ('${JOE}', 'joe', true);
+		insert into phase (slug, label) values ('negotiation', 'Negotiation');
+	`);
+	const item = await createItem(db, "company_rule");
+	await draft(db, { item, version: 1, title: "Example scope repair" });
+	await db.query(
+		"insert into knowledge_scope (item_id, version, phase) values ($1, 1, 'negotiation')",
+		[item],
+	);
+	const scope = async () =>
+		(await db.query("select * from knowledge_scope where item_id = $1", [item]))
+			.rows;
+	const original = await scope();
+	await db.query(`
+		alter table knowledge_scope
+			drop constraint knowledge_scope_changed_by_a_user_or_a_job,
+			disable trigger stamp_change;
+	`);
+	const setAuthors = (
+		user: string | null,
+		job: string | null,
+		forUser: string | null = null,
+	) =>
+		db.query(
+			`update knowledge_scope set changed_by_user_id = $2, changed_by_job = $3, changed_for_user_id = $4
+			where item_id = $1`,
+			[item, user, job, forUser],
+		);
+	const repair = await readSchema("restore-knowledge-scope-authorship.sql");
+	const authorshipViolation = {
+		code: "23514",
+		constraint: "knowledge_scope_changed_by_a_user_or_a_job",
+	};
+	await setAuthors(null, null);
+	const invalid = await scope();
+	await assert.rejects(db.query(repair), authorshipViolation);
+	await db.query("rollback");
+	assert.deepEqual(await scope(), invalid);
+
+	await db.query(`
+		alter table knowledge_scope add constraint knowledge_scope_changed_by_a_user_or_a_job
+			check (num_nonnulls(changed_by_user_id, changed_by_job) = 1
+				and (changed_by_job is not null or changed_for_user_id is null)) not valid;
+	`);
+	await assert.rejects(db.query(repair), authorshipViolation);
+	await db.query("rollback");
+	assert.deepEqual(await scope(), invalid);
+	await setAuthors(null, "old_system");
+	await db.query(repair);
+	const validation = await db.query(`
+		select convalidated from pg_constraint where conrelid = 'knowledge_scope'::regclass
+			and conname = 'knowledge_scope_changed_by_a_user_or_a_job'
+	`);
+	assert.deepEqual(validation.rows, [{ convalidated: true }]);
+	await db.query(
+		"alter table knowledge_scope drop constraint knowledge_scope_changed_by_a_user_or_a_job",
+	);
+	await db.query(repair);
+	await db.query(repair);
+	assert.deepEqual(await scope(), original);
+	await assert.rejects(setAuthors(null, null), authorshipViolation);
+	await assert.rejects(setAuthors(JOE, "old_system"), authorshipViolation);
+	await assert.rejects(setAuthors(JOE, null, JOE), authorshipViolation);
+	await setAuthors(JOE, null);
+	await setAuthors(null, "old_system", JOE);
+});
+
+test("the scope repair refuses a different rule with the authorship name", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`
+		alter table knowledge_scope drop constraint knowledge_scope_changed_by_a_user_or_a_job,
+			add constraint knowledge_scope_changed_by_a_user_or_a_job check (true);
+	`);
+	const repair = await readSchema("restore-knowledge-scope-authorship.sql");
+	await assert.rejects(
+		db.query(repair),
+		/unexpected scope authorship constraint/,
+	);
+	await db.query("rollback");
+	const rule = await db.query(`
+		select pg_get_constraintdef(oid) as definition from pg_constraint
+		where conrelid = 'knowledge_scope'::regclass and conname = 'knowledge_scope_changed_by_a_user_or_a_job'
+	`);
+	assert.deepEqual(rule.rows, [{ definition: "CHECK (true)" }]);
+});
+
 test("BK-1 & BK-5: ontology tables enforce constraints, acyclic same-privacy supersession, forced RLS, change exclusion, and idempotent migration", async () => {
 	const migration = await readSchema("add-brokerage-ontology.sql");
 	await db.query(migration);
