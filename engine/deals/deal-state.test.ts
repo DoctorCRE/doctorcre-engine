@@ -225,3 +225,33 @@ test("reopening a deal starts a new close period when it closes again", async ()
 		await db.query("rollback");
 	}
 });
+
+test("reopening an imported Invoiced deal gives it a new close day", async () => {
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${open}', 'closed', '2026-04-03T12:00Z'),
+			('${open}', 'invoiced', '2026-04-05T12:00Z');
+		insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on)
+			values ('${open}', 'invoiced', '2026-04-05T12:00Z', 'won', '2026-04-02');`);
+	try {
+		const closeDay = async () =>
+			(
+				await db.query(
+					"select closed_on::text from deal_state where deal_id = $1",
+					[open],
+				)
+			).rows[0].closed_on;
+		assert.equal(await closeDay(), "2026-04-02");
+		await db.query(`set local engine.job = '';
+			set local engine.user_id = '${joe}';
+			insert into deal_phase_change (deal_id, phase, happened_at)
+				values ('${open}', 'legal', '2026-04-07T12:00Z');`);
+		assert.equal(await closeDay(), null);
+		await db.query(`insert into deal_phase_change (deal_id, phase, happened_at)
+			values ('${open}', 'closed', '2026-04-08T04:00Z');`);
+		assert.equal(await closeDay(), "2026-04-07");
+	} finally {
+		await db.query("rollback");
+	}
+});

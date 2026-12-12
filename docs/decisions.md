@@ -70,6 +70,8 @@
 
 **165. An automatic phase move needs its source and receipt.** Use the exact triggering activity to explain the move and keep the previous phase for Undo. A partner accepting a suggestion owns that decision. Undo depends on the exact move still being current. An invoice date is separate evidence and can make a historical closing require a different correction.
 
+**Keep the recorded close day through later installments.** Applying or undoing another installment on an imported Invoiced deal keeps the recorded close day. A deal that reopens and closes again gets the new close day. [Shared deal state](deal-capture-plan-linking/flows.md#dc-1-one-shared-deal-state)
+
 <a name="L330"></a>
 
 **169. Deal activity needs recorded events.** A phase position alone does not establish when a move occurred. Activity history should show the phase changes and notes that have source evidence. [Deal Activity](screens/deals.md#activity)
