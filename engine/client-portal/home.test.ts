@@ -17,12 +17,28 @@ import {
 	tokenDigest,
 } from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
+import { laneCFixture } from "./uploads.test-support.ts";
 
 const origin = "https://client.example.test";
 
+const emptyOverview = {
+	documents: 0,
+	requested: 0,
+	properties: 0,
+	tours: 0,
+	next_tour: null,
+};
+
 type Home = {
 	viewer: PortalViewer;
-	deal: { id: string; name: string };
+	deal: PortalViewer["deals"][number];
+	overview: {
+		documents: number;
+		requested: number;
+		properties: number;
+		tours: number;
+		next_tour: string | null;
+	};
 	next_step: {
 		what: string;
 		due_on: string | null;
@@ -130,19 +146,20 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 				{ ...body, viewer: undefined },
 				{
 					viewer: undefined,
-					deal: { id: dealA, name: "New clinic" },
+					deal: { id: dealA, name: "New clinic", has_website: false },
 					next_step: null,
 					phase_label: null,
 					dates: [],
 					updated_at: null,
 					unread: 0,
+					overview: emptyOverview,
 				},
 			);
 			assert.deepEqual(body.viewer, {
 				name: "Example Contact",
 				preview: false,
 				app_origin: null,
-				deals: [{ id: dealA, name: "New clinic" }],
+				deals: [{ id: dealA, name: "New clinic", has_website: false }],
 			});
 		},
 	);
@@ -186,7 +203,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 					return Reflect.apply(query, this, args);
 				},
 			);
-			const deal = { id: dealA, name: "New clinic" };
+			const deal = { id: dealA, name: "New clinic", has_website: false };
 			const csrf = await keyedDigest(env.PORTAL_SESSION_SECRET, "csrf", token);
 			const identityCounts: number[] = [];
 			for (const preview of [false, true]) {
@@ -211,6 +228,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 							dates: [],
 							updated_at: null,
 							unread: 0,
+							overview: emptyOverview,
 						},
 					],
 					[
@@ -298,8 +316,10 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			const release = await releaseItem(stamp, "document_version", document);
 			assert.ok(release);
 			assert.deepEqual(await read(), [{ label: "Example floor plan.pdf" }]);
+			assert.equal((await home()).overview.documents, 1);
 			assert.equal(await withdrawRelease(stamp, release), true);
 			assert.deepEqual(await read(), []);
+			assert.equal((await home()).overview.documents, 0);
 			assert.equal(await withdrawRelease(stamp, release), false);
 			assert.equal(
 				await releaseItem(stamp, "document_version", randomUUID()),
@@ -350,4 +370,33 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			assert.equal((await check(`/deals/${dealB}`)).status, 404);
 		},
 	);
+});
+
+test("The deal overview counts only shared items, outstanding personal requests and the latest itinerary per tour", async (t) => {
+	const f = await laneCFixture(t);
+	const home = async (who: "member" | "other") =>
+		(await page(await f.client(`/deals/${f.deal}`, {}, who))).overview;
+	const shared = { ...emptyOverview, documents: 1, properties: 1 };
+	assert.deepEqual(await home("other"), shared);
+	assert.deepEqual(await home("member"), { ...shared, requested: 1 });
+	await f.db.query(
+		"update portal_document_request set state = 'in_review' where id = $1",
+		[f.request],
+	);
+	const { rows } = await f.db.query<{ day: string }>(
+		`with published as (
+			insert into portal_tour_revision (tour_plan_id, plan_revision, itinerary)
+			select $1, revision, jsonb_build_object('date', current_date + revision, 'stops', '[]'::jsonb)
+			from generate_series(1, 2) as revision returning id
+		)
+		insert into portal_release (deal_id, kind, subject_id, released_by)
+		select $2, 'tour_revision', id, $3 from published
+		returning (current_date + 2)::text as day`,
+		[f.plan, f.deal, f.owner],
+	);
+	assert.deepEqual(await home("member"), {
+		...shared,
+		tours: 1,
+		next_tour: rows[0]?.day,
+	});
 });

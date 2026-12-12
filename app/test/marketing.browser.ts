@@ -1247,8 +1247,10 @@ async function partnerMenuItem(page: Page, name: string) {
   await band(page).getByRole("button", { name: "Filter", exact: true }).click();
   return page.getByRole("group", { name: "Partner", exact: true }).getByRole("menuitemradio", { name, exact: true });
 }
+const isScope = (name: string) => name === "All" || name === "Mine";
 async function choosePartner(page: Page, name: string) {
-  const control = (await phoneLayout(page)) ? await partnerMenuItem(page, name) : partnerButton(page, name);
+  const control =
+    (await phoneLayout(page)) || !isScope(name) ? await partnerMenuItem(page, name) : partnerButton(page, name);
   await control.click();
 }
 async function assertSelectedPartner(page: Page, name: string) {
@@ -1257,8 +1259,12 @@ async function assertSelectedPartner(page: Page, name: string) {
     await selected.waitFor();
     assert.equal(await selected.getAttribute("aria-checked"), "true");
     await page.keyboard.press("Escape");
-  } else {
+  } else if (isScope(name)) {
     assert.equal(await partnerButton(page, name).getAttribute("aria-pressed"), "true");
+  } else {
+    await band(page)
+      .getByRole("button", { name: `Remove ${name} filter`, exact: true })
+      .waitFor();
   }
 }
 const param = (page: Page, key: string) => new URL(page.url()).searchParams.get(key);
@@ -1731,13 +1737,17 @@ test("a phone agenda shows one opening line with or without an image", async (t)
   const image = calendar(page).locator(`[data-post-card="${id(6)}"]`);
   await image.locator("img.marketing-thumb").waitFor();
   await image.waitFor();
-  assert.equal(await image.locator(".marketing-tile-words").count(), 0);
-  const imageCaption = image.locator(".marketing-image-caption");
-  assert.match((await imageCaption.textContent()) ?? "", /^Example post 6/);
+  const imageWords = image.locator(".marketing-tile-words");
+  assert.equal(await imageWords.count(), 1);
+  assert.equal(await imageWords.isVisible(), true);
+  assert.match((await imageWords.textContent()) ?? "", /^Example post 6/);
   assert.equal(
-    await imageCaption.evaluate((node) => getComputedStyle(node).clipPath === "none" && node.clientHeight > 1),
+    await imageWords.evaluate((node) => node.clientHeight <= parseFloat(getComputedStyle(node).lineHeight) + 1),
     true,
   );
+  const imageCaption = image.locator(".marketing-image-caption");
+  assert.match((await imageCaption.textContent()) ?? "", /^Example post 6/);
+  assert.equal(await imageCaption.evaluate((node) => getComputedStyle(node).clipPath === "inset(50%)"), true);
 });
 
 test("unusable address values are rewritten once and the partner switcher stays while a week loads", async (t) => {
@@ -1765,7 +1775,9 @@ test("unusable address values are rewritten once and the partner switcher stays 
   assert.equal(param(page, "partner"), ownerB.slug);
   release();
   await calendar(page).getByText("No posts").first().waitFor();
-  await partnerButton(page, ownerB.name).waitFor();
+  await band(page)
+    .getByRole("button", { name: `Remove ${ownerB.name} filter`, exact: true })
+    .waitFor();
   assert.equal(await page.evaluate(() => history.length), depth, "no history entries added");
 });
 
@@ -1914,9 +1926,28 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
     await img.decode();
     await document.fonts.ready;
   });
-  const [summaryBox, bodyBox] = await Promise.all([quality.boundingBox(), body.boundingBox()]);
-  assert.ok(summaryBox && bodyBox);
-  assert.ok(summaryBox.y + summaryBox.height <= bodyBox.y + bodyBox.height, JSON.stringify({ summaryBox, bodyBox }));
+  const approveButton = workspace(page).getByRole("button", { name: "Approve", exact: true });
+  const actionsBar = workspace(page).locator(".v2-pane-actions");
+  const [approveBox, actionsBefore] = await Promise.all([approveButton.boundingBox(), actionsBar.boundingBox()]);
+  assert.ok(approveBox && actionsBefore);
+  assert.ok(approveBox.y >= 0 && approveBox.y + approveBox.height <= layout.viewport.height);
+  await body.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  const [summaryBox, bodyBox, actionsAfter] = await Promise.all([
+    quality.boundingBox(),
+    body.boundingBox(),
+    actionsBar.boundingBox(),
+  ]);
+  assert.ok(summaryBox && bodyBox && actionsAfter);
+  assert.ok(
+    summaryBox.y >= bodyBox.y - 1 && summaryBox.y + summaryBox.height <= bodyBox.y + bodyBox.height + 1,
+    JSON.stringify({ summaryBox, bodyBox }),
+  );
+  assert.ok(
+    Math.abs(actionsAfter.y - actionsBefore.y) <= 0.5 && Math.abs(actionsAfter.height - actionsBefore.height) <= 0.5,
+    JSON.stringify({ actionsBefore, actionsAfter }),
+  );
   const fit = await page.evaluate(() => {
     const frame = document.querySelector(".marketing-week-scroll");
     const root = document.documentElement;
@@ -1936,33 +1967,14 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
   assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
 });
 
-async function captionWindow(page: Page, body: Locator) {
+async function captionClamp(body: Locator) {
   const caption = body.locator(".marketing-caption");
-  await page.waitForFunction(() => {
-    const caption = document.querySelector(".marketing-dock .marketing-caption");
-    return caption && getComputedStyle(caption, "::after").display === "grid";
-  });
-  return caption.evaluate((caption) => {
-    const text = caption.firstChild;
-    if (!(text instanceof Text)) throw Error("Expected caption text");
-    const box = caption.getBoundingClientRect();
-    const style = getComputedStyle(caption);
-    const cue = getComputedStyle(caption, "::after");
-    const cueLeft =
-      box.left +
-      caption.clientWidth -
-      parseFloat(style.paddingInlineEnd) -
-      parseFloat(cue.marginInlineEnd) -
-      parseFloat(cue.inlineSize);
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    const lines = [...range.getClientRects()].filter((line) => line.top < box.bottom);
-    return {
-      rows: new Set(lines.map((line) => line.top)).size,
-      fits: lines.every((line) => line.right <= cueLeft && line.bottom <= box.bottom),
-      bottom: box.bottom,
-    };
-  });
+  await caption.waitFor();
+  return caption.evaluate((node) => ({
+    clamp: getComputedStyle(node).webkitLineClamp,
+    overflowing: node.scrollHeight > node.clientHeight + 1,
+    bottom: node.getBoundingClientRect().bottom,
+  }));
 }
 
 test("a carousel's count and arrows show before Approve at 1280×640", async (t) => {
@@ -2009,11 +2021,11 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       const image = await slide.boundingBox();
       assert.ok(bar && image && bar.y < image.y);
       assert.ok(await noOverflow(page));
-      const captionFit = await captionWindow(page, body);
-      assert.equal(captionFit.rows, 2);
-      assert.ok(captionFit.fits, "the caption clears the scroll cue");
-      assert.ok(captionFit.bottom + 18.5 <= actions.y, "the caption clears the actions by 19px");
-      assert.ok(image.height <= viewport.height - 464 + 0.5);
+      const captionFit = await captionClamp(body);
+      assert.equal(captionFit.clamp, "3");
+      assert.equal(captionFit.overflowing, true);
+      await body.getByRole("button", { name: "Show more", exact: true }).waitFor();
+      assert.ok(image.height <= 240.5);
       const artwork = await slide.evaluate((img) => {
         if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
         return {
@@ -2025,11 +2037,10 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       assert.ok(Math.abs(artwork.ratio - artwork.naturalRatio) < 0.02);
       assert.equal(artwork.objectFit, "contain");
       const thumbnail = await body.getByRole("button", { name: "Show slide 1", exact: true }).boundingBox();
-      assert.ok(thumbnail && thumbnail.x >= image.x + image.width);
-      assert.ok(thumbnail.y >= image.y - 1 && thumbnail.y + thumbnail.height <= actions.y);
+      assert.ok(thumbnail && thumbnail.y >= image.y + image.height - 0.5);
       assert.equal(
         await body.locator("ol.marketing-thumbs").evaluate((thumbs) => getComputedStyle(thumbs).flexDirection),
-        "column",
+        "row",
       );
 
       await body.getByRole("button", { name: "Next slide", exact: true }).press("ArrowRight");
@@ -2057,10 +2068,12 @@ test("a docked carousel keeps a whole caption window above Approve at 1440×900"
     await img.decode();
     await document.fonts.ready;
   });
-  const caption = await captionWindow(page, body);
+  const caption = await captionClamp(body);
   const actions = await panel.locator(".v2-pane-actions").boundingBox();
   assert.equal(await body.evaluate((node) => node.scrollTop), 0);
-  assert.ok(caption.rows > 0 && caption.rows <= 3 && caption.fits, JSON.stringify(caption));
+  assert.equal(caption.clamp, "3");
+  assert.equal(caption.overflowing, true);
+  await body.getByRole("button", { name: "Show more", exact: true }).waitFor();
   assert.ok(actions && caption.bottom + 18.5 <= actions.y, JSON.stringify({ caption, actions }));
 });
 
@@ -2074,33 +2087,94 @@ test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
   assert.ok(fits.length > 0 && fits.every((fit) => fit === "contain"));
 });
 
-test("the short desktop thumbnail rail cues more slides until the end", async (t) => {
-  const engine = controlRoomEngine();
-  const carousel = engine.posts.find((entry) => entry.id === id(6));
-  if (!carousel) throw Error("Missing fixture carousel");
-  carousel.media = [21, 22, 23, 24, 25].map((sequence, index) => media(sequence, index + 1));
+test("at 1280×640 the preview keeps full slide width, whole horizontal thumbnails and pinned actions", async (t) => {
+  const landscapeSlideSvg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#3d5a73"/></svg>';
   const viewport = { width: 1280, height: 640 };
-  const page = await openMarketing(t, { name: "short desktop", viewport, hasTouch: false }, engine, `post=${id(6)}`);
-  const rail = workspace(page).locator(".marketing-thumbs");
-  await rail.getByRole("button", { name: "Show slide 5" }).waitFor();
-  const railBox = await rail.boundingBox();
-  const first = await rail.getByRole("button", { name: "Show slide 1" }).boundingBox();
-  assert.ok(railBox && first);
-  assert.equal(railBox.width, 48);
-  assert.equal((railBox.height + 2) % 52, 0);
-  assert.ok(first.y + first.height <= railBox.y + railBox.height);
-  const cue = (visible: boolean) =>
-    page.waitForFunction((visible) => {
-      const thumbs = document.querySelector(".marketing-thumbs");
-      if (!thumbs) return false;
-      const { display, color } = getComputedStyle(thumbs, "::after");
-      return display === "grid" && (color !== "rgba(0, 0, 0, 0)") === visible;
-    }, visible);
-  await cue(true);
-  await rail.evaluate((node) => {
-    node.scrollTop = node.scrollHeight;
-  });
-  await cue(false);
+  for (const theme of ["light", "dark"] as const) {
+    await t.test(theme, async (t) => {
+      const engine = controlRoomEngine();
+      const carousel = engine.posts.find((entry) => entry.id === id(6));
+      if (!carousel) throw Error("Missing fixture carousel");
+      carousel.media = [21, 22, 23, 24, 25].map((sequence, index) => media(sequence, index + 1));
+      const page = await openMarketing(
+        t,
+        { name: "short desktop", viewport, hasTouch: false },
+        engine,
+        `post=${id(6)}`,
+        [],
+        theme,
+      );
+      await page.route("**/api/engine/marketing/media/**", (route) =>
+        route.fulfill({ contentType: "image/svg+xml", body: landscapeSlideSvg }),
+      );
+      await page.reload();
+      const panel = workspace(page);
+      const body = panel.locator(".v2-pane-body");
+      const slide = body.getByRole("img", { name: "Slide 1 of 5", exact: true });
+      await slide.waitFor();
+      await slide.evaluate(async (img) => {
+        if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+        await img.decode();
+        await document.fonts.ready;
+      });
+      const metrics = await panel.evaluate(() => {
+        const preview = document.querySelector(".marketing-preview");
+        const img = document.querySelector(".marketing-slide img");
+        const thumbs = document.querySelector("ol.marketing-thumbs");
+        if (!preview || !img || !thumbs) throw Error("Missing preview elements");
+        const pStyle = getComputedStyle(preview);
+        const previewContentWidth =
+          preview.clientWidth - parseFloat(pStyle.paddingLeft) - parseFloat(pStyle.paddingRight);
+        const imgBox = img.getBoundingClientRect();
+        const thumbsBox = thumbs.getBoundingClientRect();
+        const rightEnd = thumbsBox.left + thumbs.clientWidth;
+        const straddles = [...thumbs.querySelectorAll("button")].some((button) => {
+          const rect = button.getBoundingClientRect();
+          return (
+            (rect.left < rightEnd && rect.right > rightEnd) ||
+            (rect.left < thumbsBox.left && rect.right > thumbsBox.left)
+          );
+        });
+        return {
+          previewContentWidth,
+          imgWidth: imgBox.width,
+          imgHeight: imgBox.height,
+          imgBottom: imgBox.bottom,
+          thumbsTop: thumbsBox.top,
+          thumbsWidth: Math.round(thumbsBox.width),
+          flexDirection: getComputedStyle(thumbs).flexDirection,
+          straddles,
+          afterContent: getComputedStyle(thumbs, "::after").content,
+        };
+      });
+      assert.ok(metrics.imgWidth >= 0.85 * metrics.previewContentWidth, JSON.stringify(metrics));
+      assert.ok(metrics.imgHeight <= 240.5, JSON.stringify(metrics));
+      assert.equal(metrics.flexDirection, "row");
+      assert.ok(metrics.thumbsTop >= metrics.imgBottom - 0.5, JSON.stringify(metrics));
+      assert.equal(metrics.thumbsWidth % 52, 0, JSON.stringify(metrics));
+      assert.equal(metrics.straddles, false, JSON.stringify(metrics));
+      assert.equal(metrics.afterContent, "none");
+
+      for (const name of ["Approve", "Edit", "Skip this week"]) {
+        const box = await panel.getByRole("button", { name, exact: true }).boundingBox();
+        assert.ok(box && box.y >= 0 && box.y + box.height <= viewport.height, `${name} in view`);
+      }
+      const actionsBar = panel.locator(".v2-pane-actions");
+      const actionsBefore = await actionsBar.boundingBox();
+      await body.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      const [qualityBox, bodyBox, actionsAfter] = await Promise.all([
+        panel.locator(".marketing-quality > summary").boundingBox(),
+        body.boundingBox(),
+        actionsBar.boundingBox(),
+      ]);
+      assert.ok(qualityBox && bodyBox && actionsBefore && actionsAfter);
+      assert.ok(qualityBox.y >= bodyBox.y - 1 && qualityBox.y + qualityBox.height <= bodyBox.y + bodyBox.height + 1);
+      assert.ok(Math.abs(actionsAfter.y - actionsBefore.y) <= 0.5);
+    });
+  }
 });
 
 async function pixelAt(page: Page, x: number, y: number) {
@@ -2155,6 +2229,7 @@ for (const viewport of [
         await document.fonts.ready;
       });
       assert.equal(await thumb.getAttribute("aria-current"), "true");
+      await thumb.scrollIntoViewIfNeeded();
       const box = await thumb.boundingBox();
       assert.ok(box);
       const ring = await tokenRgb(page, "--ring");
@@ -3993,4 +4068,453 @@ test("Accounts lists every partner's LinkedIn sync for All partners", async (t) 
   await rows.nth(3).getByText("Needs sign-in on office Mac", { exact: true }).waitFor();
   await rows.nth(3).getByText("Last pulled Tue, Dec 1", { exact: true }).waitFor();
   await rows.nth(4).getByText("LinkedIn layout changed", { exact: true }).waitFor();
+});
+
+const tokenColor = (page: Page, token: string) =>
+  page.evaluate((token) => {
+    const probe = document.createElement("i");
+    probe.style.color = `var(${token})`;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, token);
+
+test("tiles carry one caption line on image and video faces and hide it on text faces", async (t) => {
+  const engine = controlRoomEngine();
+  engine.posts.push(reelPost(12));
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 640 },
+  ]) {
+    await t.test(`${viewport.width}×${viewport.height}`, async (t) => {
+      const page = await openMarketing(t, { name: "desktop", viewport, hasTouch: false }, engine, "");
+      await calendar(page)
+        .locator(`[data-post-card="${id(12)}"]`)
+        .waitFor();
+      const fg2 = await tokenColor(page, "--fg-2");
+      const tiles = await calendar(page)
+        .locator(".marketing-tile")
+        .evaluateAll((nodes) =>
+          nodes.map((tile) => {
+            const words = tile.querySelector(".marketing-tile-words");
+            const isText = Boolean(tile.querySelector(":scope > .marketing-thumb.is-text"));
+            const style = words ? getComputedStyle(words) : null;
+            return {
+              id: tile.getAttribute("data-post-card"),
+              isText,
+              count: tile.querySelectorAll(".marketing-tile-words").length,
+              visible: Boolean(words?.checkVisibility()),
+              oneLine: words ? words.clientHeight <= parseFloat(style?.lineHeight ?? "0") + 1 : false,
+              textOverflow: style?.textOverflow ?? null,
+              color: style?.color ?? null,
+            };
+          }),
+        );
+      assert.ok(tiles.some((tile) => tile.isText));
+      assert.ok(tiles.some((tile) => !tile.isText));
+      for (const tile of tiles) {
+        assert.equal(tile.count, 1, JSON.stringify(tile));
+        if (tile.isText) {
+          assert.equal(tile.visible, false, JSON.stringify(tile));
+        } else {
+          assert.equal(tile.visible, true, JSON.stringify(tile));
+          assert.equal(tile.oneLine, true, JSON.stringify(tile));
+          assert.equal(tile.textOverflow, "ellipsis", JSON.stringify(tile));
+          assert.equal(tile.color, fg2, JSON.stringify(tile));
+        }
+      }
+    });
+  }
+  await t.test("phone agenda", async (t) => {
+    const page = await openMarketing(t, viewports[1], engine, "");
+    await calendar(page)
+      .locator(`[data-post-card="${id(12)}"]`)
+      .waitFor();
+    const tiles = await calendar(page)
+      .locator(".marketing-tile")
+      .evaluateAll((nodes) =>
+        nodes.map((tile) => {
+          const visibleWords = [...tile.querySelectorAll(".marketing-tile-words, .marketing-image-caption")].filter(
+            (node) => node.checkVisibility() && getComputedStyle(node).clipPath !== "inset(50%)",
+          );
+          return {
+            id: tile.getAttribute("data-post-card"),
+            visibleCount: visibleWords.length,
+            oneLine: visibleWords.every(
+              (node) => node.clientHeight <= parseFloat(getComputedStyle(node).lineHeight) + 1,
+            ),
+          };
+        }),
+      );
+    assert.ok(tiles.length > 0);
+    for (const tile of tiles) {
+      assert.equal(tile.visibleCount, 1, JSON.stringify(tile));
+      assert.equal(tile.oneLine, true, JSON.stringify(tile));
+    }
+  });
+});
+
+test("week day columns use a 1px grid gap divider with no uneven borders or offset shadows", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
+  await calendar(page).waitFor();
+  const [cardEdge, bgApp] = await Promise.all([tokenColor(page, "--card-edge"), tokenColor(page, "--bg-app")]);
+  const report = await page.evaluate(() => {
+    const week = document.querySelector(".marketing-week");
+    if (!week) throw Error("Missing week calendar");
+    const weekStyle = getComputedStyle(week);
+    const weekHeight = Math.round(week.getBoundingClientRect().height);
+    const columns = [...week.querySelectorAll(".marketing-day-column")].map((column) => ({
+      bg: getComputedStyle(column).backgroundColor,
+      height: Math.round(column.getBoundingClientRect().height),
+    }));
+    const checked = [...week.querySelectorAll(".marketing-day-column, .marketing-day-heading, .marketing-tile")];
+    const unevenBorders = checked.filter((node) => {
+      const style = getComputedStyle(node);
+      return (
+        new Set([style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth]).size > 1
+      );
+    }).length;
+    const offsetShadows = checked.filter((node) => {
+      const shadow = getComputedStyle(node).boxShadow;
+      if (!shadow || shadow === "none") return false;
+      // Strip color functions so only numeric lengths remain per shadow layer.
+      const stripped = shadow.replace(/(?:rgba?|oklab|oklch|color)\([^)]*\)/g, "");
+      return stripped.split(",").some((layer) => {
+        const lengths = layer.match(/-?\d+(?:\.\d+)?px/g) ?? [];
+        const [x, y] = lengths.slice(0, 2).map(parseFloat);
+        return Boolean(x || y);
+      });
+    }).length;
+    return {
+      columnGap: weekStyle.columnGap,
+      weekBg: weekStyle.backgroundColor,
+      weekHeight,
+      columns,
+      unevenBorders,
+      offsetShadows,
+    };
+  });
+  assert.equal(report.columnGap, "1px");
+  assert.equal(report.weekBg, cardEdge);
+  assert.equal(report.columns.length, 7);
+  for (const column of report.columns) {
+    assert.equal(column.bg, bgApp);
+    assert.ok(
+      Math.abs(column.height - report.weekHeight) <= 1,
+      JSON.stringify({ column, weekHeight: report.weekHeight }),
+    );
+  }
+  assert.equal(report.unevenBorders, 0);
+  assert.equal(report.offsetShadows, 0);
+});
+
+test("selected tile ring differs from hovered tile and shows focus ring on keyboard focus", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
+  const selected = card(page, /Example post 6 for/);
+  const other = card(page, /Example post 5 for/);
+  await selected.waitFor();
+  await other.waitFor();
+  await page.mouse.move(0, 0);
+  const [fg2, focusColor] = await Promise.all([tokenColor(page, "--fg-2"), tokenColor(page, "--focus")]);
+  const selectedShadow = await selected.evaluate((node) => getComputedStyle(node).boxShadow);
+  assert.ok(
+    selectedShadow.startsWith(`${fg2} 0px 0px 0px 2px inset`),
+    `expected 2px ${fg2} inset shadow, got: ${selectedShadow}`,
+  );
+  await other.hover();
+  const hoveredShadow = await other.evaluate((node) => getComputedStyle(node).boxShadow);
+  assert.notEqual(hoveredShadow, selectedShadow);
+  assert.match(hoveredShadow, /0px 0px 0px 1px inset/);
+
+  await page.keyboard.press("Shift");
+  await selected.focus();
+  await selected.evaluate((node) => {
+    for (const animation of node.getAnimations()) animation.finish();
+  });
+  const focusedShadow = await selected.evaluate((node) => getComputedStyle(node).boxShadow);
+  assert.ok(
+    focusedShadow.includes(focusColor) && focusedShadow.includes("0px 0px 0px 2px inset"),
+    `expected focus ring in ${focusColor}, got: ${focusedShadow}`,
+  );
+});
+
+test("at 1440×900 an 8-slide thumbnail strip ends on a whole thumbnail with no overlay cue", async (t) => {
+  const engine = controlRoomEngine();
+  const carousel = engine.posts.find((entry) => entry.id === id(6));
+  if (!carousel) throw Error("Missing fixture carousel");
+  carousel.media = [21, 22, 23, 24, 25, 26, 27, 28].map((sequence, index) => media(sequence, index + 1));
+  const page = await openMarketing(
+    t,
+    { name: "desktop", viewport: { width: 1440, height: 900 }, hasTouch: false },
+    engine,
+    `post=${id(6)}`,
+  );
+  const strip = workspace(page).locator("ol.marketing-thumbs");
+  await strip.getByRole("button", { name: "Show slide 8", exact: true }).waitFor();
+  const report = await strip.evaluate((thumbs) => {
+    const box = thumbs.getBoundingClientRect();
+    const style = getComputedStyle(thumbs);
+    const contentRight = box.left + thumbs.clientWidth - parseFloat(style.paddingRight);
+    const buttons = [...thumbs.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
+    const visible = buttons.filter((rect) => rect.left < box.left + thumbs.clientWidth - 0.5);
+    const lastVisible = visible.at(-1);
+    const straddles = buttons.some(
+      (rect) =>
+        (rect.left < box.left + thumbs.clientWidth && rect.right > box.left + thumbs.clientWidth) ||
+        (rect.left < box.left && rect.right > box.left),
+    );
+    return {
+      width: Math.round(box.width),
+      visibleCount: visible.length,
+      lastRight: lastVisible?.right ?? null,
+      contentRight,
+      straddles,
+      afterContent: getComputedStyle(thumbs, "::after").content,
+    };
+  });
+  assert.equal(report.width % 52, 0, JSON.stringify(report));
+  assert.ok(
+    report.visibleCount > 0 && report.lastRight !== null && report.lastRight <= report.contentRight + 0.5,
+    JSON.stringify(report),
+  );
+  assert.equal(report.straddles, false, JSON.stringify(report));
+  assert.equal(report.afterContent, "none");
+});
+
+test("docked captions clamp to 3 lines with Show more/less, while short, Feed and phone captions stay unclamped", async (t) => {
+  const longText = "Example practice teams tour the new office before deciding on a move. ".repeat(6).trim();
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 640 },
+  ]) {
+    await t.test(`long caption at ${viewport.width}×${viewport.height}`, async (t) => {
+      const engine = controlRoomEngine();
+      const carousel = engine.posts.find((entry) => entry.id === id(6));
+      if (!carousel) throw Error("Missing fixture carousel");
+      carousel.text.body = longText;
+      const page = await openMarketing(t, { name: "desktop", viewport, hasTouch: false }, engine, `post=${id(6)}`);
+      const body = workspace(page).locator(".v2-pane-body");
+      const clamped = await captionClamp(body);
+      assert.equal(clamped.clamp, "3");
+      assert.equal(clamped.overflowing, true);
+      const toggle = body.getByRole("button", { name: "Show more", exact: true });
+      await toggle.waitFor();
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      assert.equal(await toggle.getAttribute("aria-controls"), "marketing-caption-text");
+      const closedHeight = await body.locator(".marketing-caption").evaluate((node) => node.clientHeight);
+
+      await toggle.click();
+      const less = body.getByRole("button", { name: "Show less", exact: true });
+      await less.waitFor();
+      assert.equal(await less.getAttribute("aria-expanded"), "true");
+      const opened = await body.locator(".marketing-caption").evaluate((node) => ({
+        isOpen: node.classList.contains("is-open"),
+        height: node.clientHeight,
+        overflowing: node.scrollHeight > node.clientHeight + 1,
+      }));
+      assert.equal(opened.isOpen, true);
+      assert.ok(opened.height > closedHeight);
+      assert.equal(opened.overflowing, false);
+
+      await body.getByRole("button", { name: "Feed", exact: true }).click();
+      await body.locator(".marketing-fold-more").waitFor();
+      const feedCaption = await captionClamp(body);
+      assert.equal(feedCaption.clamp, "none");
+      assert.equal(await body.getByRole("button", { name: /^Show (more|less)$/ }).count(), 0);
+    });
+  }
+  await t.test("short caption has no toggle", async (t) => {
+    const page = await openMarketing(t, viewports[0], controlRoomEngine(), `post=${id(6)}`);
+    const body = workspace(page).locator(".v2-pane-body");
+    await body.locator(".marketing-caption").waitFor();
+    assert.equal(await body.getByRole("button", { name: /^Show (more|less)$/ }).count(), 0);
+  });
+  await t.test("phone sheet has no clamp", async (t) => {
+    const engine = controlRoomEngine();
+    const carousel = engine.posts.find((entry) => entry.id === id(6));
+    if (!carousel) throw Error("Missing fixture carousel");
+    carousel.text.body = longText;
+    const page = await openMarketing(t, viewports[1], engine, `post=${id(6)}`);
+    const body = workspace(page).locator(".v2-pane-body");
+    const state = await captionClamp(body);
+    assert.equal(state.clamp, "none");
+    assert.equal(await body.getByRole("button", { name: /^Show (more|less)$/ }).count(), 0);
+  });
+});
+
+test("desktop owner filter keeps All and Mine in the band and named owners in Filter with a removable chip", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
+  const scopeButtons = page.getByRole("group", { name: "Partner view" }).getByRole("button");
+  await scopeButtons.first().waitFor();
+  assert.deepEqual(await scopeButtons.allInnerTexts(), ["All", "Mine"]);
+  assert.equal(await page.locator(".marketing-scope").evaluate((node) => node.scrollWidth - node.clientWidth), 0);
+
+  await choosePartner(page, ownerB.name);
+  assert.equal(param(page, "partner"), ownerB.slug);
+  const removeChip = band(page).getByRole("button", { name: `Remove ${ownerB.name} filter`, exact: true });
+  await removeChip.waitFor();
+  assert.equal(await partnerButton(page, "All").getAttribute("aria-pressed"), "false");
+  assert.equal(await partnerButton(page, "Mine").getAttribute("aria-pressed"), "false");
+
+  await removeChip.click();
+  assert.equal(param(page, "partner"), null);
+  assert.equal(await partnerButton(page, "Mine").getAttribute("aria-pressed"), "true");
+  await removeChip.waitFor({ state: "detached" });
+
+  await page.getByRole("tab", { name: "Scorecard", exact: true }).click();
+  await band(page).getByRole("button", { name: "Filter", exact: true }).click();
+  await page
+    .getByRole("group", { name: "Partner", exact: true })
+    .getByRole("menuitemradio", { name: ownerB.name })
+    .waitFor();
+  await page.keyboard.press("Escape");
+});
+
+test("mobile warning shows its short label beside Filter without wrapping or overflow", async (t) => {
+  const engine = controlRoomEngine();
+  engine.socialAccounts = engine.socialAccounts.filter(({ connection }) => connection.state !== "expired");
+  engine.syncs = [sync("linkedin_chrome", "needs_sign_in"), sync("meta_insights", "ok")];
+  const page = await openMarketing(t, viewports[1], engine, "");
+  const warning = band(page).locator(".marketing-warning");
+  await warning.waitFor();
+  const report = await page.evaluate(() => {
+    const button = document.querySelector("#marketingBand .marketing-warning");
+    const short = button?.querySelector(".marketing-band-short");
+    const full = button?.querySelector(".marketing-band-label");
+    const strip = document.querySelector("#marketingBand .marketing-strip");
+    if (!button || !short || !full || !strip) throw Error("Missing mobile warning elements");
+    const box = button.getBoundingClientRect();
+    const bandRows = [...(document.getElementById("marketingBand")?.children ?? [])]
+      .filter((node) => node.checkVisibility())
+      .map((node) => node.getBoundingClientRect())
+      .sort((a, b) => a.top - b.top)
+      .reduce((rows, rect) => (rect.top >= rows.bottom - 1 ? { count: rows.count + 1, bottom: rect.bottom } : rows), {
+        count: 0,
+        bottom: Number.NEGATIVE_INFINITY,
+      }).count;
+    return {
+      shortVisible: short.checkVisibility(),
+      shortText: short.textContent,
+      fullClipPath: getComputedStyle(full).clipPath,
+      title: button.getAttribute("title"),
+      width: box.width,
+      height: box.height,
+      stripOverflow: strip.scrollWidth - strip.clientWidth,
+      bandRows,
+    };
+  });
+  assert.equal(report.shortVisible, true);
+  assert.equal(report.shortText, "LinkedIn sign-in");
+  assert.equal(report.fullClipPath, "inset(50%)");
+  assert.equal(report.title, "LinkedIn sync needs sign-in");
+  assert.ok(report.width >= 44 && report.height >= 44, JSON.stringify(report));
+  assert.ok(report.stripOverflow <= 0, JSON.stringify(report));
+  assert.ok(report.bandRows <= 3, JSON.stringify(report));
+});
+
+test("tile status tag is transparent with zero inline padding when color-assist is off", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
+  const tag = calendar(page).locator(".marketing-tile .v2-tag[data-status]").first();
+  await tag.waitFor();
+  const style = await tag.evaluate((node) => {
+    const s = getComputedStyle(node);
+    return { bg: s.backgroundColor, padStart: s.paddingInlineStart, padEnd: s.paddingInlineEnd };
+  });
+  assert.equal(style.bg, "rgba(0, 0, 0, 0)");
+  assert.equal(style.padStart, "0px");
+  assert.equal(style.padEnd, "0px");
+});
+
+test("review quick filter uses secondary styling and shows a warn glyph only when posts wait", async (t) => {
+  await t.test("waiting > 0", async (t) => {
+    const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
+    const button = band(page).getByRole("button", { name: "2 need approval", exact: true });
+    await button.waitFor();
+    assert.match(String(await button.getAttribute("class")), /\bv2-btn--secondary\b/);
+    const glyph = button.locator(".v2-status-glyph");
+    assert.equal(await glyph.count(), 1);
+    assert.equal(await glyph.getAttribute("data-status"), "warn");
+  });
+  await t.test("waiting === 0", async (t) => {
+    const engine = controlRoomEngine();
+    engine.posts = engine.posts.map((entry) => ({
+      ...entry,
+      status: "scheduled",
+      approved_latest: true,
+      paused_at: null,
+      visual_revisions: [],
+    }));
+    const page = await openMarketing(t, viewports[0], engine, "");
+    const button = band(page).getByRole("button", { name: "0 need approval", exact: true });
+    await button.waitFor();
+    assert.match(String(await button.getAttribute("class")), /\bv2-btn--secondary\b/);
+    assert.equal(await button.locator(".v2-status-glyph").count(), 0);
+  });
+});
+
+test("Queue passes axe with zero violations and no overflow across 1440, 1280×640 and 390 in light and dark", async (t) => {
+  const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 640 },
+    { width: 390, height: 844 },
+  ]) {
+    for (const theme of ["light", "dark"] as const) {
+      await t.test(`${viewport.width}×${viewport.height} ${theme}`, async (t) => {
+        const engine = controlRoomEngine();
+        const carousel = engine.posts.find((entry) => entry.id === id(6));
+        if (carousel)
+          carousel.text.body = "Example practice teams tour the new office before deciding. ".repeat(5).trim();
+        const page = await openMarketing(
+          t,
+          { name: `${viewport.width}`, viewport, hasTouch: viewport.width < 760 },
+          engine,
+          "",
+          [],
+          theme,
+        );
+        await calendar(page).waitFor();
+        assert.ok(await noOverflow(page), "no horizontal overflow");
+        await page.route("**/__axe.js", (route) => route.fulfill({ path: axePath, contentType: "text/javascript" }));
+        await page.addScriptTag({ url: `${new URL(page.url()).origin}/__axe.js` });
+        const violations = await page.evaluate<string[]>(
+          "axe.run().then((result) => result.violations.map(({ id }) => id))",
+        );
+        assert.deepEqual(violations, []);
+      });
+    }
+  }
+});
+
+test("the last day stays reachable beside a docked review at 1024px", async (t) => {
+  const layout = { name: "desktop", viewport: { width: 1024, height: 768 }, hasTouch: false };
+  const page = await openMarketing(t, layout, controlRoomEngine(), "");
+  await workspace(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
+  const sunday = page.locator(".marketing-day-column").last();
+  await sunday.scrollIntoViewIfNeeded();
+  const visible = await sunday.evaluate((day) => {
+    const scroll = day.closest(".marketing-week-scroll");
+    if (!scroll) throw Error("Missing week scroll area");
+    return day.getBoundingClientRect().right <= scroll.getBoundingClientRect().right + 1;
+  });
+  assert.ok(visible);
+});
+
+test("phone owner chip follows Filter and restores focus on removal", async (t) => {
+  const page = await openMarketing(t, viewports[1], controlRoomEngine(), "");
+  await choosePartner(page, ownerB.name);
+  const filter = band(page).getByRole("button", { name: "Filter", exact: true });
+  const remove = band(page).getByRole("button", { name: `Remove ${ownerB.name} filter`, exact: true });
+  await remove.waitFor();
+  assert.ok(
+    await remove.evaluate((button) => {
+      const filter = button.closest(".marketing-strip")?.querySelector('button[aria-haspopup="menu"]');
+      return filter && (filter.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    }),
+  );
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await remove.waitFor({ state: "detached" });
+  assert.ok(await filter.evaluate((button) => button === document.activeElement));
 });

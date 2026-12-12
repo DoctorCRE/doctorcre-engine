@@ -32,6 +32,7 @@ type PortalOptions = {
   closed?: boolean;
   recordedMarket?: boolean;
   websiteParity?: boolean;
+  overview?: boolean;
 };
 
 const originalCopy = "Review <space needs>\n  Space per operatory: 100–120 sq ft per operatory\n";
@@ -52,6 +53,7 @@ async function openPortal(
     closed = false,
     recordedMarket = true,
     websiteParity = false,
+    overview = false,
   }: PortalOptions = {},
 ) {
   const server = await startWorkerFixture({
@@ -152,6 +154,7 @@ async function openPortal(
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
         if (path === "/auth/session") return Response.json(session);
+        if (path === `/api/engine/deals/${dealId}/held-invoices`) return Response.json({ invoices: [], payments: [] });
         if (path === `${portalPath}/sharing/state`)
           return Response.json({
             portal_url: `${clientPortal}/deals/${dealId}`,
@@ -318,8 +321,12 @@ async function openPortal(
   const mode = fixture ? "fixture" : "live";
   const id = fixture ? "00000000-0000-4000-8000-000000000101" : dealId;
   await page.goto(`${server.origin}/deals?mode=${mode}&deal=${id}`);
-  await page.getByRole("tab", { name: "Client portal" }).click();
-  await page.getByRole("tabpanel", { name: "Client portal", exact: true }).waitFor();
+  if (overview) {
+    await page.getByRole("tab", { name: "Client portal" }).waitFor();
+  } else {
+    await page.getByRole("tab", { name: "Client portal" }).click();
+    await page.getByRole("tabpanel", { name: "Client portal", exact: true }).waitFor();
+  }
   return {
     page,
     grants,
@@ -334,6 +341,81 @@ async function openPortal(
     },
   };
 }
+
+for (const width of [1440, 390]) {
+  test(`Preview portal opens this deal as the sole enrolled contact directly from Overview at ${width}px`, async (t) => {
+    const { page, previews, grants } = await openPortal(t, { width, overview: true, url: null });
+    const preview = page.getByRole("button", { name: /^Preview portal/ });
+    await expect(preview).toBeInViewport();
+    await expect(page.locator("deal-client-portal-access")).toHaveCount(0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.screenshot({ path: `${shots}/portal-overview-${width}.png` });
+    const exchange = `${clientPortal}/preview/exchange`;
+    const context = page.context();
+    await context.route(exchange, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Broker preview</title>" }),
+    );
+    const [tab, post] = await Promise.all([
+      context.waitForEvent("page"),
+      context.waitForEvent("request", (request) => request.url() === exchange),
+      preview.click(),
+    ]);
+    await tab.waitForURL(exchange);
+    assert.equal(post.method(), "POST");
+    assert.equal(await post.headerValue("origin"), new URL(page.url()).origin);
+    assert.equal(post.postData(), `grant=${previewGrant}`);
+    assert.deepEqual(previews, [{ party: contactId }]);
+    assert.deepEqual(grants, []);
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  });
+}
+
+test("Preview portal lets the partner choose an enrolled contact and opens Manage when nobody is enrolled", async (t) => {
+  const { page, previews } = await openPortal(t, { width: 390, overview: true });
+  const preview = page.getByRole("button", { name: /^Preview portal/ });
+  const other = "00000000-0000-4000-8000-00000000c172";
+  let contacts = [
+    { party_id: contactId, name: "Example Contact", enrolled: true },
+    { party_id: other, name: "Second <Contact>", enrolled: true },
+    { party_id: marketId, name: "Not enrolled", enrolled: false },
+  ];
+  await page.route("**/client-portal/sharing/state", (route) => route.fulfill({ json: { contacts } }));
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: "Preview portal" });
+  await expect(dialog).toBeVisible();
+  await page.screenshot({ path: `${shots}/portal-contacts.png` });
+  await expect(dialog.getByRole("button", { name: /^View as/ })).toHaveCount(2);
+  assert.deepEqual(previews, []);
+  const context = page.context();
+  await expect.poll(() => context.pages().length).toBe(1);
+  await context.route(`${clientPortal}/preview/exchange`, (route) => route.fulfill({ body: "Preview" }));
+  const [tab] = await Promise.all([
+    context.waitForEvent("page"),
+    dialog.getByRole("button", { name: /^View as Second <Contact>/ }).click(),
+  ]);
+  await tab.waitForURL(`${clientPortal}/preview/exchange`);
+  assert.deepEqual(previews, [{ party: other }]);
+  await tab.close();
+  contacts = contacts.filter((contact) => !contact.enrolled);
+  await preview.click();
+  await expect(page.getByRole("tabpanel", { name: "Client portal" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Manage", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Add a contact to the portal to view it as them.")).toBeVisible();
+  assert.deepEqual(previews, [{ party: other }]);
+  await expect.poll(() => context.pages().length).toBe(1);
+});
+
+test("a failed portal lookup stays on the deal and never requests a grant", async (t) => {
+  const { page, previews } = await openPortal(t, { overview: true });
+  await page.route("**/client-portal/sharing/state", (route) => route.fulfill({ status: 503, json: {} }));
+  const preview = page.getByRole("button", { name: /^Preview portal/ });
+  await preview.click();
+  await expect(page.getByRole("alert")).toContainText("Could not open the preview");
+  await expect(preview).toBeEnabled();
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.context().pages().length).toBe(1);
+  assert.deepEqual(previews, []);
+});
 
 test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
   const { page, grants, previews } = await openPortal(t);
@@ -382,7 +464,7 @@ test("the client website opens unlocked and the portal copies its link and opens
   await portal.getByRole("button", { name: /^View as Example Updated Contact/ }).waitFor();
 });
 
-test("the portal shows its website as a preview card, Manage beside Client view, and shared files as picture cards", async (t) => {
+test("the portal shows its website as a preview card, Manage beside Shared items, and shared files as picture cards", async (t) => {
   for (const [width, height, theme] of [
     [1440, 772, "dark"],
     [1280, 640, "light"],
@@ -396,12 +478,13 @@ test("the portal shows its website as a preview card, Manage beside Client view,
       });
       await expect(card.locator(".deal-client-portal-site-shot")).toBeVisible();
       await expect(card).toContainText("Example Cedar Dental website");
-      const views = page.getByRole("group", { name: "Manage the portal or see the client view" });
-      await expect(views.getByRole("button")).toHaveText(["Manage", "Client view"]);
+      await expect(page.getByRole("button", { name: /^View as Example Contact/ })).toBeInViewport({ ratio: 1 });
+      const views = page.getByRole("group", { name: "Portal management" });
+      await expect(views.getByRole("button")).toHaveText(["Manage", "Shared items"]);
       await expect(views.getByRole("button", { name: "Manage" })).toHaveAttribute("aria-pressed", "true");
 
-      await views.getByRole("button", { name: "Client view" }).click();
-      const client = page.getByRole("region", { name: "Client view" });
+      await views.getByRole("button", { name: "Shared items" }).click();
+      const client = page.getByRole("region", { name: "Shared items" });
       await expect(client.getByText("Nothing shared yet.", { exact: true })).toBeVisible();
 
       const file = "00000000-0000-4000-8000-00000000f171";
@@ -423,9 +506,10 @@ test("the portal shows its website as a preview card, Manage beside Client view,
         }),
       );
       await views.getByRole("button", { name: "Manage" }).click();
-      await views.getByRole("button", { name: "Client view" }).click();
+      await views.getByRole("button", { name: "Shared items" }).click();
       const files = client.locator('[data-document-list="portal-shared"]');
       await expect(files).toHaveAttribute("data-document-view", "grid");
+      await expect(page.getByRole("button", { name: /^View as/ })).toHaveCount(0);
       await expect(files.locator(".deal-doc-thumb[data-kind='pdf']")).toBeVisible();
       await expect(files.getByRole("link", { name: "Example floor plan.pdf" })).toHaveAttribute(
         "href",

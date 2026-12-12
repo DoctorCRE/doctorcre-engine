@@ -189,6 +189,8 @@ test("DC-4 announces transmitted bytes and review and checks a staged upload wit
   const [upload] = uploads;
   assert.ok(upload);
   assert.equal(upload.body, pdf);
+  upload.upload.dispatchEvent(new window.ProgressEvent("progress", { lengthComputable: true, loaded: 25, total: 100 }));
+  assert.equal(status.textContent, "Uploading… 25%");
   upload.upload.dispatchEvent(new window.Event("load"));
   assert.equal(status.textContent, "Uploaded — checking file");
   upload.finish(202, { state: "checking" });
@@ -203,4 +205,42 @@ test("DC-4 announces transmitted bytes and review and checks a staged upload wit
   check.finish(201, { state: "in_review", upload_id: file });
   assert.equal(status.textContent, "In review");
   assert.equal(document.querySelector("article a")?.textContent, "Download your upload");
+});
+
+test("requests name the accepted types and due day, and preview files and uploads never use client routes", (t) => {
+  const data = {
+    deal,
+    preview: true,
+    writable: false,
+    csrf: null,
+    requests: [
+      {
+        id: key,
+        label: "Example request",
+        due_on: "2030-01-02",
+        requested_by: "Example Broker",
+        state: "requested",
+        accepted_types: ["application/pdf"],
+        review_note: "Send the signed page",
+        upload: { id: file, state: "needs_reupload" },
+      },
+    ],
+    documents: [
+      { release_id: file, label: "Example plan", version_at: "2030-01-02", thumbnail_url: `/preview/files/${file}` },
+      { release_id: key, label: "Other plan", version_at: "2030-01-02", thumbnail_url: `/files/${key}` },
+    ],
+  };
+  const { document } = portalDom(t, documentsSection(data), base);
+  assert.equal(document.querySelector("time")?.textContent, "Wednesday, Jan 2");
+  assert.match(document.querySelector("article")?.textContent ?? "", /Needs re-upload/);
+  assert.match(document.querySelector("label")?.textContent ?? "", /PDF/);
+  assert.equal(document.querySelector("form")?.getAttribute("action"), `/preview/deals/${deal}/requests/${key}/upload`);
+  assert.equal(document.querySelector("input")?.disabled, true);
+  const closed = portalDom(t, documentsSection({ ...data, preview: false }), base).document;
+  assert.equal(closed.querySelector("input")?.disabled, true);
+  assert.match(closed.body.textContent ?? "", /deal is closed/);
+  assert.deepEqual(
+    [...document.images].map((image) => image.getAttribute("src")),
+    [`/preview/files/${file}`],
+  );
 });

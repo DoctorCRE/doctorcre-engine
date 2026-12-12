@@ -154,6 +154,79 @@ test(
 );
 
 test(
+  "B5 Knowledge lines up mixed review evidence and fits eight shelves above three reviews",
+  spatial,
+  async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    const shelves = [
+      "Lease terms",
+      "Vendors",
+      "Deal analysis",
+      "Workflows",
+      "Sources",
+      "Rules and lessons",
+      "Market notes",
+    ];
+    const sample = shelves.map((category, index) => ({
+      ...knowledgeLibrary[index],
+      title: `Example revision ${index + 1}`,
+      category_group: category,
+      status: "approved",
+      current: true,
+      due_on: ["2026-12-01", "2026-12-03", null][index] ?? null,
+      stale_reasons: index < 3 ? [index === 2 ? "geography_changed" : "check_due"] : [],
+    }));
+    await browser.addInitScript(
+      (rows) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions: rows })),
+      sample,
+    );
+    for (const viewport of [{ width: 1280, height: 640 }, ...computerSizes.slice(-2)]) {
+      await browser.setViewport(viewport);
+      await app.open("/knowledge");
+      await expect(browser.locator(".knowledge-tiles button")).toHaveCount(8);
+      await expect(browser.locator("#knowledgeDue + .knowledge-list button")).toHaveCount(3);
+      await settled(browser);
+      const fit = await browser.evaluate(() => {
+        const tiles = [...document.querySelectorAll(".knowledge-tile")];
+        const rows = [...document.querySelectorAll("#knowledgeDue + .knowledge-list button")];
+        const bounds = (selector: string) =>
+          rows.flatMap((row) => [...row.querySelectorAll(selector)].map((node) => node.getBoundingClientRect()));
+        const scroller = document.querySelector(".knowledge-rows")?.getBoundingClientRect();
+        const separators = rows.slice(1).map((row) => {
+          const box = row.getBoundingClientRect();
+          const rule = getComputedStyle(row.parentElement ?? row, "::before");
+          return [box.left + parseFloat(rule.left), box.right - parseFloat(rule.right), rule.height];
+        });
+        return {
+          tileLeft: tiles[0]?.getBoundingClientRect().left ?? 0,
+          tileRight: Math.max(...tiles.map((tile) => tile.getBoundingClientRect().right)),
+          separators,
+          evidence: bounds(".knowledge-row-version").map((box) => box.left),
+          deadlines: bounds(".knowledge-due").map((box) => box.right),
+          heights: rows.map((row) => row.getBoundingClientRect().height),
+          allVisible: [...tiles, ...rows].every((node) => {
+            const box = node.getBoundingClientRect();
+            return scroller && box.top >= scroller.top && box.bottom <= scroller.bottom;
+          }),
+        };
+      });
+      expect(fit.allVisible).toBe(true);
+      expect(fit.evidence.length).toBe(3);
+      expect(Math.max(...fit.evidence) - Math.min(...fit.evidence)).toBeLessThanOrEqual(1);
+      expect(fit.deadlines.length).toBe(2);
+      expect(Math.max(...fit.deadlines) - Math.min(...fit.deadlines)).toBeLessThanOrEqual(1);
+      for (const [left, right, height] of fit.separators) {
+        expect(Math.abs(Number(left) - fit.tileLeft)).toBeLessThanOrEqual(1);
+        expect(Math.abs(Number(right) - fit.tileRight)).toBeLessThanOrEqual(1);
+        expect(height).toBe("1px");
+      }
+      expect(Math.min(...fit.heights)).toBeGreaterThanOrEqual(52);
+      expect(Math.max(...fit.heights)).toBeLessThanOrEqual(56);
+    }
+  },
+);
+
+test(
   "B5 Knowledge opens a linked revision beside its row and Close returns to that row",
   spatial,
   async ({ app, browser }) => {
@@ -369,6 +442,10 @@ test("B5 Knowledge reads top to bottom on a phone and a small touch screen", spa
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(list)}`;
     expect(list.sideways, report).toBeLessThanOrEqual(0);
     expect(list.barRows, report).toBe(1);
+    if (viewport.width <= 390) {
+      expect(Math.abs(list.searchGap - 8), report).toBeLessThanOrEqual(1);
+      expect(list.searchCenters, report).toBeLessThanOrEqual(1);
+    }
     expect(list.clipped, report).toEqual([]);
     expect(list.small, report).toEqual([]);
     // The last revision scrolls clear of the bottom menu, even on a turned phone.
@@ -618,6 +695,9 @@ function knowledgePhone(browser: Browser) {
     const covers = [...document.querySelectorAll(".app-layout-bottom, nav[aria-label]")]
       .filter((node) => getComputedStyle(node).position === "fixed")
       .map((node) => node.getBoundingClientRect().top);
+    const bar = main?.querySelector(".knowledge-bar") ?? tabs;
+    const search = bar?.querySelector(".knowledge-search input")?.getBoundingClientRect() ?? new DOMRect();
+    const count = bar?.querySelector(".knowledge-count")?.getBoundingClientRect() ?? new DOMRect();
     const coarse = matchMedia("(pointer: coarse)").matches;
     const controls = [
       ...(tabs?.querySelectorAll("button, input, select") ?? []),
@@ -630,6 +710,8 @@ function knowledgePhone(browser: Browser) {
           .filter(visible)
           .map((node) => Math.round(node.getBoundingClientRect().top)),
       ).size,
+      searchGap: count.left - search.right,
+      searchCenters: Math.abs((count.top + count.bottom - search.top - search.bottom) / 2),
       sheet,
       docked: Boolean(main?.querySelector("aside.knowledge-detail")?.checkVisibility()),
       headingTop: Math.round(heading?.top ?? -1),

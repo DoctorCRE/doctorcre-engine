@@ -186,7 +186,7 @@ export function mountSingleKeySetting(root: Document) {
   const hint = root.createElement("span");
   hint.className = "setting-hint";
   hint.id = "singleKeySettingHint";
-  hint.textContent = "Letters such as J and K act alone · Applies on this device";
+  hint.textContent = "Use J or K alone on this device";
   text.append(name, hint);
   const control = root.createElement("input");
   control.type = "checkbox";

@@ -1,13 +1,17 @@
 import type { Child, dom } from "./dom.ts";
 import {
   type Camp,
+  edgeEnd,
+  fanAnchors,
   fanPaths,
   LENS_CAP,
   type Lens,
   type LensCard,
   type LensNode,
   type Point,
+  pathTag,
   type WarmPath,
+  wirePath,
 } from "./relationship-lens.ts";
 
 type Dom = Pick<ReturnType<typeof dom>, "el" | "svg">;
@@ -81,6 +85,7 @@ function lensSide(dom: Dom, side: Side, cards: LensCard[], expanded: boolean, no
               card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
             );
             button.dataset.wire = card.wire;
+            button.dataset.directed = String(card.directed);
             return el("li", null, button);
           }),
         ),
@@ -98,9 +103,15 @@ function railArrow(el: Dom["el"], glyph: string, text: string) {
   return [el("span", { "aria-hidden": "true" }, glyph), el("span", { class: "sr-only" }, ` ${text} `)];
 }
 
-function renderPath(el: Dom["el"], centre: LensNode, path: WarmPath, active: boolean) {
+function renderPath(dom: Dom, centre: LensNode, path: WarmPath, active: boolean) {
+  const { el, svg } = dom;
   const button = (node: LensNode) =>
-    el("button", { class: "rel-path-node", type: "button", "data-node": node.id }, el("span", null, node.name));
+    el(
+      "button",
+      { class: "rel-path-node", type: "button", "data-node": node.id },
+      nodeGlyph(node.kind, svg),
+      el("span", null, node.name),
+    );
   const track =
     path.shape === "fork"
       ? [
@@ -115,17 +126,12 @@ function renderPath(el: Dom["el"], centre: LensNode, path: WarmPath, active: boo
           button(path.target),
         ]
       : path.chain.map((node) => [railArrow(el, "→", "to"), button(node)]);
-  const tag = path.offered
-    ? "Introduction on offer"
-    : path.shape === "fork"
-      ? `${path.routes} routes`
-      : `${path.hops} hops`;
   return el(
     "li",
     { class: active ? "rel-path is-active" : "rel-path", "data-shape": path.shape },
     el("span", { class: "rel-path-start" }, centre.name),
     track,
-    el("span", { class: "v2-tag rel-path-tag" }, tag),
+    el("span", { class: "v2-tag rel-path-tag" }, pathTag(path)),
   );
 }
 
@@ -194,31 +200,33 @@ export function renderLens(
   return el(
     "div",
     { class: "rel-lens", "data-view": "lens" },
-    el(
-      "nav",
-      { class: "rel-trail", "aria-label": "Trail" },
-      el(
-        "ol",
-        { role: "list" },
-        trail.map(({ id, name }, index) => [
-          index ? el("li", { "aria-hidden": "true" }, "→") : null,
+    trail.length > 1
+      ? el(
+          "nav",
+          { class: "rel-trail", "aria-label": "Trail" },
           el(
-            "li",
-            null,
-            el(
-              "button",
-              {
-                class: "rel-crumb",
-                type: "button",
-                "data-crumb": id,
-                "aria-current": id === centre.id ? "location" : null,
-              },
-              el("span", { class: "rel-crumb-name" }, name),
-            ),
+            "ol",
+            { role: "list" },
+            trail.map(({ id, name }, index) => [
+              index ? el("li", { "aria-hidden": "true" }, "→") : null,
+              el(
+                "li",
+                null,
+                el(
+                  "button",
+                  {
+                    class: "rel-crumb",
+                    type: "button",
+                    "data-crumb": id,
+                    "aria-current": id === centre.id ? "location" : null,
+                  },
+                  el("span", { class: "rel-crumb-name" }, name),
+                ),
+              ),
+            ]),
           ),
-        ]),
-      ),
-    ),
+        )
+      : null,
     grid,
     el(
       "section",
@@ -228,7 +236,7 @@ export function renderLens(
         ? el(
             "ol",
             { role: "list" },
-            paths.map((path) => renderPath(el, centre, path, focus === centre.id && path.target.id === previous)),
+            paths.map((path) => renderPath(dom, centre, path, focus === centre.id && path.target.id === previous)),
           )
         : el("p", { class: "rel-path-empty" }, "No warm paths beyond direct connections"),
     ),
@@ -351,46 +359,49 @@ function visibleAnchor(node: HTMLElement, grid: DOMRect, edge: "left" | "right")
   return { node, point: { x: box[edge] - grid.left, y: y - grid.top } };
 }
 
-function drawFan(
-  svg: Dom["svg"],
-  anchor: Point,
-  ends: Wire[],
-  centre: string | undefined,
-  previous: string | undefined,
-  inbound: boolean,
-) {
-  return fanPaths(
-    anchor,
-    ends.map(({ point }) => point),
-  ).map((d, index) => {
-    const wire = ends[index];
-    const id = wire?.node.dataset.node;
-    return svg("path", {
-      d,
-      class: id === previous ? "rel-edge is-active" : "rel-edge",
-      "data-edge": wire?.node.dataset.wire ?? "connection",
-      "data-edge-from": inbound ? id : centre,
-      "data-edge-to": inbound ? centre : id,
-    });
-  });
-}
-
 export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
   const wires = grid.querySelector(".rel-lens-wires");
-  const centre = grid.querySelector<HTMLElement>(".rel-lens-centre");
-  const focus = centre?.querySelector<HTMLElement>(".rel-lens-focus");
-  if (!wires || !centre || !focus) return;
+  const focus = grid.querySelector<HTMLElement>(".rel-lens-focus");
+  if (!wires || !focus) return;
   const frame = grid.getBoundingClientRect();
-  const box = centre.getBoundingClientRect();
-  const y = (box.top + box.bottom) / 2 - frame.top;
+  const card = focus.getBoundingClientRect();
+  const centreId = focus.dataset.node;
+  const previous = grid.dataset.previous;
   wires.replaceChildren(
     ...[true, false].flatMap((inbound) => {
       const side = inbound ? "in" : "out";
       const ends = [...grid.querySelectorAll<HTMLElement>(`[data-side="${side}"] .rel-node`)]
         .map((node) => visibleAnchor(node, frame, inbound ? "right" : "left"))
         .filter((wire) => wire !== null);
-      const x = (inbound ? box.left : box.right) - frame.left;
-      return drawFan(svg, { x, y }, ends, focus.dataset.node, grid.dataset.previous, inbound);
+      const anchors = fanAnchors(
+        {
+          x: (inbound ? card.left : card.right) - frame.left,
+          top: card.top - frame.top,
+          bottom: card.bottom - frame.top,
+        },
+        ends.length,
+      );
+      return ends.flatMap((wire, index) => {
+        const anchor = anchors[index];
+        if (!anchor) return [];
+        const id = wire.node.dataset.node;
+        const active = id === previous;
+        const directed = wire.node.dataset.directed === "true";
+        return [
+          svg("path", {
+            d: wirePath(anchor, wire.point),
+            class: active ? "rel-edge is-active" : "rel-edge",
+            "data-edge": wire.node.dataset.wire ?? "connection",
+            "data-edge-from": inbound ? id : centreId,
+            "data-edge-to": inbound ? centreId : id,
+          }),
+          svg("path", {
+            d: edgeEnd(inbound ? anchor : wire.point, directed),
+            class: active ? "rel-edge-end is-active" : "rel-edge-end",
+            "data-edge-end": directed ? "arrow" : "dot",
+          }),
+        ];
+      });
     }),
   );
 }
