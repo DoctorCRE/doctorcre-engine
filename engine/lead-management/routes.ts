@@ -14,6 +14,7 @@ import {
 import {
 	EMAIL_VERIFIER_PROVIDERS,
 	type EmailVerifierProvider,
+	LEAD_HUB_CATEGORIES_V2_VERSION,
 	LEAD_PROFILE_V2_VERSION,
 } from "../../shared/lead-management-wire.ts";
 import { Refusal, refuse } from "../answer.ts";
@@ -132,12 +133,29 @@ function profileId(c: LeadContext) {
 	return id.data;
 }
 
-leadManagement.get("/lead-management/categories", (c) => read(c, categories));
-leadManagement.get("/lead-management/candidates", async (c) => {
-	const query = candidateQuery.safeParse(c.req.query());
+leadManagement.get("/lead-management/categories", (c) => {
+	const contract = z
+		.literal(LEAD_HUB_CATEGORIES_V2_VERSION)
+		.safeParse(c.req.query("contract"));
+	if (!contract.success) return read(c, (tx) => categories(tx));
+	return read(c, (tx) => categories(tx, contract.data));
+});
+async function readCandidates(
+	c: LeadContext,
+	query: ReturnType<typeof candidateQuery.safeParse>,
+) {
 	if (!query.success) return c.json({ error: "invalid_query" }, 400);
 	return read(c, (tx) => candidates(tx, query.data));
-});
+}
+leadManagement.get("/lead-management/candidates", (c) =>
+	readCandidates(c, candidateQuery.safeParse(c.req.query())),
+);
+leadManagement.post("/lead-management/candidates/search", async (c) =>
+	readCandidates(
+		c,
+		candidateQuery.safeParse(await c.req.json().catch(() => undefined)),
+	),
+);
 leadManagement.get("/lead-management/profile/:id", (c) => {
 	const id = profileId(c);
 	const contract = z

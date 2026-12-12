@@ -8,19 +8,21 @@ import {
   type EmailCheckStatus,
   type EmailVerifierSummary,
   LEAD_CAMPAIGN_SCORECARD_VERSION,
-  LEAD_HUB_CATEGORIES_VERSION,
+  LEAD_HUB_CATEGORIES_V2_VERSION,
   LEAD_PLAY_CATEGORIES,
   LEAD_PROFILE_V2_VERSION,
   LEAD_PROFILE_VERSION,
   LEAD_SOPS_VERSION,
   LEAD_VERTICALS,
+  type LEASE_RENEWAL_WINDOW,
   type LeadCampaignScorecard,
   type LeadEnrolledBy,
-  type LeadHubCategories,
+  type LeadHubCategoriesV2,
   type LeadPlayCategory,
   type LeadProfileV2,
   type LeadSops,
   type LeadVertical,
+  type LeaseBucket,
   OUTREACH_HARD_CAP,
   OUTREACH_SEND_STATUSES,
   SOP_IDS,
@@ -50,10 +52,11 @@ const tileCounts = {
   lease_24m: count,
 };
 
-const leadHubCategoriesSchema: z.ZodType<LeadHubCategories> = z.strictObject({
-  schema_version: z.literal(LEAD_HUB_CATEGORIES_VERSION),
+const leadHubCategoriesSchema: z.ZodType<LeadHubCategoriesV2> = z.strictObject({
+  schema_version: z.literal(LEAD_HUB_CATEGORIES_V2_VERSION),
   categories: z.array(z.strictObject({ play_category: leadPlayCategorySchema, ...tileCounts })),
   associate_verticals: z.array(z.strictObject({ vertical: leadVerticalSchema, ...tileCounts })),
+  lease_renewal_24m: z.strictObject(tileCounts),
 });
 
 const enrolledBy: z.ZodType<LeadEnrolledBy> = z.strictObject({
@@ -203,13 +206,25 @@ const candidateSchema = z.object({
   practice_name: z.string().nullable(),
   county: z.string().nullable(),
   state: z.string().nullable(),
+  play_category: leadPlayCategorySchema,
   vertical: leadVerticalSchema,
+  estimated_lease_on: date.nullable(),
   action_channel: actionChannelSchema,
   email_status: emailCheckStatusSchema,
   enrolled_by: enrolledBy.nullable().default(null),
 });
 const candidatePage = z.object({ candidates: z.array(candidateSchema), next_cursor: z.string().nullable() });
 export type Candidate = z.infer<typeof candidateSchema>;
+type ProspectQuery = {
+  q?: string | undefined;
+  county?: string | undefined;
+  vertical?: LeadVertical | undefined;
+  email_status?: EmailCheckStatus | undefined;
+  action_channel?: ActionChannel | undefined;
+  lease_window?: LeaseBucket | typeof LEASE_RENEWAL_WINDOW | undefined;
+  play?: LeadPlayCategory | undefined;
+  cursor?: string | undefined;
+};
 
 const sequenceList = z.object({
   sequences: z.array(
@@ -381,8 +396,8 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       throw new Error("The Engine declined this request. Check the selections and try again.");
     throw new Error("Lead Management is temporarily unavailable.");
   }
-  async function read<Data>(path: string, schema: z.ZodType<Data>, signal: AbortSignal) {
-    const response = await send(path, { signal });
+  async function read<Data>(path: string, schema: z.ZodType<Data>, signal: AbortSignal, init?: RequestInit) {
+    const response = await send(path, { ...init, signal });
     return schema.parse(await response.json());
   }
   function post(path: string, payload: unknown) {
@@ -400,8 +415,14 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     });
   }
   return {
-    categories: (signal: AbortSignal) => read("/categories", leadHubCategoriesSchema, signal),
-    candidates: (params: URLSearchParams, signal: AbortSignal) => read(`/candidates?${params}`, candidatePage, signal),
+    categories: (signal: AbortSignal) =>
+      read(`/categories?contract=${LEAD_HUB_CATEGORIES_V2_VERSION}`, leadHubCategoriesSchema, signal),
+    candidates: (query: ProspectQuery, signal: AbortSignal) =>
+      read("/candidates/search", candidatePage, signal, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(query),
+      }),
     profile: (id: string, signal: AbortSignal) =>
       read(`/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}`, leadProfileSchema, signal),
     sops: (signal: AbortSignal) => read("/sops", leadSopsSchema, signal),
