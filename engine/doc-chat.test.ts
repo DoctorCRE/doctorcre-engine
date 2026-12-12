@@ -23,7 +23,7 @@ import { docFileBytes, docFilingTask } from "./doc-file-binding.ts";
 import { docLinkOwnerTransaction, withDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork, finishDocTurn, retryDocTurnFresh } from "./doc-queue.ts";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, copyTest, readSchema } from "./test-copy.ts";
 import {
 	addApprovals,
 	answeredProposal,
@@ -2750,11 +2750,14 @@ for (const kind of [
 				);
 			} else {
 				const privateMail = await replyEmail();
-				revoked = randomUUID();
-				const source = await approveContinuityKnowledge(revoked, 1, {
-					activity: privateMail,
-					title: label,
-				});
+				const item = randomUUID();
+				revoked = item;
+				const source = await approveOnSharedMail(db, privateMail, () =>
+					approveContinuityKnowledge(item, 1, {
+						activity: privateMail,
+						title: label,
+					}),
+				);
 				assert.partialDeepStrictEqual(
 					await read("search_knowledge", { query: label }),
 					{

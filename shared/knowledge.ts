@@ -87,6 +87,51 @@ export type KnowledgeList = {
 	revisions: KnowledgeRevision[];
 	town_confirmations?: KnowledgeTownReview[] | undefined;
 };
+export type KnowledgeRecheckFocus =
+	| "lender"
+	| "market"
+	| "vendor"
+	| "term"
+	| "office";
+
+export type KnowledgeRefreshCorrection = KnowledgeRevisionKey & {
+	status: "draft" | "proposed";
+	title: string;
+	source_observed_on: string | null;
+};
+
+export type KnowledgeRefreshFact = KnowledgeRevisionKey & {
+	title: string;
+	kind: string;
+	focus: KnowledgeRecheckFocus;
+	question: string;
+	due_on: string | null;
+	stale_reasons: string[];
+	corrections: KnowledgeRefreshCorrection[];
+	workflows: { workflow_id: string; title: string }[];
+};
+
+export type KnowledgeRefreshGroup = {
+	source: {
+		key: string;
+		kind: "locator" | "document" | "email" | "deal";
+		locator: string | null;
+		observed_on: string | null;
+	};
+	facts: KnowledgeRefreshFact[];
+};
+
+export type KnowledgeRefreshSuperseded = KnowledgeRevisionKey & {
+	title: string;
+	superseded_by: KnowledgeRevisionKey & { title: string };
+	sources: KnowledgeSource[];
+};
+
+export type KnowledgeRefresh = {
+	groups: KnowledgeRefreshGroup[];
+	superseded: KnowledgeRefreshSuperseded[];
+};
+
 export type KnowledgeRevisionDetail = {
 	revision: KnowledgeRevision & { latest_version: number };
 };
