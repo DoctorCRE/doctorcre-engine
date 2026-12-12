@@ -271,6 +271,7 @@
 		"engine/next-steps-meeting.test.ts": 1273,
 		"engine/next-steps.test.ts": 6140,
 		"engine/old-record-names.test.ts": 280,
+		"engine/option-comparison.test.ts": 40,
 		"engine/ontology/catalog.test.ts": 5876,
 		"engine/ontology/connections.test.ts": 2648,
 		"engine/ontology/open-deals.test.ts": 679,

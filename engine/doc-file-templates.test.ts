@@ -572,6 +572,95 @@ test("Excel drafting returns a formula refusal without staging and serves the su
 	);
 });
 
+test("Excel comparison drafting fills computed cells, blanks unknown costs and keeps formulas", async () => {
+	const {
+		ref: { id: dealId },
+	} = await sharedDeal("Example comparison deal");
+	const { files, bindings } = bucketMemory();
+	const key = "example_comparison";
+	await recordTemplate(
+		files,
+		key,
+		workbook(),
+		{
+			cells: {
+				"lease_a.scheduledBaseRent": { cell: "B4" },
+				"lease_a.opex": { cell: "B5" },
+				"lease_a.total_cost": { cell: "B6" },
+			},
+		},
+		"xlsx",
+	);
+	const comparison = {
+		horizon_months: 12,
+		options: [
+			{
+				id: "lease_a",
+				label: "Example lease",
+				kind: "lease",
+				relocates: false,
+				filed: {
+					rentableSf: 2000,
+					rentBasis: "nnn",
+					baseRentPerSfYr: 30,
+					nnnPerSfYr: null,
+					escalationPct: 0,
+					freeRentMonths: 2,
+					tiPerSf: 0,
+					termMonths: 12,
+					occupancyStart: null,
+					purchasePrice: null,
+				},
+				assumptions: {
+					approved: true,
+					relocationCost: null,
+					financing: null,
+					closingCostPct: null,
+					ownerOpexPerSfYr: null,
+					exitAppreciationPctYr: null,
+					sellingCostPct: null,
+				},
+			},
+		],
+	};
+	assert.equal(
+		fileTemplateInput.safeParse({
+			template_key: key,
+			deal_id: dealId,
+			comparison: {
+				...comparison,
+				options: [...comparison.options, ...comparison.options],
+			},
+		}).success,
+		false,
+	);
+	const input = fileTemplateInput.parse({
+		template_key: key,
+		deal_id: dealId,
+		comparison,
+	});
+	const turnId = randomUUID();
+	const artifact = await draftFromFileTemplate(readAsOwner, input, {
+		turnId,
+		bindings,
+		state: {},
+		canReadDeal: () => true,
+		missingRules: async () => [],
+	});
+	assert.ok("kind" in artifact);
+	const staged = files.get(`doc-skills/${turnId}/${artifact.sha256}`);
+	assert.ok(staged);
+	const sheet = (
+		await openXmlPart(
+			openXmlPackage(staged.data)?.get("xl/worksheets/sheet.xml"),
+		)
+	).toString();
+	assert.match(sheet, /<c r="B4" s="1"><v>60000<\/v><\/c>/);
+	assert.match(sheet, /<c r="B5"\/>/);
+	assert.match(sheet, /<c r="B6"\/>/);
+	assert.match(sheet, /<f>SUM\(B4:B9\)<\/f>/);
+});
+
 async function localTemplateFixture({ inaccessible = false } = {}) {
 	await addApprovals();
 	await seedLoiDocumentKind();
