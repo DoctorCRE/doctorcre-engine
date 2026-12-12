@@ -2,24 +2,149 @@
 @import url("/css/tokens.css");
 @import url("/css/scroll-motion.css");
 
-.has-app-layout dialog.quick-switcher { width: min(580px, calc(100vw - 24px)); max-height: min(680px, calc(100dvh - 48px)); padding: 0; color: var(--fg); background: var(--surface-1); border: 1px solid var(--hairline-strong); border-radius: var(--radius-3); box-shadow: var(--shadow-overlay); }
+.has-app-layout dialog.quick-switcher {
+  box-sizing: border-box;
+  width: min(580px, calc(100vw - 24px));
+  max-width: none;
+  max-height: min(640px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-3);
+  box-shadow: var(--shadow-overlay);
+}
 .quick-switcher::backdrop { background: var(--scrim); }
-.quick-switcher-content { padding: var(--space-4); font-family: var(--font-text); }
-.quick-switcher header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
-.quick-switcher h2 { margin: 0; font-size: var(--font-size-3); }
-.quick-switcher input { box-sizing: border-box; width: 100%; margin-top: var(--space-3); min-height: 48px; padding: var(--space-3); font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--field-border); border-radius: var(--radius-2); }
-.quick-switcher button { min-height: var(--touch); padding: var(--space-1) var(--space-3); font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--hairline-strong); border-radius: var(--radius-2); }
-.quick-switcher :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-.quick-switcher [role="listbox"] { list-style: none; padding: 0; margin: var(--space-2) 0; max-height: 42dvh; overflow: auto; }
-.quick-switcher [role="listbox"] fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
-.quick-switcher [role="listbox"] h3, .quick-switcher [role="listbox"] legend { margin: var(--space-3) var(--space-3) var(--space-1); font-size: var(--font-size-small); font-weight: 600; color: var(--fg-muted); }
-.quick-switcher [role="option"] { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3); min-height: var(--touch); box-sizing: border-box; cursor: pointer; border-radius: var(--radius-2); }
-.quick-switcher [role="option"] span { overflow-wrap: anywhere; }
-.quick-switcher [aria-selected="true"] { background: var(--surface-3); outline: 1px solid var(--hairline-strong); outline-offset: -1px; }
-.quick-switcher small, .quick-switcher footer, .quick-switcher [role="status"] { color: var(--fg-muted); }
-.quick-switcher small { flex-shrink: 0; }
-.quick-switcher footer { font-size: var(--font-size-small); }
-.quick-switcher a { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--fg); }
+.quick-switcher-content {
+  display: flex;
+  flex-direction: column;
+  max-height: min(638px, calc(100dvh - 34px));
+  font: var(--font-size-body)/var(--leading-body) var(--font-text);
+}
+.quick-switcher header, .quick-switcher footer, .quick-switcher-status, .quick-switcher-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.quick-switcher header { padding: var(--space-3) var(--space-3) var(--space-2); }
+.quick-switcher-field {
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-2);
+  background: var(--surface-2);
+}
+.quick-switcher-field:focus-within { border-color: var(--focus-ring); }
+.quick-switcher input {
+  width: 100%;
+  min-width: 0;
+  min-height: max(38px, var(--touch));
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  outline: none;
+}
+.quick-switcher input::placeholder { color: var(--fg-muted); opacity: 1; }
+.quick-switcher button {
+  display: inline-grid;
+  place-items: center;
+  min-height: var(--touch);
+  min-width: var(--touch);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+.quick-switcher :is(button, a, [role="option"]):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
+.quick-switcher :is(button, a):hover { background: var(--selected); color: var(--fg); }
+.quick-switcher-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--font-size-small);
+}
+.quick-switcher button[aria-pressed="true"] { color: var(--accent-ink); background: var(--selected); }
+.quick-switcher-status {
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-4);
+  border-top: 1px solid var(--hairline);
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+}
+.quick-switcher-status p { margin: 0; }
+.quick-switcher [role="listbox"] {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-2) var(--space-2);
+}
+.quick-switcher-group { min-width: 0; margin: 0; border: 0; padding: 0; }
+.quick-switcher-group legend {
+  padding: 0;
+  margin: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+}
+.quick-switcher [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: max(36px, var(--touch));
+  padding: var(--space-1) var(--space-2);
+  box-sizing: border-box;
+  cursor: pointer;
+  border-radius: var(--radius-2);
+}
+.quick-switcher-label { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: var(--font-weight-medium); }
+.quick-switcher [aria-selected="true"] { background: var(--selected); outline: 1px solid var(--hairline-strong); outline-offset: -1px; }
+.quick-switcher [aria-selected="true"] svg { color: var(--accent-ink); }
+.quick-switcher :is(small, footer, svg) { color: var(--fg-muted); }
+.quick-switcher small { flex: none; font-size: var(--font-size-small); }
+.quick-switcher svg { display: block; flex: none; width: 16px; height: 16px; }
+.quick-switcher-icon { display: inline-flex; flex: none; }
+.quick-switcher footer {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--hairline);
+  font-size: var(--font-size-small);
+}
+.quick-switcher a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--touch);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-2);
+  color: var(--fg);
+  text-decoration: none;
+}
+.quick-switcher-keys { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.quick-switcher-keys span { white-space: nowrap; }
+.quick-switcher kbd {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-1);
+  background: var(--surface-2);
+  font: inherit;
+}
+@media (pointer: coarse) {
+  .quick-switcher-filters button { padding-inline: var(--space-1); }
+  .quick-switcher-keys { display: none; }
+}
 
 /* ------------------------------------------------------------- keyboard shortcuts list ('?') */
 .has-app-layout dialog.keyboard-shortcuts, dialog.keyboard-shortcuts { box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-height: min(680px, calc(100dvh - 48px)); padding: var(--space-4); overflow: auto; color: var(--fg); background: var(--surface-1); border: 1px solid var(--hairline-strong); border-radius: var(--radius-3); box-shadow: var(--shadow-overlay); font-family: var(--font-text); }
