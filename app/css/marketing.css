@@ -410,6 +410,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 .marketing-ad-toolbar > .marketing-actions { margin-inline-start: auto; }
 @media (max-width: 420px) {
   .marketing-ad-kpis { column-gap: var(--space-1); }
+  .marketing-ad-kpis dd { font-size: var(--font-size-body); line-height: var(--line-height-body); }
   .marketing fieldset.marketing-ad-filter { display: grid; flex-basis: 100%; grid-template-columns: auto auto minmax(0, 1fr); }
   .marketing-ad-filter > .v2-segment:last-child { grid-column: span 2; }
 }

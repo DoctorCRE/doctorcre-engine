@@ -3333,7 +3333,7 @@ for (const width of [320, 390])
   test(`Paid ads keeps every status visible and tappable at ${width}px`, async (t) => {
     const engine = freshEngine();
     engine.paidAds.ads = [sampleAd(301, "Example running ad", "live"), sampleAd(302, "Example stopped ad", "stopped")];
-    engine.paidScorecard.paid = { ...paidResults };
+    engine.paidScorecard.paid = { ...paidResults, spend_cents: 100000 };
     const phone = viewports[1];
     const page = await openMarketing(t, { ...phone, viewport: { ...phone.viewport, width } }, engine, "tab=ads");
     const filters = page.getByRole("group", { name: "Ad status" });
@@ -3359,7 +3359,7 @@ for (const width of [320, 390])
     );
     assert.deepEqual(clipped, [], "every status label fits inside a visible 44px touch target");
     const summary = page.getByRole("region", { name: "Monthly ad spending" });
-    await summary.getByText("$150.00", { exact: true }).waitFor();
+    await summary.getByText("$1,000.00", { exact: true }).waitFor();
     const wrappedValues = await summary.getByRole("definition").evaluateAll((values) =>
       values.flatMap((value) => {
         const text = document.createRange();
