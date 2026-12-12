@@ -5,6 +5,8 @@ export function routeLeads(
   page: Page,
   options?: {
     getBoard?: typeof workspace;
+    getGroupedBoard?: (group: string) => ReturnType<typeof workspace>;
+    leadCounts?: { schema_version: "lead-counts.v1"; hot_leads: number; engaged: number; etl_sent: number };
     actor?: string;
     engineSignIn?: boolean;
     getReasons?: (args: unknown) => unknown;
