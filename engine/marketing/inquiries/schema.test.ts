@@ -311,6 +311,7 @@ test("the writer and reader have only the drawn inquiry grants", async () => {
 
 test("the inquiry migrations match the fresh catalog and a repeat changes nothing", async () => {
 	const { db: migrated, setup, cleanup } = copyTest();
+	const responses = await readSchema("add-marketing-inquiry-response.sql");
 	const migration = await readSchema("add-marketing-inquiries.sql");
 	const conversion = await readSchema("add-marketing-inquiry-conversion.sql");
 	const offers = await readSchema("add-marketing-inquiry-offers.sql");
@@ -323,7 +324,7 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 			await migrated.query(`
 			with tables as (
 				select * from pg_class where relnamespace = 'next'::regnamespace
-					and relname in ('inquiry_offer', 'inquiry_page_view', 'tracked_link', 'marketing_inquiry', 'marketing_inquiry_seen')
+					and relname in ('inquiry_offer', 'inquiry_page_view', 'tracked_link', 'marketing_inquiry', 'marketing_inquiry_seen', 'marketing_inquiry_response')
 			)
 			select
 				array(select relname || ':' || coalesce(relacl::text, '') from tables order by relname) as tables,
@@ -351,7 +352,7 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		await setup();
 		const fresh = await catalog();
 		await migrated.query(`
-			drop table inquiry_page_view, marketing_inquiry_seen, marketing_inquiry;
+			drop table inquiry_page_view, marketing_inquiry_response, marketing_inquiry_seen, marketing_inquiry;
 			drop function marketing_inquiry_never_changes(), marketing_inquiry_new_lead_attributed();
 			alter table tracked_link drop column offer;
 			drop table inquiry_offer;
@@ -381,6 +382,8 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		await migrated.query(views);
 		await migrated.query(timingBuckets);
 		await migrated.query(timingBuckets);
+		await migrated.query(responses);
+		await migrated.query(responses);
 		assert.deepEqual(await catalog(), fresh);
 		assert.deepEqual(
 			(await migrated.query("select timing from marketing_inquiry order by id"))
@@ -426,6 +429,8 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		await assert.rejects(migrated.query(migration), { code: "23505" });
 		await assert.rejects(migrated.query("select 1"), { code: "25P02" });
 		await migrated.query("rollback");
+		await migrated.query(responses);
+		await migrated.query(responses);
 		assert.deepEqual(await catalog(), fresh);
 	} finally {
 		await cleanup();

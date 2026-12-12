@@ -73,6 +73,9 @@ export const dueQuietSubjects = (
 			and ((r.role = 'lead' and r.stage = any(${OPEN_STAGES}::text[])
 				and not exists (select from (${heldParties}) dnc where dnc.party_id = p.id)
 				and coalesce(c.status, '') not in ('cold', 'paused')
+				-- A fresh inbound request already has its own callback cadence.
+				and not exists (select from marketing_inquiry i where i.party_id = p.id
+					and i.received_at between now() - interval '15 days' and now())
 				and steps.has_regular_step is not true
 				and client_steps.party_id is null)
 			or (r.role = 'vendor' and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}))

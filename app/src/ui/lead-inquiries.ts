@@ -1,6 +1,7 @@
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { dom } from "./dom.ts";
+import { responseCard, responseSchema } from "./inquiry-response.ts";
 import { icon } from "./primitives/icons.ts";
 
 const path = "/api/engine/marketing/inquiries";
@@ -45,6 +46,7 @@ type BaseInquiry = {
   sms_opt_in: boolean;
 };
 type DetailInquiry = BaseInquiry & {
+  fulfillment?: string | undefined;
   outcome: "new_lead" | "known_contact";
   seen: boolean;
   source: {
@@ -60,9 +62,18 @@ type DetailInquiry = BaseInquiry & {
   timing?: Timing | null | undefined;
   note?: string | null | undefined;
 };
-type Inquiry =
+type Inquiry = {
+  work?:
+    | {
+        response: ReturnType<typeof responseSchema.parse>;
+        seen: boolean;
+        submission: string[];
+      }
+    | undefined;
+} & (
   | (BaseInquiry & { outcome: "new_lead" | "known_contact"; party: Party })
-  | (BaseInquiry & { outcome: "needs_review"; matches: Match[] });
+  | (BaseInquiry & { outcome: "needs_review"; matches: Match[] })
+);
 type Summary = { offer_label: string; paid: boolean };
 type LeadInquirySummary = { inquiry?: unknown; new_inquiry?: unknown };
 type SeenAttempt = { key: string; pending: boolean };
@@ -146,7 +157,26 @@ function parseUnseenInquiry(value: unknown): Inquiry | undefined {
 
 function parseUnseenInquiries(value: unknown): { inquiries: Inquiry[] } {
   if (!isRecord(value) || !Array.isArray(value.inquiries)) throw new Error("Invalid inquiry list");
-  const inquiries = value.inquiries.map(parseUnseenInquiry);
+  const inquiries = value.inquiries.map((raw: unknown) => {
+    const row = parseUnseenInquiry(raw);
+    if (row && isRecord(raw) && raw.response !== undefined) {
+      const source = isRecord(raw.source) ? raw.source : {};
+      row.work = {
+        seen: raw.seen === true,
+        response: responseSchema.parse(raw.response),
+        submission: [
+          source.ad_name ?? source.post_name ?? source.platform,
+          raw.practice_name,
+          raw.city,
+          raw.phone,
+          raw.email,
+          isTiming(raw.timing) ? timingLabels[raw.timing] : null,
+          raw.note,
+        ].filter((item): item is string => typeof item === "string"),
+      };
+    }
+    return row;
+  });
   if (!inquiries.every((item): item is Inquiry => item !== undefined)) throw new Error("Invalid inquiry list");
   return { inquiries };
 }
@@ -183,6 +213,10 @@ function parseDetailInquiry(value: unknown): DetailInquiry | undefined {
     ...base,
     outcome: value.outcome,
     seen: value.seen,
+    fulfillment:
+      value.fulfillment === "prepared" || value.fulfillment === "reviewed" || value.fulfillment === "delivered"
+        ? words(value.fulfillment)
+        : undefined,
     source: { platform: value.source.platform, ad_id, ad_name, post_name },
     email,
     phone,
@@ -260,6 +294,7 @@ export function mountLeadInquiries({
     el("div", { class: "v2-pane-body" }, notice, list),
   );
   leadDialog.after(pane);
+  let clock: number | undefined;
   const breakpoint = doc.defaultView?.matchMedia?.(TOUCH_LAYOUT);
   // A computer docks the tray beside the board like a lead; a phone raises it as a sheet.
   function showPane() {
@@ -269,9 +304,12 @@ export function mountLeadInquiries({
     if (sheet) pane.showModal();
     else pane.show();
     trigger.setAttribute("aria-expanded", "true");
+    doc.defaultView?.clearInterval(clock);
+    clock = doc.defaultView?.setInterval(updateTargets, 15000);
     title.focus();
   }
 
+  let openOnArrival = new URLSearchParams(doc.location?.search).get("inquiries") === "1";
   let rows: Inquiry[] | undefined;
   let listRead: AbortController | undefined;
   let unavailable = false;
@@ -342,8 +380,36 @@ export function mountLeadInquiries({
             { class: "inquiry-actions" },
             recordLink(row.party, row.outcome === "new_lead" ? "Open lead" : "Open record", row.outcome === "new_lead"),
           ),
-      markSeen(row.id),
+      row.work?.submission.map((text) => el("p", null, text)),
+      row.work &&
+        responseCard(doc, row.work.response, async (action, detail) => {
+          const result = await request(`${path}/${row.id}/response`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action,
+              detail,
+              revision: row.work?.response.revision,
+              idempotency_key: crypto.randomUUID(),
+            }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!pane.isConnected || !rows?.includes(row)) return;
+          if (result.status === 409)
+            notice.textContent = "The request changed. Check the current owner and next action.";
+          else if (!result.ok) throw new Error("Inquiry update unavailable");
+          else notice.textContent = "Response recorded.";
+          await refresh();
+        }),
+      row.work?.seen ? "" : markSeen(row.id),
     );
+  }
+
+  function updateTargets() {
+    for (const target of list.querySelectorAll<HTMLElement>("[data-response-target]")) {
+      const remaining = Date.parse(target.dataset.responseTarget ?? "") - Date.now();
+      target.textContent = remaining > 0 ? ` · ${Math.ceil(remaining / 60000)} min left` : " · Missed";
+    }
   }
 
   function paint() {
@@ -364,6 +430,7 @@ export function mountLeadInquiries({
                 : "Loading inquiries…",
           ),
     );
+    updateTargets();
     if (active && !active.isConnected) {
       const next = [...list.querySelectorAll<HTMLButtonElement>("[data-inquiry-seen]")].find(
         (button) => button.dataset.inquirySeen === focusedId && !button.disabled,
@@ -374,11 +441,15 @@ export function mountLeadInquiries({
 
   async function refresh() {
     trigger.disabled = false;
+    if (openOnArrival && !pane.open) {
+      openOnArrival = false;
+      showPane();
+    }
     listRead?.abort();
     const read = new AbortController();
     listRead = read;
     try {
-      const response = await request(path, {
+      const response = await request(`${path}?scope=response`, {
         signal: AbortSignal.any([read.signal, AbortSignal.timeout(10_000)]),
       });
       if (!response.ok) throw new Error("Inquiry list unavailable");
@@ -411,7 +482,9 @@ export function mountLeadInquiries({
       if (attempts.get(id) !== attempt) return;
       attempts.delete(id);
       listRead?.abort();
-      rows = rows?.filter((row) => row.id !== id);
+      const pending = rows?.find((row) => row.id === id)?.work;
+      if (pending) pending.seen = true;
+      else rows = rows?.filter((row) => row.id !== id);
       status.textContent = "Seen";
       for (const control of seenControls(id)) control.hidden = true;
       if (pane.open) {
@@ -443,6 +516,7 @@ export function mountLeadInquiries({
   });
   close.addEventListener("click", () => pane.close());
   pane.addEventListener("close", () => {
+    if (!pane.open) doc.defaultView?.clearInterval(clock);
     trigger.setAttribute("aria-expanded", "false");
     if (!leadDialog.open && (doc.activeElement === doc.body || pane.contains(doc.activeElement))) trigger.focus();
   });
@@ -461,6 +535,7 @@ export function mountLeadInquiries({
   breakpoint?.addEventListener("change", resize);
 
   function clear() {
+    doc.defaultView?.clearInterval(clock);
     listRead?.abort();
     attempts.clear();
     rows = undefined;
@@ -502,6 +577,7 @@ export function mountLeadInquiries({
             const name = (paid ? ad_name : post_name) ?? platformLabels[platform] ?? words(platform);
             const known = row.outcome === "known_contact";
             const fields = [
+              ["Requested review", row.fulfillment],
               ["Practice", row.practice_name],
               ["City", row.city],
               ["Lease timing", row.timing && timingLabels[row.timing]],
