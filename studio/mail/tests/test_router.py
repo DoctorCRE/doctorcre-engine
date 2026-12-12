@@ -576,7 +576,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_lost_filing_receipt_then_a_second_outage_keeps_the_confirmed_target(self):
         self.mail.update(about=[], subject=TODO_ROW["evidence"])
-        self.page["open_deals"][0]["workflow_todos"] = [{"todo_key": "market_survey"}]
+        self.page["open_deals"][0]["workflow_todos"] = [{"workflow_id": STEP, "version": 3, "todo_key": "market_survey"}]
         self.door.routes.update({ABOUT_PATH: lambda _: Reply(503), RESULT_PATH: lambda _: Reply(403)})
         self.assertFalse(route(CONFIG, self.state, self.save, self.door,
                                lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
@@ -677,7 +677,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_partner_edit_after_confirmed_filing_protects_the_task_on_resume(self):
         self.mail.update(about=[], subject=TODO_ROW["evidence"])
-        task = {"todo_key": "market_survey", "partner_edited": False}
+        task = {"workflow_id": STEP, "version": 3, "todo_key": "market_survey", "partner_edited": False}
         self.page["open_deals"][0]["workflow_todos"] = [task]
         self.door.routes.update({ABOUT_PATH: {"about": [{"deal_id": DEAL}]}, RESULT_PATH: lambda _: Reply(503)})
         self.assertFalse(route(CONFIG, self.state, self.save, self.door,
