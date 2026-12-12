@@ -13,8 +13,10 @@ if ((mode !== undefined && mode !== "--next") || extraArgs.length) {
 }
 const active = mode === "--next";
 const target = process.env.SCHEMA_DATABASE_URL;
-if (!target)
-	throw new Error("Set SCHEMA_DATABASE_URL for the catalog to compare");
+if (!target) {
+	console.error("Set SCHEMA_DATABASE_URL for the catalog to compare");
+	process.exit(2);
+}
 const sql = await readFile(new URL("./catalog.sql", import.meta.url), "utf8");
 // The snapshot replaced real values with these, so production may differ there.
 const madeUp = new Set(
@@ -31,7 +33,11 @@ async function catalog(connectionString: string) {
 		await db.connect();
 		await db.query("BEGIN READ ONLY");
 		await db.query("SET LOCAL search_path TO pg_catalog");
-		if (active) await db.query("SET LOCAL TIME ZONE 'UTC'");
+		if (active) {
+			await db.query(
+				"SET LOCAL TIME ZONE 'UTC'; SET LOCAL quote_all_identifiers = off",
+			);
+		}
 		const result = await db.query<{ name: string; definition: string }>(sql, [
 			active,
 		]);

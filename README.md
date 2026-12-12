@@ -59,9 +59,12 @@ Use the disposable PostgreSQL 18 server above for the reference database. Set
 Use the same PostgreSQL major version on both servers.
 
 The comparison covers table columns and constraints, domain constraints, index
-definitions and validity, user-defined triggers, row security settings and
-policies, view definitions and options, sequence definitions, and functions and
-procedures. It reads catalogs in read-only transactions and prints object names.
+definitions and validity, user-defined triggers, foreign key enforcement
+triggers, enum labels and order, row security settings and policies, view
+definitions and options, sequence definitions, and functions and procedures.
+It compares view and security definer routine owners by role name, treating
+each schema's own role as equivalent across installations. It reads catalogs
+in read-only transactions and prints object names.
 Business rows, sequence positions, grants, and role memberships are outside its
 coverage.
 
