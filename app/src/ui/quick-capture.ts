@@ -212,9 +212,8 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
         if (plan.route === "none") note.textContent = " Kept private. Nothing was filed.";
         else if (plan.route === "needs-due-date") note.textContent = " Add a due date to repeat this.";
         else if (plan.route === "critical-date") {
-          note.textContent = !subject
-            ? " Choose a record first."
-            : host.openCriticalDate(subject)
+          note.textContent =
+            target.scope === "record" && host.openCriticalDate(target.subject)
               ? " Opened the critical date form."
               : " Critical dates are saved on a deal.";
         } else await saveRecord(plan, row, note);
