@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect, type Locator } from "@playwright/test";
 import { zipSync } from "fflate";
-import { pausedClock } from "./browser-harness.mjs";
+import { animationsSettled, pausedClock } from "./browser-harness.mjs";
 import {
   answeredTurn,
   confirmationPath,
@@ -1434,7 +1434,7 @@ for (const [width, theme, conflict, unavailable] of [
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const revision = page.getByRole("textbox", { name: field === "subject" ? "Subject" : "Reply", exact: true });
     await expect(revision).toHaveValue(proposed);
-    await expect(page.getByRole("button", { name: "Send reply", exact: true })).toHaveCount(0);
+    await expect(page.locator("#docCompanion").getByRole("button", { name: "Send reply", exact: true })).toHaveCount(0);
     await fits();
     await revision.fill(edited);
     const save = page.getByRole("button", { name: "Confirm", exact: true });
@@ -2780,6 +2780,7 @@ for (const width of [1440, 1280, 390]) {
       await subject.fill(edited.subject);
       await body.fill(edited.body);
       if (width === 390) {
+        await animationsSettled(page);
         for (const control of [to, subject, body, approve]) {
           const box = await control.boundingBox();
           assert.ok(box && box.height >= 44 && box.width >= 44);

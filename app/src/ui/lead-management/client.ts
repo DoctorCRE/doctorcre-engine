@@ -460,7 +460,7 @@ const readError = (error: unknown) =>
     ? error.message
     : "Lead Management could not read the latest information.";
 
-export function useLeadDocFocus(profile: Pick<LeadProfile, "party_id" | "name" | "do_not_contact">) {
+export function useLeadDocFocus(profile: Pick<LeadProfileV2, "party_id" | "name" | "do_not_contact">) {
   useEffect(() => {
     if (!profile.party_id) return;
     return setDocFocus({

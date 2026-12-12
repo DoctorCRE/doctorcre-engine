@@ -6,7 +6,7 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
-import { chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.mjs";
 
 const shots = "out/test-artifacts/deal-command-center";
 await mkdir(shots, { recursive: true });
@@ -1796,10 +1796,14 @@ test("Next move types its question into Doc beside the deal on a phone", async (
   const panel = page.locator("#docCompanion");
   await expect(panel.getByLabel("Question for Doc")).toHaveValue("What should I do next on this deal?");
   assert.equal(writes.length, posts);
-  for (const control of await panel.locator("button:visible, a:visible").all()) {
-    const box = await control.boundingBox();
-    assert.ok(box && box.height >= 44, `${await control.textContent()} is a 44px target`);
-  }
+  await animationsSettled(page);
+  const short = await panel.evaluate((root) =>
+    [...root.querySelectorAll<HTMLElement>("button, a")]
+      .filter((control) => control.checkVisibility({ visibilityProperty: true }))
+      .filter((control) => control.getBoundingClientRect().height < 44)
+      .map((control) => control.getAttribute("aria-label") ?? control.textContent),
+  );
+  assert.deepEqual(short, [], "every shown Doc control is a 44px target");
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
     0,

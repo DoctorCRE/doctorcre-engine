@@ -4223,11 +4223,12 @@ function ProposalEditor({
       onSaved(result);
       const href = "href" in result ? recordHref(result.href) : null;
       // A kept saved draft stays on the chat so the partner reads that Doc's wording was not used.
+      // Beside other work the panel stays put unless the saved draft is the page behind it, which reloads.
       if (
-        !embedded &&
         (result.kind === "reply_draft" || result.kind === "reply_revision") &&
         href &&
-        !keptSavedDraft(result)
+        !keptSavedDraft(result) &&
+        (!embedded || new URL(href, location.href).pathname === location.pathname)
       )
         location.assign(href);
     } catch (error) {
