@@ -17,6 +17,32 @@ test("earlier email points omit greetings, signatures and quoted headers", () =>
   assert.match(long, /(?:lease|terms)…$/);
 });
 
+for (const sentence of [
+  "Dr. Patel signed the LOI today.",
+  "Mr. Chen wants to tour Tuesday.",
+  "Mrs. Lee approved the lease.",
+  "Ms. Park sent the plans.",
+  "Meet at St. Anne Clinic.",
+  "Example Inc. signed the renewal.",
+  "We need approx. 2,000 SF.",
+  "Compare buying vs. leasing.",
+  "Plans, photos, etc. are attached.",
+  "Send the exhibits, e.g. the site plan.",
+  "Use the larger suite, i.e. the east one.",
+  "Suite No. 12 is available.",
+  "J. Smith confirmed the tour.",
+  "Send the list.",
+])
+  test(`the earlier email bullet keeps the first sentence in "${sentence} More later."`, () => {
+    const body = `${sentence} More later.`;
+    assert.equal(emailMainPoint({ sender: "Pat", summary: null, body }), `Pat: ${sentence}`);
+  });
+
+test("a saved summary keeps the words after an uppercase title", () => {
+  const summary = "DR. Lee countered at $31/SF. More later.";
+  assert.equal(emailMainPoint({ sender: "Pat", summary, body: "Old rates" }), "Pat: DR. Lee countered at $31/SF.");
+});
+
 test("a trailing block of contact lines under a sign-off and name folds", () => {
   const body = [
     "Can you send the east suite plan?",
