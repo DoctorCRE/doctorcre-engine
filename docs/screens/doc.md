@@ -79,3 +79,7 @@ Represent the work and its evidence, with no raw model activity log or unrelated
 ## Choose who answers, watch it arrive, see it drawn
 
 Use the partner's selected plan on their connected Mac first. Backup is for eligible waiting work and is disclosed when it supplies the answer. Stop applies to the exact running turn. A second opinion remains a separate explicit request and leaves the ordinary chat available. Use sourced visual answers when they explain more clearly than prose alone. [Doc backup](../new-database.md#doc-backup), [Doc harness](../doc-harness/README.md)
+
+### Report an answer problem
+
+In your own chat, select **Flag mistake** beside Doc’s answer, choose the problem and select **Download report**. Pass the file to the Studio coordinator for private review. It contains the category, a version and a code derived from the turn and category for recognizing duplicates. It excludes chat text, evidence, and raw record IDs. Shared copies have no report control. Downloading a report leaves the answer and all business records unchanged.

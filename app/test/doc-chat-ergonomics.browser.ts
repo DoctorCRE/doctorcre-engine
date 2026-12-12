@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
@@ -838,3 +839,25 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("Flag mistake exports just the chosen category and a duplicate code", async (t) => {
+  const { page, errors } = await docPage(t, {});
+  const flag = turn(page, "Which example deals are open?").getByRole("button", { name: "Flag mistake" });
+  await flag.click();
+  const panel = page.getByRole("dialog", { name: "Flag a mistake" });
+  const save = panel.getByRole("button", { name: "Download report" });
+  await expect(save).toBeDisabled();
+  await panel.getByRole("combobox").selectOption("citation");
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await flag.click();
+  await expect(save).toBeDisabled();
+  await panel.getByRole("combobox").selectOption("rent");
+  const download = page.waitForEvent("download");
+  await save.click();
+  const file = await download;
+  const data = await readFile(await file.path(), "utf8");
+  assert.match(data, /^\{"version":1,"category":"rent","event":"[0-9a-f]{64}"\}$/);
+  assert.match(file.suggestedFilename(), /^doc-mistake-[0-9a-f]{16}\.json$/);
+  await expect(panel).toBeHidden();
+  assert.deepEqual(errors, []);
+});
