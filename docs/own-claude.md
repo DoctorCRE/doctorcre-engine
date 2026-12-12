@@ -16,9 +16,15 @@ Reads keep the same record scope as the App. Cite the exact accessible record or
 
 Use current approved guidance for the task and identify historical lessons as historical. Keep applicable dates and the exact cited sources visible. A shared knowledge revision needs sources both partners can access. A partner's private conversation and attachments do not become shared guidance by appearing in an answer. [Knowledge screen](screens/knowledge.md), [knowledge storage](../schema/add-knowledge-store.sql)
 
+Call `get_deal` with the exact deal ID. Include a Knowledge topic such as `deal_follow_up` or `negotiation` for the task. The returned `guidance` cards use the deal’s current scope and exclude historical lessons. An empty list means no matching guidance was found. Load a selected revision through `read_knowledge_items` before citing it. Use `search_knowledge` separately for historical examples and questions about compliance.
+
+The same deal read includes `save_requirements` with the full applicable company rules and visible sources for a deal save. These requirements apply independently of the selected topic. Check dates and flag any stale guidance for review. Only the consenting partner’s visible revisions are included.
+
 ## Propose and confirm a save
 
 A proposal gives the signed-in partner a chance to inspect the exact target, evidence and business effect before accepting it. A request through Claude alone has no save authority. A denied, expired or stale proposal needs a new decision based on current evidence. Keep the original review and explain the specific change that made it stale.
+
+If `get_deal` returns `requirements_hash`, include that value unchanged in `propose_save` alongside the action and evidence. The Engine checks the partner, deal, required revisions and source access again when preparing the proposal, displaying its pending review and confirming it. The partner sees the applicable rules alongside the effect. On `stale`, reread the deal and prepare a new proposal with a new request ID. A later rule change leaves previously confirmed results intact.
 
 Use the normal business rules when confirming. The confirmation belongs to the partner who consented and reviewed the action. If a response is lost, show the saved result when it can be attributed to that approval. A successful proposal, confirmation or draft is not evidence of delivery of mail. [Proposal schema](../schema/add-own-claude-proposals.sql), [review and decision implementation](../engine/own-claude/decision.ts)
 

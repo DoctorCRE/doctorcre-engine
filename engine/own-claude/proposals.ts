@@ -7,6 +7,7 @@ import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
 import { type EvidenceRef, parseProposal, stepProofs } from "./actions.ts";
 import type { Audience } from "./grants.ts";
+import { dealSaveGuidance } from "./knowledge.ts";
 import { claudeDeal, claudeDealSteps, dealLink } from "./reads.ts";
 import {
 	grantProposals,
@@ -17,7 +18,11 @@ import {
 } from "./status.ts";
 
 type Input = Exclude<ReturnType<typeof parseProposal>, { code: string }>;
-type Evidence = EvidenceRef & { label: string; href: string };
+type Evidence = EvidenceRef & {
+	label: string;
+	href: string;
+	requirements_hash?: string;
+};
 type EvidenceReview =
 	| { code: "not_found" | "stale" }
 	| { resolved: Evidence[]; stepEvidence: Evidence[] };
@@ -28,7 +33,7 @@ async function reviewEvidence(
 	db: Transaction<DB>,
 	userId: string,
 	origin: string,
-	{ action, evidence }: Input,
+	{ action, evidence, requirements_hash }: Input,
 ): Promise<EvidenceReview> {
 	const dealId = action.deal_id;
 	if (!evidence.some(({ kind, id }) => kind === "deal" && id === dealId))
@@ -127,11 +132,18 @@ async function reviewEvidence(
 				);
 	}
 
+	const current = await dealSaveGuidance(db, userId, deal.id);
+	if (!current || requirements_hash !== current.requirements_hash)
+		return { code: "stale" };
 	const resolved = [];
 	for (const { kind, id } of evidence) {
 		const ref = available.get(`${kind}:${id}`);
 		if (!ref) return { code: "not_found" };
-		resolved.push(ref);
+		resolved.push(
+			kind === "deal" && requirements_hash
+				? { ...ref, requirements_hash }
+				: ref,
+		);
 	}
 	const stepEvidence = (proofs ?? [])
 		.map((proof) => proof && available.get(`step:${proof.next_step_id}`))
@@ -151,8 +163,9 @@ export function proposeSave(
 	return withProposalGrant(target, token, writer, async (tx, grant) => {
 		const input = parseProposal(args);
 		if ("code" in input) return proposalError(input.code);
-		const { request_id, action, evidence } = input;
-		const hash = sortedHash({ action, evidence });
+		const { request_id, ...request } = input;
+		const { action } = request;
+		const hash = sortedHash(request);
 
 		const prior = await grantProposals(tx, target, grant)
 			.where("p.request_id", "=", request_id)
