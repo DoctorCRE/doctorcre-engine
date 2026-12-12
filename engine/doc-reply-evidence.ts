@@ -12,7 +12,7 @@ import {
 } from "./doc-continuity.ts";
 import { readCanonicalDocMail, readDocMail } from "./doc-mail.ts";
 import {
-	canReadOntologyBinding,
+	deniedOntologyDefinitions,
 	ontologyKey,
 	ontologyObservations,
 } from "./doc-ontology.ts";
@@ -193,19 +193,15 @@ export async function docEvidenceAccess(
 			),
 		),
 	);
-	const ontology =
-		ontologyObservations.safeParse(answer.ontology_observed).data ?? [];
-	const deniedDefinitions = new Set(
-		(
-			await Promise.all(
-				ontology.map(async ({ definition, binding }) =>
-					(await canReadOntologyBinding(db, binding))
-						? []
-						: [ontologyKey(definition)],
-				),
-			)
-		).flat(),
+	const ontology = ontologyObservations.safeParse(
+		answer.ontology_observed,
+	).data;
+	const observedKeys = new Set(
+		ontology?.map(({ definition }) => ontologyKey(definition)),
 	);
+	const deniedDefinitions = await deniedOntologyDefinitions(db, ontology ?? []);
+	let complete =
+		answer.ontology_observed === undefined || Boolean(ontology?.length);
 	const allowed = (ref: {
 		kind: string;
 		id: string;
@@ -221,9 +217,19 @@ export async function docEvidenceAccess(
 				);
 	const retained = sources.flatMap((source) => {
 		const chip = sourceChip.safeParse(source).data;
+		if (isOntologySource(source)) {
+			if (
+				!chip?.definition ||
+				chip.ref.kind !== "ontology" ||
+				chip.ref.id !== ontologyKey(chip.definition) ||
+				!observedKeys.has(chip.ref.id)
+			) {
+				complete = false;
+				return [];
+			}
+			return deniedDefinitions.has(chip.ref.id) ? [] : [chip];
+		}
 		if (!chip) return [];
-		if (chip.definition)
-			return deniedDefinitions.has(ontologyKey(chip.definition)) ? [] : [chip];
 		if (chip.ref.kind === "email") {
 			const mail = mails.get(chip.ref.id);
 			return mail ? [mail] : [];
@@ -231,12 +237,22 @@ export async function docEvidenceAccess(
 		return allowed({ ...chip.ref, version: chip.version }) ? [chip] : [];
 	});
 	const target = targetId ? (mails.get(targetId) ?? null) : null;
+	const basis = replyProposal.safeParse(answer.proposal).data?.basis;
+	if (
+		basis?.evidence.some(
+			(item) =>
+				item.kind === "ontology" &&
+				!retained.some((chip) => chipIdentity(chip) === evidenceIdentity(item)),
+		)
+	)
+		complete = false;
 	return {
 		retained,
 		target,
 		targetId,
 		contextAllowed: context.every(allowed),
 		safe:
+			complete &&
 			refs.every(allowed) &&
 			!deniedDefinitions.size &&
 			(!targetId || Boolean(target)),
@@ -261,11 +277,20 @@ export function stripPrivateDocEvidence(answer: Record<string, unknown>) {
 	return { ...visibleAnswer, ...(proposal !== undefined && { proposal }) };
 }
 
+function isOntologySource(source: unknown) {
+	return (
+		isArguments(source) &&
+		(source.definition !== undefined ||
+			(isArguments(source.ref) && source.ref.kind === "ontology"))
+	);
+}
+
 export function needsDocEvidenceAccess(answer: unknown) {
 	return (
 		isArguments(answer) &&
 		(replyTarget(answer) !== undefined ||
-			answer.ontology_observed !== undefined)
+			answer.ontology_observed !== undefined ||
+			(Array.isArray(answer.sources) && answer.sources.some(isOntologySource)))
 	);
 }
 

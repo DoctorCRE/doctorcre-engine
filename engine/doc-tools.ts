@@ -62,9 +62,9 @@ import {
 	searchDocMail,
 } from "./doc-mail.ts";
 import {
-	canReadOntologyBinding,
 	definitionChip,
 	definitionOnlyEvidence,
+	deniedOntologyDefinitions,
 	knowledgePath,
 	type OntologyObservation,
 	ontologyKey,
@@ -675,7 +675,7 @@ function metricStatement({
 	parked_count,
 	business_day,
 }: MetricReading) {
-	return `${metricScopeLabel(scope)} has ${count} open ${count === 1 ? "deal" : "deals"} and ${parked_count} parked ${parked_count === 1 ? "deal" : "deals"} on ${business_day}`.toLowerCase();
+	return `${metricScopeLabel(scope)} has ${count} open ${count === 1 ? "deal" : "deals"} and ${parked_count} parked ${parked_count === 1 ? "deal" : "deals"} on ${business_day}`;
 }
 
 function supportedMetricPoint(
@@ -704,7 +704,7 @@ function supportedMetricPoint(
 			: parkedLabel || (caption === scope && parkedOnlyTitle);
 		return (
 			matchesLabel &&
-			text.toLowerCase().includes(metricStatement(reading)) &&
+			text.toLowerCase().includes(metricStatement(reading).toLowerCase()) &&
 			value === (parked ? reading.parked_count : reading.count)
 		);
 	});
@@ -1416,37 +1416,73 @@ export async function validateDocAnswerAsync(
 		),
 	);
 	const observed = state.ontology_observed ?? [];
-	const checked = await Promise.all(
-		observed.map(({ binding }) => canReadOntologyBinding(db, binding)),
-	);
-	if (checked.some((allowed) => !allowed))
+	if ((await deniedOntologyDefinitions(db, observed)).size)
 		throw new DocAnswerRefusal("ontology_evidence_unavailable", {});
 	const readings = [...keys].flatMap((key) => metricReadings(state, key));
-	if (readings.length) {
-		const supported = new Set(readings.map(metricStatement));
-		const statements = [
-			...validated.text
-				.toLowerCase()
-				.matchAll(
-					/\b(?:home|local deals|national accounts)\b[^.!?\n]*? has \d[^.!?\n]*? (?:open|parked) deals?[^.!?\n]*/g,
-				),
-		];
+	const observedMetric = observed.some(
+		({ binding }) => binding.kind === "metric",
+	);
+	const prose = validated.text
+		.toLowerCase()
+		.replace(/^[ \t]*(?:[-*+] |\d+\. )/gm, "")
+		.replace(/[*_`]/g, "")
+		.replace(/[ \t]+/g, " ");
+	if (state.ontology_publication || observedMetric) {
+		const supported = new Set(
+			readings.map((reading) => metricStatement(reading).toLowerCase()),
+		);
+		const statements = prose
+			.split(/[.!?\n]+/)
+			.filter(
+				(sentence) =>
+					/\b\d[\d,]*\s+(?:open|parked)\s+deals?\b/.test(sentence) &&
+					(observedMetric ||
+						/\b(?:home|local deals|national accounts)\b/.test(sentence)),
+			);
 		if (
-			!statements.length ||
-			statements.some(([claim]) => !supported.has(claim.trim()))
+			(readings.length && !statements.length) ||
+			statements.some((claim) => !supported.has(claim.trim()))
 		)
 			throw new DocAnswerRefusal("unmatched_metric_result", {});
 	}
 
+	const citedDeals = new Set(
+		validated.sources.flatMap(({ ref }) =>
+			ref.kind === "deal" ? [ref.id] : [],
+		),
+	);
 	const rolePaths = observed.flatMap(({ binding, definition }) =>
 		binding.kind === "path" &&
 		definition.kind === "relationship" &&
+		citedDeals.has(binding.start) &&
 		keys.has(ontologyKey(definition)) &&
 		(binding.path === "deal_client" || binding.path === "deal_listing_agents")
 			? [binding]
 			: [],
 	);
-	if (rolePaths.length) {
+	if (state.ontology_publication || rolePaths.length) {
+		// Keep punctuation inside known names (e.g. "Dr. Smith") out of sentence boundaries.
+		const labelText = (label: string) =>
+			label
+				.toLowerCase()
+				.replace(/[*_`]/g, "")
+				.replace(/[ \t]+/g, " ")
+				.trim();
+		const protect = (label: string) =>
+			label.replace(/[.!?]/g, (mark) => `%${mark.charCodeAt(0)}`);
+		let roleText = prose.replaceAll("%", "%25");
+		const labels = rolePaths.flatMap(({ start_label, targets }) => [
+			start_label,
+			...targets.map(({ label }) => label),
+		]);
+		for (const name of new Set(labels)) {
+			if (!name || !/[.!?]/.test(name)) continue;
+			const label = labelText(name).replaceAll("%", "%25");
+			roleText = roleText.replaceAll(label, () => protect(label));
+		}
+		const matchesName = (name: string | undefined, value: string) =>
+			!!name &&
+			protect(labelText(name).replaceAll("%", "%25")) === value.trim();
 		const matchesRole = (role: string, deal: string, target: string) =>
 			rolePaths.some(
 				({ path, start_label, targets }) =>
@@ -1454,15 +1490,12 @@ export async function validateDocAnswerAsync(
 						(role.toLowerCase().endsWith("client")
 							? "deal_client"
 							: "deal_listing_agents") &&
-					start_label?.toLowerCase() === deal.trim().toLowerCase() &&
+					matchesName(start_label, deal) &&
 					(targets.length === 0
 						? /^(?:unknown|not listed|unrecorded|unassigned|blank|none)$/i.test(
 								target.trim(),
 							)
-						: targets.some(
-								({ label }) =>
-									label?.toLowerCase() === target.trim().toLowerCase(),
-							)),
+						: targets.some(({ label }) => matchesName(label, target))),
 			);
 		const forward =
 			/(?:^|[.!?]\s+|\n)([^.!?\n]+?) (?:is|was) (?:the |a )?(recorded client|client|listing agent) (?:on|for|of) ([^.!?\n]+)/gi;
@@ -1471,19 +1504,21 @@ export async function validateDocAnswerAsync(
 		const possessive =
 			/(?:^|[.!?]\s+|\n)([^.!?\n]+?)['’]s (recorded client|client|listing agent) (?:is|was) ([^.!?\n]+)/gi;
 		const assertions = [
-			...[...validated.text.matchAll(forward)].map(([, target, role, deal]) => [
+			...[...roleText.matchAll(forward)].map(([, target, role, deal]) => [
 				role,
 				deal,
 				target,
 			]),
-			...[...validated.text.matchAll(reverse)].map(([, role, deal, target]) => [
+			...[...roleText.matchAll(reverse)].map(([, role, deal, target]) => [
 				role,
 				deal,
 				target,
 			]),
-			...[...validated.text.matchAll(possessive)].map(
-				([, deal, role, target]) => [role, deal, target],
-			),
+			...[...roleText.matchAll(possessive)].map(([, deal, role, target]) => [
+				role,
+				deal,
+				target,
+			]),
 		];
 		if (
 			assertions.some(
@@ -2427,7 +2462,10 @@ export function registerDocTools(
 					);
 					if (!result) return { status: "unavailable" };
 					recordOntology([result.evidence]);
-					return result.metric;
+					return {
+						...result.metric,
+						statement: metricStatement(result.evidence.binding),
+					};
 				},
 				{ optional: true },
 			),
