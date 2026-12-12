@@ -131,7 +131,9 @@ test("a dashboard read keeps valid briefs and cards when optional briefs are mal
     assert.equal(read.items.length, 1);
     assert.deepEqual(
       read.meeting_preps,
-      Array.isArray(fields.meeting_preps) && fields.meeting_preps.some((prep) => prep === meetingPrep) ? [meetingPrep, sparse] : [],
+      Array.isArray(fields.meeting_preps) && fields.meeting_preps.some((prep) => prep === meetingPrep)
+        ? [meetingPrep, sparse]
+        : [],
     );
   }
 });
