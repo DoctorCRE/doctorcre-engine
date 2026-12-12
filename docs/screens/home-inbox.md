@@ -30,7 +30,7 @@ The desktop queue and day rail scroll independently. When the sidebar takes up r
 
 ## Email and Inbox
 
-Email reviews separate the latest sender's words from quoted history and link to the exact source. The mailbox owner edits and authorizes the draft and recipients. Outlook owns sending and scheduling. A reply with an uncertain outcome stays pending until it can be checked. [Reply drafts](../new-database.md#reply-drafts)
+Email reviews separate the latest sender's words from quoted history and link to the exact source. The mailbox owner edits and authorizes the draft and recipients. The Engine checks the mailbox’s Outlook sender before scheduling and again before release. If the sender is unavailable, the draft stays editable. A scheduled reply can still be cancelled before dispatch. Existing direct mailbox delivery remains separate. A reply with an uncertain outcome stays pending until it can be checked. [Reply drafts](../new-database.md#reply-drafts)
 
 The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history.
 

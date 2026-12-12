@@ -31,6 +31,24 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const isIsoInstant = (value: unknown): value is string =>
   typeof value === "string" && Number.isFinite(Date.parse(value));
+export function replySender(value: unknown) {
+  const state = isRecord(value) ? value.state : null;
+  if (
+    state === "ready" &&
+    isRecord(value) &&
+    typeof value.sender === "string" &&
+    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.sender)
+  )
+    return { ready: true, message: `Outlook replies send from ${value.sender}.` };
+  const message =
+    state === "ambiguous"
+      ? "Multiple Outlook profiles match this mailbox."
+      : state === "stale"
+        ? "The Outlook sender check expired."
+        : "No verified Outlook sender is available.";
+  return { ready: false, message: `${message} Scheduled delivery is paused.` };
+}
+
 export function parseReplyRelease(value: unknown): ReplyRelease | null {
   if (!isRecord(value)) return null;
   const { outcome, scheduled_for: scheduledFor } = value;
@@ -127,6 +145,8 @@ export function scheduleErrorText(
 ): { kind: "pick_another" | "conflict" | "review_required" | "refused"; message: string } {
   const code = isRecord(payload) && typeof payload.error === "string" ? payload.error : "";
   const reason = isRecord(payload) && typeof payload.reason === "string" ? payload.reason : "";
+  if (status === 422 && code === "managed_transport_unavailable")
+    return { kind: "refused", message: replySender({ state: reason }).message };
   if (status === 422 && code === "pick_another_send_time") {
     return { kind: "pick_another", message: "That time isn’t available in your time zone. Pick another send time." };
   }

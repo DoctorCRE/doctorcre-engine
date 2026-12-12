@@ -263,6 +263,7 @@ async function openDropHome(
       payload = { proposal_id: args.id, status: "dismissed" };
     } else if (name === "read-engine-home-draft") {
       payload = {
+        managed_sender: { state: "ready", sender: "reply@example.test" },
         draft_id: id(12),
         subject: "Re: Sample tour",
         body: "Thanks, we will send the updated plan.",

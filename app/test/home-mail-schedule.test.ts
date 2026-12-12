@@ -14,6 +14,7 @@ import {
   deriveScheduleState,
   formatScheduledTime,
   parseReplyRelease,
+  replySender,
   parseScheduleActionReceipt,
   parseSchedulePreview,
   scheduleErrorText,
@@ -264,4 +265,20 @@ test("scheduleErrorText and attachmentUnavailableMessage classify 422 reply_atta
   assert.ok(generic);
   assert.match(generic, /attachment/i);
   assert.equal(attachmentUnavailableMessage({ error: "other_error" }), null);
+});
+
+test("Outlook readiness requires a verified sender and explains scheduling holds", () => {
+  for (const value of [undefined, null, { state: "ready" }, { state: "ready", sender: " " }, { state: "pending" }]) {
+    assert.equal(replySender(value).ready, false);
+  }
+  assert.match(replySender({ state: "ambiguous" }).message, /multiple/i);
+  assert.match(replySender({ state: "stale" }).message, /expired/i);
+  assert.deepEqual(replySender({ state: "ready", sender: "reply@example.test" }), {
+    ready: true,
+    message: "Outlook replies send from reply@example.test.",
+  });
+  assert.deepEqual(scheduleErrorText(422, { error: "managed_transport_unavailable", reason: "stale" }), {
+    kind: "refused",
+    message: replySender({ state: "stale" }).message,
+  });
 });

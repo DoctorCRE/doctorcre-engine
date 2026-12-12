@@ -49,6 +49,10 @@ The runtime checks each recipient through the Engine's Jobs Access door at `POST
 
 The AppleScript sender supports the existing approved-draft path. Managed drafts, including scheduled replies, need a saved-item transport whose binding the Outlook decoder can prove in the selected account's Sent folder. The installed decoder does not yet emit that binding. The runtime reports `managed_transport_unavailable` for due managed releases. Complete and rehearse that transport before switching managed delivery. The Engine owns the due time and publishes the wake notice.
 
+The Engine leaves `OUTLOOK_REPLY_SENDER` unbound. Its mailbox-specific readiness check requires one matching profile with a verified saved item and Sent copy and an unexpired check. The App reads only the verified sender or a hold reason. Missing or conflicting profiles block managed reply approval, retry, scheduling, claim and dispatch. Owners can still edit pending drafts and cancel before dispatch. Existing direct approved drafts and reconciliation stay on their own paths.
+
+Before binding a sender, rehearse on disposable Outlook profiles with synthetic recipients. Verify that a changed account cannot inherit another sender’s approval. Recheck the exact recipients, newest partner reply, suppression and frozen attachment bytes before release. Prove a single saved-item dispatch and its exact Sent copy, including a delayed copy and a lost receipt. An unknown outcome must remain pending. Do not switch to a different sender or retry automatically.
+
 ## Rehearse and cut over
 
 1. Render [the three plists](launchd/) into a private staging directory. Replace `{{PYTHON}}`, `{{CONFIG}}`, `{{ENGINE_CHECKOUT}}`, and `{{LOG_DIR}}` with absolute paths. Use a plist editor or an XML-aware renderer. Run `plutil -lint` on each rendered file.

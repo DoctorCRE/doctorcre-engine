@@ -471,6 +471,7 @@ async function app(
         }
         if (path === `/api/engine/reply-drafts/${successorDraft}`)
           return Response.json({
+            managed_sender: { state: "ready", sender: "reply@example.test" },
             draft_id: successorDraft,
             version: 2,
             status: "pending",

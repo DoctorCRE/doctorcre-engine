@@ -26,6 +26,7 @@ after(async () => {
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const today = "2026-12-01";
 const draftId = id(3100);
+const readySender = { state: "ready", sender: "reply@example.test" };
 const dealId = id(99);
 const firstEmailId = id(319);
 const secondEmailId = id(320);
@@ -58,6 +59,7 @@ async function openHomePage(
     viewport?: { width: number; height: number };
     theme?: "light" | "dark";
     draft?: DraftFixture;
+    sender?: Record<string, unknown>;
     thread?: {
       activity_id: string;
       sender_name: string;
@@ -286,6 +288,7 @@ async function openHomePage(
       };
     } else if (name === "read-engine-home-draft") {
       result = {
+        managed_sender: options.sender ?? readySender,
         ...draft,
         source_activity: { id: secondEmailId, kind: "email", subject: "LOI Terms Update" },
         thread,
@@ -351,6 +354,28 @@ async function selectSubstringInLocator(page: Page, selector: string, substring:
     { selector, substring },
   );
 }
+
+test("An expired Outlook check keeps the reply editable without offering delivery", async (t) => {
+  const { page } = await openHomePage(t, {
+    sender: { state: "stale" },
+    draft: {
+      draft_id: draftId,
+      version: 1,
+      status: "pending",
+      subject: "Re: LOI Terms Update",
+      body: "This reply stays saved.",
+      to: "doctor@example.test",
+      cc: "partner@example.test",
+      attachments: [],
+    },
+  });
+  await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+  const dialog = page.locator(".home-focus-host");
+  await expect(dialog.getByText(/Outlook sender check expired/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Send (reply|later)$/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(dialog.getByLabel("Message", { exact: true })).toHaveValue("This reply stays saved.");
+});
 
 test("Home lists no Updates destination and reads no Updates count", async (t) => {
   const { page, getUpdatesCountCalls } = await openHomePage(t);
@@ -726,7 +751,9 @@ test("#1739 stale 409 conflict on Cancel surfaces Review updated card and Doc re
       json: { choice: { first: { provider: "claude", model: "sonnet", effort: "medium" }, second: null } },
     }),
   );
-  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) => route.fulfill({ json: docDraftState }));
+  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) =>
+    route.fulfill({ json: { ...docDraftState, managed_sender: readySender } }),
+  );
   await page.route(`**/api/engine/reply-drafts/${draftId}/submission`, (route) => {
     const body = asRecord(route.request().postDataJSON());
     assert.equal(body.delivery_contract, "managed");
@@ -928,7 +955,9 @@ test("#1739 HM12 newer_partner_reply on Send now exits waiting read-only state o
       json: { choice: { first: { provider: "claude", model: "sonnet", effort: "medium" }, second: null } },
     }),
   );
-  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) => route.fulfill({ json: docDraft }));
+  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) =>
+    route.fulfill({ json: { ...docDraft, managed_sender: readySender } }),
+  );
   await page.route(`**/api/engine/reply-drafts/${draftId}/send-now`, (route) => {
     docDraft = {
       ...docDraft,
@@ -1119,6 +1148,7 @@ test("#1739 DocReplySchedulePreview reloads after Save revision to submit v2, an
     }
     return route.fulfill({
       json: {
+        managed_sender: readySender,
         draft_id: draftId,
         status: "pending",
         version: draftVersion,

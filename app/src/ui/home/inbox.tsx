@@ -27,7 +27,7 @@ import {
   type Suggestion,
   saveEngineReview,
 } from "./engine-review.ts";
-import type { ScheduleState } from "./reply-schedule.ts";
+import type { replySender, ScheduleState } from "./reply-schedule.ts";
 import {
   type ReviewRequest as LegacyReviewRequest,
   parseReference,
@@ -921,6 +921,7 @@ export type CardReview =
       sendOutcome?: SendOutcome | null;
       reviewEvidence?: ReplyEvidence | null;
       schedule?: ScheduleState;
+      managedSender?: ReturnType<typeof replySender>;
     });
 
 function incomingEmail(value: unknown): IncomingEmail | null {
