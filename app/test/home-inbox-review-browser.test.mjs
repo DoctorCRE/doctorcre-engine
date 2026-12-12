@@ -1205,8 +1205,10 @@ for (const available of [true, false]) test(`Home email suggestions ${available 
   if (available) {
     const thread = review.getByRole('region', { name: 'Email thread' });
     await thread.waitFor();
-    assert.deepEqual(await thread.locator('time').allTextContents(), ['Nov 2', 'Nov 3']);
-    assert.match(await thread.innerText(), /From Maya · Nov 2[\s\S]+From Pat · Nov 3/);
+    assert.deepEqual(await thread.locator('li time').allTextContents(), ['Nov 2']);
+    await thread.getByRole('button', { name: /Show earlier emails/ }).click();
+    assert.deepEqual(await thread.locator('time').allTextContents(), ['Nov 3', 'Nov 2']);
+    assert.match(await thread.innerText(), /From Pat · Nov 3[\s\S]+From Maya · Nov 2/);
     await thread.getByText(mailSource.subject, { exact: true }).waitFor();
     for (const message of mailThread) assert.equal(await review.getByText(message.body, { exact: true }).count(), 1);
   } else {
@@ -1459,20 +1461,34 @@ for (const width of [390, 1440]) test(`Home preserves authored lines and empty m
   await page.getByRole('button', { name: mailCard.title }).click();
   const thread = page.getByRole('region', { name: 'Email thread' });
   await thread.waitFor();
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
   const articles = thread.getByRole('article');
   assert.equal(await articles.count(), 3);
-  const body = articles.nth(0).getByText('First line', { exact: false });
+  const body = articles.last().getByText('First line', { exact: false });
   assert.equal(await body.innerText(), state.thread[0].body);
   assert.equal(await body.evaluate(node => getComputedStyle(node).whiteSpace), 'pre-wrap');
-  assert.equal(await articles.nth(0).getByRole('button').count(), 0);
+  assert.equal(await articles.last().getByRole('button').count(), 0);
   assert.match(await articles.nth(1).innerText(), /From Pat · Nov 3/);
   const toggle = articles.nth(1).getByRole('button', { name: 'Show earlier text' });
   assert.equal(await toggle.isVisible(), true);
   await toggle.click();
   assert.equal(await articles.nth(1).getByRole('button', { name: 'Hide earlier text' }).getAttribute('aria-expanded'), 'true');
-  const earlier = articles.nth(2);
+  const earlier = articles.first();
   await earlier.getByRole('button', { name: 'Show earlier text' }).click();
   assert.equal(await earlier.getByText('Earlier conversation.').isVisible(), true);
+});
+
+test('Home collapses earlier emails when switching moves', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  const draft = draftCard();
+  state.items = [mailCard, draft];
+  await open('/?mode=live');
+  await page.getByRole('button', { name: mailCard.title }).click();
+  await page.getByRole('button', { name: /Show earlier emails/ }).click();
+  await page.getByRole('button', { name: draft.title }).click();
+  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
+  await review.getByRole('button', { name: /Show earlier emails/ }).waitFor();
+  assert.equal(await review.getByRole('article').count(), 1);
 });
 
 test('Home reveals earlier text only for the selected email message', async t => {
@@ -1489,7 +1505,8 @@ test('Home reveals earlier text only for the selected email message', async t =>
 
   const thread = page.getByRole('region', { name: 'Email thread' });
   await thread.waitFor();
-  const [first, second, noFold, legacy] = await thread.getByRole('article').all();
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
+  const [legacy, noFold, second, first] = await thread.getByRole('article').all();
   for (const [index, article] of [first, second, noFold, legacy].entries()) {
     assert.equal(await article.getByText(state.thread[index].body, { exact: true }).isVisible(), true);
   }
@@ -1535,7 +1552,7 @@ for (const width of [390, 1280, 1440]) test(`Home names the person the reply ans
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('button', { name: 'Edit', exact: true }).waitFor();
   const thread = review.getByRole('region', { name: 'Email thread' });
-  assert.deepEqual(await thread.getByRole('heading', { level: 5 }).allTextContents(), ['From Maya · Nov 2', 'From Pat · Nov 3']);
+  assert.deepEqual(await thread.getByRole('heading', { level: 5 }).allTextContents(), ['From Pat · Nov 3']);
   assert.equal(await review.getByText('Your reply to Pat', { exact: true }).isVisible(), true);
   if (process.env.HOME_THREAD_SCREENSHOTS) {
     await mkdir(process.env.HOME_THREAD_SCREENSHOTS, { recursive: true });
@@ -1573,7 +1590,8 @@ for (const draftHasMail of [false, true]) test(`Home combines a draft with its p
   await review.getByRole('button', { name: 'Edit', exact: true }).waitFor();
   const thread = review.getByRole('region', { name: 'Email thread' });
   assert.equal(await thread.count(), 1);
-  const expected = draftHasMail ? [extra, ...mailThread] : mailThread;
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
+  const expected = draftHasMail ? [mailThread[1], mailThread[0], extra] : mailThread.toReversed();
   assert.deepEqual(await thread.getByRole('paragraph').allTextContents(), [mailSource.subject, ...expected.map(row => row.body)]);
   assert.equal(await review.getByText('The original email is unavailable.', { exact: true }).count(), 0);
 });
@@ -1586,6 +1604,7 @@ test('Home shows the email once and keeps the reasons and targets of its suggest
   await page.getByRole('button', { name: mailCard.title }).click();
   const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
   await review.getByRole('heading', { name: 'File this email · Example Dental' }).waitFor();
+  await review.getByRole('button', { name: /Show earlier emails/ }).click();
   assert.equal(await review.getByText(mailThread[0].body).count(), 1);
   assert.equal(await review.getByText('From: maya@example.test', { exact: false }).count(), 0);
   await review.getByText('The email names the suite.', { exact: true }).waitFor();
@@ -1614,7 +1633,8 @@ for (const [width, theme] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1
   await page.getByRole('button', { name: mailCard.title }).click();
   const thread = page.getByRole('region', { name: 'Email thread' });
   await thread.waitFor();
-  const [first, second] = await thread.getByRole('article').all();
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
+  const [second, first] = await thread.getByRole('article').all();
   assert.equal(await first.getByRole('heading', { level: 5 }).innerText(), 'From Maya · Nov 2');
   assert.equal(await first.locator('p').first().innerText(), unsplit, 'a body with no stored split shows whole');
   assert.equal(await first.getByRole('button').count(), 0);
@@ -1713,6 +1733,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await review.getByRole('textbox', { name: 'Message' }).count(), 0);
   assert.equal(await review.getByText('First draft.', { exact: true }).count(), 1);
   assert.equal(await review.getByText('Current saved reply').count(), 0);
+  await review.getByRole('button', { name: /Show earlier emails/ }).click();
   for (const message of mailThread) assert.equal(await review.getByText(message.body, { exact: true }).count(), 1);
   assert.equal(await review.getByText(mailSource.body, { exact: true }).count(), 0);
   if (process.env.HOME_THREAD_SCREENSHOTS) {

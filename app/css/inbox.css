@@ -124,6 +124,10 @@ body{margin:0;min-height:100vh;background:var(--ground);color:var(--fg);font-fam
 .home-email-thread{margin-block:16px}
 .home-email-thread article{padding:10px 0;border-top:1px solid var(--hairline)}
 .home-email-thread h5{margin:0}
+.home-email-summary { margin-block: var(--space-2); padding: 0; font-size: var(--font-size-small); }
+.home-email-summary li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); padding-block: var(--space-1); overflow-wrap: anywhere; }
+.home-email-summary li::before { content: "•"; color: var(--fg-muted); }
+.home-email-summary time { color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-email-thread article p{margin:4px 0 0}
 .inbox-shell .home-email-thread button{padding:0;border:0;background:transparent;color:var(--fg-muted);font-size:12px;text-decoration:underline;text-underline-offset:2px}
 .home-email-thread .home-email-earlier-text{color:var(--fg-muted)}

@@ -303,6 +303,7 @@ export async function readHomeEmailThread(
 			activity_id: display.activity_id,
 			sender_name: display.partner_name ?? display.sender_name,
 			happened_at: display.happened_at,
+			...(display.summary && { summary: display.summary }),
 			body: text.authored ?? text.body,
 			folded: text.folded,
 			...(send_outcome && { send_outcome }),
