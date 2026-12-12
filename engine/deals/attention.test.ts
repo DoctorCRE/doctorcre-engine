@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { nextTransaction } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { copyTest } from "../test-copy.ts";
 import { readNextBoard } from "./next-board.ts";
 import { readNextDealDetail } from "./next-detail.ts";
@@ -134,15 +134,16 @@ async function mail(
 		insert into activity_about (activity_id, deal_id) values ('${activityId}', '${dealId}');`);
 }
 
-async function suggestion(dealId: string, on: string) {
+async function suggestion(dealId: string, createdAt: string) {
 	const activityId = fresh();
 	const proposalId = fresh();
 	await job(`insert into activity (id, kind, happened_at) values
-		('${activityId}', 'meeting', ${at(on)});
+		('${activityId}', 'meeting', ${createdAt});
 		insert into activity_about (activity_id, deal_id) values ('${activityId}', '${dealId}');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, created_at)
 		values ('${proposalId}', 'next_step', '${activityId}', 'meeting', 'Example evidence', 'old_system',
-			'${dealId}', 'Send the survey', ${at(on)});`);
+			'${dealId}', 'Send the survey', ${createdAt});`);
+	return proposalId;
 }
 
 async function seen(dealId: string) {
@@ -320,9 +321,9 @@ test("an unanswered client or broker email waits two working days", async () => 
 
 test("a suggestion that has waited two calendar days is the reason", async () => {
 	const waited = await deal("Example old suggestion");
-	await suggestion(waited, addDays(today, -2));
+	await suggestion(waited, at(addDays(today, -2)));
 	const recent = await deal("Example new suggestion");
-	await suggestion(recent, addDays(today, -1));
+	await suggestion(recent, at(addDays(today, -1)));
 
 	const waitedSeen = await seen(waited);
 	assert.deepEqual(waitedSeen.attention, {
@@ -331,6 +332,43 @@ test("a suggestion that has waited two calendar days is the reason", async () =>
 	});
 	assert.equal(waitedSeen.cardAttention, null);
 	assert.equal((await seen(recent)).attention, null);
+});
+
+test("both partners see the oldest pending suggestion's Central day", async () => {
+	const beforeMidnight = await deal("Example suggestion before midnight");
+	const afterMidnight = await deal("Example suggestion after midnight");
+	const lateStep = await deal("Example suggestion with late step");
+	const midnight = "'2024-03-10T06:00:00Z'";
+	await suggestion(beforeMidnight, midnight);
+	await suggestion(beforeMidnight, "'2024-03-10T05:59:59Z'");
+	await suggestion(afterMidnight, midnight);
+	const dismissed = await suggestion(afterMidnight, "'2024-03-01T18:00:00Z'");
+	await asJoe(
+		`update proposal set status = 'dismissed' where id = '${dismissed}';`,
+	);
+	await suggestion(lateStep, midnight);
+	await step(lateStep, "2024-03-01");
+
+	const expected = [
+		[beforeMidnight, { reason: "Suggestion waiting 2d", since: "2024-03-11" }],
+		[afterMidnight, { reason: "Suggestion waiting 2d", since: "2024-03-12" }],
+		[lateStep, { reason: "Late step", since: "2024-03-02" }],
+	] as const;
+	for (const partner of ["joe", "dell"]) {
+		await nextPartnerRead(connectionString, partner, async (tx, viewer) => {
+			assert.equal(viewer, partner === "joe" ? joe : dell);
+			const board = await readNextBoard(tx, { partner });
+			for (const [id, attention] of expected) {
+				assert.deepEqual(
+					board.deals.find((deal) => deal.id === id)?.attention,
+					attention,
+				);
+				const page = await readNextDealDetail(tx, id);
+				assert.ok(!("error" in page));
+				assert.deepEqual(page.attention, attention);
+			}
+		});
+	}
 });
 
 test("fourteen quiet days is the reason when a step is still open, and it sorts first", async () => {

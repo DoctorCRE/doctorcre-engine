@@ -22,6 +22,7 @@ import { asText } from "../reader.ts";
 import {
 	attentionFrom,
 	boardCardAttention,
+	boardPendingSuggestionDays,
 	dealAttention,
 	unansweredBoardMail,
 } from "./attention.ts";
@@ -270,6 +271,7 @@ export const selectNextDeals = (
 							lastActivity: sql`activity_dates.last_activity_at`,
 							lastPhase: sql`p.happened_at`,
 							unansweredDue: sql`unanswered.due`,
+							oldestPendingDay: sql`state.oldest_pending_day`,
 						})
 					: dealAttention
 				).as("attention"),
@@ -758,7 +760,10 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 	return db
 		.with(
 			(cte) => cte("board_deal_state").materialized(),
-			() => db.selectFrom("deal_state").selectAll(),
+			() => sql`(
+			select state.*, pending.oldest_day as oldest_pending_day
+			from deal_state state
+			left join ${boardPendingSuggestionDays} pending on pending.deal_id = state.deal_id)`,
 		)
 		.with(
 			(cte) => cte("board_phase_events").materialized(),
