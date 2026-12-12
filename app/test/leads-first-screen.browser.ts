@@ -243,7 +243,14 @@ for (const width of [390, 1440])
     const names = (numbers: number[]) => numbers.map((n) => `Dr. Example ${n}`);
     const row = (n: number) =>
       board.getByRole("listitem").filter({ has: page.getByRole("button", { name: `Dr. Example ${n}`, exact: true }) });
-    const stageGroups = ["New", "Qualified", "Outreach Active", "Engaged", ...(desktop ? ["Nurture"] : []), "Opportunity"];
+    const stageGroups = [
+      "New",
+      "Qualified",
+      "Outreach Active",
+      "Engaged",
+      ...(desktop ? ["Nurture"] : []),
+      "Opportunity",
+    ];
     const ordered = [6, 5, 4, 3, 2, 1, ...(desktop ? [7] : [])];
     const count = ordered.length + routine.length;
     const filter = page.locator("#quietFilter");
