@@ -140,17 +140,18 @@ body[data-directory="vendors"] .record-row { grid-column-end: span 5; }
 #recordSheet[open] { display: flex; flex-direction: column; }
 .directory-page #recordSheet > aside#recordPanel:not(main) { flex: 1; inline-size: 100%; block-size: auto; min-block-size: 0; background: none; box-shadow: none; }
 #recordPanel .v2-pane-band { gap: var(--space-1); }
-#recordPanel .v2-pane-band > :first-child { margin-inline-end: auto; }
+#recordOpen { margin-inline-start: auto; }
 #recordPanel .v2-pane-title { margin-block-start: var(--space-1); overflow-wrap: anywhere; }
 #recordPanel .v2-pane-eyebrow { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
 #recordPanel .v2-pane-eyebrow:empty { display: none; }
 /* Firm · category on one line; Owner, labelled like the other facts, on its own. */
 #recordMeta > :not(.row-fact) + :not(.row-fact)::before { content: "·"; margin-inline-end: var(--space-2); }
 #recordMeta > .row-fact { display: flex; flex-basis: 100%; gap: var(--space-1); }
-#recordPanel[data-record-tab="doc"] #recordScroll > :not(#recordDoc),
-#recordPanel[data-record-tab="doc"] #recordFooter,
-#recordPanel:not([data-record-tab="doc"]) #recordDoc { display: none; }
-#recordDoc > p { margin: 0 0 var(--space-3); color: var(--fg-2); }
+.record-ask-doc { display: grid; gap: var(--space-2); margin-block-start: var(--space-6); padding: var(--space-4); border-radius: var(--radius-3); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.record-ask-doc h3 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
+.record-ask-doc textarea { inline-size: 100%; min-block-size: 5rem; padding-block: var(--space-2); background-color: var(--bg-sheet); font: inherit; line-height: var(--line-height-body); resize: vertical; }
+.record-ask-doc button { justify-self: end; }
+
 #recordOpen[hidden] { display: none; }
 .record-panel-actions:not(:popover-open) { display: none; }
 @supports (position-area: bottom) {
@@ -337,6 +338,7 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .record-item:has(> .record-row:focus-visible) { outline-offset: -2px; }
   /* On a phone the whole row is the link, so its label rows stay readable when they wrap. */
   .record-row > .row-head .row-name { white-space: nowrap; }
+  .record-ask-doc button { justify-self: stretch; min-block-size: 44px; }
   #recordSheet :is(.v2-pane-band, .v2-pane-actions) .v2-btn { min-block-size: 44px; }
   #recordSheet .v2-pane-actions:not([hidden]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .anniversary-table, .anniversary-table tbody { display: block; }

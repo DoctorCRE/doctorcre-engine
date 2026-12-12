@@ -6,8 +6,10 @@ import {
   RADAR_STAGE_LABELS,
   type RadarPartnerState,
 } from "../../../../shared/territory-radar-wire.ts";
+import { setDocFocus } from "../doc-companion.ts";
 import {
   askDocHref,
+  askDocQuestion,
   corridorLabel,
   formatCentralDate,
   formatCentralDateTime,
@@ -75,6 +77,15 @@ function Facts({ signal }: { signal: RadarSignal }) {
 
 function PaneContent({ signal, saving, onState, onClose, titleId }: PaneProps & { titleId: string }) {
   const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!signal) return;
+    return setDocFocus({
+      key: `signal:${signal.id}`,
+      label: signal.title,
+      href: "/doc-chats",
+      suggestions: [{ label: "Assess this signal", question: askDocQuestion(signal) }],
+    });
+  }, [signal]);
   useEffect(() => {
     if (signal?.id) title.current?.focus();
   }, [signal?.id]);

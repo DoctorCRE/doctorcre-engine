@@ -4,6 +4,7 @@ import { invoiceReturnPath, resolveDealroomBoot } from './boot-mode.js';
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from './auto-refresh.mjs';
 import { mountLiveRefresh as subscribeLive } from './ui-live-channel.generated.js';
 import { mountCommissionInstallment } from './ui-commission-installment.generated.js';
+import { openDoc, setDocFocus } from './ui-doc-companion.generated.js';
 import { button, icon, pane, popover, sheet, tag } from './ui-primitives.generated.js';
 import { TOUCH_LAYOUT } from './touch-layout.js';
 import { readInvoicePayment } from './ui-record-contracts.generated.js';
@@ -141,7 +142,19 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const paymentNotice = field('invoicePaymentNotice');
   const confirm = field('markInvoicePaid');
   const cancelPayment = field('cancelInvoicePayment');
-  const docLink = element('a', { id: 'invoiceDocAction', class: 'v2-btn v2-btn--secondary' }, 'Open Doc');
+  const docQuestion = element('input', { class: 'v2-field', 'aria-label': 'Ask Doc about this invoice',
+    placeholder: 'Ask about this invoice', autocomplete: 'off' });
+  const askDoc = element('form', { id: 'invoiceAskDoc', 'aria-label': 'Ask Doc' }, docQuestion,
+    element('button', { class: 'v2-btn v2-btn--secondary', type: 'submit' }, 'Ask Doc'));
+  let pickedInvoice = false;
+  let clearDocFocus;
+  let invoiceSubject;
+  askDoc.addEventListener('submit', event => {
+    event.preventDefault();
+    const row = selectedRow();
+    if (!row || disposed) return;
+    openDoc(docHref(row, `About ${invoiceSubject}: ${docQuestion.value.trim()}`), { label: row.name });
+  });
   const focusVisible = node => {
     (node?.isConnected && !node.disabled && node.getClientRects().length ? node : refreshButton || toggle)?.focus();
   };
@@ -282,9 +295,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const selectedRow = () => rows?.find(row => row.key === selected);
   function docHref(row, question) {
     const params = new URLSearchParams({ deal: row.deal_id, invoice: row.key });
-    if (pageParams.get('mode') === 'live') params.set('mode', 'live');
+    if (question && pageParams.get('mode') === 'live') params.set('mode', 'live');
     // Keep draft context in the fragment, outside HTTP requests.
-    return `/doc-chats?${params}#${new URLSearchParams({ question })}`;
+    return `/doc-chats?${params}` + (question ? `#${new URLSearchParams({ question })}` : '');
   }
   function renderDetail() {
     const row = selectedRow();
@@ -311,10 +324,20 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const invoice = installment ? `installment ${installment} invoice` : 'invoice';
     const status = row.status === 'awaiting' ? 'awaiting invoice' : row.status;
     const subject = `the ${invoice}${row.amount === null ? '' : ` for ${amount}`}${row.due_on ? ` due ${invoiceDate(row.due_on)}` : ''} (${status})`;
-    docLink.href = docHref(row, `About ${subject}: `);
+    invoiceSubject = subject;
+    const draft = `Draft a payment reminder for ${subject}.`;
     const reminder = detail.querySelector('#invoiceReminder');
     reminder.hidden = row.status !== 'unpaid';
-    reminder.href = docHref(row, `Draft a payment reminder for ${subject}.`);
+    reminder.href = docHref(row, draft);
+    if (pickedInvoice) {
+      const next = row.status === 'awaiting'
+        ? { label: 'Check missing details', question: `What do we still need before sending ${subject}?` }
+        : { label: 'Check payment history', question: `Find evidence for ${subject}. Which dates and payments are confirmed?` };
+      clearDocFocus = setDocFocus({
+        key: `invoice:${row.key}`, label: `${row.name} · ${amount}`, href: docHref(row),
+        suggestions: row.status === 'unpaid' ? [next, { label: 'Draft a reminder', question: draft }] : [next],
+      });
+    }
     paint(field('invoiceTimeline'), ...[['Deal closed', row.closed_on], ['Invoice sent', row.invoiceDay], ['Payment received', row.received_on]]
       .flatMap(([label, day]) => [element('dt', {}, label), element('dd', {}, day
         ? element('time', { datetime: day }, invoiceDate(day)) : '—')]));
@@ -371,15 +394,14 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (disclosure.open) disclosure.querySelector('input:not(:disabled), button:not(:disabled)')?.focus();
     detail.querySelector('#openInvoiceInstallment').setAttribute('aria-expanded', String(disclosure.open));
   }
-  function mountDetail(tab, focus = true) {
+  function mountDetail(focus = true) {
     const row = selectedRow();
     const makePane = phone?.matches ? sheet : pane;
     const view = makePane({
-      tab,
+      docTab: false,
       record: {
         eyebrow: row.name, title: invoiceMoney(row.amount), facts: [],
         renderDetails: body => body.append(fields),
-        doc: { render: body => body.append(docLink) },
       },
       onClose: () => { if (detail === view) closeDetail(); },
     });
@@ -399,7 +421,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     installment.addEventListener('click', showInstallment);
     const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--secondary' }, 'Send reminder');
     view.querySelector('.v2-pane-actions').append(mark, installment, reminder);
-    // Open deal sits in the header band beside Details | Doc, as on Home.
+    view.querySelector('.v2-pane-body').after(askDoc);
     close.before(element('a', { id: 'invoiceOpenDeal', class: 'v2-btn v2-btn--quiet' }, 'Open deal', icon('arrow-up-right')));
     paneHost.hidden = false;
     paneHost.replaceChildren(view);
@@ -410,7 +432,10 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const rowButton = key => [...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node => node.dataset.invoice === key);
   function openDetail(key, from, focus = true) {
     const first = !detail;
+    // The wide ledger previews a row on arrival. Only an intentional selection scopes Ask Doc.
+    pickedInvoice = focus;
     if (selected !== key) {
+      docQuestion.value = '';
       const previousDeal = selectedRow()?.deal_id;
       selected = lastSelected = key;
       const row = selectedRow();
@@ -419,7 +444,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       if (row.deal_id !== previousDeal) readClient(row.deal_id);
     }
     opener = from || rowButton(key);
-    if (first) mountDetail(undefined, focus);
+    if (first) mountDetail(focus);
     else render();
     rowButton(key)?.scrollIntoView?.({ block: 'nearest' });
   }
@@ -442,6 +467,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const key = selected;
     selected = null;
     detail = null;
+    clearDocFocus?.();
+    clearDocFocus = undefined;
+    docQuestion.value = '';
     clientRead?.abort();
     paneHost.firstElementChild?.close?.();
     paneHost.replaceChildren();
@@ -454,10 +482,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   function placeTabs() {
     const destination = phone?.matches ? $('invoicePhoneTabs') : toggle.parentElement;
     destination.prepend(tabs);
-    if (detail) {
-      const tab = detail.querySelector('.v2-segment[aria-pressed="true"]')?.textContent === 'Doc' ? 'doc' : 'details';
-      mountDetail(tab);
-    }
+    if (detail) mountDetail();
   }
   phone?.addEventListener('change', placeTabs, { signal: listening.signal });
   placeTabs();
@@ -559,6 +584,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     savedInstallment = null;
     if (installment.deal === deal && !rows.some(row => row.key === selected)) {
       selected = lastSelected = installment.id;
+      docQuestion.value = '';
       paymentForm.hidden = true;
     }
   }
@@ -646,7 +672,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if(refusalMessage){paymentNotice.hidden=false;paymentNotice.textContent=refusalMessage;}
   });
   render();const ready=auto.refresh();
-  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;listening.abort();clientRead?.abort();filterPopover?.close();liveRefresh.dispose();auto.dispose();}};
+  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;clearDocFocus?.();listening.abort();clientRead?.abort();filterPopover?.close();liveRefresh.dispose();auto.dispose();}};
 }
 if(typeof document!=='undefined'&&document.getElementById('invoiceRows')){
   const boot=resolveDealroomBoot(window.location);

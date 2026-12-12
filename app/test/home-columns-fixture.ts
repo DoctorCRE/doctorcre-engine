@@ -5,6 +5,7 @@ import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let fixtureRoot: string;
@@ -306,6 +307,37 @@ async function openHome(
   assert.equal(response?.status(), 200);
   await waitForHome(page);
   return page;
+}
+
+export async function answerMoveQuestion(page: Page, chatId: string, calls: { question?: string }[]) {
+  const created_at = "2026-11-25T15:00:00Z";
+  const conversation = { id: chatId, title: "Sample meeting", created_at };
+  await page.route("**/api/engine/doc/turns", (route) => {
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { conversation_id: chatId } });
+  });
+  await docCompanionReads(page, [conversation]);
+  await page.route(`**/api/engine/doc/conversations/${chatId}*`, (route) =>
+    route.fulfill({
+      json: {
+        conversation,
+        turns: [
+          {
+            id: id(88),
+            position: 1,
+            created_at,
+            ...calls.at(-1),
+            state: "answered",
+            draft_review: null,
+            waiting_reason: null,
+            answer: { kind: "answer", text: "Check the sample lease.", sources: [], proposal: null },
+            confirmation: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/engine/deals/*", (route) => route.fulfill({ json: { name: "Example Dental" } }));
 }
 
 async function waitForHome(page: Page) {

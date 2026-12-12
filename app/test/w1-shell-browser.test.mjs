@@ -136,8 +136,16 @@ for (const width of [390, 1440]) test(`Ask Doc replaces the old shell controls a
   }
   assert.equal(calls.some(({ verb }) => ['list-feature-switches', 'list-doc-suggestions', 'submit-doc-request'].includes(verb)), false);
   assert.deepEqual([...errors, ...consoleErrors], []);
+  const before = page.url();
   await askDoc.click();
-  await page.waitForURL('**/doc-chats');
+  const doc = page.getByRole('dialog', { name: 'Ask Doc', exact: true });
+  await doc.waitFor();
+  assert.equal(page.url(), before);
+  await doc.getByRole('button', { name: 'Close', exact: true }).click();
+  await doc.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Alt+j');
+  await doc.waitFor();
+  assert.equal(page.url(), before);
 });
 
 for (const actor of ['joe','dell']) test(`signed-in ${actor} gets workspace, account, persisted controls and sign-out`, async t => {

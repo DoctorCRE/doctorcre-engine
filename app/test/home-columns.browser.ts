@@ -4,6 +4,7 @@ import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { animationsSettled } from "./browser-harness.mjs";
 import {
+  answerMoveQuestion,
   card,
   comingUpDates,
   criticalDate,
@@ -384,23 +385,31 @@ test("The pinned sidebar tucks the day rail at 1280 × 640", async (t) => {
 });
 
 test("Doc submits only on Enter and uses the selected deal", async (t) => {
-  const calls: unknown[] = [];
+  const calls: { question?: string }[] = [];
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
-    configure: async (page) => {
-      await page.route("**/api/engine/doc/turns", async (route) => {
-        calls.push(route.request().postDataJSON());
-        await route.fulfill({ json: { conversation_id: id(85) } });
-      });
-    },
+    configure: (page) => answerMoveQuestion(page, id(85), calls),
   });
   page.setDefaultTimeout(5000);
   const focus = page.getByRole("complementary", { name: overdue.title });
   await expect(focus.getByRole("group", { name: "Record view" })).toHaveCount(0);
   await expect(focus.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
+  const dock = page.locator("#docCompanion");
+  await page.keyboard.press("Alt+j");
+  const expand = dock.getByRole("link", { name: "Open full Ask Doc" });
+  await expect(expand).toHaveAttribute("href", "/doc-chats?mode=live");
+  await page.getByRole("button", { name: step.title }).click();
+  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${id(99)}&mode=live`);
+  await dock.getByRole("button", { name: "Draft a follow-up" }).click();
+  await expect(dock.getByLabel("Question for Doc")).toHaveValue(new RegExp(step.title));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: overdue.title }).click();
   const question = focus.getByRole("textbox", { name: "Ask Doc" });
   await question.fill("When does the lease expire?");
   assert.equal(calls.length, 0);
+  const origin = page.url();
   await question.press("Enter");
+  await expect(page.locator("#docCompanion").getByText("Check the sample lease.")).toBeVisible();
+  assert.equal(page.url(), origin);
   await expect(page.getByRole("link", { name: "Open conversation" })).toHaveAttribute(
     "href",
     `/doc-chats?chat=${id(85)}`,
@@ -414,12 +423,7 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
 test("Ask Doc sits under a move's details with a suggestion that fills the question", async (t) => {
   const calls: { question?: string }[] = [];
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
-    configure: async (page) => {
-      await page.route("**/api/engine/doc/turns", async (route) => {
-        calls.push(route.request().postDataJSON());
-        await route.fulfill({ json: { conversation_id: id(86) } });
-      });
-    },
+    configure: (page) => answerMoveQuestion(page, id(86), calls),
   });
   page.setDefaultTimeout(5000);
   const focus = page.getByRole("complementary", { name: overdue.title });

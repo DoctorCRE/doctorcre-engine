@@ -377,12 +377,12 @@ const bare = () => ({
 
 const docChat = id(0xdc01);
 /** Doc answers at once in this fixture, so the panel shows a finished turn. */
-const docTurn = (question: string) => ({
-  id: id(0xdc10),
-  position: 1,
+const docTurn = (question: string, position: number, idempotencyKey: string) => ({
+  id: id(0xdc10 + position),
+  position,
   created_at: `${today}T16:59:00Z`,
   question,
-  idempotency_key: "example-key",
+  idempotency_key: idempotencyKey,
   context: { kind: "deal", id: siteDeal },
   draft_review: null,
   state: "answered",
@@ -500,12 +500,15 @@ async function openDeal(
           if (path === `/api/engine/next-steps/${stepId}/end`)
             return Response.json({ next_step_id: stepId, status: "done", change_id: 4 });
           if (path === "/api/engine/doc/turns" && body && typeof body === "object" && "question" in body) {
-            const turn = docTurn(String(body.question));
+            assert.ok("idempotency_key" in body);
+            const turn = docTurn(String(body.question), docTurns.length + 1, String(body.idempotency_key));
             docTurns.push(turn);
             return Response.json({ conversation_id: docChat, turn }, { status: 202 });
           }
           return Response.json({ error: "unavailable" }, { status: 503 });
         }
+        if (path === "/api/engine/doc/link") return Response.json({ status: "ready" });
+        if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
         if (path === "/api/engine/doc/conversations") return Response.json({ conversations: [], next_before: null });
         if (path === `/api/engine/doc/conversations/${docChat}`)
           return Response.json({
@@ -1274,17 +1277,15 @@ test("the Command Center's actions reach the deal's real handlers", async (t) =>
   await t.test("an Ask Doc chip types its request into Doc beside the deal and sends nothing", async () => {
     const posts = writes.length;
     await page.getByRole("button", { name: "Call prep" }).click();
-    const panel = page.getByRole("complementary", { name: "Ask Doc" });
-    await expect(panel.getByLabel("Question for Doc about this deal")).toHaveValue(
-      "Prep me for my next call on this deal.",
-    );
+    const panel = page.locator("#docCompanion");
+    await expect(panel.getByLabel("Question for Doc")).toHaveValue("Prep me for my next call on this deal.");
     await expect(plan).toBeVisible();
     assert.equal(writes.length, posts, "nothing is sent until Enter");
   });
 
   await t.test("Open full Ask Doc keeps the typed question", async () => {
     const posts = writes.length;
-    await page.getByRole("complementary", { name: "Ask Doc" }).getByRole("link", { name: "Open full Ask Doc" }).click();
+    await page.locator("#docCompanion").getByRole("link", { name: "Open full Ask Doc" }).click();
     await page.waitForURL(`**/doc-chats?deal=${siteDeal}*`);
     await expect(page.getByLabel("Question for Doc")).toHaveValue("Prep me for my next call on this deal.");
     assert.equal(writes.length, posts);
@@ -1537,7 +1538,7 @@ test("the Ask Doc box sends its question to Doc beside the deal, and the deal pa
       await expect(box).toHaveValue(`${question}\n`);
       assert.equal(writes.filter(([path]) => path === "/api/engine/doc/turns").length, 0);
       await box.press("Enter");
-      const panel = page.getByRole("complementary", { name: "Ask Doc" });
+      const panel = page.locator("#docCompanion");
       await expect(panel.getByText("Counter at $33 and ask for one more free month.")).toBeVisible();
       const sent = writes.filter(([path]) => path === "/api/engine/doc/turns");
       assert.equal(sent.length, 1);
@@ -1551,14 +1552,14 @@ test("the Ask Doc box sends its question to Doc beside the deal, and the deal pa
       assert.equal(page.url().includes("/doc-chats"), false);
       await expect(panel.getByRole("link", { name: "Open full Ask Doc" })).toHaveAttribute(
         "href",
-        `/doc-chats?id=${docChat}&mode=live`,
+        `/doc-chats?chat=${docChat}&mode=live`,
       );
 
       await t.test("a second question continues the same chat", async () => {
-        const question = panel.getByLabel("Question for Doc about this deal");
+        const question = panel.getByLabel("Question for Doc");
         await question.fill("What should I counter on parking?");
         await question.press("Enter");
-        await expect(panel.locator(".ddp-turn")).toHaveCount(2);
+        await expect(panel.locator(".doc-chat__turns > li")).toHaveCount(2);
         assert.partialDeepStrictEqual(writes.filter(([path]) => path === "/api/engine/doc/turns").at(-1)?.[1], {
           conversation_id: docChat,
         });
@@ -1568,7 +1569,7 @@ test("the Ask Doc box sends its question to Doc beside the deal, and the deal pa
         0,
       );
       await page.screenshot({ path: `${shots}/doc-beside-${width}-${theme}.png` });
-      await panel.getByRole("button", { name: "Close" }).click();
+      await panel.getByRole("button", { name: "Close", exact: true }).click();
       await expect(panel).toBeHidden();
       await expect(box).toBeFocused();
       assert.deepEqual(errors, []);
@@ -1585,10 +1586,10 @@ test("Next move types its question into Doc beside the deal on a phone", async (
   });
   const posts = writes.length;
   await page.getByRole("button", { name: "Next move" }).click();
-  const panel = page.getByRole("complementary", { name: "Ask Doc" });
-  await expect(panel.getByLabel("Question for Doc about this deal")).toHaveValue("What should I do next on this deal?");
+  const panel = page.locator("#docCompanion");
+  await expect(panel.getByLabel("Question for Doc")).toHaveValue("What should I do next on this deal?");
   assert.equal(writes.length, posts);
-  for (const control of await panel.locator("button, a").all()) {
+  for (const control of await panel.locator("button:visible, a:visible").all()) {
     const box = await control.boundingBox();
     assert.ok(box && box.height >= 44, `${await control.textContent()} is a 44px target`);
   }

@@ -4,6 +4,7 @@ import { revealHorizontalChild } from "./ui-dom.generated.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
 import { selectDocRecord, setDocFilters } from './doc-context.js';
+import { docRecordHref, searchDocRole } from './doc-context-model.js';
 import { TOUCH_LAYOUT } from './touch-layout.js';
 import { createCurrentRead, readWithDeadline } from "./current-read.mjs";
 import { mountAutoRefresh, mountLiveRefresh } from "./auto-refresh.mjs";
@@ -34,7 +35,7 @@ const $ = (id) => document.getElementById(id);
 
 /** One place holds what the Search tab believes; nothing else keeps a copy. */
 const view = {
-  status: "idle", query: "", kinds: [], payload: null, views: [], recents: [], selected: null, paneTab: "details",
+  status: "idle", query: "", kinds: [], payload: null, views: [], recents: [], selected: null, questions: new Map(),
 };
 
 let client = null;
@@ -115,36 +116,55 @@ function selectedResult(groups) {
   return null;
 }
 
+function askAboutResult({ row, group }, name) {
+  const key = view.selected;
+  const kind = DEAL_GROUPS.includes(group.id) ? "deal" : searchDocRole(view.payload.parties.find(party => party.id === row.id));
+  const href = docRecordHref(kind, row.id);
+  const field = el("input", { class: "v2-field", autocomplete: "off", maxlength: "2000",
+    placeholder: "Ask about this result", "aria-label": `Question for Doc about ${name}` });
+  field.value = view.questions.get(key) ?? "";
+  const link = el("a", { class: "v2-btn v2-btn--secondary" }, "Ask Doc");
+  function update() {
+    const typed = field.value.trim();
+    // Names can be ambiguous. Show them in the editable question when there is no exact Doc link.
+    const question = href ? typed : `About ${JSON.stringify(name)} — ${typed || "what do we know? Ask me if several records match."}`;
+    link.href = (href ?? "/doc-chats") + (question ? `#${new URLSearchParams({ question })}` : "");
+    if (field.value) view.questions.set(key, field.value);
+    else view.questions.delete(key);
+  }
+  update();
+  field.addEventListener("input", update);
+  const form = el("form", { class: "v2-pane-actions", "aria-label": "Ask Doc" }, field, link);
+  form.addEventListener("submit", event => { event.preventDefault(); link.click(); });
+  return form;
+}
+
 function paneParts(found) {
   const { row, group } = found;
   const name = resultName(row, group);
   const meta = resultMeta(row, group);
   const facts = (row.facts || []).filter((fact) => fact?.label && fact.value != null);
-  const segment = (tab, label) =>
-    el("button", { class: "v2-segment", type: "button", "data-pane-tab": tab, "aria-pressed": view.paneTab === tab }, label);
-  const body = view.paneTab === "doc"
-    ? [el("p", { class: "search-pane-note" }, "Doc reads this record with you. ", el("a", { href: "/doc-chats" }, `Ask Doc about ${name}`))]
-    : [
-        el("p", { class: "v2-pane-eyebrow" }, meta[0] ?? ""),
-        el("h2", { class: "v2-pane-title", id: "searchPaneTitle", tabindex: "-1" }, name),
-        el("dl", { class: "v2-pane-facts" },
-          (facts.length ? facts.map((fact) => [fact.label, fact.value]) : meta.slice(1).map((value, index) => [["Reference", "Phase", "Owner"][index] ?? "Detail", value]))
-            .map(([label, value]) => [el("dt", null, String(label)), el("dd", null, String(value))]),
-        ),
-        row.deals?.length
-          ? [el("h3", { class: "search-pane-heading" }, "Linked deals"),
-              el("ul", { class: "search-pane-deals" },
-                row.deals.map((deal) => el("li", null, el("a", { href: deal.link ?? "" }, [dealName(deal.name), deal.ref].filter(Boolean).join(" · "))))),
-            ]
-          : "",
-      ];
+  const body = [
+    el("p", { class: "v2-pane-eyebrow" }, meta[0] ?? ""),
+    el("h2", { class: "v2-pane-title", id: "searchPaneTitle", tabindex: "-1" }, name),
+    el("dl", { class: "v2-pane-facts" },
+      (facts.length ? facts.map((fact) => [fact.label, fact.value]) : meta.slice(1).map((value, index) => [["Reference", "Phase", "Owner"][index] ?? "Detail", value]))
+        .map(([label, value]) => [el("dt", null, String(label)), el("dd", null, String(value))]),
+    ),
+    row.deals?.length
+      ? [el("h3", { class: "search-pane-heading" }, "Linked deals"),
+          el("ul", { class: "search-pane-deals" },
+            row.deals.map((deal) => el("li", null, el("a", { href: deal.link ?? "" }, [dealName(deal.name), deal.ref].filter(Boolean).join(" · "))))),
+        ]
+      : "",
+  ];
   return [
-    el("header", { class: "v2-pane-band" },
-      el("fieldset", { class: "v2-segmented", "aria-label": "Result view" }, segment("details", "Details"), segment("doc", "Doc")),
+    el("header", { class: "v2-pane-band v2-pane-band--controls" },
       row.link ? el("a", { class: "v2-btn v2-btn--quiet", href: row.link, "aria-keyshortcuts": "Enter" }, "Open") : "",
       el("button", { class: "v2-btn v2-btn--quiet", type: "button", "data-pane-close": "" }, "Close"),
     ),
     el("div", { class: "v2-pane-body" }, body),
+    askAboutResult(found, name),
   ];
 }
 
@@ -153,9 +173,13 @@ function renderPane(groups) {
   const sheet = $("searchSheet");
   if (!pane || !sheet) return;
   const found = view.selected ? selectedResult(groups) : null;
-  if (!found) view.selected = null;
+  if (!found && view.selected) {
+    view.selected = null;
+    selectDocRecord(null, null);
+  }
   const phone = phoneLayout();
   const host = phone ? sheet : pane;
+  if (!phone && sheet.open) sheet.close();
   (phone ? pane : sheet).replaceChildren();
   pane.hidden = !found || phone;
   $("searchBody")?.toggleAttribute("data-pane", Boolean(found) && !phone);
@@ -165,17 +189,21 @@ function renderPane(groups) {
     if (sheet.open) sheet.close();
     return;
   }
-  const focusTab = host.contains(document.activeElement) ? document.activeElement?.dataset?.paneTab : null;
+  // A refresh can retain the visible pane after the filters changed.
+  selectDocRecord(DEAL_GROUPS.includes(found.group.id) ? "deal" : "party", found.row.id);
+  const field = host.querySelector("input");
+  const caret = field && field === document.activeElement ? [field.selectionStart, field.selectionEnd] : null;
   host.replaceChildren(...childNodes(paneParts(found)));
-  if (focusTab) host.querySelector(`[data-pane-tab="${focusTab}"]`)?.focus();
+  if (caret) {
+    const input = host.querySelector("input");
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(...caret);
+  }
   if (phone && !sheet.open) sheet.showModal();
 }
 
 function selectResult(key) {
   view.selected = key;
-  view.paneTab = "details";
-  const [kind, id] = JSON.parse(key);
-  selectDocRecord(kind === "deal" || kind === "party" ? kind : null, kind === "deal" || kind === "party" ? id : null);
   render();
 }
 
@@ -464,8 +492,6 @@ function wire() {
   });
   for (const id of ["searchPane", "searchSheet"]) {
     $(id)?.addEventListener("click", (event) => {
-      const tab = event.target.closest("[data-pane-tab]");
-      if (tab) { view.paneTab = tab.dataset.paneTab; render(); return; }
       if (event.target.closest("[data-pane-close]")) closePane();
     });
   }
@@ -564,6 +590,7 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
   storage = storageImpl === undefined ? browserStorage() : storageImpl;
   view.views = [];
   view.recents = [];
+  view.questions.clear();
   const boundary = privateSession();
   const identity = boundary ? boundary.verify() : Promise.resolve({actor:{slug:client.selfActor}});
   void identity.then(session => {
@@ -579,6 +606,7 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
   });
   globalThis.addEventListener?.('doctorcre-session-invalidated', () => {
     savedViewActor = null; view.views = []; view.recents = []; view.query = ''; view.payload = null; view.status = 'idle';
+    view.questions.clear();
     searchReads.invalidate(); clearTimeout(idleTimer);
     renderSavedViews();
     renderRecentSearches();

@@ -4,6 +4,8 @@ Leads are opportunities the partners may pursue. Unclaimed is a normal state. Th
 
 ## Lead Management
 
+On a worked lead profile, Ask Doc uses the linked party and offers a brief about lease timing and prior contact. A do-not-contact lead gets an internal review of the restriction.
+
 Leads opens on **Board**. **Categories** shows the prospect reservoir as play tiles with total, email-ready, walk-in and sequence counts. **Associate Doctors** opens vertical tiles. Open a tile to see prospects grouped by county, with email verification, the available contact channel and actions to claim, enroll, log a visit or decline. Lease-renewal prospects without usable email route to in-person office visits. Phone callbacks belong to inbound inquiries.
 
 A prospect or worked lead opens at `/leads/:id`. Its profile keeps the estimated lease window and its source beside contact verification, sourcing evidence, nearby Territory Radar signals and touch history. The profile holds claim, enrollment, walk-in, conversion and do-not-contact actions. The prospect link still resolves after promotion.
@@ -22,7 +24,7 @@ Territory docks under the board. Market chips filter the board, and **Show terri
 
 ## Reading pane
 
-Leads opens on the whole board with no lead selected unless a link names one. Selecting a lead opens the **Details** and **Doc** pane beside the board; closing it, or Escape, returns the whole board. **Open** shows the lead as a page. On a phone the pane is a bottom sheet with the same parts.
+Leads opens on the whole board with no lead selected unless a link names one. Selecting a lead opens the **Details** and **Doc** pane beside the board; closing it, or Escape, returns the whole board. **Open** shows the lead as a page. **Doc** opens a question about the selected lead or a saved result in its original chat. On a phone the pane is a bottom sheet with the same parts.
 
 Show the exact lead, recent evidence, any step and the decision available now. Stage and score lead the details. **Where** marks the lead's market on a still picture of the territory, at market-area precision, from the App's own map data. Claiming assigns responsibility. A converted or suppressed lead keeps its history. On a conflict, return the partner to the current selected lead and its actual state.
 

@@ -20,6 +20,7 @@ import {
   SOP_IDS,
   WALK_IN_OUTCOMES,
 } from "../../../../shared/lead-management-wire.ts";
+import { setDocFocus } from "../doc-companion.ts";
 
 export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
 export const leadVerticalSchema = z.enum(LEAD_VERTICALS);
@@ -377,6 +378,29 @@ const readError = (error: unknown) =>
   error instanceof Error && !(error instanceof z.ZodError) && error.name === "Error"
     ? error.message
     : "Lead Management could not read the latest information.";
+
+export function useLeadDocFocus(profile: Pick<LeadProfile, "party_id" | "name" | "do_not_contact">) {
+  useEffect(() => {
+    if (!profile.party_id) return;
+    return setDocFocus({
+      key: `lead:${profile.party_id}`,
+      label: profile.name,
+      href: `/doc-chats?lead=${encodeURIComponent(profile.party_id)}`,
+      suggestions: [
+        profile.do_not_contact
+          ? {
+              label: "Review contact restrictions",
+              question: "Review the do-not-contact restriction on this lead. List internal steps only.",
+            }
+          : {
+              label: "Prepare a lead brief",
+              question:
+                "Summarize the lease window, recent contact and outstanding questions for this lead. Flag contact restrictions.",
+            },
+      ],
+    });
+  }, [profile.party_id, profile.name, profile.do_not_contact]);
+}
 
 export function useLeadRead<Data>(read: (signal: AbortSignal) => Promise<Data>) {
   const [result, setResult] = useState<{ read: typeof read; state: ReadState<Data> }>();

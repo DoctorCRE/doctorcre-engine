@@ -356,7 +356,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       ]);
       assert.ok(addDate && composer && Math.abs(addDate.x - composer.x) <= 0.5, "the action and field align");
       assert.match((await pane.locator("#calAddDate").getAttribute("class")) ?? "", /v2-btn--secondary/);
-      await expect(ask.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+      await expect(ask.getByRole("button", { name: "Ask", exact: true })).toBeDisabled();
       await expect(page.getByRole("link", { name: "New meeting" })).toHaveCount(1);
       await expect(page.locator("#calNewMeeting")).toHaveAttribute("href", /startdt=2026-12-22T09%3A00%3A00/);
 
@@ -446,6 +446,36 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     })) {
       assert.ok(ground, "out-of-month cells use the app background");
       assert.ok(contrast >= 4.5, `day number contrast is ${contrast.toFixed(2)}:1`);
+    }
+  });
+
+  await t.test("Doc follows a selected deadline and releases its deal on Today or close", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    await openCalendar(page, server, "/calendar?view=list&d=2026-12-10");
+    const deal = { deal_id: "00000000-0000-4000-8000-000000009000", name: "Demo Harbor Dental" };
+    await page.route("**/mcp", (route) => {
+      const call = route.request().postDataJSON();
+      if (call.params.name !== "get-deal-room") return route.fallback();
+      assert.equal(call.params.arguments.deal, deal.deal_id);
+      return route.fulfill({
+        json: { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: JSON.stringify(deal) }] } },
+      });
+    });
+    const event = page.locator(".cal-agenda-row", { hasText: tourTitle });
+    const companion = page.locator("#docCompanion");
+    const full = companion.getByRole("link", { name: "Open full Ask Doc" });
+    for (const leave of [page.getByRole("button", { name: "Close day" }), page.locator("#calToday")]) {
+      await event.click();
+      await page.keyboard.press("Alt+j");
+      await expect(full).toHaveAttribute("href", `/doc-chats?deal=${deal.deal_id}`);
+      await page.keyboard.press("Escape");
+      await expect(companion).toBeHidden();
+      await leave.click();
+      await page.keyboard.press("Alt+j");
+      await expect(full).toHaveAttribute("href", "/doc-chats");
+      await page.keyboard.press("Escape");
+      await expect(companion).toBeHidden();
     }
   });
 
@@ -616,7 +646,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           for (const target of [
             ask.getByRole("button", { name: "Prep me for this meeting" }),
             ask.getByRole("textbox", { name: "Ask Doc" }),
-            ask.getByRole("button", { name: "Send", exact: true }),
+            ask.getByRole("button", { name: "Ask", exact: true }),
           ]) {
             const box = await target.boundingBox();
             assert.ok(
@@ -628,16 +658,18 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           await expect(sheet).toHaveCount(0);
           await expect(meeting).toBeFocused();
 
-          await page.route(`${app}/doc-chats`, (route) =>
-            route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Ask Doc</title>" }),
-          );
           await meeting.click();
+          const origin = page.url();
           await ask.getByRole("button", { name: "Prep me for this meeting" }).click();
-          await ask.getByRole("button", { name: "Send", exact: true }).click();
-          await expect(page).toHaveURL(/\/doc-chats#question=/);
-          const asked = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question") ?? "";
-          assert.match(asked, /^Example architect review · Thu, Dec 3, 2026/);
-          assert.match(asked, /\n\nPrep me for this meeting$/);
+          await ask.getByRole("button", { name: "Ask", exact: true }).click();
+          const companion = page.locator("#docCompanion");
+          await expect(companion.locator("#docQuestion")).toHaveValue(
+            /^Example architect review · Thu, Dec 3, 2026.*\n\nPrep me for this meeting$/,
+          );
+          assert.equal(page.url(), origin);
+          await page.keyboard.press("Escape");
+          await expect(companion).toBeHidden();
+          await expect(sheet.locator(".v2-pane-title")).toHaveText("Example architect review");
         } finally {
           await context.close();
         }

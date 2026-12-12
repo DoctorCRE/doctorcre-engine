@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { expect } from "@playwright/test";
 import type { Locator, Page, Request, Route } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -9,6 +10,7 @@ import type { ChannelRanking, QueuePost, VisualRevision } from "../src/ui/market
 import type { Ad, AdVersion, PaidAds, PaidScorecard } from "../src/ui/marketing-ads-model.ts";
 import { marketingSlideSvg } from "../tests/fixtures/marketing-spatial.ts";
 import { chromium } from "./browser-harness.mjs";
+import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
 const id = (sequence: number) => `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
@@ -874,7 +876,11 @@ async function openMarketing(
   t.after(() => {
     assert.deepEqual(problems, [], "no console or page errors");
     assert.deepEqual(
-      apiPaths.filter((path) => !/^\/api\/engine\/(marketing|knowledge)\//.test(path)),
+      apiPaths.filter(
+        (path) =>
+          !/^\/api\/engine\/(marketing|knowledge)\//.test(path) &&
+          !/^\/api\/engine\/doc\/(link|workflows|shares|conversations)$/.test(path),
+      ),
       [],
       "only Marketing and Knowledge Engine requests",
     );
@@ -1105,8 +1111,8 @@ for (const layout of viewports) {
     await queueRow(page, /Example post 3 for/).click();
     await detail(page).getByText(ownerB.name, { exact: true }).waitFor();
     await detail(page).getByText(`Read only. Owned by ${ownerB.name}.`, { exact: true }).waitFor();
-    // A read-only post keeps only view controls: the pane tabs, Close and the feed preview.
-    assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
+    // A read-only post has no editing or approval controls.
+    assert.deepEqual(await paneButtons(page), ["Ask Doc", "Close", "Full", "Feed"]);
     await page.keyboard.press("Escape");
     await tab("LinkedIn day 7");
     const missingNumbers = page.getByRole("list", { name: "Missing day-7 numbers" });
@@ -2227,12 +2233,19 @@ test("a company post is read only in its owner view and reviewable in Mine", asy
   const page = await openMarketing(t, viewports[0], engine, `partner=${company.id}&post=${id(8)}`);
   const panel = workspace(page);
   await panel.getByText("Needs approval", { exact: true }).waitFor();
-  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
+  assert.deepEqual(await paneButtons(page), ["Ask Doc", "Close", "Full", "Feed"]);
+  await docCompanionReads(page);
+  await detail(page).getByRole("button", { name: "Ask Doc" }).click();
+  const companion = page.locator("#docCompanion");
+  await expect(companion.getByLabel("Question for Doc")).toHaveValue(/Review this .+ caption/);
+  await page.keyboard.press("Escape");
+  await expect(companion).toBeHidden();
+  assert.equal(engine.writes.length, 0);
   await queueRow(page, /Example post 5 for/)
     .or(card(page, /Example post 5 for/))
     .click();
   await panel.getByText("Approved", { exact: true }).waitFor();
-  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
+  assert.deepEqual(await paneButtons(page), ["Ask Doc", "Close", "Full", "Feed"]);
 
   await choosePartner(page, "Mine");
   await panel.getByRole("button", { name: "Edit", exact: true }).waitFor();

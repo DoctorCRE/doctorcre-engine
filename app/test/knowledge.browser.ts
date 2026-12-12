@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import { animationsSettled, chromium } from "./browser-harness.mjs";
+import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
@@ -508,6 +510,38 @@ const latestObservation = {
   sources: [{ id: clientId(908), locator: "Example November survey", observed_on: checkedOn }],
   steps: [],
 };
+
+test("Ask Doc keeps a signed-in partner on the exact Knowledge revision", async (t) => {
+  const { page, origin } = await openApp(t, "dark");
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) =>
+    route.fulfill({ json: { revisions: [latestObservation] } }),
+  );
+  await page.route(`**/api/engine/knowledge/${observationId}/2`, (route) =>
+    route.fulfill({ json: { revision: latestObservation } }),
+  );
+  await docCompanionReads(page);
+  await page.goto(`${origin}/knowledge?mode=live&item=${observationId}&version=2`);
+  const pane = page.locator(".knowledge-detail");
+  const heading = pane.getByRole("heading", { name: observationTitle });
+  await heading.waitFor();
+  const address = page.url();
+  const companion = page.locator("#docCompanion");
+  await page.keyboard.press("Alt+j");
+  await companion.getByRole("button", { name: "Check this revision" }).waitFor();
+  await page.keyboard.press("Escape");
+  await pane.getByRole("textbox", { name: "Ask Doc" }).fill("Has this changed?");
+  await pane.getByRole("button", { name: "Ask", exact: true }).click();
+  const draft = companion.locator("#docQuestion");
+  await expect(draft).toHaveValue(`About "${observationTitle} · Version 2": Has this changed?`);
+  assert.equal(page.url(), address);
+  await page.keyboard.press("Escape");
+  await expect(companion).toBeHidden();
+  await heading.waitFor();
+  assert.equal(await pane.getByRole("textbox", { name: "Ask Doc" }).inputValue(), "Has this changed?");
+});
 
 test("an older review starts a draft from the latest future-effective approval", async (t) => {
   const { page, origin } = await openApp(t);
@@ -1176,6 +1210,6 @@ for (const [width, theme] of [
     await pane.getByRole("button", { name: "Ask", exact: true }).click();
     await page.waitForURL(/\/doc-chats#/);
     const question = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question");
-    assert.equal(question, 'About "Example metro vacancy note": What changed since last quarter?');
+    assert.equal(question, 'About "Example metro vacancy note · Version 1": What changed since last quarter?');
   });
 }

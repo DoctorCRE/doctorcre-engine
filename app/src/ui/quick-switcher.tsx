@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { openDoc } from "./doc-companion.ts";
 import { reportAppFailure } from "./failure-report.ts";
 import { fixtureInboxRpc } from "./home/fixture";
 import { createInboxClient, parseSnapshot } from "./home/inbox";
@@ -305,7 +306,7 @@ function flipTheme() {
 function switcherActions(newDeal: () => void): ActionDestination[] {
   return [
     { id: "action:new-deal", label: "New deal", kind: "Action", run: newDeal },
-    { id: "action:ask-doc", label: "Ask Doc", kind: "Action", run: () => location.assign("/doc-chats") },
+    { id: "action:ask-doc", label: "Ask Doc", kind: "Action", run: () => openDoc("/doc-chats") },
     { id: "action:theme", label: themeActionLabel(), kind: "Action", run: flipTheme },
   ];
 }
@@ -458,7 +459,8 @@ function Switcher({
     }
     remember(item.id);
     close();
-    location.assign(item.href);
+    if (item.href === "/doc-chats") openDoc(item.href);
+    else location.assign(item.href);
   };
   return (
     <div className="quick-switcher-content">

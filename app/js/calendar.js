@@ -1,3 +1,4 @@
+import { openDoc } from "./ui-doc-companion.generated.js";
 import { dom } from "./ui-dom.generated.js";
 import { selectDocRecord, pageDocContext } from './doc-context.js';
 import { createLiveClient } from "./live-client.js";
@@ -298,20 +299,20 @@ function askContext(day, entry) {
   return [`Calendar for ${formatCalendarDate(day)}`, ...dayRows(day).map(row => `${clock(row)} · ${row.label}`)].join("\n");
 }
 
-/** Ask Doc under the day's details: a suggested start, then one field whose Send opens Doc with the question. */
+/** Ask Doc under the day's details: the partner reviews the selected event or day in Doc before sending. */
 function askDoc(day, entry) {
   const key = `${day}|${entry?.key ?? ""}`;
   const suggestion = askSuggestion(day, entry);
   const draft = view.askDraft.key === key ? view.askDraft.text : "";
   const input = el("input", { "id": "calAskDoc", "aria-label": "Ask Doc", "placeholder": entry ? "Ask Doc about this event" : "Ask Doc about this day", "maxlength": "4000", "autocomplete": "off" });
   input.value = draft;
-  const send = el("button", { "class": "v2-btn v2-btn--secondary", "type": "submit" }, "Send");
+  const ask = el("button", { "class": "v2-btn v2-btn--secondary", "type": "submit" }, "Ask");
   const chip = el("button", { "class": "v2-btn v2-btn--quiet cal-ask-doc-suggestion", "type": "button", "title": suggestion }, suggestion);
   const sync = () => {
     const typed = input.value.trim() !== "";
     view.askDraft = { key, text: input.value };
-    send.disabled = !typed;
-    send.className = `v2-btn ${typed ? "v2-btn--primary" : "v2-btn--secondary"}`;
+    ask.disabled = !typed;
+    ask.className = `v2-btn ${typed ? "v2-btn--primary" : "v2-btn--secondary"}`;
     chip.hidden = input.value !== "";
   };
   chip.addEventListener("click", () => {
@@ -320,13 +321,16 @@ function askDoc(day, entry) {
     input.focus();
   });
   input.addEventListener("input", sync);
-  const form = el("form", { "class": "cal-ask-doc", "aria-label": "Ask Doc" }, chip, el("div", { "class": "v2-field cal-ask-doc-box" }, input, send));
+  const form = el("form", { "class": "cal-ask-doc", "aria-label": "Ask Doc" }, chip, el("div", { "class": "v2-field cal-ask-doc-box" }, input, ask));
   form.addEventListener("submit", event => {
     event.preventDefault();
     const question = input.value.trim();
     if (!question) return;
-    view.askDraft = { key: "", text: "" };
-    location.assign(`/doc-chats#${new URLSearchParams({ question: `${askContext(day, entry)}\n\n${question}` })}`);
+    const source = askContext(day, entry);
+    const scope = entry?.deal_id ? `?${new URLSearchParams({ deal: entry.deal_id })}` : "";
+    const draft = new URLSearchParams({ question: `${source}\n\n${question}` });
+    const label = scope ? recordNames(entry) : entry?.label ?? source.split("\n")[0];
+    openDoc(`/doc-chats${scope}#${draft}`, { label });
   });
   sync();
   return el("div", { "class": "cal-ask-doc-host" }, form);
@@ -387,7 +391,8 @@ function paintPane() {
   }
   const day = selectedDay();
   const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
-  const panel = withActions(pane({ record: dayRecord(day), docTab: false, onClose: closePane }), day);
+  const entry = dayRows(day).find(row => row.key === view.focusEntry);
+  const panel = withActions(pane({ record: dayRecord(day), docTab: false, onClose: closePane }), day, { entry });
   panel.id = "dayPanel";
   headInBand(panel);
   host.replaceChildren(panel);
@@ -396,7 +401,12 @@ function paintPane() {
   if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
 }
 
-const allEntries = () => [...(view.result?.entries || []), ...view.meetings.entries];
+function focusEvent(entry) {
+  view.focusEntry = entry?.key ?? null;
+  if (!entry?.deal_id) return selectDocRecord(null, null);
+  selectDocRecord("deal", entry.deal_id);
+  refreshSelectedDeal(entry.deal_id);
+}
 
 /**
  * The phone sheet shows a day, or one event of it, and repaints when a read lands. Closing hands focus back to its
@@ -405,13 +415,14 @@ const allEntries = () => [...(view.result?.entries || []), ...view.meetings.entr
 function showSheet(target) {
   const previous = view.sheet?.dialog;
   const at = previous ? [...previous.querySelectorAll("a, button")].indexOf(document.activeElement) : -1;
-  const entry = target.entry && allEntries().find(row => row.key === target.entry);
+  const entry = target.entry && dayRows(target.day).find(row => row.key === target.entry);
   const dialog = withActions(sheet({ record: entry ? entryRecord(entry) : dayRecord(target.day), docTab: false, onClose: () => {
     // An Escape close queues its close event a task later; never yank focus back if the user already moved on.
     const restore = !document.activeElement || document.activeElement === document.body || dialog.contains(document.activeElement);
     dialog.remove();
     if (view.sheet?.dialog !== dialog) return;
     view.sheet = null;
+    focusEvent(null);
     if (restore && target.opener) document.querySelector(target.opener)?.focus({ preventScroll: true });
   } }), target.day, { meeting: true, entry });
   dialog.id = "dayPanel";
@@ -424,6 +435,7 @@ function showSheet(target) {
 
 function closePane() {
   view.paneOpen = false;
+  focusEvent(null);
   paintPane();
   $("calGrid").querySelector(".cal-day-open.is-selected")?.focus();
 }
@@ -497,6 +509,7 @@ function render() {
   const list = state.view === "list";
   const shown = ["ready", "partial", "reading", "empty"].includes(phase);
   view.byDay = shown ? entriesByDay(shownEntries([...(view.result.entries || []), ...view.meetings.entries], state)) : new Map();
+  if (view.focusEntry && !dayRows(selectedDay()).some(row => row.key === view.focusEntry)) focusEvent(null);
   const periodRows = layout.days.flatMap(cell => cell.inMonth ? dayRows(cell.day) : []);
   $("calPeriod").textContent = layout.title;
   const total = ["ready", "partial", "empty"].includes(phase) ? eventCount(periodRows.length) : "";
@@ -521,11 +534,16 @@ function render() {
   }
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
-  if (view.sheet?.dialog.open) showSheet(view.sheet);
-  else if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
+  if (view.sheet?.dialog.open) {
+    // Reopening the day sheet during a live refresh would put it above the conversation.
+    const doc = $("docCompanion");
+    if (doc?.open) doc.addEventListener("close", render, { once: true });
+    else showSheet(view.sheet);
+  } else if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
 }
 
-function go(target, { push = true } = {}) {
+function go(target, { push = true, entry = null } = {}) {
+  focusEvent(entry);
   const before = view.state;
   const next = settleOpenDay(target);
   view.state = next;
@@ -558,13 +576,10 @@ function refreshSelectedDeal(dealId) {
 /** Every control that chooses a day comes here. Choosing replaces history unless the period moves. */
 function chooseDay(day, { entry = null, open = true } = {}) {
   const opener = focusAddress(document.activeElement);
-  view.focusEntry = entry;
-  const currentEntry = allEntries().find(row => row.key === entry);
-  selectDocRecord(currentEntry?.deal_id ? "deal" : null, currentEntry?.deal_id);
-  if (currentEntry?.deal_id) refreshSelectedDeal(currentEntry.deal_id);
+  const currentEntry = dayRows(day).find(row => row.key === entry);
   const shown = day === UNDATED || inPeriod(day);
   if (open && !SHEET.matches) view.paneOpen = true;
-  go({ ...view.state, day, anchor: shown ? view.state.anchor : day }, { push: !shown });
+  go({ ...view.state, day, anchor: shown ? view.state.anchor : day }, { push: !shown, entry: currentEntry });
   if (open && SHEET.matches) showSheet({ day, entry: currentEntry && view.state.view === "list" ? entry : null, opener });
   else if (entry) $("calPaneHost").querySelector(`[data-entry="${CSS.escape(entry)}"] a`)?.focus();
   announceDay(day);
@@ -572,7 +587,6 @@ function chooseDay(day, { entry = null, open = true } = {}) {
 
 /** Today moves the shown period to today and chooses it. */
 function showToday() {
-  view.focusEntry = null;
   go({ ...view.state, day: null, anchor: view.today });
   const target = view.state.view === "list" ? $("calStrip") : $("calGrid");
   target.querySelector(`[data-select-day="${view.today}"]`)?.focus();
@@ -657,9 +671,10 @@ function wire() {
   $("calUndated").addEventListener("click", () => chooseDay(UNDATED));
   $("calRefresh").addEventListener("click", () => refreshCalendar());
   $("calPaneToggle").addEventListener("click", () => {
-    view.paneOpen = !view.paneOpen;
+    if (view.paneOpen) return closePane();
+    view.paneOpen = true;
     paintPane();
-    if (view.paneOpen) $("calPaneHost").querySelector(".v2-pane-band button")?.focus();
+    $("calPaneHost").querySelector(".v2-pane-band button")?.focus();
   });
   // Escape inside the page closes the docked pane and goes no further, so a menu outside it keeps its own Escape.
   document.addEventListener("keydown", event => {
@@ -668,7 +683,7 @@ function wire() {
     event.preventDefault();
     closePane();
   });
-  SHEET.addEventListener("change", () => { view.sheet?.dialog.close(); paintPane(); });
+  SHEET.addEventListener("change", () => { view.sheet?.dialog.close(); focusEvent(null); paintPane(); });
   PHONE.addEventListener("change", render);
   new ResizeObserver(refit).observe($("calGrid"));
   document.fonts.addEventListener("loadingdone", refit);
@@ -698,6 +713,8 @@ function wire() {
     if (row) chooseDay(row.dataset.day, { entry: row.dataset.entry });
   });
   window.addEventListener("popstate", () => {
+    view.sheet?.dialog.close();
+    focusEvent(null);
     view.state = parseCalendarState(location.search, view.today, openingView());
     void loadMeetings();
     render();

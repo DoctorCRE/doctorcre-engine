@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { centralInstant } from "./central-time.ts";
+import { openDoc, setDocFocus } from "./doc-companion.ts";
 import { words } from "./knowledge-values.tsx";
 import {
   type Api,
@@ -573,7 +574,6 @@ export function Review({
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"details" | "doc">("details");
   const [panel, setPanel] = useState<"cancel" | "schedule" | null>(null);
   const [reason, setReason] = useState("");
   const [time, setTime] = useState(() => scheduleInput(post.scheduled_at));
@@ -683,7 +683,12 @@ export function Review({
     );
   };
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (annotationPosition !== null || event.defaultPrevented) return;
+    if (
+      annotationPosition !== null ||
+      event.defaultPrevented ||
+      (event.target instanceof Element && event.target.closest("#docCompanion"))
+    )
+      return;
     if (event.key === "Escape") {
       if (!busy) onClose();
       return;
@@ -706,6 +711,21 @@ export function Review({
 
   const idea = post.idea;
   const platform = platformLabels[post.platform] ?? words(post.platform);
+  const docLabel = `${platform} · ${post.account_handle}`;
+  const caption = post.text?.body;
+  const question = caption
+    ? `Review this ${platform} caption against our approved voice. Flag unsupported claims and suggest a tighter version.\n\n${caption}`
+    : `Help me draft a caption for ${platform}. Ask me about the topic and audience first.`;
+  useEffect(
+    () =>
+      setDocFocus({
+        key: `post:${post.id}`,
+        label: docLabel,
+        href: "/doc-chats",
+        suggestions: [{ label: caption ? "Review this caption" : "Draft a caption", question }],
+      }),
+    [post.id, docLabel, caption, question],
+  );
   const feed = preview === "feed" && !editing;
   const fold = feed ? feedFold(post.platform, post.text?.body ?? "") : null;
   const reshow = feed && post.platform === "instagram" && post.format === "photo_set" && post.media.length >= 2;
@@ -986,35 +1006,21 @@ export function Review({
   return (
     <article className="v2-pane marketing-detail" aria-label="Post detail" ref={root} tabIndex={-1}>
       <header className="v2-pane-band">
-        <fieldset className="v2-segmented" aria-label="Post view">
-          {(["details", "doc"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              className="v2-segment"
-              aria-pressed={view === value}
-              onClick={() => setView(value)}
-            >
-              {value === "details" ? "Details" : "Doc"}
-            </button>
-          ))}
-        </fieldset>
+        <button
+          type="button"
+          className="v2-btn v2-btn--quiet"
+          onClick={() => openDoc("/doc-chats", { question, label: docLabel })}
+        >
+          Ask Doc
+        </button>
         <button className="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Close" onClick={onClose}>
           <svg className="v2-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
             <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
           </svg>
         </button>
       </header>
-      <div className="v2-pane-body">
-        {view === "details" ? (
-          details
-        ) : (
-          <p className="marketing-muted">
-            Doc has no notes on this post. <a href="/doc-chats">Ask Doc</a>
-          </p>
-        )}
-      </div>
-      {open && view === "details" && (
+      <div className="v2-pane-body">{details}</div>
+      {open && (
         <footer className="v2-pane-actions">
           {feedback}
           {editing ? (

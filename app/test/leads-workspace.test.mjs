@@ -1223,6 +1223,7 @@ test('Doc results and exact job links appear only in their own lead drawer', asy
  t.after(s.close);
  for (const [index, lead] of [first, second].entries()) {
   await s.app.readDetail(lead.id);
+  assert.equal(s.d.querySelector('#leadPaneDoc > a').getAttribute('href'), `/doc-chats?lead=${lead.party_id}`);
   const results = s.d.querySelector('[aria-label="Doc results"]');
   assert.ok(results);
   assert.match(results.textContent, new RegExp(saved[index].text));
