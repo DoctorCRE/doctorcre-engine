@@ -24,6 +24,7 @@ const separateClientDeal = id(0xd407);
 const completedUpcomingDeal = id(0xd408);
 const resultDeal = id(0xd409);
 const closedDeal = id(0xd410);
+const lostDeal = id(0xd411);
 const stepId = id(0xa400);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
@@ -469,6 +470,27 @@ async function openDeal(
     [negotiatingDeal, negotiating],
     [closedDeal, () => ({ ...bare(), id: closedDeal, deal_id: closedDeal, phase: "closed" })],
     [
+      lostDeal,
+      () => {
+        const read = detail(lostDeal, "site_selection");
+        return {
+          ...read,
+          outcome: "lost",
+          closed_on: "2026-12-04",
+          plan: {
+            ...read.plan,
+            phases: read.plan.phases.map((span) =>
+              span.phase === "site_selection" ? { ...span, to_on: "2026-12-04" } : span,
+            ),
+            rows: read.plan.rows.map((row) =>
+              row.kind === "todo" && row.state !== "finished" ? { ...row, state: "not_recorded" } : row,
+            ),
+            expected_signing_on: null,
+          },
+        };
+      },
+    ],
+    [
       completedUpcomingDeal,
       () => {
         const read = detail(completedUpcomingDeal, "site_selection");
@@ -478,7 +500,9 @@ async function openDeal(
             ...read.plan,
             rows: [
               ...read.plan.rows,
-              ...phaseTodos("negotiation", ["Example letter of intent", "Example counter", "Example final terms"], 3),
+              todo("offer_strategy", "negotiation", "Example offer preparation", "expected", 0),
+              todo("loi_submission", "negotiation", "Example letter of intent", "finished", 1),
+              todo("final_terms", "negotiation", "Example final terms", "finished", 2),
             ],
           },
         };
@@ -1673,8 +1697,11 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   await expect(note).toHaveText("Example client wants six rooms · Nov 30");
   assert.ok((await note.textContent())?.includes("Nov\u00A030"));
   const active = page.locator(".dcc-phase[data-state=active]");
+  const playbook = page.getByRole("tabpanel", { name: "Site Selection playbook" });
+  await expect(playbook.getByText("3 of 8 to-dos done", { exact: true })).toBeVisible();
+  await expect(playbook.getByRole("button", { name: "Mark done" })).toBeVisible();
   const meta = await active.locator(".dcc-phase-meta").textContent();
-  const [, done, total] = meta?.match(/(\d+) of (\d+)/) ?? [];
+  const [, done, total] = meta?.match(/(\d+) of (\d+) done/) ?? [];
   const bar = await active.locator(".dcc-phase-bar").evaluate((node) => ({
     fill: parseFloat(getComputedStyle(node, "::before").width),
     width: node.getBoundingClientRect().width,
@@ -1700,7 +1727,7 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   assert.deepEqual(errors, []);
 });
 
-test("an upcoming playbook with every step done shows its completed steps", async (t) => {
+test("an upcoming playbook shows preparation included with its finished milestone", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, completedUpcomingDeal, { width: 1440, height: 900 });
@@ -1709,10 +1736,29 @@ test("an upcoming playbook with every step done shows its completed steps", asyn
     .getByRole("tab", { name: /^Negotiating/ })
     .click();
   const playbook = page.getByRole("tabpanel", { name: "Negotiating playbook" });
-  await expect(playbook.getByText("3 of 3 done", { exact: true })).toBeVisible();
+  await expect(playbook.getByText("3 of 3 to-dos done", { exact: true })).toBeVisible();
   await expect(playbook.getByText("No steps yet.", { exact: true })).toHaveCount(0);
   await playbook.getByRole("button", { name: /^3 done/ }).click();
   await expect(playbook.getByText("Example final terms", { exact: true })).toBeVisible();
+  await expect(playbook.getByText("Included with Example letter of intent", { exact: true })).toBeVisible();
+});
+
+test("a lost deal keeps completed work and open actions visible without forecasting unused phases", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, lostDeal, { width: 1440, height: 900 });
+  const track = page.getByRole("tablist", { name: "Phases" });
+  await expect(track.getByRole("tab", { name: /^Research/ })).toContainText("Done Oct 20");
+  const site = track.getByRole("tab", { name: /^Site Selection/ });
+  await expect(site).toContainText("3 of 8 done");
+  await expect(track.getByRole("tab", { name: /^Closing/ })).not.toContainText(/\bDone\b|Est\./);
+  await site.click();
+  const playbook = page.getByRole("tabpanel", { name: "Site Selection playbook" });
+  await expect(playbook.getByText("After Research")).toHaveCount(0);
+  await playbook.getByRole("button", { name: "Site Selection playbook" }).click();
+  const sheet = page.getByRole("dialog", { name: "Playbook steps" });
+  await expect(sheet.getByText("Example requirements review", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Review the example landlord counter", { exact: true })).toBeVisible();
 });
 
 test("every playbook step opens in a scrolling sheet from the heading, +N more, or the current phase", async (t) => {
