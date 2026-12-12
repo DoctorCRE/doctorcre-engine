@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Icon, icons } from "./doc-chat-icons";
 import { openDoc } from "./doc-companion.ts";
 import { reportAppFailure } from "./failure-report.ts";
 import { fixtureInboxRpc } from "./home/fixture";
 import { createInboxClient, parseSnapshot } from "./home/inbox";
 import { recordRoutes } from "./home/routes";
 import { isTextEntry } from "./keyboard-input";
+import { type IconName, icon } from "./primitives/icons";
 import { openQuickAddDealForm } from "./quick-add";
 import { clearRecents, recentIds, rememberDestination as remember } from "./switcher-history";
 
@@ -13,12 +15,25 @@ type RecordKind = "Deal" | "Contact" | "Task" | "Page";
 type RecordDestination = { id: string; label: string; kind: RecordKind; href: string; searchLabel?: string };
 type ActionDestination = { id: string; label: string; kind: "Action"; run: () => void };
 type Destination = RecordDestination | ActionDestination;
-type Availability = "full" | "board" | "contacts" | "none";
-type ReadState =
-  | { kind: "loading" }
-  | { kind: "ready"; items: RecordDestination[]; availability: Availability; inboxNotice: string }
-  | { kind: "error" };
 type Sources = { board: unknown; network: unknown; inbox: unknown };
+type Source = keyof Sources;
+type Filter = RecordKind | "All";
+type ReadState = {
+  pending: boolean;
+  items: RecordDestination[];
+  unavailable: Source[];
+  inboxTruncated: boolean;
+};
+const loading: ReadState = { pending: true, items: [], unavailable: [], inboxTruncated: false };
+const sourceLabels = { board: "deals", network: "contacts", inbox: "Home tasks" };
+const sourceList = new Intl.ListFormat("en");
+const relevantSources: Record<Filter, Source[]> = {
+  All: ["board", "network", "inbox"],
+  Deal: ["board"],
+  Contact: ["network"],
+  Task: ["board", "inbox"],
+  Page: [],
+};
 type Options = {
   opener: HTMLElement;
   newDeal?: (() => void) | undefined;
@@ -192,23 +207,15 @@ function admittedSection(
   }
 }
 
-export function destinations({
-  board,
-  network,
-  inbox,
-}: {
-  board: unknown;
-  network: unknown;
-  inbox: unknown;
-}): Extract<ReadState, { kind: "ready" }> {
+export function destinations({ board, network, inbox }: Partial<Sources>): Omit<ReadState, "pending"> {
   const deals = admittedSection(board, boardDestinations, "Could not read Quick Switcher deals.");
   const contacts = admittedSection(network, contactDestinations, "Could not read Quick Switcher contacts.");
-  let inboxNotice = "";
+  let inboxTruncated = false;
   const tasks = admittedSection(
     inbox,
     (value) => {
       const snapshot = parseSnapshot(value);
-      if (snapshot.truncated) inboxNotice = "Some Home tasks are not shown.";
+      inboxTruncated = snapshot.truncated;
       return snapshot.items
         .filter(
           (item) =>
@@ -224,30 +231,31 @@ export function destinations({
     },
     "Could not read Quick Switcher Home tasks.",
   );
-  if (inbox !== undefined && tasks === null)
-    inboxNotice = "Home tasks unavailable. Deals, contacts and pages are still available.";
+  const unavailable: Source[] = [];
+  if (board !== undefined && deals === null) unavailable.push("board");
+  if (network !== undefined && contacts === null) unavailable.push("network");
+  if (inbox !== undefined && tasks === null) unavailable.push("inbox");
   const items = new Map([...(deals ?? []), ...(contacts ?? []), ...(tasks ?? [])].map((item) => [item.id, item]));
-  return {
-    kind: "ready",
-    inboxNotice,
-    items: [...items.values()],
-    availability:
-      deals !== null || board === undefined
-        ? contacts !== null || network === undefined
-          ? "full"
-          : "board"
-        : contacts !== null || network === undefined
-          ? "contacts"
-          : "none",
-  };
+  return { items: [...items.values()], unavailable, inboxTruncated };
 }
 
-const unavailableMessage = {
-  full: "",
-  board: "Contacts unavailable. Deals, tasks and pages are still available.",
-  contacts: "Deals unavailable. Contacts and pages are still available.",
-  none: "Deals and contacts unavailable. Pages are still available.",
-};
+function readStatus(state: ReadState, kind: Filter, count: number) {
+  const relevant = relevantSources[kind];
+  const missing = state.unavailable.filter((source) => relevant.includes(source));
+  const pending = state.pending && relevant.length > 0;
+  const truncated = state.inboxTruncated && relevant.includes("inbox");
+  const labels = missing.map((source) => sourceLabels[source]);
+  const [first, ...rest] = labels;
+  const availability = first
+    ? `${sourceList.format([first[0]?.toUpperCase() + first.slice(1), ...rest])} unavailable.`
+    : "";
+  if (!pending && kind === "All" && missing.length === 1 && missing[0] === "network" && !truncated && count)
+    return "Contacts unavailable. Deals, tasks and pages are still available.";
+  const notices = [availability, truncated ? "Some Home tasks are not shown." : ""].filter(Boolean);
+  if (pending) return ["Loading…", ...notices].join(" ");
+  if (notices.length) return notices.join(" ");
+  return count ? resultCount(count) : "No matches. Try a deal, contact or page name.";
+}
 
 export async function readQuickSwitcherSources(
   readBoard: () => Promise<unknown>,
@@ -313,6 +321,23 @@ function switcherActions(newDeal: () => void): ActionDestination[] {
 
 const isAction = (item: Destination): item is ActionDestination => item.kind === "Action";
 
+const destinationIcon = { Deal: "board", Task: "check", Page: "pane", Action: "spark" } satisfies Record<
+  Exclude<Destination["kind"], "Contact">,
+  IconName
+>;
+
+function SwitcherIcon({ name }: { name: IconName }) {
+  return (
+    <i
+      className="quick-switcher-icon"
+      aria-hidden="true"
+      ref={(node) => {
+        node?.replaceChildren(icon(name));
+      }}
+    />
+  );
+}
+
 export function openQuickSwitcher({ opener, pages, read, newDeal }: Options) {
   if (document.querySelector("[data-quick-switcher]")) return;
   const dialog = document.createElement("dialog");
@@ -362,77 +387,88 @@ function Switcher({
   close,
   newDeal = () => openQuickAddDealForm({ kind: "deal" }),
 }: Omit<Options, "opener"> & { close: () => void }) {
-  const [state, setState] = useState<ReadState>({ kind: "loading" });
+  const [state, setState] = useState(loading);
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<RecordKind | "All">("All");
-  const [active, setActive] = useState(0);
+  const [kind, setKind] = useState<Filter>("All");
+  const [active, setActive] = useState<string>();
   const [request, setRequest] = useState({ read });
   const input = useRef<HTMLInputElement>(null);
   const pageItems = useMemo<RecordDestination[]>(
     () => pages.map((page) => ({ ...page, id: `page:${page.href}`, kind: "Page" as const })),
     [pages],
   );
-  const all = [...(state.kind === "ready" ? state.items : []), ...pageItems];
+  const all = [...state.items, ...pageItems];
   const normalized = query.trim().toLocaleLowerCase();
-  const recents = recentIds().flatMap((id) => all.find((item) => item.id === id) || []);
-  const candidates =
-    normalized || kind !== "All"
-      ? all
-      : [...recents, ...pageItems.filter((page) => !recents.some((item) => item.id === page.id))];
-  const recordResults = candidates.filter(
-    (item) =>
-      (kind === "All" || item.kind === kind) &&
-      (!normalized ||
-        `${item.label} ${item.kind}`.toLocaleLowerCase().includes(normalized) ||
-        (item.searchLabel && `${item.searchLabel} ${item.kind}`.toLocaleLowerCase().includes(normalized))),
-  );
-  const actionResults =
+  const browsing = !normalized && kind === "All";
+  const recents = browsing ? recentIds().flatMap((id) => all.find((item) => item.id === id) || []) : [];
+  const matches = browsing
+    ? []
+    : all.filter(
+        (item) =>
+          (kind === "All" || item.kind === kind) &&
+          (!normalized ||
+            `${item.label} ${item.kind}`.toLocaleLowerCase().includes(normalized) ||
+            (item.searchLabel && `${item.searchLabel} ${item.kind}`.toLocaleLowerCase().includes(normalized))),
+      );
+  const actions =
     kind === "All"
       ? switcherActions(newDeal).filter(
           (action) => !normalized || action.label.toLocaleLowerCase().includes(normalized),
         )
       : [];
-  const results: Destination[] = [...recordResults, ...actionResults];
-  const activeIndex = Math.min(active, Math.max(0, results.length - 1));
+  const groups: { label: string; items: Destination[] }[] = [
+    { label: "Recent", items: recents },
+    {
+      label: "Pages",
+      items: browsing ? pageItems.filter((page) => !recents.includes(page)) : kind === "Page" ? matches : [],
+    },
+    { label: "", items: kind === "Page" ? [] : matches },
+    { label: "Actions", items: actions },
+  ];
+  const results = groups.flatMap((group) => group.items);
+  const activeIndex = Math.max(
+    0,
+    results.findIndex((item) => item.id === active),
+  );
   const selected = results[activeIndex];
-  const unavailable =
-    state.kind === "error"
-      ? unavailableMessage.none
-      : state.kind === "ready"
-        ? unavailableMessage[state.availability]
-        : "";
-  const inboxNotice = state.kind === "ready" ? state.inboxNotice : "";
+  const selectedId = selected?.id;
   useEffect(() => {
     input.current?.focus();
   }, []);
   useEffect(() => {
     let current = true;
-    setState({ kind: "loading" });
-    setActive(0);
-    const publish = (payload: Sources) => {
-      if (current) {
-        const admitted = destinations(payload);
-        const items = admitted.items;
-        const path = `${location.pathname}${location.search}`;
-        const opened = [...items, ...pageItems].find((item) => item.href === path);
-        if (opened) remember(opened.id);
-        setState(admitted);
-      }
+    setState(loading);
+    setActive(undefined);
+    let received: Partial<Sources> = {};
+    const publish = (payload: Sources, pending: boolean) => {
+      if (!current) return;
+      received = payload;
+      const admitted = destinations(payload);
+      const path = `${location.pathname}${location.search}`;
+      const opened = [...admitted.items, ...pageItems].find((item) => item.href === path);
+      if (opened) remember(opened.id);
+      setState({ ...admitted, pending });
     };
     void request
-      .read(publish)
-      .then(publish)
-      .catch(() => {
-        if (current) setState({ kind: "error" });
-      });
+      .read((payload) => publish(payload, true))
+      .then((payload) => publish(payload, false))
+      .catch(() =>
+        publish(
+          {
+            board: received.board ?? null,
+            network: received.network ?? null,
+            inbox: received.inbox ?? null,
+          },
+          false,
+        ),
+      );
     return () => {
       current = false;
     };
   }, [request, pageItems]);
   useEffect(() => {
-    document.getElementById(`quick-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex]);
-  const actionStart = results.findIndex(isAction);
+    if (selectedId) document.getElementById(`quick-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, selectedId]);
   const option = (item: Destination, index: number) => (
     <div
       key={item.id}
@@ -443,11 +479,12 @@ function Switcher({
         if (event.key === "Enter" && !isTextEntry(event.nativeEvent)) choose(item);
       }}
       aria-selected={index === activeIndex}
-      onPointerMove={() => setActive(index)}
+      onPointerMove={() => setActive(item.id)}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => choose(item)}
     >
-      <span>{item.label}</span>
+      {item.kind === "Contact" ? <Icon path={icons.person} /> : <SwitcherIcon name={destinationIcon[item.kind]} />}
+      <span className="quick-switcher-label">{item.label}</span>
       {isAction(item) ? null : <small>{item.kind}</small>}
     </div>
   );
@@ -462,81 +499,106 @@ function Switcher({
     if (item.href === "/doc-chats") openDoc(item.href);
     else location.assign(item.href);
   };
+  let offset = 0;
   return (
     <div className="quick-switcher-content">
       <header>
-        <h2>Jump to</h2>
+        <label className="quick-switcher-field">
+          <SwitcherIcon name="search" />
+          <input
+            ref={input}
+            id="quick-input"
+            role="combobox"
+            aria-label="Jump to"
+            autoComplete="off"
+            placeholder="Jump to…"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls="quick-results"
+            aria-activedescendant={selected ? `quick-option-${activeIndex}` : undefined}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (isTextEntry(event.nativeEvent)) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const next = (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
+                setActive(results[next]?.id);
+              } else if (event.key === "Enter" && selected) {
+                event.preventDefault();
+                choose(selected);
+              }
+            }}
+          />
+        </label>
         <button type="button" aria-label="Close quick switcher" onClick={close}>
-          Close
+          <SwitcherIcon name="close" />
         </button>
       </header>
-      <input
-        ref={input}
-        id="quick-input"
-        role="combobox"
-        aria-label="Jump to"
-        autoComplete="off"
-        placeholder="Deals, contacts, tasks and pages"
-        aria-expanded="true"
-        aria-autocomplete="list"
-        aria-controls="quick-results"
-        aria-activedescendant={selected ? `quick-option-${activeIndex}` : undefined}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setActive(0);
-        }}
-        onKeyDown={(event) => {
-          if (isTextEntry(event.nativeEvent)) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            if (results.length)
-              setActive((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
-          } else if (event.key === "Enter" && selected) {
-            event.preventDefault();
-            choose(selected);
-          }
-        }}
-      />
-      <fieldset
-        aria-label="Destination kind"
-        style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", border: 0, padding: 0, margin: 0 }}
-      >
-        {(["All", "Deal", "Contact", "Task", "Page"] satisfies ("All" | RecordKind)[]).map((value) => (
+      <fieldset className="quick-switcher-filters" aria-label="Destination kind">
+        {(["All", "Deal", "Contact", "Task", "Page"] satisfies Filter[]).map((value) => (
           <button
             key={value}
             type="button"
             aria-pressed={kind === value}
             onClick={() => {
               setKind(value);
-              setActive(0);
+              setActive(undefined);
+              input.current?.focus();
             }}
           >
             {value === "All" ? "All" : `${value}s`}
           </button>
         ))}
       </fieldset>
-      <p role="status">{state.kind === "loading" ? "Loading…" : unavailable || resultCount(results.length)}</p>
-      {inboxNotice && <p role="status">{inboxNotice}</p>}
-      {unavailable && <p>{resultCount(results.length)}</p>}
-      {state.kind !== "loading" && results.length === 0 && <p>No matches. Try a deal, contact or page name.</p>}
-      {(unavailable || inboxNotice) && (
-        <button type="button" onClick={() => setRequest({ read })}>
-          Retry
-        </button>
-      )}
-      {!normalized && kind === "All" && <h3>{recents.length ? "Recent" : "Pages"}</h3>}
-      <div id="quick-results" role="listbox" aria-label="Destinations">
-        {results.map((item, index) => !isAction(item) && option(item, index))}
-        {actionStart >= 0 && (
-          <fieldset>
-            <legend>Actions</legend>
-            {results.map((item, index) => isAction(item) && option(item, index))}
-          </fieldset>
+      <div className="quick-switcher-status">
+        <p role="status">{readStatus(state, kind, results.length)}</p>
+        {(state.unavailable.length > 0 || state.inboxTruncated) && (
+          <button
+            type="button"
+            onClick={() => {
+              setRequest({ read });
+              input.current?.focus();
+            }}
+          >
+            Retry
+          </button>
         )}
       </div>
-      <a href={query.trim() ? `/search?q=${encodeURIComponent(query.trim())}` : "/search"}>Search all records</a>
-      <footer>↑ ↓ to move · Enter to open · Esc to close</footer>
+      <div id="quick-results" role="listbox" aria-label="Destinations">
+        {groups.map(({ label, items }) => {
+          if (!items.length) return null;
+          const options = items.map((item, index) => option(item, offset + index));
+          offset += items.length;
+          return label ? (
+            <fieldset key={label} className="quick-switcher-group">
+              <legend>{label}</legend>
+              {options}
+            </fieldset>
+          ) : (
+            options
+          );
+        })}
+      </div>
+      <footer>
+        <a href={query.trim() ? `/search?q=${encodeURIComponent(query.trim())}` : "/search"}>
+          Search all records <SwitcherIcon name="right" />
+        </a>
+        <div className="quick-switcher-keys">
+          <span>
+            <kbd>↑</kbd> <kbd>↓</kbd> Move
+          </span>
+          <span>
+            <kbd>↵</kbd> Open
+          </span>
+          <span>
+            <kbd>Esc</kbd> Close
+          </span>
+        </div>
+      </footer>
     </div>
   );
 }

@@ -22,7 +22,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
     await page.addInitScript(theme => {
       localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme, walkthroughSeen: { joe: true } }));
-      sessionStorage.setItem('doctorcre.quick-switcher.recents.v1', JSON.stringify(['page:/status', 'page:/ideas-events?tab=ideas', 'page:/ideas-events?tab=events']));
+      sessionStorage.setItem('doctorcre.quick-switcher.recents.v1', JSON.stringify(['page:/status', 'page:/ideas-events?tab=ideas', 'page:/ideas-events?tab=events', 'page:/']));
     }, theme);
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
     const errors = [];
@@ -57,7 +57,20 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await switcher.getByRole('option', { name: 'Calendar Page', exact: true }).waitFor();
     assert.equal(await switcher.getByRole('option', { name: 'Clients Page', exact: true }).count(), 1);
     assert.equal(await switcher.getByRole('option', { name: builderPages }).count(), 0);
+    const recent = switcher.getByRole('group', { name: 'Recent', exact: true });
+    assert.equal(await recent.getByRole('option', { name: 'Home Page', exact: true }).count(), 1);
+    assert.equal(await recent.getByRole('option', { name: 'Calendar Page', exact: true }).count(), 0);
+    assert.equal(await switcher.getByRole('group', { name: 'Pages', exact: true }).getByRole('option', { name: 'Calendar Page', exact: true }).count(), 1);
+    assert.equal(await switcher.getByRole('group', { name: 'Actions', exact: true }).getByRole('option', { name: 'New deal', exact: true }).count(), 1);
     await switcher.getByRole('button', { name: 'Pages', exact: true }).click();
+    const input = switcher.getByRole('combobox', { name: 'Jump to' });
+    assert.equal(await input.evaluate(el => el === document.activeElement), true);
+    assert.equal(await switcher.getByRole('button', { name: 'Pages', exact: true }).getAttribute('aria-pressed'), 'true');
+    await page.keyboard.type('cal');
+    assert.equal(await input.inputValue(), 'cal');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await switcher.getByRole('option', { name: 'Calendar Page', exact: true }).getAttribute('aria-selected'), 'true');
+
     assert.ok(await options.count() > 0);
     assert.equal(await switcher.getByRole('option', { name: builderPages }).count(), 0);
     if (process.env.PARTNER_MENU_SCREENSHOT_DIR) {
@@ -121,7 +134,7 @@ test('switcher keyboard, recents, navigation and phone control', async () => {
     await page.goto(`${server.url}/calendar?day=2026-11-03`);
     await page.getByRole('button', { name: 'Quick switcher' }).waitFor();
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByRole('heading', { name: 'Recent', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Recent', exact: true }).waitFor();
     await page.getByRole('option', { name: 'Calendar Page' }).click();
     await page.waitForURL('**/calendar');
     await page.evaluate(() => {
@@ -189,7 +202,7 @@ test('loading, retry, access narrowing, outside close and session retirement', a
         return { board: { deals: [{ id: 'allowed', name: 'Allowed deal', open_actions: [{ id: 'action-1', item_id: 'next_action:33333333-3333-4333-8333-333333333333', description: 'Call the lender' }] }], closed_deals: [{ id: 'closed', name: 'Closed deal' }], lost_deals: [{ id: 'closed', name: 'Closed deal' }] }, network: { nodes: [] } };
       } });
     });
-    await page.getByText('Deals and contacts unavailable. Pages are still available.').waitFor();
+    await page.getByText('Deals, contacts, and Home tasks unavailable.').waitFor();
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
     const input = page.getByRole('combobox');
     await input.fill('forbidden');
@@ -200,7 +213,7 @@ test('loading, retry, access narrowing, outside close and session retirement', a
     await page.getByRole('option', { name: 'Closed deal Deal', exact: true }).waitFor();
     assert.equal(await page.getByRole('option').count(), 1);
     await input.fill('');
-    await page.getByRole('heading', { name: 'Recent', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Recent', exact: true }).waitFor();
     await page.mouse.click(5, 5);
     await page.getByRole('combobox').waitFor({ state: 'detached' });
     await page.evaluate(async () => {
@@ -234,7 +247,7 @@ test('deal and contact choices navigate to the exact fixture records', async () 
     await page.waitForURL('**/deals?deal=*');
     await page.locator('#panelTitle').filter({ hasText: title }).waitFor();
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByRole('heading', { name: 'Recent', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Recent', exact: true }).waitFor();
     await page.getByRole('combobox', { name: 'Jump to' }).fill('Demo Coastal Dental');
     await page.getByRole('option', { name: 'Demo Coastal Dental Contact', exact: true }).click();
     await page.waitForURL('**/clients?record=demo-client');
@@ -413,7 +426,7 @@ for (const phase of ['loading', 'error', 'open_empty', 'typing', 'no_results']) 
     const input = page.getByRole('combobox');
     await input.waitFor();
     if (phase === 'loading') await page.locator('[data-quick-switcher]').getByText('Loading…').waitFor();
-    else if (phase === 'error') await page.getByText('Deals and contacts unavailable. Pages are still available.').waitFor();
+    else if (phase === 'error') await page.getByText('Deals, contacts, and Home tasks unavailable.').waitFor();
     else {
       await page.getByText('4 results', { exact: true }).waitFor();
       if (phase === 'typing') await input.fill('calendar');
@@ -435,7 +448,7 @@ for (const phase of ['loading', 'error']) test(`${phase} page result navigates w
       const { openQuickSwitcher } = await import('/js/ui-quick-switcher.generated.js');
       openQuickSwitcher({ opener: document.querySelector('.quick-switcher-toggle'), pages: [{ label: 'Calendar', href: '/calendar' }], read: () => phase === 'loading' ? new Promise(() => {}) : Promise.reject(Error('Unavailable')) });
     }, phase);
-    await page.locator('[data-quick-switcher]').getByText(phase === 'loading' ? 'Loading…' : 'Deals and contacts unavailable. Pages are still available.').waitFor();
+    await page.locator('[data-quick-switcher]').getByText(phase === 'loading' ? 'Loading…' : 'Deals, contacts, and Home tasks unavailable.').waitFor();
     await page.getByRole('combobox').press('Enter');
     await page.waitForURL('**/calendar');
   } finally { await browser.close(); }
