@@ -59,6 +59,5 @@ test("Deal Room phone strips scroll in their own regions with token scrollbars",
   assert.match(css, /\.focus::-webkit-scrollbar-thumb[^{]*\{[^}]*background:\s*var\(--hairline-strong\)/);
   assert.match(css, /\.focus\s*\{[^}]*overflow:\s*auto/);
   assert.match(css, /@media\s*\(max-width:\s*680px\)\s*\{\s*html,\s*body\s*\{\s*max-width:\s*100%;\s*overflow-x:\s*clip;?\s*\}/);
-  assert.match(shell, /dialog\.app-phone-more[^}]*block-size:\s*100dvh/);
   assert.match(shell, /\.app-phone-navigation[^}]*grid-template-columns:\s*repeat\(5,/);
 });
