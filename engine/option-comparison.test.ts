@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
 	type Assumptions,
 	compareOptions,
+	comparisonCellValues,
 	type FiledTerms,
 	type OptionInput,
 	type OptionResult,
@@ -143,6 +144,40 @@ test("a partial final lease year carries only its months", () => {
 		result.leaseYears.map(({ year }) => year),
 		[1, 2],
 	);
+});
+
+test("a partial lease year reports its annualized rate per foot", () => {
+	const eighteen = only(lease({ termMonths: 18, escalationPct: 0 }), 18);
+	assert.deepEqual(
+		eighteen.leaseYears.map(({ year, perSfYr }) => [year, perSfYr]),
+		[
+			[1, 24],
+			[2, 24],
+		],
+	);
+	const six = only(lease({ termMonths: 6, escalationPct: 0 }), 36);
+	assert.deepEqual(
+		six.leaseYears.map(({ perSfYr }) => perSfYr),
+		[24],
+	);
+	assert.equal(
+		comparisonCellValues([six])["lease_a.year_1_base_rent_per_sf"],
+		24,
+	);
+});
+
+test("zero rentable area gives no lease years instead of crashing", () => {
+	const result = only(lease({ rentableSf: 0 }));
+	assert.deepEqual(result.leaseYears, []);
+});
+
+test("an unpriced option blanks every year cash cell", () => {
+	const result = only(lease({ nnnPerSfYr: null }), 30);
+	assert.equal(result.cashByYearCents, null);
+	const cells = comparisonCellValues([result]);
+	for (const year of [1, 2, 3])
+		assert.equal(cells[`lease_a.year_${year}_cash`], null, `year ${year}`);
+	assert.ok(!("lease_a.year_4_cash" in cells));
 });
 
 test("missing expense inputs stay unknown instead of zero", () => {

@@ -441,18 +441,27 @@ function relocationLine(
 	];
 }
 
-function leaseYears(scheduled: Line | undefined, terms: FiledTerms) {
+function leaseYears(
+	scheduled: Line | undefined,
+	terms: FiledTerms,
+	horizon: number,
+) {
 	const cents = scheduled?.cents;
 	const area = terms.rentableSf;
-	if (!cents || area === null) return [];
-	const years = Math.ceil((cents.length - 1) / 12);
+	if (!cents || !area || terms.termMonths === null) return [];
+	const leaseMonths = Math.min(terms.termMonths, horizon);
+	const years = Math.ceil(leaseMonths / 12);
 	return Array.from({ length: years }, (_, index) => {
 		const annualCents = total(cents.slice(index * 12 + 1, index * 12 + 13));
+		const months = Math.min(12, leaseMonths - index * 12);
 		return {
 			year: index + 1,
 			annualCents,
 			perSfYr: toNumber(
-				divide(decimal(annualCents), multiply(decimal(area), hundred)),
+				divide(
+					multiply(decimal(annualCents), decimal(12)),
+					multiply(multiply(decimal(area), hundred), decimal(months)),
+				),
 			),
 		};
 	}).filter(({ annualCents }) => annualCents > 0);
@@ -566,6 +575,7 @@ export function compareOptions(
 			leaseYears: leaseYears(
 				base.lines.find((line) => line.key === "scheduledBaseRent"),
 				input.filed,
+				horizonMonths,
 			),
 			startOffsetMonths:
 				start === null || earliest === null ? null : start - earliest,
@@ -593,7 +603,10 @@ export function comparisonCellValues(results: readonly OptionResult[]) {
 			cells[`${result.id}.${metric}`] = inDollars(cents);
 		};
 		put("total_cost", result.totalCents);
-		for (const [year, cents] of (result.cashByYearCents ?? []).entries())
+		const years =
+			result.cashByYearCents ??
+			Array.from({ length: Math.ceil(result.horizonMonths / 12) }, () => null);
+		for (const [year, cents] of years.entries())
 			put(`year_${year + 1}_cash`, cents);
 		for (const line of result.lines)
 			put(line.key, line.cents && total(line.cents));
