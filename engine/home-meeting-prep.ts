@@ -113,6 +113,9 @@ async function readContext(
 		Context & { viewer_emails: string[]; occurrences: Occurrence[] }
 	>`
 		with picked as (select unnest(${ids}) as deal_id),
+		meeting_links as materialized (
+			select activity_id, deal_id from activity_about where deal_id = any(${ids})
+		),
 		tours as (
 			select t.deal_id, t.planned_on,
 				string_agg(coalesce(pr.name, pr.address), ', ' order by ts.position) as stops
@@ -172,13 +175,11 @@ async function readContext(
 			coalesce(s.items, '[]') as steps,
 			coalesce((select jsonb_agg(event order by event.at desc, event.activity_id) from (
 				select a.id as activity_id, a.happened_at as at, a.summary as text
-				from activity_about ab join activity a on a.id = ab.activity_id
+				from meeting_links ab join activity a on a.id = ab.activity_id
 				where ab.deal_id = picked.deal_id and a.kind = 'meeting' and a.summary ~ '\\S'
 					and a.changed_by_user_id = ${userId}::uuid and a.changed_by_job is null
 					and (a.calendar_review_user_id is null or a.calendar_review_user_id = ${userId}::uuid)
 					and a.happened_at between ${now} - interval '30 days' and ${now}
-					and not exists (select from activity_about other
-						where other.activity_id = a.id and other.deal_id <> ab.deal_id)
 				order by a.happened_at desc, a.id limit ${SHOWN}
 			) event), '[]') as outcomes,
 			coalesce((select jsonb_agg(deadline order by deadline.due_on, deadline.id) from (
@@ -223,6 +224,27 @@ async function readContext(
 			from steps group by deal_id
 		) s on s.deal_id = picked.deal_id
 	`.execute(db);
+	// Check only the selected outcomes, and only when there are meetings to show.
+	const candidates = rows.flatMap((row) =>
+		row.outcomes.map((event) => event.activity_id),
+	);
+	if (candidates.length) {
+		const { rows: unique } = await sql<{
+			activity_id: string;
+			deal_id: string;
+		}>`
+			select activity_id, min(deal_id::text) as deal_id from activity_about
+			where activity_id = any(${candidates}::uuid[]) and deal_id is not null
+			group by activity_id having count(*) = 1
+		`.execute(db);
+		const links = new Map(
+			unique.map((link) => [link.activity_id, link.deal_id]),
+		);
+		for (const row of rows)
+			row.outcomes = row.outcomes.filter(
+				(event) => links.get(event.activity_id) === row.deal_id,
+			);
+	}
 	return {
 		contexts: new Map(rows.map((row) => [row.deal_id, row])),
 		viewer: new Set(rows[0]?.viewer_emails.map(lower)),
