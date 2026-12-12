@@ -203,21 +203,24 @@ const briefPresets = [
     label: "Weekday decisions",
     weekdays: [1, 2, 3, 4, 5],
     time: "08:00",
-    instruction: "Use attention_summary to show my first five decisions in priority order. Give the reason, who has the ball and the next move for each. Include the total and cite exact source keys.",
+    instruction:
+      "Use attention_summary to show my first five decisions in priority order. Give the reason, who has the ball and the next move for each. Include the total and cite exact source keys.",
   },
   {
     key: "mail",
     label: "Afternoon mail review",
     weekdays: [1, 2, 3, 4, 5],
     time: "15:30",
-    instruction: "Use mail_priorities for my pending reviews. Read the exact message before summarizing each of the first five. Separate replies owed from filing decisions. Cite exact source keys.",
+    instruction:
+      "Use mail_priorities for my pending reviews. Read the exact message before summarizing each of the first five. Separate replies owed from filing decisions. Cite exact source keys.",
   },
   {
     key: "handoffs",
     label: "Weekly handoffs",
     weekdays: [1],
     time: "08:30",
-    instruction: "Use attention_summary to identify my first five blocked or overdue items in priority order. Read the exact records. List the owner, confirmed deadlines and decisions needed. Cite exact source keys.",
+    instruction:
+      "Use attention_summary to identify my first five blocked or overdue items in priority order. Read the exact records. List the owner, confirmed deadlines and decisions needed. Cite exact source keys.",
   },
 ];
 
@@ -237,7 +240,8 @@ function JobEditor({
   const [presetKey, setPresetKey] = useState("");
   const [customized, setCustomized] = useState(false);
   const preset = briefPresets.find((entry) => entry.key === presetKey);
-  const initialSchedule: JobInput["schedule"] | undefined = original?.schedule ?? (preset && { kind: "weekly", ...preset });
+  const initialSchedule: JobInput["schedule"] | undefined =
+    original?.schedule ?? (preset && { kind: "weekly", ...preset });
   const initialChat = original?.destination.kind === "existing_chat" ? original.destination.conversation_id : "";
   const [schedule, setSchedule] = useState(initialSchedule?.kind ?? "once");
   const [changed, setChanged] = useState(false);
@@ -296,7 +300,9 @@ function JobEditor({
             >
               <option value="">Start from scratch</option>
               {briefPresets.map(({ key, label }) => (
-                <option key={key} value={key}>{label}</option>
+                <option key={key} value={key}>
+                  {label}
+                </option>
               ))}
             </select>
           </label>
@@ -311,7 +317,8 @@ function JobEditor({
             required
             defaultValue={
               original?.instruction ??
-              (preset && `${preset.instruction} Identify changes only when a prior result is available. Flag missing inputs. Keep the brief private and read-only. Do not propose changes or send messages.`)
+              (preset &&
+                `${preset.instruction} Identify changes only when a prior result is available. Flag missing inputs. Keep the brief private and read-only. Do not propose changes or send messages.`)
             }
           />
         </label>
