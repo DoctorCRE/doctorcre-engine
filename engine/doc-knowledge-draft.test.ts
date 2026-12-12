@@ -245,14 +245,16 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 		assert.equal(packet.task_guidance?.status, "current");
 		assert.equal(packet.task_guidance?.guidance[0]?.item_id, first.item_id);
 		assert.equal(packet.task_guidance?.guidance[0]?.source_ids.length, 1);
-		const check = () =>
-			currentProposalGuidance(
-				tx,
-				randomUUID(),
-				context,
-				{ kind: "note" },
-				digest,
-			);
+		const turn = randomUUID();
+		await sql`with chat as (insert into doc_conversation (owner_user_id) values (${owner}) returning id)
+			insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key,
+				request_hash, question, state, answer)
+			select ${turn}, id, ${owner}, 1, gen_random_uuid(), 'example', 'Prepare a note.',
+				'answered', '{"kind":"answer","text":"Review this note."}' from chat`.execute(
+			tx,
+		);
+		const check = (pin = digest) =>
+			currentProposalGuidance(tx, turn, context, { kind: "note" }, pin);
 		assert.ok(await check());
 		await addBook();
 		assert.equal(await check(), false);
@@ -260,6 +262,20 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 		assert.equal(tied?.status, "ambiguous");
 		assert.equal(tied?.choices.length, 2);
 		assert.deepEqual(tied?.guidance, []);
+		const tiePin = (await read()).digest;
+		assert.equal(await check(tiePin), false);
+		assert.ok(tied);
+		for (const [index, choice] of tied.choices.entries()) {
+			await tx
+				.insertInto("doc_knowledge_revision")
+				.values({
+					turn_id: turn,
+					item_id: choice.item_id,
+					version: choice.version,
+				})
+				.execute();
+			assert.equal(await check(tiePin), index === 0);
+		}
 	});
 	const measured = await docLinkOwnerTransaction(
 		connectionString,

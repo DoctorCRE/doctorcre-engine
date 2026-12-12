@@ -111,11 +111,27 @@ export async function currentProposalGuidance(
 	proposal: unknown,
 	digest: unknown,
 ) {
-	if (
-		typeof digest === "string" &&
-		(await claimGuidance(tx, context)).digest !== digest
-	)
-		return false;
+	const current = await claimGuidance(tx, context);
+	if (typeof digest === "string" && current.digest !== digest) return false;
+	const task = current.packet.task_guidance;
+	if (task?.status === "review") return false;
+	if (task?.status === "ambiguous") {
+		// A choice shown in the prompt is not a read of the selected playbook.
+		// Require one exact revision read on this turn. Multiple deals need a new subject.
+		if (!task.choices.length) return false;
+		const reads = await tx
+			.selectFrom("doc_knowledge_revision")
+			.select(["item_id", "version"])
+			.where("turn_id", "=", turnId)
+			.execute();
+		const selected = task.choices.filter((choice) =>
+			reads.some(
+				(read) =>
+					read.item_id === choice.item_id && read.version === choice.version,
+			),
+		);
+		if (selected.length !== 1) return false;
+	}
 	const { rows } = await sql<{
 		item_id: string;
 		version: number;
