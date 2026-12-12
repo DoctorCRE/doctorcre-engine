@@ -88,7 +88,9 @@ for (const [state, failing] of [
       expect(fit.sideways, report).toBeLessThanOrEqual(0);
       expect(fit.column.width, report).toBeLessThanOrEqual(720);
       expect(fit.column.width, report).toBeGreaterThanOrEqual(Math.min(720, fit.region.width - 48));
-      expect(Math.abs(fit.column.left - fit.titleLeft), report).toBeLessThanOrEqual(2);
+      // The title starts on the shell's own gutter, as on every other screen; only the column is centred.
+      expect(Math.abs(fit.titleLeft - fit.region.left - 24), report).toBeLessThanOrEqual(2);
+      expect(Math.abs(fit.column.centre - fit.region.centre), report).toBeLessThanOrEqual(2);
       expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 12);
       expect(fit.hairlines, report).toEqual([]);
       expect(fit.clipped, report).toEqual([]);
@@ -342,7 +344,7 @@ function settingsFit(browser: Browser) {
     return {
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
-      region: { width: slot?.clientWidth ?? 0, centre: region.left + (slot?.clientWidth ?? 0) / 2 },
+      region: { width: slot?.clientWidth ?? 0, left: region.left, centre: region.left + (slot?.clientWidth ?? 0) / 2 },
       titleLeft: title.left,
       column: { width: column.width, left: column.left, centre: column.left + column.width / 2 },
       bandLinks: [...document.querySelectorAll(".settings-nav a")].filter((node) => node.checkVisibility()).length,

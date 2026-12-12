@@ -385,6 +385,8 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip-bar { flex-wrap: nowrap; gap: 2px; }
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip { padding-inline: 6px; }
   #appTopbar #boardTimelineTools select { width: auto; min-width: 132px; }
+  /* Sort, zoom and Today read at the same size as the view and owner controls beside them. */
+  #boardTimelineTools :is(button, select) { font-size: var(--font-size-body); }
   body:not(.workspace-open) .app-layout-main:has(#boardTimeline:not([hidden])) { padding-block: 0 var(--space-1); }
   .pipeline-layout:has(#boardTimeline:not([hidden])) { margin-top: 0; }
   #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
@@ -406,7 +408,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   }
   .deal-plan[data-board] .timeline-group-title .timeline-name-text {
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
-    max-block-size: 2.4em; overflow: hidden; font-size: var(--font-size-small); line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
+    max-block-size: 2.4em; overflow: hidden; font-size: var(--font-size-body); line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
   }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 18px; }
   .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; }

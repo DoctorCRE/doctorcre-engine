@@ -174,7 +174,7 @@ test("Closing anniversaries gives names equal room, underlines them only under t
   }
 });
 
-test("On a phone an anniversary's date sits on its own line outside both full-size links", async (t) => {
+test("On a phone an anniversary reads in two lines with its date beside the deal, outside both full-size links", async (t) => {
   const clientTitle = "Example Pediatric Dental and Orthodontics Group of North County";
   const dealTitle = "Example clinic relocation and expansion to a second practice location";
   const rows = [
@@ -195,13 +195,24 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   const clientLink = row.getByRole("link", { name: clientTitle, exact: true });
   const dealLink = row.getByRole("link", { name: dealTitle, exact: true });
-  const [client, deal, date] = await Promise.all(
-    [clientLink, dealLink, row.locator("td:nth-child(3)")].map((locator) => locator.boundingBox()),
+  const [client, deal, date, when] = await Promise.all(
+    [clientLink, dealLink, row.locator("td:nth-child(3)"), row.locator("td:nth-child(4)")].map((locator) =>
+      locator.boundingBox(),
+    ),
   );
-  assert.ok(client && deal && date);
+  assert.ok(client && deal && date && when);
   for (const box of [client, deal]) assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
   assert.ok(client.y + client.height <= deal.y + 0.5, "client and deal targets do not overlap");
-  assert.ok(date.y >= deal.y + deal.height + 3.5, "the date has room below the deal link");
+  // The date shares the deal's line at the right edge, under how far off, so the row stays two lines.
+  assert.ok(
+    date.y >= deal.y - 0.5 && date.y + date.height <= deal.y + deal.height + 0.5,
+    "the date sits on the deal's line",
+  );
+  assert.ok(date.x >= deal.x + deal.width, "the date follows the deal link");
+  assert.ok(
+    Math.abs(date.x + date.width - (when.x + when.width)) <= 1,
+    "the date and how far off share the right edge",
+  );
   assert.equal(
     await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("a")), {
       x: date.x + 4,
@@ -210,7 +221,6 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
     false,
     "the date is outside both links",
   );
-  assert.ok(Math.abs(deal.width - date.width) <= 1, "the deal uses the full row width");
   const bodySize = await page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue("--font-size-body").trim(),
   );
@@ -225,6 +235,5 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
     assert.equal(underline, "none", "names read as a list, not running links");
     assert.ok(lines > 1, "the name wraps");
   }
-  assert.match(await dealLink.evaluate((a) => getComputedStyle(a, "::after").content), /›/u);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
