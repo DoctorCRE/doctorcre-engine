@@ -5,7 +5,6 @@ type Metric = { key: keyof LeadCampaignScorecardCounts; label: string };
 const metrics: Metric[] = [
   { key: "sent", label: "Sent" },
   { key: "replied", label: "Replied" },
-  { key: "positive", label: "Positive" },
   { key: "bounced", label: "Bounced" },
   { key: "promoted", label: "Promoted" },
   { key: "deals_opened", label: "Deals opened" },
@@ -76,7 +75,9 @@ const zeroCounts: LeadCampaignScorecardCounts = {
 export function ScorecardView({ scorecard }: { scorecard: LeadCampaignScorecard }) {
   return (
     <section className="lead-management-stack" aria-label="Scorecard results">
-      <p className="lead-management-muted">All time · Both partners</p>
+      <p className="lead-management-muted">
+        All time · Both partners. Replies include opt-outs. Interest is unverified.
+      </p>
       {scorecard.sequences.length === 0 && <p>No sequence results yet.</p>}
       {scorecard.sequences.map((sequence) => (
         <ResultsTable

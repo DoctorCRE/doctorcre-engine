@@ -426,14 +426,16 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   );
   const [sequenceTable, playTable, verticalTable, countyTable] = tables;
   assert.ok(sequenceTable && playTable && verticalTable && countyTable);
+  assert.doesNotMatch(sequenceTable.textContent ?? "", /Positive/);
+  assert.match(view.document.body.textContent, /include opt-outs/);
   assert.deepEqual(
     Array.from(sequenceTable.querySelectorAll("tbody tr"), (row) =>
       Array.from(row.children, (cell) => cell.lastChild?.textContent),
     ),
     [
-      ["Touch 1", "6", "0", "0", "1", "0", "0"],
-      ["Touch 2", "0", "1", "1", "0", "1", "1"],
-      ["Touch 3", "0", "0", "0", "0", "0", "0"],
+      ["Touch 1", "6", "0", "1", "0", "0"],
+      ["Touch 2", "0", "1", "0", "1", "1"],
+      ["Touch 3", "0", "0", "0", "0", "0"],
     ],
   );
   assert.equal(playTable.querySelector("tbody th")?.textContent, "Associate Doctors");

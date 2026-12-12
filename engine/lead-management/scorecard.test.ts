@@ -67,11 +67,13 @@ test("the scorecard includes all partners, late bounces and the last touch befor
 		({ slug }) => slug === "scorecard-example",
 	);
 	assert.ok(sequence);
+	// A later promotion and deal cannot retroactively establish reply intent.
+	assert.ok(sequence.touches.every((touch) => touch.positive === 0));
 	assert.deepEqual(sequence.totals, {
 		enrolled: 2,
 		sent: 4,
 		replied: 1,
-		positive: 1,
+		positive: 0,
 		bounced: 1,
 		promoted: 1,
 		deals_opened: 1,
