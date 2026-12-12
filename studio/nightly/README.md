@@ -175,6 +175,10 @@ Run from the repository root with PostgreSQL 18 and age on `PATH` and the
 `DISPOSABLE_PGPORT` to an unused port. Use absolute paths for the approved
 archive, authorized identity, and trusted assertion file. Add any other
 roles named by the archive's policies as local `NOLOGIN` roles.
+Use an isolated host. The temporary server requires a random password on
+loopback. Only the rehearsal uses the [private password file](https://www.postgresql.org/docs/18/libpq-pgpass.html).
+If shutdown fails, keep the working directory private until the server
+has stopped, then remove that directory.
 
 ```sh
 env -i PATH="$PATH" LC_ALL=en_US.UTF-8 sh -s -- "$ARTIFACT" "$RESTORE_IDENTITY" "$RESTORE_ASSERTIONS" \
@@ -182,12 +186,25 @@ env -i PATH="$PATH" LC_ALL=en_US.UTF-8 sh -s -- "$ARTIFACT" "$RESTORE_IDENTITY" 
 set -eu
 umask 077
 scratch=$(mktemp -d "$4/restore.XXXXXXXX")
+cleanup() {
+	if [ -f "$scratch/pg/postmaster.pid" ]; then
+		pg_ctl -D "$scratch/pg" -m fast -w stop || {
+			echo "Check the server before removing $scratch" >&2
+			exit 1
+		}
+	fi
+	rm -rf "$scratch"
+}
+trap cleanup EXIT
 export PGHOST=127.0.0.1 PGPORT="$5" PGUSER=postgres PGDATABASE=postgres
-initdb -D "$scratch/pg" -U postgres -A trust -E UTF8 --locale-provider=libc --locale=en_US.UTF-8 \
+export HOME="$scratch"
+python3 -c 'import secrets; print(secrets.token_hex(32))' > "$scratch/password"
+printf '127.0.0.1:%s:*:postgres:%s\n' "$PGPORT" "$(cat "$scratch/password")" > "$HOME/.pgpass"
+initdb -D "$scratch/pg" -U postgres -A scram-sha-256 --pwfile="$scratch/password" \
+	-E UTF8 --locale-provider=libc --locale=en_US.UTF-8 \
 	> "$scratch/init.log" 2>&1
 pg_ctl -D "$scratch/pg" -l "$scratch/postgres.log" \
 	-o "-h 127.0.0.1 -p $PGPORT -k '' -c max_locks_per_transaction=256" -w start
-trap 'pg_ctl -D "$scratch/pg" -m fast -w stop && rm -rf "$scratch"' EXIT
 
 psql -Xqw -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE engine NOLOGIN;
