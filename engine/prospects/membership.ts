@@ -3,6 +3,9 @@ import { Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 
+export const prospectStages = ["opportunity"] as const;
+export const conversionStages = [...prospectStages, "qualified"] as const;
+
 export async function lockLead(
 	tx: Transaction<DB>,
 	partyId: string,
@@ -29,8 +32,9 @@ export async function isActiveProspect(
 	tx: Transaction<DB>,
 	partyId: string,
 	stage: string | null | undefined,
+	stages: readonly string[] = prospectStages,
 ) {
-	if (stage !== "opportunity") return false;
+	if (!stage || !stages.includes(stage)) return false;
 	const deal = await tx
 		.selectFrom("deal_party")
 		.select("deal_id")
@@ -43,8 +47,9 @@ export async function requireProspect(
 	tx: Transaction<DB>,
 	partyId: string,
 	stage: string | null | undefined,
+	stages?: readonly string[],
 ) {
-	if (!(await isActiveProspect(tx, partyId, stage)))
+	if (!(await isActiveProspect(tx, partyId, stage, stages)))
 		throw new SaveRefusal(
 			new Refusal(409, "not_a_prospect", { party_id: partyId }),
 		);
