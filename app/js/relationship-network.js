@@ -294,6 +294,7 @@ export function mountRelationshipNetwork({
     }
     const nodes = new Map(network.nodes.map((node) => [node.id, node]));
     const rendered = renderLens(builders, {
+      deals: (network.connectionsByNode.get(centre.id) ?? []).filter(({ other }) => other.kind === "deal").length,
       lens, paths: warmPaths(network, centre.id), trail: trail.map((id) => nodes.get(id)).filter(Boolean),
       focus, expanded, nodeMeta, ownerName: partnerName,
     });

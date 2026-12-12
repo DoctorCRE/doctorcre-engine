@@ -9,6 +9,7 @@ import {
   type MarketingQueue,
   platformLabels,
   type QueuePost,
+  useMedia,
 } from "./marketing.tsx";
 import { Annotator, VisualComparison } from "./marketing-annotator.tsx";
 import {
@@ -124,6 +125,7 @@ const mediaTag = (media: { media_type: string }) =>
 export function captionOf(post: QueuePost) {
   const body = post.text?.body.trim().replace(/^(?:demo )?post \d+\.\s*/i, "");
   const subject = body?.split(/\n|(?<=[.!?])\s/, 1)[0] || post.idea?.hook || "No text yet.";
+  if (subject.length <= 72 && /^\p{L}[\p{L}-]*\s+\p{L}[\p{L}-]*\.$/u.test(subject)) return subject.slice(0, -1);
   return subject.length > 72 ? `${subject.slice(0, 72).replace(/\s+\S*$/, "")}…` : subject;
 }
 
@@ -761,6 +763,8 @@ export function Review({
       </>
     ) : null;
 
+  const shortDesktop = useMedia("(min-width: 1024px) and (max-height: 760px)");
+  const pinQuality = shortDesktop && open;
   const details = (
     <>
       <p className="v2-pane-eyebrow">
@@ -890,7 +894,7 @@ export function Review({
           </button>
         )}
       </section>
-      <Quality post={post} />
+      {!pinQuality && <Quality post={post} />}
       {!post.can_review && <p className="marketing-muted">Read only. Owned by {post.owner.name}.</p>}
       {open && blocked && (
         <p className="marketing-muted" id="marketing-approval-block">
@@ -1043,6 +1047,7 @@ export function Review({
           </p>
         )}
       </div>
+      {pinQuality && view === "details" && <Quality post={post} />}
       {open && view === "details" && (
         <footer className="v2-pane-actions">
           {feedback}

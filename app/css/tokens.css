@@ -199,6 +199,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+:root[data-theme="light"] :is(.marketing-tile, .marketing-row, .lead-card, .lead-row .lead-open, [data-directory="clients"] .vendor-tile):active {
+  --pressed: rgba(16,20,28,.06);
+}
+
 :root[data-theme="light"] {
   color-scheme: light;
   --bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff; --bg-thumb: #fff;

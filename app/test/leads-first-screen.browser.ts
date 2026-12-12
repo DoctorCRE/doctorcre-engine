@@ -426,6 +426,8 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
             .filter(
               ({ effect }) => effect instanceof KeyframeEffect && (effect.target === board || effect.target === pane),
             );
+          const lane = board.querySelector(".stage-column");
+          const movingLane = Boolean(lane?.getAnimations().length);
           const targets = animations
             .map((animation) => (animation instanceof CSSAnimation ? animation.animationName : "board"))
             .sort();
@@ -435,8 +437,15 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
           const firstWidth = board.getBoundingClientRect().width;
           await Promise.all(animations.map(({ finished }) => finished));
-          return { targets, timing, firstOpacity, widthChange: board.getBoundingClientRect().width - firstWidth };
+          return {
+            targets,
+            timing,
+            firstOpacity,
+            movingLane,
+            widthChange: board.getBoundingClientRect().width - firstWidth,
+          };
         });
+      assert.equal(result.movingLane, motion === "no-preference");
       assert.deepEqual(result.targets, motion === "no-preference" ? ["board", "lead-pane-in"] : []);
       assert.ok(
         result.timing.every((end) => end <= 260),
@@ -571,8 +580,17 @@ test("Leads shows a focused market chip's whole focus ring", async (t) => {
 });
 
 test("Leads becomes a grouped list with large targets at 390x844", async (t) => {
-  const { browser, page } = await openBoard(390, 844);
+  const { browser, page } = await openBoard(390, 844, () => {
+    const board = fullBoard();
+    return {
+      ...board,
+      leads: board.leads.map((lead, index) => (index === 0 ? { ...lead, new_from_email: true } : lead)),
+    };
+  });
   t.after(() => browser.close());
+  const first = page.locator("#leadBoard .lead-row .lead-open").first();
+  await expect(first).toHaveAccessibleName("Synthetic practice 1");
+  await expect(first).toHaveAccessibleDescription(/New from email/);
   await capture(page, "leads-390x844");
   const layout = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > innerWidth,

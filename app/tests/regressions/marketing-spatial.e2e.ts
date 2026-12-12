@@ -152,7 +152,9 @@ for (const [state, query, opens] of computerStates)
               caption.getBoundingClientRect().left,
           };
         });
-        await expect(browser.locator('[data-post-card][aria-current="true"] .marketing-tile-words')).toHaveText("Second office");
+        await expect(browser.locator('[data-post-card][aria-current="true"] .marketing-tile-words')).toHaveText(
+          "Second office",
+        );
         const artwork = await browser.evaluate(() => {
           const slide = document.querySelector(".marketing-slide img")?.getBoundingClientRect();
           const quality = document.querySelector(".marketing-quality > summary")?.getBoundingClientRect();

@@ -2243,9 +2243,9 @@ for (const viewport of [
       assert.ok(box);
       const ring = await tokenRgb(page, "--ring");
       const edgePixels: [number, number][] = [
-        [box.x + 1, box.y + box.height / 2],
-        [box.x + box.width - 2, box.y + box.height / 2],
-        [box.x + box.width / 2, box.y + 1],
+        [box.x, box.y + box.height / 2],
+        [box.x + box.width - 1, box.y + box.height / 2],
+        [box.x + box.width / 2, box.y],
       ];
       for (const [x, y] of edgePixels) assert.ok(near(await pixelAt(page, x, y), ring), `ring pixel at ${x},${y}`);
       const other = await workspace(page)
@@ -4338,6 +4338,19 @@ test("week day columns use a 1px grid gap divider with no uneven borders or offs
   assert.equal(report.offsetShadows, 0);
 });
 
+test("pressing a light tile keeps its raised surface and adds a soft wash over hover", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "", [], "light");
+  const tile = card(page, /Example post 5 for/);
+  await tile.hover();
+  const box = await tile.boundingBox();
+  assert.ok(box);
+  const sample = () => pixelAt(page, box.x + 4, box.y + box.height / 2);
+  const hover = await sample();
+  await page.mouse.down();
+  const pressed = await sample();
+  assert.ok(near(hover, pressed, 14) && !near(hover, pressed, 0), JSON.stringify({ hover, pressed }));
+});
+
 test("selected tile ring differs from hovered tile and shows focus ring on keyboard focus", async (t) => {
   const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
   const selected = card(page, /Example post 6 for/);
@@ -4348,8 +4361,8 @@ test("selected tile ring differs from hovered tile and shows focus ring on keybo
   const [fg2, focusColor] = await Promise.all([tokenColor(page, "--fg-2"), tokenColor(page, "--focus")]);
   const selectedShadow = await selected.evaluate((node) => getComputedStyle(node).boxShadow);
   assert.ok(
-    selectedShadow.startsWith(`${fg2} 0px 0px 0px 2px inset`),
-    `expected 2px ${fg2} inset shadow, got: ${selectedShadow}`,
+    selectedShadow.startsWith(`${fg2} 0px 0px 0px 1px inset`),
+    `expected 1px ${fg2} inset shadow, got: ${selectedShadow}`,
   );
   await other.hover();
   const hoveredShadow = await other.evaluate((node) => getComputedStyle(node).boxShadow);

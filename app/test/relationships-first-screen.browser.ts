@@ -406,7 +406,8 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
     translate.every((delta) => Math.abs(delta) <= 24),
     `first focus translation: ${translate}`,
   );
-  assert.equal(sideOpacity.length, 2);
+  assert.equal(sideOpacity.length, 1);
+  await expect(lens.locator("[data-side=out]")).toHaveCount(0);
   assert.ok(
     sideOpacity.every((opacity) => opacity >= 0.4),
     `first side opacity: ${sideOpacity}`,
@@ -690,7 +691,7 @@ test("default load opens the detail pane at 1440 without writing node and keeps 
   await expect(narrow.locator("#networkDetail")).toHaveCount(0);
 });
 
-test("empty inbound side collapses, channels widen, focus card fits its text, and warm paths stay compact", async (t) => {
+test("empty inbound side collapses, focus stays centered in its column, and warm paths stay compact", async (t) => {
   const wide = await openRelationships(t, 1440, 900, 0, "", outboundNetwork, "party:demo-lender");
   await expect(wide.locator("#networkDetail")).toBeVisible();
   const wideMetrics = await wide.locator(".rel-lens").evaluate((lens) => {
@@ -706,7 +707,7 @@ test("empty inbound side collapses, channels widen, focus card fits its text, an
     return {
       pathsGap: paths.top - grid.bottom,
       outChannel: outSide.left - focusBox.right,
-      inChannel: focusBox.left - grid.left,
+      leftGap: focusBox.left - grid.left,
       focusWidth: focusBox.width,
       centreWidth: centre.width,
       focusSlack: focusBox.right - widestChild,
@@ -715,7 +716,7 @@ test("empty inbound side collapses, channels widen, focus card fits its text, an
   });
   assert.ok(wideMetrics.pathsGap <= 24, `warm paths gap: ${wideMetrics.pathsGap}`);
   assert.ok(wideMetrics.outChannel >= 56, `out channel at 1440: ${wideMetrics.outChannel}`);
-  assert.ok(wideMetrics.inChannel >= 56, `in channel at 1440: ${wideMetrics.inChannel}`);
+  assert.ok(Math.abs(wideMetrics.leftGap - (wideMetrics.centreWidth - wideMetrics.focusWidth) / 2) < 1);
   if (wideMetrics.focusWidth > 200) {
     assert.ok(
       wideMetrics.focusSlack <= wideMetrics.padEnd + 1,
@@ -751,10 +752,11 @@ test("empty inbound side collapses, channels widen, focus card fits its text, an
     const outSide = grid.querySelector("[data-side=out]")?.getBoundingClientRect();
     const focus = grid.querySelector(".rel-lens-focus")?.getBoundingClientRect();
     if (!outSide || !focus) throw Error("Missing lens columns");
-    return { inChannel: focus.left - grid.getBoundingClientRect().left, outChannel: outSide.left - focus.right };
+    return { leftGap: focus.left - grid.getBoundingClientRect().left, outChannel: outSide.left - focus.right };
   });
   assert.ok(laptopChannels.outChannel >= 48, `out channel at 1280: ${laptopChannels.outChannel}`);
-  assert.ok(laptopChannels.inChannel >= 48, `in channel at 1280: ${laptopChannels.inChannel}`);
+  await expect(laptop.locator(".rel-lens-grid [data-side=in]")).toHaveCount(0);
+  assert.ok(laptopChannels.leftGap < laptopChannels.outChannel);
 });
 
 test("wires fan from distinct points with directional arrowheads, dots for knows, and active accent", async (t) => {
@@ -864,8 +866,24 @@ test("warm paths show glyphs, keep tags beside the destination, hold 36px height
     assert.equal(row.repeated, false);
   }
 
-  const laptop = await openRelationships(t, 1280, 640, 0, "", outboundNetwork, "party:demo-lender");
+  const destination =
+    "Demo Center for Specialty Care and Community Health Education at the Example Regional Medical Campus";
+  const laptop = await openRelationships(
+    t,
+    1280,
+    640,
+    0,
+    "",
+    (network) => {
+      const target = network.nodes.find((node) => node.id === "party:demo-coded");
+      if (!target) throw Error("Missing destination");
+      target.name = destination;
+      return outboundNetwork(network);
+    },
+    "party:demo-lender",
+  );
   await expect(laptop.locator("#networkDetail")).toBeVisible();
+  await expect(laptop.locator(".rel-path-node").getByText(destination)).toBeVisible();
   const overflows = await laptop.locator(".rel-path").evaluateAll((rows) =>
     rows.flatMap((row) => {
       const box = row.getBoundingClientRect();

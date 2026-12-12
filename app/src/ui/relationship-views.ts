@@ -62,6 +62,7 @@ function linkText({ links, offered }: LensCard) {
 
 function lensSide(dom: Dom, side: Side, cards: LensCard[], expanded: boolean, nodeMeta: CardMeta) {
   const { el } = dom;
+  if (!cards.length) return null;
   const heading = side === "in" ? "lensIn" : "lensOut";
   return el(
     "section",
@@ -72,26 +73,24 @@ function lensSide(dom: Dom, side: Side, cards: LensCard[], expanded: boolean, no
       side === "in" ? "Connected from " : "Connects to ",
       el("span", { class: "v2-count" }, cards.length),
     ),
-    cards.length === 0
-      ? el("p", { class: "rel-lens-none" }, "None yet")
-      : el(
-          "ul",
-          { class: "rel-lens-list", role: "list" },
-          (expanded ? cards : cards.slice(0, LENS_CAP)).map((card) => {
-            const link = linkText(card);
-            const button = recordCard(
-              dom,
-              card.node,
-              nodeMeta,
-              "rel-node rel-card",
-              link ? el("span", { class: "rel-card-link" }, link) : null,
-              card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
-            );
-            button.dataset.wire = card.wire;
-            button.dataset.directed = String(card.directed);
-            return el("li", null, button);
-          }),
-        ),
+    el(
+      "ul",
+      { class: "rel-lens-list", role: "list" },
+      (expanded ? cards : cards.slice(0, LENS_CAP)).map((card) => {
+        const link = linkText(card);
+        const button = recordCard(
+          dom,
+          card.node,
+          nodeMeta,
+          "rel-node rel-card",
+          link ? el("span", { class: "rel-card-link" }, link) : null,
+          card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
+        );
+        button.dataset.wire = card.wire;
+        button.dataset.directed = String(card.directed);
+        return el("li", null, button);
+      }),
+    ),
     !expanded && cards.length > LENS_CAP
       ? el(
           "button",
@@ -106,7 +105,7 @@ function railArrow(el: Dom["el"], glyph: string, text: string) {
   return [el("span", { "aria-hidden": "true" }, glyph), el("span", { class: "sr-only" }, ` ${text} `)];
 }
 
-function renderPath(dom: Dom, centre: LensNode, path: WarmPath, active: boolean) {
+function renderPath(dom: Dom, path: WarmPath, active: boolean) {
   const { el, svg } = dom;
   const button = (node: LensNode) =>
     el(
@@ -118,7 +117,6 @@ function renderPath(dom: Dom, centre: LensNode, path: WarmPath, active: boolean)
   const track =
     path.shape === "fork"
       ? [
-          railArrow(el, "⇉", "through"),
           el(
             "span",
             { class: "rel-path-fork" },
@@ -128,11 +126,10 @@ function renderPath(dom: Dom, centre: LensNode, path: WarmPath, active: boolean)
           railArrow(el, "⇒", "to"),
           button(path.target),
         ]
-      : path.chain.map((node) => [railArrow(el, "→", "to"), button(node)]);
+      : path.chain.map((node, index) => [index ? railArrow(el, "→", "to") : null, button(node)]);
   return el(
     "li",
     { class: active ? "rel-path is-active" : "rel-path", "data-shape": path.shape },
-    el("span", { class: "rel-path-start" }, centre.name),
     track,
     el("span", { class: "v2-tag rel-path-tag" }, pathTag(path)),
   );
@@ -162,6 +159,7 @@ export function renderLens(
   dom: Dom,
   {
     lens,
+    deals,
     paths,
     trail,
     focus,
@@ -170,6 +168,7 @@ export function renderLens(
     ownerName,
   }: {
     lens: Lens;
+    deals: number;
     paths: WarmPath[];
     trail: LensNode[];
     focus: string | null;
@@ -186,6 +185,7 @@ export function renderLens(
     centre,
     nodeMeta,
     "rel-card rel-lens-focus",
+    deals ? el("span", { class: "rel-card-stat" }, `+${deals} ${deals === 1 ? "deal" : "deals"}`) : null,
     offers
       ? el("span", { class: "rel-card-stat" }, `${offers} ${offers === 1 ? "introduction" : "introductions"} on offer`)
       : null,
@@ -244,7 +244,7 @@ export function renderLens(
         ? el(
             "ol",
             { role: "list" },
-            paths.map((path) => renderPath(dom, centre, path, focus === centre.id && path.target.id === previous)),
+            paths.map((path) => renderPath(dom, path, focus === centre.id && path.target.id === previous)),
           )
         : el("p", { class: "rel-path-empty" }, "No warm paths beyond direct connections"),
     ),

@@ -54,7 +54,7 @@ async function stubChats(app: App, browser: Browser, chats = fullChats) {
   await stubJson(app, browser, new RegExp(`/api/engine/doc/conversations/${fullChat.id}(\\?.*)?$`), {
     conversation: fullChat,
     turns: fullTurns,
-    child_jobs: leadJobs.map((job, index) => index === 0 ? { ...job, prompt: instructions } : job),
+    child_jobs: leadJobs.map((job, index) => (index === 0 ? { ...job, prompt: instructions } : job)),
   });
 }
 /** Resolves once every finite animation has finished; a working chat's spinner turns for as long as Doc works. */
