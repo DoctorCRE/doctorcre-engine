@@ -43,11 +43,11 @@ export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumen
   function update(documents: DealDocumentUploadProps["documents"]) {
     root.render(
       <>
-        <div className="deal-lease-launch">
+        <DealDocumentUpload {...props} documents={documents} signal={controller.signal} fileInput={fileInput} />
+        <div className="deal-document-actions">
           <DealClosingRoom dealId={props.dealId} request={props.request} />
           <DealLeaseReview {...props} documents={documents} />
         </div>
-        <DealDocumentUpload {...props} documents={documents} signal={controller.signal} fileInput={fileInput} />
       </>,
     );
   }
