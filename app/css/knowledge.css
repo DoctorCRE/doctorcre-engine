@@ -224,9 +224,10 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 }
 
 @media (max-width: 360px) {
-  .knowledge-bar { row-gap: var(--space-2); padding-block-start: var(--space-2); }
+  .knowledge-bar { display: grid; grid-template-columns: auto 1fr; row-gap: var(--space-2); padding-block-start: var(--space-2); }
+  .knowledge-bar .v2-segmented, .knowledge-search { grid-column: 1 / -1; }
+  .knowledge-bar:has(> .v2-btn) .knowledge-count { grid-column: 2; grid-row: 2; }
   .knowledge-bar .v2-segment { padding-inline: var(--space-1); }
-  .knowledge-search { flex-basis: calc(100% - 5rem); }
 }
 
 @media (max-width: 760px) {
@@ -238,4 +239,14 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 /* A touch screen gives every link on the page, a step's template among them, a whole fingertip. */
 @media (pointer: coarse) {
   #main.knowledge a { display: inline-flex; align-items: center; min-block-size: var(--touch); min-inline-size: var(--touch); }
+}
+
+.knowledge-coverage-block { padding: var(--space-1) var(--space-3) var(--space-3); font-size: var(--font-size-small); overflow-wrap: anywhere; color: var(--fg-2); }
+.knowledge-coverage-block h3 { margin: var(--space-3) 0 var(--space-1); color: var(--fg-1); font-size: inherit; }
+.knowledge-coverage-block > div { padding-block: var(--space-2); border-block-start: 1px solid var(--line-1); font-variant-numeric: tabular-nums; }
+.knowledge-coverage-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1); }
+.knowledge-coverage-line strong { font-weight: var(--font-weight-medium); color: var(--fg-1); }
+.knowledge-coverage-block summary { cursor: pointer; padding-block: var(--space-1); }
+@media (min-width: 1024px) {
+  .knowledge-coverage-block { display: inline-block; box-sizing: border-box; vertical-align: top; inline-size: 50%; }
 }

@@ -197,6 +197,7 @@
 		"engine/invoices.test.ts": 265,
 		"engine/job-runs.test.ts": 554,
 		"engine/knowledge/copy-and-approve.test.ts": 980,
+		"engine/knowledge/coverage.test.ts": 700,
 		"engine/knowledge/import.test.ts": 472,
 		"engine/knowledge/market.test.ts": 521,
 		"engine/knowledge/review.test.ts": 1835,
