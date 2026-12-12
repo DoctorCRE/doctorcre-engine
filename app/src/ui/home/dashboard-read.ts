@@ -1,7 +1,9 @@
 import type {
   HomeCardGroup,
+  HomeContact,
   HomeDashboardCard,
   HomeQuietFollowUp,
+  HomeTaskCategory,
   HomeWarmReply,
   MeetingPrepBrief,
 } from "../../../../shared/home.ts";
@@ -95,6 +97,36 @@ const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const contactKinds = ["meeting", "call", "email"] as const;
 const text = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim());
 const textOrNull = (value: unknown): value is string | null => value === null || text(value);
+function homeContact(value: unknown): HomeContact | null {
+  if (
+    !object(value) ||
+    !text(value.name) ||
+    (value.kind !== "person" && value.kind !== "company") ||
+    !textOrNull(value.company) ||
+    !textOrNull(value.vertical) ||
+    !textOrNull(value.location) ||
+    !textOrNull(value.email)
+  )
+    return null;
+  return {
+    name: value.name,
+    kind: value.kind,
+    company: value.company,
+    vertical: value.vertical,
+    location: value.location,
+    email: value.email,
+  };
+}
+
+const categories: readonly HomeTaskCategory[] = [
+  "Vendor Hunt",
+  "Vendor Nurture",
+  "Deals",
+  "Leads",
+  "Clients",
+  "Marketing",
+  "Knowledge",
+];
 const day = (value: unknown): value is string => typeof value === "string" && dayPattern.test(value);
 
 /** A quiet lead or vendor from the Engine, or null when the row is malformed. An unknown contact kind reads as none. */
@@ -120,6 +152,7 @@ function quietFollowUp(row: unknown): HomeQuietFollowUp | null {
     subject_id: row.subject_id,
     party_id: row.party_id,
     name: row.name,
+    ...(row.contact !== undefined && { contact: homeContact(row.contact) }),
     owner: row.owner,
     last_contact_on: row.last_contact_on,
     last_contact_kind: contactKinds.find((kind) => kind === row.last_contact_kind) ?? null,
@@ -157,6 +190,7 @@ function warmReply(row: unknown): HomeWarmReply | null {
     enrollment_id: row.enrollment_id,
     party_id: row.party_id,
     name: row.name,
+    ...(row.contact !== undefined && { contact: homeContact(row.contact) }),
     practice_name: row.practice_name,
     replied_at: row.replied_at,
     sequence_name: row.sequence_name,
@@ -232,7 +266,16 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
   const items = dashboardTiles.flatMap((tile) =>
     groups[tile].map((item): InboxItem => {
       const parsed = parseEngineDashboardCard(item, groups);
-      return { ...parsed, dashboard_tile: tile };
+      const taskCategory = parsed.action_id && categories.find((category) => category === item.task_category);
+      return {
+        ...parsed,
+        dashboard_tile: tile,
+        ...(taskCategory && {
+          taskCategory,
+          contact: homeContact(item.contact),
+          ...(text(item.why) && { taskWhy: item.why }),
+        }),
+      };
     }),
   );
   return {

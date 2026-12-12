@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
+import { PARTNERS } from "../../shared/directory.ts";
 import { animationsSettled } from "./browser-harness.mjs";
 import {
   card,
@@ -92,7 +93,7 @@ for (const [width, height] of [
         assert.ok(layout.sameRow);
         assert.ok(layout.nextFirst);
         assert.equal(layout.order, "0");
-        assert.equal((await first.boundingBox())?.height, 64);
+        assert.equal((await first.boundingBox())?.height, 56);
         await first.click();
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
@@ -225,7 +226,7 @@ for (const [width, height] of [
       await expect(queue.getByRole("button", { name: /File the confirmation email/ })).toBeVisible();
       await expect(first).toHaveCount(0);
       await queue.getByRole("button", { name: /^Tasks/ }).click();
-      await expect(queue.getByText("Date", { exact: true }).first()).toBeVisible();
+      await expect(queue.getByText("Dates", { exact: true }).first()).toBeVisible();
       await expect(
         page.getByRole("region", { name: "Deal Board" }).getByRole("link", { name: /Site Selection/ }),
       ).toBeVisible();
@@ -648,9 +649,9 @@ test("Home keeps Cover in the account menu and opens Reports from the sidebar", 
   await expect(page).toHaveURL(/view=charts/);
 });
 
-/** Tasks holds steps, meetings and dates together; a date row carries the Date label. */
+/** Tasks holds steps, meetings and dates together; a date row carries the Dates label. */
 const dateRows = (moves: Locator) =>
-  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Date", { exact: true }) });
+  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Dates", { exact: true }) });
 
 test("Shared critical dates show proposals on Calendar and confirmed dates on Home", async (t) => {
   const proposed = {
@@ -755,3 +756,111 @@ test("An empty queue shows one line and the next meeting", async (t) => {
   await expect(focus.getByRole("link", { name: /^Next 2:00 PM Sample site visit$/ })).toBeVisible();
   await expect(focus.getByRole("button", { name: "Mark done" })).toHaveCount(0);
 });
+
+for (const width of [1440, 1280, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Category-first outreach and reviewable mail at ${width} in ${theme}`, async (t) => {
+      const contact = {
+        name: "Alex Rivera",
+        kind: "person",
+        email: "alex+demo@example.test",
+        company: "Meridian Dental Advisors",
+        vertical: "Practice Management",
+        location: "Tampa, FL",
+      };
+      const identity = "Alex Rivera · Meridian Dental Advisors / Practice Management · Tampa, FL";
+      const why = "These firms hear about expansions early. Ask about upcoming moves.";
+      const vendor = {
+        contact,
+        context_label: contact.name,
+        deal_id: null,
+        open_url: `/relationships?node=party:${id(71)}`,
+      };
+      const reminders = group([
+        card(71, "First contact", { ...vendor, task_category: "Vendor Hunt", why }),
+        card(72, "Ask about a coaching lunch", {
+          ...vendor,
+          task_category: "Vendor Nurture",
+          contact: { ...contact, email: null, company: contact.name, location: null },
+          why: "90-day vendor cadence.",
+        }),
+        step,
+      ]);
+      const actor = theme === "light" ? PARTNERS[0] : PARTNERS[1];
+      const page = await openHome(t, width, 844, [], [], { ...home, reminders, inbox: group([]) }, undefined, {
+        theme,
+        actor,
+      });
+      const rows = page.locator(".home-move-row");
+      await expect(rows).toHaveCount(3);
+      assert.deepEqual(await rows.locator(".v2-tag").allTextContents(), ["Vendor Hunt", "Vendor Nurture", "Deals"]);
+      assert.deepEqual(await rows.locator(".v2-row-title").allTextContents(), [
+        identity,
+        "Alex Rivera · Practice Management",
+        step.title,
+      ]);
+      assert.ok(
+        await rows.evaluateAll((nodes) =>
+          nodes.every((node) => {
+            const tag = node.querySelector(".v2-tag");
+            const title = node.querySelector(".v2-row-title");
+            return (
+              tag &&
+              title &&
+              tag.getBoundingClientRect().top < title.getBoundingClientRect().top &&
+              node.clientHeight >= 36 &&
+              node.clientHeight <= 56 &&
+              node.scrollWidth <= node.clientWidth &&
+              title.scrollHeight <= title.clientHeight &&
+              node.scrollHeight <= node.clientHeight
+            );
+          }),
+        ),
+      );
+      await rows.first().click();
+      const pane = page.locator(".home-focus-host");
+      await expect(pane.locator(".v2-pane-eyebrow")).toHaveText("Vendor Hunt");
+      await expect(pane.locator(".v2-pane-title")).toHaveText(identity);
+      await expect(pane.getByText("Why reach out", { exact: true })).toBeVisible();
+      await expect(pane.getByText(why, { exact: true })).toHaveCount(1);
+      await expect(pane.getByText("Next step", { exact: true })).toBeVisible();
+      const draft = pane.getByRole("region", { name: "Draft email" });
+      await expect(draft).toContainText(contact.email);
+      const subject = draft.getByLabel("Subject");
+      const message = draft.getByLabel("Message");
+      assert.ok(await subject.inputValue());
+      const body = await message.inputValue();
+      assert.match(body, /Hi Alex,/);
+      assert.match(body, /Meridian Dental Advisors/);
+      assert.match(body, /practice management/i);
+      assert.match(body, /Tampa, FL/);
+      assert.match(body, /Best,\n[A-Z][a-z]+$/);
+      assert.equal(body.split("\n").at(-1)?.toLowerCase(), actor);
+      assert.ok(!body.includes(why));
+      await subject.fill("Hello & welcome");
+      await message.fill("Hello Alex,\n\nLunch #2?");
+      const link = new URL((await draft.getByRole("link", { name: "Open in Mail" }).getAttribute("href")) ?? "");
+      assert.equal(link.protocol, "mailto:");
+      assert.equal(decodeURIComponent(link.pathname), contact.email);
+      assert.equal(link.searchParams.get("subject"), "Hello & welcome");
+      assert.equal(link.searchParams.get("body"), "Hello Alex,\n\nLunch #2?");
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await draft.getByRole("button", { name: "Copy draft" }).click();
+      await expect(draft.getByText("Copied", { exact: true })).toBeVisible();
+      assert.equal(
+        await page.evaluate(() => navigator.clipboard.readText()),
+        "Subject: Hello & welcome\n\nHello Alex,\n\nLunch #2?",
+      );
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
+      await rows.nth(1).click();
+      await expect(draft).toContainText("Add email on record");
+      await expect(draft.getByRole("link")).toHaveCount(0);
+      assert.match(await message.inputValue(), /lunch/i);
+      if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
+      await rows.last().click();
+      await expect(draft).toHaveCount(0);
+      await expect(pane.getByText("Why now", { exact: true })).toBeVisible();
+    });
+  }
+}

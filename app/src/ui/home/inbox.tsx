@@ -1,8 +1,10 @@
 import type {
   CoveredByMeeting,
+  HomeContact,
   HomeInbox,
   HomeMarkReceipt,
   HomeQuietFollowUp,
+  HomeTaskCategory,
   HomeWarmReply,
   MeetingPrepBrief,
   ProposalDecisionReceipt,
@@ -83,6 +85,9 @@ export type InboxItem = BaseItem &
     waiting_reason?: string;
     returns_at?: string;
     dashboard_tile?: HomeTileName;
+    taskCategory?: HomeTaskCategory;
+    contact?: HomeContact | null;
+    taskWhy?: string;
     covered_by_meeting?: CoveredByMeeting;
     presentation?: { why: string; primaryAction: PrimaryAction };
     filingEmail?: true;
@@ -478,6 +483,9 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
     knowledgeReviewUrl: _knowledgeReviewUrl,
     checklist: _checklist,
     covered_by_meeting: _coveredByMeeting,
+    contact: _contact,
+    taskCategory: _taskCategory,
+    taskWhy: _taskWhy,
     ...fields
   } = value;
   const covers = task && engineMarks ? parseCovers(value.covers, legacy.item_id) : undefined;

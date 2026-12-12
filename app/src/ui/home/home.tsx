@@ -87,6 +87,7 @@ import {
   queueMoves,
   type WarmReplyMove,
 } from "./move-queue.ts";
+import { OutreachDraft } from "./outreach-draft.tsx";
 import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
@@ -500,6 +501,10 @@ function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>
     ? [cardDate.format(new Date(quiet.last_contact_on)), kind].filter(Boolean).join(" · ")
     : "None on record";
   const facts = [
+    {
+      label: "Why reach out",
+      value: "The usual check-in date has passed. Ask what has changed since the last update.",
+    },
     { label: "Last contact", value: last },
     { label: "Summary", value: quiet.last_contact_summary },
     { label: "Due", value: due, late: group === "Overdue" },
@@ -547,7 +552,9 @@ function moveFacts(
     (snoozeLabel(item) || holdLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
   const dealFact = item?.deal_id || move.kind === "date";
   return [
-    { label: "Why now", value: why === move.title ? null : why },
+    { label: move.contact ? "Why reach out" : "Why now", value: item?.taskWhy ?? (why === move.title ? null : why) },
+    { label: "Next step", value: move.contact && item?.title !== move.title ? item?.title : null },
+    { label: "Waiting", value: move.group === "Waiting" && item?.taskWhy && why !== item.taskWhy ? why : null },
     { label: dealFact ? "Deal" : "Record", value: dealFact && move.record === headerRecord ? null : move.record },
     {
       label: move.kind === "date" ? "Date" : "Due",
@@ -572,7 +579,7 @@ function moveRecord(move: HomeMove, today: string, headerRecord: string | null, 
   if (glance) {
     const { stage, next, last } = glance;
     facts.push({ label: "Stage", value: stage });
-    if (next && next.text.trim().toLowerCase() !== move.title.trim().toLowerCase()) {
+    if (next && next.text.trim().toLowerCase() !== (item?.title ?? move.title).trim().toLowerCase()) {
       const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
       facts.push({ label: "Next step", value });
     }
@@ -588,7 +595,17 @@ function moveRecord(move: HomeMove, today: string, headerRecord: string | null, 
   };
 }
 
-function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: boolean; close: () => void }) {
+function WarmReplyFocus({
+  move,
+  actor,
+  phone,
+  close,
+}: {
+  move: WarmReplyMove;
+  actor: InboxProps["actor"];
+  phone: boolean;
+  close: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     if (phone) dialog.current?.showModal();
@@ -618,6 +635,7 @@ function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: bo
             </div>
           ))}
         </dl>
+        <OutreachDraft move={move} actor={actor} />
       </div>
       <footer className="v2-pane-actions">
         <a className="v2-btn v2-btn--primary" href={move.openHref}>
@@ -2203,7 +2221,6 @@ function Inbox({
       }
     }
   }
-  const stepsOnly = filteredMoves.every((move) => move.category === "Step");
   function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     return (
@@ -2216,23 +2233,24 @@ function Inbox({
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
-          <span className="v2-row-title">{keepWordsWhole(move.title)}</span>
           <span className="v2-row-meta">
-            {!(stepsOnly && move.category === "Step") && (
-              <span className="v2-tag" data-status={move.status}>
-                {move.category}
-              </span>
+            <span className="v2-tag" data-status={move.status}>
+              {move.category}
+            </span>
+            {move.kind === "item" && move.filter === "tasks" && move.item.source_state === "failed" && (
+              <span>Didn't go through</span>
             )}
             {move.record && <span className="home-move-record">{move.record}</span>}
             {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
+          <span className="v2-row-title">{move.title}</span>
         </button>
       </div>
     );
   }
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
-      return <WarmReplyFocus key={move.id} move={move} phone={phone} close={closeSheet} />;
+      return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
     const dealId = moveDealId(move);
     const record = moveRecord(move, today, move.record, dealId ? deals.data?.context[dealId] : undefined);
@@ -2255,6 +2273,7 @@ function Inbox({
           </p>
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true })}
+        <OutreachDraft move={move} actor={actor} />
         {move.kind === "meeting" && <MeetingReview data={meetings.data} review={move.meeting} finish={finishMeeting} />}
         {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
         {move.kind === "date" && (

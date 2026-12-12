@@ -712,13 +712,13 @@ test("Waiting expands only on request and wakes the exact selected move", async 
   const page = await openBentoHome(t, { width: 1440, height: 900, onMark: (body) => marks.push(body) });
   const moves = page.getByRole("region", { name: "Your Moves", exact: true });
   const waiting = moves.locator("details");
-  const item = waiting.getByRole("button", { name: /^Send parking study to landlord/ });
+  const item = waiting.getByRole("button", { name: /^Deals .*Send parking study to landlord/ });
   await expect(item).toBeHidden();
   await waiting.locator("summary").click();
   await item.click();
   await page.locator(".home-focus-host").getByRole("button", { name: "Wake", exact: true }).click();
   await expect(item).toHaveCount(0);
-  await expect(moves.getByRole("button", { name: /^Send parking study to landlord/ })).toBeVisible();
+  await expect(moves.getByRole("button", { name: /^Deals .*Send parking study to landlord/ })).toBeVisible();
   assert.equal(marks.at(-1)?.action, "unsnooze");
 });
 
@@ -823,12 +823,12 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   await expect(value("Last contact")).toHaveCSS("-webkit-line-clamp", "2");
 
   const queue = page.getByRole("region", { name: "Your Moves" });
-  await queue.getByRole("button", { name: /^Call landlord/ }).click();
+  await queue.getByRole("button", { name: /^Deals .*Call landlord/ }).click();
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveCount(0);
   await expect(value("Last contact")).toContainText(last);
 
-  await queue.getByRole("button", { name: /^Due diligence ends/ }).click();
+  await queue.getByRole("button", { name: /^Dates .*Due diligence ends/ }).click();
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");

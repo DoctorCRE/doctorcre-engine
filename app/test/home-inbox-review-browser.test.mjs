@@ -188,9 +188,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   // Each card is one row in Your Moves; selecting it shows the card in the focus pane, or in a sheet on a phone.
   const detail = page.locator('.home-focus-host');
   const actions = () => detail.locator('.v2-pane-actions button');
-  const rowFor = name => today.locator('[data-inbox-row]').filter({ has: page.locator('.home-move-row', { hasText: name }) });
-  const activeRow = name => today.locator('.home-move-group [data-inbox-row]').filter({ has: page.locator('.home-move-row', { hasText: name }) });
-  const waitingRow = name => today.locator('details [data-inbox-row]').filter({ has: page.locator('.home-move-row', { hasText: name }) });
+  const rowFor = name => today.locator('[data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
+  const activeRow = name => today.locator('.home-move-group [data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
+  const waitingRow = name => today.locator('details [data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
   const closeSheet = async () => {
     const sheet = page.locator('dialog.v2-sheet[open]');
     if (phone && await sheet.count()) {
@@ -1035,16 +1035,16 @@ test('late automatic Home walkthrough preserves an open account menu', async t =
 });
 
 
-test('Home drops the Step chip only when the chosen filter shows steps alone', async t => {
+test('Home keeps the Deals tag when the chosen filter shows steps alone', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
   state.items = [step(1, 'Send the example plan'), mailCard];
   await open('/?mode=live');
   const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
   const row = moves.locator('.home-move-row', { hasText: 'Send the example plan' });
-  const category = row.getByText('Step', { exact: true });
+  const category = row.getByText('Deals', { exact: true });
   await category.waitFor();
   await moves.getByRole('button', { name: /^Tasks\b/ }).click();
-  await category.waitFor({ state: 'detached' });
+  await category.waitFor();
   assert.equal(await row.isVisible(), true);
   await moves.getByRole('button', { name: /^All\b/ }).click();
   await category.waitFor();

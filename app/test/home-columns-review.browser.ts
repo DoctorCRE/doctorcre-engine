@@ -693,7 +693,7 @@ for (const theme of ["dark", "light"] as const)
         });
       });
       assert.ok(ratios.length > 0);
-      for (const category of ["Date", "Step"])
+      for (const category of ["Dates", "Deals"])
         assert.ok(
           ratios.some(({ tag }) => tag === category),
           `${category} is drawn`,

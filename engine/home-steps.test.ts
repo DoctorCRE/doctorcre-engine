@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { homeStepCopy, stepCopy } from "./home-steps.ts";
+import { homeStepCopy, homeTaskCategory, stepCopy } from "./home-steps.ts";
 import { homeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
@@ -122,6 +122,15 @@ test("Home step evidence keeps the source, setter or date, and available call de
 		"Set by Pat Example.",
 	);
 	assert.equal(homeStepCopy(step, evidence, noNames).why, "Set Nov 17, 2026.");
+	const move = homeStepCopy(
+		{ ...step, what: longInstruction },
+		evidence,
+		noNames,
+		undefined,
+		"Deals",
+	);
+	assert.equal(move.title, "Confirm the accessibility requirements");
+	assert.ok(move.why.startsWith(longInstruction));
 	assert.equal(
 		homeStepCopy({ ...step, call_at: "2026-11-17" }, evidence, noNames).why,
 		"Call, Nov 17, 2026. No call details.",
@@ -403,4 +412,56 @@ test("Home reminders reload saved progress for the exact legacy step and bullet"
 	} finally {
 		await cleanup();
 	}
+});
+
+test("Home separates vendor introductions from cultivation and keeps other work in its category", () => {
+	for (const [what, vendor, category] of [
+		["First contact for a new referral", true, "Vendor Hunt"],
+		["Research the vendor-hunt lane", false, "Vendor Hunt"],
+		["Follow up on the lender intro", true, "Vendor Nurture"],
+		["Schedule a coaching lunch", true, "Vendor Nurture"],
+		["Follow up on deal cultivation", true, "Vendor Nurture"],
+		[
+			"Periodic touch: Example Firm. 90-day vendor cadence.",
+			true,
+			"Vendor Nurture",
+		],
+		["Call about the proposal", false, "Deals"],
+		["Marketing: update the campaign", false, "Marketing"],
+		["Knowledge: review the playbook", false, "Knowledge"],
+	] as const) {
+		assert.equal(
+			homeTaskCategory({
+				what,
+				has_vendor_role: vendor,
+				prospect: false,
+				source_ref: null,
+				deal_id: null,
+				party_id: null,
+			}),
+			category,
+			what,
+		);
+	}
+});
+
+test("Home recognizes party and source metadata when the instruction is just a call", () => {
+	const step = {
+		what: "Call tomorrow",
+		has_vendor_role: false,
+		party_id: randomUUID(),
+		deal_id: null,
+		source_ref: null,
+		prospect: false,
+	};
+	assert.equal(homeTaskCategory(step), "Clients");
+	assert.equal(homeTaskCategory({ ...step, prospect: true }), "Leads");
+	assert.equal(
+		homeTaskCategory({ ...step, source_ref: "vendor_hunt_2" }),
+		"Vendor Hunt",
+	);
+	assert.equal(
+		homeTaskCategory({ ...step, has_vendor_role: true }),
+		"Vendor Nurture",
+	);
 });

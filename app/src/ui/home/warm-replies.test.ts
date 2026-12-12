@@ -45,7 +45,17 @@ test("Today projects warm replies from Home v6 without interrupting the other da
       { ...reply, open_url: "/leads/someone-else" },
       { ...reply, replied_at: "yesterday" },
       { ...reply, touch: 1.5 },
-      reply,
+      {
+        ...reply,
+        contact: {
+          name: reply.name,
+          kind: "person",
+          email: "hello@example.test",
+          company: null,
+          vertical: null,
+          location: "Tampa, FL",
+        },
+      },
       { ...reply, enrollment_id: "00000000-0000-4000-8000-000000000003", touch: null, practice_name: null },
     ],
   };
@@ -73,19 +83,21 @@ test("Today projects warm replies from Home v6 without interrupting the other da
   assert.equal(replies.length, 2);
   const [first, second] = replies;
   assert.ok(first && second);
-  assert.equal(first.title, "Warm reply from Example Doctor");
+  assert.equal(first.title, "Example Doctor · Example Practice · Tampa, FL");
   assert.equal(first.group, "Today");
-  assert.equal(first.record, "Example Practice");
+  assert.equal(first.category, "Leads");
   assert.ok(moveMatches(first, "tasks"));
   assert.ok(!moveMatches(first, "email"));
   assert.equal(first.openHref, "/leads/00000000-0000-4000-8000-000000000002");
-  assert.deepEqual(first.facts, [
+  assert.equal(first.contact?.email, "hello@example.test");
+  assert.equal(first.facts[0]?.label, "Why reach out");
+  assert.deepEqual(first.facts.slice(1), [
     { label: "Sequence", value: "Example associates" },
     { label: "Touch", value: "2" },
     { label: "Replied", value: "Dec 9, 2026, 8:30 PM CT" },
   ]);
   assert.equal(second.record, null);
-  assert.deepEqual(second.facts[1], { label: "Touch", value: "Unknown" });
+  assert.deepEqual(second.facts[2], { label: "Touch", value: "Unknown" });
 
   async function expectOnlyReminder(fields: object) {
     payload = { ...homeReminderDashboard, ...fields };

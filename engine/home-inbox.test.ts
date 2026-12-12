@@ -327,7 +327,10 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 	assert.ok(
 		[...split.reminders.values()].every((card) => card.tile === "reminders"),
 	);
-	assert.deepEqual([...split.waiting.values()], [...waiting.values()]);
+	assert.deepEqual(
+		[...split.waiting.values()],
+		[{ ...waiting.get(held), task_category: "Deals", contact: null }],
+	);
 	const merged = await read();
 	assert.equal(
 		merged.reminders.size,
@@ -430,6 +433,7 @@ test("v6 Home lists the partner's ten most overdue quiet leads and vendors with 
 	assert.partialDeepStrictEqual(quiet.slice(0, 2), [
 		{
 			subject_type: "vendor",
+			contact: { kind: "company", name: "Example Quiet Vendor" },
 			party_id: vendor,
 			name: "Example Quiet Vendor",
 			owner: user.user,
@@ -1644,6 +1648,7 @@ test("v6 Home includes a warm reply until that partner logs follow-up", async (t
 	assert.partialDeepStrictEqual(await read(), [
 		{
 			enrollment_id: enrollment,
+			contact: { kind: "person", name: "Dr. Example" },
 			party_id: contact,
 			open_url: `/leads/${contact}`,
 		},
@@ -1661,4 +1666,69 @@ test("v6 Home includes a warm reply until that partner logs follow-up", async (t
 		commit;
 	`);
 	assert.deepEqual(await read(), []);
+});
+
+test("Your Moves reads the current vendor contact once and keeps full instructions off the title", async (t) => {
+	const { db, request } = await homeFixture(t);
+	const person = randomUUID();
+	const company = randomUUID();
+	const hunt = randomUUID();
+	const lunch = randomUUID();
+	const action = formerlyHidden;
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into census_county (county_fips, name, state) values ('12001', 'Example', 'FL');
+		insert into party (id, kind, name, city, county_fips) values
+			('${person}', 'person', 'Alex Rivera', 'Tampa', '12001'),
+			('${company}', 'company', 'Meridian Dental Advisors', null, null);
+		insert into party_company (person_id, company_id, ended_on) values
+			('${person}', '${company}', null), ('${person}', '${client}', '2001-01-01');
+		insert into party_role (party_id, role) values ('${company}', 'vendor');
+		insert into vendor_vertical (party_id, vertical) values ('${company}', 'Practice Management'), ('${company}', 'Strategy');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${person}', 'other@example.test', 'personal', false), ('${person}', 'alex@example.test', 'work', true);
+		insert into next_step (id, party_id, owner_party_id, what) values
+			('${hunt}', '${person}', '${owner}', 'First contact — practice-management lane (vendor hunt #2). These firms hear about expansions early.'),
+			('${lunch}', '${company}', '${owner}', 'Relationship touch — Meridian Dental Advisors. 90-day vendor cadence. Ask about a coaching lunch.');
+		update next_step set what = 'Check the lease. Confirm the revised term with the team.' where id = '${action}';
+		commit;`);
+	const response = await request(
+		user,
+		`${path}?view=dashboard&contract=home-inbox.v6`,
+		{ method: "GET" },
+		reader,
+	);
+	assert.equal(response.status, 200);
+	const result: unknown = await response.json();
+	assert.ok(
+		isArguments(result) &&
+			isArguments(result.reminders) &&
+			Array.isArray(result.reminders.items),
+	);
+	const cards = result.reminders.items.filter(isArguments);
+	const card = (id: string) => cards.find((row) => row.action_id === id);
+	assert.equal(cards.filter((row) => row.action_id === hunt).length, 1);
+	assert.partialDeepStrictEqual(card(hunt), {
+		task_category: "Vendor Hunt",
+		title: "Make an introduction",
+		contact: {
+			kind: "person",
+			name: "Alex Rivera",
+			company: "Meridian Dental Advisors",
+			vertical: "Practice Management",
+			location: "Tampa, FL",
+			email: "alex@example.test",
+		},
+	});
+	assert.match(
+		String(card(hunt)?.why),
+		/practice-management.*expansions early/,
+	);
+	assert.doesNotMatch(String(card(hunt)?.why), /vendor hunt #/i);
+	assert.equal(card(lunch)?.task_category, "Vendor Nurture");
+	assert.equal(card(lunch)?.title, "Ask about a coaching lunch");
+	assert.match(String(card(lunch)?.why), /90-day vendor cadence/);
+	assert.equal(card(action)?.task_category, "Deals");
+	assert.equal(card(action)?.title, "Check the lease");
+	assert.match(String(card(action)?.why), /Confirm the revised term/);
 });

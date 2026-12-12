@@ -1,4 +1,4 @@
-import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
+import type { HomeContact, HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { centralToday } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
@@ -22,6 +22,7 @@ type QueueRow = {
   title: string;
   record: string | null;
   category: string;
+  contact?: HomeContact | null;
   status: Status | undefined;
   filter: Exclude<MoveFilter, "all">;
   group: "Overdue" | "Today" | "This week" | "Waiting" | "Nudges";
@@ -62,6 +63,25 @@ function itemGroup(waiting: boolean, late: number, due: string | null, today: st
   return due && due > today ? "This week" : "Today";
 }
 
+function contactLine(contact: HomeContact, practice?: string | null) {
+  const { name, vertical, location } = contact;
+  const company = contact.company ?? practice;
+  const work = [company, vertical].filter((part) => part && part.toLowerCase() !== name.toLowerCase());
+  return [name, [...new Set(work)].join(" / "), location].filter(Boolean).join(" · ");
+}
+
+function taskCategory(item: InboxItem, partner: string) {
+  if (item.partnerAsk) return `From ${partner}`;
+  if (item.taskCategory) return item.taskCategory;
+  if (item.knowledgeReviewUrl) return "Knowledge";
+  if (item.deal_id || item.open_url?.startsWith("/deals?deal=")) return "Deals";
+  if (item.open_url?.startsWith("/leads") || item.open_url?.startsWith("/deals?prospect=")) return "Leads";
+  if (item.open_url?.startsWith("/relationships")) return "Vendor Nurture";
+  if (item.open_url?.startsWith("/clients")) return "Clients";
+  if (item.open_url?.startsWith("/marketing")) return "Marketing";
+  return item.kind_label === "Task" ? "Deals" : item.kind_label;
+}
+
 export function queueMoves(
   tiles: Readonly<Record<HomeTileName, readonly InboxItem[]>>,
   dates: readonly CriticalDate[],
@@ -85,17 +105,10 @@ export function queueMoves(
       kind: "item",
       item,
       id: cardKey(item),
-      title: item.title,
-      record: item.context_label,
-      category:
-        emailTag?.label ??
-        (item.partnerAsk
-          ? `From ${partner}`
-          : item.source_state === "failed"
-            ? "Didn't go through"
-            : item.action_id
-              ? "Step"
-              : item.kind_label),
+      title: item.contact ? contactLine(item.contact) : item.title,
+      record: item.contact && !item.deal_id ? null : item.context_label,
+      contact: item.contact ?? null,
+      category: emailTag?.label ?? taskCategory(item, partner),
       status: waiting
         ? "hold"
         : emailTag?.tone === "danger" || item.source_state === "failed"
@@ -115,7 +128,7 @@ export function queueMoves(
       id: `date:${date.id}`,
       title: date.kind,
       record: date.dealName,
-      category: "Date",
+      category: "Dates",
       status: "warn",
       filter: "tasks",
       group: date.day === today ? "Today" : "This week",
@@ -129,7 +142,7 @@ export function queueMoves(
       id: `meeting:${meeting.key}`,
       title: `Review ${meeting.title}`,
       record: typeof meeting.context_label === "string" ? meeting.context_label : null,
-      category: "Meeting",
+      category: "Meetings",
       status: undefined,
       filter: "tasks",
       group: "Today",
@@ -153,13 +166,14 @@ export function queueMoves(
   });
   // A quiet contact is a reminder, not a due date: it never reads as late.
   const quietMoves = quiet.map(
-    (contact): HomeMove => ({
+    (nudge): HomeMove => ({
       kind: "quiet",
-      quiet: contact,
-      id: `quiet:${contact.subject_type}:${contact.subject_id}`,
-      title: `You should follow up with ${contact.name}, it's been a while`,
+      quiet: nudge,
+      id: `quiet:${nudge.subject_type}:${nudge.subject_id}`,
+      title: nudge.contact ? contactLine(nudge.contact) : nudge.name,
+      contact: nudge.contact ?? null,
       record: null,
-      category: contact.subject_type === "lead" ? "Lead" : "Vendor",
+      category: nudge.subject_type === "lead" ? "Leads" : "Vendor Nurture",
       status: undefined,
       filter: "tasks",
       group: "Nudges",
@@ -170,14 +184,18 @@ export function queueMoves(
     (reply): WarmReplyMove => ({
       kind: "warm_reply",
       id: `warm-reply:${reply.enrollment_id}`,
-      title: `Warm reply from ${reply.name}`,
-      record: reply.practice_name === reply.name ? null : reply.practice_name,
-      category: "Lead",
+      title: reply.contact
+        ? contactLine(reply.contact, reply.practice_name)
+        : [reply.name, reply.practice_name !== reply.name && reply.practice_name].filter(Boolean).join(" · "),
+      record: null,
+      contact: reply.contact ? { ...reply.contact, company: reply.contact.company ?? reply.practice_name } : null,
+      category: "Leads",
       status: "info",
       filter: "tasks",
       group: "Today",
       due: "Today",
       facts: [
+        { label: "Why reach out", value: "They replied to your outreach. Follow up while the conversation is fresh." },
         { label: "Sequence", value: reply.sequence_name },
         { label: "Touch", value: reply.touch === null ? "Unknown" : String(reply.touch) },
         { label: "Replied", value: `${replyTime.format(new Date(reply.replied_at))} CT` },
