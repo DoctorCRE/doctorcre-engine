@@ -138,6 +138,10 @@ An amendment proposes dates from its own version. An earlier confirmed date keep
 
 A space need expresses what a client is looking for, including range, timing and location. A suite is inventory in a building. An area requirement is not evidence a suite exists or is available. Keep the suite's own identity, floor or designation even where a building has several similar suites. The building owner, a speaker who represents the owner and an assigned vendor need separate links. Use the original listing or communication to support that attribution.
 
+## Offer and tour reports from email
+
+[Deal mail changes](../schema/add-deal-mail-change.sql) retain the filed email, exact quote, reported terms or ordered stops, comparison snapshot and resulting record or partner decision. The same report on the same email replays across mailboxes. Another message confirming the same record retains its own evidence. An offer comparison uses the same property, party and Chicago day. A tour comparison uses the planned date. Different reports stay pending for review in [Deals](screens/deals.md#overview).
+
 ## Tours as meetings
 
 A planned tour outlines a potential visit and its stops. A visit the partners actually made is activity. An Outlook appointment is calendar evidence and can be shared by both partners. Keep a planned stop distinct from an observed visit and a confirmed meeting. A past meeting or tour can be reviewed for its outcome, not marked overdue merely because its date passed. When Outlook moves a meeting, the partner’s attendance confirmation remains tied to the same occurrence. [Calendar occurrences](database/tables/next.calendar_occurrence.md)

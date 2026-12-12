@@ -23,11 +23,11 @@ flowchart LR
   center --- n3
   n4["Email summary"]
   center --- n4
-  n5["People (area)"]
+  n5["Offers (area)"]
   center --- n5
-  n6["Reply draft"]
+  n6["People (area)"]
   center --- n6
-  n7["Reply draft review basis"]
+  n7["Reply draft"]
   center --- n7
 ```
 
@@ -40,8 +40,10 @@ config:
 ---
 flowchart LR
   center["Email"]
-  n0["Users and jobs (area)"]
+  n0["Reply draft review basis"]
   center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
 ```
 
 ### Email document
@@ -224,6 +226,7 @@ flowchart LR
 
 | From table and columns                                                                                | To table and columns                                               |
 | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [deal_mail_change](next.deal_mail_change.md) (`activity_id`)                                          | [email](next.email.md) (`activity_id`)                             |
 | [doc_judgment_job](next.doc_judgment_job.md) (`activity_id`, `owner_user_id`)                         | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)  |
 | [email](next.email.md) (`activity_id`, `activity_kind`)                                               | [activity](next.activity.md) (`id`, `kind`)                        |
 | [email](next.email.md) (`changed_by_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                |
@@ -272,7 +275,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22)
+[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22)
 
 ## Tables
 

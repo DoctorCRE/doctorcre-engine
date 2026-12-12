@@ -219,7 +219,7 @@ flowchart LR
   a-leases["Leases"]
   a-deals ---|4| a-leases
   a-offers["Offers"]
-  a-deals ---|7| a-offers
+  a-deals ---|8| a-offers
   a-commissions["Commissions"]
   a-deals ---|1| a-commissions
   a-documents["Documents"]
@@ -426,19 +426,25 @@ flowchart LR
   a-offers["Offers"]
   a-documents["Documents"]
   a-offers ---|1| a-documents
+  a-email["Email"]
+  a-offers ---|1| a-email
   a-leads["Leads"]
   a-offers ---|1| a-leads
   a-activity["Activity"]
   a-offers ---|6| a-activity
   a-home-calendar["Home and calendar"]
   a-offers ---|2| a-home-calendar
+  a-tours["Tours"]
+  a-offers ---|1| a-tours
   a-users-jobs["Users and jobs"]
-  a-offers ---|16| a-users-jobs
+  a-offers ---|17| a-users-jobs
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
   click a-documents href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-documents.md"
+  click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
   click a-leads href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-leads.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
+  click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 

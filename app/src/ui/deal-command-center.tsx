@@ -15,6 +15,7 @@ import {
   type StepView,
   type TrackPhase,
 } from "./deal-command-center-model.ts";
+import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
 import { deviceTextDraft, docQuestionDraft } from "./device-text.ts";
 import { DocMarkdown, sourceLinks } from "./doc-markdown.tsx";
 
@@ -25,6 +26,7 @@ export function writeDealQuestion(actor: string, dealId: string, question: strin
 
 /** The Deal Detail handlers the Command Center calls; the page owns every write and dialog. */
 export type CommandCenterPorts = {
+  mailReview?: MailReviewPort;
   editDeal(): void;
   draftEmail(step: StepView | null): void;
   logUpdate(step: StepView | null): void;
@@ -924,6 +926,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
           <CriticalDates dates={view.stand.dates} />
           <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
           <Stand view={view} ports={ports} />
+          {ports.mailReview && <MailChanges deal={input.deal.id} port={ports.mailReview} canSave={view.canSave} />}
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}
           <Properties view={view} ports={ports} />

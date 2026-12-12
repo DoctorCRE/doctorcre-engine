@@ -66,6 +66,8 @@ On a computer the Overview is the Command Center and never scrolls the page. Whe
 
 The Ask Doc box holds a question that fits where the deal stands and grows to show up to four lines. Enter asks and Shift+Enter starts a new line. Asking it opens Doc beside the deal, or over it on a phone, with the deal attached. Next move and Call prep open the same panel with their question typed in, waiting for Enter. Doc continues the deal's last chat on this device, New chat starts another, and Open full Ask Doc opens the full screen with any typed question kept. Skills such as Compare LOIs and Update portal still open the full Ask Doc screen.
 
+**Review email changes** appears in Overview for a partner whose mailbox holds the filed email. Compare its exact words and the changed terms or tour stops with the current record. A partner can keep the existing records, add an offer round, or add a separate tour. Replace itinerary is available for one editable plan that day. Review the latest values again after a competing edit. Verify any reported acceptance before recording it. These choices send nothing and grant no authority to negotiate.
+
 #### Next steps
 
 A to-do's result reads in one line under its name, and any to-do opens its card with the result, evidence and history.
