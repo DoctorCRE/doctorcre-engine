@@ -71,7 +71,16 @@ import {
 import { ApprovalDetails, type ApprovalScope, approvalScope } from "./doc-link-settings";
 import { type AnswerTable, answerBlocks, DocMarkdown, sourceLinks } from "./doc-markdown";
 import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
-import { docWorkflowList, type QuickAction, useDocQuickActions, type WorkflowLaunch } from "./doc-quick-actions";
+import {
+  docWorkflowList,
+  GuidanceReview,
+  type QuickChoice,
+  TemplatePrerequisites,
+  templateDeal,
+  templateReview,
+  useDocQuickActions,
+  type WorkflowLaunch,
+} from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
@@ -1183,6 +1192,15 @@ async function docFetch<T>(
   const result = schema.safeParse(await response.json());
   if (!result.success) throw new InvalidDocResponse("Invalid Doc response");
   return result.data;
+}
+
+async function loadTemplateReview(dealId: string, signal: AbortSignal) {
+  try {
+    return await docFetch(`/workflows/prerequisites?deal_id=${dealId}`, templateReview, { signal, boundRead: true });
+  } catch (error) {
+    reportDocReadFailure("read template requirements", error, signal);
+    return null;
+  }
 }
 
 async function documentRequest(path: string, init: RequestInit) {
@@ -5291,7 +5309,8 @@ function DocChat() {
         pickedRecords.some((record) => record.ref.kind === ref.kind && record.ref.id === ref.id),
       ));
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [quickAction, setQuickAction] = useState<QuickAction>();
+  const [choice, setQuickAction] = useState<QuickChoice>();
+  const quickAction = choice && "launch" in choice ? choice : undefined;
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelPickerButton = useRef<HTMLButtonElement>(null);
   const [pendingAsk, setPendingAsk] = useState<AskAttempt | null>(null);
@@ -5369,6 +5388,7 @@ function DocChat() {
   const quickTargets = [firstPick?.ref, linked, recordRef.safeParse(id ? firstContext : initialContext).data];
   const quickTarget = quickTargets.find((target) => target && target.kind === quickAction?.launch.kind);
   const workflowContext = quickAction && quickTarget ? { ...quickAction.launch, id: quickTarget.id } : undefined;
+  const templateDealId = templateDeal(quickAction?.launch, quickTarget?.id);
   const quickRecordKind = quickAction?.launch.kind;
   const pickForAction = quickRecordKind === "deal" || quickRecordKind === "lead" ? quickRecordKind : undefined;
   const canPick =
@@ -6303,6 +6323,7 @@ function DocChat() {
     ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
   const quickActions = useDocQuickActions({
     enabled: quickActionsReady,
+    context: quickTargets.find((target) => target)?.kind,
     accepts: (launch: WorkflowLaunch) =>
       (launch.kind === "deal" ||
         launch.kind === "lead" ||
@@ -6998,6 +7019,12 @@ function DocChat() {
               </div>
             )}
             {linked && <WorkflowRecordBadge record={linked} label={linkedLabel} />}
+            {choice && "review" in choice && (
+              <GuidanceReview choice={choice} onClose={() => setQuickAction(undefined)} />
+            )}
+            {templateDealId && (
+              <TemplatePrerequisites key={templateDealId} dealId={templateDealId} load={loadTemplateReview} />
+            )}
             {quickAction && (
               <div className="doc-chat__record-chips">
                 <button

@@ -12,6 +12,7 @@ import {
 	readBrokerageContext,
 	readQuestionAdvisories,
 } from "../doc-knowledge-gates.ts";
+import { readTemplateReview } from "../doc-template-review.ts";
 import { partFromRow } from "../email-templates/template.ts";
 import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
@@ -181,11 +182,20 @@ export async function readQuickParts(
 }
 
 export async function readPlaybook(
-	{ db }: { db: Transaction<DB> },
+	{ db, origin }: { db: Transaction<DB>; origin: string },
 	{ deal_id }: z.infer<typeof dealPlaybookInput>,
 ) {
 	const playbook = await readDealPlaybook(db, deal_id ?? null, "approved-only");
-	return playbook instanceof Refusal
-		? { status: "not_found" }
-		: { status: "ok", ...playbook };
+	if (playbook instanceof Refusal) return { status: "not_found" };
+	if (!deal_id) return { status: "ok", ...playbook };
+	return {
+		status: "ok",
+		...playbook,
+		prerequisites: await readTemplateReview(db, deal_id),
+		review: {
+			href: `${origin}/deals?deal=${deal_id}`,
+			message:
+				"Review files and template requirements in the signed-in deal. Confirm any event and recipients there before drafting. This read creates no files or mail.",
+		},
+	};
 }

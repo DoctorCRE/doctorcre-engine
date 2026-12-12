@@ -454,7 +454,7 @@ const reads = new Map([
 		"read_deal_playbook",
 		tool(
 			dealPlaybookInput,
-			"Read the brokerage deal playbook phases, steps, coaching, resources, and advisory gates. Pass a deal_id for that deal's progress and current phase advisories.",
+			"Read the brokerage deal playbook phases, steps, coaching, resources, and advisory gates. Pass a deal_id for that deal's progress, current phase advisories, template prerequisites and a signed-in file review link.",
 			readPlaybook,
 		),
 	],

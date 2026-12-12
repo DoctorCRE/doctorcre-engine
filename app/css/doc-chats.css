@@ -407,6 +407,8 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 .doc-chat__email-revision { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); min-inline-size: 0; margin: 0 0 var(--space-2); padding: 0; border: 0; }
 .doc-chat__email-revision label { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: var(--touch); }
 .doc-chat__email-revision input { accent-color: var(--fg-1); }
+.doc-chat__guidance { max-block-size: 25dvh; overflow: auto; overflow-wrap: anywhere; margin-block-end: var(--space-1); padding: var(--space-2); border-radius: var(--radius-2); background: var(--fill); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.doc-chat__guidance a { color: var(--fg-1); text-decoration: underline; }
 .doc-chat__quick-actions {
   position: absolute;
   inset: auto auto calc(100% + var(--space-1)) 0;

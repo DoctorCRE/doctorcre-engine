@@ -20,6 +20,8 @@ Call `get_deal` with the exact deal ID. Include a Knowledge topic such as `deal_
 
 The same deal read includes `save_requirements` with the full applicable company rules and visible sources for a deal save. These requirements apply independently of the selected topic. Check dates and flag any stale guidance for review. Only the consenting partner’s visible revisions are included.
 
+With an exact deal, the playbook read includes a signed-in link for file review and [template prerequisites](../engine/doc-template-review.ts). Confirm the event and resolve any questions before using a template. Recipient roles describe the template, and the partner verifies actual addresses in the App. A general playbook read has no deal-specific suggestions.
+
 ## Propose and confirm a save
 
 A proposal gives the signed-in partner a chance to inspect the exact target, evidence and business effect before accepting it. A request through Claude alone has no save authority. A denied, expired or stale proposal needs a new decision based on current evidence. Keep the original review and explain the specific change that made it stale.

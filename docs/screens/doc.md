@@ -24,6 +24,10 @@ Lead jobs fold to one line above the composer, with how many need an answer, so 
 
 Start with the partner's question and the exact active record when one was intentionally selected. Show the linked record as a tag in the composer. Send turns orange only once the composer holds text. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
 
+The slash menu lists actions for the current record type first. Approved guidance without a shortcut opens a review with a link to that revision in Knowledge. When a shortcut needs a specific message, vendor or different chat, the review explains where to continue. Selecting guidance alone leaves the rest of the question in place and sends nothing.
+
+After the partner chooses a deal for follow-up or a requirement email, show applicable template requirements, the event to confirm, recipient and copy roles, and any missing facts or wording choices. Use the signed-in deal for review. Reading these suggestions never saves a draft, completes a task or authorizes delivery.
+
 An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question the hint names the slash shortcut when quick actions are available. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
 
 ## Ask a question

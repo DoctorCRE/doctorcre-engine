@@ -147,6 +147,7 @@ import {
 	reserveStandingJob,
 	saveStandingJob,
 } from "./doc-standing-jobs.ts";
+import { readTemplateReview } from "./doc-template-review.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -358,6 +359,25 @@ async function listDocWorkflows(c: Context<DocEnv>) {
 		},
 	);
 	return c.json({ workflows } satisfies DocWorkflowList);
+}
+
+const reviewQuery = z.strictObject({ deal_id: z.tuple([contextId]) });
+
+function templatePrerequisites(c: Context<DocEnv>) {
+	c.header("Cache-Control", "no-store");
+	const parsed = reviewQuery.safeParse(c.req.queries());
+	if (!parsed.success) return reject(400, "invalid_field_value");
+	const [id] = parsed.data.deal_id;
+	return answerNextRead(c, "read-knowledge", async (db, userId) => {
+		const { rows } =
+			await sql`select 1 where knowledge_partner() = ${userId}::uuid`.execute(
+				db,
+			);
+		if (!rows.length) return new Refusal(422, "unauthenticated");
+		if (!(await readDocRecordPick(db, { kind: "deal", id })))
+			return new Refusal(404, "not_found");
+		return readTemplateReview(db, id);
+	});
 }
 
 type Ask = {
@@ -2499,6 +2519,7 @@ export function docRoutes() {
 		)
 		.post("/shares/:id/revoke", (c) => revokeShare(c, c.req.param("id")))
 		.get("/workflows", listDocWorkflows)
+		.get("/workflows/prerequisites", templatePrerequisites)
 		.get("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, false))
 		.post("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, true))
 		.post("/skill-sessions/vendor/:id/vendor_outreach/recipient", (c) =>
