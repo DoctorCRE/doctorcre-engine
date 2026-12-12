@@ -58,7 +58,11 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 	router.route("/jobs", leadEmailIntake);
 	router.route("/jobs", activityDoor);
 	const binding = { connectionString: database.connectionString };
-	const env = { DATABASE: binding, DATABASE_WRITER: binding };
+	const env = {
+		DATABASE: binding,
+		DATABASE_WRITER: binding,
+		HOME_INBOX_READ_SCHEMA: "next",
+	};
 	async function request(
 		path: string,
 		headers: Record<string, string>,
@@ -93,7 +97,11 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 			{ "Engine-Job": as, "Engine-For-User": slug },
 			value,
 		);
-	return { ...database, partner, job };
+	const home = (slug = "example_partner") =>
+		request("/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", {
+			"Example-Partner": slug,
+		});
+	return { ...database, partner, job, home };
 }
 
 async function expectJson<T>(response: Response, status = 200) {
@@ -627,8 +635,182 @@ test("partner holds, profile contracts and paid verifier upgrade share the enrol
 	);
 });
 
+test("a reply after claim links the existing lead and stays on the sender's Home until follow-up", async (t) => {
+	const { db, partner, job, home } = await setup(t);
+	const cases = [
+		{ name: "claimed", slug: "example_partner", stage: "new", next: "engaged" },
+		{
+			name: "other-owner",
+			slug: "example_colleague",
+			stage: "new",
+			next: "new",
+		},
+		{
+			name: "worked",
+			slug: "example_partner",
+			stage: "opportunity",
+			next: "opportunity",
+		},
+		{ name: "held", slug: "example_partner", stage: "new", next: "new" },
+		{ name: "converted", slug: "example_partner", stage: "new", next: "new" },
+	];
+	const prospectNames = cases
+		.filter(({ name }) => name !== "worked")
+		.map(({ name }) => name);
+	const { rows: candidates } = await db.query<{
+		id: string;
+		source_key: string;
+	}>(
+		`
+		insert into candidate (source, source_key, source_row, name, qualification)
+		select 'nppes-weekly', n, jsonb_build_object('email', n || '@example.test'), 'Example ' || n, 'Example'
+		from unnest($1::text[]) n returning id, source_key
+	`,
+		[prospectNames],
+	);
+	await db.query(
+		`
+		insert into candidate_email_check (email, status, provider, checked_at)
+		select n || '@example.test', 'verified', 'millionverifier', now() from unnest($1::text[]) n
+	`,
+		[cases.map(({ name }) => name)],
+	);
+	for (const selection of [
+		{ candidate_ids: candidates.map(({ id }) => id) },
+		{ party_ids: [lead] },
+	]) {
+		const { batch_id } = await expectJson<{ batch_id: string }>(
+			await partner("/campaigns/enroll", {
+				sequence_id: sequence,
+				...selection,
+			}),
+		);
+		await expectJson(await partner("/campaigns/approve-batch", { batch_id }));
+	}
+	await db.query(`
+		update lead_outreach_send set scheduled_for = now() - interval '1 minute' where step_order = 1;
+		insert into stage (role, slug, label) values ('lead', 'opportunity', 'Opportunity') on conflict do nothing;
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		set engine.job = '';
+		set engine.user_id = '${owner}';
+	`);
+	const dashboard = async (slug?: string) =>
+		(
+			await expectJson<{
+				warm_replies: { party_id: string; open_url: string }[];
+			}>(await home(slug))
+		).warm_replies;
+	for (const { name, slug, stage, next } of cases) {
+		const candidate = candidates.find(({ source_key }) => source_key === name);
+		const { party_id } = candidate
+			? await expectJson<{ party_id: string }>(
+					await partner(`/candidates/${candidate.id}/promote`, {}, slug),
+				)
+			: { party_id: lead };
+		await db.query(
+			"update party_role set stage = $2 where party_id = $1 and role = 'lead'",
+			[party_id, stage],
+		);
+		if (name === "held")
+			await db.query(
+				"insert into do_not_contact (party_id, reason) values ($1, 'Example hold')",
+				[party_id],
+			);
+		if (name === "converted") {
+			await db.query(
+				"insert into party_role (party_id, role) values ($1, 'client')",
+				[party_id],
+			);
+			await db.query("insert into client (party_id) values ($1)", [party_id]);
+		}
+		const reply = {
+			idempotency_key: crypto.randomUUID(),
+			kind: "email",
+			happened_at: new Date(Date.now() - 5_000).toISOString(),
+			email: {
+				message_id: `${name}-reply@example.test`,
+				sender: `${name}@example.test`,
+				subject: "Re: Example subject",
+				body: "Yes, please send the example.",
+				recipients: [],
+			},
+		};
+		const capture = () =>
+			job("/activities", reply, "mail_capture").then((response) =>
+				expectJson<{
+					activity_id: string;
+					party_id: string;
+					outreach_status: string;
+				}>(response, 201),
+			);
+		const received = await capture();
+		assert.partialDeepStrictEqual(received, {
+			party_id,
+			outreach_status: "stopped_reply",
+		});
+		assert.deepEqual(await capture(), { ...received, replayed: true });
+		assert.deepEqual(
+			(
+				await db.query(
+					`
+			select e.party_id, e.status, r.stage, r.owner_user_id
+			from lead_sequence_enrollment e cross join party_role r
+			where e.recipient_email = $1 and r.party_id = $2 and r.role = 'lead'
+		`,
+					[reply.email.sender, party_id],
+				)
+			).rows,
+			[
+				{
+					party_id,
+					status: "stopped_reply",
+					stage: next,
+					owner_user_id: slug === "example_partner" ? owner : other,
+				},
+			],
+		);
+		const { rows: moves } = await db.query(
+			`
+			select activity_id, from_stage, to_stage, strength, changed_by_user_id, changed_by_job, changed_for_user_id
+			from lead_stage_move where party_id = $1
+		`,
+			[party_id],
+		);
+		assert.deepEqual(
+			moves,
+			stage === next
+				? []
+				: [
+						{
+							activity_id: received.activity_id,
+							from_stage: stage,
+							to_stage: next,
+							strength: "strong",
+							changed_by_user_id: null,
+							changed_by_job: "lead_outreach",
+							changed_for_user_id: owner,
+						},
+					],
+		);
+		if (name === "claimed") {
+			assert.partialDeepStrictEqual(await dashboard(), [
+				{ party_id, open_url: `/leads/${party_id}` },
+			]);
+			await db.query(
+				`
+				with followup as (insert into activity (kind, happened_at, from_party_id, summary) values ('note', now(), $1, 'Followed up') returning id)
+				insert into activity_about (activity_id, party_id) select id, $2 from followup
+			`,
+				[owner, party_id],
+			);
+			assert.deepEqual(await dashboard(), []);
+		}
+	}
+	assert.deepEqual(await dashboard("example_colleague"), []);
+});
+
 test("queued replies and bounces stop outreach before receipt and ordinary captured mail is checked after receipt", async (t) => {
-	const { db, partner, job } = await setup(t);
+	const { db, partner, job, home } = await setup(t);
 	const candidates = [
 		"queued-reply",
 		"queued-bounce",
@@ -734,11 +916,21 @@ test("queued replies and bounces stop outreach before receipt and ordinary captu
 		await expectJson(await partner("/outreach/control")),
 		{ control: { paused: true, pause_reason: "bounce_circuit_breaker" } },
 	);
+	const {
+		rows: [lookback],
+	} = await db.query<{ id: string }>(
+		"select id from candidate where source_key = 'lookback'",
+	);
+	assert.ok(lookback);
+	const { party_id: lookbackParty } = await expectJson<{ party_id: string }>(
+		await partner(`/candidates/${lookback.id}/promote`, {}),
+	);
+	const lookbackAt = new Date(Date.parse(sentAt) - 10_000).toISOString();
 	await db.query(`
 		begin;
 		set local engine.job = 'mail_capture';
 		with captured as (
-			insert into activity (kind, happened_at) values ('email', now() - interval '40 seconds') returning id
+			insert into activity (kind, happened_at) values ('email', '${lookbackAt}') returning id
 		), mail as (
 			insert into email (activity_id, message_id, sender, subject, body)
 			select id, 'lookback-message@example.test', 'lookback@example.test', 'Re: Example', 'Yes, send it.' from captured returning activity_id
@@ -750,6 +942,30 @@ test("queued replies and bounces stop outreach before receipt and ordinary captu
 		status: "sent",
 		replayed: false,
 	});
+	assert.deepEqual(
+		(
+			await db.query(`
+		select e.party_id, r.stage, m.changed_by_job, m.changed_for_user_id
+		from lead_sequence_enrollment e
+		join party_role r on r.party_id = e.party_id and r.role = 'lead'
+		join lead_stage_move m on m.party_id = r.party_id
+		join email on email.activity_id = m.activity_id
+		where email.message_id = 'lookback-message@example.test'
+	`)
+		).rows,
+		[
+			{
+				party_id: lookbackParty,
+				stage: "engaged",
+				changed_by_job: "lead_outreach",
+				changed_for_user_id: owner,
+			},
+		],
+	);
+	const { warm_replies } = await expectJson<{
+		warm_replies: { party_id: string }[];
+	}>(await home());
+	assert.ok(warm_replies.some(({ party_id }) => party_id === lookbackParty));
 	assert.deepEqual(
 		(
 			await db.query(`
