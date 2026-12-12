@@ -89,6 +89,27 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
+test("PR edits cannot replace the required check and only drafts skip the shards", () => {
+	const workflow = readFileSync(".github/workflows/check.yml", "utf8");
+	assert.equal(
+		workflow.match(/pull_request:\n +types: \[(.+)\]/)?.[1],
+		"opened, synchronize, reopened, ready_for_review",
+	);
+	assert.doesNotMatch(workflow, /\bedited\b|github\.event\.changes\.base/);
+	assert.match(
+		workflow,
+		/changes:\n +needs: queued\n +if: .*&& !github\.event\.pull_request\.draft }}/,
+	);
+	assert.match(
+		workflow,
+		/name: \$\{\{ github\.event\.pull_request\.draft && 'pr-body' \|\| 'check' }}/,
+	);
+	assert.match(
+		workflow,
+		/Require all applicable jobs to pass\n +if: \$\{\{ !github\.event\.pull_request\.draft }}/,
+	);
+});
+
 for (const event of ["pull_request", "merge_group", "push"]) {
 	test(`${event} runs each file once per selected target within both job and time budgets`, () => {
 		const selected = selectTests({
