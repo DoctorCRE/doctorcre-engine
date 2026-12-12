@@ -73,13 +73,14 @@ test("follow-up delays start on the scheduled day of each first touch", () => {
 	);
 });
 
-test("recognizes delivery failures, opt-out requests, and automatic replies", () => {
-	const inbound = {
-		sender: "provider@example.test",
-		subject: "Re: Example subject",
-		authored: "Can you send the worksheet?",
-		happened_at: "2026-12-11T15:00:00Z",
-	};
+const inbound = {
+	sender: "provider@example.test",
+	subject: "Re: Example subject",
+	authored: "Can you send the worksheet?",
+	happened_at: "2026-12-11T15:00:00Z",
+};
+
+test("recognizes delivery failures, opt-out requests, and human replies", () => {
 	assert.equal(outreachResponse(inbound)?.kind, "stopped_reply");
 	assert.equal(
 		outreachResponse({
@@ -87,10 +88,6 @@ test("recognizes delivery failures, opt-out requests, and automatic replies", ()
 			authored: "Please remove me from this list",
 		})?.kind,
 		"stopped_dnc",
-	);
-	assert.equal(
-		outreachResponse({ ...inbound, subject: "Automatic reply: Example" }),
-		null,
 	);
 	assert.deepEqual(
 		outreachResponse({
@@ -113,5 +110,72 @@ test("delivery reports match the failed recipient even when the copied message n
 			happened_at: "2026-12-11T10:00:00Z",
 		}),
 		{ kind: "stopped_bounce", recipients: ["intended@example.test"] },
+	);
+});
+
+test("automatic and empty replies pause outreach without claiming engagement", () => {
+	for (const mail of [
+		{ subject: "Away on vacation" },
+		{ subject: "Out of office" },
+		{ subject: "Automatic reply: Example" },
+		{ subject: "Re: OOO until Monday" },
+		{ subject: "Auto-response: Example" },
+		{ authored: "Thanks for writing. I’m currently out of the office." },
+		{ authored: "I am on vacation until Monday." },
+		{ authored: "This is an automated response." },
+		{ authored: "Auto-Submitted: auto-replied\nThanks!" },
+		{ authored: "> Previous message" },
+		{ authored: "" },
+	]) {
+		assert.deepEqual(
+			outreachResponse({ ...inbound, ...mail }),
+			{
+				kind: "paused",
+				recipients: [inbound.sender],
+			},
+			JSON.stringify(mail),
+		);
+	}
+});
+
+test("only the sender's own opt-out stops future contact", () => {
+	for (const history of [
+		"On Mon, Example wrote:\nTo unsubscribe or stop receiving these emails...\nUnsubscribe",
+		"> To unsubscribe or stop receiving these emails...\n> Please remove me",
+		"-----Original Message-----\nStop emailing me",
+		"On Mon, Dec 7, 2026, Example wrote: Please unsubscribe me",
+	]) {
+		const classify = (text: string) =>
+			outreachResponse({ ...inbound, authored: `${text}\n${history}` })?.kind;
+		assert.equal(
+			classify("Thanks, let's talk Tuesday"),
+			"stopped_reply",
+			history,
+		);
+		assert.equal(classify("Please remove me from your list"), "stopped_dnc");
+		assert.equal(classify("Stop"), "stopped_dnc");
+	}
+});
+
+test("a delivery subject alone cannot implicate a signature or forwarded recipient", () => {
+	const report = {
+		...inbound,
+		subject: "Undeliverable: Example",
+		authored:
+			"Contact broker@example.test\nCc: partner@example.test\n> From: other@example.test",
+	};
+	assert.deepEqual(outreachResponse(report), {
+		kind: "paused",
+		recipients: [inbound.sender],
+	});
+	assert.deepEqual(
+		outreachResponse({
+			...report,
+			sender: "mailer-daemon@example.test",
+			authored:
+				"Final-Recipient: rfc822; Failed@example.test\nAction: failed\n\nFinal-Recipient: rfc822; delivered@example.test\nAction: delivered\n\n" +
+				report.authored,
+		}),
+		{ kind: "stopped_bounce", recipients: ["failed@example.test"] },
 	);
 });
