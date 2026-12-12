@@ -1,8 +1,10 @@
+import json
 import subprocess
 import unittest
+from datetime import timedelta
 from unittest.mock import patch
 
-from studio.mail.engine import Reply
+from studio.mail.engine import JobError, Reply
 from studio.mail.router import PROMPT, classify, proposed_writes, route, thread_predecessor
 from studio.mail.state import key
 
@@ -524,6 +526,166 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(seen, [steps[:2]])
         self.assertEqual([path for _, path, _ in door.calls][1:],
                          [f"/jobs/next-steps/{STEP}/reconcile", "/jobs/proposals"])
+
+
+class RecoveryTests(unittest.TestCase):
+    queue = "/jobs/router-queue?days=3&limit=200"
+
+    def setUp(self):
+        self.mail = {**email(), "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+        self.page = {"emails": [self.mail], "open_deals": list(owned().values())}
+        self.door = Engine(**{self.queue: self.page, "/jobs/proposals": {}, "/jobs/reply-drafts": lambda _: Reply(503)})
+        self.state = {}
+        self.saved = []
+
+    def save(self):
+        self.saved.append(json.loads(json.dumps(self.state)))
+
+    def resume(self):
+        self.state = json.loads(json.dumps(self.saved[-1]))
+        return route(CONFIG, self.state, self.save, self.door, self.fail, NOW)
+
+    def interrupt(self):
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door,
+                               lambda *_: {"proposals": [STEP_ROW, REPLY_ROW]}, NOW))
+        self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, "/jobs/proposals", "/jobs/reply-drafts"])
+
+    def test_checkpoint_retains_only_unanswered_write_across_restarts(self):
+        self.interrupt()
+        draft = self.door.calls[-1]
+        self.assertNotIn(STEP_ROW["what"], json.dumps(self.saved[-1]))
+        for _ in range(3):
+            self.assertFalse(self.resume())
+            self.assertNotIn(DRAFT, self.state["routed"])
+        self.door.routes["/jobs/reply-drafts"] = {}
+        self.assertTrue(self.resume())
+        self.assertEqual([call for call in self.door.calls[2:] if call[0] == "POST"], [draft] * 5)
+        self.assertEqual(self.state["studio_pending"], {})
+        self.assertIn(DRAFT, self.state["routed"])
+
+    def test_checkpoint_precedes_the_next_request_even_when_the_worker_stops(self):
+        def stop(_):
+            raise SystemExit("power loss")
+        self.door.routes["/jobs/reply-drafts"] = stop
+        with self.assertRaises(SystemExit):
+            self.interrupt()
+        self.assertNotIn(STEP_ROW["what"], json.dumps(self.saved[-1]))
+        self.door.routes["/jobs/reply-drafts"] = {}
+        self.assertTrue(self.resume())
+        self.assertEqual([p for _, p, _ in self.door.calls].count("/jobs/proposals"), 1)
+
+    def test_lost_filing_receipt_then_a_second_outage_keeps_the_confirmed_target(self):
+        self.mail.update(about=[], subject=TODO_ROW["evidence"])
+        self.page["open_deals"][0]["workflow_todos"] = [{"todo_key": "market_survey"}]
+        self.door.routes.update({ABOUT_PATH: lambda _: Reply(503), RESULT_PATH: lambda _: Reply(403)})
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door,
+                               lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+        self.mail["about"] = [{"deal_id": DEAL}]
+        self.assertFalse(self.resume())
+        self.door.routes[RESULT_PATH] = {}
+        self.assertTrue(self.resume())
+        self.assertEqual([path for _, path, _ in self.door.calls if path != self.queue],
+                         [ABOUT_PATH, RESULT_PATH, RESULT_PATH])
+
+    def test_stale_work_expires_only_after_a_complete_queue_scan(self):
+        self.interrupt()
+        self.page["emails"] = []
+        self.page["next_cursor"] = DRAFT
+        self.door.routes[self.queue + "&after=" + DRAFT] = lambda _: Reply(503)
+        with self.assertRaisesRegex(JobError, "job_list_unavailable"):
+            self.resume()
+        self.assertIn(DRAFT, self.state["studio_pending"])
+        self.page.pop("next_cursor")
+        self.door.routes["/jobs/router-queue?days=7&limit=200"] = self.page
+        self.assertTrue(self.resume())
+        self.assertNotIn(DRAFT, self.state["studio_pending"])
+        self.assertEqual(self.state["routing_review"][DRAFT], "source_unavailable")
+
+    def test_day_four_resumes_only_the_remaining_write_not_other_old_mail(self):
+        self.interrupt()
+        draft = self.door.calls[-1]
+        self.page["emails"] = []
+        old = "/jobs/router-queue?days=7&limit=200"
+        self.door.routes[old] = {**self.page, "emails": [self.mail, {**self.mail, "activity_id": CLIENT}]}
+        self.door.routes["/jobs/reply-drafts"] = {}
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, self.fail, NOW + timedelta(days=4)))
+        self.assertEqual(self.door.calls[-1], draft)
+        self.assertIn(DRAFT, self.state["routed"])
+        self.assertNotIn(CLIENT, self.state["routed"])
+        self.assertEqual([p for _, p, _ in self.door.calls].count("/jobs/proposals"), 1)
+
+    def test_after_seven_days_or_permanent_refusal_leave_a_private_reason(self):
+        for days, reason in [(8, "recovery_expired"), (1, "write_refused")]:
+            with self.subTest(days=days):
+                self.setUp()
+                self.interrupt()
+                self.door.routes["/jobs/reply-drafts"] = lambda _: Reply(422, {"error": BODY})
+                self.assertTrue(route(CONFIG, self.state, self.save, self.door, self.fail, NOW + timedelta(days=days)))
+                self.assertEqual(self.state["routing_review"][DRAFT], reason)
+                self.assertNotIn(DRAFT, self.state["routed"])
+                self.assertNotIn(DRAFT, self.state["studio_pending"])
+                self.assertNotIn(BODY, json.dumps(self.state))
+
+    def test_failing_backlog_cannot_starve_new_mail_or_later_retries(self):
+        self.page["emails"] = [{**self.mail, "activity_id": str(i)} for i in range(25)]
+        model = lambda *_: {"proposals": [REPLY_ROW]}
+        self.assertFalse(route(CONFIG, self.state, lambda: None, self.door, model, NOW))
+        self.page["emails"].append(self.mail)
+        self.assertFalse(route(CONFIG, self.state, lambda: None, self.door, model, NOW + timedelta(hours=1)))
+        self.assertIn(DRAFT, self.state["studio_pending"])
+        for hour in (2, 3):
+            self.assertFalse(route(CONFIG, self.state, lambda: None, self.door, self.fail, NOW + timedelta(hours=hour)))
+        self.assertGreaterEqual(min(self.state["attempts"].values()), 2)
+
+    def test_same_step_id_with_an_edited_task_date_or_subject_cannot_be_settled(self):
+        path = f"/jobs/next-steps/{STEP}/reconcile"
+        for change in ({"what": "Send a different plan"}, {"due_on": "2026-12-18"}, {"party_id": CLIENT}):
+            with self.subTest(change=change):
+                self.setUp()
+                step = {"id": STEP, "deal_id": DEAL, "what": "Send the example plan", "due_on": "2026-12-08"}
+                self.page["open_steps"] = [step]
+                self.door.routes[path] = lambda _: Reply(503)
+                output = {"proposals": [], "reconciliations": [
+                    {"next_step_id": STEP, "resolution": "done", "evidence": BODY, "confidence": 1}]}
+                self.assertFalse(route(CONFIG, self.state, self.save, self.door, lambda *_: output, NOW))
+                step.update(change)
+                self.assertTrue(self.resume())
+                self.assertEqual([p for _, p, _ in self.door.calls], [self.queue, path, self.queue])
+                self.assertEqual(self.state["routing_review"][DRAFT], "stale_target")
+
+    def test_changed_mailbox_never_posts_the_saved_draft(self):
+        self.interrupt()
+        self.mail["mailbox_user"] = "dell"
+        with self.assertRaisesRegex(JobError, "mailbox_mismatch"):
+            self.resume()
+        self.assertEqual(self.door.calls[-1][1], self.queue)
+
+    def test_changed_permissions_filing_or_message_retire_stale_requests(self):
+        for change in ({"open_deals": []}, {"open_deals": list(owned(mine=False).values())},
+                       {"open_deals": list(owned(parked=True).values())}, {"about": []},
+                       {"about": [{"deal_id": STEP}]}, {"about": [{"deal_id": DEAL}, {"deal_id": STEP}]},
+                       {"suppressed_deal_ids": [DEAL]}, {"body": BODY + " Actually, cancel that."}):
+            with self.subTest(change=change):
+                self.setUp()
+                self.interrupt()
+                (self.page if "open_deals" in change else self.mail).update(change)
+                self.assertTrue(self.resume())
+                self.assertEqual(self.door.calls[-1][1], self.queue)
+                self.assertEqual(self.state["studio_pending"], {})
+                self.assertEqual(self.state["routing_review"][DRAFT], "stale_target")
+                self.assertNotIn(DRAFT, self.state["routed"])
+
+    def test_partner_edit_after_confirmed_filing_protects_the_task_on_resume(self):
+        self.mail.update(about=[], subject=TODO_ROW["evidence"])
+        task = {"todo_key": "market_survey", "partner_edited": False}
+        self.page["open_deals"][0]["workflow_todos"] = [task]
+        self.door.routes.update({ABOUT_PATH: {"about": [{"deal_id": DEAL}]}, RESULT_PATH: lambda _: Reply(503)})
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door,
+                               lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+        self.mail["about"] = [{"deal_id": DEAL}]
+        task["partner_edited"] = True
+        self.assertTrue(self.resume())
+        self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, ABOUT_PATH, RESULT_PATH, self.queue])
 
 
 if __name__ == "__main__":

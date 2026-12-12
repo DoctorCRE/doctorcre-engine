@@ -117,6 +117,14 @@ launchctl print "$domain/com.doctorcre.outlook-outbox-dell"
 launchctl print "$domain/com.doctorcre.outlook-intake-dell"
 ```
 
+## Resume interrupted routing
+
+The router checkpoints each acknowledged write in the private state file. A retry keeps the original request and idempotency key for each unanswered write. The next run verifies the mailbox, message, filing and current deal access against the Engine queue before resuming. A confirmed filing can satisfy a lost receipt. Changes such as a removed link, reassigned deal or partner edit prevent stale writes.
+
+Normal intake covers three days. When a pending message is missing, the router checks up to seven days for that exact ID. An interrupted scan keeps the remaining work. Each run reserves up to ten of its 25 slots for the least attempted retries. An edit to a step, its date or its record prevents automatic settlement.
+
+Review the private router state’s `routing_review` entries against the original mailbox. They identify messages needing review after a refusal, changed target, unconfirmed filing, unavailable source or expired seven-day recovery period. Old pending lists lack a verifiable binding and also require review. These entries store a reason code and activity ID only. The sender’s delivery ledger is separate.
+
 ## Run the hermetic suite
 
 From the Engine checkout, run this command.

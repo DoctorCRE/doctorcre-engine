@@ -616,10 +616,107 @@ def deal_links(about):
     return {link["deal_id"] for link in about if link.get("deal_id")}
 
 
+def routing_scope(config, mail, deals, target):
+    # Keep a fingerprint, not another mailbox copy. A filing can add an about
+    # link without changing the message, so check that link separately.
+    source = {k: mail.get(k) for k in ("activity_id", "mailbox_user", "message_id", "conversation_id",
+                                       "happened_at", "subject", "body", "outgoing", "sender", "recipients",
+                                       "lead_source")}
+    row = deals.get(target, {})
+    authority = {k: row.get(k) for k in ("deal_id", "owner_user_id", "owned_by_mailbox_user", "parked",
+                                         "phase", "client_party_id", "party_ids", "properties")}
+    authority["participants"] = [(p["party_id"], p.get("role")) for p in row.get("participants", [])]
+    scope = [config.owner, config.account, config.account_id, source, target, authority]
+    return sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+
+
+def step_bindings(steps):
+    return {f"/jobs/next-steps/{s['id']}/reconcile": sha256(json.dumps(s, sort_keys=True).encode()).hexdigest()
+            for s in steps}
+
+
+def pending_plan(config, mail, deals, filing, writes, now, bindings):
+    target = mail["deal_id"]
+    for endpoint, request in writes:
+        if endpoint == filing:
+            target = request["about"][0]["deal_id"]
+        elif request.get("kind") == "file_to_deal":
+            target = request["deal_id"]
+    return {"scope": routing_scope(config, mail, deals, target), "target": target,
+            "filed": mail["deal_id"], "remaining": writes, "started_at": now.timestamp(),
+            "steps": {path: bindings[path] for path, _ in writes if path in bindings}}
+
+
+def can_resume(plan, config, mail, deals, filing):
+    # Legacy lists have neither a mailbox binding nor a confirmed target.
+    if not isinstance(plan, dict) or not isinstance(plan.get("remaining"), list) or mail["several_deals"]:
+        return False
+    target = plan.get("target")
+    if target and (target not in deals or target in mail.get("suppressed_deal_ids", [])):
+        return False
+    if plan.get("scope") != routing_scope(config, mail, deals, target):
+        return False
+    if plan.get("filed") == mail["deal_id"]:
+        return True
+    # A lost receipt may already have filed the message. Only the exact
+    # requested link can satisfy an outstanding filing.
+    return (not plan.get("filed") and target == mail["deal_id"]
+            and any(path == filing for path, _ in plan["remaining"]))
+
+
+def still_applicable(path, request, config, mail, deals, steps, filing, plan, bindings):
+    deal = mail["deal_id"]
+    if path == filing:
+        return not deal and not has_competing_open_deal(mail, deals, request["about"][0]["deal_id"])
+    if path.startswith("/jobs/next-steps/"):
+        return path in bindings and plan.get("steps", {}).get(path) == bindings[path]
+    if request.get("kind") == "next_step":
+        return ("next_step" not in home_refusals(config, mail, deals, steps, {})
+                and (not request.get("party_id") or request["party_id"] == contact(mail).get("party_id")))
+    if "/workflow/todos/" in path:
+        return any(path == f"/jobs/deals/{deal}/workflow/todos/{t['todo_key']}/result"
+                   and not t.get("partner_edited") and not t.get("skipped")
+                   for t in deals.get(deal, {}).get("workflow_todos", []))
+    if path.endswith("/auto-offers"):
+        day = central_offer_day(request.get("offered_at", mail["happened_at"]))
+        return not any(o["property_id"] == request["property_id"] and o["from_party_id"] == request["from_party_id"]
+                       and central_offer_day(o["offered_at"]) == day for o in deals.get(deal, {}).get("offers", []))
+    if path.endswith("/auto-tour-plans"):
+        return not any(t["planned_on"] == request["planned_on"] and not t.get("cancelled_at")
+                       for t in deals.get(deal, {}).get("tour_plans", []))
+    return True
+
+
+def remaining_writes(plan, save):
+    # Resume the generator only after a definitive response or a local skip.
+    # An exception leaves this request and its original key at the front.
+    while plan["remaining"]:
+        yield plan["remaining"][0]
+        path, _ = plan["remaining"].pop(0)
+        plan["steps"].pop(path, None)
+        save()
+
+
+def routing_pages(door, unseen):
+    yield from pages(door, "/jobs/router-queue", "emails", query={"days": 3, "limit": 200})
+    # Only recover pending IDs outside the routine intake window. Never ask
+    # the classifier to process unrelated older messages.
+    if unseen:
+        for mails, cursor, response in pages(door, "/jobs/router-queue", "emails", query={"days": 7, "limit": 200}):
+            yield [row for row in mails if row["activity_id"] in unseen], cursor, response
+            if not unseen:
+                return
+
+
 def route(config, state, save, door, model, now, clock=monotonic):
     routed = state.setdefault("routed", {})
     attempts = state.setdefault("attempts", {})
     plans = state.setdefault("studio_pending", {})
+    review = state.setdefault("routing_review", {})
+    # Reserve room for new mail, and rotate the retry budget toward the least
+    # attempted messages so outages on the first page cannot starve the rest.
+    unseen = set(sorted(plans, key=lambda ident: attempts.get(ident, 0))[:10])
+    fresh_slots = 25 - len(unseen)
     if state.get("version") != 2:
         state.update(version=2, reply_recheck=routed.copy())
     recheck = state.setdefault("reply_recheck", {})
@@ -629,20 +726,26 @@ def route(config, state, save, door, model, now, clock=monotonic):
             del routed[ident]
             recheck.pop(ident, None)
     limit_at = clock() + 20 * 60
-    failed, count = False, 0
-    for mails, _, response in pages(door, "/jobs/router-queue", "emails", query={"days": 3, "limit": 200}):
+    failed = False
+    for mails, _, response in routing_pages(door, unseen):
         deals = {item["deal_id"]: item for item in response["open_deals"]}
         open_steps = response.get("open_steps", [])
+        bindings = step_bindings(open_steps)
         for mail in mails:
             ident = mail["activity_id"]
-            if count >= 25 or clock() >= limit_at:
+            if (not fresh_slots and not unseen) or clock() >= limit_at:
                 save()
                 return not failed
             if mail.get("mailbox_user") != config.owner:
                 raise JobError("router_mailbox_mismatch")
-            if ident in routed and ident not in recheck:
+            if ident in plans:
+                if ident not in unseen:
+                    continue
+                unseen.remove(ident)
+            elif ident in review or ident in routed and ident not in recheck or not fresh_slots:
                 continue
-            count += 1
+            else:
+                fresh_slots -= 1
             linked = deal_links([*(mail.get("deals") or []), *(mail.get("about") or [])])
             deal = next(iter(linked)) if len(linked) == 1 else None
             filing = f"/jobs/activities/{ident}/about"
@@ -658,15 +761,34 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         if reply.retry:
                             raise JobError("thread_write_unanswered")
                         inherited = reply.ok and deal_links(reply.body.get("about", [])) == {target}
+                        if not inherited:
+                            review[ident] = "filing_unconfirmed"
                         deal = target if inherited else None
                 context = {**mail, "deal_id": deal, "deal": deals.get(deal), "several_deals": len(linked) > 1}
-                if ident not in plans:
+                recovering = ident in plans
+                if recovering:
+                    plan = plans[ident]
+                    if not can_resume(plan, config, context, deals, filing):
+                        review[ident] = "stale_target"
+                        plans[ident] = {"remaining": []}
+                    elif plan.get("started_at", 0) < now.timestamp() - 7 * 86400:
+                        review[ident] = "recovery_expired"
+                        plan["remaining"].clear()
+                    else:
+                        plan["filed"] = deal
+                else:
                     today = now.astimezone(config.timezone).date()
                     output = model(context, list(deals.values()), relevant_steps(context, deals, open_steps), today)
-                    plans[ident] = list(proposed_writes(config, context, deals, today, output, open_steps=open_steps,
-                                                       inherited=inherited, recheck=ident in recheck))
+                    writes = list(proposed_writes(config, context, deals, today, output, open_steps=open_steps,
+                                                  inherited=inherited, recheck=ident in recheck))
+                    plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings)
                     save()
-                for endpoint, request in plans[ident]:
+                for endpoint, request in remaining_writes(plans[ident], save):
+                    if recovering and not still_applicable(endpoint, request, config, {**context, "deal_id": deal},
+                                                            deals, open_steps, filing, plans[ident], bindings):
+                        if endpoint != filing or not deal:
+                            review[ident] = "stale_target"
+                        continue
                     if endpoint.startswith("/jobs/deals/") and not (
                             deal and endpoint.startswith(f"/jobs/deals/{deal}/")):
                         continue
@@ -679,18 +801,36 @@ def route(config, state, save, door, model, now, clock=monotonic):
                     reply = door("POST", endpoint, request)
                     if reply.retry:
                         raise JobError("router_write_unanswered")
-                    if endpoint == filing and reply.ok and deal_links(reply.body.get("about", [])) == {target}:
+                    if not reply.ok:
+                        review[ident] = "write_refused"
+                    elif reply.body.get("status") == "review_in_doc":
+                        review[ident] = "review_in_doc"
+                    elif endpoint == filing and deal_links(reply.body.get("about", [])) != {target}:
+                        review[ident] = "filing_unconfirmed"
+                    elif endpoint == filing:
                         deal = target
+                        plans[ident]["filed"] = target
             except (OSError, ValueError, JobError, subprocess.SubprocessError):
                 failed = True
                 attempts[ident] = attempts.get(ident, 0) + 1
-                if attempts[ident] < 3:
+                if ident in plans or attempts[ident] < 3:
                     save()
                     continue
+                review[ident] = "classification_unavailable"
             plans.pop(ident, None)
             attempts.pop(ident, None)
             recheck.pop(ident, None)
-            routed[ident] = now.timestamp()
+            if ident in review:
+                routed.pop(ident, None)
+            else:
+                routed[ident] = now.timestamp()
             save()
+    # Only a complete recovery scan proves the mailbox source is unavailable.
+    for ident in unseen:
+        review[ident] = "source_unavailable"
+        routed.pop(ident, None)
+        recheck.pop(ident, None)
+        plans.pop(ident, None)
+        attempts.pop(ident, None)
     save()
     return not failed
