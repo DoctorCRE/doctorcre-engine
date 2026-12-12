@@ -6,11 +6,12 @@ import { chromium } from './browser-harness.mjs';
 import { scope, NOW, projection } from './fixtures/assurance-health.mjs';
 import { writeSnapshot } from '../js/status-model.js';
 
-async function openStatus(t, { width = 390, answer = projection(), refused = false, query = true, timezoneId = 'UTC' } = {}) {
+async function openStatus(t, { width = 390, height = 1024, theme = 'dark', now = NOW, answer = projection(), refused = false, query = true } = {}) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] }); t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 1024 }, hasTouch: true, timezoneId });
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch: width <= 1023, timezoneId: 'UTC' });
   const calls = []; const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await page.clock.install({ time: NOW });
+  await page.addInitScript(theme => localStorage.setItem('dealroom-theme', theme), theme);
+  await page.clock.install({ time: now });
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if(['/api/system-work/session','/auth/session'].includes(url.pathname)) return route.fulfill({json:{actor:{slug:'joe'},csrf_token:'synthetic-session'}});
@@ -22,7 +23,8 @@ async function openStatus(t, { width = 390, answer = projection(), refused = fal
         ...(health && refused ? { isError: true } : {}), content: [{ text: JSON.stringify(health ? (refused ? { error: 'demo refusal: private runbook' } : answer) : {}) }],
       } }) });
     }
-    if (url.pathname === '/app-release' || url.pathname.startsWith('/api/')) return route.fulfill({ contentType: 'application/json', body: '{}' });
+    if (url.pathname === '/app-release') return route.fulfill({ json: { environment: 'fixture', source_commit: 'abcdef0'.repeat(6) } });
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
     const path = url.pathname === '/status' ? 'status.html' : url.pathname.slice(1);
     try {
       const body = await readFile(new URL('../' + path, import.meta.url));
@@ -34,6 +36,36 @@ async function openStatus(t, { width = 390, answer = projection(), refused = fal
   await page.goto('http://localhost/status?mode=live' + args);
   return { page, calls, errors };
 }
+
+test('Status keeps Refresh in view and shows the latest Central check as last known after an outage', async t => {
+  for (const { width, height, theme, now, central } of [
+    { width: 390, height: 844, theme: 'light', now: '2026-01-17T17:00:00Z', central: '11:00 AM' },
+    { width: 1280, height: 640, theme: 'dark', now: '2026-07-17T17:00:00Z', central: '12:00 PM' },
+  ]) await t.test(`${width}px ${theme}`, async t => {
+    const { page } = await openStatus(t, { width, height, theme, now, query: false });
+    await page.waitForFunction(() => document.querySelector('#statusHeadline')?.textContent === 'DoctorCRE is available.');
+    assert.equal(await page.locator('#statusChips').textContent(), `Checked ${central}`);
+    assert.equal(await page.locator('#lastKnownBlock').isVisible(), false);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+    await page.waitForSelector('#appTopbar');
+    assert.equal(await page.locator('.app-layout-tabbar').isVisible(), false);
+    assert.equal(await page.locator('#statusIdentity').isVisible(), true);
+    assert.equal(await page.locator('#statusIdentity').textContent(), 'App build abcdef0 · fixture');
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    const box = await refresh.boundingBox();
+    assert.ok(box && box.y < height / 3 && box.y + box.height <= height);
+
+    await page.route('**/app-release', route => route.abort('internetdisconnected'));
+    await refresh.click();
+    await page.waitForSelector('#lastKnownBlock');
+    assert.match(await page.locator('#statusHeadline').textContent(), /did not answer/);
+    assert.equal(await page.locator('#statusChips').textContent(), 'Check time unavailable');
+    assert.equal(await page.locator('#statusIdentity').textContent(), 'App build unknown');
+    assert.equal(await page.locator('#lastKnownTitle').textContent(), 'Last known');
+    assert.equal(await page.locator('#lastKnownAsOf').textContent(), `as of ${central}`);
+    assert.equal(await page.locator('#lastKnownChips').textContent(), `Checked ${central}`);
+  });
+});
 
 test('390px and iPad Status render server scoped state and evidence age with dark glass and 44px controls', async t => {
   for (const width of [390, 768]) await t.test(String(width), async t => {
