@@ -6,7 +6,7 @@ import { z } from "zod";
 import { canReadOntologyBinding } from "./doc-ontology.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
-import { readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, readSchema } from "./test-copy.ts";
 import {
 	claim,
 	client,
@@ -1180,7 +1180,8 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 	const email = await replyEmail();
 	const retainedEmail = await replyEmail();
 	const guidance = randomUUID();
-	await db.query(`
+	const approve = () =>
+		db.query(`
 		begin;
 		set local engine.user_id = '${owner}';
 		insert into knowledge_item (id, kind) values ('${guidance}', 'doctrine');
@@ -1195,6 +1196,9 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 		where item_id = '${guidance}';
 		commit;
 	`);
+	await approveOnSharedMail(db, email, () =>
+		approveOnSharedMail(db, retainedEmail, approve),
+	);
 	const send = client();
 	const credential = await issue(owner);
 	const openClaim = async () => {
