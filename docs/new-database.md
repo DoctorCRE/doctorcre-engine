@@ -170,6 +170,8 @@ Moving, holding, completing and replacing a step have different meanings. Holdin
 
 [Deal next step kinds](../schema/add-deal-next-step-kinds.sql), [Backfill deal next step kinds](../schema/backfill-deal-next-step-kinds.sql), [Next step repeat](../schema/add-next-step-repeat.sql), [Deal step completion outcome](../schema/add-deal-step-completion-outcome.sql), [Call review step merge](../schema/add-call-review-step-merge.sql).
 
+Apply the deal next date upgrade as the view owner on existing databases. In a historical replay, apply it after the call read and step-kind migrations. [Deal next date upgrade](../schema/optimize-deal-next-date.sql)
+
 ### Native deal call capture
 
 A call can record an attempt, a reached conversation and an outcome supported by the capture. Preserve exact call and party identity. Partner calls are shared business activity while unfiled source evidence keeps its source authority. A consented call with a named requirements purpose can prove that step for the deal the purpose names. [Call purposes](database/tables/next.call_purpose.md)
