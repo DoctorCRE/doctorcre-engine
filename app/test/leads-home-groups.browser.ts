@@ -29,8 +29,10 @@ for (const width of [1440, 390]) {
       getBoard: () => ({ ...workspace(), leads }),
       getGroupedBoard: (group) => {
         const members = groups.find(([key]) => key === group)?.[2];
-        return { ...workspace(), leads: leads.filter((_, i) =>
-          members?.some((n) => n === i + 1) && (group !== "etl-sent" || hasSentLead)) };
+        return {
+          ...workspace(),
+          leads: leads.filter((_, i) => members?.some((n) => n === i + 1) && (group !== "etl-sent" || hasSentLead)),
+        };
       },
     });
     const names = page.locator("#leadBoard [data-lead-name]");
@@ -38,8 +40,10 @@ for (const width of [1440, 390]) {
 
     for (const [key, label, members] of groups) {
       await page.goto("http://localhost/");
-      await page.getByRole("region", { name: "Lead Board", exact: true })
-        .getByRole("link", { name: new RegExp(label) }).click();
+      await page
+        .getByRole("region", { name: "Lead Board", exact: true })
+        .getByRole("link", { name: new RegExp(label) })
+        .click();
       await expect(names).toHaveText(members.map((n) => `Dr. Example ${n}`));
       await expect(page.getByRole("button", { name: `Remove filter: ${label}` })).toBeVisible();
       await expect(page).toHaveURL(new RegExp(`/leads\\?group=${key}$`));
@@ -67,11 +71,23 @@ for (const width of [1440, 390]) {
     await expect(names).toHaveText(["Dr. Example 1", "Dr. Example 3", "Dr. Example 5", "Dr. Example 4"]);
     if (width === 1440) {
       await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "List" }).click();
-      await expect(names).toHaveText(["Dr. Example 1", "Dr. Example 3", "Dr. Example 5", "Dr. Example 2", "Dr. Example 4"]);
+      await expect(names).toHaveText([
+        "Dr. Example 1",
+        "Dr. Example 3",
+        "Dr. Example 5",
+        "Dr. Example 2",
+        "Dr. Example 4",
+      ]);
     }
 
-    hasSentLead = false;
     await page.goto("http://localhost/leads?group=etl-sent");
+    await expect(names).toHaveText(["Dr. Example 4"]);
+    await page.locator("#leadBoard [data-lead-id]").first().click();
+    await expect(page.locator("#leadDetail")).toBeVisible();
+    hasSentLead = false;
+    await page.locator("#refreshBoard").dispatchEvent("click");
+    await expect(page.locator("#leadDetail")).toBeHidden();
+    await expect(page).toHaveURL("http://localhost/leads?group=etl-sent");
     await expect(board.getByText("No leads in ETL Sent.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Remove filter: ETL Sent" })).toBeVisible();
   });

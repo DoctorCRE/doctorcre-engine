@@ -883,7 +883,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
 
   function clearMissingLead(leads) {
-    if (leads.some(lead => lead.id === state.detailId)) {
+    if (group || leads.some(lead => lead.id === state.detailId)) {
+      if (group) {
+        clearGuidance(); ++state.detailEpoch; state.detailId = null;
+        if (parseLeadRoute(win.location.search)) setLeadUrl(null, null, { replace: true });
+      }
       state.detail = null; closeDetailSilently();
       return;
     }
