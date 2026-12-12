@@ -673,7 +673,9 @@ function wire() {
   }
   $("calPaneHost").addEventListener("click", event => {
     const row = event.target.closest("[data-select-day]");
-    if (row) chooseDay(row.dataset.selectDay, { open: true });
+    if (!row) return;
+    chooseDay(row.dataset.selectDay, { open: true });
+    $("calGrid").querySelector(`[data-select-day="${view.state.day}"]`)?.focus();
   });
   $("calAgenda").addEventListener("click", event => {
     const row = event.target.closest(".cal-agenda-row");

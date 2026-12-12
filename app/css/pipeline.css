@@ -51,8 +51,8 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .kanban > .kanban-column[hidden], .deals-phase-jump { display: none; }
 .v2-lane-heading { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--font-size-body); }
 .v2-lane-heading:has(> button) { padding-inline: 0; }
-.v2-lane-heading > button { display: flex; align-items: center; gap: var(--space-1); inline-size: 100%; min-block-size: var(--touch); padding: 0 var(--space-1) 0 0; border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; }
-.kanban > [data-column] > .v2-lane-heading > button::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; border-radius: var(--radius-round); background: var(--phase); }
+.v2-lane-heading > button { display: flex; align-items: center; gap: 3px; inline-size: 100%; min-block-size: var(--touch); padding: 0; border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; }
+.kanban > [data-column] > .v2-lane-heading > button::before { content: ""; flex: none; inline-size: 6px; block-size: 6px; border-radius: var(--radius-round); background: var(--phase); }
 .v2-lane-heading > button > .disclosure-chevron { margin-inline-start: auto; }
 .v2-lane-heading > button[aria-expanded="true"] > .disclosure-chevron { transform: rotate(90deg); }
 .v2-lane-heading > button:hover { background-color: var(--hover); }

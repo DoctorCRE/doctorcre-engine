@@ -742,6 +742,12 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       .first()
       .evaluate((el) => getComputedStyle(el).whiteSpace);
     assert.equal(wrap, "normal", "Coming up titles wrap instead of single-line truncating");
+    const firstUpcoming = page.locator("#calPaneHost .cal-day-next-row").first();
+    const nextDay = await firstUpcoming.getAttribute("data-select-day");
+    assert.ok(nextDay, "expected Coming up row target day");
+    await firstUpcoming.focus();
+    await page.keyboard.press("Enter");
+    await expect(cellOf(page, nextDay).locator(".cal-day-open")).toBeFocused();
   });
 
   for (const width of [375, 390, 414]) {
