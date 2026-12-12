@@ -212,6 +212,12 @@ test("reopening a deal starts a new close period when it closes again", async ()
 			).rows[0].closed_on;
 		};
 		assert.equal(await move("closed", "2026-01-04T04:00Z"), "2026-01-03");
+		await db.query(
+			`insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on)
+				values ($1, 'closed', '2026-01-04T04:00Z', 'won', '2026-01-02')`,
+			[open],
+		);
+		assert.equal(await move("closed", "2026-01-04T12:00Z"), "2026-01-02");
 		assert.equal(await move("legal", "2026-01-05T04:00Z"), null);
 		assert.equal(await move("closed", "2026-01-06T04:00Z"), "2026-01-05");
 		assert.equal(await move("closed", "2026-01-07T04:00Z"), "2026-01-05");

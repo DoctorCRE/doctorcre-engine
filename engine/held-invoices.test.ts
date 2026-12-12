@@ -655,6 +655,27 @@ test("applying and undoing a later installment keeps the deal's close day", asyn
 	]);
 });
 
+test("a later invoice and undo preserve an imported close day that predates its phase record", async (t) => {
+	const f = await fixture(t);
+	await f.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, phase, happened_at)
+			values ('${deal}', 'closed', '2020-03-25T12:00Z');
+		insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on)
+			values ('${deal}', 'closed', '2020-03-25T12:00Z', 'won', '2020-03-21');
+		update commission_payment set invoiced_on = '2020-03-23' where id = '${smaller}';
+		commit;`);
+	const closeDay = async () => (await f.read(`deals/${deal}`)).closed_on;
+	assert.equal(await closeDay(), "2020-03-21");
+	await f.apply();
+	const afterApply = await closeDay();
+	assert.deepEqual(await f.undo(), [200, { ...applied, status: "undone" }]);
+	assert.deepEqual(
+		[afterApply, await closeDay()],
+		["2020-03-21", "2020-03-21"],
+	);
+});
+
 test("mark paid records the received day and prevents undo of the partner application", async (t) => {
 	const f = await fixture(t);
 	await f.apply();

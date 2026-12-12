@@ -7940,6 +7940,9 @@ cross join lateral (
 		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
 			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
 		case when basis.overlay then imported.closed_on
+			when latest.phase = 'closed' and imported.phase = 'closed'
+				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
+				then imported.closed_on
 			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
 			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
 		end as closed_on
