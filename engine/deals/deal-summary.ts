@@ -94,87 +94,6 @@ function shortDay(day: string, today: string) {
 const dueLabel = (kind: Text, day: string, today: string) =>
 	`${criticalDateLabel(kind)} ${day < today ? "was due" : "due"} ${shortDay(day, today)}`;
 
-// A month spelled out or cut short, never a word like "Maybe"; a day
-// followed by a rate ("Apr 6%") or a ratio followed by a unit ("3/4 mile")
-// is not a date.
-const MENTIONED_DAY =
-	/\b(?:(\d{4})-(\d{2})-(\d{2})|(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?|(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?!\s*(?:mi(?:les?)?|acres?|in(?:ch(?:es)?)?|f(?:ee|oo)?t|sf|sq|square|yards?|blocks?|of)\b))\b(?![.,]?\d|\s*%)/gi;
-const YEAR_ROLL_DAYS = 60;
-
-const isoDay = (year: number, month: number, date: number) =>
-	`${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
-
-const realDay = (year: number, month: number, date: number) =>
-	month >= 1 &&
-	month <= 12 &&
-	date >= 1 &&
-	date <= new Date(Date.UTC(year, month, 0)).getUTCDate();
-
-// A day named without a year belongs to the year the text was written,
-// or the next one when it would fall well before that writing.
-function mentionedDays(text: string, written: string) {
-	return [...text.matchAll(MENTIONED_DAY)].flatMap((found) => {
-		const [, isoYear, isoMonth, isoDate, name, nameDate, nameYear] = found;
-		const month = isoYear
-			? Number(isoMonth)
-			: name
-				? MONTHS.findIndex(
-						(entry) => entry.toLowerCase() === name.slice(0, 3).toLowerCase(),
-					) + 1
-				: Number(found[7]);
-		const date = Number(isoYear ? isoDate : name ? nameDate : found[8]);
-		const stated = isoYear ?? nameYear ?? found[9];
-		const writtenYear = Number(written.slice(0, 4));
-		const year = stated
-			? Number(stated)
-			: daysUntil(written.slice(0, 10), isoDay(writtenYear, month, date)) <
-					-YEAR_ROLL_DAYS
-				? writtenYear + 1
-				: writtenYear;
-		return realDay(year, month, date) ? [isoDay(year, month, date)] : [];
-	});
-}
-
-const PAST_VERB: Record<string, string> = {
-	attend: "attended",
-	"make it": "made it",
-	join: "joined",
-	come: "came",
-	meet: "met",
-	tour: "toured",
-	visit: "visited",
-};
-
-const pastVerb = (_: string, verb: string) =>
-	PAST_VERB[verb.toLowerCase()] ?? verb;
-
-const PAST_TENSE: [RegExp, typeof pastVerb][] = [
-	[
-		/\bconfirmed (?:that )?(?:they|he|she|we|you) (?:could|can|would|will) (attend|make it|join|come)\b/gi,
-		pastVerb,
-	],
-	[
-		/\b(?:will|plans? to|planning to|(?:is|are) going to) (attend|meet|tour|visit|join|come)\b/gi,
-		pastVerb,
-	],
-	[
-		/\b(?:(?:is|was|are|were) )?(?:scheduled|planned|set|booked|slated|confirmed) (?:for|on)\b/gi,
-		() => "held",
-	],
-	[/\bupcoming /gi, () => ""],
-];
-
-// Text written before an event keeps its plans; once every day it names has
-// passed, the same plan reads as done.
-function settled(text: string, written: Text, today: string) {
-	const days = mentionedDays(text, written ?? today);
-	if (!days.length || days.some((day) => day >= today)) return text;
-	return PAST_TENSE.reduce(
-		(line, [pattern, replacement]) => line.replace(pattern, replacement),
-		text,
-	);
-}
-
 function standing({ cohort, outcome, parked, phase_label }: DealSummaryFacts) {
 	if (outcome === "lost" || cohort === "lost") return "Lost";
 	if (cohort === "closed_won") return "Closed";
@@ -261,8 +180,8 @@ const LOWER_STARTS =
 
 // Quoted source text joins mid-sentence: lower a common opening word,
 // leaving names and acronyms as written.
-function clause(text: Text, written: Text, today: string) {
-	const line = settled(lead(text, CLAUSE_MAX), written, today);
+function clause(text: Text) {
+	const line = lead(text, CLAUSE_MAX);
 	return LOWER_STARTS.test(line)
 		? line.charAt(0).toLowerCase() + line.slice(1)
 		: line;
@@ -276,12 +195,12 @@ type Beat = { at: number; text: string };
 function beat(
 	time: Text,
 	today: string,
-	describe: (day: string, ahead: boolean) => string,
+	describe: (day: string) => string,
 ): Beat | null {
 	const at = stamp(time);
 	if (!time || Number.isNaN(at)) return null;
 	const day = time.slice(0, 10);
-	return { at, text: describe(shortDay(day, today), day >= today) };
+	return { at, text: describe(shortDay(day, today)) };
 }
 
 function latestBy<T>(rows: T[], time: (row: T) => Text) {
@@ -329,10 +248,14 @@ function emailSender(email: EmailEntry, facts: DealSummaryFacts) {
 	];
 	const address = normalized(email.sender);
 	const name = normalized(email.sender_name);
-	const contact =
-		contacts.find((item) => address && normalized(item.email) === address) ??
-		contacts.find((item) => name && normalized(item.name) === name);
-	const partner = contact?.actor ?? name;
+	const byAddress = contacts.filter(
+		(item) => address && normalized(item.email) === address,
+	);
+	const matches = byAddress.length
+		? byAddress
+		: contacts.filter((item) => name && normalized(item.name) === name);
+	const contact = matches.length === 1 ? matches[0] : undefined;
+	const partner = contact?.actor;
 	if (partner === "joe" || partner === "dell") return capitalize(partner);
 	const role = normalized(contact?.role);
 	return role
@@ -409,7 +332,7 @@ function emailTopic(
 function emailLine(email: EmailEntry, facts: DealSummaryFacts, max: number) {
 	const day = centralDate.format(new Date(email.happened_at));
 	const from = `from ${emailSender(email, facts)} ${emailWhen(day, facts.today)}`;
-	const summary = settled(lead(email.summary, CLAUSE_MAX), day, facts.today);
+	const summary = lead(email.summary, CLAUSE_MAX);
 	const topic = summary || emailTopic(email.subject, facts.properties);
 	if (!topic) return clip(`Email ${from}`, max);
 	const suffix = summary ? ` (email ${from})` : ` emailed ${from}`;
@@ -430,11 +353,11 @@ function meetingBeat({ correspondence, today }: DealSummaryFacts) {
 		(entry) => entry.kind === "meeting" && !entry.properties?.length,
 	);
 	if (meeting?.kind !== "meeting") return null;
-	const title = clause(meeting.title, meeting.happened_at, today);
-	return beat(meeting.happened_at, today, (on, ahead) =>
-		ahead
-			? `Meeting planned for ${on}${title ? `: ${title}` : ""}`
-			: `Met ${on}${title ? ` about ${title}` : ""}`,
+	const title = clause(meeting.title);
+	return beat(
+		meeting.happened_at,
+		today,
+		(on) => `Meeting planned for ${on}${title ? `: ${title}` : ""}`,
 	);
 }
 
@@ -444,7 +367,7 @@ function callBeat({ activities, today }: DealSummaryFacts) {
 		({ occurred_at }) => occurred_at,
 	);
 	if (!call) return null;
-	const about = clause(call.summary, call.occurred_at, today);
+	const about = clause(call.summary);
 	return beat(
 		call.occurred_at,
 		today,
@@ -464,7 +387,7 @@ function noteBeat({ thread, today }: DealSummaryFacts) {
 	return beat(
 		note.created_at,
 		today,
-		(on) => `${who} noted ${on}: ${clause(note.text, note.created_at, today)}`,
+		(on) => `${who} noted ${on}: ${clause(note.text)}`,
 	);
 }
 
@@ -529,18 +452,14 @@ function lastNote(facts: DealSummaryFacts) {
 	const at = latest?.happened_at;
 	if (!latest || !at || stamp(at) < arcStart(today)) return null;
 	if (latest.kind === "email") return emailLine(latest, facts, NOTE_MAX);
-	const day = at.slice(0, 10);
-	const on = shortDay(day, today);
-	const line = settled(
-		lead(latest.kind === "meeting" ? latest.title : latest.text, NOTE_MAX),
-		at,
-		today,
+	const on = shortDay(at, today);
+	const line = lead(
+		latest.kind === "meeting" ? latest.title : latest.text,
+		NOTE_MAX,
 	);
 	if (latest.kind === "meeting")
-		return `${line || "Meeting"} ${day < today ? "held" : "planned for"} ${on}`;
-	if (!line) return `Call (${on})`;
-	const text = capitalize(line);
-	return mentionedDays(line, at).length ? text : `${text} (${on})`;
+		return `${line || "Meeting"} planned for ${on}`;
+	return `${line || "Call"} (${on})`;
 }
 
 function waitingOn(facts: DealSummaryFacts): DealSummaryBrief["waiting_on"] {
