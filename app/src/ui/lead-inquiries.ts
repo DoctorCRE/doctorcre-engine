@@ -43,22 +43,17 @@ type BaseInquiry = {
   heard_about: string | null | undefined;
   brief_opt_in: boolean;
   sms_opt_in: boolean;
+  email: string | null | undefined;
+  phone: string | null | undefined;
+  practice_name: string | null | undefined;
+  city: string | null | undefined;
+  timing: Timing | undefined;
+  note: string | null | undefined;
+  source: { platform: string; ad_id: string | null; ad_name: string | null; post_name: string | null } | undefined;
 };
 type DetailInquiry = BaseInquiry & {
   outcome: "new_lead" | "known_contact";
   seen: boolean;
-  source: {
-    platform: string;
-    ad_id: string | null;
-    ad_name: string | null;
-    post_name: string | null;
-  };
-  email?: string | null | undefined;
-  phone?: string | null | undefined;
-  practice_name?: string | null | undefined;
-  city?: string | null | undefined;
-  timing?: Timing | null | undefined;
-  note?: string | null | undefined;
 };
 type Inquiry =
   | (BaseInquiry & { outcome: "new_lead" | "known_contact"; party: Party })
@@ -125,6 +120,21 @@ function parseBase(value: unknown): BaseInquiry | undefined {
     heard_about: asOptionalString(value.heard_about),
     brief_opt_in: value.brief_opt_in === true,
     sms_opt_in: value.sms_opt_in === true,
+    email: asOptionalString(value.email),
+    phone: asOptionalString(value.phone),
+    practice_name: asOptionalString(value.practice_name),
+    city: asOptionalString(value.city),
+    timing: isTiming(value.timing) ? value.timing : undefined,
+    note: asOptionalString(value.note),
+    source:
+      isRecord(value.source) && typeof value.source.platform === "string"
+        ? {
+            platform: value.source.platform,
+            ad_id: asOptionalString(value.source.ad_id) ?? null,
+            ad_name: asOptionalString(value.source.ad_name) ?? null,
+            post_name: asOptionalString(value.source.post_name) ?? null,
+          }
+        : undefined,
   };
 }
 
@@ -188,7 +198,7 @@ function parseDetailInquiry(value: unknown): DetailInquiry | undefined {
     phone,
     practice_name,
     city,
-    timing,
+    timing: timing ?? undefined,
     note,
   };
 }
@@ -223,7 +233,7 @@ function submittedFields(row: BaseInquiry) {
     ["Practice type", row.practice_type && practiceTypeLabels[row.practice_type]],
     ["How they found us", row.heard_about],
     ["Quarterly brief", row.brief_opt_in ? "Opted in" : undefined],
-    ["Text messages", row.sms_opt_in ? "Opted in" : undefined],
+    ["Text messages", row.sms_opt_in && row.phone?.trim() ? `Opted in · ${row.phone}` : undefined],
   ];
 }
 
@@ -316,6 +326,13 @@ export function mountLeadInquiries({
     return link;
   }
 
+  function sourceLabel(source: NonNullable<BaseInquiry["source"]>) {
+    const paid = source.ad_id !== null;
+    const name =
+      (paid ? source.ad_name : source.post_name) ?? platformLabels[source.platform] ?? words(source.platform);
+    return `${paid ? "Paid" : "Organic"} · ${name}`;
+  }
+
   function inboxRow(row: Inquiry) {
     const outcome = {
       new_lead: "New lead",
@@ -327,8 +344,18 @@ export function mountLeadInquiries({
       null,
       el("h3", null, row.name),
       el("p", null, row.offer.label, " · ", receivedTime(row)),
+      row.source ? el("p", null, sourceLabel(row.source)) : "",
       el("p", null, outcome),
+      row.email ? el("p", null, "Email: ", el("a", { href: `mailto:${row.email}` }, row.email)) : "",
+      row.phone ? el("p", null, "Phone: ", el("a", { href: `tel:${row.phone}` }, row.phone)) : "",
+      !row.email && !row.phone ? el("p", null, "No contact details submitted.") : "",
+      [
+        ["Practice", row.practice_name],
+        ["City", row.city],
+        ["Lease timing", row.timing && timingLabels[row.timing]],
+      ].flatMap(([label, value]) => (value ? [el("p", null, label, ": ", value)] : [])),
       submittedFields(row).flatMap(([label, value]) => (value ? [el("p", null, label, ": ", value)] : [])),
+      row.note ? el("p", { class: "original-entry" }, row.note) : "",
       row.outcome === "needs_review"
         ? el(
             "ul",
@@ -497,9 +524,6 @@ export function mountLeadInquiries({
           "ol",
           { class: "inquiry-list" },
           parsed.sort(newestFirst).map((row) => {
-            const { ad_id, ad_name, post_name, platform } = row.source;
-            const paid = ad_id !== null;
-            const name = (paid ? ad_name : post_name) ?? platformLabels[platform] ?? words(platform);
             const known = row.outcome === "known_contact";
             const fields = [
               ["Practice", row.practice_name],
@@ -514,7 +538,7 @@ export function mountLeadInquiries({
               null,
               el("strong", null, row.offer.label),
               receivedTime(row),
-              el("p", null, paid ? "Paid" : "Organic", " · ", name),
+              row.source ? el("p", null, sourceLabel(row.source)) : "",
               el(
                 "dl",
                 null,
