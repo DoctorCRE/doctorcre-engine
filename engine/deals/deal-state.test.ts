@@ -198,3 +198,33 @@ test("board detail and Ontology agree on the current state and count only active
 		assert.partialDeepStrictEqual(ontology?.facts, state);
 	});
 });
+
+test("reopening a deal starts a new close period when it closes again", async () => {
+	await db.query(`begin; set local engine.user_id = '${joe}'`);
+	try {
+		const move = async (phase: string, happenedAt: string) => {
+			await db.query(
+				`insert into deal_phase_change (deal_id, phase, happened_at) values ($1, $2, $3)`,
+				[open, phase, happenedAt],
+			);
+			return (
+				await db.query(
+					"select closed_on::text from deal_state where deal_id = $1",
+					[open],
+				)
+			).rows[0].closed_on;
+		};
+		assert.equal(await move("closed", "2026-01-04T04:00Z"), "2026-01-03");
+		await db.query(
+			`insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on)
+				values ($1, 'closed', '2026-01-04T04:00Z', 'won', '2026-01-02')`,
+			[open],
+		);
+		assert.equal(await move("closed", "2026-01-04T12:00Z"), "2026-01-02");
+		assert.equal(await move("legal", "2026-01-05T04:00Z"), null);
+		assert.equal(await move("closed", "2026-01-06T04:00Z"), "2026-01-05");
+		assert.equal(await move("closed", "2026-01-07T04:00Z"), "2026-01-05");
+	} finally {
+		await db.query("rollback");
+	}
+});

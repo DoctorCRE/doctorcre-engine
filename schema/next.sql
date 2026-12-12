@@ -7901,7 +7901,7 @@ with history as (
 	from deal_phase_change pc
 ), phases as (
 	select deal_id, array_agg(event order by happened_at desc) as events,
-		max(happened_at) filter (where phase = 'closed') as last_closed_at,
+		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
 		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
 		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
 		count(*) = 1 as only_event
@@ -7940,6 +7940,9 @@ cross join lateral (
 		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
 			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
 		case when basis.overlay then imported.closed_on
+			when latest.phase = 'closed' and imported.phase = 'closed'
+				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
+				then imported.closed_on
 			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
 			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
 		end as closed_on

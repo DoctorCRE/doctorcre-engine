@@ -622,6 +622,60 @@ test("undo restores closing and the prior null invoice date after a partner appl
 	assert.deepEqual((await f.read(heldPath)).invoices, []);
 });
 
+test("applying and undoing a later installment keeps the deal's close day", async (t) => {
+	const f = await fixture(t);
+	await f.asActor(owner, async () => {
+		await f.db.query(
+			"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2020-03-22T04:00Z', 'closed')",
+			[deal],
+		);
+		await f.db.query(
+			"update commission_payment set invoiced_on = '2020-03-23' where id = $1",
+			[smaller],
+		);
+	});
+	const detail = () => f.read(`deals/${deal}`);
+	const close = { phase: "closed", closed_on: "2020-03-21" };
+	assert.partialDeepStrictEqual(await detail(), close);
+
+	await f.apply();
+	const appliedDetail = await detail();
+	const appliedPayments = (await f.payments()).slice(0, 2);
+	assert.deepEqual(await f.undo(), [200, { ...applied, status: "undone" }]);
+	const undoneDetail = await detail();
+	assert.deepEqual(
+		[appliedDetail.closed_on, undoneDetail.closed_on],
+		[close.closed_on, close.closed_on],
+	);
+	const earlier = { ...undated(smaller), invoiced_on: "2020-03-23" };
+	assert.deepEqual(appliedPayments, [earlier, dated(emailDay)]);
+	assert.deepEqual((await f.payments()).slice(0, 2), [
+		earlier,
+		undated(larger),
+	]);
+});
+
+test("a later invoice and undo preserve an imported close day that predates its phase record", async (t) => {
+	const f = await fixture(t);
+	await f.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, phase, happened_at)
+			values ('${deal}', 'closed', '2020-03-25T12:00Z');
+		insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on)
+			values ('${deal}', 'closed', '2020-03-25T12:00Z', 'won', '2020-03-21');
+		update commission_payment set invoiced_on = '2020-03-23' where id = '${smaller}';
+		commit;`);
+	const closeDay = async () => (await f.read(`deals/${deal}`)).closed_on;
+	assert.equal(await closeDay(), "2020-03-21");
+	await f.apply();
+	const afterApply = await closeDay();
+	assert.deepEqual(await f.undo(), [200, { ...applied, status: "undone" }]);
+	assert.deepEqual(
+		[afterApply, await closeDay()],
+		["2020-03-21", "2020-03-21"],
+	);
+});
+
 test("mark paid records the received day and prevents undo of the partner application", async (t) => {
 	const f = await fixture(t);
 	await f.apply();
