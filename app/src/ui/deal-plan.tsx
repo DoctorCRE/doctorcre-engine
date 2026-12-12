@@ -30,6 +30,7 @@ import {
   dateTone,
   RowGlyph,
   Timeline,
+  TimelineAttentionIcon,
   type TimelineGroup,
   type TimelineLink,
   type TimelineRow,
@@ -944,10 +945,16 @@ function PlanScreen(props: Inputs) {
   const legend = (
     <span className="deal-plan-legend">
       <span>Recorded</span>
-      <span data-key="expected">Expected</span>
+      <span data-key="expected">{board && <i aria-hidden="true" />}Expected</span>
       {board && <span data-key="milestone">Milestone</span>}
       <span data-key="soon">Due within 7 days</span>
       <span data-key="late">At risk</span>
+      {board && (
+        <span data-key="attention">
+          <TimelineAttentionIcon />
+          Needs attention
+        </span>
+      )}
     </span>
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";

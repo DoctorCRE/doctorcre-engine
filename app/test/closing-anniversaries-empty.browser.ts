@@ -78,43 +78,101 @@ for (const width of [390, 1280]) {
   });
 }
 
-test("Closing anniversaries gives names equal room and shows the full date", async (t) => {
-  const row = {
-    client_id: "demo-client",
-    client_name: "Example Family Dental and Oral Surgery Group",
-    deal_id: "demo-deal",
-    deal_name: "Example second location lease and expansion",
-    closed_on: "2020-12-18",
-    anniversary_on: "2026-12-18",
-    days_until: 8,
-    years: 6,
-  };
-  const { panel } = await openLeases(t, 1440, (route) => route.fulfill({ json: [row] }));
+const closing = {
+  client_id: "demo-client",
+  client_name: "Example Family Dental and Oral Surgery Group",
+  deal_id: "demo-deal",
+  deal_name: "Example second location lease and expansion",
+  closed_on: "2020-12-31",
+  anniversary_on: "2026-12-31",
+  days_until: 1,
+  years: 6,
+};
+
+test("Closing anniversaries aligns full dates and year counts across months", async (t) => {
+  const rows = [
+    closing,
+    {
+      ...closing,
+      deal_id: "second-deal",
+      closed_on: "2015-01-01",
+      anniversary_on: "2027-01-01",
+      days_until: 2,
+      years: 12,
+    },
+  ];
+  const { page, panel } = await openLeases(t, 1440, (route) => route.fulfill({ json: rows }));
+  const dates = panel.locator("tbody td").filter({ has: page.locator("time") });
+  await dates.last().waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
+  const alignment = await dates.evaluateAll((cells) =>
+    cells.map((cell) => {
+      const time = cell.querySelector("time");
+      if (!time) throw Error("No anniversary date");
+      const range = document.createRange();
+      range.selectNodeContents(time);
+      const dateStart = range.getBoundingClientRect().left;
+      const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let node = text.nextNode(); node; node = text.nextNode()) {
+        const number = node.textContent?.match(/\d+/);
+        if (!number || time.contains(node)) continue;
+        range.setStart(node, number.index ?? 0);
+        range.setEnd(node, (number.index ?? 0) + number[0].length);
+        return { dateStart, yearEnd: range.getBoundingClientRect().right, iso: time.dateTime, text: cell.textContent };
+      }
+      throw Error("No anniversary year count");
+    }),
+  );
+  const [december, january] = alignment;
+  assert.ok(december && january);
+  assert.equal(december.iso, "2026-12-31");
+  assert.equal(december.text, "December 31, 2026 · 6 years");
+  assert.equal(january.iso, "2027-01-01");
+  assert.equal(january.text, "January 1, 2027 · 12 years");
+  assert.ok(Math.abs(december.dateStart - january.dateStart) <= 1, JSON.stringify(alignment));
+  assert.ok(Math.abs(december.yearEnd - january.yearEnd) <= 1, JSON.stringify(alignment));
+});
+
+test("Closing anniversaries gives underlined names equal room and fits September 28", async (t) => {
+  const row = { ...closing, closed_on: "2014-09-28", anniversary_on: "2026-09-28", years: 12 };
+  const { page, panel } = await openLeases(t, 1440, (route) => route.fulfill({ json: [row] }));
   const table = panel.getByRole("table");
   await table.waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
   const sizes = await table.evaluate((node) => {
-    const [client, deal, date] = node.querySelectorAll("tbody td");
+    const [client, deal] = node.querySelectorAll("tbody a");
+    const time = node.querySelector("tbody time");
+    const date = time?.closest("td");
+    if (!client || !deal || !date || !time) throw Error("No anniversary row");
+    const range = document.createRange();
+    range.selectNodeContents(time);
+    const dateFits = range.getBoundingClientRect().right <= time.getBoundingClientRect().right + 0.5;
     return {
-      client: client?.clientWidth ?? 0,
-      deal: deal?.clientWidth ?? 0,
-      table: node.clientWidth,
-      clipped: date ? date.scrollWidth > date.clientWidth : true,
+      client: client.getBoundingClientRect().width,
+      deal: deal.getBoundingClientRect().width,
+      table: node.getBoundingClientRect().width,
+      dateFits,
+      clipped: date.scrollWidth > date.clientWidth,
     };
   });
   assert.ok(sizes.client / sizes.table > 0.3, JSON.stringify(sizes));
   assert.ok(Math.abs(sizes.client - sizes.deal) <= 1);
+  assert.equal(sizes.dateFits, true);
   assert.equal(sizes.clipped, false);
   for (const name of [row.client_name, row.deal_name]) {
-    assert.equal(await table.getByRole("link", { name }).getAttribute("title"), name);
+    const link = table.getByRole("link", { name });
+    assert.equal(await link.getAttribute("title"), name);
+    assert.equal(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), "underline");
   }
 });
 
 test("On a phone an anniversary's date sits on its own line outside both full-size links", async (t) => {
+  const clientTitle = "Example Pediatric Dental and Orthodontics Group of North County";
   const dealTitle = "Example clinic relocation and expansion to a second practice location";
   const rows = [
     {
       client_id: "client-1",
-      client_name: "Example Pediatric Dental",
+      client_name: clientTitle,
       deal_id: "deal-1",
       deal_name: dealTitle,
       closed_on: "2020-12-12",
@@ -126,7 +184,8 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
   const { page, panel } = await openLeases(t, 390, (route) => route.fulfill({ json: rows }));
   const row = panel.locator("tbody tr").first();
   await row.waitFor();
-  const clientLink = row.getByRole("link", { name: "Example Pediatric Dental", exact: true });
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
+  const clientLink = row.getByRole("link", { name: clientTitle, exact: true });
   const dealLink = row.getByRole("link", { name: dealTitle, exact: true });
   const [client, deal, date] = await Promise.all(
     [clientLink, dealLink, row.locator("td:nth-child(3)")].map((locator) => locator.boundingBox()),
@@ -143,16 +202,21 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
     false,
     "the date is outside both links",
   );
+  assert.ok(Math.abs(deal.width - date.width) <= 1, "the deal uses the full row width");
+  const bodySize = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--font-size-body").trim(),
+  );
   for (const link of [clientLink, dealLink]) {
-    const underline = await link.evaluate((a) => getComputedStyle(a).textDecorationLine);
+    const { fontSize, underline, lines } = await link.evaluate((a) => {
+      const style = getComputedStyle(a);
+      const range = document.createRange();
+      range.selectNodeContents(a);
+      return { fontSize: style.fontSize, underline: style.textDecorationLine, lines: range.getClientRects().length };
+    });
+    assert.equal(fontSize, bodySize);
     assert.equal(underline, "underline");
+    assert.ok(lines > 1, "the name wraps");
   }
-  const titleLines = await dealLink.evaluate((link) => {
-    const range = document.createRange();
-    range.selectNodeContents(link);
-    return range.getClientRects().length;
-  });
-  assert.equal(titleLines, 2);
   assert.match(await dealLink.evaluate((a) => getComputedStyle(a, "::after").content), /›/u);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
