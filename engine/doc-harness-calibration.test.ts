@@ -21,6 +21,7 @@ import {
 import { readSchema } from "./test-copy.ts";
 import {
 	cleanup,
+	client,
 	connectionString,
 	db,
 	deal,
@@ -29,6 +30,7 @@ import {
 	mail,
 	other,
 	owner,
+	sameNameDeal,
 	send,
 	setupDocMcpFixture,
 	tool,
@@ -361,11 +363,26 @@ async function calibrate(t: TestContext, template?: string) {
 				const before = await businessRows();
 				const turn = await start(t, owner, question, picked);
 				const request = turn.request();
-				assert.partialDeepStrictEqual(await readDeal(request), {
-					owner: "Example One",
-					phase: "pending",
-					next_steps: [{ what: "Review the floor plan", due_on: "2026-12-14" }],
-				});
+				if ("workflow" in picked) {
+					await tool(request, "find", { kind: "deal", query: deal });
+					const premature = await turn.finish(
+						answer("Review the floor plan.", [dealSource]),
+					);
+					assert.equal(premature.status, 422);
+					assert.partialDeepStrictEqual(await premature.json(), {
+						error: "follow_up_requires_read",
+					});
+				}
+				assert.partialDeepStrictEqual(
+					await tool(request, "read", { source: dealSource }),
+					{
+						owner: "Example One",
+						phase: "pending",
+						next_steps: [
+							{ what: "Review the floor plan", due_on: "2026-12-14" },
+						],
+					},
+				);
 				const sources = [dealSource];
 				const expectedPins: { item_id: string; version: number }[] = [];
 				if ("workflow" in picked) {
@@ -416,6 +433,190 @@ async function calibrate(t: TestContext, template?: string) {
 				assert.deepEqual(await businessRows(), before);
 			}
 		});
+
+		await t.test(
+			"a save cites the exact target at validation and completion",
+			async (t) => {
+				const before = await businessRows();
+				const turn = await start(
+					t,
+					owner,
+					"Add the ramp note to the pending lease.",
+				);
+				const request = turn.request();
+				await readDeal(request);
+				const [otherDeal] = await tool(request, "find", {
+					kind: "deal",
+					query: sameNameDeal,
+				});
+				await tool(request, "read", { source: otherDeal.source });
+				const note = {
+					kind: "note",
+					text: "The west entrance needs a ramp.",
+					source: dealSource,
+				};
+				const proposal = await tool(request, "propose_save", note);
+				const wrong = answer(
+					"Review the ramp note.",
+					[otherDeal.source],
+					proposal,
+				);
+				const refusal = {
+					status: 422,
+					error: "proposal_target_not_cited",
+					missing_keys: [dealSource],
+				};
+				assert.deepEqual(
+					JSON.parse(await tool(request, "validate_answer", wrong, true)),
+					refusal,
+				);
+				const rejected = await turn.finish(wrong);
+				assert.equal(rejected.status, 422);
+				assert.deepEqual(await rejected.json(), refusal);
+				const conflicting = { ...note, target: otherDeal };
+				assert.equal(
+					JSON.parse(await tool(request, "propose_save", conflicting, true))
+						.error,
+					"ambiguous_proposal_target",
+				);
+				const corrected = await tool(request, "validate_answer", {
+					...wrong,
+					sources: [dealSource],
+				});
+				assert.deepEqual(await finish(turn, corrected), corrected);
+				assert.deepEqual(await businessRows(), before);
+			},
+		);
+
+		await t.test(
+			"a picked record reads directly, and a search hit alone cannot support outreach",
+			async (t) => {
+				const turn = await start(
+					t,
+					owner,
+					"Draft a request for the floor plan.",
+					{ kind: "deal", id: deal },
+				);
+				const request = turn.request();
+				assert.equal(
+					await tool(request, "read", { source: `deal:${sameNameDeal}` }),
+					null,
+				);
+				await tool(request, "find", { kind: "deal", query: deal });
+				const draft = {
+					kind: "new_email",
+					source: dealSource,
+					recipients: ["buyer@example.test"],
+					subject: "Floor plan",
+					body: "Could you send the latest floor plan?",
+				};
+				const refusal = {
+					status: 422,
+					error: "record_read_required",
+					missing_keys: [dealSource],
+				};
+				assert.deepEqual(
+					JSON.parse(await tool(request, "propose_save", draft, true)),
+					refusal,
+				);
+				const payload = answer(
+					"Review the floor plan request.",
+					[dealSource],
+					draft,
+				);
+				assert.deepEqual(await (await turn.finish(payload)).json(), refusal);
+				await tool(request, "read", { source: dealSource });
+				await finish(turn, payload);
+			},
+		);
+
+		await t.test(
+			"Doc can read the exact record in the composer without a name search",
+			async (t) => {
+				for (const context of [
+					{ kind: "deal", id: deal },
+					{ kind: "client", id: client },
+				]) {
+					const turn = await start(t, owner, "Who owns this?", context);
+					const source = `${context.kind}:${context.id}`;
+					const facts = await tool(turn.request(), "read", { source });
+					assert.partialDeepStrictEqual(facts, { ref: context, source });
+					await finish(turn, answer(facts.owner, [source]));
+				}
+			},
+		);
+
+		await t.test(
+			"a comparison requires both detailed reads, even if search supplied the keys",
+			async (t) => {
+				const records = [deal, sameNameDeal].map((id) => ({
+					kind: "deal",
+					id,
+				}));
+				const turn = await start(t, owner, "Compare their status.", {
+					kind: "comparison",
+					records,
+				});
+				const request = turn.request();
+				await readDeal(request);
+				const partial = await turn.finish(
+					answer("Only one is pending.", [dealSource]),
+				);
+				assert.equal(partial.status, 422);
+				const correction = await partial.json();
+				assert.partialDeepStrictEqual(correction, {
+					error: "comparison_sources_required",
+				});
+				assert.ok(!JSON.stringify(correction).includes(sameNameDeal));
+				const [otherDeal] = await tool(request, "find", {
+					kind: "deal",
+					query: sameNameDeal,
+				});
+				const payload = answer("One lease is pending. The other closed.", [
+					dealSource,
+					otherDeal.source,
+				]);
+				assert.deepEqual(
+					JSON.parse(await tool(request, "validate_answer", payload, true)),
+					{
+						status: 422,
+						error: "record_read_required",
+						missing_keys: [otherDeal.source],
+					},
+				);
+				await tool(request, "read", { source: otherDeal.source });
+				await finish(turn, payload);
+			},
+		);
+
+		await t.test(
+			"invalid shapes and source keys identify the field without echoing untrusted input",
+			async (t) => {
+				const turn = await start(t, owner, "Who owns the pending lease?");
+				const request = turn.request();
+				const bad = await turn.finish({
+					kind: "answer",
+					text: "",
+					sources: [],
+				});
+				assert.equal(bad.status, 422);
+				assert.deepEqual(await bad.json(), {
+					status: 422,
+					error: "invalid_answer_shape",
+					fields: ["text"],
+				});
+				const facts = await readDeal(request);
+				const unread = await turn.finish(
+					answer(facts.owner, ["invented private text"]),
+				);
+				assert.equal(unread.status, 422);
+				assert.partialDeepStrictEqual(await unread.json(), {
+					error: "unread_record_citation",
+					fields: ["sources.0"],
+				});
+				await finish(turn, answer(facts.owner, [dealSource]));
+			},
+		);
 
 		await t.test("local vendors precede the corporate directory", async (t) => {
 			const turn = await start(t, owner, "Find fabrication vendors.");

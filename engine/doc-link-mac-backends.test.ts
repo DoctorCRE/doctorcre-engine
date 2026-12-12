@@ -391,7 +391,9 @@ test("Codex Doc uses the normal home for chat and refuses unsafe homes for mail"
 	await mkdir(personal, { mode: 0o700 });
 	await mkdir(selected, { mode: 0o700 });
 	await mkdir(configured, { mode: 0o700 });
-	await mkdir(join(directory.path, "public"), { mode: 0o755 });
+	await mkdir(join(directory.path, "public"));
+	// A restrictive umask would otherwise turn this unsafe fixture into a private home.
+	await fs.chmod(join(directory.path, "public"), 0o755);
 	await symlink(personal, alias);
 	await writeFile(join(configured, "config.toml"), "[features]\n");
 	await writeFile(
