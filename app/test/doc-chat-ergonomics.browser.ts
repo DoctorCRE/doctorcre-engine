@@ -841,7 +841,9 @@ for (const theme of ["light", "dark"] as const) {
 }
 
 test("Flag mistake exports just the chosen category and a duplicate code", async (t) => {
-  const { page, errors } = await docPage(t, {});
+  const { page, errors, requests } = await docPage(t, {});
+  const writes = () => requests.filter((request) => !request.startsWith("GET "));
+  const prior = writes();
   const flag = turn(page, "Which example deals are open?").getByRole("button", { name: "Flag mistake" });
   await flag.click();
   const panel = page.getByRole("dialog", { name: "Flag a mistake" });
@@ -859,5 +861,6 @@ test("Flag mistake exports just the chosen category and a duplicate code", async
   assert.match(data, /^\{"version":1,"category":"rent","event":"[0-9a-f]{64}"\}$/);
   assert.match(file.suggestedFilename(), /^doc-mistake-[0-9a-f]{16}\.json$/);
   await expect(panel).toBeHidden();
+  assert.deepEqual(writes(), prior);
   assert.deepEqual(errors, []);
 });
