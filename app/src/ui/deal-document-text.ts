@@ -1,3 +1,4 @@
+import type { ClauseResolution, ContractComparison } from "../../../shared/contract-comparison.ts";
 import type { ClauseAnchor, DocumentClauseContext, DocumentExtraction } from "../../../shared/documents.ts";
 import { readAppResponseJson } from "./failure-report.ts";
 
@@ -721,7 +722,67 @@ type AskDocClauseInput = {
 
 export type EngineRequestFn = (path: string, init?: RequestInit) => Promise<Response>;
 
+function isContractSource(item: unknown) {
+  return (
+    record(item) &&
+    isNonEmptyString(item.label) &&
+    (item.document_id === null || isUuid(item.document_id)) &&
+    (item.extraction_id === null || isUuid(item.extraction_id))
+  );
+}
+
+function isContractComparison(value: unknown): value is ContractComparison {
+  return (
+    record(value) &&
+    isUuid(value.offer_id) &&
+    integer(value.round, 1, 32767) &&
+    isContractSource(value.draft) &&
+    typeof value.can_resolve === "boolean" &&
+    typeof value.transmittal === "string" &&
+    Array.isArray(value.questions) &&
+    value.questions.every(isNonEmptyString) &&
+    Array.isArray(value.unreadable) &&
+    value.unreadable.every(
+      (item: unknown) =>
+        record(item) &&
+        isContractSource(item) &&
+        item.status === "unreadable" &&
+        (item.page === null || integer(item.page, 1, 1000)),
+    ) &&
+    Array.isArray(value.findings) &&
+    value.findings.every(
+      (row: unknown) =>
+        record(row) &&
+        isUuid(row.id) &&
+        isNonEmptyString(row.clause) &&
+        isNonEmptyString(row.impact) &&
+        (row.status === "changed" || row.status === "omitted" || row.status === "added") &&
+        (row.resolution === null || isNonEmptyString(row.resolution)) &&
+        Array.isArray(row.evidence) &&
+        row.evidence.every(
+          (item: unknown) =>
+            record(item) &&
+            isContractSource(item) &&
+            (item.page === null || integer(item.page, 1, 1000)) &&
+            (item.quote === null || isNonEmptyString(item.quote)),
+        ),
+    )
+  );
+}
+
 export type DealClauseCommentsClient = {
+  compareContract(
+    dealId: string,
+    documentId: string,
+    extractionId: string | null,
+    options: { signal: AbortSignal },
+  ): Promise<ContractComparison>;
+  resolveClause(
+    dealId: string,
+    documentId: string,
+    body: ClauseResolution,
+    options: { signal: AbortSignal },
+  ): Promise<void>;
   readExtraction(
     dealId: string,
     documentId: string,
@@ -796,6 +857,24 @@ export function createDealClauseCommentsClient(request: EngineRequestFn): DealCl
         document_id: documentId,
         ...(extractionId ? { extraction_id: extractionId } : {}),
       });
+    },
+    async compareContract(dealId, documentId, extractionId, { signal }) {
+      const query = extractionId ? `?extraction_id=${encodeURIComponent(extractionId)}` : "";
+      const payload = await requestJson(request, `${docBase(dealId, documentId)}/contract-comparison${query}`, {
+        signal,
+      });
+      if (
+        !isContractComparison(payload) ||
+        payload.draft.document_id !== documentId.toLowerCase() ||
+        (extractionId && payload.draft.extraction_id !== extractionId.toLowerCase())
+      ) {
+        throw Error("Invalid contract comparison");
+      }
+      return payload;
+    },
+    async resolveClause(dealId, documentId, body, { signal }) {
+      const payload = await postJson(`${docBase(dealId, documentId)}/contract-comparison/resolve`, body, signal);
+      if (!record(payload) || !isUuid(payload.activity_id)) throw Error("Invalid clause resolution");
     },
     async listComments(dealId, documentId, { signal }) {
       const payload = await requestJson(request, `${docBase(dealId, documentId)}/comments`, { signal });

@@ -336,6 +336,7 @@ function EngineDocumentTextViewer({
             documentId={documentId}
             documentName={filename}
             latestExtractionId={latestExtractionId}
+            activeExtractionId={activeExtraction?.extraction_id ?? null}
             selection={selection}
             client={client}
             onClearSelection={() => {

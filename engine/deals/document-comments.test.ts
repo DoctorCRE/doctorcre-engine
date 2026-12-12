@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
+import type { ContractComparison } from "../../shared/contract-comparison.ts";
 import { docRoutes } from "../doc.ts";
 import { type NextSaveEnv, userStamp } from "../next-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
@@ -1200,4 +1201,232 @@ test("migration add-deal-document-comments.sql is strictly idempotent", async ()
 	} finally {
 		await isolated.cleanup();
 	}
+});
+
+async function contractFixture(pages: string[], kind = "other") {
+	const deal = randomUUID();
+	const property = randomUUID();
+	const offer = randomUUID();
+	const agreed = randomUUID();
+	const prior = randomUUID();
+	const draft = randomUUID();
+	const extraction = randomUUID();
+	const helper = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${helper}', 'person', 'Example Assistant');
+		insert into app_user (id, slug) values ('${helper}', '${helper}'), ('${attorneyId}', 'counsel') on conflict do nothing;
+		insert into property (id, address) values ('${property}', '123 Example Lane');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example ${deal}', '${joeId}');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${attorneyId}', 'attorney');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status, other_terms) values
+			('${offer}', '${deal}', '${property}', 2, '${attorneyId}', 'attorney', now(), 'accepted', 'Assignment: consent permitted'),
+			(gen_random_uuid(), '${deal}', '${property}', 3, '${attorneyId}', 'attorney', now(), 'open', 'Guaranty: unlimited');
+		insert into document_kind (slug, label) values ('amendment','Amendment') on conflict do nothing;
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id) values
+			('${agreed}', '${deal}', 'Terms.pdf', '${agreed}', 'application/pdf', repeat('1',64), 24, 'loi', 1, null),
+			('${prior}', '${deal}', 'Redline.pdf', '${prior}', 'application/pdf', repeat('2',64), 30, '${kind}', 1, null),
+			('${draft}', '${deal}', 'Contract.pdf', '${draft}', 'application/pdf', repeat('3',64), 32, '${kind}', 2, '${prior}');
+		insert into offer_document (offer_id, document_id) values ('${offer}', '${agreed}');
+		insert into document_extraction (document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages) values
+			('${agreed}', '${deal}', now(), 'pdf_text', 'v1', 'v1', 'produced',
+			array['Use: dental' || chr(10) || 'Options: two renewals', 'Guaranty capped at $50,000.' || chr(10) || 'TI: $40/SF' || chr(10) || 'Exclusivity: dental']),
+			('${prior}', '${deal}', now(), 'pdf_text', 'v1', 'v1', 'produced', array['Guaranty capped at $25,000.', 'Delivery: June']);`);
+	await db.query(
+		`insert into document_extraction (id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		 values ($1,$2,$3,now(),'pdf_text','v1','v1',$4,$5)`,
+		[
+			extraction,
+			draft,
+			deal,
+			pages.join("").trim() ? "produced" : "no_text",
+			pages,
+		],
+	);
+	await db.query("commit");
+	const path = `deals/${deal}/documents/${draft}/contract-comparison`;
+	const read = async (user = joe) => {
+		const [status, result] = await save(user, path, {}, "GET");
+		assert.equal(status, 200, JSON.stringify(result));
+		return result as ContractComparison;
+	};
+	return { deal, offer, agreed, prior, draft, extraction, helper, path, read };
+}
+
+test("contract comparison cites the accepted round, prior redline and draft for a missing guaranty cap", async () => {
+	const f = await contractFixture([
+		"Use: medical\nAssignment: prohibited",
+		"Guaranty is unlimited.\nTenant improvements: $20/SF",
+	]);
+	const result = await f.read();
+	assert.equal(result.offer_id, f.offer);
+	assert.equal(result.round, 2);
+	const { findings } = result;
+	assert.deepEqual(findings.map((row) => row.clause).sort(), [
+		"Assignment",
+		"Delivery",
+		"Exclusivity",
+		"Guaranty",
+		"Options",
+		"Tenant improvements",
+		"Use",
+	]);
+	const cap = findings.find((row) => row.clause === "Guaranty");
+	assert.match(cap?.impact ?? "", /cap/i);
+	assert.partialDeepStrictEqual(cap?.evidence, [
+		{ document_id: f.agreed, page: 2, quote: "Guaranty capped at $50,000." },
+		{ document_id: f.prior, page: 1, quote: "Guaranty capped at $25,000." },
+		{
+			document_id: f.draft,
+			extraction_id: f.extraction,
+			page: 2,
+			quote: "Guaranty is unlimited.",
+		},
+	]);
+	assert.equal(
+		findings.find((row) => row.clause === "Exclusivity")?.status,
+		"omitted",
+	);
+	assert.match(result.transmittal, /Terms.pdf.*p\. 2.*50,000/);
+	assert.match(result.transmittal, /Contract.pdf.*p\. 2.*unlimited/);
+	assert.match(result.questions.join("\n"), /Guaranty/);
+	assert.equal(
+		(
+			await save(
+				joe,
+				`${f.path}?extraction_id=${otherDealExtractionId}`,
+				{},
+				"GET",
+			)
+		)[0],
+		404,
+	);
+});
+
+test("contract comparison marks blank and scanned pages unreadable and never infers omission from them", async () => {
+	for (const pages of [
+		["Use: dental", "  ", "[Scanned page]"],
+		["Use: dental", "[Scanned page 2]", "Page 3 of 3"],
+		["", " "],
+	]) {
+		const result = await (await contractFixture(pages)).read();
+		assert.deepEqual(
+			result.unreadable.map((item) => item.page),
+			pages.length === 3 ? [2, 3] : [1, 2],
+		);
+		assert.match(result.transmittal, /unreadable/i);
+		assert.equal(
+			result.findings.some((row) => row.status === "omitted"),
+			false,
+		);
+	}
+});
+
+test("contract comparison keeps silent amendment terms open and compares explicit changes", async () => {
+	const result = await (
+		await contractFixture(["Assignment: prohibited"], "amendment")
+	).read();
+	assert.deepEqual(
+		result.findings.map((row) => row.clause),
+		["Assignment"],
+	);
+});
+
+test("only a partner or this deal's counsel can resolve a contract question for these exact sources", async () => {
+	const f = await contractFixture(["Guaranty is unlimited.\nUse: medical"]);
+	const path = `${f.path}/resolve`;
+	const input = {
+		idempotency_key: randomUUID(),
+		extraction_id: f.extraction,
+		resolution: "Restore the agreed cap.",
+	};
+	assert.equal((await save({ user: f.helper }, path, input))[0], 403);
+	assert.equal(
+		(await save({ job: "mail_capture", for_user: "joe" }, path, input))[0],
+		404,
+	);
+	assert.equal((await f.read({ user: f.helper })).can_resolve, false);
+	const { findings: rows } = await f.read();
+	for (const [actor, clause] of [
+		[joe, "Guaranty"],
+		[{ user: "counsel" }, "Use"],
+	] as const) {
+		const body = {
+			...input,
+			idempotency_key: rows.find((row) => row.clause === clause)?.id,
+		};
+		assert.equal((await save({ user: f.helper }, path, body))[0], 403);
+		assert.equal((await save(actor, path, body))[0], 201);
+		assert.equal((await save(actor, path, body))[1].replayed, true);
+	}
+	const after = await f.read(dell);
+	assert.doesNotMatch(after.questions.join("\n"), /Guaranty|Use/);
+	assert.match(JSON.stringify(after.findings), /Restore the agreed cap/);
+	await db.query(
+		`begin; set local engine.job='old_system'; update document_extraction set pages=array['Use: revised'] where document_id='${f.agreed}'; commit`,
+	);
+	assert.equal(
+		(
+			await save(joe, path, {
+				...input,
+				idempotency_key: rows.find((row) => row.clause === "Options")?.id,
+			})
+		)[0],
+		409,
+	);
+});
+
+test("contract comparison keeps wrapped guaranty limits, ignores identical clauses and cites the pages searched for omissions", async () => {
+	const f = await contractFixture([
+		"Guaranty\nNo cap on liability.",
+		"Purchase price: $500,000.",
+	]);
+	await db.query(`begin; set local engine.job='old_system';
+		update document_extraction set pages=array['Guaranty' || chr(10) || 'Liability capped at $50,000.', 'Purchase price: $500,000.']
+			where document_id='${f.agreed}';
+		update document_extraction set pages=array['Delivery: June'] where document_id='${f.prior}'; commit`);
+	const result = await f.read();
+	assert.match(result.transmittal, /50,000/);
+	assert.match(result.transmittal, /Contract.pdf v2.*pp. 1-2/);
+	assert.doesNotMatch(result.questions.join("\n"), /Purchase price/);
+	assert.match(result.questions.join("\n"), /cap not found/i);
+});
+
+test("contract comparison pins the offer of a signed lease and its previous version after another acceptance", async () => {
+	const f = await contractFixture(["Guaranty is unlimited."]);
+	const lease = randomUUID();
+	const client = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into party (id,kind,name,how_found) values ('${client}','company','Example Occupant','referral');
+		insert into party_role (party_id,role) values ('${client}','client');
+		insert into deal_party (deal_id,party_id,role) values ('${f.deal}','${client}','client');
+		insert into lease (id,deal_id,party_id,property_id)
+			select '${lease}',deal_id,'${client}',property_id from offer where id='${f.offer}';
+		insert into lease_version (lease_id,version,offer_id,document_id,expiration_on) values
+			('${lease}',1,'${f.offer}','${f.prior}','2030-01-01'),
+			('${lease}',2,'${f.offer}','${f.draft}','2031-01-01');
+		update offer set status='superseded' where id='${f.offer}';
+		update offer set status='accepted' where deal_id='${f.deal}' and round=3;
+		commit`);
+	const result = await f.read();
+	assert.equal(result.offer_id, f.offer);
+	assert.match(result.transmittal, /50,000/);
+	const amendment = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+		insert into document (id,deal_id,name,r2_key,content_type,sha256,bytes,kind)
+			values ('${amendment}','${f.deal}','Amendment.pdf','${amendment}','application/pdf',repeat('4',64),25,'amendment');
+		insert into document_extraction (document_id,deal_id,extracted_at,method,extractor_version,text_format_version,status,pages)
+			values ('${amendment}','${f.deal}',now(),'pdf_text','v1','v1','produced',array['Guaranty capped at $90,000.']); commit`);
+	const [status, incoming] = await save(
+		joe,
+		f.path.replace(f.draft, amendment),
+		{},
+		"GET",
+	);
+	assert.equal(status, 200);
+	assert.equal(incoming.round, 3);
+	assert.match(
+		String(incoming.transmittal),
+		/Prior Contract.pdf v2.*unlimited/,
+	);
 });

@@ -455,3 +455,29 @@ test("createDealClauseCommentsClient hits exact Engine 8b4c4a2c routes and paylo
     ],
   );
 });
+
+test("contract comparison binds both reads and final decisions to the displayed extraction", async () => {
+  const signal = new AbortController().signal;
+  const decision = { idempotency_key: KEY_1, extraction_id: EXT_1, resolution: "Restore the cap." };
+  const client = createDealClauseCommentsClient(async (path, init) => {
+    const base = `/api/engine/deals/${DEAL_ID}/documents/${DOC_ID}/contract-comparison`;
+    if (init?.method === "POST") {
+      assert.equal(path, `${base}/resolve`);
+      assert.deepEqual(JSON.parse(String(init.body)), decision);
+      return Response.json({ activity_id: ACTIVITY_1 });
+    }
+    assert.equal(path, `${base}?extraction_id=${EXT_1}`);
+    return Response.json({
+      offer_id: COMMENT_1,
+      round: 2,
+      draft: { label: "Lease v2", document_id: DOC_ID, extraction_id: EXT_2 },
+      findings: [],
+      unreadable: [],
+      questions: [],
+      can_resolve: true,
+      transmittal: "Review this lease.",
+    });
+  });
+  await assert.rejects(client.compareContract(DEAL_ID, DOC_ID, EXT_1, { signal }), /Invalid contract comparison/);
+  await client.resolveClause(DEAL_ID, DOC_ID, decision, { signal });
+});

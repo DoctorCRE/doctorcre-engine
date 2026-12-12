@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import type { ContractComparison } from "../../../shared/contract-comparison.ts";
 import {
   type AvailableDealClauseComment,
   buildClauseAnchor,
@@ -11,6 +12,7 @@ import {
   type DealNoteCitationReceipt,
   type DocClauseTurnReceipt,
   type DocumentClauseContext,
+  dealClauseHref,
   docReviewHref,
   isWellFormedUtf16,
   type ProducedDocumentExtraction,
@@ -102,6 +104,7 @@ export type DealClauseCommentsProps = {
   documentId: string;
   documentName: string;
   latestExtractionId: string | null;
+  activeExtractionId: string | null;
   selection: ClauseAnchor | null;
   client: DealClauseCommentsClient;
   onClearSelection(): void;
@@ -119,6 +122,7 @@ export function DealClauseComments({
   documentId,
   documentName,
   latestExtractionId,
+  activeExtractionId,
   selection,
   client,
   onClearSelection,
@@ -592,6 +596,15 @@ export function DealClauseComments({
         </div>
       )}
 
+      <ContractReview
+        key={JSON.stringify([dealId, documentId, activeExtractionId])}
+        dealId={dealId}
+        documentId={documentId}
+        activeExtractionId={activeExtractionId}
+        client={client}
+        onSessionExpired={expireSession}
+      />
+
       <section className="clause-panel-section" aria-label="Shared clause comments">
         <h3>Shared comments ({comments.length})</h3>
         {comments.length === 0 && loadState === "ready" && (
@@ -849,6 +862,140 @@ export function DealClauseComments({
             Review draft in Doc
           </a>
         </section>
+      )}
+    </section>
+  );
+}
+
+function ContractReview({
+  dealId,
+  documentId,
+  activeExtractionId,
+  client,
+  onSessionExpired,
+}: Pick<DealClauseCommentsProps, "dealId" | "documentId" | "activeExtractionId" | "client" | "onSessionExpired">) {
+  const [review, setReview] = useState<ContractComparison | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function compare(decision?: { id: string; text: string }) {
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setBusy(true);
+    setError("");
+    try {
+      if (decision && activeExtractionId) {
+        await client.resolveClause(
+          dealId,
+          documentId,
+          {
+            idempotency_key: decision.id,
+            extraction_id: activeExtractionId,
+            resolution: decision.text,
+          },
+          { signal },
+        );
+        if (signal.aborted) return;
+      }
+      const result = await client.compareContract(dealId, documentId, activeExtractionId, { signal });
+      if (!signal.aborted) setReview(result);
+    } catch (failure) {
+      if (signal.aborted) return;
+      if (isSessionExpiredError(failure)) return onSessionExpired?.();
+      if (failure instanceof ClauseApiError && failure.status === 409) {
+        setReview(null);
+        setError(decision ? "The comparison changed. Compare again." : "No agreed offer with terms is available.");
+      } else {
+        setError(decision ? "Could not confirm the resolution. Compare again." : "Could not compare this document.");
+      }
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
+  return (
+    <section className="clause-panel-section" aria-label="Contract comparison">
+      <button className="clause-btn" type="button" disabled={busy} onClick={() => void compare()}>
+        Compare with agreed terms
+      </button>
+      {error && (
+        <p role="alert" className="clause-status clause-status-error">
+          {error}
+        </p>
+      )}
+      {review && (
+        <>
+          <h3>
+            {review.draft.label} and agreed offer round {review.round}
+          </h3>
+          <p className="clause-status">Check the original wording. Text matches alone cannot establish agreement.</p>
+          {review.findings.map((item) => (
+            <section className="clause-comment-card" key={item.id}>
+              <h4>
+                {item.clause} ({item.status})
+              </h4>
+              <p className="clause-comment-body">{item.impact}</p>
+              {item.evidence.map((source, index) => (
+                <blockquote
+                  className="clause-quote-box"
+                  key={JSON.stringify([source.document_id, source.page, source.quote, index])}
+                >
+                  {source.document_id && source.extraction_id && source.page ? (
+                    <a href={dealClauseHref(dealId, source.document_id, source.extraction_id, source.page)}>
+                      {source.label} p. {source.page}
+                    </a>
+                  ) : (
+                    source.label
+                  )}
+                  <br />
+                  {source.quote ?? "No matching wording found"}
+                </blockquote>
+              ))}
+              {item.resolution ? (
+                <div>
+                  <strong>Final resolution</strong>
+                  <p className="clause-comment-body">{item.resolution}</p>
+                </div>
+              ) : (
+                review.can_resolve &&
+                activeExtractionId && (
+                  <form
+                    className="clause-field"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const text = validCommentText(String(new FormData(event.currentTarget).get("resolution")));
+                      if (text) void compare({ id: item.id, text });
+                      else setError("Enter a resolution of 1 to 4,000 characters.");
+                    }}
+                  >
+                    <label htmlFor={item.id}>Final resolution for {item.clause}</label>
+                    <textarea id={item.id} name="resolution" required rows={2} disabled={busy} />
+                    <button className="clause-btn" type="submit" disabled={busy}>
+                      Record final resolution
+                    </button>
+                  </form>
+                )
+              )}
+            </section>
+          ))}
+          <h4>Unresolved questions</h4>
+          {review.questions.length ? (
+            <ul>
+              {review.questions.map((question) => (
+                <li key={question}>{question}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="clause-status">No open questions identified.</p>
+          )}
+          <label className="clause-field">
+            Counsel transmittal draft
+            <textarea rows={6} readOnly value={review.transmittal} />
+          </label>
+        </>
       )}
     </section>
   );

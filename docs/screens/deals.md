@@ -106,6 +106,8 @@ A tour shows its date, optional start time, ordered stops and packet notes. A bl
 
 Keep versions and source evidence so a file or lease-term correction can be reviewed against the exact original. An extracted term is proposed until its authority is established.
 
+In the comments pane, **Compare with agreed terms** shows the offer round, prior wording and draft pages behind each question for counsel. Review the source pages before recording a final decision. A partial amendment can leave earlier provisions in force, so silence alone does not establish an omission.
+
 Filed documents precede the drop zone. They show as picture cards by default, each with its name underneath. A card shows the Engine's thumbnail when it sends one, and otherwise a drawn page marked with the file's type. List shows compact rows.
 
 From 1024px Documents is one flush surface and the page never scrolls. One bar holds the heading and the update time. Filed files scroll above a slim drop zone. Filed offer rounds sit beside them on a seam and scroll on their own. With nothing filed, the drop zone takes the room. Searchable files, with an open file's quoted lines, fill the same surface and scroll inside it. A file's text opens at screen height, with its pages and its comments side by side, each scrolling. Offer rounds compare side by side, one term per line, with changed terms marked. Try terms opens the working copy in view below the rounds.

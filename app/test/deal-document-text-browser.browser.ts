@@ -465,6 +465,7 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
           },
         ];
 
+        let resolution: string | null = null;
         const request = async (path: string, init?: RequestInit) => {
           const method = init?.method ?? "GET";
           const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
@@ -492,6 +493,51 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
               extraction_id: ext2,
               pages: [page1Ext2, "Page two exclusivity clause."],
             });
+          }
+          if (path.endsWith(`/contract-comparison?extraction_id=${ext2}`)) {
+            if (resolution)
+              await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+            const draft = { label: "Lease v2", document_id: docId, extraction_id: ext2 };
+            return Response.json({
+              offer_id: partyAtty,
+              round: 2,
+              draft,
+              can_resolve: true,
+              unreadable: [],
+              questions: resolution ? [] : ["Restore the cap?"],
+              transmittal: resolution ? "No open questions." : "Please review the guaranty.",
+              findings: [
+                {
+                  id: ext1,
+                  clause: "Use",
+                  status: "changed",
+                  impact: "Permitted activities",
+                  resolution: null,
+                  evidence: [{ ...draft, page: 1, quote: "Medical use." }],
+                },
+                {
+                  id: commentDellId,
+                  clause: "Guaranty",
+                  status: "changed",
+                  impact: "Cap missing.",
+                  resolution,
+                  evidence: [
+                    {
+                      label: "Agreed round 2",
+                      document_id: null,
+                      extraction_id: null,
+                      page: null,
+                      quote: "Cap of $50,000",
+                    },
+                    { ...draft, page: 2, quote: "Unlimited guaranty" },
+                  ],
+                },
+              ],
+            });
+          }
+          if (path.endsWith("/contract-comparison/resolve") && method === "POST") {
+            resolution = body.resolution;
+            return Response.json({ activity_id: commentDellId });
           }
           if (path.endsWith("/comments") && method === "GET") {
             return Response.json({
@@ -660,6 +706,26 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
     return page;
   }
 
+  await t.test("compare the displayed lease, review evidence and record a final decision", async () => {
+    const page = await openClauseViewer();
+    try {
+      await page.getByRole("button", { name: "Compare with agreed terms" }).click({ timeout: 3000 });
+      await page.getByText("Restore the cap?").waitFor();
+      assert.match(String(await page.getByLabel("Contract comparison").textContent()), /Cap of \$50,000/);
+      assert.equal(await page.getByLabel("Counsel transmittal draft").inputValue(), "Please review the guaranty.");
+      await page.getByRole("link", { name: /Lease v2.*2/ }).waitFor();
+      const other = page.getByLabel("Final resolution for Use");
+      await other.fill("Confirm dental use.");
+      await page.getByLabel("Final resolution for Guaranty").fill("Restore the limit.");
+      await page.locator("form").filter({ hasText: "Final resolution for Guaranty" }).getByRole("button").click();
+      await page.getByText("Restore the limit.", { exact: true }).waitFor();
+      assert.equal(await page.getByText("Restore the cap?").count(), 0);
+      assert.equal(await other.inputValue(), "Confirm dental use.");
+    } finally {
+      await page.close();
+    }
+  });
+
   await t.test(
     "two distinct clauses, astral UTF-16 snapping, author-only edit/delete, extraction reopen, note, Ask Doc, and one pending email draft",
     async () => {
@@ -789,6 +855,8 @@ test("filed clause comments, astral UTF-16 ranges, extraction reopen, note, Ask 
       await t.test(`clause comments fit and axe ${width} ${theme}`, async () => {
         const page = await openClauseViewer({ width, height: 900, theme });
         try {
+          await page.getByRole("button", { name: "Compare with agreed terms" }).click();
+          await page.getByLabel("Counsel transmittal draft").waitFor();
           await page.route("**/fixture-axe.js", (route) =>
             route.fulfill({ contentType: "application/javascript", path: `${root}node_modules/axe-core/axe.min.js` }),
           );

@@ -22,6 +22,11 @@ import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText } from "../request-shape.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
 import { isUuid } from "../uuid.ts";
+import {
+	readContractComparison,
+	resolutionVerb,
+	resolveContractClause,
+} from "./contract-comparison.ts";
 
 const uuid = z
 	.string()
@@ -805,7 +810,39 @@ function defaultDraftBody(
 	return `Please review our comments below:\n\n${sections.join("\n\n")}`;
 }
 
+const resolutionBody = z.strictObject({
+	idempotency_key: uuid,
+	extraction_id: uuid,
+	resolution: commentText,
+});
+const comparisonPath = "/deals/:deal/documents/:document/contract-comparison";
+
 export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
+	.get(comparisonPath, async (c) => {
+		const { deal, document } = c.req.param();
+		const extraction = c.req.query("extraction_id");
+		if (
+			!isUuid(deal) ||
+			!isUuid(document) ||
+			(extraction !== undefined && !isUuid(extraction))
+		)
+			return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(c, "read-deal-document-text", (tx) =>
+			readContractComparison(tx, deal, document, extraction?.toLowerCase()),
+		);
+	})
+	.post(`${comparisonPath}/resolve`, (c) => {
+		const { deal, document } = c.req.param();
+		return answerNextSave(
+			c,
+			resolutionVerb,
+			(body) =>
+				parseBody(resolutionBody, body, isUuid(deal) && isUuid(document)),
+			(tx, input) => resolveContractClause(tx, deal, document, input),
+			201,
+			(input) => ({ ...input, deal_id: deal, document_id: document }),
+		);
+	})
 	.get("/deals/:deal/documents/:document/comments", async (c) => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
 		if (refused) return refuse(c, refused);
