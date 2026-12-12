@@ -68,6 +68,18 @@ function wallTime(timeZone: string) {
 }
 
 const calendarDay = (wall: number) => Math.floor(wall / DAY) * DAY;
+const centralWallTime = wallTime(CENTRAL);
+
+function inOutreachWindow(at: Date) {
+	const local = centralWallTime(at.getTime());
+	const weekday = new Date(local).getUTCDay();
+	const minute = (local - calendarDay(local)) / MINUTE;
+	return (
+		weekday > 0 &&
+		weekday < 6 &&
+		WINDOWS.some(([start, end]) => minute >= start && minute <= end)
+	);
+}
 
 function jitter(key: string) {
 	const width = OUTREACH_GAP_MAX_MINUTES - OUTREACH_GAP_MIN_MINUTES + 1;
@@ -928,17 +940,26 @@ export async function dueOutreach(
 		schema_version: LEAD_OUTREACH_DUE_VERSION,
 		sends: [],
 	} satisfies LeadOutreachDue;
-	if (control.paused || !control.daily_cap) return empty;
+	const now = new Date();
+	if (control.paused || !control.daily_cap || !inOutreachWindow(now))
+		return empty;
+	const at = sql`${now.toISOString()}::timestamptz`;
+	const gapCutoff = new Date(
+		now.getTime() - OUTREACH_GAP_MIN_MINUTES * MINUTE,
+	).toISOString();
 	const { rows } = await sql<LeadOutreachDue["sends"][number]>`
 		with capacity as (
-			select greatest(0, ${control.daily_cap} - count(*)) as available
-			from lead_outreach_send where owner_user_id = ${owner} and sent_at >= ${today} and sent_at < ${tomorrow}
+			select case when max(sent_at) > ${gapCutoff}::timestamptz then 0
+				else greatest(0, ${control.daily_cap} - count(*)) end as available
+			from lead_outreach_send where owner_user_id = ${owner}
+				and sent_at >= date_trunc('day', ${at}, ${CENTRAL})
+				and sent_at < (((${at} at time zone ${CENTRAL})::date + 1)::timestamp at time zone ${CENTRAL})
 		)
 		select s.id, s.enrollment_id, s.step_order, s.owner_user_id, s.recipient_email,
 			s.subject, s.body, s.scheduled_for, s.body_sha256
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
 		join candidate_email_check ch on ch.email = s.recipient_email
-		where s.owner_user_id = ${owner} and s.scheduled_for <= now() and s.status in ('queued', 'dispatched')
+		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
 			and e.status = 'active' and ch.status in ('verified', 'mx_ok')
 			and not exists (select from candidate c where c.id = e.candidate_id and c.status in ('declined', 'suppressed'))
 			and not exists (
