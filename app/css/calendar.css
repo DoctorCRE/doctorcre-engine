@@ -89,11 +89,11 @@
   border-block-start: 1px solid var(--line-1);
 }
 .cal-day + .cal-day { border-inline-start: 1px solid var(--line-1); }
-.cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); --cal-chosen: var(--bg-overlay); }
-:root[data-theme="light"] .cal-grid { --cal-out-month: var(--bg-sheet); --cal-chosen: color-mix(in oklab, var(--bg-sheet) 94%, var(--info)); }
+.cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); --cal-chosen: color-mix(in oklab, var(--bg-overlay) 88%, var(--info)); }
+:root[data-theme="light"] .cal-grid { --cal-out-month: var(--bg-sheet); --cal-chosen: color-mix(in oklab, var(--bg-sheet) 88%, var(--info)); }
 :root[data-theme="light"] .cal-grid .cal-day { border-color: var(--line-2); }
 .cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
-.cal-day[data-out-month="true"] { padding-inline: var(--space-2); background-color: var(--cal-out-month); }
+.cal-day[data-out-month="true"] { padding: var(--space-1) var(--space-2); background-color: var(--cal-out-month); }
 .cal-day[aria-selected="true"] { background-color: var(--cal-chosen); }
 .cal-grid .cal-day-open.v2-day.is-selected { border-radius: 0; box-shadow: none; }
 .cal-day-open.v2-day.is-selected { background-color: var(--cal-chosen); }
@@ -236,9 +236,9 @@
 .cal-day-next { margin-block-start: var(--space-4); }
 .cal-day-next-heading { margin: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
 .cal-day-next > ol { margin: 0; padding: 0; list-style: none; }
-.cal-day-next-row.v2-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; padding-inline: 0; text-align: start; }
+.cal-day-next-row.v2-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; padding: var(--space-1) 0; text-align: start; }
 .cal-day-next-when { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; text-align: end; white-space: pre-line; }
-.cal-day-next-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-day-next-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: break-word; text-wrap: pretty; }
 .cal-pane-status { margin: 0; color: var(--fg-3); }
 .cal-pane-host .v2-pane-band > .cal-pane-heading { display: flex; flex: 1; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); min-inline-size: 0; margin-inline: 0 auto; }
 .cal-pane-heading .v2-pane-title { min-inline-size: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

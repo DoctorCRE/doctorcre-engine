@@ -719,6 +719,31 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     }
   });
 
+  await t.test("out-of-month day numbers share the same vertical baseline as in-month day numbers", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    t.after(() => page.close());
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+    const offsets = await page.evaluate(() =>
+      [...document.querySelectorAll(".cal-week:not(.cal-weekdays)")].flatMap((week) => {
+        const out = week.querySelector('.cal-day[data-out-month="true"] .cal-day-num');
+        const inside = week.querySelector('.cal-day[data-out-month="false"] .cal-day-num');
+        if (!out || !inside) return [];
+        return [Math.abs(out.getBoundingClientRect().top - inside.getBoundingClientRect().top)];
+      }),
+    );
+    assert.ok(offsets.length > 0, "expected weeks mixing out-of-month and in-month days");
+    assert.ok(
+      offsets.every((delta) => delta <= 0.5),
+      `day numbers align across month boundaries: ${JSON.stringify(offsets)}`,
+    );
+    await cellOf(page, "2026-12-04").locator(".cal-day-open").click();
+    const wrap = await page
+      .locator(".cal-day-next-title")
+      .first()
+      .evaluate((el) => getComputedStyle(el).whiteSpace);
+    assert.equal(wrap, "normal", "Coming up titles wrap instead of single-line truncating");
+  });
+
   for (const width of [375, 390, 414]) {
     await t.test(`the phone band has no horizontal overflow at ${width}px`, async (t) => {
       const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });

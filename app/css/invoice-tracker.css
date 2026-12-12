@@ -192,7 +192,7 @@
 }
 .invoice-column-head, .invoice-row.v2-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(76px, 14%) 122px minmax(104px, 12%) minmax(90px, 15%);
+  grid-template-columns: minmax(0, 1fr) minmax(76px, 12%) 122px minmax(96px, 11%) minmax(90px, 14%);
   align-items: center;
   column-gap: var(--space-3);
   padding-inline: var(--space-3);
@@ -229,7 +229,6 @@
 .invoice-row.is-selected::before, .invoice-row.is-selected + .invoice-row::before { content: none; }
 .invoice-row :is(.v2-row-title, .invoice-sub) {
   grid-column: 1;
-  padding-inline-end: var(--space-3);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -304,7 +303,7 @@
 #invoiceDetail #invoiceOpenDeal { min-block-size: max(32px, var(--touch)); }
 #invoiceDetail #invoiceOpenDeal[hidden] { display: none; }
 /* Facts and payment history share one label column, so every value starts on the same rail. */
-#invoiceDetail .v2-pane-facts { grid-template-columns: 112px minmax(0, 1fr); align-items: baseline; }
+#invoiceDetail .v2-pane-facts { grid-template-columns: 136px minmax(0, 1fr); align-items: baseline; }
 #invoicePayment, #invoiceInstallment .commission-installment-form {
   display: grid;
   justify-items: start;
@@ -347,40 +346,32 @@
   .invoice-header-actions > .invoice-tabs { display: none; }
   /* The scope's 2px frame overhangs its 44px slot. */
   .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: calc(var(--space-2) + 2px); min-block-size: 44px; padding-inline: var(--space-4); }
-  /* Local and National accounts take their own line, leaving room for search beside the owner selector. */
+  /* Local and National accounts take their own line, so owner/count and search/Filter each keep full width. */
   .invoices-page #appTabsSlot { flex-basis: 100%; padding-block: 0; }
   #invoicePaneToggle { display: none; }
   /* Its icon lines up with Home's 44px refresh box; the label then starts at the same x. */
   .invoices-page #appStatusLine #appSyncRefresh:not([hidden]) { min-block-size: 44px; padding-inline-start: 10px; }
   .invoices-page #appToolsSlot { flex-basis: 100%; max-block-size: none; }
+  /* Owner and count on the first line; full-width search and Filter on the second. */
   .invoices-page #appToolsSlot > .invoice-controls {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-2);
     padding-block: 0;
   }
   #invoiceOwner { grid-row: 1; grid-column: 1; justify-self: start; flex-wrap: nowrap; }
-  .invoice-search { grid-row: 1; grid-column: 2; }
-  #invoiceFilter { grid-row: 1; grid-column: 3; inline-size: 44px; justify-content: center; }
-  .invoice-search, #invoiceFilter { align-self: stretch; }
-  .invoice-filter-label, #invoiceCount {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    margin: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  #clearInvoiceFilters { grid-row: 2; grid-column: 3; }
+  #invoiceCount { grid-row: 1; grid-column: 2; margin-inline-end: 0; }
+  .invoice-search { grid-row: 2; grid-column: 1; }
+  #invoiceFilter { grid-row: 2; grid-column: 2; }
+  #clearInvoiceFilters { grid-row: 3; grid-column: 2; }
   #appToolsSlot #invoiceFiltered:empty { display: none; }
   #appToolsSlot #invoiceFiltered:not(:empty) {
-    grid-row: 2;
-    grid-column: 1 / span 2;
+    grid-row: 3;
+    grid-column: 1;
   }
   /* Outranks the tools slot's 10rem field cap, so search fills its track up to Filter. */
-  #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 100%; min-block-size: 44px; }
+  #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; min-block-size: 44px; }
   #invoiceOwner .v2-segment, .invoice-tabs .v2-tab, #invoiceFilter, #clearInvoiceFilters { min-inline-size: 44px; min-block-size: 44px; padding-inline: var(--space-2); }
   #invoiceFiltered .v2-chip button { inline-size: 44px; min-block-size: 44px; }
   /* Leave room for the Color Assist ring between the hairlines. */

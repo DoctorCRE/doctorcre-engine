@@ -316,6 +316,35 @@ test("Invoice ledger aligns the square selected row and distinguishes cents", as
     }),
     true,
   );
+  const timelineStep = await page
+    .locator("#invoiceTimeline dt")
+    .last()
+    .evaluate((dt) => ({
+      text: dt.textContent?.trim(),
+      height: dt.getBoundingClientRect().height,
+      line: Number.parseFloat(getComputedStyle(dt).lineHeight),
+    }));
+  assert.equal(timelineStep.text, "Payment received");
+  assert.ok(
+    timelineStep.height <= timelineStep.line + 2,
+    `Payment received stays on one line: ${JSON.stringify(timelineStep)}`,
+  );
+});
+
+test("Invoice ledger at 1440px fits a 38-character deal name without truncation", async (t) => {
+  const tracker = invoiceTrackerFixture(today);
+  const first = tracker.entries[0];
+  assert.ok(first);
+  const longName = "Example Creek Family Dentistry Renewal";
+  first.name = longName;
+  const { browser, page } = await openInvoices(1440, 900, { tracker });
+  t.after(() => browser.close());
+  const title = page.locator("[data-invoice] .v2-row-title", { hasText: longName });
+  const fit = await title.evaluate((node) => ({
+    scrollWidth: node.scrollWidth,
+    clientWidth: node.clientWidth,
+  }));
+  assert.ok(fit.scrollWidth <= fit.clientWidth, `long deal name fits whole: ${JSON.stringify(fit)}`);
 });
 
 test("The youngest aging fill reaches 5:1 contrast on the dark sheet", async (t) => {
@@ -390,21 +419,22 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   const { browser, page } = await openInvoices(390, 844);
   t.after(() => browser.close());
   await capture(page, "invoices-390x844");
-  const [label, aging, search, owner, filter] = await Promise.all(
-    ["#invoiceOwedLabel", "#invoiceAging", "#invoiceSearch", "#invoiceOwner", "#invoiceFilter"].map((id) =>
-      page.locator(id).boundingBox(),
+  const [label, aging, search, owner, filter, count] = await Promise.all(
+    ["#invoiceOwedLabel", "#invoiceAging", "#invoiceSearch", "#invoiceOwner", "#invoiceFilter", "#invoiceCount"].map(
+      (id) => page.locator(id).boundingBox(),
     ),
   );
-  assert.ok(label && aging && search && owner && filter);
-  assert.deepEqual([label.x, aging.x, owner.x], [16, 16, 16]);
-  assert.ok(Math.abs(search.y - owner.y) <= 1);
-  assert.ok(search.x >= owner.x + owner.width && filter.x >= search.x + search.width);
-  assert.equal(filter.width, 44);
+  assert.ok(label && aging && search && owner && filter && count);
+  assert.deepEqual([label.x, aging.x, owner.x, search.x], [16, 16, 16, 16]);
+  assert.ok(Math.abs(count.y + count.height / 2 - (owner.y + owner.height / 2)) <= 2);
+  assert.ok(search.y >= owner.y + owner.height && Math.abs(search.y - filter.y) <= 1);
+  assert.ok(search.width >= 200, `search keeps usable width (${search.width}px)`);
+  assert.ok(filter.x >= search.x + search.width && filter.width >= 44);
   assert.ok(filter.height >= 44 && search.height >= 44);
   assert.equal(await page.getByRole("button", { name: "Filter", exact: true }).count(), 1);
   assert.equal(await page.locator('#invoiceCount[aria-live="polite"]').isVisible(), true);
   const layout = await measure(page);
-  assert.ok(layout.firstRow.top <= 354, `first row starts at ${layout.firstRow.top}px`);
+  assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
   assert.ok(layout.segments.every(({ box }) => box.height >= 44));

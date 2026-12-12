@@ -422,6 +422,23 @@ test("the phone toolbar has an 8px row gap and aligns Display options with Add d
       assert.ok(Math.abs(display.y - filter.y) <= 0.5, "Display and Filter share the second row");
       const rightOffset = display.x + display.width - add.x - add.width;
       assert.ok(Math.abs(rightOffset) <= 0.5, `Display is ${rightOffset}px from the Add deal right edge`);
+      if (width === 390) {
+        // Longer partner labels still keep Display inline with Filter on the second row.
+        await page.evaluate(() => {
+          const segments = [...document.querySelectorAll("#boardChips .v2-segment")];
+          if (segments[1]) segments[1].textContent = "Partner A";
+          if (segments[2]) segments[2].textContent = "Partner B";
+        });
+        const [longFilter, longDisplay] = await Promise.all([
+          page.locator("#dealFilterOpen").boundingBox(),
+          page.locator("#dealDisplayOpen").boundingBox(),
+        ]);
+        assert.ok(longFilter && longDisplay);
+        assert.ok(
+          Math.abs(longDisplay.y - longFilter.y) <= 0.5,
+          `Display stays on Filter row with longer owner names: ${JSON.stringify({ longFilter, longDisplay })}`,
+        );
+      }
     });
 });
 

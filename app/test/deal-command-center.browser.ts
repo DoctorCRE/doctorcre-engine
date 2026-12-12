@@ -1311,6 +1311,14 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
           Math.abs(heading.y + heading.height / 2 - updated.y - updated.height / 2) <= 4,
           JSON.stringify({ heading, updated }),
         );
+        const wrapped = await phases
+          .locator(".dcc-phase-name")
+          .evaluateAll((nodes) =>
+            nodes
+              .filter((node) => node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) + 2)
+              .map((node) => node.textContent),
+          );
+        assert.deepEqual(wrapped, [], "390px phase titles stay on one line");
       }
       const parts = phases.locator(".dcc-phase[data-state=active] .dcc-phase-part");
       await expect(parts).toHaveText([/^Day \d+$/, /^\d+ of \d+ done$/]);
