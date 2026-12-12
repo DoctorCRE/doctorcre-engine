@@ -10,7 +10,11 @@ import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
 import { readFlaggedBoardDeals, readNextBoard } from "./next-board.ts";
-import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
+import {
+	nextDealDetailQuery,
+	readNextDealDetail,
+	readNextDealPage,
+} from "./next-detail.ts";
 import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const { db, setup, cleanup, connectionString, readerUrl, save } = doorTest();
@@ -687,5 +691,149 @@ test("readNextDealDetail filters correspondence by the deal's links without dedu
 		dedupedLinks.map((node) => node["Node Type"]),
 		[],
 		"a union of activity links sorts or hashes every link before activity is read",
+	);
+});
+
+test("the signed-in plan separates diligence decisions, stale proof and conditional placements", async () => {
+	const purchase = randomUUID();
+	const land = randomUUID();
+	const oldFile = randomUUID();
+	const lateFile = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('purchase','Purchase'), ('land','Land'), ('other','Other') on conflict do nothing;
+		select seed_knowledge_workflows();
+		insert into deal (id, kind, name, owner_user_id) values
+			('${purchase}', 'purchase', 'Example purchase', '${joe}'), ('${land}', 'land', 'Example site', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values ('${purchase}', '${client}', 'client'), ('${land}', '${client}', 'client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${purchase}', '2026-01-02', 'due_diligence'), ('${land}', '2026-01-03', 'legal');
+		insert into document_kind (slug, label) values ('other', 'Other') on conflict do nothing;
+		insert into document (id, name, r2_key, deal_id, kind,content_type,sha256,bytes) values
+			('${oldFile}', 'Example agreement', 'example/contract', '${purchase}', 'other','application/pdf',repeat('a',64),12);
+		insert into critical_date (deal_id, kind, due_on, source, document_id) values
+			('${purchase}', 'due_diligence', '2026-04-02', 'Example agreement', '${oldFile}');
+		commit;`);
+	const review = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		assert.ok(result.plan.contract_review);
+		return result.plan.contract_review;
+	};
+	assert.deepEqual((await review(purchase)).steps, []);
+	const workflows = await db.query<{ id: string }>(
+		"select id from workflow where deal_kind in ('purchase','other')",
+	);
+	await db.query(`
+		update playbook_step set owner_role = 'counsel', track = 'alongside', subtasks = array['Example objection review']
+			where todo_key = 'inspections' and workflow_id in (select id from workflow where deal_kind = 'purchase');
+		insert into playbook_step (workflow_id,version,todo_key,phase,position,label,common,track)
+			select id,1,'feasibility','legal',35,'Example conditional site review',true,'conditional' from workflow where deal_kind='other';`);
+	for (const workflow of workflows.rows) await approve(workflow.id, 1);
+	const first = await review(purchase);
+	assert.deepEqual(first.lenders, []);
+	assert.partialDeepStrictEqual(
+		first.steps.find((step) => step.key === "inspections"),
+		{
+			owner_role: "counsel",
+			subtasks: ["Example objection review"],
+			track: "alongside",
+		},
+	);
+	assert.ok(first.steps.some((step) => step.key === "financing_commitment"));
+	assert.equal(
+		first.steps.some((step) => step.key === "feasibility"),
+		false,
+	);
+	assert.partialDeepStrictEqual(first.dates, [
+		{
+			status: "proposed",
+			source: "Example agreement",
+			conflict: false,
+			outdated: false,
+		},
+	]);
+	const site = await review(land);
+	assert.equal(site.kind, "land");
+	assert.ok(
+		site.steps.some(
+			(step) => step.key === "feasibility" && step.track === "conditional",
+		),
+	);
+	assert.equal(
+		site.steps.some((step) => step.key === "entitlements"),
+		false,
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('lender','Lender') on conflict do nothing;
+		insert into deal_party (deal_id, party_id, role) values ('${purchase}', '${listingAgent}', 'lender');
+		insert into document (id,name,r2_key,deal_id,kind,version,supersedes_id,content_type,sha256,bytes) values
+			('${lateFile}','Example amendment','example/amendment','${purchase}','other',2,'${oldFile}','application/pdf',repeat('b',64),12);
+		insert into critical_date (deal_id,kind,due_on,source,document_id) values
+			('${purchase}','due_diligence','2026-04-06','Example revised date','${lateFile}');
+		commit;`);
+	const revised = await review(purchase);
+	assert.deepEqual(revised.lenders, ["Example Owner Co"]);
+	assert.partialDeepStrictEqual(revised.dates, [
+		{ on: "2026-04-02", outdated: true, conflict: true },
+		{ on: "2026-04-06", outdated: false, conflict: true },
+	]);
+	assert.deepEqual(
+		(
+			await db.query("select status from critical_date where deal_id=$1", [
+				purchase,
+			])
+		).rows,
+		[{ status: "proposed" }, { status: "proposed" }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select todo_key from deal_todo_progress where deal_id=$1",
+				[purchase],
+			)
+		).rows,
+		[],
+	);
+});
+
+test("lease improvements and relative rent follow the current lease version without inferring possession", async () => {
+	const leaseId = randomUUID();
+	const leaseDeal = randomUUID();
+	const doc = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id,kind,name,owner_user_id) values ('${leaseDeal}','lease','Example build-out','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${leaseDeal}','${client}','client');
+		insert into deal_property (deal_id,property_id) values ('${leaseDeal}','${property}');
+		insert into document(id,name,r2_key) values ('${doc}','Example signed lease','example/review-lease');
+		insert into lease (id, party_id, property_id, deal_id) values ('${leaseId}', '${client}', '${property}', '${leaseDeal}');
+		insert into lease_version(lease_id,version,document_id,executed_on,expiration_on,ti_per_sf,rent_days_after_delivery)
+			values ('${leaseId}',1,'${doc}','2026-03-01','2031-03-01',36.75,45);
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, leaseDeal, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const review = result.plan.contract_review;
+	assert.ok(review);
+	assert.equal(review.kind, "lease");
+	assert.partialDeepStrictEqual(review.terms, {
+		version: 1,
+		ti_per_sf: 36.75,
+		rent_days_after_delivery: 45,
+		rent_starts_on: null,
+		commencement_on: null,
+	});
+	assert.equal(
+		review.steps.some((step) => step.key === "feasibility"),
+		false,
 	);
 });

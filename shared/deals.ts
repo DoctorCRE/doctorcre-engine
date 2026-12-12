@@ -235,6 +235,45 @@ export type LegacyDealTimeline = DealTimeline & {
 	})[];
 };
 
+export type PlanContractReview = {
+	kind: "purchase" | "land" | "lease";
+	workflow: { id: string; version: number } | null;
+	steps: {
+		key: string;
+		label: string;
+		track: "main" | "alongside" | "conditional";
+		owner_role: string;
+		subtasks: string[];
+	}[];
+	lenders: string[];
+	dates: {
+		id: string;
+		kind: string;
+		label: string;
+		source: string;
+		status: "open" | "proposed";
+		on: string;
+		outdated: boolean;
+		conflict: boolean;
+	}[];
+	terms: {
+		version: number;
+		executed_on: string | null;
+		ti_per_sf: number | null;
+		commencement_on: string | null;
+		rent_starts_on: string | null;
+		rent_days_after_delivery: number | null;
+	} | null;
+	offers: {
+		id: string;
+		round: number;
+		property: string;
+		ti_per_sf: number | null;
+		commencement_on: string | null;
+		commencement_days_after_delivery: number | null;
+	}[];
+};
+
 export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
 		client_phone: NullableText;

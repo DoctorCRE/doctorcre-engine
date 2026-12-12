@@ -125,3 +125,7 @@ The deal page opens the Workflow playbook tab with that deal’s progress and a 
 ### Wiring
 
 Use the [deal read and save implementation](../../engine/deals/) for the current paths and response shapes.
+
+### Contract review on the plan
+
+Open a current purchase, land or lease plan to see its applicable playbook steps, responsibilities, and sourced dates. Separate stale evidence from date conflicts. Confirm financing before assigning lender work. Compare the current allowance with the accepted offer and keep delivery-relative rent separate from a fixed commencement. No dates, payments or obligations change when opening this review.
