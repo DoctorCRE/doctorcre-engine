@@ -420,7 +420,7 @@ export type NationalAccountAddReceipt = NationalAccountOwnerReceipt & {
 	name: string;
 };
 
-export type LocationDeal = {
+type LocationDeal = {
 	deal_id: string;
 	name: string;
 	owner: string;
@@ -431,13 +431,13 @@ export type LocationDeal = {
 	files: string[];
 };
 // One location's part of a brand update. It names nothing of another franchisee.
-export type AccountLocation = {
+type AccountLocation = {
 	location_id: string;
 	name: string;
 	member_since: string;
 	deals: LocationDeal[];
 };
-export type TerritoryOverlap = {
+type TerritoryOverlap = {
 	market_id: string;
 	market: string;
 	location_ids: string[];
