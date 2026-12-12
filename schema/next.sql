@@ -6717,7 +6717,22 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 $$;
 
 revoke execute on function knowledge_shared_evidence_missing(uuid, integer) from public;
-grant execute on function knowledge_shared_evidence_missing(uuid, integer) to engine;
+
+create or replace function require_shared_knowledge_evidence() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if knowledge_shared_evidence_missing(new.item_id, new.version) then
+		raise exception 'Shared knowledge needs evidence both partners can open'
+			using errcode = 'check_violation', constraint = 'knowledge_shared_evidence';
+	end if;
+	return new;
+end $$;
+
+revoke execute on function require_shared_knowledge_evidence() from public;
+
+create or replace trigger require_shared_knowledge_evidence before update on knowledge_revision
+	for each row when (new.status = 'approved' and old.status <> 'approved')
+	execute function require_shared_knowledge_evidence();
 
 create function current_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())
 returns setof knowledge_revision

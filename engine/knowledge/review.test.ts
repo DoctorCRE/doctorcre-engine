@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { z } from "zod";
 import { runNextSave } from "../next-save.ts";
-import { readSchema } from "../test-copy.ts";
+import { approveOnSharedMail, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { recheckFocus, recheckQuestion } from "./refresh.ts";
 import { knowledgeCategoryOf } from "./review.ts";
@@ -1492,11 +1492,13 @@ test("refresh groups due shared facts by dated source, asks a recheck question p
 
 test("a due fact backed by a private email shows its owner the group without the email's title and hides it from the other partner", async () => {
 	const email = await joeOnlyEmail();
-	const { item } = await term({
-		title: "Example evidence-only-for-one term",
-		state: "approved",
-		activity: email,
-	});
+	const { item } = await approveOnSharedMail(db, email, () =>
+		term({
+			title: "Example evidence-only-for-one term",
+			state: "approved",
+			activity: email,
+		}),
+	);
 	const mine = await refresh("joe");
 	const group = mine.groups.find((row) =>
 		row.facts.some((fact) => fact.item_id === item),
@@ -1590,6 +1592,25 @@ test("a shared revision cannot be approved until both partners can see its evide
 		assert.partialDeepStrictEqual(await answer(await approve(user), 422), {
 			error: "knowledge_source_unavailable",
 		});
+	for (const statement of [
+		`select decide_knowledge_revision($1, 1, 'proposed', 'approved',
+			knowledge_business_day(), knowledge_business_day())`,
+		`update knowledge_revision set status = 'approved',
+			effective_on = knowledge_business_day(), last_checked_on = knowledge_business_day()
+		where (item_id, version) = ($1, 1)`,
+	]) {
+		await db.query("begin");
+		try {
+			await db.query("set local role engine");
+			await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+			await assert.rejects(db.query(statement, [item]), {
+				code: "23514",
+				constraint: "knowledge_shared_evidence",
+			});
+		} finally {
+			await db.query("rollback");
+		}
+	}
 	const waiting = await read(
 		detailRead,
 		await request(`${knowledge}/${item}/1`),
@@ -1694,14 +1715,22 @@ test("the shared evidence check installs the same on an upgraded database and re
 	const migration = await readSchema("add-knowledge-shared-evidence-check.sql");
 	const definition = async () => {
 		const { rows } = await db.query<{ definition: string }>(
-			"select pg_get_functiondef('knowledge_shared_evidence_missing(uuid,integer)'::regprocedure) as definition",
+			`select pg_get_functiondef(fn) as definition from unnest(array[
+				'knowledge_shared_evidence_missing(uuid,integer)'::regprocedure,
+				'require_shared_knowledge_evidence()'::regprocedure]) fn
+			union all
+			select pg_get_triggerdef(oid) from pg_trigger
+			where tgname = 'require_shared_knowledge_evidence'`,
 		);
 		return rows;
 	};
 	const fresh = await definition();
-	await db.query(
-		"drop function knowledge_shared_evidence_missing(uuid, integer)",
-	);
+	assert.equal(fresh.length, 3);
+	await db.query(`
+		drop trigger require_shared_knowledge_evidence on knowledge_revision;
+		drop function require_shared_knowledge_evidence();
+		drop function knowledge_shared_evidence_missing(uuid, integer);
+	`);
 	await db.query(migration);
 	await db.query(migration);
 	assert.deepEqual(await definition(), fresh);

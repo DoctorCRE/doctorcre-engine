@@ -12,7 +12,7 @@ import type { NextSaveEnv } from "../next-door.ts";
 import { runNextSave, type Stamp } from "../next-save.ts";
 import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
 import type { DatabaseEnv } from "../reader.ts";
-import { readSchema } from "../test-copy.ts";
+import { approveOnSharedMail, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApp } from "../worker.ts";
 import { playbookSnapshots } from "./snapshots.ts";
@@ -307,7 +307,7 @@ test("a client copy omits private, stale and internal material and keeps the exa
 		"insert into knowledge_source (item_id, version, activity_id) values ($1, 1, $2)",
 		[sourceOnly, activity],
 	);
-	await approve(sourceOnly, 1);
+	await approveOnSharedMail(db, activity, () => approve(sourceOnly, 1));
 	const beforeSourceChange = preview.parse(await post(snapshots, key(), 201));
 	assert.match(beforeSourceChange.content, /111 sq ft/);
 	await db.query("delete from email_mailbox where activity_id = $1", [

@@ -9,7 +9,7 @@ import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readDocFiling } from "./doc-mail.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import { readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, readSchema } from "./test-copy.ts";
 import {
 	claim,
 	cleanup,
@@ -387,10 +387,9 @@ test("an exact-email topic surfaces only accessible approved playbooks and asks 
 	const { credential } = await issue(owner);
 	const first = await knowledgeRevision({ title: "Example alpha" });
 	const second = await knowledgeRevision({ title: "Example beta" });
-	const hidden = await knowledgeRevision({
-		title: "Hidden source",
-		activity: foreignMail,
-	});
+	const hidden = await approveOnSharedMail(db, foreignMail, () =>
+		knowledgeRevision({ title: "Hidden source", activity: foreignMail }),
+	);
 	await knowledgeRevision({ title: "Unapproved choice", approved: false });
 	await knowledgeRevision({ title: "Other topic", topic: "deal_follow_up" });
 	const request = send(credential, await claim(owner));
@@ -1553,7 +1552,9 @@ test("filing resolves the exact pending review and previews the selected open de
 
 test("knowledge search records delivered cards while the exact read creates the citation and version pin", async () => {
 	const title = "Synthetic continuity reference";
-	const item = await knowledgeRevision({ title, activity: mail });
+	const item = await approveOnSharedMail(db, mail, () =>
+		knowledgeRevision({ title, activity: mail }),
+	);
 	const { credential } = await issue(owner);
 	const id = await claim(owner);
 	await db.query(

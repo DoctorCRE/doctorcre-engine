@@ -10,7 +10,6 @@ import type {
 	KnowledgeList,
 	KnowledgeRevision,
 	KnowledgeRevisionDetail,
-	KnowledgeRevisionKey,
 } from "../../shared/knowledge.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
@@ -40,20 +39,6 @@ export function knowledgeSources(
 		.where("source.version", "=", version)
 		.orderBy("source.observed_on", (ob) => ob.desc().nullsLast())
 		.orderBy("source.id");
-}
-
-// A definer check, because the approving partner's own reads hide single-partner sources.
-export async function requireSharedEvidence(
-	tx: Transaction<DB>,
-	{ item_id, version }: KnowledgeRevisionKey,
-) {
-	const {
-		rows: [check],
-	} = await sql<{ missing: boolean }>`
-		select knowledge_shared_evidence_missing(${item_id}::uuid, ${version}) as missing
-	`.execute(tx);
-	if (check?.missing === true)
-		throw new SaveRefusal(new Refusal(422, "knowledge_source_unavailable"));
 }
 
 export type Categorized = Pick<
@@ -570,8 +555,6 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 				const conflict = () =>
 					new SaveRefusal(new Refusal(409, "version_conflict"));
 				if (saved.status !== from) throw conflict();
-				if (request.decision === "approve")
-					await requireSharedEvidence(tx, request);
 				await sql`select decide_knowledge_revision(
 				${request.item_id}::uuid, ${request.version}, ${from}, ${to},
 				${request.effective_on}::date, ${request.last_checked_on}::date
