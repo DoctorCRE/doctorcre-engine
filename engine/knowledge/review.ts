@@ -19,6 +19,7 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { fit, isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { readKnowledgeCoverage } from "./coverage.ts";
 
 export function knowledgeSources(
 	db: Transaction<DB>,
@@ -457,6 +458,12 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 					).map(withCategory),
 				}) satisfies KnowledgeList,
 		);
+	})
+	.get("/knowledge/coverage", (c) => {
+		const invalid = checkFields(new URL(c.req.url).searchParams, []);
+		if (invalid) return refuse(c, invalid);
+		c.header("Cache-Control", "no-store");
+		return answerNextRead(c, "read-knowledge", readKnowledgeCoverage);
 	})
 	.get("/knowledge/stale", async (c) => {
 		const invalid = checkFields(new URL(c.req.url).searchParams, []);

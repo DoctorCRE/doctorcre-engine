@@ -1189,3 +1189,62 @@ for (const [width, theme] of [
     assert.equal(question, 'About "Example metro vacancy note": What changed since last quarter?');
   });
 }
+
+test("shared coverage opens on demand and reports gaps on a phone", async (t) => {
+  const { page, origin } = await openApp(t);
+  await page.goto(`${origin}/knowledge`);
+  await page.getByRole("button", { name: "Coverage", exact: true }).click();
+  const coverage = page.getByRole("region", { name: "Shared coverage" });
+  await coverage.getByText("Deal workflow", { exact: true }).waitFor();
+  await coverage.getByText("No live workflow", { exact: true }).first().waitFor();
+  assert.ok(await page.locator("body").evaluate((node) => node.scrollWidth <= innerWidth));
+  await page.getByRole("button", { name: "All revisions" }).click();
+  assert.equal(await coverage.count(), 0);
+});
+
+test("shared coverage retries the live read and disappears on sign-out", async (t) => {
+  const { page, origin } = await openApp(t, "dark", 1280);
+  let attempts = 0;
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) => route.fulfill({ json: { revisions: [] } }));
+  await page.route("**/api/engine/knowledge/coverage", (route) => {
+    attempts++;
+    return route.fulfill({
+      json:
+        attempts === 1
+          ? {}
+          : {
+              day: "2026-12-11",
+              documents: 2,
+              email_keys: 1,
+              incomplete_email: ["Example email"],
+              topics: [{ topic: "financing", label: "Financing", live: 0, expired: 1, reference: 2, unreviewed: 3 }],
+              branches: [
+                {
+                  selector: "standard",
+                  deal_kind: "lease",
+                  version: 2,
+                  steps: 6,
+                  gates: 3,
+                  no_instructions: ["Example introduction"],
+                  missing_templates: [],
+                },
+              ],
+            },
+    });
+  });
+  await page.goto(`${origin}/knowledge?mode=live`);
+  await page.getByRole("button", { name: "Coverage", exact: true }).click();
+  const area = page.getByRole("region", { name: "Shared coverage" });
+  await area.getByRole("button", { name: "Try again" }).click();
+  await area.getByText("2 reference · 1 expired · 3 unreviewed").waitFor();
+  await area.getByText("Steps without instructions", { exact: false }).click();
+  await area.getByText("Example introduction").waitFor();
+  assert.equal(attempts, 2);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("doctorcre-session-invalidated"));
+  });
+  await area.waitFor({ state: "detached" });
+});
