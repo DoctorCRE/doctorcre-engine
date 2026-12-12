@@ -18,22 +18,11 @@ Public links under `/corridors/<slug>` open the published market page on the inq
 
 ## Inquiry page (public)
 
-Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The form uses one column with the offer label as its heading and the offer's ask below it. The advisory forms show these fields in order.
-
-1. **Your name (required)**
-2. **Email (optional)**
-3. **Phone (optional)**
-4. **Practice name (optional)**
-5. **Practice type (optional)**
-6. **City (optional)**
-7. **When does your lease end? (optional)** with choices Within 12 months, 12–24 months, 24–48 months, More than 48 months, and Not sure.
-8. **Anything we should know? (optional)**
-9. **Where did you first see or hear about us? (optional)** (`heard_about`)
-10. The `sms_opt_in` checkbox starts unchecked. Its label reads "I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)"
+Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The advisory forms put name, email and phone first and explain that either contact method works. **Add practice details (optional)** starts collapsed and opens on refill if it contains a value or error. The optional text consent checkbox stays visible and starts unchecked. To submit with the box checked, enter the phone number to receive texts at or clear the box.
 
 The checklist requires name and email. When configured, a preview of the first page appears above the form. **Add practice details (optional)** reveals phone, practice type, city, lease timing and where the visitor first heard about the brokerage. The section opens automatically on refill if it contains a value or error. The quarterly brief checkbox starts unchecked and stays visible when practice details are collapsed.
 
-The advisory hint below Email and Phone reads "Enter at least one contact method." The Turnstile widget follows the fields. When `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure appears prominently directly above **Send**. The general contact consent line sits below **Send** or **Get the checklist**, beside **Privacy notice**.
+The Turnstile widget follows the fields. When `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure appears prominently directly above the submit button. The general contact consent line sits below it, beside **Privacy notice**. Advisory forms name the action for the offer and give one preparation cue, which also appears on the confirmation page.
 
 On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The checklist thanks page offers **Download the checklist (PDF)** when the hosted HTTPS link is configured. The link opens in a new tab and the page tells the visitor an advisor will follow up by email. When the hub has an active audit link, the checklist confirmation invites visitors whose leases end within 18 months to request an audit and have their lease end and renewal notice dates handy. Thanks pages also offer **Read Before your 15-minute call (PDF)** when configured. They show the brokerage disclosure when configured and omit submitted values.
 
