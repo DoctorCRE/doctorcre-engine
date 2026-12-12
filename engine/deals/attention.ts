@@ -90,12 +90,38 @@ export const unansweredBoardMail = unansweredMail(
 	sql<boolean>`true`,
 );
 
+export const boardPendingSuggestionDays = sql<{ deal_id: string }>`(
+	select deal_id, min(${central(sql`created_at`)}) as oldest_day
+	from proposal where status = 'pending' and deal_id is not null
+	group by deal_id
+)`;
+
 export const attentionFrom = ({
 	lastActivity = sql`(select max(a.happened_at) from activity_about ab
 		join activity a on a.id = ab.activity_id where ab.deal_id = d.id)`,
 	lastPhase = sql`(state.phase_events[1]).happened_at`,
 	unansweredDue = sql`(select min(waiting.due) from (${unansweredDealMail}) waiting)`,
-} = {}) => sql<{ reason: string; since: string } | null>`
+	oldestPendingDay,
+}: {
+	lastActivity?: Expression<unknown>;
+	lastPhase?: Expression<unknown>;
+	unansweredDue?: Expression<unknown>;
+	oldestPendingDay?: Expression<unknown>;
+} = {}) => {
+	const noPendingSuggestion = oldestPendingDay
+		? sql`${oldestPendingDay} is null`
+		: sql`not exists (
+			select from proposal pr where pr.deal_id = d.id and pr.status = 'pending'
+		)`;
+	const suggestionSince = oldestPendingDay
+		? sql`(${oldestPendingDay} + 2)::text
+			where ${oldestPendingDay} + 2 <= days.today`
+		: sql`(min(${central(sql`pr.created_at`)}) + 2)::text
+			from proposal pr
+			where pr.deal_id = d.id and pr.status = 'pending'
+				and ${central(sql`pr.created_at`)} + 2 <= days.today
+			having min(${central(sql`pr.created_at`)}) is not null`;
+	return sql<{ reason: string; since: string } | null>`
 	case when ${activeOpenDeal} then (
 		select jsonb_build_object('reason', hit.reason, 'since', hit.since)
 		from (select ${today} as today) days
@@ -132,21 +158,14 @@ export const attentionFrom = ({
 			where not exists (
 				select from next_step s
 				where s.deal_id = d.id and s.status = 'open' and s.item_title is null
-			) and not exists (
-				select from proposal pr where pr.deal_id = d.id and pr.status = 'pending'
-			)
+			) and ${noPendingSuggestion}
 			union all
 			select 4, ${unansweredReason}::text,
 				waiting.due::text
 			from (select ${unansweredDue} as due) waiting
 			where waiting.due <= days.today
 			union all
-			select 5, 'Suggestion waiting 2d',
-				(min(${central(sql`pr.created_at`)}) + 2)::text
-			from proposal pr
-			where pr.deal_id = d.id and pr.status = 'pending'
-				and ${central(sql`pr.created_at`)} + 2 <= days.today
-			having min(${central(sql`pr.created_at`)}) is not null
+			select 5, 'Suggestion waiting 2d', ${suggestionSince}
 			union all
 			select 6, 'Quiet 14d', (quiet.last_on + 14)::text
 			from (
@@ -168,5 +187,6 @@ export const attentionFrom = ({
 		limit 1
 	) end
 `;
+};
 
 export const dealAttention = attentionFrom();
