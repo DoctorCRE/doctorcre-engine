@@ -1,13 +1,25 @@
-import { type FormEvent, useCallback, useState } from "react";
+import { type FormEvent, type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  ACTION_CHANNELS,
+  EMAIL_CHECK_STATUSES,
   LEAD_PLAY_CATEGORIES,
   LEAD_VERTICALS,
+  LEASE_BUCKETS,
+  LEASE_RENEWAL_WINDOW,
   type LeadHubCategories,
   type LeadPlayCategory,
   type LeadVertical,
 } from "../../../../shared/lead-management-wire.ts";
-import { type Candidate, channelLabels, type LeadClient, playLabels, useLeadRead, verticalLabels } from "./client.ts";
-import { EmailBadge, EnrollmentBadge, LeadActions, ProfileLink } from "./profile-view.tsx";
+import {
+  type Candidate,
+  channelLabels,
+  emailLabels,
+  type LeadClient,
+  playLabels,
+  useLeadRead,
+  verticalLabels,
+} from "./client.ts";
+import { EmailBadge, EnrollmentBadge, LeadActions, LeadProfileScreen, ProfileLink } from "./profile-view.tsx";
 
 type Counts = Pick<LeadHubCategories["categories"][number], "total" | "email_ready" | "walk_in" | "in_sequence">;
 const emptyCounts: Counts = { total: 0, email_ready: 0, walk_in: 0, in_sequence: 0 };
@@ -57,68 +69,203 @@ function groupCandidates(candidates: Candidate[]) {
   return groups;
 }
 
+type ListScope = Extract<Scope, { kind: "list" }>;
+type Filters = Omit<Parameters<LeadClient["candidates"]>[0], "play" | "cursor">;
+
+const leaseLabels = {
+  [LEASE_RENEWAL_WINDOW]: "Under 24 months",
+  "0_12m": "Under 12 months",
+  "12_24m": "12 to 24 months",
+  "24_36m": "24 to 36 months",
+  past_due: "Past due",
+} as const;
+const leaseWindows = [LEASE_RENEWAL_WINDOW, ...LEASE_BUCKETS] as const;
+const leaseMonth = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+
+function appliedFilters(form: FormData): Filters {
+  const text = (name: string) => String(form.get(name) ?? "").trim() || undefined;
+  return {
+    q: text("q"),
+    county: text("county"),
+    vertical: LEAD_VERTICALS.find((value) => value === form.get("vertical")),
+    email_status: EMAIL_CHECK_STATUSES.find((value) => value === form.get("email_status")),
+    action_channel: ACTION_CHANNELS.find((value) => value === form.get("action_channel")),
+    lease_window: leaseWindows.find((value) => value === form.get("lease_window")),
+  };
+}
+
+function FilterSelect({
+  name,
+  label,
+  any,
+  options,
+  initial,
+}: {
+  name: keyof Filters;
+  label: string;
+  any: string;
+  options: Record<string, string>;
+  initial?: string | undefined;
+}) {
+  return (
+    <label>
+      {label}
+      <select className="v2-field" name={name} defaultValue={initial ?? ""}>
+        <option value="">{any}</option>
+        {Object.entries(options).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+type OpenProfile = (id: string, event: MouseEvent<HTMLAnchorElement>) => void;
+
+function ResultsProfile({
+  id,
+  returnPath,
+  client,
+  mode,
+  onSaved,
+}: {
+  id: string;
+  returnPath: string;
+  client: LeadClient;
+  mode: string;
+  onSaved: () => void;
+}) {
+  const back = useRef<HTMLAnchorElement>(null);
+  useLayoutEffect(() => back.current?.focus(), []);
+  return (
+    <>
+      <a
+        ref={back}
+        className="v2-btn v2-btn--quiet"
+        href={returnPath}
+        onClick={(event) => {
+          if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          window.history.back();
+        }}
+      >
+        Back to results
+      </a>
+      <LeadProfileScreen client={client} id={id} mode={mode} onSaved={onSaved} />
+    </>
+  );
+}
+
 function CandidateList({
   client,
   scope,
   onSaved,
   mode,
+  onBack,
+  openProfile,
+  profile,
+  returnPath,
 }: {
   client: LeadClient;
-  scope: Extract<Scope, { kind: "list" }>;
+  scope: ListScope;
   onSaved: () => void;
   mode: string;
+  onBack: () => void;
+  openProfile: OpenProfile;
+  profile: string | null;
+  returnPath: string;
 }) {
-  const [search, setSearch] = useState("");
-  const [channel, setChannel] = useState("");
-  const [cursors, setCursors] = useState<string[]>([]);
+  const { play } = scope;
+  const initial: Filters = {
+    vertical: scope.vertical,
+    lease_window: play === "lease_renewal" ? LEASE_RENEWAL_WINDOW : undefined,
+  };
+  const [{ filters, cursors }, setList] = useState<{ filters: Filters; cursors: string[] }>({
+    filters: initial,
+    cursors: [],
+  });
   const cursor = cursors.at(-1);
-  const { play, vertical } = scope;
   const read = useCallback(
-    (signal: AbortSignal) => {
-      const params = new URLSearchParams();
-      if (play) params.set("play", play);
-      if (play === "lease_renewal") params.set("lease_window", "24m");
-      if (vertical) params.set("vertical", vertical);
-      if (search) params.set("q", search);
-      if (cursor) params.set("cursor", cursor);
-      if (channel) params.set("action_channel", channel);
-      return client.candidates(params, signal);
-    },
-    [client, play, vertical, search, cursor, channel],
+    (signal: AbortSignal) => client.candidates({ play, ...filters, cursor }, signal),
+    [client, play, filters, cursor],
   );
   const { state, refresh } = useLeadRead(read);
 
-  function find(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setSearch(String(form.get("query") ?? "").trim());
-    setChannel(String(form.get("channel") ?? ""));
-    setCursors([]);
+  function saved() {
+    refresh();
+    onSaved();
   }
 
-  return (
+  function find(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setList({ filters: appliedFilters(new FormData(event.currentTarget)), cursors: [] });
+  }
+
+  const active = [
+    filters.q && `Search “${filters.q}”`,
+    filters.county,
+    filters.vertical && verticalLabels[filters.vertical],
+    filters.email_status && emailLabels[filters.email_status],
+    filters.action_channel && channelLabels[filters.action_channel],
+    play === "lease_renewal" && (filters.lease_window ? leaseLabels[filters.lease_window] : "All lease dates"),
+  ].filter(Boolean);
+  const heading = play === "lease_renewal" ? "Lease Renewals" : play ? playLabels[play] : "All Prospects";
+  const results = (
     <>
-      <form className="lead-management-actions" onSubmit={find}>
-        <input
-          className="v2-field"
-          name="query"
-          type="search"
-          aria-label="Search prospects"
-          placeholder="Search prospects"
-          maxLength={200}
-        />
-        <select className="v2-field" name="channel" aria-label="Action channel">
-          <option value="">All action channels</option>
-          {Object.entries(channelLabels).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <button className="v2-btn v2-btn--secondary" type="submit">
-          Filter
+      <div className="lead-management-actions">
+        <button type="button" className="v2-btn v2-btn--quiet" onClick={onBack}>
+          {scope.play === "associate" ? "Associate Doctors" : "Categories"}
         </button>
+        <h2>{heading}</h2>
+      </div>
+      <form
+        className="lead-management-filters"
+        method="post"
+        onSubmit={find}
+        onReset={() => setList({ filters: initial, cursors: [] })}
+      >
+        <label>
+          Search prospects
+          <input className="v2-field" name="q" type="search" autoComplete="off" maxLength={200} />
+        </label>
+        <label>
+          County
+          <input className="v2-field" name="county" type="text" autoComplete="off" />
+        </label>
+        <FilterSelect
+          name="vertical"
+          label="Specialty"
+          any="All specialties"
+          options={verticalLabels}
+          initial={initial.vertical}
+        />
+        <FilterSelect name="email_status" label="Email check" any="All email checks" options={emailLabels} />
+        <FilterSelect name="action_channel" label="Action channel" any="All action channels" options={channelLabels} />
+        {play === "lease_renewal" && (
+          <FilterSelect
+            name="lease_window"
+            label="Lease timing"
+            any="All dates"
+            options={leaseLabels}
+            initial={initial.lease_window}
+          />
+        )}
+        <div className="lead-management-actions">
+          <button className="v2-btn v2-btn--secondary" type="submit">
+            Filter
+          </button>
+          <button className="v2-btn v2-btn--quiet" type="reset">
+            Clear filters
+          </button>
+        </div>
       </form>
+      {active.length > 0 && (
+        <p className="lead-management-muted" aria-live="polite">
+          Showing {active.join(" · ")}
+        </p>
+      )}
       {state.kind === "loading" && <p role="status">Loading prospects…</p>}
       {state.kind === "error" && (
         <p role="alert">
@@ -152,11 +299,25 @@ function CandidateList({
                     {rows.map((candidate) => (
                       <tr key={candidate.id}>
                         <th scope="row">
-                          <ProfileLink id={candidate.id} mode={mode}>
+                          <ProfileLink
+                            id={candidate.id}
+                            mode={mode}
+                            onClick={(event) => openProfile(candidate.id, event)}
+                          >
                             {candidate.name}
                           </ProfileLink>
                           {candidate.practice_name && candidate.practice_name !== candidate.name && (
                             <small>{candidate.practice_name}</small>
+                          )}
+                          {candidate.estimated_lease_on ? (
+                            <small>
+                              Lease estimate{" "}
+                              <time dateTime={candidate.estimated_lease_on}>
+                                {leaseMonth.format(new Date(candidate.estimated_lease_on))}
+                              </time>
+                            </small>
+                          ) : (
+                            candidate.play_category === "lease_renewal" && <small>Lease timing unknown</small>
                           )}
                           <EnrollmentBadge enrollment={candidate.enrolled_by} />
                         </th>
@@ -186,7 +347,11 @@ function CandidateList({
                         </td>
                         <td>
                           <div className="lead-management-row-actions">
-                            <ProfileLink id={candidate.id} mode={mode}>
+                            <ProfileLink
+                              id={candidate.id}
+                              mode={mode}
+                              onClick={(event) => openProfile(candidate.id, event)}
+                            >
                               Open profile
                             </ProfileLink>
                             <LeadActions
@@ -199,10 +364,7 @@ function CandidateList({
                                 party_id: null,
                                 do_not_contact: false,
                               }}
-                              onSaved={() => {
-                                refresh();
-                                onSaved();
-                              }}
+                              onSaved={saved}
                             />
                           </div>
                         </td>
@@ -215,12 +377,13 @@ function CandidateList({
           ) : (
             <p>No prospects match this view.</p>
           )}
-          <div className="lead-management-actions">
+          <nav className="lead-management-actions" aria-label="Prospect pages">
+            <span>Page {cursors.length + 1}</span>
             {cursors.length > 0 && (
               <button
                 type="button"
                 className="v2-btn v2-btn--secondary"
-                onClick={() => setCursors((previous) => previous.slice(0, -1))}
+                onClick={() => setList({ filters, cursors: cursors.slice(0, -1) })}
               >
                 Previous page
               </button>
@@ -231,15 +394,23 @@ function CandidateList({
                 className="v2-btn v2-btn--secondary"
                 onClick={() => {
                   const next = state.data.next_cursor;
-                  if (next) setCursors((previous) => [...previous, next]);
+                  if (next) setList({ filters, cursors: [...cursors, next] });
                 }}
               >
                 Next page
               </button>
             )}
-          </div>
+          </nav>
         </>
       )}
+    </>
+  );
+  return (
+    <>
+      <div className="lead-management-prospects" hidden={profile !== null}>
+        {results}
+      </div>
+      {profile && <ResultsProfile id={profile} client={client} mode={mode} returnPath={returnPath} onSaved={saved} />}
     </>
   );
 }
@@ -247,6 +418,46 @@ function CandidateList({
 export function TilesView({ client, mode }: { client: LeadClient; mode: string }) {
   const [scope, setScope] = useState<Scope>({ kind: "plays" });
   const { state, refresh } = useLeadRead(client.categories);
+  const [profile, setProfile] = useState<string | null>(null);
+  const [returnPath] = useState(() => window.location.pathname + window.location.search);
+  const opener = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    function sync(event: PopStateEvent) {
+      const state = event.state;
+      setProfile(typeof state?.prospectProfile === "string" ? state.prospectProfile : null);
+    }
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!profile) opener.current?.focus();
+  }, [profile]);
+
+  const openProfile: OpenProfile = (id, event) => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    opener.current = event.currentTarget;
+    window.history.pushState({ prospectProfile: id }, "", event.currentTarget.href);
+    setProfile(id);
+  };
+
+  if (scope.kind === "list")
+    return (
+      <CandidateList
+        client={client}
+        scope={scope}
+        onSaved={refresh}
+        mode={mode}
+        onBack={() => setScope({ kind: scope.play === "associate" ? "verticals" : "plays" })}
+        openProfile={openProfile}
+        profile={profile}
+        returnPath={returnPath}
+      />
+    );
+  if (profile)
+    return <ResultsProfile id={profile} client={client} mode={mode} returnPath={returnPath} onSaved={refresh} />;
   if (state.kind === "loading") return <p role="status">Loading categories…</p>;
   if (state.kind === "error")
     return (
@@ -257,25 +468,7 @@ export function TilesView({ client, mode }: { client: LeadClient; mode: string }
         </button>
       </p>
     );
-  const { categories, associate_verticals: verticals } = state.data;
-  if (scope.kind === "list")
-    return (
-      <>
-        <div className="lead-management-actions">
-          <button
-            type="button"
-            className="v2-btn v2-btn--quiet"
-            onClick={() => setScope(scope.vertical ? { kind: "verticals" } : { kind: "plays" })}
-          >
-            {scope.vertical ? "Associate Doctors" : "Categories"}
-          </button>
-          <h2>
-            {scope.vertical ? verticalLabels[scope.vertical] : scope.play ? playLabels[scope.play] : "All Prospects"}
-          </h2>
-        </div>
-        <CandidateList client={client} scope={scope} onSaved={refresh} mode={mode} />
-      </>
-    );
+  const { categories, associate_verticals: verticals, lease_renewal_24m } = state.data;
   if (scope.kind === "verticals")
     return (
       <>
@@ -314,7 +507,7 @@ export function TilesView({ client, mode }: { client: LeadClient; mode: string }
           key={play}
           label={playLabels[play]}
           walkIn={play === "lease_renewal"}
-          counts={categories.find((row) => row.play_category === play)}
+          counts={play === "lease_renewal" ? lease_renewal_24m : categories.find((row) => row.play_category === play)}
           open={() => setScope(play === "associate" ? { kind: "verticals" } : { kind: "list", play })}
         />
       ))}

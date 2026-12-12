@@ -80,6 +80,36 @@ class MailBatchTests(unittest.TestCase):
 
         return Intake(config, state, flush, door, NOW)
 
+    def test_attachment_display_names_keep_source_names_and_keys(self):
+        examples = [
+            ("Example__Lease_Draft.pdf", "Example Lease Draft.pdf"),
+            (" Example _-_ Lease_-_Draft  -  v2.docx ", "Example - Lease - Draft - v2.docx"),
+            ("Example Lease (Draft) - v2.pdf", "Example Lease (Draft) - v2.pdf"),
+            ("Example...Lease__12-10-26_07.23.26.PDF", "Example.Lease 12-10-26 07.23.26.PDF"),
+            (" ___.pdf ", "___.pdf"),
+        ]
+        data = pdf("EXAMPLE LEASE")
+        digest = sha256(data).hexdigest()
+        mail = message("sample-attachments")
+        attachments = [
+            {"id": ident, "message_id": mail["id"], "name": original, "size": len(data),
+             "name_verified": True, "path": f"attachment-{ident}"}
+            for ident, (original, _) in enumerate(examples, 1)
+        ]
+        door = Engine(**{f"/jobs/files/{digest}": {},
+                         "/jobs/attachments": lambda _: Reply(202, {"status": "waiting_for_link"})})
+        worker = self.intake({}, door)
+        worker.attachments(snapshot(mail, attachments=attachments), lambda _: data)
+
+        requests = [request for _, path, request in door.calls if path == "/jobs/attachments"]
+        self.assertEqual([request["name"] for request in requests], [display for _, display in examples])
+        self.assertEqual([request["attachment_key"] for request in requests], ["1", "2", "3", "4", "5"])
+        self.assertEqual([request["idempotency_key"] for request in requests], [
+            key("engine", CONFIG.owner, CONFIG.account, "attachment", mail["message_id"], str(ident), digest)
+            for ident in range(1, 6)
+        ])
+        self.assertEqual([attachment["name"] for attachment in attachments], [original for original, _ in examples])
+
     def test_twenty_emails_overlap_and_flush_once(self):
         joined = Barrier(4, timeout=3)
         threads = set()

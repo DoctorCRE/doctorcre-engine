@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { JsonObject } from "../database.d.ts";
 import { sqlState } from "../failure.ts";
 import type { DB } from "../next-database.d.ts";
+import { openDealsDefinition } from "./open-deals.ts";
 
 export const selectDealPathState = (db: Transaction<DB>) =>
 	db
@@ -76,6 +77,17 @@ const pathDefinitions = {
 	readonly [string, string, string, number, number | null]
 >;
 
+export function pathIncludesDefinition(
+	path: PathKey,
+	definition: DefinitionIdentity,
+) {
+	const [, source, target] = pathDefinitions[path];
+	return definition.kind === "relationship"
+		? definition.key === path
+		: definition.kind === "concept" &&
+				(definition.key === source || definition.key === target);
+}
+
 const selectors: Record<PathKey, JsonObject> = {
 	deal_owner: { field: "owner_user_id" },
 	deal_client: { role: "client" },
@@ -90,7 +102,7 @@ const selectors: Record<PathKey, JsonObject> = {
 type Definition = DefinitionIdentity & { label: string; definition: string };
 type Member = Definition & {
 	read_key: string | null;
-	unit: string | null;
+	metric: unknown;
 	direction: string | null;
 	source_key: string | null;
 	target_key: string | null;
@@ -107,9 +119,15 @@ export type DocPublication = {
 		concepts: Definition[];
 		read_key: string;
 		source: string;
+		target: string;
+		minimum: number;
+		maximum: number | null;
 		selector: JsonObject;
 	}[];
-	metric?: Definition & { version: 1 | 2 };
+	metric?: Definition & { version: 1 | 2 } & Pick<
+			z.infer<typeof openDealsDefinition>,
+			"grain_key" | "date_basis" | "unit" | "scope_definitions" | "empty_result"
+		>;
 };
 
 const definitionOf = ({
@@ -141,13 +159,39 @@ export async function readDocPublication(
 	];
 	const { rows } = await sql<Member>`
 		select m.release_key, m.kind, m.key, m.version, r.label, r.definition,
-			coalesce(rel.read_key, metric.read_key) as read_key, metric.unit,
+			rel.read_key, case when m.kind = 'metric' then to_jsonb(metric) || jsonb_build_object(
+				'release', m.release_key, 'revision', m.version, 'effective_on', r.effective_on,
+				'label', r.label, 'definition', r.definition,
+				'sources', (select jsonb_agg(jsonb_build_object('kind', s.source_kind, 'reference', s.reference))
+					from ontology_source s where (s.kind, s.key, s.version) = (m.kind, m.key, m.version))
+			) end as metric,
 			rel.direction, rel.source_key, rel.target_key, rel.minimum, rel.maximum, rel.selector
 		from ontology_release p join ontology_release_revision m on m.release_key = p.key
 		join ontology_revision r on (r.kind, r.key, r.version) = (m.kind, m.key, m.version)
 		left join ontology_relationship rel on (rel.kind, rel.key, rel.version) = (m.kind, m.key, m.version)
 		left join ontology_metric metric on (metric.kind, metric.key, metric.version) = (m.kind, m.key, m.version)
 		where p.active and ${effective}
+			and not exists (select from ontology_revision retired
+				where (retired.kind, retired.key) = (m.kind, m.key) and retired.version > m.version
+					and retired.status = 'retired' and retired.effective_on <= (now() at time zone 'America/Chicago')::date)
+			and (rel.rule_key is null or exists (
+				select from ontology_release_revision required
+				where required.release_key = p.key and required.kind = 'rule' and required.key = rel.rule_key
+					and not exists (select from ontology_revision retired
+						where retired.kind = 'rule' and retired.key = required.key and retired.version > required.version
+							and retired.status = 'retired' and retired.effective_on <= (now() at time zone 'America/Chicago')::date)
+			))
+			and (m.kind <> 'relationship' or exists (select from ontology_source s
+				where (s.kind, s.key, s.version) = (m.kind, m.key, m.version)
+					and s.source_kind = 'read' and s.reference = rel.read_key))
+			-- These fixed reads implement the original concept identities and role selectors.
+			and (m.kind <> 'concept' or m.version = 1 or (
+				select jsonb_agg(jsonb_build_array(c.visibility, to_jsonb(s) - 'version') order by s.storage_object, s.role_filter)
+				from ontology_storage s join ontology_concept c using (key, version) where s.key = m.key and s.version = m.version
+			) = (
+				select jsonb_agg(jsonb_build_array(c.visibility, to_jsonb(s) - 'version') order by s.storage_object, s.role_filter)
+				from ontology_storage s join ontology_concept c using (key, version) where s.key = m.key and s.version = 1
+			))
 			and ((m.kind = 'concept' and m.key = any(${concepts}::text[]))
 				or (m.kind = 'relationship' and m.key = any(${pathKey.options}::text[]))
 				or (m.kind = 'metric' and m.key = 'open_deals'))
@@ -186,20 +230,33 @@ export async function readDocPublication(
 						concepts: endpoints,
 						read_key,
 						source,
+						target,
+						minimum,
+						maximum,
 						selector: row.selector,
 					},
 				]
 			: [];
 	});
-	const metric = rows.find((row) => row.kind === "metric");
+	const member = rows.find((row) => row.kind === "metric");
+	const metric = openDealsDefinition.safeParse(member?.metric).data;
 	return {
 		release_key,
 		paths,
-		...(metric &&
-			metric.read_key === "open_deals.v1" &&
-			metric.unit === "deals" &&
-			(metric.version === 1 || metric.version === 2) && {
-				metric: { ...definitionOf(metric), version: metric.version },
+		...(member &&
+			metric &&
+			rows.some(
+				(row) => row.kind === "concept" && row.key === metric.grain_key,
+			) && {
+				metric: {
+					...definitionOf(member),
+					version: metric.revision,
+					grain_key: metric.grain_key,
+					unit: metric.unit,
+					date_basis: metric.date_basis,
+					scope_definitions: metric.scope_definitions,
+					empty_result: metric.empty_result,
+				},
 			}),
 	};
 }

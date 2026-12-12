@@ -242,6 +242,45 @@ const ownerB = { id: id(2), slug: "partner_b", name: "Example Partner B" };
 const ownerC = { id: id(14), slug: "partner_c", name: "Example Partner C" };
 const company = { id: id(3), slug: null, name: "Example Dental" };
 
+test("the weekly queue omits an attribution-only anchor while its inquiry link still redirects", async () => {
+	const week = "2099-03-02";
+	const destination = "https://example.test/inquire/anchor1";
+	await db.query(`
+		begin;
+		set local engine.job = 'intake';
+		insert into post (id, social_account_id, platform, format, scheduled_at, status)
+		values ('${id(101)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted'),
+			('${id(102)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted'),
+			('${id(103)}', '${id(5)}', 'linkedin', 'photo_set', '${week} 18:00+00', 'drafted'),
+			('${id(104)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted'),
+			('${id(105)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted');
+		insert into post_text (post_id, version, body) values ('${id(102)}', 1, 'Example caption');
+		insert into document (id, name, content_type, r2_key)
+		values ('${id(106)}', 'example-cancelled.png', 'image/png', '${id(106)}');
+		insert into post_media (post_id, format, position, document_id, content_type)
+		values ('${id(103)}', 'photo_set', 1, '${id(106)}', 'image/png');
+		update post set status = 'cancelled', reason = 'Example cancellation'
+		where id in ('${id(101)}', '${id(102)}', '${id(103)}', '${id(104)}', '${id(105)}');
+		set local engine.job = '';
+		set local engine.user_id = '${id(1)}';
+		insert into post_review (post_id, outcome) values ('${id(104)}', 'cancelled');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('anchor1', '${id(101)}', '${destination}', 'lease_timeline_audit'),
+			('anchor2', '${id(102)}', 'https://example.test/inquire/anchor2', 'lease_timeline_audit'),
+			('anchor3', '${id(103)}', 'https://example.test/inquire/anchor3', 'lease_timeline_audit'),
+			('anchor4', '${id(104)}', 'https://example.test/inquire/anchor4', 'lease_timeline_audit');
+		commit;
+	`);
+	const { posts } = await queue("partner_a", week);
+	assert.deepEqual(
+		posts.map(({ id }) => id),
+		[102, 103, 104, 105].map(id),
+	);
+	const link = await app.request("/go/anchor1", {}, bindings);
+	assert.equal(link.status, 302);
+	assert.equal(link.headers.get("location"), destination);
+});
+
 test("the queue names three partners and the shared company, with the signed-in partner first", async () => {
 	const { partners, accounts, posts, linkedin_day_7 } =
 		await queue("partner_c");

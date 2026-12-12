@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { readNextBoardWithHeadline } from "../deals/next-board.ts";
+import { selectOpenClientDeals } from "../deals/next-read.ts";
 import { readDocMetric } from "../doc-ontology.ts";
-import { nextPartnerRead } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
+import { readDocPublication } from "./connections.ts";
 import { openDealsScope } from "./open-deals.ts";
 
-const { db, setup, cleanup, save, readerUrl } = doorTest();
+const { db, setup, cleanup, save, readerUrl, writerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const joe = { user: "joe" };
@@ -135,6 +138,13 @@ test("Local Deals, Home and National Accounts reproduce their open and parked co
 		},
 	];
 	const dayBefore = await centralDay();
+	const publication = await nextTransaction(
+		writerUrl,
+		"job",
+		readDocPublication,
+	);
+	const definition = publication?.metric;
+	assert.ok(definition);
 	for (const { surface, count, parked, scope, params } of cases) {
 		const [status, { business_day, ...answer }] = await save(
 			dell,
@@ -160,21 +170,14 @@ test("Local Deals, Home and National Accounts reproduce their open and parked co
 			typeof business_day === "string" &&
 				(business_day === dayBefore || business_day === (await centralDay())),
 		);
-		const doc = await nextPartnerRead(readerUrl, "dell", (db) =>
-			readDocMetric(
-				db,
-				{
-					release_key: "open-deals-1",
-					kind: "metric",
-					key: "open_deals",
-					version: 1,
-					label: "Open deals",
-					definition: "Example count definition.",
-				},
-				"open_deals",
-				openDealsScope.parse({ surface, ...scope }),
-			),
-		);
+		const input = openDealsScope.parse({ surface, ...scope });
+		const doc: Awaited<ReturnType<typeof readDocMetric>> =
+			await nextPartnerRead(
+				readerUrl,
+				"dell",
+				(db): ReturnType<typeof readDocMetric> =>
+					readDocMetric(db, definition, "open_deals", input),
+			);
 		if (
 			surface === "national_accounts" &&
 			"account_client_id" in scope &&
@@ -244,30 +247,58 @@ test("both reads report unavailable when no definition is active", async () => {
 	}
 });
 
-test("Local Deals excludes a parked imported deal whose phase resolves to Closed", async () => {
+test("every scope excludes imported terminal phases from both counts", async () => {
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
-		insert into phase (slug, label) values ('Closed', 'Example imported closed');
+		insert into phase (slug, label) values ('Closed', 'Example imported closed'),
+			('DEAD', 'Example imported dead'), ('Invoiced', 'Example imported invoiced');
 		insert into imported_deal_board (deal_id, phase, phase_at)
-			values ('${id(13)}', 'Closed', '2020-01-02');
+			values ('${id(13)}', 'Closed', '2020-01-02'),
+				('${id(10)}', 'DEAD', '2020-01-02'),
+				('${id(14)}', 'Invoiced', '2020-01-02');
 		commit;
 	`);
 	try {
-		const [status, count] = await save(
-			joe,
-			`${countDoor}?surface=local_deals`,
-			{},
-			"GET",
+		const counts = await Promise.all(
+			["local_deals", "home", "national_accounts"].map(async (surface) => {
+				const [status, result] = await save(
+					joe,
+					`${countDoor}?surface=${surface}`,
+					{},
+					"GET",
+				);
+				assert.equal(status, 200);
+				return [result.count, result.parked_count];
+			}),
 		);
-		assert.equal(status, 200);
-		assert.deepEqual([count.count, count.parked_count], [2, 0]);
+		assert.deepEqual(counts, [
+			[1, 0],
+			[2, 0],
+			[0, 0],
+		]);
+		const { board, headline } = await nextPartnerRead(readerUrl, "joe", (db) =>
+			readNextBoardWithHeadline(db, {
+				partner: "joe",
+				workspace: "team",
+				account_client_id: null,
+			}),
+		);
+		assert.deepEqual(headline, { count: 1, parked_count: 0 });
+		assert.equal(board.accounts[0]?.open_deals, 0);
+		const open = await nextPartnerRead(readerUrl, "joe", (db) =>
+			selectOpenClientDeals(db).execute(),
+		);
+		assert.deepEqual(
+			open.map(({ id }) => id),
+			[id(11)],
+		);
 	} finally {
 		await db.query(`
 			begin;
 			set local engine.job = 'old_system';
-			delete from imported_deal_board where deal_id = '${id(13)}';
-			delete from phase where slug = 'Closed';
+			delete from imported_deal_board where phase in ('Closed', 'DEAD', 'Invoiced');
+			delete from phase where slug in ('Closed', 'DEAD', 'Invoiced');
 			commit;
 		`);
 	}

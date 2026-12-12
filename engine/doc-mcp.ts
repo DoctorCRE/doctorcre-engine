@@ -73,8 +73,12 @@ export async function docMcp(
 						owner,
 						claim,
 						reader.connectionString,
-						async (server, _timeout, hasQuestionFiles, markToolCall) => {
-							if (await docLocalToolReady(tx))
+						async (
+							server,
+							_timeout,
+							{ hasQuestionFiles, readOnly, markToolCall },
+						) => {
+							if (!readOnly && (await docLocalToolReady(tx)))
 								server.registerTool(
 									"propose_local_file",
 									{

@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectInvoices, invoiceSummary, validInvoiceTracker, invoiceHref } from '../js/invoice-tracker-model.js';
+import { daysPastDue, projectInvoices, invoiceSummary, validInvoiceTracker, invoiceHref } from '../js/invoice-tracker-model.js';
 import { invoiceTrackerFixture, createInvoiceFixture } from '../js/invoice-tracker-fixture.js';
 import { createLiveClient } from '../js/live-client.js';
 import { readHomeDashboard } from '../js/home-dashboard-model.js';
 
 const today='2026-10-02';
 const payload=()=>invoiceTrackerFixture(today);
+test('due dates count calendar days before, on, and after today', () => {
+ for (const [due_on, days] of [['2026-09-01', 31], [today, 0], ['2026-10-04', -2], [null, null]]) {
+  assert.equal(daysPastDue({ due_on }, today), days);
+ }
+});
 test('aging buckets retain unknown amounts separately from confirmed zero',()=>{
  const data=payload();data.entries=[{...data.entries[0],gross_amount:null},{...data.entries[1],gross_amount:'0'}];
  const summary=invoiceSummary(projectInvoices(data,{today}));
