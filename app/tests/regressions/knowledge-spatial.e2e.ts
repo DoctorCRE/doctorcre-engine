@@ -695,8 +695,9 @@ function knowledgePhone(browser: Browser) {
     const covers = [...document.querySelectorAll(".app-layout-bottom, nav[aria-label]")]
       .filter((node) => getComputedStyle(node).position === "fixed")
       .map((node) => node.getBoundingClientRect().top);
-    const search = tabs?.querySelector(".knowledge-search input")?.getBoundingClientRect() ?? new DOMRect();
-    const count = tabs?.querySelector(".knowledge-count")?.getBoundingClientRect() ?? new DOMRect();
+    const bar = main?.querySelector(".knowledge-bar") ?? tabs;
+    const search = bar?.querySelector(".knowledge-search input")?.getBoundingClientRect() ?? new DOMRect();
+    const count = bar?.querySelector(".knowledge-count")?.getBoundingClientRect() ?? new DOMRect();
     const coarse = matchMedia("(pointer: coarse)").matches;
     const controls = [
       ...(tabs?.querySelectorAll("button, input, select") ?? []),
