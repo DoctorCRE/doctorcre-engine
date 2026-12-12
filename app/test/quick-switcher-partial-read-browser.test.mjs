@@ -37,15 +37,50 @@ async function open(page, payload, mode = 'resolved') {
   }, { payload, mode });
   await page.getByRole('combobox').waitFor();
 }
+test('partial publications keep matches and report pending and failed sources together', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(server.url);
+  await page.getByRole('button', { name: 'Quick switcher' }).waitFor();
+  await page.evaluate(async board => {
+    const { openQuickSwitcher } = await import('/js/ui-quick-switcher.generated.js');
+    openQuickSwitcher({
+      opener: document.querySelector('.quick-switcher-toggle'),
+      pages: [{ label: 'Calendar', href: '/calendar' }],
+      read: publish => {
+        publish({ board, network: undefined, inbox: undefined });
+        return new Promise(resolve => { window.finishRead = resolve; });
+      },
+    });
+  }, board);
+  const switcher = page.getByRole('dialog', { name: 'Quick switcher' });
+  const input = switcher.getByRole('combobox');
+  await input.fill('Valid');
+  await switcher.getByRole('option', { name: 'Valid Deal Deal' }).waitFor();
+  await input.fill('unknown');
+  await switcher.getByRole('status').filter({ hasText: 'Loading…' }).waitFor({ timeout: 2000 });
+  assert.equal(await switcher.getByText(/No matches/).count(), 0);
+
+  await page.evaluate(board => window.finishRead({ board, network: null, inbox: null }), board);
+  const status = switcher.getByRole('status');
+  await status.filter({ hasText: 'Contacts and Home tasks unavailable.' }).waitFor({ timeout: 2000 });
+  assert.equal(await status.count(), 1);
+  assert.equal(await switcher.getByText(/No matches/).count(), 0);
+  await input.fill('Valid');
+  await switcher.getByRole('option', { name: 'Valid Deal Deal' }).waitFor();
+  await switcher.getByRole('option', { name: 'Valid Task · Valid Deal Task' }).waitFor();
+});
+
 for (const [name, payload, message, labels] of [
-  ['partial-board', { board, network: { nodes: null } }, 'Contacts unavailable. Deals, tasks and pages are still available.', ['Valid DealDeal', 'Valid Task · Valid DealTask']],
-  ['partial-contacts', { board: null, network }, 'Deals unavailable. Contacts and pages are still available.', ['Valid ContactContact']],
-  ['pages-only', { board: null, network: null }, 'Deals and contacts unavailable. Pages are still available.', []],
+  ['partial-board', { board, network: { nodes: null } }, 'Contacts unavailable.', ['Valid DealDeal', 'Valid Task · Valid DealTask']],
+  ['partial-contacts', { board: null, network }, 'Deals unavailable.', ['Valid ContactContact']],
+  ['pages-only', { board: null, network: null }, 'Deals and contacts unavailable.', []],
   ['full', { board, network }, null, ['Valid DealDeal', 'Valid Task · Valid DealTask', 'Valid ContactContact']],
-  ['malformed contact rejects whole section', { board, network: { nodes: [...network.nodes, { name: 'No identity', kind: 'contact' }] } }, 'Contacts unavailable. Deals, tasks and pages are still available.', ['Valid DealDeal', 'Valid Task · Valid DealTask']],
-  ['malformed board rejects whole section', { board: { deals: [...board.deals, { name: 'No identity' }] }, network }, 'Deals unavailable. Contacts and pages are still available.', ['Valid ContactContact']],
-  ['task without producer item_id never guesses a card', { board: { deals: [{ ...board.deals[0], open_actions: [{ id: '33333333-3333-4333-8333-333333333333', description: 'No canonical identity' }] }] }, network }, 'Deals unavailable. Contacts and pages are still available.', ['Valid ContactContact']],
-  ['malformed task rejects whole board', { board: { deals: [{ ...board.deals[0], open_actions: [{ description: 'No identity' }] }] }, network }, 'Deals unavailable. Contacts and pages are still available.', ['Valid ContactContact']],
+  ['malformed contact rejects whole section', { board, network: { nodes: [...network.nodes, { name: 'No identity', kind: 'contact' }] } }, 'Contacts unavailable.', ['Valid DealDeal', 'Valid Task · Valid DealTask']],
+  ['malformed board rejects whole section', { board: { deals: [...board.deals, { name: 'No identity' }] }, network }, 'Deals unavailable.', ['Valid ContactContact']],
+  ['task without producer item_id never guesses a card', { board: { deals: [{ ...board.deals[0], open_actions: [{ id: '33333333-3333-4333-8333-333333333333', description: 'No canonical identity' }] }] }, network }, 'Deals unavailable.', ['Valid ContactContact']],
+  ['malformed task rejects whole board', { board: { deals: [{ ...board.deals[0], open_actions: [{ description: 'No identity' }] }] }, network }, 'Deals unavailable.', ['Valid ContactContact']],
 ]) test(name, async () => {
   const browser = await chromium.launch();
   try {
@@ -188,9 +223,9 @@ async function shell(page, modes = {}) {
   return { reads, held };
 }
 const messages = {
-  board: 'Contacts unavailable. Deals, tasks and pages are still available.',
-  contacts: 'Deals unavailable. Contacts and pages are still available.',
-  none: 'Deals and contacts unavailable. Pages are still available.',
+  board: 'Contacts unavailable.',
+  contacts: 'Deals unavailable.',
+  none: 'Deals and contacts unavailable.',
 };
 async function status(page, message) {
   await page.locator('[data-quick-switcher] [role="status"]').filter({ hasText: message }).waitFor({ timeout: 15000 });
@@ -249,14 +284,12 @@ test('shell keeps pages and Retry when both sources fail, empty is successful', 
     });
     const retry = page.getByRole('button', { name: 'Retry', exact: true });
     await retry.click();
-    // The contacts failure can show this status while the board read is pending.
-    await status(page, messages.board);
+    await status(page, /Loading….*Contacts unavailable/);
     await page.getByRole('button', { name: 'Deals', exact: true }).click();
     releaseBoard.resolve();
     await page.getByRole('option', { name: 'Transport Deal Deal', exact: true }).waitFor();
     assert.deepEqual(reads, { board: 2, contacts: 2 });
 
-    // Let the empty board publish on its own so "0 results" confirms admission.
     modes.board = 'empty';
     await page.route('**/api/v1/business/relationships?contract=relationship-network.v1', async route => {
       await releaseOtherSources.promise;
@@ -267,9 +300,8 @@ test('shell keeps pages and Retry when both sources fail, empty is successful', 
       return route.fallback();
     });
     await retry.click();
-    await status(page, /^0 results$/);
     releaseOtherSources.resolve();
-    await status(page, messages.board);
+    await status(page, /No matches/);
     assert.equal(await page.getByRole('option').count(), 0);
     assert.deepEqual(reads, { board: 3, contacts: 3 });
   } finally {

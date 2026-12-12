@@ -534,6 +534,7 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 		};
 		can_approve: boolean;
 		ads: ListedAd[];
+		inquiry_offers: { slug: string; label: string }[];
 		promotable_posts: {
 			id: string;
 			handle: string;
@@ -604,6 +605,8 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 		) as month,
 		(select is_account_partner from app_user where id = ${viewer}) as can_approve,
 		(select coalesce(jsonb_agg(card order by created_at desc, id), '[]') from ad_cards) as ads,
+		(select coalesce(jsonb_agg(jsonb_build_object('slug', slug, 'label', label) order by label), '[]')
+			from inquiry_offer where active) as inquiry_offers,
 		(select coalesce(jsonb_agg(promotable order by published_at desc, id), '[]') from promotable) as promotable_posts
 		from calendar c left join ad_spend_ceiling ceiling on ceiling.month = c.first_day
 	`.execute(db);

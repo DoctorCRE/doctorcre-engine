@@ -1,11 +1,9 @@
-import { isoTimestamp } from "./business-date.js";
-import { formatClock } from "./visual-system.js";
+import { BUSINESS_TIME_ZONE, isoTimestamp, meetingTime, parseTimestamp } from "./business-date.js";
 
 /** The one sentence any refusal becomes, whatever the server said. */
 export const REFUSAL_SENTENCE = "Temporarily unavailable";
 
 export const APP_READ_ID = "app";
-const APP_READ_LABEL = "app";
 const APP_REFUSAL_SENTENCE = "the app did not answer";
 
 export const SNAPSHOT_KEY = "doctorcre.status-snapshot.v1";
@@ -31,17 +29,20 @@ export const PROVIDER_LINKS = Object.freeze([
 const ACTION_PROVIDERS = "Check the provider status pages below.";
 
 const answered = (read) => read?.state === "read";
+const statusClock = (value) => Number.isFinite(parseTimestamp(value)) ? meetingTime(value, BUSINESS_TIME_ZONE) : null;
 
-export function appChip(release) {
-  const clock = answered(release) ? formatClock(release.observed_at) : null;
-  if (clock) return { id: APP_READ_ID, name: APP_READ_LABEL, state: "read", text: `${APP_READ_LABEL}: updated ${clock}` };
-  const reason = answered(release) ? "the read carried no readable time" : APP_REFUSAL_SENTENCE;
-  return { id: APP_READ_ID, name: APP_READ_LABEL, state: "unknown", reason, text: `${APP_READ_LABEL}: unknown (${reason})` };
+export function appCheckText(release) {
+  if (release?.state === "pending") return "";
+  const clock = answered(release) ? statusClock(release.observed_at) : null;
+  return clock ? `Checked ${clock}` : "Check time unavailable";
 }
 
 export function statusHeadline({ release, snapshot = null }) {
+  if (release?.state === "pending") {
+    return { scenario: 0, headline: "Updating…", action: "", lastKnown: false };
+  }
   if (answered(release)) {
-    return { scenario: 1, headline: "DoctorCRE is available.", action: "Nothing to do.", lastKnown: false };
+    return { scenario: 1, headline: "DoctorCRE is available.", action: "", lastKnown: false };
   }
   const savedAt = snapshot?.saved_at;
   return {
@@ -49,8 +50,7 @@ export function statusHeadline({ release, snapshot = null }) {
     headline: "The DoctorCRE app itself did not answer.",
     action: ACTION_PROVIDERS,
     lastKnown: Boolean(savedAt),
-    lastKnownTitle: "Last known",
-    lastKnownAsOf: savedAt ? `as of ${formatClock(savedAt)}` : null,
+    lastKnownAsOf: savedAt ? `as of ${statusClock(savedAt)}` : null,
   };
 }
 
@@ -87,7 +87,7 @@ export function readSnapshot(storage) {
     if (typeof raw !== "string" || raw.length === 0) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || parsed.schema !== SNAPSHOT_SCHEMA) return null;
-    if (typeof parsed.saved_at !== "string" || !formatClock(parsed.saved_at)) return null;
+    if (typeof parsed.saved_at !== "string" || !Number.isFinite(parseTimestamp(parsed.saved_at))) return null;
     if (!Array.isArray(parsed.reads)) return null;
     const reads = parsed.reads
       .filter((row) => row && typeof row === "object" && row.id === APP_READ_ID)

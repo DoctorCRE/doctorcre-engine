@@ -46,8 +46,12 @@ function mountAppStatus(section: HTMLElement) {
   const detail = section.querySelector<HTMLElement>("#appStatusDetail");
   const button = section.querySelector<HTMLButtonElement>("#appStatusRefresh");
   if (!headline || !detail || !button) return;
+  const glyph = section.ownerDocument.createElement("span");
+  glyph.className = "v2-status-glyph";
+  glyph.setAttribute("aria-hidden", "true");
   const refresh = async () => {
     button.disabled = true;
+    delete headline.dataset.status;
     headline.textContent = "Updating…";
     const [model, { BUSINESS_TIME_ZONE }]: [StatusModel, BusinessDate] = await Promise.all([
       sibling("./status-model.js"),
@@ -62,18 +66,24 @@ function mountAppStatus(section: HTMLElement) {
         ...options,
       }).format(new Date(iso));
     const release = await readRelease(model.REFUSAL_SENTENCE);
-    headline.textContent = model.statusHeadline({ release }).headline;
+    headline.dataset.status = release.state === "read" ? "ok" : "warn";
+    headline.replaceChildren(glyph, model.statusHeadline({ release }).headline);
     if (release.state !== "read") {
       detail.textContent = "App build unknown";
     } else {
       const { build, environment, updatedAt } = releaseFacts(release.payload);
       const stamp = (iso: string) =>
         central(iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-      detail.textContent = [
+      const facts = [
         build && environment ? `App build ${build} · ${environment}` : "App build unknown",
         updatedAt ? `Updated ${stamp(updatedAt)}` : "Release time unavailable",
         `Checked ${central(release.observed_at, {})}`,
-      ].join(" · ");
+      ].map((fact) => {
+        const group = section.ownerDocument.createElement("span");
+        group.textContent = fact;
+        return group;
+      });
+      detail.replaceChildren(...facts);
     }
     button.disabled = false;
   };

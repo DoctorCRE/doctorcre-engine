@@ -10,7 +10,7 @@ Keep the question, answer and composer available as the partner reads the conver
 
 Three regions sit under one header row. The 280px chats rail, the conversation on a 720px reading measure, and the context rail each scroll independently. The context rail shows the linked record and any lead jobs. Close it from the header. A wide table in an answer or visual scrolls sideways to keep words whole.
 
-The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened. On a computer a chat about a record shows its topic first, up to two lines beside its time, with the record's name on a quiet line below. Any other name takes up to two lines.
+The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened. On a computer each chat name takes one line beside its time and ends in an ellipsis when it runs long; a chat about a record shows its topic first with the record's name on a quiet line below. The actions button shows on the open chat and on a chat with keyboard focus.
 
 Typing or pasting outside a field goes into the composer, and `/` focuses it. Inside the composer, type `/` to find an approved quick action. Use the arrow keys to move, Enter or Tab to choose, and Escape to close. The action stays in a removable chip while the partner drafts. Use @ to pick the deal or lead when the action needs one. A file pasted there waits with the question; only the filing control files a document on a record. ⌘/Ctrl+Shift+O starts a new chat and ⌘/Ctrl+Shift+S moves between the chats and the composer; the buttons' tooltips name these keys.
 
@@ -79,3 +79,7 @@ Represent the work and its evidence, with no raw model activity log or unrelated
 ## Choose who answers, watch it arrive, see it drawn
 
 Use the partner's selected plan on their connected Mac first. Backup is for eligible waiting work and is disclosed when it supplies the answer. Stop applies to the exact running turn. A second opinion remains a separate explicit request and leaves the ordinary chat available. Use sourced visual answers when they explain more clearly than prose alone. [Doc backup](../new-database.md#doc-backup), [Doc harness](../doc-harness/README.md)
+
+### Report an answer problem
+
+In your own chat, select **Flag mistake** beside Doc’s answer, choose the problem and select **Download report**. Pass the file to the Studio coordinator for private review. It contains the category, a version and a code derived from the turn and category for recognizing duplicates. It excludes chat text, evidence, and raw record IDs. Shared copies have no report control. Downloading a report leaves the answer and all business records unchanged.

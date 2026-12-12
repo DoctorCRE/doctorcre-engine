@@ -1234,6 +1234,29 @@ test('Doc results and exact job links appear only in their own lead drawer', asy
  assert.equal(s.d.querySelector('[aria-label="Doc results"]'), null);
 });
 
+test('card source splits specialty and place while inquiry offers stay whole', async t => {
+  const board = workspace();
+  board.leads[0].specialty = 'Dental';
+  board.leads[0].city = 'Pensacola';
+  board.leads[0].state = 'FL';
+  board.leads[1].inquiry = { offer_label: 'Lease review guide', paid: true };
+  const s = await setup({ getWorkspace: async () => structuredClone(board) });
+  t.after(s.close);
+  const marketSource = s.d.querySelector(`[data-lead-id="${id(1)}"] .lead-source[id]`);
+  assert.ok(marketSource);
+  assert.deepEqual(
+    [...marketSource.children].map(node => node.className),
+    ['lead-specialty', 'lead-place'],
+  );
+  assert.equal(marketSource.querySelector('.lead-specialty').textContent, 'Dental');
+  assert.equal(marketSource.querySelector('.lead-place').textContent, 'Pensacola, FL');
+  assert.equal(marketSource.textContent, 'Dental · Pensacola, FL');
+  const inquirySource = s.d.querySelector(`[data-lead-id="${id(2)}"] .lead-source[id]`);
+  assert.ok(inquirySource);
+  assert.equal(inquirySource.querySelector('.lead-place'), null);
+  assert.equal(inquirySource.textContent, 'Lease review guide · Paid');
+});
+
 for (const width of [390, 1440])
  for (const theme of ["light", "dark"])
   test(`Lead correspondence marks only the exact filed sent email at ${width}px in ${theme}`, async (t) => {

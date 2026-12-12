@@ -5,8 +5,11 @@ export function routeLeads(
   page: Page,
   options?: {
     getBoard?: typeof workspace;
+    getGroupedBoard?: (group: string) => ReturnType<typeof workspace>;
+    leadCounts?: { schema_version: "lead-counts.v1"; hot_leads: number; engaged: number; etl_sent: number };
     actor?: string;
     engineSignIn?: boolean;
+    getQuiet?: () => unknown;
     getReasons?: (args: unknown) => unknown;
     getDetail?: (row: ReturnType<typeof lead> | undefined, args: { correspondence_cursor?: unknown }) => unknown;
   },

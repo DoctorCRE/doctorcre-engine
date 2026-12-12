@@ -12,6 +12,7 @@ import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
 import {
+  addDays,
   isHeld,
   postFocus,
   type QueueFocus,
@@ -184,6 +185,7 @@ const weekSchema = z.object({
   demand: z.object({
     links: z.array(z.object({ code: text, destination: text, human_clicks: z.number() })),
     attributions: z.array(z.object({ party_id: text, post_id: text })),
+    inquiries: z.array(z.object({ outcome: z.enum(["new_lead", "known_contact", "needs_review"]) })).optional(),
   }),
   stale_sources: z.array(text),
 });
@@ -331,12 +333,6 @@ function mondayOf(day: string) {
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
   return date.toISOString().slice(0, 10);
 }
-function shiftWeek(week: string, weeks: number) {
-  const date = new Date(`${week}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + weeks * 7);
-  return date.toISOString().slice(0, 10);
-}
-
 async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
   const response = await fetchRead(path, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`${path} ${response.status}`);
@@ -461,10 +457,11 @@ type PartnerFilter = {
 };
 
 function PartnerSwitcher({ options, choose }: PartnerFilter) {
-  if (options.length === 0) return null;
+  const scope = options.filter(({ id }) => id === "all" || id === null);
+  if (scope.length === 0) return null;
   return (
     <fieldset className="v2-segmented marketing-scope" aria-label="Partner view">
-      {options.map(({ id, label, checked }) => (
+      {scope.map(({ id, label, checked }) => (
         <button
           key={id ?? "mine"}
           type="button"
@@ -672,11 +669,12 @@ function QueueTools({
   return (
     <>
       <button
-        className="v2-btn v2-btn--ghost"
+        className="v2-btn v2-btn--secondary"
         type="button"
         aria-pressed={queueFocus === "review"}
         onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
       >
+        {waiting > 0 && <span className="v2-status-glyph" data-status="warn" aria-hidden="true" />}
         {waiting} {waiting === 1 ? "needs" : "need"} approval
       </button>
       {filter}
@@ -733,8 +731,10 @@ function MarketingStrip({
   queue: Omit<Parameters<typeof QueueTools>[0], "filter"> | null;
   warning: ReactNode;
 }) {
-  const filter = (queue || (phone && partner.options.length > 0)) && (
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const filter = (queue || partner.options.length > 0) && (
     <button
+      ref={filterButton}
       className="v2-btn v2-btn--quiet"
       type="button"
       aria-haspopup="menu"
@@ -742,7 +742,7 @@ function MarketingStrip({
       onClick={(event) =>
         openFilter(
           event.currentTarget,
-          phone ? partner : null,
+          partner,
           queue && {
             platform: queue.platform,
             focus: queue.queueFocus,
@@ -756,16 +756,36 @@ function MarketingStrip({
       Filter
     </button>
   );
-  const phoneTools = (
+  const owner = partner.options.find(({ id, checked }) => checked && id !== "all" && id !== null);
+  const ownerChip = owner && (
+    <span className="v2-chip">
+      {owner.label}
+      <button
+        type="button"
+        aria-label={`Remove ${owner.label} filter`}
+        onClick={() => {
+          partner.choose(null);
+          filterButton.current?.focus();
+        }}
+      >
+        {glyph("M18 6 6 18M6 6l12 12")}
+      </button>
+    </span>
+  );
+  const tools = phone ? (
     <>
       {filter}
       {warning}
     </>
+  ) : (
+    filter
   );
   return (
     <div className="marketing-strip">
       {!phone && <PartnerSwitcher {...partner} />}
-      {queue ? <QueueTools {...queue} filter={phone ? phoneTools : filter} /> : phone && phoneTools}
+      {!phone && ownerChip}
+      {queue ? <QueueTools {...queue} filter={tools} /> : tools}
+      {phone && ownerChip}
       {!phone && warning}
     </div>
   );
@@ -920,7 +940,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             className="v2-btn v2-btn--quiet v2-btn--icon"
             type="button"
             aria-label="Previous week"
-            onClick={() => setWeek(shiftWeek(week, -1))}
+            onClick={() => setWeek(addDays(week, -7))}
           >
             {glyph("m15 18-6-6 6-6")}
           </button>
@@ -929,7 +949,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             className="v2-btn v2-btn--quiet v2-btn--icon"
             type="button"
             aria-label="Next week"
-            onClick={() => setWeek(shiftWeek(week, 1))}
+            onClick={() => setWeek(addDays(week, 7))}
           >
             {glyph("m9 18 6-6-6-6")}
           </button>
@@ -1032,6 +1052,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         return (
           <Scorecard
             brief={brief}
+            selectedWeek={week}
             brain={brain}
             queue={selectedQueue}
             view={view}

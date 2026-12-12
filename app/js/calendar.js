@@ -9,8 +9,8 @@ import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.j
 import { icon, pane, popover, sheet, tag } from "./ui-primitives.generated.js";
 import { TOUCH_LAYOUT } from "./touch-layout.js";
 import {
-  addDays, calendarHref, calendarLayout, calendarPhase, chipLines, entriesByDay, entryWhen, isPast, localToday, ownerNames,
-  parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, shownEntries, stepAnchor, UNDATED, visibleRange,
+  addDays, calendarHref, calendarLayout, calendarPhase, entriesByDay, entryWhen, isPast, localToday, ownerNames,
+  parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, shownEntries, stepAnchor, UNDATED, upcomingAfter, visibleRange,
 } from "./calendar-model.js";
 
 const calendarUi = () => import("./ui-calendar-side-panel.generated.js");
@@ -21,7 +21,7 @@ const { el, fragment } = dom(document);
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** A phone reads Month and Week as rows by day and opens on List. */
 const PHONE = window.matchMedia(TOUCH_LAYOUT);
-/** Too narrow to dock the 400px pane beside the grid: a chosen day opens as a bottom sheet instead. */
+/** Too narrow to dock the 328px pane beside the grid: a chosen day opens as a bottom sheet instead. */
 const SHEET = window.matchMedia(`${TOUCH_LAYOUT},(max-width:1023px)`);
 /** Wide enough that the pane opens on today when the page opens. */
 const WIDE = window.matchMedia("(min-width:1280px)");
@@ -46,8 +46,6 @@ const view = {
   meetingSequence: 0,
   /** How many chip rows a day holds under its date, measured from the grid; "N more" sits beside the date. */
   room: MONTH_CHIPS,
-  roomPx: 0,
-  chipLine: 16,
   byDay: new Map(),
   sequence: 0,
   refreshFailed: false,
@@ -102,16 +100,15 @@ function entryTags(entry) {
   ].filter(Boolean);
 }
 
-/** A month or week chip: title first, a type glyph before it and a meeting's time after it. */
 function entryChip(entry) {
   const time = chipTime(entry);
   return el("span", {
-    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, "title": [entry.label, time].filter(Boolean).join(" · "),
+    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, "title": [time, entry.label].filter(Boolean).join(" "),
     "data-proposed": entry.status === "proposed" ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
   },
   el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" }),
-  el("span", { "class": "cal-chip-label" }, entry.label),
   time ? el("span", { "class": "cal-chip-time" }, time) : "",
+  el("span", { "class": "cal-chip-label" }, entry.label),
   );
 }
 
@@ -139,12 +136,11 @@ function dayCell(cell) {
   const { shown, more } = chipsFor(rows);
   const selected = cell.day === selectedDay();
   const readable = formatCalendarDate(cell.day);
-  const lines = PHONE.matches || !shown.length ? 1 : chipLines(shown.length, view.roomPx, view.chipLine);
   const label = [readable, isToday ? "today" : "", rows.length ? eventCount(rows.length) : "no events"].filter(Boolean).join(", ");
   return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-out-month": "false", "aria-selected": String(selected) },
     el("button", {
       "class": `cal-day-open v2-day${selected ? " is-selected" : ""}`, "type": "button", "data-select-day": cell.day,
-      "tabindex": selected ? 0 : -1, "aria-label": label, "aria-controls": "calPaneHost", "data-lines": lines > 1 ? String(lines) : null,
+      "tabindex": selected ? 0 : -1, "aria-label": label, "aria-controls": "calPaneHost",
     },
     el("span", { "class": "cal-day-head", "aria-hidden": "true" },
       el("span", { "class": "cal-day-weekday" }, weekdayOf(cell.day)), number,
@@ -167,34 +163,6 @@ function paintGrid(layout) {
   grid.dataset.view = view.state.view;
   grid.dataset.weeks = String(weeks.length);
   grid.replaceChildren(fragment(header, weeks));
-}
-
-const wordRange = document.createRange();
-
-/** The widest word of a chip title, measured with the clamp and ellipsis lifted so neither hides how far it runs. */
-function widestWord(label) {
-  const text = label.firstChild;
-  if (!(text instanceof Text)) return 0;
-  let widest = 0;
-  for (const word of text.data.matchAll(/\S+/g)) {
-    wordRange.setStart(text, word.index);
-    wordRange.setEnd(text, word.index + word[0].length);
-    widest = Math.max(widest, wordRange.getBoundingClientRect().width);
-  }
-  return widest;
-}
-
-/** A title whose longest word is wider than its chip reads as one cut line, never split inside a word. */
-function fitChipLabels() {
-  const chips = [...$("calGrid").querySelectorAll(".cal-day-open[data-lines] .cal-chip")];
-  for (const chip of chips) { chip.removeAttribute("data-one-line"); chip.setAttribute("data-measuring", ""); }
-  // Any overflow at all draws an ellipsis, so the comparison has no tolerance.
-  const cut = chips.filter(chip => {
-    const label = chip.querySelector(".cal-chip-label");
-    return widestWord(label) > label.getBoundingClientRect().width;
-  });
-  for (const chip of chips) chip.removeAttribute("data-measuring");
-  for (const chip of cut) chip.setAttribute("data-one-line", "");
 }
 
 /** List: the week as seven date buttons over its agenda, grouped by day. */
@@ -222,8 +190,7 @@ function paintList(layout) {
   ))));
 }
 
-/** A day entry's kind and owner read as one line, "Meeting · Joe"; a critical date's tag already names its kind. */
-const dayEntryMeta = entry => [typeLabel(entry) === "Critical date" ? "" : typeLabel(entry), ownerNames(entry)].filter(Boolean).join(" · ");
+const dayEntryMeta = entry => [entry.type === "date" ? "" : typeLabel(entry), ownerNames(entry), entry.location].filter(Boolean).join(" · ");
 
 /** The pane and the sheet read one shape: the day's events in full, each linking its record. */
 function dayEntries(rows) {
@@ -240,7 +207,19 @@ function dayEntries(rows) {
   )));
 }
 
-function dayRecord(day) {
+function comingUp(rows) {
+  return el("section", { "class": "cal-day-next", "aria-labelledby": "calDayNextHeading" },
+    el("h3", { "class": "cal-day-next-heading", "id": "calDayNextHeading" }, "Coming up"),
+    el("ol", null, rows.map(({ day, entry }) => el("li", null,
+      el("button", { "class": "v2-row cal-day-next-row", "type": "button", "data-select-day": day },
+        el("span", { "class": "cal-day-next-when" }, [shortDay(day, view.today), entry.type === "meeting" ? clock(entry) : ""].filter(Boolean).join("\n")),
+        el("span", { "class": "cal-day-next-title" }, entry.label),
+      ),
+    ))),
+  );
+}
+
+function dayRecord(day, { upcoming = false } = {}) {
   const phase = calendarPhase(view.result);
   if (day === UNDATED) {
     const undated = view.result.undated || [];
@@ -251,6 +230,7 @@ function dayRecord(day) {
     };
   }
   const rows = dayRows(day);
+  const next = upcoming && rows.length <= 2 && (phase === "ready" || phase === "partial" || phase === "empty") ? upcomingAfter(view.byDay, day) : [];
   const status = phase === "unauthorized" || phase === "unavailable" ? "Calendar unavailable."
     : phase === "loading" || phase === "reading" ? "Reading Calendar…"
     : phase === "partial" ? "Day may be incomplete. Refresh." : "";
@@ -261,6 +241,7 @@ function dayRecord(day) {
     renderDetails: body => body.append(fragment(
       status ? el("p", { "class": "cal-pane-status" }, status) : "",
       rows.length ? dayEntries(rows) : status ? "" : el("p", { "class": "cal-pane-status" }, "No events scheduled."),
+      next.length ? comingUp(next) : "",
     )),
   };
 }
@@ -387,7 +368,7 @@ function paintPane() {
   }
   const day = selectedDay();
   const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
-  const panel = withActions(pane({ record: dayRecord(day), docTab: false, onClose: closePane }), day);
+  const panel = withActions(pane({ record: dayRecord(day, { upcoming: true }), docTab: false, onClose: closePane }), day);
   panel.id = "dayPanel";
   headInBand(panel);
   host.replaceChildren(panel);
@@ -517,7 +498,6 @@ function render() {
     paintGrid(layout);
     // The room depends on the rows just painted: a week holds more than a month, a six-week month less than five.
     if (measureRoom()) paintGrid(layout);
-    fitChipLabels();
   }
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
@@ -570,12 +550,16 @@ function chooseDay(day, { entry = null, open = true } = {}) {
   announceDay(day);
 }
 
+function focusDay(day) {
+  const target = view.state.view === "list" ? $("calStrip") : $("calGrid");
+  target.querySelector(`[data-select-day="${day}"]`)?.focus();
+}
+
 /** Today moves the shown period to today and chooses it. */
 function showToday() {
   view.focusEntry = null;
   go({ ...view.state, day: null, anchor: view.today });
-  const target = view.state.view === "list" ? $("calStrip") : $("calGrid");
-  target.querySelector(`[data-select-day="${view.today}"]`)?.focus();
+  focusDay(view.today);
   announceDay(view.today);
 }
 
@@ -625,7 +609,6 @@ function toggleFilter() {
 const refit = () => {
   if (!view.state || view.state.view === "list") return;
   if (measureRoom()) render();
-  else fitChipLabels();
 };
 
 function wire() {
@@ -671,7 +654,6 @@ function wire() {
   SHEET.addEventListener("change", () => { view.sheet?.dialog.close(); paintPane(); });
   PHONE.addEventListener("change", render);
   new ResizeObserver(refit).observe($("calGrid"));
-  document.fonts.addEventListener("loadingdone", refit);
   $("calNotices").addEventListener("click", event => {
     if (event.target.closest("#calRetry")) refreshCalendar();
   });
@@ -690,9 +672,15 @@ function wire() {
       if (!day || !step) return;
       event.preventDefault();
       chooseDay(addDays(day.dataset.selectDay, step), { open: false });
-      $(id).querySelector(`[data-select-day="${view.state.day}"]`)?.focus();
+      focusDay(view.state.day);
     });
   }
+  $("calPaneHost").addEventListener("click", event => {
+    const row = event.target.closest("[data-select-day]");
+    if (!row) return;
+    chooseDay(row.dataset.selectDay, { open: true });
+    focusDay(view.state.day);
+  });
   $("calAgenda").addEventListener("click", event => {
     const row = event.target.closest(".cal-agenda-row");
     if (row) chooseDay(row.dataset.day, { entry: row.dataset.entry });
@@ -711,10 +699,9 @@ function measureRoom() {
   const style = getComputedStyle(cell);
   const gap = parseFloat(style.rowGap);
   const roomPx = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-head").offsetHeight;
-  const chipLine = parseFloat(style.lineHeight);
   const room = Math.max(0, Math.floor(roomPx / (parseFloat(style.getPropertyValue("--cal-chip")) + gap)));
-  const changed = room !== view.room || roomPx !== view.roomPx || chipLine !== view.chipLine;
-  Object.assign(view, { room, roomPx, chipLine });
+  const changed = room !== view.room;
+  view.room = room;
   return changed;
 }
 

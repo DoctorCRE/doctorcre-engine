@@ -4,12 +4,11 @@ import { attempt } from "../calendar/snapshot.ts";
 import { PARTNERS } from "../clients/read.ts";
 import {
 	countsAsOpenDeal,
-	isOpenBoardDeal,
+	eligibleForOpenCount,
 	nextBoardQuery,
 	readLocalBoardHeadlineRows,
 	selectNextDeals,
 } from "../deals/next-board.ts";
-import { ENDED_PHASES } from "../deals/shared.ts";
 import type { DB } from "../next-database.d.ts";
 import { UUID } from "../uuid.ts";
 
@@ -56,7 +55,7 @@ function readHomeDealCounts(
 			: countsAsOpenDeal;
 	return db
 		.selectFrom(selectReviewDeals(db).as("board"))
-		.where(isOpenBoardDeal)
+		.where(eligibleForOpenCount)
 		.where("account_client_id", "is", null)
 		.select([
 			sql<number>`count(*) filter (where ${countsAsOpen})::int`.as("count"),
@@ -75,6 +74,7 @@ async function countBoardDeals(
 			workspace: "national_account",
 			account: scope.account_client_id,
 		})
+			.where(eligibleForOpenCount)
 			.clearOrderBy()
 			.clearSelect()
 			.select([
@@ -91,7 +91,6 @@ async function countBoardDeals(
 	let count = 0;
 	let parked_count = 0;
 	for (const deal of deals) {
-		if (deal.phase && ENDED_PHASES.includes(deal.phase.toLowerCase())) continue;
 		if (scope.owner !== "all" && scope.owner !== deal.owner) continue;
 		if (deal.operating_state === "parked") parked_count++;
 		else if (deal.open) count++;
@@ -101,7 +100,15 @@ async function countBoardDeals(
 
 const openDealsRead = "open_deals.v1";
 
-const metricDefinition = z.object({
+const scopeInput = z.enum([
+	"surface",
+	"owner",
+	"shortcut",
+	"account_client_id",
+]);
+const description = z.string().regex(/\S/);
+
+export const openDealsDefinition = z.object({
 	key: z.literal("open_deals"),
 	revision: openDealsRevision,
 	label: z.string(),
@@ -109,16 +116,19 @@ const metricDefinition = z.object({
 	effective_on: z.iso.date(),
 	release: z.string(),
 	read_key: z.literal(openDealsRead),
-	grain_key: z.string(),
-	scope_inputs: z.array(z.string()),
-	time_inputs: z.array(z.string()),
-	date_basis: z.string(),
+	grain_key: z.literal("deal"),
+	scope_inputs: z
+		.array(scopeInput)
+		.length(scopeInput.options.length)
+		.refine((inputs) => new Set(inputs).size === inputs.length),
+	time_inputs: z.tuple([]),
+	date_basis: description,
 	unit: z.literal("deals"),
 	empty_result: z.literal(0),
-	scope_definitions: z.object({
-		local_deals: z.string(),
-		home: z.string(),
-		national_accounts: z.string(),
+	scope_definitions: z.strictObject({
+		local_deals: description,
+		home: description,
+		national_accounts: description,
 	}),
 	sources: z
 		.array(
@@ -127,7 +137,11 @@ const metricDefinition = z.object({
 				reference: z.string(),
 			}),
 		)
-		.min(1),
+		.refine((sources) =>
+			sources.some(
+				({ kind, reference }) => kind === "read" && reference === openDealsRead,
+			),
+		),
 });
 
 export async function readOpenDealsDefinition(db: Transaction<DB>) {
@@ -139,7 +153,7 @@ export async function readOpenDealsDefinition(db: Transaction<DB>) {
 			unit, empty_result, scope_definitions, sources
 		from next_partner.ontology_metric_definition where key = 'open_deals'
 	`.execute(db);
-	const result = metricDefinition.safeParse(definition);
+	const result = openDealsDefinition.safeParse(definition);
 	return result.success ? result.data : null;
 }
 
@@ -157,7 +171,7 @@ export async function readOpenDealsDay(db: Transaction<DB>) {
 export async function readOpenDeals(
 	db: Transaction<DB>,
 	scope: OpenDealsScope,
-	definition: Pick<z.infer<typeof metricDefinition>, "revision" | "unit">,
+	definition: Pick<z.infer<typeof openDealsDefinition>, "revision" | "unit">,
 	day: Awaited<ReturnType<typeof readOpenDealsDay>>,
 	boardCounts?: { count: number; parked_count: number },
 ) {

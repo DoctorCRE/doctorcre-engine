@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { uiBundle } from '../scripts/ui-bundle.mjs';
 const bundle = await uiBundle(path => readFile(new URL('../' + path, import.meta.url), 'utf8'));
 const ui = await import('data:text/javascript;base64,' + bundle.toString('base64'));
+const planner = await uiBundle(path => readFile(new URL('../' + path, import.meta.url), 'utf8'), 'src/ui/deal-tour-plans.ts');
+const { mountDealTourPlans } = await import('data:text/javascript;base64,' + planner.toString('base64'));
 const deal = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
 const tour = '33333333-3333-4333-8333-333333333333';
@@ -171,8 +173,6 @@ test('current frame invalidation retires the workspace and ignores subsequent fr
 
 
 test('the Engine tour planner requires stops and shows their visiting order after a reload', { timeout: 5000 }, async (t) => {
-  const planner = await uiBundle(path => readFile(new URL('../' + path, import.meta.url), 'utf8'), 'src/ui/deal-tour-plans.ts');
-  const { mountDealTourPlans } = await import('data:text/javascript;base64,' + planner.toString('base64'));
   const dom = new JSDOM('<div id="view"></div>');
   t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected network'); });
   t.mock.property(globalThis, 'document', dom.window.document);
@@ -228,4 +228,58 @@ test('the Engine tour planner requires stops and shows their visiting order afte
   reload.click();
   const list = await when('[aria-label="Tour stops"]');
   assert.deepEqual([...list.children].map(stop => stop.textContent), ['2 Example Way', 'Example Clinic, 1 Example Way']);
+});
+
+test('planned tours need an outcome only after their Central scheduled date', async (t) => {
+  const dom = new JSDOM('<div id="view"></div>');
+  const previousDocument = globalThis.document;
+  globalThis.document = dom.window.document;
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2025-12-02T05:30:00Z') });
+  const root = document.querySelector('#view');
+  const path = `/api/engine/deals/${deal}/tours`;
+  const tours = [
+    { id: tour, planned_on: '2025-11-30' },
+    { id: other, planned_on: '2025-12-01' },
+    { id: deal, planned_on: '2025-12-02' },
+  ];
+  const panel = mountDealTourPlans(root, {
+    dealId: deal,
+    tourSaved() { assert.fail('reading a tour must not change its outcome'); },
+    counted() {},
+    async request(url) {
+      if (url === path) return Response.json({ tours, past_tours: [] });
+      const summary = tours.find(({ id }) => url === `${path}/${id}`);
+      assert.ok(summary);
+      return Response.json({ ...summary, revision: 1, notes: null, stops: [],
+        completed_activity_id: null, cancelled_at: null });
+    },
+  });
+  t.after(() => {
+    panel.dispose();
+    dom.window.close();
+    if (previousDocument) globalThis.document = previousDocument;
+    else delete globalThis.document;
+  });
+  await settle();
+
+  const [past, today, future] = root.querySelectorAll('details');
+  const cue = /Past scheduled date/;
+  assert.match(past.querySelector('summary').textContent, cue);
+  assert.doesNotMatch(today.querySelector('summary').textContent, cue);
+  assert.doesNotMatch(future.querySelector('summary').textContent, cue);
+  assert.equal(root.querySelector('[aria-label="Past tours"] p').textContent, 'No past tours.');
+
+  past.open = true;
+  past.dispatchEvent(new dom.window.Event('toggle'));
+  await settle();
+  assert.match(past.querySelector('summary').textContent, cue);
+  assert.deepEqual([...past.querySelectorAll('.deal-tour-actions button')].map(button => button.textContent),
+    ['Edit tour', 'Mark done', 'Cancel tour']);
+
+  t.mock.timers.setTime(Date.parse('2025-12-02T06:30:00Z'));
+  today.open = true;
+  today.dispatchEvent(new dom.window.Event('toggle'));
+  await settle();
+  assert.match(today.querySelector('summary').textContent, cue);
+  assert.doesNotMatch(future.querySelector('summary').textContent, cue);
 });

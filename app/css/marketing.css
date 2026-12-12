@@ -69,19 +69,20 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 
 /* Queue: the week and the docked review pane scroll independently. */
 .marketing-queue { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--pane-width, 400px); min-block-size: 0; }
-.marketing-week-scroll { min-block-size: 0; min-inline-size: 0; overflow: auto; padding: 0 var(--space-2) var(--space-3) calc(var(--space-5) - 6px); }
+.marketing-week-scroll { min-block-size: 0; min-inline-size: 0; overflow: auto; padding: 0 calc(var(--space-2) - 1px) var(--space-3) calc(var(--space-5) - 7px); }
 /* Every day shares the width, so a 1280px screen holds the whole week; only a narrower one scrolls it. */
 .marketing-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(88px, 1fr));
-  gap: var(--space-2) 6px;
+  min-inline-size: min-content;
+  column-gap: 1px;
   min-block-size: 100%;
   box-sizing: border-box;
-  padding: 0 2px var(--space-1);
+  overflow: clip;
   border-radius: var(--radius-3);
-  background-color: var(--bg-app);
+  background-color: var(--card-edge);
 }
-.marketing-day-column { display: flex; flex-direction: column; gap: var(--space-2); min-inline-size: 0; container-type: inline-size; }
+.marketing-day-column { display: flex; flex-direction: column; gap: var(--space-2); min-inline-size: 0; padding: 0 3px var(--space-1); background-color: var(--bg-app); container-type: inline-size; }
 .marketing-day-column ul { display: grid; gap: var(--space-2); }
 /* A tile scrolled into view stops below its sticky day heading. */
 .marketing-tile { scroll-margin-block-start: calc(40px + var(--space-2)); }
@@ -105,19 +106,23 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-tile { display: grid; gap: var(--space-2); }
 .marketing-tile.v2-card { padding: var(--space-2); }
 .marketing-tile .v2-card-meta { margin: 0; }
-.marketing-tile-words { display: none; }
+.marketing-tile-words { overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
+/* A text face already shows the opening words. */
+.marketing-tile:has(> .marketing-thumb.is-text) > .marketing-tile-words { display: none; }
 /* The time moves under the channel whole, never split or cut; a long status wraps inside its tag. */
 .marketing-tile-title.v2-card-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); }
 .marketing-time { flex: none; color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* A status keeps one line, so tiles in a row stay the same height. A narrow day sets it a size smaller and lets its
- * words stand without the shape; only a day too narrow even for that wraps the words inside the tag. */
-.marketing-tile .v2-tag { max-inline-size: 100%; overflow-wrap: normal; white-space: nowrap; }
+/* A status is a shaped mark and words without a fill, kept on one line so tiles stay even; narrow days tighten it and wrap only when needed. */
+.marketing-tile .v2-tag { max-inline-size: 100%; padding-inline: 0; background-color: transparent; overflow-wrap: normal; white-space: nowrap; }
+[data-color-assist="on"] .marketing-tile .v2-tag[data-status] { padding-inline: 3px; }
 @container (max-width: 151px) {
   .marketing-tile.v2-card { padding-inline: var(--space-1); }
-  .marketing-tile .v2-tag { gap: 3px; padding-inline: 3px; font-size: 11px; letter-spacing: -0.01em; }
+  .marketing-tile .v2-tag { gap: 3px; font-size: 11px; letter-spacing: -0.01em; }
   .marketing-tile .v2-tag > .v2-status-glyph { inline-size: 6px; block-size: 6px; }
 }
 @container (max-width: 91px) { .marketing-tile .v2-tag { white-space: normal; } }
+.marketing-tile.is-selected:not(:focus-visible, [data-preview-state="focus"]) { box-shadow: inset 0 0 0 2px var(--fg-2), inset 0 0 0 99px var(--selected); }
+.marketing-tile.is-selected:is(:focus-visible, [data-preview-state="focus"]) { box-shadow: inset 0 0 0 2px var(--focus); }
 /* A narrow day keeps two lines of a text post's words, so none is cut through the middle. */
 @container (max-width: 160px) { .marketing-tile .marketing-thumb-words { -webkit-line-clamp: 2; } }
 .marketing-thumb { display: block; box-sizing: border-box; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 4; border-radius: var(--radius-1); object-fit: cover; background-color: var(--fill); }
@@ -187,14 +192,15 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-inline-size: 0; }
 .marketing-slider { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 .marketing-slide-count { min-inline-size: 9ch; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-.marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; container-type: scroll-state; }
-:is(.marketing-thumbs, .marketing-tabs)::after {
+.marketing-thumbs { display: flex; gap: var(--space-1); box-sizing: border-box; inline-size: round(down, 100%, 52px); overflow-x: auto; padding: 2px; scroll-snap-type: x mandatory; scroll-padding-inline: 2px; }
+.marketing-thumbs > li { flex: none; scroll-snap-align: start; }
+.marketing-tabs::after {
   content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
   place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * (var(--space-5) + var(--space-1)));
   background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body);
 }
 @container scroll-state(scrollable: inline-end) {
-  :is(.marketing-thumbs, .marketing-tabs)::after { display: grid; }
+  .marketing-tabs::after { display: grid; }
 }
 .marketing-thumbs button {
   position: relative;
@@ -232,26 +238,8 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-detail .v2-pane-actions .v2-btn--primary { order: -1; }
 
 @media (min-width: 1024px) {
-  /* The caption is its own three-line window: it stops on a whole line above the actions and shows a scroll cue when more text waits below. */
-  .marketing-dock .marketing-caption { max-block-size: 3lh; padding-inline-end: var(--space-5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; }
-  .marketing-dock .marketing-caption::after {
-    content: "⌄" / "";
-    display: none;
-    position: sticky;
-    inset-block-end: 0;
-    inline-size: 20px;
-    block-size: 1lh;
-    margin-block-start: -1lh;
-    margin-inline-start: auto;
-    margin-inline-end: calc(-1 * var(--space-5));
-    place-items: center;
-    background-color: var(--bg-raised);
-    color: var(--fg-3);
-    font-size: var(--font-size-small);
-    line-height: 1lh;
-    pointer-events: none;
-  }
-  @container scroll-state(scrollable: block-end) { .marketing-dock .marketing-caption::after { display: grid; } }
+  /* Three whole lines end in an ellipsis; Show more opens the rest. Feed's own fold is never clamped. */
+  .marketing-dock .marketing-caption:not(.is-open, :has(> .marketing-fold-more)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .marketing-dock .marketing-slide img { max-block-size: min(52vh, var(--marketing-media)); }
 }
 @media (min-width: 1024px) and (height > 760px) {
@@ -261,32 +249,9 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-switcher:has(> .marketing-thumbs) { --marketing-media: min(480px, 100vh - 544px); }
 }
 @media (min-width: 1024px) and (max-height: 760px) {
-  .marketing-dock { --marketing-media: max(160px, 100vh - 464px); }
+  /* A short window scrolls the pane body under the pinned actions, so the slide keeps most of the preview's width. */
+  .marketing-dock { --marketing-media: 240px; }
   .marketing-dock :is(.marketing-slide iframe, .marketing-video video) { block-size: var(--marketing-media); }
-  .marketing-dock .marketing-switcher { grid-template-columns: minmax(0, 1fr) auto; }
-  .marketing-dock .marketing-switcher > :not(.marketing-slide, .marketing-thumbs) { grid-column: 1 / -1; }
-  .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; min-inline-size: 0; }
-  .marketing-dock .marketing-thumbs {
-    flex-direction: column; align-self: start; box-sizing: border-box;
-    inline-size: 48px;
-    max-block-size: calc(round(down, var(--marketing-media) - 18px, 52px) - 2px);
-    padding-inline: 0; padding-block-end: 0; overflow: hidden auto; scrollbar-width: none;
-  }
-  .marketing-dock .marketing-thumbs::after {
-    content: "⌄" / ""; inset-inline-end: auto; inset-block-end: 0;
-    inline-size: auto; block-size: 16px; margin: 0;
-    background-color: var(--bg-raised); color: transparent;
-    font-size: var(--font-size-small); line-height: 16px;
-    pointer-events: none;
-  }
-  @container scroll-state(scrollable: block) { .marketing-dock .marketing-thumbs::after { display: grid; } }
-  @container scroll-state(scrollable: block-end) { .marketing-dock .marketing-thumbs::after { color: var(--fg-3); } }
-}
-
-@media (min-width: 1024px) and (max-height: 700px) {
-  .marketing-dock { --marketing-media: max(120px, 100vh - 520px); }
-  .marketing-dock .marketing-caption { max-block-size: 2lh; }
-  .marketing-section:has(> .marketing-quality) { margin-block-start: var(--space-2); }
 }
 
 /* The week summary when nothing waits, and the team table that holds one card per owner. */
@@ -509,8 +474,9 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   #appToolsSlot .marketing-band > .marketing-strip:empty { display: none; }
   #appToolsSlot .marketing-strip > .marketing-warning { order: 1; flex: none; margin-inline-start: auto; justify-content: center; }
   .marketing-strip > .v2-chip { order: 2; }
-  .marketing-band .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #appToolsSlot .marketing-warning .marketing-band-short { display: none; }
+  .marketing-band .marketing-warning:has(.marketing-band-short) .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #appToolsSlot .marketing-warning .marketing-band-short { display: inline; white-space: nowrap; }
+  #appToolsSlot .marketing-strip > .v2-chip button { inline-size: 44px; min-block-size: 44px; }
   .marketing-filter-menu { max-block-size: min(60dvh, 30rem); overflow: auto; }
   .marketing-filter-menu .v2-menu-item { min-block-size: 44px; }
   /* The page scrolls here, so a control scrolled into view stops above the bottom menu. */
@@ -523,7 +489,8 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   #marketingStatus { margin-inline-start: 0; }
   .app-layout-main:has(> #main.marketing) { padding: var(--space-2) var(--space-4); }
   .marketing-week-scroll { overflow: visible; padding: 0; }
-  .marketing-week { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: 0; background: none; }
+  .marketing-week { min-inline-size: 0; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: 0; background: none; }
+  .marketing-day-column { padding: 0; background: none; }
   .marketing-day-heading { position: static; min-block-size: 32px; background: none; }
   .marketing-day-heading, .marketing-empty { padding-inline: 0; }
   .marketing-tile.v2-card { grid-template-columns: 48px minmax(0, 1fr); align-items: center; column-gap: var(--space-3); min-block-size: 64px; padding: var(--space-2); }
@@ -533,7 +500,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-tile .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .marketing-tile .v2-card-meta { justify-content: flex-start; }
   .marketing-tile.v2-card { align-items: start; row-gap: 2px; }
-  .marketing-tile :is(.marketing-tile-words, .marketing-image-caption) { position: static; display: block; grid-column: 2; inline-size: auto; block-size: auto; margin: 0; overflow: hidden; clip: auto; clip-path: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
+  .marketing-tile > .marketing-tile-words, .marketing-tile:has(> .marketing-thumb.is-text) > .marketing-tile-words { display: block; grid-column: 2; margin: 0; }
   .marketing-tile .v2-card-meta { margin-block-start: var(--space-1); }
   .marketing-scroll, .marketing-scorecard { overflow: visible; padding: var(--space-3) 0; }
   .marketing-toolbar { padding-inline: 0; }

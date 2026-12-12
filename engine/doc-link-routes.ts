@@ -170,21 +170,22 @@ export function docLinkCredential(c: Pick<Context<WriterEnv>, "req">) {
 		?.match(/^Bearer ([A-Za-z0-9_-]{43})$/i)?.[1];
 }
 
+function supportsContinuity(boundary: string | undefined) {
+	return boundary === "6" || boundary === docLinkPromptBoundary;
+}
+
+function supportsCatalogClaims(boundary: string | undefined) {
+	return boundary === "4" || supportsContinuity(boundary);
+}
+
 function supportsIsolatedPrompt(boundary: string | undefined) {
 	return (
-		boundary === "2" ||
-		boundary === "3" ||
-		boundary === "4" ||
-		boundary === docLinkPromptBoundary
+		boundary === "2" || boundary === "3" || supportsCatalogClaims(boundary)
 	);
 }
 
 function supportsPromptBoundary(boundary: string | undefined) {
 	return boundary === "1" || supportsIsolatedPrompt(boundary);
-}
-
-function supportsCatalogClaims(boundary: string | undefined) {
-	return boundary === "4" || boundary === docLinkPromptBoundary;
 }
 
 async function withMac<T extends object>(
@@ -366,7 +367,6 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 				.map((token) => token.trim()),
 		);
 		if (updateRequired) asked.delete("lead_children");
-		if (boundary !== docLinkPromptBoundary) asked.delete("continuity");
 		if (
 			!available ||
 			((!report || updateRequired) &&
@@ -381,6 +381,7 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 			owner,
 			asked,
 			available,
+			supportsContinuity(boundary) ? boundary : undefined,
 			c.env.DATABASE?.connectionString,
 			report && !updateRequired
 				? {
@@ -445,7 +446,7 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 		const boundary = c.req.header("Doc-Link-Prompt-Boundary");
 		if (kind === "retry_fresh") {
 			const retry = freshRetry.safeParse(body).data;
-			if (!retry || boundary !== docLinkPromptBoundary)
+			if (!retry || !supportsContinuity(boundary))
 				return new Response(null, { status: 400, headers: noStore });
 			await lockDocQueue(tx, owner);
 			const turn = await tx
@@ -453,6 +454,9 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 				.select("id")
 				.where("owner_user_id", "=", owner)
 				.where("claim_id", "=", claim_id)
+				.where(
+					sql<boolean>`claim_state #>> '{continuity,native,prompt_boundary}' = ${boundary}`,
+				)
 				.where(sql<boolean>`not (claim_state @> '{"mcp_used":true}'::jsonb)`)
 				.forUpdate()
 				.executeTakeFirst();
@@ -500,8 +504,7 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 			resultFields === 3 + Number(nativeReported) &&
 			Object.hasOwn(body, "answer") &&
 			(!nativeReported ||
-				(boundary === docLinkPromptBoundary &&
-					typeof native_session_id === "string"))
+				(supportsContinuity(boundary) && typeof native_session_id === "string"))
 				? {
 						claim_id,
 						kind,
@@ -526,7 +529,9 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 						}
 					: null;
 		try {
-			const status = result ? await finishDocTurn(tx, owner, result) : 400;
+			const status = result
+				? await finishDocTurn(tx, owner, result, boundary)
+				: 400;
 			return new Response(null, { status, headers: noStore });
 		} catch (error) {
 			if (

@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import { isUuid } from "../uuid.ts";
-import { portalBase, portalViewer } from "./home.ts";
+import { portalBase, portalUnread, portalViewer } from "./home.ts";
 import { announcePortalActivity } from "./notices.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, readForm, redirectPortal } from "./session.ts";
@@ -26,16 +26,20 @@ async function readThread({ db, session }: PortalRouteContext, deal: string) {
 		.orderBy("sent_at")
 		.orderBy("id")
 		.execute();
-	if (session.kind === "preview")
-		return { last_seen_at: null, messages, composer: null };
-	const { rows } = await sql<{ writable: boolean }>`
-		select portal_can_write(${deal}) as writable`.execute(db);
-	const writable = rows[0]?.writable === true;
-	const seen = await db
-		.selectFrom("portal_message_seen")
-		.select("last_seen_at")
-		.where("deal_id", "=", deal)
-		.executeTakeFirst();
+	const access = await db
+		.selectNoFrom([
+			portalUnread(deal).as("unread"),
+			sql<boolean>`portal_can_write(${deal})`.as("writable"),
+			(session.kind === "client"
+				? db
+						.selectFrom("portal_message_seen")
+						.select("last_seen_at")
+						.where("deal_id", "=", deal)
+				: sql<null>`null`
+			).as("last_seen_at"),
+		])
+		.executeTakeFirstOrThrow();
+	const writable = session.kind === "client" && access.writable;
 	// MS-7. Only a real client read moves the marker, and only while the deal takes writes.
 	if (writable)
 		await sql`
@@ -44,7 +48,8 @@ async function readThread({ db, session }: PortalRouteContext, deal: string) {
 			db,
 		);
 	return {
-		last_seen_at: seen?.last_seen_at ?? null,
+		last_seen_at: access.last_seen_at,
+		unread: access.unread,
 		messages,
 		composer: writable
 			? { csrf: session.csrf, idempotency_key: crypto.randomUUID() }

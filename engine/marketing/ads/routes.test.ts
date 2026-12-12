@@ -9,6 +9,7 @@ import state from "../../../docs/marketing-paid-ads/replay-starting-state.json" 
 	type: "json",
 };
 import { copyTest } from "../../test-copy.ts";
+import { recordInquiry } from "../inquiries/record.ts";
 import { paidAds } from "./routes.ts";
 
 type Bindings = {
@@ -226,8 +227,8 @@ test("ad drafts refuse clinical destination URLs and save neutral ones", () =>
 		);
 	}));
 
-test("an ad can mint an offer link, with a replay returning the same link", () =>
-	withDatabase(async ({ db }, env) => {
+test("active offers are available for ad drafts and a minted offer link counts a paid lead", () =>
+	withDatabase(async ({ db, connectionString }, env) => {
 		const offer = "lease_timeline_audit";
 		const origin = "https://go.example.test";
 		const draft = {
@@ -241,8 +242,19 @@ test("an ad can mint an offer link, with a replay returning the same link", () =
 			},
 		};
 		await db.query(
-			"update inquiry_offer set active = false where slug = 'lease_math_review'",
+			`update inquiry_offer set active = false where slug not in ('lease_timeline_audit', 'own_vs_lease_model');
+			insert into role (slug, label) values ('lead', 'Lead');
+			insert into stage (role, slug, label) values ('lead', 'new', 'New');`,
 		);
+		const list = await call("", undefined, env);
+		assert.equal(list.status, 200);
+		const { inquiry_offers } = z
+			.object({ inquiry_offers: z.unknown() })
+			.parse(await list.json());
+		assert.deepEqual(inquiry_offers, [
+			{ slug: offer, label: "Lease timeline audit" },
+			{ slug: "own_vs_lease_model", label: "Own-versus-lease model" },
+		]);
 		for (const [target, inquiryOrigin, status, error] of [
 			[{ offer: "missing_offer" }, origin, 422, "unknown_offer"],
 			[{ offer: "lease_math_review" }, origin, 422, "unknown_offer"],
@@ -276,6 +288,7 @@ test("an ad can mint an offer link, with a replay returning the same link", () =
 		const saved = draftResponse.parse(await response.json());
 		await answer(await call("", { ...draft, offer }, env), 201, saved);
 		const code = saved.tracked_link.split("/").at(-1);
+		assert.ok(code);
 		assert.deepEqual(
 			(
 				await db.query(
@@ -292,6 +305,36 @@ test("an ad can mint an offer link, with a replay returning the same link", () =
 				},
 			],
 		);
+		assert.equal(
+			await recordInquiry(
+				connectionString,
+				{
+					submission_id: id(80),
+					code,
+					input: { name: "Example Prospect", email: "prospect@example.test" },
+				},
+				null,
+			),
+			"recorded",
+		);
+		const {
+			rows: [inquiry],
+		} = await db.query<{ month: string }>(
+			"select to_char(received_at at time zone 'America/Chicago', 'YYYY-MM') as month from marketing_inquiry where id = $1",
+			[id(80)],
+		);
+		assert.ok(inquiry);
+		const scorecard = await call(
+			`/scorecard?month=${inquiry.month}`,
+			undefined,
+			env,
+		);
+		assert.equal(scorecard.status, 200);
+		assert.partialDeepStrictEqual(await scorecard.json(), {
+			paid: { leads: 1 },
+			organic: { leads: 0 },
+			ads: [{ ad_id: saved.ad_id, leads: 1 }],
+		});
 	}));
 
 test("draft, edit, approve and discard use a single receipt and preserve refusal order", async (t) => {

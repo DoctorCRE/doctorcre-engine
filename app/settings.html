@@ -24,18 +24,18 @@
   <main id="main" class="shell settings">
     <h1 data-layout-slot="title">Settings</h1>
     <nav class="settings-nav" aria-label="Settings sections" data-layout-slot="actions">
-      <a class="v2-tab" href="#app-status">App status</a>
-      <a class="v2-tab" href="#openOn">General</a>
-      <a class="v2-tab" href="#quietHoursBlock">Notifications</a>
-      <a class="v2-tab" href="#dateReminderSettings">Date reminders</a>
-      <a class="v2-tab" href="#signIns">Sign-ins</a>
-      <a class="v2-tab" href="#claudeConnections">Claude connections</a>
-      <a class="v2-tab" href="#phonePush">Phone alerts</a>
-      <a class="v2-tab" href="#docLink">Doc link</a>
-      <a class="v2-tab" href="#standingJobs">Standing jobs</a>
-      <a class="v2-tab" href="#docAssistant">Assistant</a>
-      <a class="v2-tab" href="#docPreferences">Doc preferences</a>
-      <a class="v2-tab" href="#docApprovals">Doc approvals</a>
+      <a class="v2-tab" href="#app-status"><span>App status</span></a>
+      <a class="v2-tab" href="#openOn"><span>General</span></a>
+      <a class="v2-tab" href="#quietHoursBlock"><span>Notifications</span></a>
+      <a class="v2-tab" href="#dateReminderSettings"><span>Date reminders</span></a>
+      <a class="v2-tab" href="#signIns"><span>Sign-ins</span></a>
+      <a class="v2-tab" href="#claudeConnections"><span>Claude connections</span></a>
+      <a class="v2-tab" href="#phonePush"><span>Phone alerts</span></a>
+      <a class="v2-tab" href="#docLink"><span>Doc link</span></a>
+      <a class="v2-tab" href="#standingJobs"><span>Standing jobs</span></a>
+      <a class="v2-tab" href="#docAssistant"><span>Assistant</span></a>
+      <a class="v2-tab" href="#docPreferences"><span>Doc preferences</span></a>
+      <a class="v2-tab" href="#docApprovals"><span>Doc approvals</span></a>
     </nav>
     <div class="settings-panes">
       <div class="settings-pane">
@@ -54,7 +54,7 @@
           <div class="setting-row">
             <div class="setting-text">
               <label class="setting-name" for="openingPage">Open on</label>
-              <span class="setting-hint" id="openingPageHint">Applies on this device</span>
+              <span class="setting-hint" id="openingPageHint">Applies now on this device</span>
             </div>
             <select class="v2-field" id="openingPage" aria-describedby="openingPageHint" disabled>
               <option value="/">Home</option>
@@ -72,15 +72,15 @@
           </div>
           <form class="pref-form" id="prefForm" novalidate hidden>
             <label class="setting-row" for="deviceOptIn">
-              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Addressed to me · Applies on save</span></span>
+              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Alerts for me · Use Save preferences</span></span>
               <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
             </label>
             <div class="setting-row" role="group" aria-labelledby="quietHoursName">
-              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Alerts held · e.g. 10:00 PM–7:00 AM</span></span>
+              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Hold alerts, e.g. 10:00 PM–7:00 AM</span></span>
               <span class="quiet-range">
-                <label class="sr-only" for="quietStart">Quiet hours start</label><input class="v2-field" id="quietStart" type="text" autocomplete="off" placeholder="Not set" aria-describedby="quietHoursHint">
+                <label class="sr-only" for="quietStart">Quiet hours start</label><input class="v2-field" id="quietStart" type="text" autocomplete="off" placeholder="Start" aria-describedby="quietHoursHint">
                 <span aria-hidden="true">to</span>
-                <label class="sr-only" for="quietEnd">Quiet hours end</label><input class="v2-field" id="quietEnd" type="text" autocomplete="off" placeholder="Not set" aria-describedby="quietHoursHint">
+                <label class="sr-only" for="quietEnd">Quiet hours end</label><input class="v2-field" id="quietEnd" type="text" autocomplete="off" placeholder="End" aria-describedby="quietHoursHint">
               </span>
             </div>
             <div class="setting-row" id="sweepSchedule" hidden>
@@ -88,9 +88,11 @@
               <input class="v2-field sweep-times" id="sweepTimes" type="text" size="24" autocomplete="off" aria-describedby="sweepTimesHint">
             </div>
             <div class="pref-act">
-              <button class="v2-btn v2-btn--secondary" type="submit" id="prefSave">Save preferences</button>
-              <button class="v2-btn v2-btn--quiet" type="button" id="prefClear" hidden>Clear quiet hours</button>
               <p class="caption pref-summary" id="prefSummary"></p>
+              <div class="pref-buttons">
+                <button class="v2-btn v2-btn--quiet" type="button" id="prefClear" hidden>Clear quiet hours</button>
+                <button class="v2-btn v2-btn--secondary" type="submit" id="prefSave">Save preferences</button>
+              </div>
             </div>
           </form>
           <p class="caption pref-message" id="prefMessage" role="status" aria-live="polite" aria-atomic="true"></p>

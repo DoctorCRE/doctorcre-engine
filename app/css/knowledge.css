@@ -88,6 +88,7 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 .knowledge-bar { padding: 0; }
 .knowledge-bar fieldset.v2-segmented { padding-block: 0; }
 .knowledge-bar .v2-segment { min-block-size: var(--touch); }
+.knowledge-query { display: flex; align-items: center; flex: 1; min-inline-size: 0; gap: var(--space-2); }
 .knowledge-search { position: relative; display: flex; align-items: center; inline-size: 12rem; min-inline-size: 0; }
 .knowledge-search .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .knowledge-search > .v2-field { inline-size: 100%; padding-inline-start: calc(var(--space-2) + 22px); }
@@ -134,18 +135,48 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   font-weight: var(--font-weight-medium);
 }
 .knowledge-group-heading .v2-count { color: var(--fg-3); font-weight: var(--font-weight-regular); }
-.knowledge-list { margin: 0 0 var(--space-2); padding: 0; list-style: none; }
-.knowledge-list > li + li { border-block-start: 1px solid var(--line-1); }
-.knowledge-list .v2-row { min-block-size: 52px; }
+.knowledge-list { container-type: inline-size; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.knowledge-list > li { position: relative; }
+.knowledge-list > li + li::before {
+  content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3);
+  block-size: 1px; background-color: var(--line-1); pointer-events: none;
+}
+.knowledge-list .v2-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; min-block-size: 52px;
+  gap: var(--space-1) var(--space-3); text-align: start;
+}
 /* The shell's app-wide button ring outranks the primitive row ring; rows keep theirs inside the edge. */
 .knowledge-list .v2-row:focus-visible { outline-offset: -2px; }
 .knowledge-list .v2-row-title { display: block; overflow-wrap: anywhere; }
-.knowledge-list .v2-row-meta { flex-wrap: wrap; column-gap: var(--space-3); }
+.knowledge-list .knowledge-town { cursor: auto; }
+.knowledge-list .knowledge-town.v2-row:hover { background-color: transparent; }
+.knowledge-row-chevron { display: flex; grid-area: 1 / 2; color: var(--fg-3); }
+.knowledge-row-context, .knowledge-row-evidence {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--space-1) var(--space-2); overflow-wrap: anywhere; color: var(--fg-2);
+  font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums;
+}
 .v2-tag.knowledge-due { inline-size: fit-content; margin: 0; }
+@container (min-width: 48rem) {
+  .knowledge-list .v2-row {
+    grid-template-columns: minmax(0, 1fr) 14rem 12rem 1rem;
+    grid-template-areas: "title version deadline glyph" "reason checked deadline glyph";
+    align-content: center; row-gap: 0;
+  }
+  .knowledge-list .v2-row-title { grid-area: title; }
+  .knowledge-row-context, .knowledge-row-evidence { display: contents; }
+  .knowledge-row-reason { grid-area: reason; }
+  .knowledge-row-version { grid-area: version; }
+  .knowledge-row-checked { grid-area: checked; }
+  .knowledge-row-context > .knowledge-due { grid-area: deadline; justify-self: end; }
+  .knowledge-row-chevron { grid-area: glyph; }
+}
 .knowledge-group.knowledge-due { padding-block-start: var(--space-2); }
+.knowledge-group.knowledge-due .knowledge-group-heading { font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
 
 /* Shelves: the library opens on tiles, a shelf with several sections opens on theirs, and a trail leads back. */
-.knowledge-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); grid-auto-rows: 1fr; gap: var(--space-2); margin: 0; padding: var(--space-2) 0 var(--space-4); list-style: none; }
+.knowledge-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); grid-auto-rows: 1fr; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3) var(--space-4); list-style: none; }
+.knowledge-tiles:has(+ .knowledge-group.knowledge-due) { padding-block-end: 0; }
 /* A column, so the count sits on every tile's foot whether or not the tile names its sections. */
 .knowledge-tile { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-1); box-sizing: border-box; block-size: 100%; min-block-size: 96px; padding: var(--space-3); text-align: start; }
 .knowledge-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-3); }
@@ -208,14 +239,15 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   .knowledge-filters :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
   /* The sheet reaches the navigation however short the list, so no second tone shows under it. */
   body:has(#main.knowledge) #appLayout > #appSheet { min-block-size: calc(100dvh - var(--layout-bottom)); }
-  /* Search wraps below Scope and Filter when its row has less than 12rem left. */
+  /* Search and its count wrap together below Scope and Filter. */
   .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) var(--space-4) 0; }
   .knowledge-bar .v2-segmented { flex: none; }
   .knowledge-bar .v2-segment { padding-inline: var(--space-2); }
   .knowledge-bar > .v2-btn { flex: none; gap: 4px; padding-inline: var(--space-2); }
-  .knowledge-search { flex: 1 1 12rem; inline-size: auto; }
-  .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: var(--space-3); }
-  .knowledge-count { flex: none; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .knowledge-query { flex-basis: 12rem; }
+  .knowledge-search { flex: 1; inline-size: auto; }
+  .knowledge-rows > .knowledge-crumbs { padding-inline: var(--space-3); }
+  .knowledge-count { flex: none; margin: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .knowledge-tabs .v2-tab { padding-inline: var(--space-2); white-space: nowrap; }
   .knowledge-tabs:has([aria-controls="knowledgeReview"][aria-selected="true"]) .v2-tab { min-block-size: 44px; }
   .knowledge-list .v2-row { min-block-size: 56px; }
@@ -226,13 +258,11 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 @media (max-width: 360px) {
   .knowledge-bar { row-gap: var(--space-2); padding-block-start: var(--space-2); }
   .knowledge-bar .v2-segment { padding-inline: var(--space-1); }
-  .knowledge-search { flex-basis: calc(100% - 5rem); }
 }
 
 @media (max-width: 760px) {
   .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; padding-block-end: var(--space-1); }
   .knowledge-tile { min-block-size: 0; padding: var(--space-2); }
-  .knowledge-group.knowledge-due { padding-block-start: 0; }
 }
 
 /* A touch screen gives every link on the page, a step's template among them, a whole fingertip. */

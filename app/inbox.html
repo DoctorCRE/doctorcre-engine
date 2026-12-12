@@ -18,9 +18,12 @@
   <link rel="stylesheet" href="/css/home-today.css">
   <link rel="stylesheet" href="/css/watches.css">
 </head>
-<body>
+<body class="standalone-inbox">
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <a class="skip" href="#main">Skip to inbox</a>
+  <h1 data-layout-slot="title">Inbox</h1>
+  <div id="inboxCommands" data-layout-slot="sidebar"></div>
+  <div id="inboxFreshness" data-layout-slot="freshness"></div>
   <main id="main"><div id="homeRoot" class="inbox-shell" data-inbox><p role="status">Loading your inbox…</p></div></main>
   <script type="module" async src="/js/ui-inbox.generated.js"></script>
 </body>

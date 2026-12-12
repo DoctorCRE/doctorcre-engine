@@ -8,9 +8,12 @@
 .leads-body #appToolsSlot > .leads-band { flex: 1; flex-wrap: nowrap; min-inline-size: 0; }
 .leads-body #appToolsSlot > .leads-band > .v2-segmented { flex: none; }
 .leads-band .v2-segment { flex: none; }
-/* On a narrow screen the owners give way first and scroll inside their control. */
-.leads-body #appToolsSlot > .leads-band > #ownerScope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
-/* That strip clips, so an owner draws its ring inside its own edge; this outranks the shell's outside ring. */
+/* On a phone or a window under 1024px the owners scroll inside their strip; on a computer they always show whole. */
+.leads-body #appToolsSlot > .leads-band > #ownerScope { flex: none; }
+@media (max-width: 1023px) {
+  .leads-body #appToolsSlot > .leads-band > #ownerScope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
+}
+/* An owner draws its ring inside its own edge; this outranks the shell's outside ring. */
 .app-layout #ownerScope .v2-segment:focus-visible { outline-offset: -2px; }
 .leads-search { position: relative; display: flex; flex: 0 1 11rem; align-items: center; min-inline-size: 8rem; }
 .leads-search > .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
@@ -19,6 +22,7 @@
 #leadChips { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow: auto; scrollbar-width: none; padding: 2px; }
 /* The shell lays out every div in the tools slot, so the empty rule names the slot to outrank it. */
 #leadChips:empty, #appToolsSlot #leadChips:empty { display: none; }
+.leads-body #appToolsSlot #leadView[hidden] { display: none; }
 #leadCount { margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 .leads-filter-panel { inline-size: 16rem; padding: var(--space-2); }
 .leads-filter-panel:popover-open { display: grid; gap: var(--space-2); }
@@ -88,10 +92,10 @@
 @container scroll-state(scrollable: block-end) {
   .stage-column.v2-lane::after { display: block; }
 }
-.stage-column > .v2-lane-heading { position: sticky; inset-block-start: 0; z-index: 1; display: flex; flex: none; align-items: center; gap: 6px; margin: 0; background-color: var(--bg-app); font-size: var(--font-size-body); }
+.stage-column > .v2-lane-heading { position: sticky; inset-block-start: 0; z-index: 1; display: flex; flex: none; align-items: center; gap: 6px; margin: 0; background-color: var(--bg-app); color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
 .stage-column[data-drop-active="true"] .lead-stack::after { content: ""; block-size: 64px; border: 1px dashed var(--ring); border-radius: var(--radius-2); }
 .lead-stack { display: flex; flex-direction: column; gap: var(--space-2); }
-.lead-stack > .v2-btn { align-self: flex-start; min-block-size: var(--touch); }
+.lead-stack > .v2-btn { align-self: flex-start; min-block-size: var(--touch); padding-inline: var(--space-2); }
 
 /* The last control on a short screen needs the lane's padding for content. */
 @media (min-width: 761px) and (max-height: 700px) {
@@ -105,7 +109,8 @@
   .lead-card.v2-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--selected); }
 }
 /* The name keeps the Deals card's line pitch. */
-.lead-card .v2-card-title { margin: 0; font-size: var(--font-size-body); line-height: var(--leading-body); }
+.lead-card .v2-card-title { margin: 0; font-size: var(--font-size-body); line-height: var(--leading-body); text-wrap: pretty; }
+.lead-card [data-lead-name] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* The name's button covers the whole card, so a click anywhere selects the lead; Claim sits above it. */
 .lead-card .lead-open { display: block; inline-size: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .lead-card .lead-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-2); }
@@ -118,6 +123,9 @@
 :root:not([data-theme="light"]) .lead-unclaimed { outline-color: var(--fg-2); }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
+.lead-source:has(> .lead-place) { display: flex; white-space: pre; }
+.lead-specialty { flex: 0 1000000 auto; min-inline-size: 2em; overflow: hidden; text-overflow: ellipsis; }
+.lead-place { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Every card ends on one row: the source, then the owner's initial, Unclaimed or Claim at its end, as a Deals card
  * keeps its owner in one trailing column. A tag waits on its own line above, so the owner never moves. */
 .lead-card.v2-card {
@@ -354,7 +362,7 @@
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
   .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(140px, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
-  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; max-inline-size: 100%; }
+  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
   .leads-search { grid-area: 2 / 1; }
   #leadFilter { grid-area: 2 / 2; }
   #showInquiries { grid-area: 2 / 3; }

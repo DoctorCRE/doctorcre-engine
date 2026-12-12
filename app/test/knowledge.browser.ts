@@ -1016,33 +1016,124 @@ const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { 
 test("Needs review labels today's deadline and retains the year on older dates", async (t) => {
   const { page, origin } = await openApp(t);
   await page.clock.setFixedTime(new Date("2026-12-10T18:00:00Z"));
+  const revisions = [
+    {
+      ...shelfRevision(960, "Example overdue review", "lender_term"),
+      due_on: "2025-12-10",
+      last_checked_on: "2026-11-02",
+      stale_reasons: ["check_due", "deal_scope_changed"],
+    },
+    {
+      ...shelfRevision(961, "Example review today", "lender_term"),
+      due_on: "2026-12-10",
+      stale_reasons: ["expired"],
+    },
+    {
+      ...shelfRevision(962, "Example review without a date", "lender_term"),
+      stale_reasons: ["geography_changed", "new_source"],
+    },
+    {
+      ...shelfRevision(963, "Example review with a future check", "lender_term"),
+      due_on: "2026-12-18",
+      stale_reasons: ["deal_scope_changed"],
+    },
+  ];
+  const town = {
+    property_id: clientId(964),
+    market_id: clientId(965),
+    city: "Example town",
+    source_locator: "Example map",
+    due_on: "2026-12-09",
+    stale_reasons: ["check_due", "geography_changed"],
+  };
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(/\/api\/engine\/knowledge(?:\/stale)?(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: { revisions: [revisions[1], revisions[0], ...revisions.slice(2)], town_confirmations: [town] },
+    }),
+  );
+  await page.goto(`${origin}/knowledge?mode=live`);
+  const due = page.getByRole("region", { name: "Needs review 5" });
+  await due.getByRole("button", { name: /^Example review today/ }).waitFor();
+  for (const view of [due, page.getByRole("region", { name: "Revisions", exact: true })]) {
+    if (view !== due) {
+      await page.getByRole("button", { name: "Needs review", exact: true }).click();
+      await page.locator(".knowledge-towns").waitFor();
+    }
+    const entries = view.locator(".knowledge-list > li");
+    assert.deepEqual(await entries.locator(".v2-row-title").allTextContents(), [
+      ...revisions.map((revision) => revision.title),
+      town.city,
+    ]);
+    const tags = view.locator(".knowledge-list .v2-tag");
+    assert.deepEqual(await tags.allTextContents(), [
+      "Overdue · Dec 10, 2025",
+      "Due today",
+      "Dec 18",
+      "Overdue · Dec 9",
+    ]);
+    assert.deepEqual(
+      await tags.evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const glyph = node.querySelector(".v2-status-glyph");
+          return {
+            status: node.getAttribute("data-status"),
+            shape: glyph && getComputedStyle(glyph).clipPath.replace(/\b0px\b/g, "0%"),
+          };
+        }),
+      ),
+      [
+        { status: "danger", shape: "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)" },
+        { status: "warn", shape: "polygon(50% 0%, 100% 100%, 0% 100%)" },
+        { status: "warn", shape: "polygon(50% 0%, 100% 100%, 0% 100%)" },
+        { status: "danger", shape: "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)" },
+      ],
+    );
+    const overdue = (await view.getByRole("button", { name: /^Example overdue review/ }).textContent()) ?? "";
+    assert.match(overdue, /Vendors · Deal changes affected where this applies/);
+    assert.equal(overdue.match(/Deal changes affected where this applies/g)?.length, 1);
+    assert.doesNotMatch(overdue, /Review due/);
+    assert.match(overdue, /Last checked Nov 2, 2026/);
+    const today = (await view.getByRole("button", { name: /^Example review today/ }).textContent()) ?? "";
+    assert.match(today, /Vendors · Expired/);
+    const undated = (await view.getByRole("button", { name: /^Example review without a date/ }).textContent()) ?? "";
+    assert.match(undated, /Vendors · Geography changed · New source[\s\S]*Never checked/);
+    const townRow = entries.filter({ hasText: town.city });
+    assert.equal(await townRow.getByRole("button").count(), 0);
+    assert.equal(await townRow.locator("svg").count(), 0);
+    assert.match((await townRow.textContent()) ?? "", /Example map/);
+    assert.match((await townRow.textContent()) ?? "", /Geography changed/);
+    assert.equal(await townRow.evaluate((node) => getComputedStyle(node.firstElementChild ?? node).cursor), "auto");
+  }
+});
+
+test("Knowledge search keeps 0, 1 and 100 results next to the field at 390px", async (t) => {
+  const { page, origin } = await openApp(t);
+  const revisions = Array.from({ length: 100 }, (_, index) =>
+    shelfRevision(2000 + index, `Example synthetic revision ${index.toString().padStart(3, "0")}`, "lender_term"),
+  );
   await page.addInitScript(
     (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
-    [
-      {
-        ...shelfRevision(960, "Example overdue review", "lender_term"),
-        due_on: "2025-12-10",
-        last_checked_on: "2026-11-02",
-        stale_reasons: ["review_due"],
-      },
-      {
-        ...shelfRevision(961, "Example review today", "lender_term"),
-        due_on: "2026-12-10",
-        stale_reasons: ["review_due"],
-      },
-    ],
+    revisions,
   );
   await page.goto(`${origin}/knowledge`);
-  const due = page.getByRole("region", { name: "Needs review 2" });
-  await due.getByRole("button", { name: /^Example review today/ }).waitFor();
-  assert.deepEqual(await due.locator(".v2-tag").allTextContents(), ["Overdue · Dec 10, 2025", "Due today"]);
-  assert.match(
-    (await due
-      .getByRole("button", { name: /^Example overdue review/ })
-      .locator(".v2-row-meta")
-      .textContent()) ?? "",
-    /Last checked Nov 2, 2026/,
-  );
+  const field = page.getByRole("searchbox", { name: "Search revisions" });
+  const output = page.locator(".knowledge-count");
+  for (const [query, count] of [
+    ["missing", "0 items"],
+    ["001", "1 item"],
+    ["synthetic", "100 items"],
+  ] as const) {
+    await field.fill(query);
+    await page.getByText(count, { exact: true }).and(output).waitFor();
+    const [search, results] = await Promise.all([field.boundingBox(), output.boundingBox()]);
+    assert.ok(search && results);
+    assert.ok(Math.abs(results.x - search.x - search.width - 8) <= 0.5);
+    assert.ok(Math.abs(results.y + results.height / 2 - search.y - search.height / 2) <= 1);
+    assert.ok(results.x + results.width <= 390);
+  }
 });
 
 const shelfLibrary = [
@@ -1104,6 +1195,7 @@ for (const [width, theme] of [
       const overdue = meta.getByText("2 overdue", { exact: true });
       await overdue.waitFor();
       assert.equal(await overdue.getAttribute("data-status"), "danger");
+      assert.equal(await overdue.locator(".v2-status-glyph").count(), 1);
       const positions = await meta.evaluateAll((nodes) =>
         nodes.map((node) => ({
           tile: node.closest(".knowledge-tile")?.getBoundingClientRect().top,
@@ -1155,9 +1247,7 @@ for (const [width, theme] of [
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-tile")), "Dental");
     await page.getByRole("button", { name: /^Dental/ }).click();
     await rows.first().waitFor();
-    assert.deepEqual(await rows.allTextContents().then((texts) => texts.map((text) => text.split("Version")[0])), [
-      "Example dental suite ratio",
-    ]);
+    assert.deepEqual(await rows.locator(".v2-row-title").allTextContents(), ["Example dental suite ratio"]);
     const crumbs = page.getByRole("navigation", { name: "Knowledge shelves" });
     assert.equal(await crumbs.locator('[aria-current="page"]').textContent(), "Dental");
     await crumbs.getByRole("button", { name: "Healthcare", exact: true }).click();

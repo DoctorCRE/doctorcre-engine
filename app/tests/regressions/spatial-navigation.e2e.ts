@@ -73,11 +73,55 @@ test("V5 App status shows the release's update time apart from the check time", 
     provider_version_tag: "v2031",
     route_contract: { schema: "app-routes", version: 1 },
   };
-  const detail = browser.locator("#appStatusDetail");
+  const facts = browser.locator("#appStatusDetail > span");
+  const mark = browser.locator("#appStatusHeadline .v2-status-glyph");
+  const answered = browser.locator('#appStatusHeadline[data-status="ok"] .v2-status-glyph');
   await stubJson(app, browser, "/app-release", { ...release, provider_version_created_at: "2026-12-03T11:45:00Z" });
   await app.open("/settings");
-  await expect(detail).toContainText("App build v2031 · production · Updated Thu, Dec 3, 2026, 5:45 AM · Checked");
-  await stubJson(app, browser, "/app-release", { ...release, provider_version_created_at: null });
-  await app.open("/settings");
-  await expect(detail).toContainText("App build v2031 · production · Release time unavailable · Checked");
+  await expect(facts.nth(0)).toHaveText("App build v2031 · production");
+  await expect(facts.nth(1)).toHaveText("Updated Thu, Dec 3, 2026, 5:45 AM");
+  await expect(facts.nth(2)).toContainText("Checked ");
+  await expect(answered).toBeVisible();
+  await expect(mark).toHaveAttribute("aria-hidden", "true");
+
+  await browser.setViewport({ width: 390, height: 844 });
+  const longTag = "v2031".repeat(18);
+  await stubJson(app, browser, "/app-release", {
+    ...release,
+    provider_version_tag: longTag,
+    provider_version_created_at: null,
+  });
+  await browser.locator("#appStatusRefresh").click();
+  await expect(facts.nth(0)).toHaveText(`App build ${longTag} · production`);
+  await expect(facts.nth(1)).toHaveText("Release time unavailable");
+  await expect(facts.nth(2)).toContainText("Checked ");
+  await expect(answered).toBeVisible();
+  const fit = await browser.evaluate(() => {
+    const detail = document.getElementById("appStatusDetail");
+    if (!detail) throw Error("Settings status details are missing");
+    const bounds = detail.getBoundingClientRect();
+    return {
+      overflow: detail.scrollWidth - detail.clientWidth,
+      groups: [...detail.children].map((node) => node.getBoundingClientRect().right <= bounds.right + 0.5),
+    };
+  });
+  expect(fit.overflow).toBe(0);
+  expect(fit.groups).toEqual([true, true, true]);
+
+  const url = new URL("/app-release", app.baseUrl);
+  const failure = Promise.withResolvers<void>();
+  await browser.route(url.href, async (route) => {
+    await failure.promise;
+    await route.fulfill({ status: 503, json: {} });
+  });
+  try {
+    await browser.locator("#appStatusRefresh").click();
+    await expect(browser.locator("#appStatusHeadline")).toHaveText("Updating…");
+    await expect(mark).toBeHidden();
+  } finally {
+    failure.resolve();
+  }
+  await expect(browser.locator('#appStatusHeadline[data-status="warn"] .v2-status-glyph')).toBeVisible();
+  await expect(browser.locator("#appStatusHeadline")).toHaveText("The DoctorCRE app itself did not answer.");
+  await expect(browser.locator("#appStatusDetail")).toHaveText("App build unknown");
 });
