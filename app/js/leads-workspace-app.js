@@ -1304,16 +1304,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("p", { "class": "empty" }, detail ? "Doc has nothing on this lead yet." : "")));
   }
 
-  function detailTiming(timing, leaseDate) {
-    const panel = renderTiming(doc, timing, true, !!leaseDate);
-    const added = panel.querySelector("[data-timing-added] time");
-    if (added) added.textContent = new Date(timing.record_added_at).toLocaleDateString("en-US", {
-      timeZone: BUSINESS_TIME_ZONE, month: "short", day: "numeric", year: "numeric",
-    });
-    if (leaseDate && !timing?.events.length) panel.querySelector("[data-timing-evidence]").textContent = "Timing not confirmed";
-    return panel;
-  }
-
   function paintDetail(detail, intent = null) {
     const active = doc.activeElement;
     const focusedEntry = active?.matches("summary") ? active.closest("#detailBody details")?.dataset.entryKey : null;
@@ -1345,7 +1335,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         leadPlansPanel(detail, plan, planDetails, leaseDate),
         leadMarket(detail) ? el("section", { "class": "detail-panel lead-location", "data-lead-location": "" }, el("h3", null, "Where"), el("div", { "class": "lead-location-body" })) : "",
       ),
-      leadSourceEmail(detail), detailTiming(detail.opportunity_timing, leaseDate),
+      leadSourceEmail(detail), renderTiming(doc, detail.opportunity_timing, true, !!leaseDate),
       el("div", { "id": "leadGuidance" }), el("div", { "id": "leadResearch" }),
       addNote || noteHistory ? el("section", { "class": "detail-panel" },
         el("h3", null, notes.length ? "Shared notes" : "Shared note"),
