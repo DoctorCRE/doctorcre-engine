@@ -13,14 +13,16 @@ import {
 } from "../../../shared/capture.ts";
 import type { SearchRecords } from "../../../shared/search.ts";
 import { readSearchRecords } from "./directory-readers.ts";
+import { reportAppFailure } from "./failure-report.ts";
 
+type RecordSave = Extract<CaptureSave, { route: "next-steps" | "activities" }>;
 type Receipt = { next_step_id?: string; change_id?: number | null };
 type Undo = NonNullable<ReturnType<typeof undoRequest>>;
 
 export type CaptureHost = {
   active(): CaptureSubject | null;
   find(name: string): Promise<Pick<SearchRecords, "parties" | "deals"> | null>;
-  save(save: Extract<CaptureSave, { route: "next-steps" | "activities" }>): Promise<Receipt | "open-step" | null>;
+  save(save: RecordSave): Promise<Receipt | "open-step" | null>;
   undo(request: Undo): Promise<"undone" | "changed" | "refused">;
   openCriticalDate(subject: CaptureSubject): boolean;
 };
@@ -113,6 +115,39 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
     return records && resolveCaptureSubject(records, about.value);
   }
 
+  async function saveRecord(plan: RecordSave, row: HTMLElement, note: HTMLElement) {
+    const receipt = await host.save(plan).catch((error) => {
+      reportAppFailure("Could not save a Quick Add item.", error);
+      return null;
+    });
+    if (receipt === "open-step") {
+      note.textContent = " You already have an open step for this record. Finish it before adding another.";
+      return;
+    }
+    if (!receipt) {
+      note.textContent = " Could not save.";
+      return;
+    }
+    note.textContent = " Saved.";
+    if (!receipt.next_step_id) return;
+    const undo = undoRequest({ next_step_id: receipt.next_step_id, change_id: receipt.change_id ?? null });
+    if (!undo) return;
+    const undoButton = button("Undo", async () => {
+      undoButton.disabled = true;
+      const outcome = await host.undo(undo).catch((error): "refused" => {
+        reportAppFailure("Could not undo a Quick Add item.", error);
+        return "refused";
+      });
+      note.textContent = {
+        undone: " Undone.",
+        changed: " Someone edited this since. It was left as it is.",
+        refused: " Could not undo.",
+      }[outcome];
+      if (outcome === "undone") undoButton.remove();
+    });
+    row.append(undoButton);
+  }
+
   function showProposals(proposals: CaptureProposal[], found: CaptureSubjects) {
     let chosen: string | undefined;
     const list = make("div");
@@ -182,34 +217,7 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
             : host.openCriticalDate(subject)
               ? " Opened the critical date form."
               : " Critical dates are saved on a deal.";
-        } else {
-          const receipt = await host.save(plan).catch(() => null);
-          if (receipt === "open-step") {
-            note.textContent = " You already have an open step for this record. Finish it before adding another.";
-            continue;
-          }
-          if (!receipt) {
-            note.textContent = " Could not save.";
-            continue;
-          }
-          note.textContent = " Saved.";
-          const undo = receipt.next_step_id
-            ? undoRequest({ next_step_id: receipt.next_step_id, change_id: receipt.change_id ?? null })
-            : null;
-          if (undo) {
-            const undoButton = button("Undo", async () => {
-              undoButton.disabled = true;
-              const outcome = await host.undo(undo).catch((): "refused" => "refused");
-              note.textContent = {
-                undone: " Undone.",
-                changed: " Someone edited this since. It was left as it is.",
-                refused: " Could not undo.",
-              }[outcome];
-              if (outcome === "undone") undoButton.remove();
-            });
-            row.append(undoButton);
-          }
-        }
+        } else await saveRecord(plan, row, note);
       }
     });
     results.replaceChildren(list, ...(found.status === "choose" ? [picks] : []), save);
@@ -220,7 +228,10 @@ export function capturePanel(root: Document, host: CaptureHost, close: () => voi
     const proposals = proposeCapture(words.value);
     if (!proposals.length) return;
     status.textContent = "Finding the record…";
-    const found = await subjects().catch(() => null);
+    const found = await subjects().catch((error) => {
+      reportAppFailure("Could not look up a Quick Add record.", error);
+      return null;
+    });
     if (!found) {
       status.textContent = "Could not look up that record. Try again.";
       return;
