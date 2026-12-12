@@ -67,6 +67,7 @@ export const adsSchema = z.object({
   can_approve: z.boolean(),
   ads: z.array(ad),
   promotable_posts: z.array(z.object({ id: z.string(), handle: z.string(), format: z.string(), text: z.string() })),
+  inquiry_offers: z.array(z.object({ slug: z.string(), label: z.string() })).optional(),
 });
 const conversations = {
   // During an Engine rollout, missing readings show an em dash.

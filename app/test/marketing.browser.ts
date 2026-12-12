@@ -420,6 +420,7 @@ const featuredPost = {
   published_at: "2026-12-01T15:00:00Z",
   text: "Example workspace post.",
 } as const;
+const featuredOffer = { slug: "lease_timeline_audit", label: "Lease timeline audit" };
 const adVersion: AdVersion = {
   headline: "Workspace near Example City",
   call_to_action: "LEARN_MORE",
@@ -2971,8 +2972,39 @@ test("Paid ads says the list is unavailable when its first read fails and recove
   await page.getByRole("region", { name: "Monthly ad spending" }).waitFor();
 });
 
+test("New ad saves the selected inquiry offer as its only destination", async (t) => {
+  const engine = freshEngine();
+  engine.paidAds.inquiry_offers = [featuredOffer];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads");
+  await button(page, "New ad").click();
+  const form = page.getByRole("form", { name: "New ad" });
+  const destination = form.getByRole("combobox", { name: "Destination", exact: true });
+  await destination.selectOption({ label: "External URL" });
+  await form.getByLabel("Destination URL").fill("https://www.example.test/workspace");
+  await destination.selectOption({ label: "Lease timeline audit" });
+  assert.equal(await form.getByLabel("Destination URL").count(), 0);
+
+  await form.getByLabel("Published Facebook post").selectOption(featuredPost.id);
+  await form.getByLabel("Ad name").fill("Example inquiry ad");
+  await form.getByLabel("Headline").fill("Example lease review");
+  await form.getByLabel("Start (Central)").fill("2026-12-07T08:00");
+  await form.getByLabel("End (Central)").fill("2026-12-21T08:00");
+  await form.getByLabel("Daily cap ($)").fill("50.00");
+  await form.getByLabel("Total cap ($)").fill("500.00");
+  await form.getByLabel("Place name").fill("Example City");
+  await form.getByLabel("Meta place key").fill("2400001");
+  await button(form, "Save draft").click();
+  await adCard(page, "Example inquiry ad").waitFor();
+  const write = engine.writes.at(0);
+  assert.ok(write);
+  assert.equal(write.path, adsPath);
+  const { idempotency_key: _key, version: _version, ...draft } = write.body;
+  assert.deepEqual(draft, { post_id: featuredPost.id, name: "Example inquiry ad", offer: "lease_timeline_audit" });
+});
+
 test("Paid ads drafts Housing by default, edits targeting, and confirms the exact saved version", async (t) => {
   const engine = freshEngine();
+  engine.paidAds.inquiry_offers = [featuredOffer];
   engine.paidAds.promotable_posts.push({ ...featuredPost, id: id(202), format: "video", text: "Example video post" });
   const page = await openMarketing(t, viewports[1], engine, "tab=ads");
   await button(page, "New ad").click();
@@ -2993,6 +3025,7 @@ test("Paid ads drafts Housing by default, edits targeting, and confirms the exac
 
   await form.getByLabel("Published Facebook post").selectOption(featuredPost.id);
   await form.getByLabel("Ad name").fill("Example workspace campaign");
+  await form.getByRole("combobox", { name: "Destination", exact: true }).selectOption({ label: "External URL" });
   await form.getByLabel("Destination URL").fill("https://www.example.test/workspace");
   await form.getByLabel("Headline").fill(adVersion.headline);
   await form.getByLabel("Start (Central)").fill("2026-12-07T08:00");
