@@ -307,6 +307,30 @@ test("review sets each candidate beside the current channels with its evidence a
 	});
 });
 
+test("review refuses a person the email is not about and a missing email or channel", async (t) => {
+	const { unrelated, party, activity_id, save } = await fixture(t);
+	const review = (id: string, query: Record<string, string>) =>
+		save(
+			partner,
+			`parties/${id}/contact-review?${new URLSearchParams(query)}`,
+			{},
+			"GET",
+		);
+	const email = { email: sender };
+	for (const [id, query, status, error] of [
+		[unrelated, { activity_id, ...email }, 422, "party_not_on_activity"],
+		[party, { activity_id: randomUUID(), ...email }, 404, "not_found"],
+		[randomUUID(), { activity_id, ...email }, 404, "not_found"],
+		[party, { activity_id }, 400, "missing_required"],
+		[party, { activity_id, phone: "123" }, 400, "invalid_field_value"],
+		[party, { activity_id: "x", ...email }, 400, "invalid_field_value"],
+	] as const) {
+		const [actual, body] = await review(id, query);
+		assert.equal(actual, status, JSON.stringify({ query, body }));
+		assert.equal(body.error, error);
+	}
+});
+
 test("a new signature never replaces a verified primary until a partner confirms person, label and primary", async (t) => {
 	const { db, party, activity_id, save, enrich, emails } = await fixture(t);
 	await db.query(`set engine.job = 'old_system';
