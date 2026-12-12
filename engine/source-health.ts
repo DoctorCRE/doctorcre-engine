@@ -1,0 +1,110 @@
+import { sql, type Transaction } from "kysely";
+import { type SourceHealth, sourceHealth } from "../shared/source-health.ts";
+import { isoMillis } from "./answer.ts";
+import type { DB } from "./next-database.d.ts";
+
+type Reading = SourceHealth["sources"]["mail"];
+type Stamp = string | null;
+const hour = 3_600_000;
+
+export function freshness(
+	checked: number,
+	last: Stamp,
+	window: number,
+	quiet: Reading["status"] = "behind",
+	oldest: Stamp = null,
+): Reading {
+	const age = last ? checked - Date.parse(last) : -1;
+	return {
+		status: oldest
+			? "behind"
+			: age < 0
+				? "unknown"
+				: age <= window
+					? "current"
+					: quiet,
+		last_success_at: last,
+		oldest_unresolved_at: oldest,
+	};
+}
+
+// No items in a successful collection is current. A healthy source cannot mask a
+// missed check on another enabled feed. Manual imports have no expected run.
+const radar = sql`
+	with feeds as (
+		select 'lead' as radar, last_ok_at, last_status,
+			case cadence when 'daily' then interval '1 day' when 'weekly' then interval '7 days'
+				when 'quarterly' then interval '3 months' end as cadence
+		from lead_radar_source where enabled and cadence <> 'manual'
+		union all
+		select 'territory', last_ok_at, last_status, interval '7 days' from territory_radar_source where enabled
+	)
+	select radar, case
+		when bool_or(last_status = 'failed' or last_ok_at + cadence < now()) then 'behind'
+		when bool_or(last_ok_at is null or last_ok_at > now() or last_status is distinct from 'ok') then 'unknown'
+		else 'current' end as status,
+		${isoMillis(sql`max(last_ok_at)`)} as last_success_at,
+		${isoMillis(sql`min(last_ok_at + cadence) filter (where last_ok_at + cadence < now())`)} as oldest_unresolved_at
+	from feeds group by radar limit 2
+`;
+
+export async function readSourceHealth(
+	db: Transaction<DB>,
+	outlook: { id: string; mail: Stamp; calendar: Stamp },
+	doc: Stamp,
+) {
+	const {
+		rows: [signals],
+	} = await sql<{
+		nightly: Stamp;
+		calls: Stamp;
+		published: Stamp;
+		unpublished: Stamp;
+		extracted: Stamp;
+		unread: Stamp;
+		radars: { lead?: Reading; territory?: Reading } | null;
+	}>`
+		with pdf as (
+			select d.created_at, max(e.extracted_at) filter (where e.status = 'produced') as extracted
+			from document d left join document_extraction e on e.document_id = d.id
+			where d.deal_id is not null and d.content_type = 'application/pdf' and d.bytes > 0
+				and not exists (select from document newer where newer.supersedes_id = d.id)
+			group by d.id
+		), feeds as (${radar})
+		select
+			${isoMillis(sql`(select max(created_at) from save_receipt where verb = 'queue-checklist-reminders')`)} as nightly,
+			${isoMillis(sql`(select max(changed_at) from activity where kind = 'call'
+				and changed_by_job = 'call_capture' and changed_for_user_id = ${outlook.id}::uuid)`)} as calls,
+			${isoMillis(sql`(select max(published_at) from post where status = 'published')`)} as published,
+			${isoMillis(sql`(select min(scheduled_at) from post where status in ('scheduled','publishing')
+				and scheduled_at < now() - interval '15 minutes')`)} as unpublished,
+			${isoMillis(sql`(select max(extracted) from pdf)`)} as extracted,
+			${isoMillis(sql`(select min(created_at) from pdf where extracted is null)`)} as unread,
+			(select jsonb_object_agg(radar, to_jsonb(feeds) - 'radar') from feeds) as radars
+	`.execute(db);
+	if (!signals) throw Error("Missing source readings");
+	const now = Date.now();
+	// An old save alone cannot distinguish a quiet mailbox or phone from a stopped collector.
+	const event = (last: Stamp, oldest: Stamp = null) =>
+		freshness(now, last, 24 * hour, "unknown", oldest);
+	return sourceHealth.parse({
+		checked_at: new Date(now).toISOString(),
+		sources: {
+			mail: event(outlook.mail),
+			calendar: freshness(now, outlook.calendar, 18 * hour),
+			doc: freshness(now, doc, 30_000),
+			calls: event(signals.calls),
+			nightly: freshness(now, signals.nightly, 36 * hour),
+			lead_radar: signals.radars?.lead ?? event(null),
+			territory_radar: signals.radars?.territory ?? event(null),
+			documents: freshness(
+				now,
+				signals.extracted,
+				Infinity,
+				"unknown",
+				signals.unread,
+			),
+			publisher: event(signals.published, signals.unpublished),
+		},
+	});
+}

@@ -322,6 +322,7 @@
 		"engine/session.test.ts": 18,
 		"engine/shared-function-permissions.test.ts": 1152,
 		"engine/sign-in-fixtures.test.ts": 876,
+		"engine/source-health.test.ts": 700,
 		"engine/staging-documents-config.test.ts": 57,
 		"engine/store-file.test.ts": 423,
 		"engine/test-pool.test.ts": 149,

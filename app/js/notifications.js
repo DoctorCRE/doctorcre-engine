@@ -375,6 +375,18 @@ async function boot() {
       if (!session.revoked && session.engineSignIn) dateReminders.textContent = "Couldn't load date reminder settings.";
     });
   }
+  const sourceHealth = $("sourceHealth");
+  if (sourceHealth && session && document.documentElement.dataset.partnerSignIn === "engine") {
+    void session.verify().then(async () => {
+      if (!session.engineSignIn) return;
+      const { mountSourceHealth } = await import("./ui-app-status.generated.js");
+      if (!session.engineSignIn) return;
+      const dispose = mountSourceHealth(sourceHealth, sessionFetch);
+      window.addEventListener("doctorcre-session-invalidated", dispose, { once: true });
+    }).catch(() => {
+      if (session.engineSignIn) sourceHealth.textContent = "Couldn’t check source activity.";
+    });
+  }
   const signIns = $("signIns");
   if (signIns && session && document.documentElement.dataset.partnerSignIn === "engine") {
     void import("./ui-sign-ins.generated.js").then(({ mountSignIns }) => {

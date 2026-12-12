@@ -83,3 +83,5 @@ function mountAppStatus(section: HTMLElement) {
 
 const section = typeof document === "undefined" ? null : document.getElementById("app-status");
 if (section) mountAppStatus(section);
+
+export { mountSourceHealth } from "./source-health.tsx";
