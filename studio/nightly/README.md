@@ -191,8 +191,9 @@ files prepared independently of the data archive:
   rehearsal. Use reviewed role definitions and omit login secrets and global
   role dumps. For archive-only verification, leave `PARTNER_INPUTS` unset and
   add any missing policy roles as `NOLOGIN` in the role setup below.
-- `reads.sql` checks both partner scopes and a denied read using the intended
-  roles. It must return exactly one boolean `true` after all checks pass.
+- `reads.sql` checks ownership, effective grants, both partner scopes and
+  denied reads as described below. It must return exactly one boolean
+  `true` after all checks pass.
 
 Confirm the source, schema revision, and checksums of the archive and trusted
 definitions against the approved recovery record. Provide matching definitions
@@ -223,10 +224,15 @@ if [ -n "$partner" ]; then
 	done
 fi
 scratch=$(mktemp -d "$4/restore.XXXXXXXX")
+exec 3>&2
+step='server setup'
 cleanup() {
+	if [ "$?" -ne 0 ]; then
+		echo "Restore rehearsal failed during $step." >&3
+	fi
 	if [ -f "$scratch/pg/postmaster.pid" ]; then
 		pg_ctl -D "$scratch/pg" -m fast -w stop || {
-			echo "Check the server before removing $scratch" >&2
+			echo "Check the server before removing $scratch" >&3
 			exit 1
 		}
 	fi
@@ -245,6 +251,7 @@ initdb -D "$scratch/pg" -U postgres -A scram-sha-256 --pwfile="$scratch/password
 pg_ctl -D "$scratch/pg" -l "$scratch/postgres.log" \
 	-o "-h 127.0.0.1 -p $PGPORT -k '' -c max_locks_per_transaction=256" -w start
 
+step='prerequisite setup'
 psql -Xqw -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE engine NOLOGIN;
 CREATE ROLE engine_reader NOLOGIN;
@@ -256,25 +263,34 @@ SQL
 psql -Xqw -v ON_ERROR_STOP=1 -d restore_prereqs -f schema/business.sql \
 	-c 'CREATE EXTENSION btree_gist WITH SCHEMA public' > "$scratch/prereqs.log" 2>&1
 if [ -n "$partner" ]; then
+	step='partner role setup'
 	psql -Xqw -1 -v ON_ERROR_STOP=1 -f "$partner/roles.sql" > "$scratch/roles.log" 2>&1
 fi
+step='archive verification'
 python3 -B studio/nightly/backup.py verify "$1" --identity "$2" --assertions "$3" \
 	--port "$PGPORT" --user "$PGUSER" --template restore_prereqs
 if [ -n "$partner" ]; then
-	(
+	{
+		step='partner archive decryption'
 		age --decrypt --identity "$2" -- "$1" > "$scratch/data.dump"
+		step='partner database creation'
 		createdb -w --template=restore_prereqs partner_rehearsal
+		step='partner schema restore'
 		pg_restore -w -1 -d partner_rehearsal --section=pre-data "$partner/schema.dump"
+		step='partner data restore'
 		pg_restore -w -1 -d partner_rehearsal --data-only --strict-names \
 			-n next -n doctorcre_auth "$scratch/data.dump"
+		step='partner post-data restore'
 		pg_restore -w -1 -d partner_rehearsal --section=post-data "$partner/schema.dump"
+		step='row checks'
 		PGOPTIONS='-c default_transaction_read_only=on' \
 			psql -XqAtw -1 -v ON_ERROR_STOP=1 -d partner_rehearsal -f "$3" > "$scratch/rows.out"
+		test "$(cat "$scratch/rows.out")" = t
+		step='partner ownership, grants and read checks'
 		PGOPTIONS='-c default_transaction_read_only=on' \
 			psql -XqAtw -1 -v ON_ERROR_STOP=1 -d partner_rehearsal -f "$partner/reads.sql" > "$scratch/reads.out"
-	) > "$scratch/partner-restore.log" 2>&1
-	test "$(cat "$scratch/rows.out")" = t
-	test "$(cat "$scratch/reads.out")" = t
+		test "$(cat "$scratch/reads.out")" = t
+	} > "$scratch/partner-restore.log" 2>&1
 	echo 'Partner access verified.'
 fi
 SH
@@ -292,11 +308,21 @@ SELECT (SELECT array_agg(slug ORDER BY slug) FROM next.app_user) = ARRAY['fixtur
         WHERE p.is_account_partner) = ARRAY['fixture-auth'];
 ```
 
-For `reads.sql`, assume the local equivalent of the Engine login and switch
+Start `reads.sql` as the rehearsal administrator. Compare the owners of
+`next`, `next_partner` and `doctorcre_auth` in `pg_namespace` and the owners of
+`next_partner.home_update` and `doctorcre_auth.partner` in `pg_class` with
+independently recorded reference roles. Fail on a missing object or a
+different owner. Use `has_column_privilege` to verify that
+`engine_partner_auth` can update `doctorcre_auth.session.last_seen_at` and
+cannot update `doctorcre_auth.session.token`. Raise an exception on any
+mismatch before checking visibility.
+
+Then assume the local equivalent of the Engine login and switch
 to `engine_reader`. Use `SET LOCAL search_path = next_partner, next, pg_temp`
 and set `engine.user_id` to each synthetic partner UUID in turn. Query
 `home_update` and compare the exact expected IDs and values for each scope.
-Include a row for each partner so an empty result fails. Assert that
+Include a row for each partner so an empty result fails. Clear the user ID
+and require zero visible updates. Assert that
 `engine_reader` gets SQLSTATE `42501` when reading `doctorcre_auth."user"`.
 Also check that `engine_partner_auth` can read the expected sign-in mappings
 through `doctorcre_auth.partner`.
