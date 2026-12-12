@@ -20,7 +20,7 @@ The header holds the pane toggle and a neutral **Add lead**, which opens the Pro
 
 On a computer the page never scrolls (owner, 2026-12-04). The board is a well holding five lanes: New, Qualified, Outreach active, Engaged and Opportunity. Each lane scrolls its own cards without a drawn scrollbar, as on Deals, and shows five before **Show all**. Four lanes keep their width beside the open pane. A card shows the practice name, the owner's initial or an empty dashed avatar for **Unclaimed**, one line of source and at most one reason to act. An unclaimed lead in New keeps a **Claim** button on its card. The board and the default phone list show the same five stages. The status line counts Nurture separately and opens those leads as a list. On a computer, **List** includes Nurture. Choosing a stage on either screen shows the leads in that stage.
 
-**Needs attention** gives partners one click to unseen inquiries, new mail, open next steps due by today in Central time and quiet follow-ups. Its count follows the current filters and view. Inquiries, mail and due commitments rise to the top of each stage. A lead with a late follow-up keeps that badge when other reasons also apply.
+**Needs attention** gives partners one click to unseen inquiries, new mail, open next steps due by today in Central time and quiet follow-ups. Its count follows the current filters and view. On a phone and in **List**, it puts inquiries, mail and due commitments ahead of routine follow-ups across stages and shows the stage on each row. On the desktop Board, priority applies within each lane. A lead with a late follow-up keeps that badge when other reasons also apply.
 
 Territory docks under the board. Market chips filter the board, and **Show territory** opens the map.
 
