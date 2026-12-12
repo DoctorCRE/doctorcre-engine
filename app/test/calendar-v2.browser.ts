@@ -75,14 +75,19 @@ const dates = {
 };
 
 let seeds = 0;
-async function openCalendar(page: Page, server: { origin: string }, path: string) {
+async function openCalendar(
+  page: Page,
+  server: { origin: string },
+  path: string,
+  { criticalDates = dates }: { criticalDates?: unknown } = {},
+) {
   await page.clock.install({ time: new Date("2026-12-03T18:00:00Z") });
   await quietLiveSocket(page);
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== app) return route.abort();
-    if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: dates });
+    if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: criticalDates });
     if (url.pathname === "/api/engine/calendar/meetings") return route.fulfill({ json: meetings });
     const response = await page.request.fetch(`${server.origin}${url.pathname}${url.search}`, {
       method: request.method(),
@@ -403,6 +408,17 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await expect(pane.locator(".v2-pane-title")).toHaveText("Tue, Dec 22, 2026");
       await expect(next).toHaveCount(0);
     });
+
+  await t.test("Coming up shows later meetings even when critical dates are empty", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03&day=2026-12-21", {
+      criticalDates: { ...dates, critical_dates: [] },
+    });
+    const next = page.locator("#calPaneHost #dayPanel").getByRole("region", { name: "Coming up" });
+    await expect(next.getByRole("button")).toHaveCount(1);
+    await expect(next.getByRole("button").first().locator(".cal-day-next-title")).toHaveText("Example vendor call");
+  });
 
   await t.test("the docked pane reveals a different day and respects reduced motion", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });

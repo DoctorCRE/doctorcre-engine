@@ -230,7 +230,7 @@ function dayRecord(day, { upcoming = false } = {}) {
     };
   }
   const rows = dayRows(day);
-  const next = upcoming && rows.length <= 2 && (phase === "ready" || phase === "partial") ? upcomingAfter(view.byDay, day) : [];
+  const next = upcoming && rows.length <= 2 && (phase === "ready" || phase === "partial" || phase === "empty") ? upcomingAfter(view.byDay, day) : [];
   const status = phase === "unauthorized" || phase === "unavailable" ? "Calendar unavailable."
     : phase === "loading" || phase === "reading" ? "Reading Calendar…"
     : phase === "partial" ? "Day may be incomplete. Refresh." : "";
