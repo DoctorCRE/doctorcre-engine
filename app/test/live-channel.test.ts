@@ -266,6 +266,30 @@ test("a reset on an open socket rereads the active view and replaces the cursor"
   assert.equal(new URL(page.latest().url).searchParams.get("after"), "second:1");
 });
 
+test("contact hold notices refresh outreach and relationship views only", (t) => {
+  const page = tab(t);
+  const home = t.mock.fn();
+  const relationships = t.mock.fn();
+  const leads = t.mock.fn();
+  const homeLeads = t.mock.fn();
+  const calendar = t.mock.fn();
+  mountLiveRefresh(page.document, ["home-inbox"], home);
+  mountLiveRefresh(page.document, ["relationships"], relationships);
+  mountLiveRefresh(page.document, ["leads"], leads);
+  mountLiveRefresh(page.document, ["home-leads"], homeLeads);
+  mountLiveRefresh(page.document, ["calendar"], calendar);
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+
+  for (const seq of [4, 5]) socket.receive({ ...deal, seq, topic: "do_not_contact" });
+  assert.deepEqual(
+    [home, relationships, leads, homeLeads, calendar].map((read) => read.mock.callCount()),
+    [3, 3, 3, 3, 1],
+  );
+});
+
 test("tab topics refresh the views that read their records", (t) => {
   const page = tab(t);
   const examples = [
