@@ -1403,3 +1403,141 @@ test("outbox attachment bytes require the exact mailbox, live claim and manifest
 	);
 	assert.equal((await fetch(caller, document, lease.claim_token)).status, 409);
 });
+
+test("mail filing keeps one copy of the same bytes and files changed bytes as the next version", async (t) => {
+	const deal = id(3);
+	const original = await uploadDealFile(t, "Synthetic lease, first draft");
+	const fileByMail = async (args: object) => {
+		const response = await tie({ deal_id: deal, kind: "lease", ...args });
+		assert.equal(response.status, 201);
+		return json(response);
+	};
+	const first = await fileByMail({
+		sha256: original,
+		name: "Synthetic Lease.pdf",
+	});
+	const renamed = await fileByMail({
+		sha256: original,
+		name: "Synthetic Lease (copy).pdf",
+		message_id: "Second@example.test",
+	});
+	assert.deepEqual(renamed, { ...first, existing: true });
+	const evidence = await db.query(
+		"select email_activity_id from email_document where document_id = $1 order by email_activity_id",
+		[first.document_id],
+	);
+	assert.deepEqual(
+		evidence.rows.map((row) => row.email_activity_id),
+		[id(4), id(5)],
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select count(*)::int as n from document where sha256 = $1",
+				[original],
+			)
+		).rows[0].n,
+		1,
+	);
+
+	const changed = await uploadDealFile(t, "Synthetic lease, second draft");
+	const revision = await fileByMail({
+		sha256: changed,
+		name: "Synthetic Lease v2.pdf",
+		message_id: "Second@example.test",
+	});
+	assert.equal(revision.existing, false);
+	assert.equal(revision.supersedes_id, first.document_id);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select version, supersedes_id from document where id = $1",
+				[revision.document_id],
+			)
+		).rows,
+		[{ version: 2, supersedes_id: first.document_id }],
+	);
+
+	const unrelated = await uploadDealFile(t, "Synthetic parking exhibit");
+	const separate = await fileByMail({
+		sha256: unrelated,
+		name: "Parking exhibit.pdf",
+	});
+	assert.equal(separate.supersedes_id, undefined);
+});
+
+test("mail capture files an attachment sent as other under the kind its name says and chains revisions", async (t) => {
+	const activity = randomUUID();
+	const message_id = "classified-attachment@example.test";
+	await db.query("begin");
+	await db.query("set local engine.job = 'old_system'");
+	await db.query(
+		"insert into activity (id, kind, happened_at) values ($1, 'email', now())",
+		[activity],
+	);
+	await db.query(
+		"insert into email (activity_id, message_id, sender, subject, body) values ($1, $2, 'sender@example.test', 'Example', 'Example body')",
+		[activity, message_id],
+	);
+	await db.query(
+		"insert into activity_about (activity_id, deal_id) values ($1, $2)",
+		[activity, id(3)],
+	);
+	await db.query(
+		"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+		[activity, id(1)],
+	);
+	await db.query("commit");
+	const fileByMail = async (label: string, name: string) => {
+		const data = new TextEncoder().encode(`%PDF-1.7\n${label}\n%%EOF`);
+		const sha256 = createHash("sha256").update(data).digest("hex");
+		assert.equal((await upload({ data, hash: sha256 })).status, 201);
+		t.after(() => {
+			files.delete(`sha256/${sha256}`);
+		});
+		const response = await request(
+			caller,
+			"attachments",
+			{
+				method: "POST",
+				body: JSON.stringify({
+					idempotency_key: randomUUID(),
+					message_id,
+					sha256,
+					bytes: data.length,
+					attachment_key: label,
+					kind: "other",
+					name,
+				}),
+			},
+			bindings,
+		);
+		assert.equal(response.status, 201);
+		return json(response);
+	};
+	const stored = async (documentId: unknown) =>
+		(
+			await db.query(
+				"select kind, version, supersedes_id from document where id = $1",
+				[documentId],
+			)
+		).rows;
+
+	const first = await fileByMail("mail lease one", "Mail Lease.pdf");
+	assert.deepEqual(await stored(first.document_id), [
+		{ kind: "lease", version: 1, supersedes_id: null },
+	]);
+	const second = await fileByMail("mail lease two", "Mail Lease v2.pdf");
+	assert.equal(second.supersedes_id, first.document_id);
+	assert.deepEqual(await stored(second.document_id), [
+		{ kind: "lease", version: 2, supersedes_id: first.document_id },
+	]);
+
+	const image = await fileByMail("mail image one", "image001.png");
+	const sameName = await fileByMail("mail image two", "image001.png");
+	assert.equal(sameName.supersedes_id, undefined);
+	assert.deepEqual(await stored(sameName.document_id), [
+		{ kind: "other", version: 1, supersedes_id: null },
+	]);
+	assert.notEqual(image.document_id, sameName.document_id);
+});

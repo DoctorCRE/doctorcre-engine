@@ -3,6 +3,10 @@ import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
+import {
+	documentKindFromName,
+	revisionCandidate,
+} from "../shared/document-intake.ts";
 import type {
 	DocumentTextRequest,
 	FiledDocumentReceipt,
@@ -88,8 +92,8 @@ export function documentTextRequest(
 	};
 }
 
-function lockFileHash(tx: Transaction<DB>, sha256: string) {
-	return sql`select pg_advisory_xact_lock(hashtextextended(${sha256}, 0))`.execute(
+function lockFilingKey(tx: Transaction<DB>, key: string) {
+	return sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`.execute(
 		tx,
 	);
 }
@@ -105,7 +109,7 @@ async function lockedDealFiles(
 		.where("id", "=", dealId)
 		.executeTakeFirst();
 	if (!deal) throw new SaveRefusal(new Refusal(404, "not_found"));
-	await lockFileHash(tx, sha256);
+	await lockFilingKey(tx, sha256);
 	return tx
 		.selectFrom("document")
 		.where("deal_id", "=", dealId)
@@ -465,20 +469,61 @@ attachmentFiles.get("/documents/:id", async (c) => {
 
 async function tieAttachment(
 	tx: Transaction<DB>,
-	fields: StoredFile & DealVersion,
+	given: StoredFile & DealVersion,
 	activityId: string | undefined,
 	upload: UploadCheck,
 ) {
+	// Studio sends every mail attachment as "other", so the name decides its kind.
+	const fields = {
+		...given,
+		kind:
+			given.kind === "other" ? documentKindFromName(given.name) : given.kind,
+	};
 	const filed = await lockedDealFiles(tx, fields.deal_id, fields.sha256);
-	const prior = await filed.select("id as document_id").executeTakeFirst();
-	const { document_id } =
-		prior ?? (await insertStoredFile(tx, fields, requireUploadedFile(upload)));
+	const prior = await filed
+		.select(["id as document_id", "supersedes_id"])
+		.executeTakeFirst();
+	const { document_id, supersedes_id } =
+		prior ??
+		(await insertStoredFile(
+			tx,
+			{ ...fields, ...(await revisionOf(tx, fields)) },
+			requireUploadedFile(upload),
+		));
 	if (activityId)
 		await sql`insert into email_document (email_activity_id, document_id)
 			values (${activityId}, ${document_id}) on conflict do nothing`.execute(
 			tx,
 		);
-	return { document_id, existing: prior !== undefined };
+	return {
+		document_id,
+		existing: prior !== undefined,
+		...(!prior && supersedes_id ? { supersedes_id } : {}),
+	};
+}
+
+// Changed bytes for a filed document's lineage become its next version instead of a second version 1.
+async function revisionOf(tx: Transaction<DB>, file: StoredFile & DealVersion) {
+	await lockFilingKey(tx, `${file.deal_id}/${file.kind}`);
+	const current = await tx
+		.selectFrom("document as doc")
+		.select(["id", "name", "kind", "version"])
+		.where("doc.deal_id", "=", file.deal_id)
+		.where("doc.kind", "=", file.kind)
+		.where(({ not, exists, selectFrom }) =>
+			not(
+				exists(
+					selectFrom("document as newer").whereRef(
+						"newer.supersedes_id",
+						"=",
+						"doc.id",
+					),
+				),
+			),
+		)
+		.execute();
+	const head = revisionCandidate(file, current);
+	return head && { supersedes_id: head.id, version: head.version + 1 };
 }
 
 function tieNamedDeal(c: Context<AttachmentEnv>) {
@@ -751,7 +796,7 @@ async function fileLeadVersion(
 	request: Filing,
 ) {
 	const { name, kind, sha256, supersedes_id } = request;
-	await lockFileHash(tx, sha256);
+	await lockFilingKey(tx, sha256);
 	await verifyDocumentKind(tx, kind);
 	const prior = await tx
 		.selectFrom("lead_document as filed")
