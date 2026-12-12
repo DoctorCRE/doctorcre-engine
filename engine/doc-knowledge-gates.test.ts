@@ -376,6 +376,49 @@ test("counterparty outreach waits for a signed representation agreement or a rec
 	);
 });
 
+test("outreach to a migrated landlord or a landlord's broker waits for a representation agreement", async () => {
+	await db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('property_owner', 'Property owner'), ('landlord_rep', 'Landlord rep');
+		insert into party_email (party_id, address, label, is_primary)
+		values ('${listingAgent}', 'broker@example.test', 'work', true);
+		insert into document_kind (slug, label) values ('representation_agreement', 'Representation agreement');
+		insert into document (deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${deal}', 'Example sent.pdf', 'deal_documents', 'example/sent', 'application/pdf',
+			repeat('a', 64), 10, 'representation_agreement', '2026-12-01');
+		delete from deal_party where deal_id = '${deal}' and party_id = '${listingAgent}';
+		commit;
+	`);
+	const { request } = await openClaim("Email the landlord side.");
+	await readDeal(request);
+	for (const role of ["property_owner", "landlord_rep"]) {
+		await db.query(`
+			begin; set local engine.job = 'old_system';
+			delete from deal_party where deal_id = '${deal}' and party_id = '${listingAgent}';
+			insert into deal_party (deal_id, party_id, role) values ('${deal}', '${listingAgent}', '${role}');
+			commit;
+		`);
+		assert.deepEqual(
+			JSON.parse(
+				await tool(
+					request,
+					"propose_save",
+					{
+						kind: "new_email",
+						source: dealKey,
+						recipients: ["broker@example.test"],
+						subject: "Example introduction",
+						body: "Hello from the example client's broker.",
+					},
+					true,
+				),
+			),
+			{ status: 422, error: "representation_unconfirmed", agreement: "sent" },
+			role,
+		);
+	}
+});
+
 nodeTest(
 	"only a signed agreement or a recorded waiver clears outreach, and a newer unsigned file reopens it",
 	() => {

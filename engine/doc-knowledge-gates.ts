@@ -130,7 +130,12 @@ export async function readBrokerageContext(db: Transaction<DB>, deal: string) {
 	};
 }
 
-const counterpartyRoles = ["listing_agent", "landlord"];
+const counterpartyRoles = [
+	"listing_agent",
+	"landlord",
+	"property_owner",
+	"landlord_rep",
+];
 
 // Refuses a draft to a deal's counterparty until a signed agreement or a partner's waiver settles who we represent.
 export async function checkRepresentationBeforeOutreach(
