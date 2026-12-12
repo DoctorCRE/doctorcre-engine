@@ -151,6 +151,7 @@ test('switcher matrix is accessible in both themes', async () => {
     for (const width of [390, 1024, 1440]) for (const theme of ['light', 'dark']) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
+      await page.addInitScript(platform => Object.defineProperty(navigator, 'platform', { get: () => platform }), theme === 'light' ? 'Linux x86_64' : 'MacIntel');
       await page.goto(server.url);
       await page.locator('#homeRoot[data-home-ready]').waitFor();
       await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });

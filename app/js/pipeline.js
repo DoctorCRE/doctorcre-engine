@@ -274,8 +274,10 @@ function ownerMarkHtml(name) {
     el("span", { "class": "sr-only" }, "Owner: ", name),
   );
 }
-function ownerAvatar(name) {
-  return el("span", { "class": "v2-avatar owner", "title": `Owner: ${name}` },
+function ownerAvatar(slug) {
+  const name = actorName(slug);
+  const tone = slug === "joe" ? "1" : slug === "dell" ? "2" : null;
+  return el("span", { "class": "v2-avatar owner", "title": `Owner: ${name}`, "data-owner-tone": tone },
     el("span", { "aria-hidden": "true" }, name === 'Unassigned' ? '?' : name.slice(0, 1)),
     el("span", { "class": "sr-only" }, "Owner: ", name));
 }
@@ -286,7 +288,8 @@ function boardPill(deal) {
   return cardPill(deal.card_attention);
 }
 function pillNode(pill) {
-  const node = tag(pill.label, pill.status ?? undefined);
+  const node = tag(pill.label, pill.status ?? undefined, false);
+  if (pill.icon) node.prepend(icon(pill.icon));
   node.classList.add('deal-board-badge');
   if (pill.reason) node.title = pill.reason;
   return node;
@@ -299,7 +302,7 @@ function boardCard(deal, { attributes, pill }) {
     el("h4", { "class": "deal-card-heading" },
       el("button", { "class": "card-open", "type": "button", "title": dealTitle(deal), "data-open": deal.id, "data-shortcut-open": "" },
         el("span", { "class": "v2-card-title" }, dealTitle(deal)))),
-    el("div", { "class": "v2-card-meta" }, ownerAvatar(actorName(deal.owner)), pill ? pillNode(pill) : ''));
+    el("div", { "class": "v2-card-meta" }, ownerAvatar(deal.owner), pill ? pillNode(pill) : ''));
 }
 function cardHtml(deal) {
   const parked = deal.operating_state === 'parked';
@@ -537,7 +540,7 @@ function laneHtml({ slug, label, cards, attributes = null, collapsible = true })
   el("h3", { "class": "v2-lane-heading", "title": PHASE_TRIGGERS[slug] },
     collapsible
       ? el("button", { "type": "button", "data-collapse-stage": slug, "aria-expanded": !collapsed, "aria-label": `${collapsed ? 'Expand' : 'Collapse'} ${label}` },
-        el("span", null, label), " ", el("span", { "class": "v2-count" }, cards.length))
+        el("span", null, label), " ", el("span", { "class": "v2-count" }, cards.length), disclosureChevron(document))
       : [el("span", null, label), " ", el("span", { "class": "v2-count" }, cards.length)]),
   collapsed ? '' : cards);
 }
@@ -749,6 +752,7 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   const pageTop = scroller.scrollTop;
   const boardTop = board.scrollTop;
   const boardLeft = board.scrollLeft;
+  const phaseJumpLeft = board.querySelector('.deals-phase-jump')?.scrollLeft ?? 0;
   const columnTops = new Map([...board.querySelectorAll('.kanban-column')]
     .map(column => [column.id || column.dataset.column, column.scrollTop]));
   preserveBoardFocus({ board, document, announce, paint() {
@@ -785,6 +789,8 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   for (const column of board.querySelectorAll('.kanban-column')) column.scrollTop = columnTops.get(column.id || column.dataset.column) ?? 0;
   board.scrollTop = boardTop;
   board.scrollLeft = boardLeft;
+  const phaseJump = board.querySelector('.deals-phase-jump');
+  if (phaseJump) phaseJump.scrollLeft = phaseJumpLeft;
   scroller.scrollTop = pageTop;
   if (stage) board.querySelector(`[data-collapse-stage="${CSS.escape(stage)}"]`)?.focus({ preventScroll: Boolean(focusedStage) && !revealFocusedStage });
   renderPendingWrites();
@@ -801,7 +807,10 @@ function phaseJumpHtml(columns) {
   const current = shown.some(column => column.slug === jumpedPhase) ? jumpedPhase : shown[0]?.slug;
   return el("nav", { "class": "deals-phase-jump", "aria-label": "Jump to phase" },
     columns.map(column => el("button", { "type": "button", "class": "v2-tab", "data-jump-phase": column.slug, "hidden": shown.includes(column) ? null : "", "aria-current": column.slug === current ? "location" : null },
-      el("span", null, column.slug === 'pending' ? 'Prospects' : column.label), el("span", { "class": "v2-count" }, column.deals.length))));
+      el("span", { "class": "deals-jump-pill" },
+        el("span", null, column.slug === 'pending' ? 'Prospects' : column.label),
+        el("span", { "class": "v2-count" }, column.deals.length)))),
+    el("span", { "class": "deals-phase-jump-more", "aria-hidden": "true" }, icon("right")));
 }
 
 function boardControlsState() {
@@ -1274,7 +1283,7 @@ function ensureProspectsLane() {
   const lane = el("section", { "id": "prospectsLane", "data-column": "pending", "aria-label": "Prospects" },
     el("h3", { "class": "v2-lane-heading" },
       el("button", { "type": "button", "data-collapse-stage": "pending", "aria-controls": "prospectsCards" },
-        el("span", null, "Prospects"), " ", el("span", { "class": "v2-count" }))),
+        el("span", null, "Prospects"), " ", el("span", { "class": "v2-count" }), disclosureChevron(document))),
     el("div", { "id": "prospectsCards", "class": "closed-cards" }, el("div", { "id": "prospectDealCards" })),
   );
   $('kanban').prepend(lane);
@@ -4534,6 +4543,7 @@ function wireBoard() {
       for (const chip of jump.parentElement.querySelectorAll('[data-jump-phase]')) {
         if (chip === jump) chip.setAttribute('aria-current', 'location'); else chip.removeAttribute('aria-current');
       }
+      jump.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       board.querySelector(`.kanban-column[data-column="${CSS.escape(jumpedPhase)}"]`)?.scrollIntoView({ block: 'start' });
       return;
     }
@@ -4779,7 +4789,7 @@ function wire() {
   });
 
   $('addDealStage').replaceChildren(fragment([el("option", { "value": "", "hidden": "" }, "Choose a phase"), OPEN_COLUMNS.map(c => el("option", { "value": c.value }, boardColumnLabel(c)))]));
-  $('paneToggle').append(icon('pane'));
+  $('paneToggle').prepend(icon('pane'));
   $('addDealOpen').prepend(icon('plus'));
   $('addDealOpen').addEventListener('click', () => openAddDeal());
   $('addDealForm').addEventListener('submit', submitDeal);
