@@ -649,6 +649,119 @@ test("FL DOH upload skips out-of-territory rows and batches a full import", asyn
 	);
 });
 
+test("campaign approval queues the reviewed touches and rejects edits from another session", async (t) => {
+	const { partner, db } = await setup(t);
+	const candidates = await db.query<{ id: string }>(`
+		insert into candidate (id, source, source_key, source_row, name, qualification)
+		values ('00000000-0000-4000-8000-000000000201', 'nppes-weekly', 'one',
+			'{"email":"zeta@example.test"}', 'Example One', 'Example'),
+			('00000000-0000-4000-8000-000000000202', 'nppes-weekly', 'two',
+			'{"email":"alpha@example.test"}', 'Example Two', 'Example')
+		returning id
+	`);
+	await db.query(`
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('zeta@example.test', 'verified', 'example', now()),
+			('alpha@example.test', 'verified', 'example', now())
+	`);
+	type Preview = {
+		batch_id: string;
+		preview_fingerprint: string;
+		previews: {
+			recipient_email: string;
+			step_order: number;
+			subject: string;
+			body: string;
+		}[];
+	};
+	const ids = candidates.rows.map(({ id }) => id);
+	const preview = async (candidate_ids = ids) =>
+		expectJson<Preview>(
+			await partner("/campaigns/enroll", {
+				sequence_id: sequence,
+				candidate_ids,
+				allow_mx_only: false,
+			}),
+		);
+	const approve = ({ batch_id, preview_fingerprint }: Preview) =>
+		partner("/campaigns/approve-batch", {
+			batch_id,
+			preview_fingerprint,
+			allow_mx_only: false,
+		});
+	const expectChanged = async (draft: Preview) => {
+		assert.deepEqual(await expectJson(await approve(draft), 409), {
+			error: "batch_preview_changed",
+		});
+		const queued = await db.query("select id from lead_outreach_send");
+		assert.equal(queued.rowCount, 0);
+	};
+	const { rows: steps } = await db.query<{
+		id: string;
+		delay_days: number;
+		subject_template: string;
+		body_template: string;
+		offer_label: string;
+	}>(
+		"select id, delay_days, subject_template, body_template, offer_label from lead_sequence_step where sequence_id = $1 order by step_order",
+		[sequence],
+	);
+	const [first, second] = steps;
+	assert.ok(first && second);
+	let edited = second;
+	for (const changes of [
+		{ subject_template: "A revised subject" },
+		{ body_template: "A revised note from {{partner_name}}." },
+		{ delay_days: 12 },
+	]) {
+		const stale = await preview();
+		edited = { ...edited, ...changes };
+		await expectJson(
+			await partner(
+				"/sequences",
+				{
+					sequence_id: sequence,
+					steps: [first, edited],
+				},
+				"example_colleague",
+			),
+		);
+		await expectChanged(stale);
+	}
+	const stale = await preview();
+	await db.query(
+		"update candidate set name = 'Renamed Example' where source_key = 'one'",
+	);
+	await expectChanged(stale);
+
+	const superseded = await preview();
+	await preview(ids.slice(0, 1));
+	await expectChanged(superseded);
+
+	const fresh = await preview();
+	assert.match(fresh.preview_fingerprint, /^[0-9a-f]{64}$/);
+	assert.equal(fresh.previews[0]?.recipient_email, "zeta@example.test");
+	assert.partialDeepStrictEqual(await expectJson(await approve(fresh)), {
+		approved: 2,
+		sends_queued: 4,
+	});
+	const queued = await db.query(
+		"select recipient_email, step_order, subject, body from lead_outreach_send order by recipient_email desc, step_order",
+	);
+	assert.deepEqual(
+		queued.rows,
+		fresh.previews.map(({ recipient_email, step_order, subject, body }) => ({
+			recipient_email,
+			step_order,
+			subject,
+			body,
+		})),
+	);
+	assert.partialDeepStrictEqual(await expectJson(await approve(fresh)), {
+		replayed: true,
+	});
+});
+
 test("partner holds, profile contracts and paid verifier upgrade share the enrollment", async (t) => {
 	const { partner, job, db } = await setup(t);
 	const {

@@ -8,7 +8,7 @@ Leads opens on **Board**. **Categories** shows the prospect reservoir as play ti
 
 A prospect or worked lead opens at `/leads/:id`. Its profile keeps the estimated lease window and its source beside contact verification, sourcing evidence, nearby Territory Radar signals and touch history. The profile holds claim, enrollment, walk-in, conversion and do-not-contact actions. The prospect link still resolves after promotion.
 
-Categories and the profile show who drafted or enrolled a prospect. **Campaigns** shows the email check behind each preview and names the partner holding an excluded prospect. The all-time **Scorecard** shows how each outreach touch performed and breaks results down by play, specialty and county. Campaigns also holds approval, the daily cap, today’s staggered queue and **Pause All Outbound**.
+Categories and the profile show who drafted or enrolled a prospect. **Campaigns** shows which audience and emails the partner is reviewing. It names the partner holding an excluded prospect. The partner can go back to edit the same selection, and must preview again if the batch changes before approval. The all-time **Scorecard** shows how each outreach touch performed and breaks results down by play, specialty and county. Campaigns also holds approval, the daily cap, today’s staggered queue and **Pause All Outbound**.
 
 **SOPs** holds the interactive inbound callback decision tree, the walk-in playbook and outbound email rules. **Sources** shows the latest runs for Weekly NPPES, CoStar, Medicare Enrollment, Sunbiz Formations, Florida Licensure and Practice Website Check. It also shows the email check provider and the last check time. The CoStar and Florida licensure imports show what the App kept after reading the file.
 
