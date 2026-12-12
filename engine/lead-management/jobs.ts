@@ -13,6 +13,7 @@ import { nextTransaction } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, stampNextSave } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
+import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import {
 	dueOutreach,
 	receiptSchema,
@@ -59,7 +60,13 @@ leadManagementJobs.get("/lead-radar/sources", async (c) => {
 	const sources = await nextTransaction(writer, "job", (tx) =>
 		radarSources(tx, true),
 	);
-	return c.json({ sources, territory: LEAD_RADAR_TERRITORY });
+	return c.json({
+		sources: sources.map((source) => ({
+			...source,
+			last_ok_at: source.last_ok_at && radarTimestamp(source.last_ok_at),
+		})),
+		territory: LEAD_RADAR_TERRITORY,
+	});
 });
 
 leadManagementJobs.post("/lead-radar/ingest", async (c) => {

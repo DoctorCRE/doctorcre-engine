@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { LEAD_RADAR_ENRICH_VERSION } from "../../shared/lead-management-wire.ts";
+import {
+	LEAD_RADAR_ENRICH_VERSION,
+	LEAD_RADAR_INGEST_VERSION,
+} from "../../shared/lead-management-wire.ts";
+import { leadRadarClient } from "../../studio/lead-radar/engine-client.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
 import { leadManagementJobs } from "./jobs.ts";
@@ -124,4 +128,56 @@ test("website jobs add checked email and remember completed attempts", async (t)
 			},
 		],
 	);
+});
+
+test("job sources formats saved last_ok_at as UTC ISO-8601 for the Studio client", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	const app = new Hono<NextSaveEnv>()
+		.use("*", jobStamp)
+		.route("/jobs", leadManagementJobs);
+	const env = {
+		DATABASE_WRITER: { connectionString: database.connectionString },
+	};
+	const client = leadRadarClient(
+		{
+			ENGINE_ORIGIN: "https://engine.example.test",
+			ENGINE_ACCESS_CLIENT_ID: "fixture-client-id",
+			ENGINE_ACCESS_CLIENT_SECRET: "fixture-client-secret",
+		},
+		(input, init) => {
+			const url = new URL(
+				typeof input === "string"
+					? input
+					: input instanceof URL
+						? input.href
+						: input.url,
+			);
+			const headers = new Headers(init?.headers);
+			headers.set("Engine-Job", "lead_radar");
+			return Promise.resolve(
+				app.request(`${url.pathname}${url.search}`, { ...init, headers }, env),
+			);
+		},
+	);
+	await client.ingest({
+		schema_version: LEAD_RADAR_INGEST_VERSION,
+		source_id: "nppes-weekly",
+		run_key: crypto.randomUUID(),
+		started_at: "2026-12-14T02:29:00Z",
+		finished_at: "2026-12-14T02:30:00Z",
+		items: [
+			{
+				source_key: "nppes:1234567893",
+				source_row: { npi: "1234567893", state: "FL", zip: "32501" },
+				name: "Example Provider",
+				qualification: "New NPPES provider",
+				estimated_lease_on: null,
+				lease_estimate_source: null,
+				signals: [],
+			},
+		],
+	});
+	assert.equal(await client.lastOkAt("nppes-weekly"), "2026-12-14T02:30:00Z");
 });
