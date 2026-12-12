@@ -11,6 +11,7 @@ export type LenderTerm = {
 	measure: string | null;
 	unit: string | null;
 	amount: string | null;
+	upper_amount: string | null;
 	freshness: Freshness;
 };
 
@@ -41,10 +42,10 @@ export type LenderCandidate = {
 	deals_closed: number;
 };
 
-export type Referral = {
+// Row security shows the reader only confirmed introductions.
+export type Introduction = {
 	vendor_id: string;
 	name: string;
-	confirmed: boolean;
 };
 
 const RECONFIRM_WITH_LENDER =
@@ -94,13 +95,15 @@ function verticalFit(need: string[], offered: string[]): Fit {
 }
 
 function sizeFit(dealValue: number | null, current: LenderTerm[]): Fit {
-	const loans = current.flatMap(({ measure, unit, amount }) =>
+	const loans = current.flatMap(({ measure, unit, amount, upper_amount }) =>
 		measure === "loan_amount" && unit === "usd" && amount !== null
-			? [Number(amount)]
+			? [{ from: Number(amount), to: Number(upper_amount ?? Infinity) }]
 			: [],
 	);
 	if (dealValue === null || !loans.length) return "unknown";
-	return loans.some((loan) => loan <= dealValue) ? "match" : "mismatch";
+	return loans.some(({ from, to }) => from <= dealValue && dealValue <= to)
+		? "match"
+		: "mismatch";
 }
 
 const marketFit = (market: LenderCandidate["market"]): Fit =>
@@ -190,55 +193,25 @@ export function matchLenders<T extends LenderTerm>(
 		.map(({ score: _score, ...match }) => match);
 }
 
-export type IntroductionStanding = {
-	vendor_id: string;
-	name: string;
-	standing: "introduced" | "referral";
-	prompt: string | null;
-};
-
-// A referral found in mail stays a referral until a partner confirms the evidence.
-export function introductionStandings(
-	referrals: Referral[],
-): IntroductionStanding[] {
-	const byVendor = new Map<string, Referral>();
-	for (const referral of referrals) {
-		const seen = byVendor.get(referral.vendor_id);
-		byVendor.set(referral.vendor_id, {
-			...referral,
-			confirmed: referral.confirmed || (seen?.confirmed ?? false),
-		});
-	}
-	return [...byVendor.values()].map(({ vendor_id, name, confirmed }) => ({
-		vendor_id,
-		name,
-		standing: confirmed ? "introduced" : "referral",
-		prompt: confirmed
-			? null
-			: `${name} is a referral, not an introduction. Verify the evidence before recording or drafting an introduction.`,
-	}));
-}
-
 export function financingBrief<T extends LenderTerm>(
 	matches: LenderMatch<T>[],
-	referrals: Referral[],
+	introductions: Introduction[],
 ) {
-	const prompts = matches.length
-		? matches.flatMap(({ reconfirm, programs }) => [
-				...(reconfirm ? [reconfirm] : []),
-				...programs.flatMap((program) =>
-					program.reconfirm ? [program.reconfirm] : [],
-				),
-			])
-		: [VERIFY_FINANCING];
+	const attached = matches.some(({ on_deal }) => on_deal);
+	const reconfirms = matches.flatMap(({ reconfirm, programs }) => [
+		...(reconfirm ? [reconfirm] : []),
+		...programs.flatMap((program) =>
+			program.reconfirm ? [program.reconfirm] : [],
+		),
+	]);
 	return {
-		status: matches.length
+		status: attached
 			? ("lenders_matched" as const)
 			: ("verify_financing" as const),
-		prompts,
+		prompts: attached ? reconfirms : [VERIFY_FINANCING, ...reconfirms],
 		lenders: matches,
 		pfs_request: PFS_REQUEST,
-		introductions: introductionStandings(referrals),
+		introductions,
 		introduction_review: INTRODUCTION_REVIEW,
 		notice: NO_COMMITMENT,
 	};
@@ -273,18 +246,21 @@ export async function readFinancingContext(
 		join party_role pr on pr.party_id = p.id and pr.role = 'vendor'
 		left join vendor_track_record t on t.party_id = p.id
 		where d.id = ${dealId}::uuid
+			and (pr.disposition is null
+				or exists (select from deal_party dp where dp.deal_id = d.id and dp.party_id = p.id))
 			and (exists (select from vendor_loan_program lp where lp.party_id = p.id)
 				or exists (select from party_role lr where lr.party_id = p.id and lr.role = 'lender'))
 		order by p.name, p.id
 		limit 100`.execute(db);
-	const { rows: referrals } = await sql<Referral>`
-		select i.vendor_id, p.name, i.confirmed
+	const { rows: introductions } = await sql<Introduction>`
+		select i.vendor_id, p.name
 		from introduction i join party p on p.id = i.vendor_id
 		where i.deal_id = ${dealId}::uuid
-		order by i.created_at, i.id`.execute(db);
+		group by i.vendor_id, p.name
+		order by min(i.created_at), i.vendor_id`.execute(db);
 	return {
 		need: needs[0] ?? { verticals: [], deal_value: null },
 		candidates,
-		referrals,
+		introductions,
 	};
 }

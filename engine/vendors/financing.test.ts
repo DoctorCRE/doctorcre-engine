@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	financingBrief,
-	introductionStandings,
 	type LenderCandidate,
 	type LenderTerm,
 	matchLenders,
@@ -40,6 +39,7 @@ function term(
 		measure: "loan_amount",
 		unit: "usd",
 		amount: "250000",
+		upper_amount: null,
 		freshness: fresh,
 		...overrides,
 	};
@@ -149,29 +149,20 @@ test("only counts from a lender's track record reach a match", () => {
 	assert.equal(JSON.stringify(matches).includes("Private"), false);
 });
 
-test("a referral stays a referral until a partner confirms the evidence", () => {
-	assert.deepEqual(
-		introductionStandings([
-			{ vendor_id: "a", name: "Example Appraiser", confirmed: false },
-			{ vendor_id: "b", name: "Example Counsel", confirmed: false },
-			{ vendor_id: "b", name: "Example Counsel", confirmed: true },
-		]),
-		[
-			{
-				vendor_id: "a",
-				name: "Example Appraiser",
-				standing: "referral",
-				prompt:
-					"Example Appraiser is a referral, not an introduction. Verify the evidence before recording or drafting an introduction.",
-			},
-			{
-				vendor_id: "b",
-				name: "Example Counsel",
-				standing: "introduced",
-				prompt: null,
-			},
-		],
-	);
+test("a range of loan sizes only fits a deal inside it", () => {
+	const bank = lender("Deal Bank", { on_deal: true });
+	const sizeOf = (upper_amount: string | null, deal_value = 900000) =>
+		matchLenders(
+			{ ...need, deal_value },
+			[bank],
+			[term(bank, { amount: "100000", upper_amount })],
+		)[0]?.fit.size;
+	assert.equal(sizeOf("500000"), "mismatch");
+	assert.equal(sizeOf("900000"), "match");
+	assert.equal(sizeOf("1000000"), "match");
+	assert.equal(sizeOf(null), "match");
+	assert.equal(sizeOf("500000", 400000), "match");
+	assert.equal(sizeOf("500000", 50000), "mismatch");
 });
 
 test("no matched lender asks to verify financing instead of assuming cash", () => {
@@ -182,11 +173,33 @@ test("no matched lender asks to verify financing instead of assuming cash", () =
 	]);
 });
 
+test("financing is verified until a lender is on the deal, even when others fit", () => {
+	const listed = lender("Example Bank");
+	const attached = lender("Deal Bank", { on_deal: true });
+	const unattached = financingBrief(
+		matchLenders(need, [listed], [term(listed, { freshness: dated })]),
+		[],
+	);
+	assert.equal(unattached.status, "verify_financing");
+	assert.equal(unattached.lenders.length, 1);
+	assert.match(
+		unattached.prompts[0] ?? "",
+		/Do not assume an all-cash purchase/,
+	);
+	assert.equal(unattached.prompts.length, 2);
+	const onDeal = financingBrief(
+		matchLenders(need, [listed, attached], [term(listed), term(attached)]),
+		[],
+	);
+	assert.equal(onDeal.status, "lenders_matched");
+	assert.deepEqual(onDeal.prompts, []);
+});
+
 test("the brief requests the PFS through the secure exchange and promises no lending", () => {
 	const bank = lender("Example Bank");
 	const brief = financingBrief(
 		matchLenders(need, [bank], [term(bank, { freshness: dated })]),
-		[{ vendor_id: "a", name: "Example Appraiser", confirmed: false }],
+		[{ vendor_id: "a", name: "Example Appraiser" }],
 	);
 	assert.deepEqual(
 		[

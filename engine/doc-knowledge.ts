@@ -320,12 +320,15 @@ async function dealFinancing(
 	deal: string,
 	remember: (record: KnowledgeEvidence) => unknown,
 ) {
-	const { need, candidates, referrals } = await readFinancingContext(db, deal);
+	const { need, candidates, introductions } = await readFinancingContext(
+		db,
+		deal,
+	);
 	const { items } = await matchingRevisions(db, { deal_id: deal }, null, false);
 	const terms = items.filter(({ kind }) => kind === "lender_term");
 	const brief = financingBrief(
 		matchLenders(need, candidates, terms),
-		referrals,
+		introductions,
 	);
 	return {
 		...brief,

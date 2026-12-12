@@ -607,7 +607,6 @@ test("Doc never quotes a dated or expired lender program and asks for a reconfir
 			"Dated lender terms. Do not quote any figure as current. Ask the lender to reconfirm them.",
 	});
 	const { result, text } = await financingOf(request);
-	assert.equal(result.financing.status, "lenders_matched");
 	assert.equal(result.financing.lenders[0].programs[0].terms.length, 0);
 	assert.match(
 		result.financing.lenders[0].programs[0].reconfirm,
@@ -635,6 +634,66 @@ test("Doc asks to verify financing when no lender matches and never assumes cash
 			review: "partner",
 		},
 	});
+});
+
+async function financingFor(name: string) {
+	const { credential } = await issue(owner);
+	const request = send(
+		credential,
+		await claim(owner, { kind: "deal", id: deal }),
+	);
+	const { result } = await financingOf(request);
+	assert.ok(result.financing, name);
+	return result.financing;
+}
+
+async function attachLender() {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${vendor}', 'vendor');
+		commit;
+	`);
+}
+
+test("Doc still asks to verify financing while no lender is on the deal", async () => {
+	await seedLender();
+	const listed = await financingFor("listed");
+	assert.equal(listed.status, "verify_financing");
+	assert.deepEqual(
+		listed.lenders.map(({ name }: { name: string }) => name),
+		["Example Lender"],
+	);
+	assert.match(listed.prompts[0], /Do not assume an all-cash purchase/);
+	await attachLender();
+	const attached = await financingFor("attached");
+	assert.equal(attached.status, "lenders_matched");
+	assert.equal(JSON.stringify(attached.prompts).includes("all-cash"), false);
+});
+
+test("Doc leaves out a lender the partners ruled avoid or parked unless it is on the deal", async () => {
+	await seedLender();
+	for (const disposition of ["avoid", "parked"]) {
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			update party_role set disposition = '${disposition}', disposition_reason = 'Example ruling'
+			where party_id = '${vendor}' and role = 'vendor';
+			commit;
+		`);
+		assert.deepEqual(
+			(await financingFor(disposition)).lenders,
+			[],
+			disposition,
+		);
+	}
+	await attachLender();
+	assert.deepEqual(
+		(await financingFor("on the deal")).lenders.map(
+			({ name }: { name: string }) => name,
+		),
+		["Example Lender"],
+	);
 });
 
 test("Doc keeps another client's lender terms and name out of financing", async () => {
@@ -668,7 +727,7 @@ test("Doc keeps another client's lender terms and name out of financing", async 
 		assert.equal(text.includes(leaked), false, leaked);
 });
 
-test("Doc matches lenders to the client's vertical and lists recorded introductions", async () => {
+test("Doc matches lenders to the client's vertical and lists only confirmed introductions", async () => {
 	await seedLender();
 	const {
 		rows: [first, second],
@@ -688,6 +747,11 @@ test("Doc matches lenders to the client's vertical and lists recorded introducti
 		insert into vendor_vertical (party_id, vertical) values ('${mismatch}', '${second.label}');
 		insert into introduction (vendor_id, made_by, introduced_party_id, introduced_on, deal_id)
 		values ('${vendor}', 'vendor', '${client}', current_date, '${deal}');
+		commit;
+		begin;
+		set local session_replication_role = replica;
+		insert into introduction (vendor_id, made_by, introduced_party_id, introduced_on, deal_id, confirmed, source_job_id, changed_at, changed_by_job)
+		values ('${mismatch}', 'vendor', '${client}', current_date, '${deal}', false, '${randomUUID()}', now(), 'mail_capture');
 		commit;
 	`);
 	const current = await revision({
@@ -722,7 +786,7 @@ test("Doc matches lenders to the client's vertical and lists recorded introducti
 		geography: "unknown",
 		size: "unknown",
 	});
-	assert.partialDeepStrictEqual(result.financing.introductions, [
-		{ vendor_id: vendor, name: "Example Lender", standing: "introduced" },
+	assert.deepEqual(result.financing.introductions, [
+		{ vendor_id: vendor, name: "Example Lender" },
 	]);
 });
