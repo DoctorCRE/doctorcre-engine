@@ -5,6 +5,7 @@ import {
 	type QuietFollowUpCadence,
 	type QuietFollowUps,
 } from "../../shared/leads.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	chicagoDay,
@@ -70,7 +71,7 @@ export const dueQuietSubjects = (
 		where (${ownerSlug}::text is null or u.slug = ${ownerSlug}::text)
 			${scope === "lead" ? sql`and r.role = 'lead'` : sql``}
 			and ((r.role = 'lead' and r.stage = any(${OPEN_STAGES}::text[])
-				and not exists (select from active_do_not_contact dnc where dnc.party_id = p.id)
+				and not exists (select from (${heldParties}) dnc where dnc.party_id = p.id)
 				and coalesce(c.status, '') not in ('cold', 'paused')
 				and steps.has_regular_step is not true
 				and client_steps.party_id is null)

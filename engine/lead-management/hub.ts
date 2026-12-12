@@ -255,7 +255,7 @@ async function setCandidateStatus(
 		set status = ${status},
 			reason = coalesce(${reason}, reason),
 			promoted_party_id = coalesce(${promotedPartyId}::uuid, promoted_party_id)
-		where id = ${id} and status = 'unreviewed'
+		where id = ${id} and (status = 'unreviewed' or (status = 'suppressed' and ${status} = 'suppressed'))
 	`.execute(tx);
 }
 
@@ -407,7 +407,11 @@ export async function markProfileDnc(
 		`.execute(tx);
 		if (!saved.numAffectedRows) throw new LeadManagementError(404, "not_found");
 	}
-	if (candidate?.status === "unreviewed")
+	if (
+		candidate?.status === "unreviewed" ||
+		(candidate?.status === "suppressed" &&
+			candidate.reason !== "do_not_contact")
+	)
 		await setCandidateStatus(tx, {
 			id,
 			status: "suppressed",

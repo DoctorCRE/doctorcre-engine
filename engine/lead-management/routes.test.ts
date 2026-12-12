@@ -6,6 +6,7 @@ import {
 	leadOutreachDueSchema,
 	leadProfileSchema,
 } from "../../shared/lead-management.ts";
+import { mailContactPolicy } from "../activity/mail-contact-policy.ts";
 import { activityDoor } from "../activity/next-record.ts";
 import { leadEmailIntake, leadOutreachMail } from "../leads/email-intake.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
@@ -55,6 +56,7 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 	router.use("/jobs/*", jobStamp);
 	router.use("/jobs/activities", leadOutreachMail);
 	router.route("/jobs", leadManagementJobs);
+	router.route("/jobs", mailContactPolicy);
 	router.route("/jobs", leadEmailIntake);
 	router.route("/jobs", activityDoor);
 	const binding = { connectionString: database.connectionString };
@@ -780,5 +782,137 @@ test("queued replies and bounces stop outreach before receipt and ordinary captu
 				sends: ["bounced", "cancelled"],
 			},
 		],
+	);
+});
+
+test("an opt-out survives promotion and holds the lead's other addresses for both partners", async (t) => {
+	const { db, partner, job } = await setup(t);
+	const candidate = "00000000-0000-4000-8000-000000000106";
+	await db.query(`
+		insert into candidate (id, source, source_key, source_row, name, qualification)
+		values ('${candidate}', 'nppes-weekly', 'stop', '{"email":"original@example.test"}', 'Example Prospect', 'Example');
+		insert into lead_sequence_enrollment (sequence_id, candidate_id, owner_user_id, recipient_email, status, batch_id)
+		values ('${sequence}', '${candidate}', '${owner}', 'original@example.test', 'stopped_dnc', gen_random_uuid());
+	`);
+	const emails = ["alternate@example.test", "original@example.test"];
+	const policy = async (slug: string) =>
+		expectJson(
+			await job("/mail-contact-policy", { emails }, "mail_capture", slug),
+		);
+	assert.deepEqual(await policy("example_partner"), {
+		recipients: [
+			{ email: emails[0], blocked: false },
+			{ email: emails[1], blocked: true },
+		],
+	});
+	assert.equal((await job("/mail-contact-policy", { emails })).status, 403);
+	await db.query(
+		`update candidate set source_row = '{"email":"refreshed@example.test"}' where id = '${candidate}'`,
+	);
+	emails.push("refreshed@example.test");
+	assert.deepEqual(await policy("example_colleague"), {
+		recipients: emails.map((email) => ({
+			email,
+			blocked: email !== "alternate@example.test",
+		})),
+	});
+	const { party_id } = await expectJson<{ party_id: string }>(
+		await partner(`/candidates/${candidate}/promote`, {}),
+	);
+	await db.query(`
+		update party_email set is_primary = false where party_id = '${party_id}';
+		insert into party_email (party_id, address, label, is_primary)
+		values ('${party_id}', 'alternate@example.test', 'work', true);
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('alternate@example.test', 'verified', 'millionverifier', now());
+	`);
+	for (const slug of ["example_partner", "example_colleague"]) {
+		assert.deepEqual(await policy(slug), {
+			recipients: emails.map((email) => ({ email, blocked: true })),
+		});
+		const profile = leadProfileSchema.parse(
+			await expectJson(await partner(`/profile/${party_id}`, undefined, slug)),
+		);
+		assert.equal(profile.do_not_contact, true);
+		const batch = await expectJson<{
+			excluded: { reason: string }[];
+			previews: unknown[];
+		}>(
+			await partner(
+				"/campaigns/enroll",
+				{
+					sequence_id: sequence,
+					party_ids: [party_id],
+				},
+				slug,
+			),
+		);
+		assert.deepEqual(
+			batch.excluded.map((row) => row.reason),
+			["do_not_contact"],
+		);
+		assert.equal(batch.previews.length, 0);
+	}
+});
+
+test("the due read rechecks a late suppression on another address", async (t) => {
+	const { db, job } = await setup(t);
+	await db.query(`
+		insert into party_email (party_id, address, label) values ('${lead}', 'alias@example.test','personal');
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('worked@example.test', 'verified', 'millionverifier', now());
+		with enrolled as (
+			insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, status, batch_id, approved_by_user_id,approved_at)
+			values ('${sequence}', '${lead}', '${owner}', 'worked@example.test','active', gen_random_uuid(), '${owner}', now()) returning id
+		)
+		insert into lead_outreach_send (enrollment_id, step_order,owner_user_id,recipient_email,subject,body,scheduled_for,body_sha256)
+		select id,1,'${owner}', 'worked@example.test','Example','Example', now()-interval '1 minute', repeat('a',64) from enrolled;
+	`);
+	const due = async () =>
+		leadOutreachDueSchema.parse(
+			await expectJson(await job("/lead-outreach/due?owner=example_partner")),
+		);
+	assert.equal((await due()).sends.length, 1);
+	await db.query(`
+		update party_email set address = 'updated@example.test' where address = 'worked@example.test';
+		insert into candidate (source, source_key, source_row, name, qualification,status,reason)
+		values ('nppes-weekly', 'held', '{"row":{"email_address":" Alias@Example.Test "}}', 'Example Hold', 'Example','suppressed','do_not_contact');
+	`);
+	assert.equal((await due()).sends.length, 0);
+});
+
+test("marking an existing-party match do not contact persists across partner requests", async (t) => {
+	const { db, partner, job } = await setup(t);
+	const candidate = "00000000-0000-4000-8000-000000000107";
+	await db.query(`
+		insert into party_email (party_id, address, label) values ('${lead}', 'other@example.test', 'personal');
+		insert into candidate (id, source, source_key, source_row, name, qualification, status, reason)
+		values ('${candidate}', 'nppes-weekly', 'match', '{"email":"worked@example.test"}', 'Example Match', 'Example', 'suppressed', 'existing_party');
+	`);
+	const profile = async (id: string) =>
+		leadProfileSchema.parse(
+			await expectJson(
+				await partner(`/profile/${id}`, undefined, "example_colleague"),
+			),
+		);
+	assert.equal((await profile(candidate)).do_not_contact, false);
+	await expectJson(
+		await partner(`/profile/${candidate}/dnc`, { reason: "Example opt-out" }),
+	);
+	assert.equal((await profile(candidate)).do_not_contact, true);
+	assert.equal((await profile(lead)).do_not_contact, true);
+	const emails = ["other@example.test", "worked@example.test"];
+	assert.deepEqual(
+		await expectJson(
+			await job(
+				"/mail-contact-policy",
+				{ emails },
+				"mail_capture",
+				"example_colleague",
+			),
+		),
+		{
+			recipients: emails.map((email) => ({ email, blocked: true })),
+		},
 	);
 });

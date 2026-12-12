@@ -9,6 +9,7 @@ import {
 } from "../../shared/leads.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { PARTNERS } from "../clients/read.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { NoticeInput } from "../live/core.ts";
 import { type LivePublishEnv, publishLiveNotices } from "../live/publish.ts";
@@ -112,7 +113,7 @@ async function leadExcluded(tx: Transaction<DB>, partyId: string) {
 	const {
 		rows: [eligibility],
 	} = await sql<{ excluded: boolean }>`
-		select exists (select from active_do_not_contact where party_id = ${partyId})
+		select exists (select from (${heldParties}) dnc where party_id = ${partyId})
 			or exists (select from party_role where party_id = ${partyId} and role = 'client')
 			or exists (select from deal_party where party_id = ${partyId}
 				and role in ('client', 'client_contact')) as excluded`.execute(tx);

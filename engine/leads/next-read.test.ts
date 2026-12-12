@@ -579,3 +579,30 @@ test("the board and detail show the latest inquiry and track older unseen inquir
 		[],
 	);
 });
+
+test("the lead board and detail reflect an address stop on the next request", async () => {
+	const before = await read("", "next");
+	assert.equal(
+		before.leads.find((row) => row.id === legacyId)?.do_not_contact,
+		false,
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into candidate(source,source_key,source_row,name,qualification,status,reason)
+		values ('example','hold','{"email":"lead@example.test"}','Example','Example','suppressed','do_not_contact');
+		commit;`);
+	try {
+		const board = await read("", "next");
+		assert.equal(
+			board.leads.find((row) => row.id === legacyId)?.do_not_contact,
+			true,
+		);
+		assert.equal(
+			record((await read(`&lead_id=${legacyId}`, "next")).detail).contact_state,
+			"do_not_contact",
+		);
+	} finally {
+		await db.query(`begin; set local engine.user_id = '${partner}';
+			update candidate set status = 'unreviewed', reason = null where source = 'example' and source_key = 'hold';
+			commit;`);
+	}
+});
