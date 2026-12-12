@@ -686,7 +686,7 @@ function Properties({
     );
   return (
     <section className="dcc-panel" aria-labelledby="dcc-properties-heading">
-      <div className="dcc-panel-head">
+      <div className="dcc-panel-head dcc-properties-head">
         <h2 id="dcc-properties-heading">Properties and offers</h2>
         {summary && <span className="dcc-caption">{summary}</span>}
         <EmptyTabs view={view} ports={ports} />
