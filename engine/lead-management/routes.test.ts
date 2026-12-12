@@ -101,6 +101,144 @@ async function expectJson<T>(response: Response, status = 200) {
 	return response.json<T>();
 }
 
+test("a worked profile without a prospect shows its current practice and Board specialty", async (t) => {
+	const { db, partner } = await setup(t);
+	await db.query(`
+		with practices as (
+			insert into party (name, kind) values ('Example Former Practice', 'company'),
+				('Example Current Practice', 'company'), ('Example Earlier Practice', 'company')
+			returning id, name
+		)
+		insert into party_company (person_id, company_id, started_on, ended_on)
+		select '${lead}', id, case name when 'Example Former Practice' then date '2022-01-01'
+			when 'Example Current Practice' then date '2021-01-01' end,
+			case name when 'Example Former Practice' then date '2023-01-01' end from practices;
+		insert into specialty (slug, label) values ('example-a', 'Example Dentistry'), ('example-b', 'Example Orthodontics');
+		insert into party_specialty (person_id, specialty) values ('${lead}', 'example-b'), ('${lead}', 'example-a');
+	`);
+	const profile = leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${lead}`)),
+	);
+	assert.partialDeepStrictEqual(profile, {
+		candidate_id: null,
+		name: "Example Worked",
+		practice_name: "Example Current Practice",
+		specialty: "Example Dentistry",
+		vertical: "other",
+	});
+});
+
+test("local checks cover eligible worked recipients at their actual enrollment address", async (t) => {
+	const { db, job, partner } = await setup(t);
+	await db.query(`
+		insert into role (slug, label) values ('client', 'Client');
+		insert into stage (role, slug, label) values ('lead', 'archived', 'Archived');
+		with people as (
+			insert into party (name, kind, how_found)
+			select name, 'person', 'public_records' from unnest(array['absent', 'checked', 'client', 'dnc-alias', 'fallback',
+				'held', 'personal', 'primary', 'stopped', 'archived']) name returning id, name
+		), roles as (
+			insert into party_role (party_id, role, stage)
+			select id, 'lead', 'new' from people returning party_id
+		)
+		insert into party_email (party_id, address, label, is_primary)
+		select id, (case name when 'dnc-alias' then 'dnc' else name end) || '@example.test',
+			case name when 'personal' then 'personal' else 'work' end, name <> 'fallback'
+		from people where name <> 'absent';
+		insert into party_email (party_id, address, label, is_primary)
+		select id, 'z-secondary@example.test', 'work', false from party
+		where id = '${lead}' or name in ('fallback', 'personal');
+		insert into party_role (party_id, role) select id, 'client' from party where name = 'client';
+		insert into client (party_id) select id from party where name = 'client';
+		insert into candidate (source, source_key, source_row, name, qualification) values
+			('fixture', 'duplicate', '{"email":" WORKED@example.test "}', 'Example Duplicate', 'Example'),
+			('fixture', 'optout', '{"email":"dnc@example.test"}', 'Example Opt-out', 'Example'),
+			('fixture', 'new', '{"email":"reservoir@example.test"}', 'Example Prospect', 'Example');
+		insert into candidate_email_check (email, status, provider, checked_at) values
+			('checked@example.test', 'invalid', 'local-mx', now()),
+			('fallback@example.test', 'unverified', 'local-mx', '2026-12-11T09:00:00Z'),
+			('held@example.test', 'mx_ok', 'local-mx', now());
+		insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, batch_id, status)
+		select '${sequence}', id, '${other}', name || '@example.test', gen_random_uuid(),
+			case name when 'stopped' then 'stopped_dnc' else 'draft_batch' end
+		from party where name in ('stopped', 'held');
+		reset engine.job;
+		set engine.user_id = '${owner}';
+		insert into lead_stage_move (party_id, from_stage, to_stage, strength, reason, changed_at)
+		select id, 'new', 'archived', 'weak', 'Example archive', now() from party where name = 'archived';
+	`);
+	const pending = async (query = "") =>
+		expectJson(
+			await job(
+				`/lead-radar/email-checks/pending${query}`,
+				undefined,
+				"lead_radar",
+			),
+		);
+	assert.deepEqual(await pending(), {
+		emails: [
+			"fallback@example.test",
+			"personal@example.test",
+			"primary@example.test",
+			"reservoir@example.test",
+			"worked@example.test",
+		],
+	});
+	assert.deepEqual(await pending("?limit=1"), {
+		emails: ["fallback@example.test"],
+	});
+	assert.deepEqual(await pending("?upgrade=enrolled"), {
+		emails: ["held@example.test"],
+	});
+	await expectJson(
+		await job(
+			"/lead-radar/email-checks",
+			{
+				checks: [
+					{
+						email: "fallback@example.test",
+						status: "mx_ok",
+						provider: "local-mx",
+						checked_at: "2026-12-11T10:00:00Z",
+					},
+				],
+			},
+			"lead_radar",
+		),
+	);
+	assert.deepEqual(await pending(), {
+		emails: [
+			"personal@example.test",
+			"primary@example.test",
+			"reservoir@example.test",
+			"worked@example.test",
+		],
+	});
+	assert.deepEqual(await pending("?upgrade=enrolled"), {
+		emails: ["held@example.test"],
+	});
+	const {
+		rows: [fallback],
+	} = await db.query<{ id: string }>(
+		"select id from party where name = 'fallback'",
+	);
+	assert.ok(fallback);
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await partner("/campaigns/enroll", {
+				sequence_id: sequence,
+				party_ids: [fallback.id],
+			}),
+		),
+		{
+			previews: [
+				{ recipient_email: "fallback@example.test", email_status: "mx_ok" },
+				{ recipient_email: "fallback@example.test", email_status: "mx_ok" },
+			],
+		},
+	);
+});
+
 test("partner hub imports CoStar, filters candidates, logs visits, and follows the promoted lead", async (t) => {
 	const { partner, db } = await setup(t);
 	assert.equal(
