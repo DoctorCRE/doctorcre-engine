@@ -94,13 +94,21 @@ async function openCalendar(
       data: request.postData() ?? undefined,
       headers: { "content-type": "application/json" },
     });
-    return route.fulfill({ response });
+    if (!page.isClosed() && !page.context().isClosed()) await route.fulfill({ response });
   });
   await page.request.post(`${server.origin}/api/test/seed`, {
     data: { namespace: `calendar-v2-${++seeds}`, reset: true },
   });
   await page.goto(`${app}${path}`);
   await expect(page.locator("#calAsOf")).toContainText("Updated");
+}
+
+async function closeCalendar(page: Page) {
+  try {
+    if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally {
+    await page.context().close();
+  }
 }
 
 async function expectCalendarAccessible(page: Page, scope: string) {
@@ -176,7 +184,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             );
           }
         } finally {
-          await page.close();
+          await closeCalendar(page);
         }
       },
     );
@@ -193,7 +201,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             colorScheme: theme,
             reducedMotion: "reduce",
           });
-          t.after(() => page.close());
+          t.after(() => closeCalendar(page));
           await page.addInitScript((theme) => {
             localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
           }, theme);
@@ -263,7 +271,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         colorScheme: theme,
         reducedMotion: "reduce",
       });
-      t.after(() => page.close());
+      t.after(() => closeCalendar(page));
       await page.addInitScript(
         (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
         theme,
@@ -362,7 +370,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await page.locator("#calPaneToggle").click();
       await expect(page.locator("#calPaneHost .v2-pane-title")).toHaveText("Wed, Dec 23, 2026");
     } finally {
-      await page.close();
+      await closeCalendar(page);
     }
   });
 
@@ -373,7 +381,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         colorScheme: theme,
         reducedMotion: "reduce",
       });
-      t.after(() => page.close());
+      t.after(() => closeCalendar(page));
       await page.addInitScript(
         (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
         theme,
@@ -412,7 +420,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
   for (const view of ["month", "week", "list"])
     await t.test(`Coming up moves keyboard focus to the selected date in ${view}`, async (t) => {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-      t.after(() => page.close());
+      t.after(() => closeCalendar(page));
       await openCalendar(page, server, `/calendar?view=${view}&d=2026-12-21&day=2026-12-21`);
       await page.locator("#calPaneHost .cal-day-next-row").first().press("Enter");
       const dates = view === "list" ? "#calStrip" : "#calGrid";
@@ -421,7 +429,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
 
   await t.test("Coming up shows later meetings even when critical dates are empty", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
-    t.after(() => page.close());
+    t.after(() => closeCalendar(page));
     await openCalendar(page, server, "/calendar?view=month&d=2026-12-03&day=2026-12-21", {
       criticalDates: { ...dates, critical_dates: [] },
     });
@@ -432,7 +440,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
 
   await t.test("the docked pane reveals a different day and respects reduced motion", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });
-    t.after(() => page.close());
+    t.after(() => closeCalendar(page));
     await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
     const day = (date: string) =>
       cellOf(page, date)
@@ -453,7 +461,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
 
   await t.test("out-of-month day numbers are readable on the light sheet background", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
-    t.after(() => page.close());
+    t.after(() => closeCalendar(page));
     await page.addInitScript(() =>
       localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme: "light" })),
     );
@@ -495,7 +503,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
 
   await t.test("Doc follows a selected deadline and releases its deal on Today or close", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
-    t.after(() => page.close());
+    t.after(() => closeCalendar(page));
     await openCalendar(page, server, "/calendar?view=list&d=2026-12-08");
     const deal = { deal_id: "00000000-0000-4000-8000-000000009000", name: "Demo Harbor Dental" };
     await page.route("**/mcp", (route) => {
@@ -543,7 +551,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await expect(page).not.toHaveURL(/kind=/);
       await expect(day.locator('.cal-chip[data-kind="date"]').first()).toBeVisible();
     } finally {
-      await page.close();
+      await closeCalendar(page);
     }
   });
 
@@ -561,7 +569,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await expect.poll(() => cellReading(page, "2026-12-03")).toEqual({ chips: total, more: 0, clipped: 0 });
       assert.deepEqual(await pageFits(page), { width: true, height: true });
     } finally {
-      await page.close();
+      await closeCalendar(page);
     }
   });
 
@@ -725,7 +733,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           await expect(companion).toBeHidden();
           await expect(sheet.locator(".v2-pane-title")).toHaveText("Example architect review");
         } finally {
-          await context.close();
+          await closeCalendar(page);
         }
       },
     );
@@ -757,13 +765,13 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         "no sideways scroll",
       );
     } finally {
-      await context.close();
+      await closeCalendar(page);
     }
   });
 
   await t.test("out-of-month day numbers share the same vertical baseline as in-month day numbers", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    t.after(() => page.close());
+    t.after(() => closeCalendar(page));
     await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
     const offsets = await page.evaluate(() =>
       [...document.querySelectorAll(".cal-week:not(.cal-weekdays)")].flatMap((week) => {
@@ -789,7 +797,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
   for (const width of [375, 390, 414]) {
     await t.test(`the phone band has no horizontal overflow at ${width}px`, async (t) => {
       const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
-      t.after(() => page.close());
+      t.after(() => closeCalendar(page));
       await openCalendar(page, server, "/calendar?d=2026-12-03");
       await expect(page.locator("#calViewSwitch")).toBeVisible();
       const filter = page.getByRole("button", { name: "Filter", exact: true });
