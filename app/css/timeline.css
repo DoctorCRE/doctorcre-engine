@@ -211,7 +211,7 @@
 .deal-plan-mobile .timeline-filters > * { flex: none; scroll-snap-align: start; }
 .deal-plan-mobile .timeline-filters fieldset { flex-wrap: nowrap; }
 .deal-plan-mobile .timeline-filters > fieldset:not(.chip-bar) { order: 1; }
-.deal-plan-mobile .timeline-search { inline-size: 9rem; }
+.deal-plan-mobile .timeline-search { inline-size: 7.5rem; }
 #workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
 #workspace-plan .timeline-tools .timeline-filters > fieldset:not(.chip-bar),
 #workspace-plan .timeline-tools .timeline-zoom { gap: 2px; padding: 2px; border-radius: var(--radius-2); background: var(--fill); }

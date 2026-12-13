@@ -230,8 +230,9 @@
   /* Month headings, rows and the imported labels start on the page's own edge, the same edge as the filters. */
   #workspace-activity :is(.activity-list h3, .activity-imported > summary) { padding-inline: 0 var(--space-2); }
   #workspace-activity .activity-row[data-activity-kind="notes"] { max-inline-size: 52rem; inline-size: 100%; }
-  #workspace-activity .activity-open { padding-inline: 0; }
-  #workspace-activity .activity-open > .v2-row-next { display: block; inline-size: 12px; text-align: end; }
+  #workspace-activity .activity-open { padding-inline: 0; align-items: center; }
+  #workspace-activity .activity-open > .v2-row-next { display: block; inline-size: 12px; color: var(--fg-3); font-size: var(--font-size-title); font-weight: var(--font-weight-regular); line-height: 1; text-align: end; }
+  @media (hover: hover) { #workspace-activity .activity-open:hover > .v2-row-next { color: var(--fg-1); } }
   /* A hairline fold marks rows or text hidden below the pane's frame. */
   #workspace-activity :is(.activity-list, .activity-pane)::after {
     content: "";

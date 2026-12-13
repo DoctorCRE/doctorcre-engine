@@ -259,7 +259,7 @@ export function sharingContent(deal: string, state: SharingState) {
     "section",
     { class: "deal-client-portal", "aria-labelledby": "deal-portal-shared" },
     "\n    ",
-    el("h2", { id: "deal-portal-shared" }, "What the client sees"),
+    el("h2", { id: "deal-portal-shared" }, "Choose what to share"),
     "\n    ",
     note(
       "Everything starts private. Progress, dates and next steps follow your edits once shared. Documents and client copies stay at the shared version.",

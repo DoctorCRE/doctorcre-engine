@@ -122,10 +122,10 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 .dcc-lines dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: 1.6; white-space: nowrap; }
 .dcc-lines dd { min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-lines ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
-.dcc-lines li { display: flex; align-items: first baseline; gap: var(--space-3); min-width: 0; }
+.dcc-lines li { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
 .dcc-next-title { flex: 0 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; text-wrap: pretty; }
 .dcc-lines li:first-child .dcc-next-title { font-weight: var(--font-weight-medium); }
-.dcc-next-who { flex: none; margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
+.dcc-next-who { flex: none; margin-inline-start: auto; padding-block-start: 2px; color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-next-who:is([data-soon], [data-overdue]) { display: inline-flex; align-items: center; gap: 6px; }
 :is(.dcc-next-who, .dcc-due)[data-soon] {
   --tag-mark: var(--warn);
