@@ -2508,7 +2508,7 @@ for (const width of [390, 1440]) {
     await page.goto(server.origin + "/clients");
     await page
       .locator("#vendorTiles")
-      .getByRole("link", { name: /^All\s+[1-9]/ })
+      .getByRole("link", { name: /^All clients\s+[1-9]/ })
       .waitFor({ timeout: 5000 });
     assert.deepEqual(await page.getByRole("heading", { level: 1 }).allTextContents(), ["Clients"]);
   });
@@ -3434,7 +3434,7 @@ for (const [signIn, width] of [
       ["/deals", page.getByRole("heading", { name: dealName, exact: true })],
       ["/leads", page.getByRole("button", { name: "Dr. Example 1", exact: true })],
       ["/vendors", page.getByRole("link", { name: /^All vendors\b/ })],
-      ["/clients", page.locator("#vendorTiles").getByRole("link", { name: /^All\s+[1-9]/ })],
+      ["/clients", page.locator("#vendorTiles").getByRole("link", { name: /^All clients\s+[1-9]/ })],
       [
         "/calendar?view=list&d=2026-11-24",
         page.locator(".cal-agenda-record").getByText(dealName, { exact: false }).first(),

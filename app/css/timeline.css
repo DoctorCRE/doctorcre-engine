@@ -397,13 +397,13 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   .deal-plan[data-board] .timeline-group .timeline-label {
     grid-template-columns: 44px minmax(0, 1fr) 18px;
     grid-template-rows: auto 18px; align-content: center;
-    column-gap: 2px; row-gap: 2px; padding-inline: 0 12px;
+    column-gap: 0; row-gap: 2px; padding-inline: 0 4px;
   }
   .deal-plan[data-board] .timeline-group .timeline-label > :first-child {
     grid-row: 1 / -1; grid-column: 1; min-width: 44px; min-height: 44px; place-self: stretch; display: grid; place-items: center;
   }
   .deal-plan[data-board] .timeline-group-title > .timeline-name {
-    grid-column: 2 / -1; display: flex; flex-direction: column; justify-content: flex-end; min-height: 44px;
+    grid-column: 2; display: flex; flex-direction: column; justify-content: flex-end; min-height: 44px;
     padding-block: 0; white-space: normal; overflow: visible;
   }
   .deal-plan[data-board] .timeline-group-title .timeline-name-text {
@@ -411,7 +411,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     max-block-size: 2.4em; overflow: hidden; font-size: var(--font-size-small); line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
   }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 18px; }
-  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; align-self: center; width: 16px; height: 16px; }
   /* The negative margin keeps the pinned chevron within the chart's existing scroll range. */
   .deal-plan[data-board] .timeline-head::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
@@ -507,6 +507,44 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar[data-label-pos="inside"] .timeline-bar-name { position: sticky; left: var(--list); flex: 0 1 auto; margin-inline-end: auto; text-overflow: ellipsis; }
 /* A name beside a short bar stops at a readable length; the item's pane and the hover note give it whole. */
 #workspace-plan .timeline-bar[data-label-pos="beside"] .timeline-bar-name { max-inline-size: 22rem; overflow: hidden; text-overflow: ellipsis; }
+.timeline-next, .timeline-continuation { display: none; }
+@media (pointer: coarse) and (max-width: 760px) {
+  .deal-plan[data-board]:not(:has([data-row])) {
+    & .timeline { --list: 100%; --head: 0px; }
+    & :is(.timeline-dates, .timeline-grid, .timeline-links, .timeline-track, .deal-plan-legend) { display: none; }
+    & .timeline-canvas { width: 100%; }
+    & .timeline-head:not(:has(.deal-plan-count)) { display: none; }
+    & .timeline-head:has(.deal-plan-count) { height: 24px; }
+    & .timeline-group { height: auto; min-height: 68px; }
+    & .timeline-group-title .timeline-name-text { font-size: var(--font-size-body); }
+    & .timeline-group .timeline-label { grid-template-rows: auto 18px auto; padding-block: var(--space-1); }
+    & .timeline-next { grid-area: 3 / 2; display: flex; font-size: var(--font-size-small); color: var(--fg-2); }
+    & .timeline-next span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    & .timeline-next time { white-space: pre; }
+  }
+  body:has(#boardTimeline:not([hidden])):not(:has(#boardTimeline [data-row])) {
+    & #boardTimelineTools { flex-basis: auto; }
+    & #boardTimelineTools :is(.timeline-zoom, .timeline-tools > button) { display: none; }
+    & .deal-plan-footer:has(.deal-plan-legend) { display: none; }
+    @media (min-width: 380px) {
+      & #boardTimelineTools { order: -2; margin-inline-start: auto; }
+      & #appTabsSlot .deals-tabs .v2-tab { font-size: var(--font-size-small); padding-inline: 6px; }
+    }
+  }
+}
+@media (min-width: 1024px) {
+  .deal-plan[data-board] .timeline-scroll { container-type: size scroll-state; }
+  .deal-plan[data-board] .timeline-group .timeline-label::after {
+    content: ""; position: absolute; inset: 0 -4px 0 auto; width: 4px; background: var(--bg-sheet);
+  }
+  .deal-plan[data-board] .timeline-continuation {
+    display: block; position: sticky; right: 2px; margin-left: auto; width: 8px; height: 100%; container-type: scroll-state;
+  }
+  @container scroll-state(stuck: right) {
+    .timeline-continuation::after { content: "›" / ""; position: absolute; top: 50%; transform: translateY(-50%); color: var(--mark); background: var(--bg-sheet); font-style: normal; }
+  }
+}
+
 /* A hairline fold marks rows below the chart's frame; the date header separates once rows pass under it. */
 .timeline-scroll { container-type: scroll-state; scroll-padding-block-start: var(--head); }
 /* The board's last row ends a step above the legend, so a short screen never slices it against the foot. */
@@ -524,6 +562,14 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 }
 @container scroll-state(scrollable: bottom) {
   .timeline-scroll::after { display: block; }
+  @media (min-width: 1024px) {
+    .deal-plan[data-board] .timeline-scroll::after {
+      --remainder: mod(100cqh + var(--space-4) - var(--head), var(--row));
+      height: var(--remainder); margin-block-start: calc(-1px - var(--remainder));
+      bottom: calc(-1 * var(--space-4)); background: var(--bg-sheet);
+      box-shadow: 0 -4px 8px var(--bg-sheet);
+    }
+  }
 }
 @container scroll-state(scrollable: top) {
   .timeline-head { box-shadow: 0 1px 0 var(--line-1); }

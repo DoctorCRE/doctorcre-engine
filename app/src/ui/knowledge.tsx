@@ -591,8 +591,9 @@ function ReadingPane({
       </header>
       <div className="v2-pane-body knowledge-detail-body">
         {body}
-        <AskDoc subject={subject} />
+        {phone && <AskDoc subject={subject} />}
       </div>
+      {!phone && <AskDoc subject={subject} />}
       {actions && <footer className="v2-pane-actions knowledge-decide">{actions}</footer>}
     </>
   );
@@ -1269,7 +1270,6 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
       className="v2-btn v2-btn--quiet knowledge-pane-toggle"
       type="button"
       aria-expanded={showPane}
-      disabled={!opened}
       onClick={() => setPaneShown(!paneShown)}
     >
       <Glyph name="pane" />
@@ -1280,7 +1280,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   return (
     <div className="knowledge-review" data-open={showPane ? "" : undefined}>
       {tabSlot && !phone ? createPortal(bar, tabSlot) : bar}
-      {actionSlot && !phone && createPortal(paneToggle, actionSlot)}
+      {actionSlot && !phone && opened && createPortal(paneToggle, actionSlot)}
       {!stale && filtering && (
         <form
           className="knowledge-filters"

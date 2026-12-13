@@ -563,6 +563,7 @@ function PhaseBar({ bar, start, now, px }: { bar: TimelinePhaseBar; start: numbe
   return (
     <span className="timeline-phase-bar" data-phase={bar.phase} style={{ left, width }}>
       {spent > 0 && <i className="timeline-phase-spent" style={{ width: spent }} />}
+      {spent < width && <i className="timeline-continuation" aria-hidden="true" />}
     </span>
   );
 }
@@ -1161,7 +1162,17 @@ export function TimelineAttentionIcon() {
   );
 }
 
-function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
+function nextMilestone(group: TimelineGroup, today: string) {
+  const signing = group.signing;
+  const dates = group.rows.filter((row) => row.kind === "date");
+  const next = dates.filter((row) => row.day >= today).sort((a, b) => a.day.localeCompare(b.day))[0];
+  if (signing && signing.day >= today && (!next || signing.day < next.day))
+    return { name: signing.recorded ? "Lease signed" : "Est. signing", day: signing.day };
+  return next;
+}
+
+function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: string }) {
+  const next = group.href && nextMilestone(group, today);
   return (
     <>
       <span className="timeline-group-title">
@@ -1180,6 +1191,12 @@ function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
           {group.count && <span className="timeline-when">{sentenceCase(group.count)}</span>}
           {group.attention && <TimelineAttentionIcon />}
           {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
+        </span>
+      )}
+      {next && (
+        <span className="timeline-next">
+          <span>{next.name}</span>
+          <time dateTime={next.day}> · {shortDate(dayOf(next.day), yearOf(dayOf(today)))}</time>
         </span>
       )}
       {group.owner && (
@@ -1267,12 +1284,14 @@ export function Timeline({
     void document.fonts?.ready.then(read);
   }, []);
   const measure = useMemo(() => textMeasurer(font), [font]);
-  useSigningSides(scroller, corner, board);
-  useCoveredLabels(scroller, corner, board);
+  const foldedPhone =
+    board &&
+    matchMedia("(pointer: coarse) and (max-width: 760px)").matches &&
+    groups.every((group) => folds[group.id] ?? group.startsFolded);
 
   useLayoutEffect(() => {
     const node = scroller.current;
-    const visible = visibleTrack(node, corner.current);
+    const visible = foldedPhone ? 0 : visibleTrack(node, corner.current);
     if (!fitted.current && opening && visible > 0) {
       fitted.current = true;
       const fit = fitView(opening, visible);
@@ -1291,7 +1310,10 @@ export function Timeline({
         ? [now + 0.5, todayInset - Math.min(cue, Math.max(0, todayInset - todayClearance))]
         : [view.middle, visible / 2];
     node?.scrollTo({ left: Math.max(0, (day - start) * DAY_WIDTH[view.zoom] - inset) });
-  }, [view, now, start, opening]);
+  }, [view, now, start, opening, foldedPhone]);
+
+  useSigningSides(scroller, corner, board);
+  useCoveredLabels(scroller, corner, board);
 
   useLayoutEffect(() => {
     if (!reveal || reveal === handledReveal.current || !scroller.current) return;
@@ -1518,7 +1540,7 @@ export function Timeline({
                         ) : (
                           <span className="timeline-chevron-gap" aria-hidden="true" />
                         )}
-                        <TimelineGroupHeading group={group} />
+                        <TimelineGroupHeading group={group} today={today} />
                       </div>
                     ) : group.rows.length > 0 ? (
                       <button
@@ -1532,12 +1554,12 @@ export function Timeline({
                         <svg className="timeline-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M10 6l6 6-6 6" />
                         </svg>
-                        <TimelineGroupHeading group={group} />
+                        <TimelineGroupHeading group={group} today={today} />
                       </button>
                     ) : (
                       <div className="timeline-label timeline-label-static">
                         <span className="timeline-chevron-gap" aria-hidden="true" />
-                        <TimelineGroupHeading group={group} />
+                        <TimelineGroupHeading group={group} today={today} />
                       </div>
                     )}
                     {datesId && (

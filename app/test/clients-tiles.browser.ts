@@ -9,7 +9,16 @@ import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 const shots = "out/test-artifacts/clients-tiles";
 await mkdir(shots, { recursive: true });
 
-const TILES = ["All", "Dental", "Medical", "National accounts", "Chiropractic", "Wellness", "Veterinary", "Optometry"];
+const TILES = [
+  "All clients",
+  "Dental",
+  "Medical",
+  "National accounts",
+  "Chiropractic",
+  "Wellness",
+  "Veterinary",
+  "Optometry",
+];
 
 async function openClients(
   t: TestContext,
@@ -31,7 +40,11 @@ async function openClients(
     reads.push(url);
     if (served.failTiles && url.searchParams.get("tiles") === "true")
       return r.fulfill({ status: 503, json: { error: "DEPENDENCY_UNAVAILABLE" } });
-    return r.fulfill({ json: directoryFixture(url.href) });
+    const answer = directoryFixture(url.href);
+    if (url.searchParams.get("sort") === "recent" && Array.isArray(answer.rows)) {
+      answer.rows.reverse();
+    }
+    return r.fulfill({ json: answer });
   });
   await page.route("**/mcp", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: { content: [] } } }));
   await page.goto(`${server.url}${path}`);
@@ -54,7 +67,7 @@ test("Clients opens on its category tiles, each counted, with the list controls 
   assert.equal(await page.locator("#vendorTiles").getAttribute("aria-label"), "Client categories");
   // The made-up roster: 62 clients, half Dental and half Primary care, every tenth a national account location.
   assert.deepEqual(await tileTexts(page), [
-    ["All", "62"],
+    ["All clients", "62"],
     ["Dental", "25"],
     ["Medical", "31"],
     ["National accounts", "6"],
@@ -74,8 +87,41 @@ test("Clients opens on its category tiles, each counted, with the list controls 
   assert.equal(
     reads.filter((url) => url.searchParams.get("tiles") !== "true").length,
     0,
-    "the tiles read only their counts",
+    "recent clients reuse the tile requests",
   );
+});
+
+for (const width of [390, 1280]) {
+  test(`Categories opens any of the eight most recently updated clients at ${width}px`, async (t) => {
+    const { page } = await openClients(t, { width, height: width === 390 ? 844 : 640 });
+    await tiles(page).first().waitFor();
+    const recent = page.getByRole("region", { name: "Recently updated clients" });
+    const links = recent.getByRole("link");
+    assert.equal(await links.count(), 8);
+    assert.deepEqual(
+      await links.locator(".row-name").allTextContents(),
+      [25, 24, 23, 22, 21, 20, 19, 18].map((n) => `Demo Practice ${n}`),
+    );
+    assert.match((await links.first().textContent()) ?? "", /Medical.*Demo City, FL.*Active deal/s);
+    assert.doesNotMatch((await recent.textContent()) ?? "", /Discussed|New office/);
+    if (width === 390) assert.ok(((await links.last().boundingBox())?.height ?? 0) >= 44);
+    else assert.equal(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), 0);
+    await links.last().click();
+    await page.getByRole("heading", { name: "Demo Practice 18", exact: true }).first().waitFor();
+  });
+}
+
+test("Changing the owner refreshes recent clients with the category counts", async (t) => {
+  const { page } = await openClients(t);
+  const recent = page.getByRole("region", { name: "Recently updated clients" });
+  await recent.getByText("Demo Practice 25").waitFor();
+  await page.locator('[data-owner="dell"]').click();
+  await recent.getByText("Demo Practice 50").waitFor();
+  assert.deepEqual(
+    await recent.locator(".row-name").allTextContents(),
+    [50, 48, 46, 44, 42, 40, 38, 36].map((n) => `Demo Practice ${n}`),
+  );
+  assert.equal(await page.locator("#resultSummary").textContent(), "31 clients");
 });
 
 test("A practice tile lists its clients by name under a scope bar back to the tiles", async (t) => {

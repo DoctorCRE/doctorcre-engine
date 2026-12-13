@@ -237,7 +237,7 @@ function validSummary(payload) {
 export function tilesRequestUrls(query) {
   if (query.dataset === "vendors") return [summaryRequestUrl(query.owner)];
   const counted = { ...defaultQuery(query.dataset), owner: query.owner };
-  return [listRequestUrl(counted, { tiles: true }), listRequestUrl({ ...counted, national_account: "any" }, { tiles: true })];
+  return [listRequestUrl({ ...counted, sort: "recent" }, { tiles: true }), listRequestUrl({ ...counted, national_account: "any" }, { tiles: true })];
 }
 
 /** Those counts from the answers, or null when any answer is not one. */
@@ -757,7 +757,7 @@ export function clientTiles(counts) {
     return tile(key, CLIENT_TILE_LABEL[key], Object.fromEntries(Object.keys(all).map((stage) => [stage, Math.max(0, all[stage] - national[stage])])), { tile: key });
   });
   return [
-    tile("all", "All", counts.all, { all: "true" }),
+    tile("all", "All clients", counts.all, { all: "true" }),
     ...practices,
     tile("national", CLIENT_TILE_LABEL.national, counts.national_accounts, { tile: "national" }),
   ];

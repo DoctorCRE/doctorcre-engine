@@ -88,9 +88,8 @@ for (const [state, failing] of [
       expect(fit.sideways, report).toBeLessThanOrEqual(0);
       expect(fit.column.width, report).toBeLessThanOrEqual(720);
       expect(fit.column.width, report).toBeGreaterThanOrEqual(Math.min(720, fit.region.width - 48));
-      // The title starts on the shell's own gutter, as on every other screen; only the column is centred.
       expect(Math.abs(fit.titleLeft - fit.region.left - 24), report).toBeLessThanOrEqual(2);
-      expect(Math.abs(fit.column.centre - fit.region.centre), report).toBeLessThanOrEqual(2);
+      expect(Math.abs(fit.column.left - fit.titleLeft), report).toBeLessThanOrEqual(2);
       expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 12);
       expect(fit.hairlines, report).toEqual([]);
       expect(fit.clipped, report).toEqual([]);

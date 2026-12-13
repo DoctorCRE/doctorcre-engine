@@ -9,7 +9,7 @@
 body:has(#main.settings) { --settings-column-width: 720px; }
 body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: var(--space-4); }
 /* The column ends a full step above the foot, so a short screen never slices its last row against it. */
-.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: var(--settings-column-width); margin-inline: auto; padding-block-end: var(--space-6); }
+.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: var(--settings-column-width); padding-block-end: var(--space-6); }
 .settings-pane { display: grid; align-content: start; min-inline-size: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
 /* An island that could not load leaves a bare sentence; it keeps the sections' inset. */
@@ -17,7 +17,7 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 #dateReminderSettings:not(:empty) { display: grid; }
 
 /* The index shares the title row, which starts on the same edge as every other screen's; the links scroll when they
- * exceed the available width. Only the sections below sit in the centred column. */
+ * exceed the available width. */
 #appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
 #appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
 #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
@@ -72,8 +72,6 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
   scroll-margin-block-start: var(--space-4);
 }
 .settings #app-status { padding-block-start: 0; border-block-start: 0; }
-/* The first link already says App status, so the section's own heading stays for screen readers only. */
-#app-status > h2 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .app-release { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .app-release > summary { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: var(--touch); cursor: pointer; }
 .app-release > summary::before { content: "›" / ""; inline-size: 1ch; color: var(--fg-3); transition: rotate var(--duration-hover) var(--ease-out); }
@@ -244,7 +242,7 @@ label.setting-row { cursor: pointer; }
     margin-inline-end: calc(var(--space-4) - var(--topbar-reserve));
   }
   .settings-nav[data-layout-slot] { padding-inline: 0; font-size: var(--font-size-body); scroll-padding-inline: 0 var(--space-6); container-type: scroll-state; }
-  .settings-nav .v2-tab > span { block-size: var(--touch); }
+  .settings-nav .v2-tab > span { block-size: max(44px, var(--touch)); padding-inline: var(--space-1); font-size: var(--font-size-small); }
   /* A link running past the edge slides under a cap that says more follow, so none ends mid-word at the screen edge. */
   .settings-nav[data-layout-slot]::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;

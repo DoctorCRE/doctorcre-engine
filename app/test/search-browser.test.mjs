@@ -204,7 +204,7 @@ test('Global Search shows openable records with one count in both themes', async
         throw new Error(JSON.stringify({reads, screen: await page.locator('main').innerText()}), { cause: error });
       }
       assert.deepEqual(reads, ['find']);
-      assert.equal(await page.locator('.search-results > section').nth(1).evaluate(node => getComputedStyle(node).marginBlockStart), '16px');
+      assert.equal(await page.locator('.search-results > section').nth(1).evaluate(node => getComputedStyle(node).marginBlockStart), width === 390 ? '16px' : '4px');
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await page.getByRole('link', { name: parties[0].name, exact: true }).count(), 1);
       // A row names what tells it apart; the group heading already says Clients, so a client row adds only its other role.
@@ -213,6 +213,8 @@ test('Global Search shows openable records with one count in both themes', async
       const dealRow = page.locator('.search-row').filter({ has: page.getByRole('heading', { name: deal.name, exact: true }) });
       assert.match(await dealRow.innerText(), /D-010/);
       assert.match(await dealRow.innerText(), /Site selection · Joe/);
+      assert.equal(await dealRow.locator('.search-meta').evaluate(meta =>
+        getComputedStyle(meta.querySelector('[data-phase]')).color !== getComputedStyle(meta).color), true);
       assert.doesNotMatch(await dealRow.innerText(), /C-013|d01/);
       assert.doesNotMatch(await page.locator('main').innerText(), /Ref |00000000|site_selection|Multiple matches|retired aliases/);
       const links = [
@@ -907,7 +909,7 @@ test('Tab from the search box reaches every recent search and slides each into v
   for (const focus of pass) assert.ok(inside(focus.chip, focus.row), `${focus.text} is inside the row when focused`);
 });
 
-test('Every scope pill sits whole beside the count on a computer, wraps whole on a phone, and a match reads as emphasis', async t => {
+test('Every scope pill sits whole beside the count on a computer, slides on a phone, and a match reads as emphasis', async t => {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -918,7 +920,7 @@ test('Every scope pill sits whole beside the count on a computer, wraps whole on
       t.after(() => page.close());
       await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
       await page.goto(`${server.origin}/search?mode=fixture&q=a`);
-      await page.locator('#searchChips [data-chip="deals_via_link"]').waitFor();
+      await page.locator("#searchChips [data-chip-all]").waitFor();
       await page.locator('#searchCount').filter({ hasText: /\d+ results/ }).waitFor();
       const fit = await page.evaluate(() => {
         const box = node => node.getBoundingClientRect();
@@ -942,10 +944,8 @@ test('Every scope pill sits whole beside the count on a computer, wraps whole on
         assert.equal(fit.strip.slides, false, `every pill fits (${JSON.stringify(fit.chips)})`);
         for (const chip of fit.chips) assert.ok(chip.right <= fit.strip.right + 0.5 && chip.right <= fit.count.left, 'a pill never runs under the count');
       } else {
-        // A phone wraps the pills onto more lines, so none is cut at the screen edge.
-        assert.equal(fit.strip.slides, false);
-        for (const chip of fit.chips) assert.ok(chip.left >= 0 && chip.right <= width, `${chip.label} is whole on screen`);
-        assert.ok(new Set(fit.chips.map(chip => Math.round(chip.top))).size > 1, 'the pills take a second line');
+        assert.equal(fit.strip.slides, true);
+        assert.equal(new Set(fit.chips.map(chip => Math.round(chip.top))).size, 1);
         assert.ok(fit.count.top >= fit.form.top && fit.count.bottom <= fit.form.bottom, 'the count sits beside the search form');
       }
       assert.equal(fit.mark.line, 'none');
@@ -969,7 +969,7 @@ test('Every scope pill sits whole beside the count on a computer, wraps whole on
       await t.test('All leads the pills and carries the ring while no type is chosen', async () => {
         assert.equal(fit.chips[0].label, 'All');
         assert.equal(await page.locator('#searchChips [data-chip-all]').getAttribute('aria-pressed'), 'true');
-        assert.equal(await page.locator('#searchChips').evaluate(strip => getComputedStyle(strip, '::after').display), 'none');
+        assert.equal(await page.locator('#searchChips').evaluate(strip => getComputedStyle(strip, '::after').display), width < 1024 ? 'grid' : 'none');
       });
       // A keyboard-focused result draws one rounded ring on its row; the shell's own ring never adds a second one.
       await page.keyboard.press('Tab');
@@ -1015,8 +1015,12 @@ test('Singleton groups leave room for seven results at 1280×640', async t => {
             const box = row.getBoundingClientRect();
             return box.top >= top - 0.5 && box.bottom <= bottom + 0.5;
           }).length,
-          allFit: rows.every(row => row.getBoundingClientRect().height >= 48
-            && (row.querySelector('.search-meta')?.getBoundingClientRect().top ?? Infinity) >= row.querySelector('h3').getBoundingClientRect().bottom),
+          allFit: rows.every(row => {
+            const height = row.getBoundingClientRect().height;
+            const meta = row.querySelector('.search-meta');
+            if (!meta && !row.querySelector('.search-deal-links')) return height >= 32 && height < 48;
+            return height >= 48 && (!meta || meta.getBoundingClientRect().top >= row.querySelector('h3').getBoundingClientRect().bottom);
+          }),
           sticky: [...results.querySelectorAll('.search-group-title')].every(title => getComputedStyle(title).position === 'sticky'),
           scrollTop: document.scrollingElement.scrollTop,
         };

@@ -427,7 +427,7 @@ export function scopeChips(groups, kinds = []) {
     for (const deal of row.deals ?? []) linkedDeals.add(deal.link);
   }
   if (linkedDeals.size) counts.set("deals_via_link", linkedDeals.size);
-  return SEARCH_GROUPS.filter(group => counts.has(group.id)).map(({ id, label }) => ({
+  return SEARCH_GROUPS.filter(group => counts.get(group.id) > 0).map(({ id, label }) => ({
     id, label, count: counts.get(id), selected: chosen.size === 0 || chosen.has(id),
   }));
 }

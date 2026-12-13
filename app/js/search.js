@@ -58,12 +58,16 @@ function resultName(row, group) {
   return DEAL_GROUPS.includes(group.id) ? dealName(row.name) : withoutRecordCodes(row.name);
 }
 
-function dealFacts(row) {
+function dealPhase(row) {
   const phase = row.phase ?? row.facts?.find((fact) => fact.label === "Phase")?.value;
+  return phase === "dead" ? { slug: "dead", label: "Lost" } : columnBySlug(phase) || columnByValue(phase);
+}
+
+function dealFacts(row) {
   const owner = row.owner ?? row.facts?.find((fact) => fact.label === "Owner")?.value;
   return [
     ["Reference", row.ref],
-    ["Phase", phase === "dead" ? "Lost" : sentenceCase((columnBySlug(phase) || columnByValue(phase))?.label)],
+    ["Phase", sentenceCase(dealPhase(row)?.label)],
     ["Owner", ["joe", "dell"].includes(String(owner).toLowerCase()) && partnerName(owner)],
   ].filter(([, value]) => value);
 }
@@ -78,9 +82,12 @@ function paneFacts(row, group) {
 
 /** The row's second line tells it from its neighbours; the group heading already names the kind. */
 function resultMeta(row, group) {
-  if (!row.roles) return paneFacts(row, group).map(([, value]) => value);
+  if (!row.roles) return paneFacts(row, group).flatMap(([label, value], index) => [
+    index ? " · " : "",
+    label === "Phase" ? el("span", { "data-phase": dealPhase(row)?.slug }, value) : value,
+  ]);
   const others = row.roles.filter((role) => role !== KIND_LABELS[group.id]).map((role) => `a ${role.toLowerCase()}`);
-  return [others.length && `Also ${others.join(" and ")}`, row.city].filter(Boolean);
+  return [others.length && `Also ${others.join(" and ")}`, row.city].filter(Boolean).join(" · ");
 }
 
 function resultRow(row, group) {
@@ -100,7 +107,7 @@ function resultRow(row, group) {
     resultIcons[group.id] && svg("svg", { class: "app-shell-icon search-row-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
       svg("path", { d: resultIcons[group.id] })),
     "\n    ", el("h3", null, row.link ? link(row.link, title) : title),
-    "\n    ", meta.length ? el("p", { class: "search-meta" }, meta.join(" · ")) : "",
+    "\n    ", meta.length ? el("p", { class: "search-meta" }, meta) : "",
     "\n    ",
     row.deals?.length
       ? el("ul", { class: "search-deal-links" },

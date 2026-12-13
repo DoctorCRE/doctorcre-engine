@@ -116,6 +116,15 @@
 /* A match reads as emphasis, not a link: a heavier weight in the name's own ink, with no box or rule around it, so the
  * accent stays for focus and the chosen result. */
 .search-row mark { padding: 0; background: none; color: inherit; font: inherit; font-weight: var(--font-weight-strong); }
+.search-meta [data-phase="pending"] { --tone: var(--phase-pending); }
+.search-meta [data-phase="research"] { --tone: var(--phase-research); }
+.search-meta [data-phase="site_selection"] { --tone: var(--phase-site-selection); }
+.search-meta [data-phase="negotiation"] { --tone: var(--phase-negotiation); }
+.search-meta [data-phase="legal"] { --tone: var(--phase-legal); }
+.search-meta [data-phase="due_diligence"] { --tone: var(--phase-due-diligence); }
+.search-meta [data-phase="closing"] { --tone: var(--phase-closing); }
+.search-meta [data-phase="closed"] { --tone: var(--phase-closed); }
+.search-meta [data-phase] { color: color-mix(in oklab, var(--tone, var(--fg-2)) 65%, var(--fg-1)); font-weight: var(--font-weight-medium); }
 .search-meta { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .search-row:is([data-selected="true"], :has(h3 a):active) .search-meta { color: var(--fg-2); }
 .search-deal-links { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); min-inline-size: 0; }
@@ -163,6 +172,9 @@
   .search-results > section { max-inline-size: 56rem; }
   .search-views { padding-block: var(--space-1); }
   .search-row { min-block-size: 48px; padding-block: 6px; }
+  .search-row:not(:has(.search-meta, .search-deal-links)) { min-block-size: max(32px, var(--touch)); }
+  #searchForm { margin-inline-end: var(--space-2); }
+  .search-results > section + section { margin-block-start: var(--space-1); }
 }
 /* A short screen spends less on each heading, so a run of one-result groups still leaves the later groups in view.
  * The heading's gap sits above it, keeping it closer to its own rows than to the group before. */
@@ -180,11 +192,8 @@
   #searchForm { flex: 1 1 0; min-inline-size: 0; order: 0; }
   #searchCount { order: 1; }
   #searchCount::before { display: none; }
-  /* A phone wraps the pills onto a second line rather than cutting one off at the screen edge. */
-  /* The first pill's edge lines up with the field's edge above it. */
-  #searchChips { order: 2; flex: 1 1 100%; flex-wrap: wrap; overflow: visible; container-type: normal; margin-inline: -2px; font-size: var(--font-size-small); }
-  #searchChips::after { display: none; }
-  #searchChips .chip:last-child { margin-inline-end: 0; }
+  #searchChips { order: 2; flex: 1 1 100%; margin-inline: -2px; font-size: var(--font-size-small); }
+  #searchChips .chip { min-inline-size: 44px; min-block-size: 44px; }
   .search-results { overflow: visible; padding-inline: var(--space-1); }
   .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
   .search-row { min-block-size: 56px; }
