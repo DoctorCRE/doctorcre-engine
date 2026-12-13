@@ -94,12 +94,12 @@ function MoveDoc({
           <svg
             className="v2-icon home-ask-doc-prompt-icon"
             viewBox="0 0 24 24"
-            width="14"
-            height="14"
+            width="15"
+            height="15"
             aria-hidden="true"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.75"
+            strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
           >

@@ -55,10 +55,10 @@ const destinationIcons = {
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
-  "/marketing": "M3 10h4l8-4v12l-8-4H3zM7 14l2 6h3l-1.5-4.25M19 9l2-1m-2 4h2m-2 3 2 1",
+  "/marketing": "M3 11l18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6",
   "/doc-chats": "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z",
   "/knowledge": "M12 5v15M3 4h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5v15h-5a4 4 0 0 0-4 2 4 4 0 0 0-4-2H3z",
-  "/reports": "M4 4v16h16M8 16v-3m5 3V9m5 7V6",
+  "/reports": "M3 3v18h18M18 17V9M13 17V5M8 17v-3",
   "/territory-radar": "M12 12l7-7M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5h.01",
 };
 
