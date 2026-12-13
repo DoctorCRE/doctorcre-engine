@@ -542,7 +542,7 @@ export function OfferRoundsPanel({
     <section className="offer-rounds" aria-label="Filed offer rounds">
       <div className="offer-rounds-header">
         <h2>Filed offer rounds</h2>
-        <p>Highlights show changes from the previous round. A dash means unstated. A zero is explicit.</p>
+        <p>Highlighted terms changed from the previous round. — means unstated; 0 means explicitly zero.</p>
       </div>
 
       {groups.map((group) => (

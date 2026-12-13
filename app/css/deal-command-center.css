@@ -90,6 +90,9 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
   .dcc-plan { row-gap: var(--space-1); }
   .dcc-panel { padding-block: var(--space-2); }
   .dcc-plan > .dcc-dates { padding-block: var(--space-2) 6px; }
+  aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-2); }
+  aside.dcc-col .dcc-quick-grid { gap: 4px; }
+  aside.dcc-col .dcc-contact { padding: 2px 0; }
 }
 /* Owner and due date share the title row so Next move and the actions can use the width below. */
 @media (min-width: 901px) {
@@ -113,8 +116,9 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
   from { opacity: 0.45; transform: translateY(2px); }
   to { opacity: 1; transform: none; }
 }
-.dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 2px 0 0; line-height: 1.4; animation: dccLineReveal var(--duration-hover) var(--ease-out); }
+.dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 2px 0 0; line-height: 1.4; }
 .dcc-lines > div { display: contents; }
+.dcc-lines > div:has(ul) > :is(dt, dd) { animation: dccLineReveal var(--duration-hover) var(--ease-out); }
 .dcc-lines dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: 1.6; white-space: nowrap; }
 .dcc-lines dd { min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-lines ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
@@ -416,7 +420,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
   .dcc-next { grid-template-columns: minmax(0, 1fr); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
-  .dcc-issues li { padding: 5px 10px 5px 8px; border-radius: var(--radius-2); white-space: normal; }
+  .dcc-issues li { padding: 5px 10px 5px 8px; white-space: normal; }
   .dcc-stand-meta { flex-wrap: wrap; }
   .dcc-court { align-items: start; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); line-height: var(--line-height-small); white-space: normal; }
   .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 2px; }
