@@ -1,25 +1,22 @@
-import { z } from "zod";
+export const SOURCE_KEYS = [
+	"mail",
+	"calendar",
+	"doc",
+	"calls",
+	"nightly",
+	"lead_radar",
+	"territory_radar",
+	"documents",
+	"publisher",
+] as const;
 
-const stamp = z.iso.datetime().nullable();
-const reading = z.strictObject({
-	status: z.enum(["current", "behind", "unknown"]),
-	last_success_at: stamp,
-	oldest_unresolved_at: stamp,
-});
+export type SourceReading = {
+	status: "current" | "behind" | "unknown";
+	last_success_at: string | null;
+	oldest_unresolved_at: string | null;
+};
 
-export const sourceHealth = z.strictObject({
-	checked_at: z.iso.datetime(),
-	sources: z.strictObject({
-		mail: reading,
-		calendar: reading,
-		doc: reading,
-		calls: reading,
-		nightly: reading,
-		lead_radar: reading,
-		territory_radar: reading,
-		documents: reading,
-		publisher: reading,
-	}),
-});
-
-export type SourceHealth = z.infer<typeof sourceHealth>;
+export type SourceHealth = {
+	checked_at: string;
+	sources: Record<(typeof SOURCE_KEYS)[number], SourceReading>;
+};

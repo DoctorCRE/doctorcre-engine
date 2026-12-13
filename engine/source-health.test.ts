@@ -4,8 +4,14 @@ import { after, before, test } from "node:test";
 import { freshness } from "./source-health.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, request } = doorTest();
-const [owner, other, message] = [randomUUID(), randomUUID(), randomUUID()];
+const { db, setup, cleanup, request, save } = doorTest();
+const [owner, other, message, deal, call] = [
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+];
 const path = "job-runs/sources";
 const ago = (hours: number) =>
 	new Date(Date.now() - hours * 3600_000).toISOString();
@@ -18,6 +24,8 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two');
 		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${other}', 'dell', true);
+		insert into job values ('call_capture', 'Example call capture');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${other}');
 		insert into activity (id, kind, happened_at) values ('${message}', 'email', now());
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${message}', 'example', 'example@example.test', 'Secret example', 'Private');
@@ -66,6 +74,50 @@ test("new mail, a silent collector and a stalled calendar remain independent pri
 	assert.equal(otherBody.sources.doc.last_success_at, null);
 	assert.equal(otherBody.sources.mail.status, "unknown");
 	assert.equal(otherBody.sources.mail.last_success_at, null);
+});
+
+test("accepting a captured call's log keeps its recorder's capture time", async () => {
+	await db.query(`begin;
+		set local engine.job = 'call_capture';
+		set local engine.user_id = '${other}';
+		insert into activity (id, kind, happened_at) values ('${call}', 'call', now() - interval '1 hour');
+		insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');
+		commit;`);
+	const {
+		rows: [{ captured }],
+	} = await db.query(
+		`select to_char(changed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as captured
+		from activity where id = $1`,
+		[call],
+	);
+	const [proposed, proposal] = await save(
+		{ job: "call_capture", for_user: "dell" },
+		"proposals",
+		{
+			idempotency_key: randomUUID(),
+			kind: "log_call",
+			activity_id: call,
+			deal_id: deal,
+			what: "Agreed on timing.",
+			evidence: "We agreed on timing.",
+		},
+	);
+	assert.equal(proposed, 201);
+	const [accepted] = await save(
+		{ user: "dell" },
+		`proposals/${proposal.proposal_id}/decision`,
+		{ idempotency_key: randomUUID(), decision: "accept" },
+	);
+	assert.equal(accepted, 200);
+	const calls = async (user: string) =>
+		JSON.parse(await (await request({ user }, path, { method: "GET" })).text())
+			.sources.calls;
+	assert.deepEqual(await calls("dell"), {
+		status: "current",
+		last_success_at: captured,
+		oldest_unresolved_at: null,
+	});
+	assert.equal((await calls("joe")).last_success_at, null);
 });
 
 test("source checks require a partner and refuse user selectors", async () => {

@@ -1,9 +1,8 @@
 import { sql, type Transaction } from "kysely";
-import { type SourceHealth, sourceHealth } from "../shared/source-health.ts";
+import type { SourceHealth, SourceReading } from "../shared/source-health.ts";
 import { isoMillis } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
 
-type Reading = SourceHealth["sources"]["mail"];
 type Stamp = string | null;
 const hour = 3_600_000;
 
@@ -11,9 +10,9 @@ export function freshness(
 	checked: number,
 	last: Stamp,
 	window: number,
-	quiet: Reading["status"] = "behind",
+	quiet: SourceReading["status"] = "behind",
 	oldest: Stamp = null,
-): Reading {
+): SourceReading {
 	const age = last ? checked - Date.parse(last) : -1;
 	return {
 		status: oldest
@@ -52,7 +51,7 @@ export async function readSourceHealth(
 	db: Transaction<DB>,
 	outlook: { id: string; mail: Stamp; calendar: Stamp },
 	doc: Stamp,
-) {
+): Promise<SourceHealth> {
 	const {
 		rows: [signals],
 	} = await sql<{
@@ -62,7 +61,7 @@ export async function readSourceHealth(
 		unpublished: Stamp;
 		extracted: Stamp;
 		unread: Stamp;
-		radars: { lead?: Reading; territory?: Reading } | null;
+		radars: { lead?: SourceReading; territory?: SourceReading } | null;
 	}>`
 		with pdf as (
 			select d.created_at, max(e.extracted_at) filter (where e.status = 'produced') as extracted
@@ -73,8 +72,10 @@ export async function readSourceHealth(
 		), feeds as (${radar})
 		select
 			${isoMillis(sql`(select max(created_at) from save_receipt where verb = 'queue-checklist-reminders')`)} as nightly,
-			${isoMillis(sql`(select max(changed_at) from activity where kind = 'call'
-				and changed_by_job = 'call_capture' and changed_for_user_id = ${outlook.id}::uuid)`)} as calls,
+			-- Accepting a call log restamps the call, so its capture time comes from the insert's history.
+			${isoMillis(sql`(select max(changed_at) from change where table_name = 'activity' and action = 'insert'
+				and changed_by_job = 'call_capture' and changed_for_user_id = ${outlook.id}::uuid
+				and new_value ->> 'kind' = 'call')`)} as calls,
 			${isoMillis(sql`(select max(published_at) from post where status = 'published')`)} as published,
 			${isoMillis(sql`(select min(scheduled_at) from post where status in ('scheduled','publishing')
 				and scheduled_at < now() - interval '15 minutes')`)} as unpublished,
@@ -87,7 +88,7 @@ export async function readSourceHealth(
 	// An old save alone cannot distinguish a quiet mailbox or phone from a stopped collector.
 	const event = (last: Stamp, oldest: Stamp = null) =>
 		freshness(now, last, 24 * hour, "unknown", oldest);
-	return sourceHealth.parse({
+	return {
 		checked_at: new Date(now).toISOString(),
 		sources: {
 			mail: event(outlook.mail),
@@ -106,5 +107,5 @@ export async function readSourceHealth(
 			),
 			publisher: event(signals.published, signals.unpublished),
 		},
-	});
+	};
 }

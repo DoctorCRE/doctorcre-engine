@@ -1,8 +1,21 @@
 import { useReducer } from "react";
 import { createRoot } from "react-dom/client";
-import { type SourceHealth, sourceHealth } from "../../../shared/source-health.ts";
+import { z } from "zod";
+import { SOURCE_KEYS, type SourceHealth } from "../../../shared/source-health.ts";
 
 type Sources = SourceHealth["sources"];
+const stamp = z.iso.datetime().nullable();
+const sourceHealth = z.strictObject({
+  checked_at: z.iso.datetime(),
+  sources: z.record(
+    z.enum(SOURCE_KEYS),
+    z.strictObject({
+      status: z.enum(["current", "behind", "unknown"]),
+      last_success_at: stamp,
+      oldest_unresolved_at: stamp,
+    }),
+  ),
+}) satisfies z.ZodType<SourceHealth>;
 const labels = { current: "Current", behind: "Behind", unknown: "Unknown" };
 const sources: Record<keyof Sources, [string, string, string]> = {
   mail: [
@@ -102,7 +115,7 @@ function Health({ request }: { request: typeof fetch }) {
       </div>
       {report && (
         <>
-          {sourceHealth.shape.sources.keyof().options.map((key) => {
+          {SOURCE_KEYS.map((key) => {
             const [name, measure, recover] = sources[key];
             const { status, last_success_at: last, oldest_unresolved_at: oldest } = report.sources[key];
             return (
