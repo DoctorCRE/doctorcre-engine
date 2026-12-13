@@ -299,6 +299,7 @@ function DealsBoardControls({
             </>
           )}
           <Separator />
+          <span data-slot="field-legend">Past deals</span>
           {(["closed", "lost"] as const).map((view) => (
             <button
               key={view}
@@ -311,7 +312,13 @@ function DealsBoardControls({
                 handlers.onViewChange(state.view === view ? "board" : view);
               }}
             >
-              {view === "closed" ? "Closed deals" : "Lost deals"}
+              <span className="deals-menu-lead" aria-hidden="true">
+                <Icon name={view === "closed" ? "check" : "close"} />
+              </span>
+              <span>{view === "closed" ? "Closed deals" : "Lost deals"}</span>
+              <span className="deals-menu-chevron" aria-hidden="true">
+                <Icon name="right" />
+              </span>
             </button>
           ))}
         </PopoverContent>
