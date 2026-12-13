@@ -140,7 +140,7 @@ Use the [deal read and save implementation](../../engine/deals/) for the current
 
 ### Contract review on the plan
 
-Open a current purchase, land or lease plan to see its applicable playbook steps, responsibilities, and sourced dates. Separate stale evidence from date conflicts. Confirm financing before assigning lender work. Compare the current allowance with the accepted offer and keep delivery-relative rent separate from a fixed commencement. No dates, payments or obligations change when opening this review.
+Open a current purchase, land or lease plan to see its applicable playbook steps, responsibilities, and sourced dates. Separate stale evidence from date conflicts. Confirm financing before assigning lender work. Compare the current allowance with the accepted offer and keep delivery-relative rent separate from a fixed commencement. When a lease, amendment or contract PDF is filed, compare it clause by clause with the accepted offer and the prior lease version, citing both sides and the page. A scanned or unreadable page is never read as a missing clause; the partner is told to verify it. Open questions and a note to counsel, addressed to the deal attorney when one is on file, are ready to copy or open in Mail. Only counsel or a partner records how each item is resolved. No dates, payments or obligations change when opening this review.
 
 ### Review changed deadline sources
 

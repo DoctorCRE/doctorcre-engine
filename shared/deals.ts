@@ -272,6 +272,62 @@ export type PlanContractReview = {
 		commencement_on: string | null;
 		commencement_days_after_delivery: number | null;
 	}[];
+	comparison?: ContractComparison;
+};
+
+export type ContractClause =
+	| "rent"
+	| "operating_expenses"
+	| "term"
+	| "tenant_improvements"
+	| "free_rent"
+	| "escalation"
+	| "commencement"
+	| "rent_start"
+	| "expiration"
+	| "options"
+	| "use"
+	| "assignment"
+	| "guaranty"
+	| "exclusivity"
+	| "delivery";
+
+export type ContractFinding = {
+	clause: ContractClause;
+	kind: "omission" | "change" | "unreadable";
+	impact: "high" | "medium" | "low";
+	summary: string;
+	/** The printed page, counted from 1. */
+	page: number | null;
+	agreed_citation: string;
+	draft_citation: string;
+};
+
+/** Read-only: nothing here is sent or saved. Counsel or a partner records each resolution. */
+export type ContractComparison = {
+	draft: string;
+	against: string[];
+	findings: ContractFinding[];
+	unreadable_documents: {
+		id: string;
+		name: string;
+		version: number;
+		coverage:
+			| "complete"
+			| "partial"
+			| "no_text"
+			| "unavailable"
+			| "unknown"
+			| null;
+		reason: string;
+	}[];
+	questions: string[];
+	transmittal: {
+		to: string;
+		emails: string[];
+		subject: string;
+		body: string;
+	};
 };
 
 export type NextDealTimeline = DealTimeline &
