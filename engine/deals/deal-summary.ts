@@ -4,6 +4,16 @@ import type {
 	DealNoteDigest,
 	DealSummaryBrief,
 } from "../../shared/deals.ts";
+import {
+	type ActivityContact,
+	activitySender,
+	activityWhen,
+	capitalize,
+	DAY_MS,
+	daysUntil,
+	emailTopic,
+	shortDay,
+} from "../plain-activity.ts";
 import { criticalDateLabel } from "./checklist.ts";
 
 type Text = string | null;
@@ -31,7 +41,7 @@ export type DealSummaryFacts = {
 	correspondence: DealCorrespondence[];
 	client_name: Text;
 	client_email: Text;
-	participants: { name: Text; email: Text; role: Text; actor?: Text }[];
+	participants: ActivityContact[];
 	email_follow_ups: { title: string }[];
 	holders: { display_name: string }[];
 	thread: DealNote[];
@@ -43,7 +53,6 @@ export type DealSummaryFacts = {
 const HEADLINE_MAX = 140;
 const ISSUE_MAX = 3;
 const URGENT_DAYS = 14;
-const DAY_MS = 86_400_000;
 const ARC_DAYS = 30;
 const ARC_BEATS = 3;
 const CLAUSE_MAX = 120;
@@ -62,34 +71,6 @@ const clip = (text: string, max: number) => {
 
 const plural = (total: number, noun: string) =>
 	`${total} ${noun}${total === 1 ? "" : "s"}`;
-
-const capitalize = (text: string) =>
-	text.charAt(0).toUpperCase() + text.slice(1);
-
-const daysUntil = (today: string, day: string) =>
-	Math.round((Date.parse(day) - Date.parse(today)) / DAY_MS);
-
-const MONTHS = [
-	"Jan",
-	"Feb",
-	"Mar",
-	"Apr",
-	"May",
-	"Jun",
-	"Jul",
-	"Aug",
-	"Sep",
-	"Oct",
-	"Nov",
-	"Dec",
-];
-
-/** "2026-03-09" reads "Mar 9"; a day outside today's year keeps its year. */
-function shortDay(day: string, today: string) {
-	const [year, month, date] = day.slice(0, 10).split("-");
-	const label = `${MONTHS[Number(month) - 1]} ${Number(date)}`;
-	return year === today.slice(0, 4) ? label : `${label}, ${year}`;
-}
 
 const dueLabel = (kind: Text, day: string, today: string) =>
 	`${criticalDateLabel(kind)} ${day < today ? "was due" : "due"} ${shortDay(day, today)}`;
@@ -233,90 +214,7 @@ function tourBeat({ properties, today }: DealSummaryFacts) {
 	);
 }
 
-const normalized = (text?: Text) =>
-	text?.trim().toLowerCase().replace(/\s+/g, " ") ?? "";
-
-function emailSender(email: EmailEntry, facts: DealSummaryFacts) {
-	const contacts = [
-		...facts.participants,
-		{
-			name: facts.client_name,
-			email: facts.client_email,
-			role: "client",
-			actor: null,
-		},
-	];
-	const address = normalized(email.sender);
-	const name = normalized(email.sender_name);
-	const byAddress = contacts.filter(
-		(item) => address && normalized(item.email) === address,
-	);
-	const matches = byAddress.length
-		? byAddress
-		: contacts.filter((item) => name && normalized(item.name) === name);
-	const contact = matches.length === 1 ? matches[0] : undefined;
-	const partner = contact?.actor;
-	if (partner === "joe" || partner === "dell") return capitalize(partner);
-	const role = normalized(contact?.role);
-	return role
-		? role
-				.split(/[_\s]+/)
-				.map(capitalize)
-				.join(" ")
-		: email.sender_name?.trim() || email.sender;
-}
-
-const centralDate = new Intl.DateTimeFormat("en-CA", {
-	timeZone: "America/Chicago",
-});
-const weekday = new Intl.DateTimeFormat("en-US", {
-	weekday: "long",
-	timeZone: "UTC",
-});
-
-function emailWhen(day: string, today: string) {
-	const diff = daysUntil(today, day);
-	if (diff === 0) return "today";
-	if (diff === -1) return "yesterday";
-	return diff >= -6 && diff <= -2
-		? `on ${weekday.format(Date.parse(day))}`
-		: `on ${shortDay(day, today)}`;
-}
-
-const streetTypes: Record<string, string> = {
-	avenue: "ave",
-	street: "st",
-	road: "rd",
-	boulevard: "blvd",
-	drive: "dr",
-	lane: "ln",
-	parkway: "pkwy",
-	highway: "hwy",
-};
-
-const street = (address?: string) =>
-	normalized(address).replace(/\b[a-z]+\.?(?=,|$)/, (word) => {
-		const type = word.replace(/\.$/, "");
-		return streetTypes[type] ?? type;
-	});
-
-function emailTopic(
-	subject: string,
-	properties: DealSummaryFacts["properties"],
-) {
-	const clean = subject.trim().replace(/^(?:(?:re|fwd?)\s*:\s*)+/i, "");
-	const [, prefix, rest] = /^(.+?)(?:\s+[-–—|]|:)\s+(.+)$/.exec(clean) ?? [];
-	const key = normalized(prefix);
-	const location = street(prefix);
-	const known =
-		rest &&
-		properties.some(
-			({ name, address }) =>
-				normalized(name) === key ||
-				street(address) === location ||
-				street(address.split(",")[0]) === location,
-		);
-	const topic = known ? rest : clean;
+function sentenceCase(topic: string) {
 	if (
 		topic !== topic.toUpperCase() &&
 		!/^(?:[A-Z][a-z]+ ){2,}[A-Z][a-z]+$/.test(topic)
@@ -324,16 +222,26 @@ function emailTopic(
 		return topic;
 	return capitalize(
 		topic.replace(/\b[A-Za-z]+\b/g, (word) =>
-			/^(?:LOI|PSA|TI|HVAC)$/.test(word) ? word : word.toLowerCase(),
+			/^(?:LOI|PSA|TI|HVAC|NNN|CAM|RFP)$/.test(word)
+				? word
+				: word.toLowerCase(),
 		),
 	);
 }
 
 function emailLine(email: EmailEntry, facts: DealSummaryFacts, max: number) {
-	const day = centralDate.format(new Date(email.happened_at));
-	const from = `from ${emailSender(email, facts)} ${emailWhen(day, facts.today)}`;
+	const contacts = [
+		...facts.participants,
+		{
+			name: facts.client_name,
+			email: facts.client_email,
+			role: "client",
+		},
+	];
+	const from = `from ${activitySender(email, contacts)} ${activityWhen(email.happened_at, facts.today)}`;
 	const summary = lead(email.summary, CLAUSE_MAX);
-	const topic = summary || emailTopic(email.subject, facts.properties);
+	const topic =
+		summary || sentenceCase(emailTopic(email.subject, facts.properties));
 	if (!topic) return clip(`Email ${from}`, max);
 	const suffix = summary ? ` (email ${from})` : ` emailed ${from}`;
 	return clip(clip(topic, Math.max(1, max - suffix.length)) + suffix, max);
