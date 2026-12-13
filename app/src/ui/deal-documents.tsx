@@ -542,7 +542,7 @@ export function OfferRoundsPanel({
     <section className="offer-rounds" aria-label="Filed offer rounds">
       <div className="offer-rounds-header">
         <h2>Filed offer rounds</h2>
-        <p>Changes from the previous round. — means unstated. 0 means zero.</p>
+        <p>Highlights show changes from the previous round. A dash means unstated. A zero is explicit.</p>
       </div>
 
       {groups.map((group) => (
@@ -569,7 +569,9 @@ export function OfferRoundsPanel({
                     <header className="offer-round-head">
                       <div className="offer-round-title-row">
                         <h4>Round {offer.round}</h4>
-                        <span className="offer-status-pill">{entry.statusLabel}</span>
+                        <span className="offer-status-pill" data-status={offer.status}>
+                          {entry.statusLabel}
+                        </span>
                       </div>
                       <p className="offer-round-meta">
                         {entry.senderDisplay}

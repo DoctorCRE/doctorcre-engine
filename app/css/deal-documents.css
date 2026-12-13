@@ -208,6 +208,12 @@
   font-weight: var(--font-weight-strong);
 }
 
+.offer-status-pill[data-status="open"] {
+  border-color: color-mix(in srgb, var(--info) 44%, var(--line-2));
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  color: var(--info-ink);
+}
+
 .offer-round-meta {
   margin: 0;
   color: var(--fg-2);
@@ -642,7 +648,7 @@
   #panelBody > #workspace-documents:not([hidden]):has(> :is([data-detail-read="filed-documents"], .deal-documents)) {
     display: grid;
     flex: 1;
-    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    grid-template: auto auto minmax(0, max-content) minmax(min-content, 1fr) / minmax(0, 1fr);
     min-height: 0;
     margin: 0;
     border: 0;
@@ -761,7 +767,8 @@
   /* The drop zone closes the files' column: a slim bar with the type and Upload on its line. */
   #workspace-documents > #deal-document-upload {
     grid-area: 4 / 1;
-    padding: var(--space-2) var(--space-3) var(--space-2) 0;
+    align-self: start;
+    padding: var(--space-3) var(--space-3) var(--space-2) 0;
     border-block-start: 1px solid var(--line-1);
     container-type: inline-size;
   }
@@ -1250,12 +1257,18 @@
     padding: var(--space-1);
   }
   #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] .deal-doc-meta {
-    display: grid;
-    gap: 1px;
+    display: block;
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] :is(.deal-doc-meta-sep, .deal-doc-meta-time) {
+    display: none;
   }
 }
-/* The view choice sits in the Documents heading beside Refresh, so the first file stays as high as before. */
+/* The view choice sits beside the Documents heading on desktop, and beside Refresh on phone. */
 #workspace-documents > .workspace-tab-heading > .deal-doc-views { align-self: center; margin-inline-start: auto; }
 #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: var(--space-2); }
+@media (min-width: 1024px) {
+  #workspace-documents > .workspace-tab-heading > .deal-doc-views { margin-inline-start: var(--space-3); }
+  #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: auto; }
+}
 #workspace-documents:not(:has(.deal-document-list)) > .workspace-tab-heading > .deal-doc-views { display: none; }
 @media (pointer: coarse) { .deal-doc-views > .btn { min-height: 44px; } }

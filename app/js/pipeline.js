@@ -2795,7 +2795,7 @@ function filedDocumentsHtml(documents) {
     const meta = comma > 0
       ? [
           el("span", { "class": "deal-doc-meta-date" }, `${version} · ${stamped.slice(0, comma)}`),
-          " ",
+          el("span", { "class": "deal-doc-meta-sep" }, ", "),
           el("span", { "class": "deal-doc-meta-time" }, stamped.slice(comma + 2)),
         ]
       : [version, stamped ? ` · ${stamped}` : ''];
