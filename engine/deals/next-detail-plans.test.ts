@@ -837,3 +837,214 @@ test("lease improvements and relative rent follow the current lease version with
 		false,
 	);
 });
+
+test("a filed redline is compared with the accepted round and the prior lease version without saving anything", async () => {
+	const dealId = randomUUID();
+	const leaseId = randomUUID();
+	const signed = randomUUID();
+	const redline = randomUUID();
+	const attorney = randomUUID();
+	const accepted = randomUUID();
+	const purchase = randomUUID();
+	const contract = randomUUID();
+	const grounded = (readings: object[]) =>
+		JSON.stringify({ v: 1, readings, problems: [] });
+	const reading = (
+		field: string,
+		value: string,
+		page: number,
+		option?: number,
+	) => ({
+		field,
+		value,
+		page,
+		start: 0,
+		end: 10,
+		method: "pdf_text",
+		...(option === undefined ? {} : { option_number: option }),
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('attorney','Attorney') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into document_kind (slug, label) values ('lease','Lease'), ('other','Other') on conflict do nothing;
+		insert into party (id, kind, name) values ('${attorney}', 'person', 'Example Counsel');
+		insert into party_email (party_id, address, label) values ('${attorney}', 'counsel@example.test', 'work');
+		insert into deal (id,kind,name,owner_user_id) values
+			('${dealId}','lease','Example Dental Suite','${joe}'), ('${purchase}','purchase','Example Lot','${joe}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${dealId}','${client}','client'), ('${dealId}','${attorney}','attorney'), ('${purchase}','${client}','client');
+		insert into deal_property (deal_id,property_id) values ('${dealId}','${property}'), ('${purchase}','${property}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${dealId}', '2026-01-02', 'legal'), ('${purchase}', '2026-01-02', 'due_diligence');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status,
+			rent_per_sf_yr, ti_per_sf, other_terms) values
+			('${accepted}', '${dealId}', '${property}', 1, '${client}', 'client', '2026-01-05T15:00Z', 'accepted',
+				30.00, 40.00, 'Personal guaranty capped at 12 months of base rent.'),
+			('${randomUUID()}', '${purchase}', '${property}', 1, '${client}', 'client', '2026-01-05T15:00Z', 'accepted',
+				null, null, 'Buyer may assign to an affiliate before closing.');
+		insert into document (id,name,r2_key,deal_id,kind,version,supersedes_id,content_type,sha256,bytes) values
+			('${signed}','Example lease','example/lease-1','${dealId}','lease',1,null,'application/pdf',repeat('c',64),12),
+			('${redline}','Example lease redline','example/lease-2','${dealId}','lease',2,'${signed}','application/pdf',repeat('d',64),12),
+			('${contract}','Example purchase agreement','example/purchase','${purchase}','other',1,null,'application/pdf',repeat('e',64),12);
+		insert into lease (id, party_id, property_id, deal_id) values ('${leaseId}', '${client}', '${property}', '${dealId}');
+		with v as (insert into lease_version (lease_id,version,document_id,expiration_on,rent_per_sf_yr,ti_per_sf,other_terms)
+			values ('${leaseId}',1,'${signed}','2032-01-31',30.00,40.00,'Personal guaranty capped at 12 months of base rent.')
+			returning id)
+		insert into lease_option (lease_version_id,number,kind,notice_on,terms)
+			select id, 1, 'renewal', '2031-06-30', 'Five years at market' from v;
+		commit;`);
+	const extract = async (
+		deal: string,
+		document: string,
+		coverage: string,
+		readings: object[] | null,
+		at: string,
+	) => {
+		await db.query("begin; set local engine.job = 'old_system'");
+		await db.query(
+			`with e as (insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+					text_format_version, status, pages)
+				values ($1, $2, $3, 'pdf_text', $8, 'pages-v1', $4, $5) returning id)
+			insert into document_extraction_projection (extraction_id, coverage, grounded) select id, $6, $7 from e`,
+			[
+				deal,
+				document,
+				at,
+				coverage === "complete" || coverage === "partial"
+					? "produced"
+					: coverage,
+				coverage === "complete" || coverage === "partial"
+					? ["Example page text"]
+					: [],
+				coverage,
+				readings && grounded(readings),
+				`pdf-${at}`,
+			],
+		);
+		await db.query("commit");
+	};
+	const review = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		return result.plan.contract_review?.comparison;
+	};
+	await extract(
+		dealId,
+		redline,
+		"complete",
+		[
+			reading("rent_per_sf_yr", "32.00", 2),
+			reading("option_kind", "renewal", 4, 1),
+			reading("option_notice_on", "2031-03-31", 4, 1),
+		],
+		"2026-02-01T12:00Z",
+	);
+	const readable = await review(dealId);
+	assert.ok(readable);
+	assert.equal(readable.draft, "Example lease redline version 2");
+	assert.deepEqual(readable.against, [
+		"Accepted offer round 1",
+		"Lease version 1",
+	]);
+	assert.deepEqual(readable.unreadable_documents, []);
+	assert.partialDeepStrictEqual(
+		readable.findings.filter(({ clause }) => clause === "rent"),
+		[
+			{
+				kind: "change",
+				page: 3,
+				agreed_citation: "Accepted offer round 1: $30.00 per sq ft per year",
+				draft_citation:
+					"Example lease redline version 2, page 3: $32.00 per sq ft per year",
+			},
+			{
+				kind: "change",
+				page: 3,
+				agreed_citation: "Lease version 1: $30.00 per sq ft per year",
+			},
+		],
+	);
+	assert.partialDeepStrictEqual(
+		readable.findings.find(({ clause }) => clause === "options"),
+		{
+			kind: "change",
+			page: 5,
+			agreed_citation:
+				"Lease version 1, option 1: renewal, notice by 2031-06-30, Five years at market",
+			draft_citation:
+				"Example lease redline version 2, page 5: renewal, notice by 2031-03-31",
+		},
+	);
+	assert.partialDeepStrictEqual(
+		readable.findings.find(({ clause }) => clause === "expiration"),
+		{
+			kind: "omission",
+			draft_citation:
+				"Example lease redline version 2: Not found in readable pages",
+		},
+	);
+	assert.equal(readable.transmittal.to, "Example Counsel");
+	assert.deepEqual(readable.transmittal.emails, ["counsel@example.test"]);
+	assert.match(
+		readable.transmittal.subject,
+		/^Example Dental Suite: review of Example lease redline version 2$/,
+	);
+	assert.ok(
+		readable.questions.some((line) =>
+			line.startsWith("Guaranty: Accepted offer round 1:"),
+		),
+	);
+
+	await extract(dealId, redline, "no_text", null, "2026-02-02T12:00Z");
+	const scanned = await review(dealId);
+	assert.ok(scanned);
+	assert.deepEqual(scanned.unreadable_documents, [
+		{
+			id: redline,
+			name: "Example lease redline",
+			version: 2,
+			coverage: "no_text",
+			reason: "no page has readable text",
+		},
+	]);
+	assert.equal(
+		scanned.findings.some(({ kind }) => kind === "omission"),
+		false,
+	);
+	assert.partialDeepStrictEqual(
+		scanned.findings.find(({ clause }) => clause === "expiration"),
+		{
+			kind: "unreadable",
+			draft_citation:
+				"Example lease redline version 2: Unreadable scan (no page has readable text)",
+		},
+	);
+
+	await extract(purchase, contract, "partial", [], "2026-02-01T12:00Z");
+	const agreement = await review(purchase);
+	assert.ok(agreement);
+	assert.equal(agreement.draft, "Example purchase agreement version 1");
+	assert.deepEqual(agreement.against, ["Accepted offer round 1"]);
+	assert.partialDeepStrictEqual(agreement.findings, [
+		{
+			clause: "assignment",
+			kind: "unreadable",
+			agreed_citation:
+				'Accepted offer round 1: "Buyer may assign to an affiliate before closing."',
+		},
+	]);
+	assert.equal(agreement.transmittal.to, "Counsel");
+
+	const { rows } = await db.query(
+		`select (select count(*) from lease_version where lease_id = $1)::int as versions,
+			(select count(*) from offer where deal_id = $2 and status = 'accepted')::int as accepted,
+			(select count(*) from deal_todo_progress where deal_id = $2)::int as progress`,
+		[leaseId, dealId],
+	);
+	assert.deepEqual(rows, [{ versions: 1, accepted: 1, progress: 0 }]);
+});

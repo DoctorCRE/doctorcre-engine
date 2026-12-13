@@ -1,4 +1,7 @@
-import type { PlanContractReview } from "../../../shared/deals.ts";
+import { useState } from "react";
+import type { ContractComparison, PlanContractReview } from "../../../shared/deals.ts";
+
+const kindLabels = { change: "Changed", omission: "Missing", unreadable: "Verify" } as const;
 
 function allowance(value: number | null) {
   return value == null
@@ -6,8 +9,89 @@ function allowance(value: number | null) {
     : "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2 }) + " per sq ft";
 }
 
+function CounselNote({ transmittal }: { transmittal: ContractComparison["transmittal"] }) {
+  const [notice, setNotice] = useState("");
+  const { to, emails, subject, body } = transmittal;
+  const recipients = emails.map((email) => encodeURIComponent(email).replaceAll("%40", "@")).join(",");
+  const href = `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
+      setNotice("Copied");
+    } catch {
+      setNotice("Couldn’t copy. Select the note and copy it manually.");
+    }
+  }
+  return (
+    <section aria-label="Note to counsel">
+      <h4>Note to counsel</h4>
+      <p>
+        To · {to}
+        {emails.length ? " · " + emails.join(", ") : ""}
+      </p>
+      <p>Subject · {subject}</p>
+      <textarea readOnly rows={10} value={body} aria-label="Note to counsel" />
+      <p>
+        <button type="button" onClick={copy}>
+          Copy note
+        </button>{" "}
+        <a href={href}>Open in Mail</a> <span role="status">{notice}</span>
+      </p>
+    </section>
+  );
+}
+
+function Comparison({ comparison }: { comparison: ContractComparison }) {
+  const { draft, against, findings, unreadable_documents, questions, transmittal } = comparison;
+  return (
+    <section aria-label="Draft against agreed terms">
+      <h4>Draft against agreed terms</h4>
+      <p>
+        {draft} · compared with {against.join(" and ")}
+      </p>
+      {unreadable_documents.map((file) => (
+        <p key={file.id} role="note">
+          <strong>
+            {file.name} version {file.version} · {file.reason}.
+          </strong>{" "}
+          Nothing on unreadable pages is treated as missing.
+        </p>
+      ))}
+      {findings.length > 0 && (
+        <ul>
+          {findings.map((finding) => (
+            <li key={`${finding.clause}|${finding.agreed_citation}`}>
+              <strong>
+                {kindLabels[finding.kind]} · {finding.impact} impact
+                {finding.page === null ? "" : ` · page ${finding.page}`}
+              </strong>{" "}
+              {finding.summary}
+              <br />
+              Agreed · {finding.agreed_citation}
+              <br />
+              Draft · {finding.draft_citation}
+            </li>
+          ))}
+        </ul>
+      )}
+      {questions.length > 0 && (
+        <>
+          <h4>Open questions</h4>
+          <ol>
+            {questions.map((question) => (
+              <li key={question}>{question}</li>
+            ))}
+          </ol>
+        </>
+      )}
+      <CounselNote transmittal={transmittal} />
+      <p>Nothing is sent or saved from here. Only counsel or a partner records how each item is resolved.</p>
+    </section>
+  );
+}
+
 export function ContractReview({ review }: { review: PlanContractReview }) {
-  const { kind, terms, offers, lenders, steps, dates, workflow } = review;
+  const { kind, terms, offers, lenders, steps, dates, workflow, comparison } = review;
   const title = kind === "lease" ? "Build-out review" : kind === "land" ? "Site feasibility" : "Purchase diligence";
   return (
     <details className="contract-review">
@@ -53,6 +137,7 @@ export function ContractReview({ review }: { review: PlanContractReview }) {
           ))}
         </>
       )}
+      {comparison && <Comparison comparison={comparison} />}
       {dates.length > 0 && <h4>Dates to verify</h4>}
       {dates.map((date) => (
         <p key={date.id}>

@@ -1,13 +1,20 @@
 import { sql, type Transaction } from "kysely";
 import type { PlanContractReview } from "../../shared/deals.ts";
 import type { DB } from "../next-database.d.ts";
+import {
+	type ComparisonFacts,
+	compareContract,
+	type DraftFile,
+} from "./contract-comparison.ts";
+import { extractionCoverage, groundedEvidence } from "./lease-projection.ts";
 
 type Subject = {
 	id: string;
+	name: string;
 	kind: string | null;
 	cohort: string | null;
 	parked: boolean | null;
-	participants: { role: string; name: string }[];
+	participants: { role: string; name: string; email: string | null }[];
 	critical_dates: {
 		id: string;
 		label: string;
@@ -57,6 +64,27 @@ function reviewDates(
 	);
 }
 
+type FiledDraft = Omit<DraftFile, "coverage" | "evidence"> & {
+	coverage: string | null;
+	pdf_grounded: unknown;
+	structured_grounded: unknown;
+};
+
+// Grounded readings stand only when the page-text reading parses; a structured reading needs that base.
+function draftFile(found: FiledDraft | null): DraftFile | null {
+	if (!found) return null;
+	const { pdf_grounded, structured_grounded, coverage, ...file } = found;
+	const pdf = groundedEvidence.safeParse(pdf_grounded);
+	const structured = groundedEvidence.safeParse(structured_grounded);
+	return {
+		...file,
+		coverage: extractionCoverage.nullable().catch(null).parse(coverage),
+		evidence: pdf.success
+			? [pdf.data, ...(structured.success ? [structured.data] : [])]
+			: [],
+	};
+}
+
 // The signed-in page already selected the deal's workflow and scoped steps. Never fall back to baseline instructions.
 export async function readContractReview(
 	db: Transaction<DB>,
@@ -78,9 +106,11 @@ export async function readContractReview(
 	const {
 		rows: [facts],
 	} = await sql<
-		Pick<PlanContractReview, "workflow" | "steps" | "terms" | "offers"> & {
-			outdated: string[];
-		}
+		Pick<PlanContractReview, "workflow" | "steps" | "terms" | "offers"> &
+			Pick<ComparisonFacts, "offer" | "versions"> & {
+				outdated: string[];
+				draft: FiledDraft | null;
+			}
 	>`
 		select
 			case when r.item_id is not null then jsonb_build_object('id',r.item_id,'version',r.version) end as workflow,
@@ -102,6 +132,31 @@ export async function readContractReview(
 				order by o.offered_at,o.id),'[]')
 				from offer o join property p on p.id=o.property_id
 				where d.kind='lease' and o.deal_id=d.id and o.status='accepted') as offers,
+			(select jsonb_build_object('round',o.round,'other_terms',o.other_terms,'terms',jsonb_build_object(
+				'rent_per_sf_yr',o.rent_per_sf_yr::text,'nnn_per_sf_yr',o.nnn_per_sf_yr::text,'term_months',o.term_months::text,
+				'ti_per_sf',o.ti_per_sf::text,'free_rent_months',o.free_rent_months::text,'escalation_pct',o.escalation_pct::text,
+				'commencement_on',o.commencement_on::text))
+				from offer o where o.deal_id=d.id and o.status='accepted') as offer,
+			(select coalesce(jsonb_agg(jsonb_build_object('version',v.version,'document_id',v.document_id,
+				'other_terms',v.other_terms,'terms',jsonb_build_object(
+					'rent_per_sf_yr',v.rent_per_sf_yr::text,'nnn_per_sf_yr',v.nnn_per_sf_yr::text,'term_months',v.term_months::text,
+					'ti_per_sf',v.ti_per_sf::text,'free_rent_months',v.free_rent_months::text,'escalation_pct',v.escalation_pct::text,
+					'commencement_on',v.commencement_on::text,'rent_starts_on',v.rent_starts_on::text,
+					'rent_days_after_delivery',v.rent_days_after_delivery::text,'expiration_on',v.expiration_on::text),
+				'options',(select coalesce(jsonb_agg(jsonb_build_object('number',o.number,'kind',o.kind,
+					'notice_on',o.notice_on::text,'terms',o.terms) order by o.number),'[]')
+					from lease_option o where o.lease_version_id=v.id))
+				order by v.version desc),'[]')
+				from current_lease c join lease_version v on v.lease_id=c.lease_id and v.version>=c.version-1
+				where d.kind='lease' and c.deal_id=d.id) as versions,
+			(select jsonb_build_object('id',f.id,'name',f.name,'version',f.version,'sha256',f.sha256,
+				'coverage',p.coverage,'pdf_grounded',p.pdf_grounded,'structured_grounded',p.structured_grounded)
+				from (select f.id,f.deal_id,f.name,f.version,f.sha256 from document f
+					where f.deal_id=d.id and f.content_type='application/pdf'
+					and f.kind = any(case when d.kind='lease' then array['lease','amendment'] else array['lease','amendment','other'] end)
+					and not exists(select from document successor where successor.supersedes_id=f.id)
+					order by f.created_at desc,f.id desc limit 1) f
+				left join lease_projection p on p.deal_id=f.deal_id and p.document_id=f.id) as draft,
 			array(select c.id from critical_date c where c.deal_id=d.id and c.status in ('open','proposed') and (
 				exists(select from document newer where newer.deal_id=d.id and newer.supersedes_id=c.document_id)
 				or (c.lease_version_id is not null and not exists(select from current_lease l where l.deal_id=d.id and l.id=c.lease_version_id))
@@ -111,9 +166,17 @@ export async function readContractReview(
 		where d.id=${id} and knowledge_partner()=${userId}::uuid
 	`.execute(db);
 	if (!facts) return;
-	const { outdated, ...review } = facts;
+	const { outdated, offer, versions, draft, ...review } = facts;
+	const comparison = compareContract({
+		deal: subject.name,
+		attorneys: subject.participants.filter(({ role }) => role === "attorney"),
+		file: draftFile(draft),
+		offer,
+		versions,
+	});
 	return {
 		...review,
+		...(comparison && { comparison }),
 		kind,
 		dates: reviewDates(subject.critical_dates, outdated),
 		lenders: subject.participants
