@@ -102,6 +102,8 @@ A planned route is work in preparation. A confirmed meeting belongs in the calen
 
 A tour shows its date, optional start time, ordered stops and packet notes. A blank time saves as no time; stops can be reordered by drag, keyboard or touch, or removed, and show their address and known property name.
 
+Open **Tour debrief** under Past tours to compare each respondent’s feedback. The shortlist keeps every visited property until you choose **Drop from draft**. Closing the debrief clears those choices. The draft leaves the visit history and client portal unchanged.
+
 ### Documents
 
 Keep versions and source evidence so a file or lease-term correction can be reviewed against the exact original. An extracted term is proposed until its authority is established.
