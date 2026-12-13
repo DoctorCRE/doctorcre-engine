@@ -1106,7 +1106,7 @@ function PlanScreen(props: Inputs) {
     </span>
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";
-  const review = props.mode === "plan" && (
+  const review = props.mode === "plan" && (props.plan.contract_review || props.plan.closing_room) && (
     <>
       {props.plan.contract_review && <ContractReview review={props.plan.contract_review} />}
       <ClosingRoomSection room={props.plan.closing_room} />
@@ -1141,8 +1141,8 @@ function PlanScreen(props: Inputs) {
   return (
     <div className="deal-plan" ref={planRoot} data-board={board || undefined}>
       {planStatus}
+      {review && <section className="deal-plan-review">{review}</section>}
       <aside className="deal-plan-list">
-        {review}
         <h2>Milestones</h2>
         <ul>
           {milestones

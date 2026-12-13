@@ -59,6 +59,7 @@ const subject = (overrides: Partial<Subject> = {}): Subject => ({
 		file("psa", "Example purchase agreement.pdf", "other", 2),
 	],
 	lease: null,
+	checklist: { phases: [] },
 	offers: [],
 	thread: [],
 	correspondence: [],
@@ -94,7 +95,7 @@ const facts = (overrides: Partial<ClosingFacts> = {}): ClosingFacts => ({
 			"Settlement statement\nBuyer: ________\nSeller: ________",
 		]),
 		text("psa", [
-			"PURCHASE AGREEMENT between Example Dental PLLC and Example Seller LLC",
+			'PURCHASE AGREEMENT between Example Dental PLLC ("Buyer") and Example Seller LLC ("Seller")',
 			"DocuSign Envelope ID: 0000\nSigned by: Example Buyer",
 		]),
 	],
@@ -196,7 +197,8 @@ test("readiness reconciles each closing fact and names what is missing", () => {
 	assert.deepEqual(states, {
 		entity: {
 			state: "ready",
-			detail: "Example Dental PLLC appears in the final agreement text.",
+			detail:
+				"Example Dental PLLC appears in the final agreement text as the signing party.",
 		},
 		attorney: {
 			state: "ready",
@@ -270,10 +272,13 @@ test("a lease with title, estoppel, lease-back and executed terms on file reads 
 	assert.equal(byKey.get("title")?.state, "ready");
 	assert.equal(byKey.get("estoppel")?.state, "ready");
 	assert.equal(byKey.get("signatures")?.state, "ready");
-	assert.equal(
-		byKey.get("executed_comparable")?.detail,
-		"Executed lease recorded, signed 2027-01-02.",
-	);
+	assert.deepEqual(byKey.get("executed_comparable"), {
+		key: "executed_comparable",
+		label: "Executed comparable",
+		state: "verify",
+		detail:
+			"Executed lease recorded, signed 2027-01-02. A partner has not checked the executed comp yet.",
+	});
 	assert.equal(
 		byKey.get("cpa_lease_back")?.detail,
 		"CPA on file: Example CPA. A lease-back is part of this deal.",
@@ -309,7 +314,7 @@ test("the closing and document packets stay separate drafts with no routing numb
 				email(
 					"m1",
 					"Wire instructions",
-					"Routing number 111000025, account number 123456789.",
+					"Routing number 999990002, account number 123456789.",
 				),
 			],
 		}),
@@ -353,10 +358,10 @@ test("the closing and document packets stay separate drafts with no routing numb
 		/Nothing has been posted to the client portal\./,
 	);
 	for (const packet of [closing, documents]) {
-		assert.doesNotMatch(packet.body, /111000025|123456789/);
+		assert.doesNotMatch(packet.body, /999990002|123456789/);
 		assert.doesNotMatch(packet.body, /Wire instructions/);
 	}
-	assert.doesNotMatch(JSON.stringify(room), /111000025|123456789/);
+	assert.doesNotMatch(JSON.stringify(room), /999990002|123456789/);
 });
 
 test("changed or conflicting payment instructions raise an alert for a callback", () => {
@@ -367,12 +372,12 @@ test("changed or conflicting payment instructions raise an alert for a callback"
 				email(
 					"m2",
 					"Updated wire instructions",
-					"Please disregard the previous instructions. New routing 026009593, account number 987654321.",
+					"Please disregard the previous instructions. New routing 999990003, account number 987654321.",
 				),
 				email(
 					"m1",
 					"Wire instructions",
-					"Routing number 111000025, account number 123456789.",
+					"Routing number 999990002, account number 123456789.",
 				),
 			],
 		}),
@@ -386,7 +391,7 @@ test("changed or conflicting payment instructions raise an alert for a callback"
 	assert.match(room.payment.alerts[0]?.summary ?? "", /number already on file/);
 	assert.match(
 		room.payment.alerts[1]?.summary ?? "",
-		/routing numbers \(ending 9593, ending 0025\)/,
+		/routing numbers \(ending 0003, ending 0002\)/,
 	);
 	assert.match(
 		room.payment.alerts[2]?.summary ?? "",
@@ -404,8 +409,8 @@ test("payment instructions that differ between an email and a filed document con
 			],
 		}),
 		facts({
-			files: [text("wire", ["Escrow wire instructions\nABA 111000025"])],
-			emails: [email("m1", "Funding", "Wire to ABA 026009593 tomorrow.")],
+			files: [text("wire", ["Escrow wire instructions\nABA 999990002"])],
+			emails: [email("m1", "Funding", "Wire to ABA 999990003 tomorrow.")],
 		}),
 	);
 	assert.deepEqual(
@@ -442,15 +447,243 @@ test("ordinary emails and one consistent instruction raise no payment alert", ()
 		subject(),
 		facts({
 			emails: [
-				email("m1", "Wire instructions", "Routing number 111000025."),
+				email("m1", "Wire instructions", "Routing number 999990002."),
 				email(
 					"m2",
 					"Re: Wire instructions",
-					"Confirming routing number 111000025.",
+					"Confirming routing number 999990002.",
 				),
 			],
 		}),
 	);
 	assert.deepEqual(consistent.payment.alerts, []);
 	assert.equal(consistent.payment.mentions, 2);
+});
+
+test("instructions, a bare envelope ID or a pending signer never count as a signed closing statement", () => {
+	for (const page of [
+		"Closing statement\nThis must be signed by both parties.",
+		"Closing statement\nDocuSign Envelope ID: 1A2B3C4D-0000",
+		"Closing statement\nBuyer: /s/ Example Buyer\nSeller: [pending]",
+		"Closing statement\nTo be electronically signed by Example Seller",
+	]) {
+		const room = closingRoomOf(
+			subject(),
+			facts({ files: [text("statement", [page])] }),
+		);
+		assert.notEqual(room.closing_statement.state, "signed", page);
+		assert.equal(room.closing_statement.blocks_won, true, page);
+	}
+	assert.deepEqual(
+		signatureOf(text("a", ["Buyer: /s/ Example Buyer\nSeller: [pending]"])),
+		{ signature: "unverified", reason: "a signature is still pending" },
+	);
+});
+
+test("a newer signed survey or many newer agreements never hide the settlement statement", () => {
+	const survey = closingRoomOf(
+		subject({
+			documents: [
+				file("survey", "Example ALTA survey (signed).pdf", "other"),
+				file("statement", "Example settlement statement.pdf", "other"),
+			],
+		}),
+		facts({
+			files: [
+				text("survey", ["ALTA/NSPS Land Title Survey\n/s/ Example Surveyor"]),
+				text("statement", ["Settlement statement\nBuyer: ________"]),
+			],
+		}),
+	);
+	assert.equal(survey.closing_statement.document?.id, "statement");
+	assert.equal(survey.closing_statement.state, "unsigned");
+	assert.equal(survey.closing_statement.blocks_won, true);
+
+	const amendments = Array.from({ length: 12 }, (_, index) =>
+		file(
+			`amendment-${index + 1}`,
+			`Example amendment ${index + 1}.pdf`,
+			"amendment",
+		),
+	);
+	const crowded = closingRoomOf(
+		subject({
+			documents: [
+				...amendments,
+				file("statement", "Example closing statement.pdf", "other"),
+				file("wire", "Example wire instructions.pdf", "other"),
+			],
+		}),
+		facts({
+			files: [
+				text("statement", ["Closing statement\nSeller: ________"]),
+				...amendments
+					.slice(0, 11)
+					.map(({ id }) => text(id, ["/s/ Example Buyer"])),
+			],
+		}),
+	);
+	assert.equal(crowded.closing_statement.state, "unsigned");
+	assert.equal(crowded.closing_statement.blocks_won, true);
+	assert.deepEqual(
+		crowded.payment.unreadable.map(({ id, reason }) => ({ id, reason })),
+		[
+			{ id: "wire", reason: "no page text has been read yet" },
+			...["amendment-11", "amendment-12"].map((id) => ({
+				id,
+				reason: "not read here; open it and check it by hand",
+			})),
+		],
+	);
+	assert.equal(
+		crowded.final_agreements.find(({ id }) => id === "amendment-12")?.signature,
+		"unreadable",
+	);
+});
+
+test("updated payment instructions, changed wire instructions and bare account values are read from emails and filed documents", () => {
+	const phrasings = [
+		["Updated payment instructions", "Please use these for funding."],
+		["Funding", "Our wire instructions changed this week."],
+	] as const;
+	for (const [title, body] of phrasings) {
+		const fromEmail = closingRoomOf(
+			subject(),
+			facts({ files: [], emails: [email("m1", title, body)] }),
+		);
+		assert.deepEqual(
+			fromEmail.payment.alerts.map(({ kind }) => kind),
+			["changed"],
+			title,
+		);
+		const fromFile = closingRoomOf(
+			subject({
+				documents: [file("wire", "Example payment letter.pdf", "other")],
+			}),
+			facts({ files: [text("wire", [`${title}\n${body}`])] }),
+		);
+		assert.deepEqual(
+			fromFile.payment.alerts.map(({ kind }) => kind),
+			["changed"],
+			title,
+		);
+	}
+	const bare = closingRoomOf(
+		subject({
+			documents: [file("wire", "Example payment letter.pdf", "other")],
+		}),
+		facts({
+			files: [text("wire", ["Account: 11112222"])],
+			emails: [email("m1", "Funding", "Account: 33334444")],
+		}),
+	);
+	assert.equal(bare.payment.mentions, 2);
+	assert.deepEqual(
+		bare.payment.alerts.map(({ kind, summary }) => ({ kind, summary })),
+		[
+			{
+				kind: "conflicting",
+				summary:
+					"Different account numbers (ending 4444, ending 2222) appear across these sources. Verify by phone at a number already on file; treat none as approved.",
+			},
+		],
+	);
+});
+
+test("full account and routing numbers never reach the room or either packet", () => {
+	const room = closingRoomOf(
+		subject({
+			documents: [
+				file("statement", "Closing statement acct_123456789012.pdf", "other"),
+				file("psa", "Example purchase agreement.pdf", "other", 2),
+			],
+			next_actions: [
+				{
+					status: "open",
+					display_title:
+						"Confirm wire to routing 999990002 account 55556666777",
+					due_on: null,
+				},
+			],
+		}),
+		facts({
+			files: [
+				text("statement", ["Settlement statement\nBuyer: ________"]),
+				text("psa", ['Example Dental PLLC ("Buyer")\n/s/ Example Buyer']),
+			],
+			emails: [
+				email(
+					"m1",
+					"Updated wire instructions acct 44445555666 routing 999990003",
+					"New routing number 999990003, account number 44445555666.",
+				),
+			],
+		}),
+	);
+	const serialized = JSON.stringify(room);
+	for (const number of [
+		"123456789012",
+		"999990002",
+		"55556666777",
+		"44445555666",
+		"999990003",
+	])
+		assert.doesNotMatch(serialized, new RegExp(number), number);
+	assert.match(serialized, /ending 9012/);
+	assert.match(
+		room.packets.closing.body,
+		/Confirm wire to routing ending 0002/,
+	);
+	assert.match(
+		room.packets.documents.body,
+		/Closing statement acct_ending 9012/,
+	);
+});
+
+test("the client named only for notices stays to verify, and executed terms wait for the partner check", () => {
+	const notices = closingRoomOf(
+		subject({ closed_value: 1250000 }),
+		facts({
+			files: [
+				text("psa", [
+					"PURCHASE AGREEMENT\nBuyer: Example Holdings LLC\nSeller: Example Seller LLC",
+					"Notices to: Example Dental PLLC, 1 Example Way\n/s/ Example Buyer",
+				]),
+			],
+		}),
+	);
+	const byKey = new Map(notices.readiness.map((item) => [item.key, item]));
+	assert.equal(byKey.get("entity")?.state, "verify");
+	assert.deepEqual(byKey.get("executed_comparable"), {
+		key: "executed_comparable",
+		label: "Executed comparable",
+		state: "verify",
+		detail:
+			"Final sale value recorded. A partner has not checked the executed comp yet.",
+	});
+	const checked = closingRoomOf(
+		subject({
+			closed_value: 1250000,
+			checklist: {
+				phases: [{ items: [{ id: "executed_comp", status: "complete" }] }],
+			},
+		}),
+		facts(),
+	);
+	assert.equal(
+		checked.readiness.find(({ key }) => key === "executed_comparable")?.state,
+		"ready",
+	);
+	const tenant = closingRoomOf(
+		subject({ kind: "lease" }),
+		facts({
+			files: [
+				text("psa", ["Example Dental PLLC, as Tenant\n/s/ Example Tenant"]),
+			],
+		}),
+	);
+	assert.equal(
+		tenant.readiness.find(({ key }) => key === "entity")?.state,
+		"ready",
+	);
 });

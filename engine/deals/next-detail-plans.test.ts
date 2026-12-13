@@ -1081,6 +1081,9 @@ test("the closing room reads filed signatures and payment changes without sendin
 	const firstWire = randomUUID();
 	const changedWire = randomUUID();
 	const tourNote = randomUUID();
+	const dellOnly = randomUUID();
+	const unowned = randomUUID();
+	const revoked = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into role (slug,label) values ('attorney','Attorney'), ('title','Title') on conflict do nothing;
 		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
@@ -1099,15 +1102,29 @@ test("the closing room reads filed signatures and payment changes without sendin
 		insert into activity (id, kind, happened_at) values
 			('${firstWire}', 'email', '2026-01-10T15:00:00Z'),
 			('${changedWire}', 'email', '2026-01-12T15:00:00Z'),
-			('${tourNote}', 'email', '2026-01-11T15:00:00Z');
+			('${tourNote}', 'email', '2026-01-11T15:00:00Z'),
+			('${dellOnly}', 'email', '2026-01-12T16:00:00Z'),
+			('${unowned}', 'email', '2026-01-12T17:00:00Z'),
+			('${revoked}', 'email', '2026-01-12T18:00:00Z');
 		insert into email (activity_id, message_id, sender, subject, body) values
 			('${firstWire}', '<wire-1@example.test>', 'escrow@example.test', 'Wire instructions',
-				'Routing number 111000025, account number 123456789.'),
+				'Routing number 999990002, account number 123456789.'),
 			('${changedWire}', '<wire-2@example.test>', 'escrow@example.test', 'Updated wire instructions',
-				'Please disregard the previous instructions. New routing 026009593, account number 987654321.'),
-			('${tourNote}', '<tour@example.test>', 'joe@example.test', 'Tour follow-up', 'Thanks for walking the building.');
+				'Please disregard the previous instructions. New routing 999990003, account number 987654321.'),
+			('${tourNote}', '<tour@example.test>', 'joe@example.test', 'Tour follow-up', 'Thanks for walking the building.'),
+			('${dellOnly}', '<wire-dell@example.test>', 'escrow@example.test', 'Changed wire instructions',
+				'New routing 999990004, account number 111122223333.'),
+			('${unowned}', '<wire-unowned@example.test>', 'escrow@example.test', 'Revised wire instructions',
+				'New routing 999990005, account number 444455556666.'),
+			('${revoked}', '<wire-revoked@example.test>', 'escrow@example.test', 'Replacement wire instructions',
+				'New routing 999990006, account number 777788889999.');
 		insert into activity_about (activity_id, deal_id) values
-			('${firstWire}', '${dealId}'), ('${changedWire}', '${dealId}'), ('${tourNote}', '${dealId}');
+			('${firstWire}', '${dealId}'), ('${changedWire}', '${dealId}'), ('${tourNote}', '${dealId}'),
+			('${dellOnly}', '${dealId}'), ('${unowned}', '${dealId}'), ('${revoked}', '${dealId}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${firstWire}', '${joe}'), ('${changedWire}', '${joe}'), ('${tourNote}', '${joe}'),
+			('${dellOnly}', '${dell}'), ('${revoked}', '${joe}');
+		delete from email_mailbox where activity_id = '${revoked}';
 		commit;`);
 	const extract = async (document: string, pages: string[]) => {
 		await db.query("begin; set local engine.job = 'old_system'");
@@ -1131,7 +1148,7 @@ test("the closing room reads filed signatures and payment changes without sendin
 		"SETTLEMENT STATEMENT\nBuyer: ____________\nSeller: ____________",
 	]);
 	await extract(agreement, [
-		"PURCHASE AGREEMENT with Example Client",
+		"PURCHASE AGREEMENT\nBuyer: Example Client",
 		"DocuSign Envelope ID: 0000\nSigned by: Example Client",
 	]);
 	const page = async (deal: string) => {
@@ -1164,10 +1181,10 @@ test("the closing room reads filed signatures and payment changes without sendin
 		room.payment.alerts.map(({ kind }) => kind),
 		["changed", "conflicting", "conflicting"],
 	);
-	assert.equal(room.payment.mentions, 2);
+	assert.equal(room.payment.mentions, 2, "only Joe's own mailbox is read");
 	assert.doesNotMatch(
 		JSON.stringify(room),
-		/111000025|026009593|123456789|987654321/,
+		/999990002|999990003|123456789|987654321|ending (?:0004|0005|0006|3333|6666|9999)|Changed wire|Revised wire|Replacement wire/,
 	);
 	assert.equal(
 		room.packets.closing.to,
@@ -1211,4 +1228,63 @@ test("the closing room reads filed signatures and payment changes without sendin
 	assert.deepEqual(rows, [
 		{ closed_value: null, phase_moves: 1, drafts: 0, releases: 0 },
 	]);
+});
+
+test("a fully executed lease opens the closing room before Legal, and reworded payment changes in mail are caught", async () => {
+	const dealId = randomUUID();
+	const lease = randomUUID();
+	const updated = randomUUID();
+	const changed = randomUUID();
+	const bare = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease','Lease') on conflict do nothing;
+		insert into document_kind (slug, label) values ('lease','Lease') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','lease','Example Suite Lease','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${dealId}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'negotiation');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${lease}','Example suite lease - fully executed','example/lease-executed','${dealId}','lease',1,'application/pdf',repeat('e',64),12);
+		insert into activity (id, kind, happened_at) values
+			('${updated}', 'email', '2026-01-10T15:00:00Z'),
+			('${changed}', 'email', '2026-01-11T15:00:00Z'),
+			('${bare}', 'email', '2026-01-12T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${updated}', '<pay-1@example.test>', 'landlord@example.test', 'Updated payment instructions', 'Please use these going forward.'),
+			('${changed}', '<pay-2@example.test>', 'landlord@example.test', 'Funding', 'Our wire instructions changed this week.'),
+			('${bare}', '<pay-3@example.test>', 'landlord@example.test', 'Deposit', 'Account: 33334444');
+		insert into activity_about (activity_id, deal_id) values
+			('${updated}', '${dealId}'), ('${changed}', '${dealId}'), ('${bare}', '${dealId}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${updated}', '${joe}'), ('${changed}', '${joe}'), ('${bare}', '${joe}');
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, dealId, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const room = result.plan.closing_room;
+	assert.ok(room, "a fully executed lease opens the closing room");
+	assert.partialDeepStrictEqual(room.final_agreements, [
+		{ id: lease, name: "Example suite lease - fully executed" },
+	]);
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind, sources }) => ({ kind, sources })),
+		[
+			{
+				kind: "changed",
+				sources: [
+					'the email "Funding" from landlord@example.test on 2026-01-11',
+				],
+			},
+			{
+				kind: "changed",
+				sources: [
+					'the email "Updated payment instructions" from landlord@example.test on 2026-01-10',
+				],
+			},
+		],
+	);
+	assert.equal(room.payment.mentions, 3);
 });
