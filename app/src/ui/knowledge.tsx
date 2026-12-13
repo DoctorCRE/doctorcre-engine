@@ -705,7 +705,7 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
     };
   }, [client, id]);
   useEffect(() => {
-    if (review.state === "ready") heading.current?.focus();
+    if (review.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [review.state]);
   return (
     <ReadingPane
@@ -1094,14 +1094,14 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   }, [client, revision, openingEditor, expired]);
 
   useEffect(() => {
-    if (selected && detail.state === "ready") heading.current?.focus();
+    if (selected && detail.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [selected, detail.state]);
 
-  // A revision opened from a link shows its row in the list beside it.
+  // A revision opened from a link centers its row in the list beside it so surrounding rows remain visible.
   const openId = selected && revisionId(selected);
   useEffect(() => {
     if (!phone && openId && list.state === "ready")
-      rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+      rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "center" });
   }, [phone, openId, list.state]);
 
   // Closing a revision returns focus to its row.
@@ -1210,9 +1210,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const towns = (!shelf || shelf === everything || shelf === townShelf ? allTowns : []).filter(
     (town) => !needle || town.city.toLowerCase().includes(needle),
   );
+  const shelfTiles = tiles(read, shelfOf, today);
+  const shelfCount = shelfTiles.length + (allTowns.length ? 1 : 0);
   const shelves: Tile[] = [
-    { name: everything, count: read.length + allTowns.length, due: 0, overdue: 0, parts: ["All shelves"] },
-    ...tiles(read, shelfOf, today),
+    {
+      name: everything,
+      count: read.length + allTowns.length,
+      due: 0,
+      overdue: 0,
+      parts: [shelfCount ? `${shelfCount} ${shelfCount === 1 ? "shelf" : "shelves"}` : "All shelves"],
+    },
+    ...shelfTiles,
     ...(allTowns.length
       ? [
           {

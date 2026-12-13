@@ -115,9 +115,12 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-pane-toggle { margin-inline: auto 0; }
 .knowledge-pane-toggle[aria-expanded="true"] {
-  background-color: var(--selected);
+  background-color: var(--bg-thumb);
   box-shadow: inset 0 0 0 1px var(--ring-on-state);
   color: var(--fg-1);
+}
+:root[data-theme="light"] .knowledge-pane-toggle[aria-expanded="true"] {
+  background-color: var(--fill);
 }
 .knowledge-pane-toggle[aria-expanded="true"]:hover {
   box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover);
@@ -132,11 +135,14 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-icon { display: contents; }
 #main.knowledge { display: flex; flex-direction: column; block-size: 100%; color: var(--fg-1); }
 #main.knowledge > #knowledgeReview:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
-/* The review is the tiles' container, so opening the pane narrows the tiles without changing how many sit in a row. */
-.knowledge-review { container: knowledge-review / inline-size; display: grid; flex: 1; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-block-size: 0; }
+/* The review is the tiles' container, so opening the pane glides both columns in lockstep without dropping a row. */
+.knowledge-review { container: knowledge-review / inline-size; display: grid; flex: 1; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 0px; min-block-size: 0; overflow: clip; }
 .knowledge-review[data-open] { grid-template-columns: minmax(0, 1fr) 400px; }
+@media (prefers-reduced-motion: no-preference) {
+  .knowledge-review { transition: grid-template-columns 160ms var(--ease-out); }
+}
 .knowledge-filters {
-  grid-column: 1 / -1;
+  grid-column: 1;
   display: flex;
   align-items: end;
   gap: var(--space-2);
@@ -151,7 +157,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 
 /* The grouped table: sticky group headings with counts, flush rows whose text lands on the 24px gutter. */
 .knowledge-rows { grid-row: 2; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: 2px var(--space-3) var(--space-4); scroll-padding-block: var(--space-6) var(--space-2); }
-.knowledge-rows:has(> .knowledge-crumbs) { scroll-padding-block-start: calc(var(--space-6) + 36px); }
+.knowledge-rows:has(> .knowledge-crumbs) { scroll-padding-block-start: calc(var(--space-6) + 40px); }
 .knowledge-rows > p { margin: 0; padding: var(--space-3); color: var(--fg-2); }
 .knowledge-group-heading {
   position: sticky;
@@ -237,20 +243,21 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 /* A tile stands a step above the shelf in either theme; a press sinks it without softening its type. */
 .knowledge-tile:not(:hover, :active, :focus-visible, .is-selected) { box-shadow: inset 0 0 0 1px var(--card-edge), var(--shadow-raised); }
 :root[data-theme="light"] .knowledge-tile:not(:hover, :active, :focus-visible, .is-selected) { box-shadow: inset 0 0 0 1px var(--card-edge), 0 1px 2px var(--line-1); }
-/* Hover keeps the tile raised and lifts it a little further instead of flattening it onto the shelf. */
+/* Hover steps fill and edge up one level in both themes; active steps one level further in the same direction. */
 .knowledge-tile:is(:hover, [data-preview-state="hover"]):not(:active, :focus-visible, .is-selected) {
-  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover), var(--shadow-raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, var(--bg-raised)), inset 0 0 0 99px var(--card-hover), var(--shadow-raised);
 }
 :root[data-theme="light"] .knowledge-tile:is(:hover, [data-preview-state="hover"]):not(:active, :focus-visible, .is-selected) {
-  box-shadow: inset 0 0 0 1px var(--line-2), inset 0 0 0 99px var(--hover), 0 1px 3px var(--line-1);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 60%, var(--bg-raised)), inset 0 0 0 99px var(--hover), 0 1px 3px var(--line-1);
 }
-.knowledge-tile:active { box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
-:root[data-theme="dark"] .knowledge-tile:active { background-color: var(--bg-base); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); }
+.knowledge-tile:is(:active, [data-preview-state="active"]) {
+  box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--pressed);
+}
 .knowledge-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-3); }
 .knowledge-tile-head .v2-card-title { color: var(--fg-1); }
-.knowledge-tile-parts { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-.knowledge-tile-meta { display: flex; min-block-size: calc(20px + var(--space-1)); flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: auto; padding-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-.knowledge-crumbs { position: sticky; top: 0; z-index: calc(var(--z-sticky) + 1); background-color: var(--bg-sheet); }
+.knowledge-tile-parts { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-block-size: calc(2 * var(--line-height-small)); overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.knowledge-tile-meta { box-sizing: border-box; display: flex; min-block-size: calc(20px + var(--space-1)); flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: auto; padding-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.knowledge-crumbs { position: sticky; top: 0; z-index: calc(var(--z-sticky) + 1); min-block-size: 36px; box-sizing: border-box; background-color: var(--bg-sheet); }
 .knowledge-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-1); margin: 0; padding: var(--space-1) 0; list-style: none; }
 .knowledge-crumbs li { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; color: var(--fg-3); }
 .knowledge-crumbs li + li::before { content: "/" / ""; color: var(--fg-3); }
@@ -259,17 +266,17 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-meta { color: var(--fg-2); }
 
 /* The docked reading pane: the revision, its evidence and to-dos; the decision sits in the action bar. */
-.knowledge-review > aside.knowledge-detail { grid-area: 1 / 2 / 3; grid-template-rows: auto minmax(0, 1fr) auto auto; inline-size: 100%; min-block-size: 0; border-inline-start: 1px solid var(--line-1); }
+.knowledge-review > aside.knowledge-detail { grid-area: 1 / 2 / 3; grid-template-rows: auto minmax(0, 1fr) auto auto; inline-size: 400px; min-block-size: 0; overflow: hidden; border-inline-start: 1px solid var(--line-1); }
 .knowledge-detail > .knowledge-ask { margin: 0; padding: var(--space-3) var(--space-5) var(--space-4); }
 @media (prefers-reduced-motion: no-preference) {
   .knowledge-review[data-open] > aside.knowledge-detail { animation: revision-open 160ms var(--ease-out); }
-  @keyframes revision-open { from { opacity: 0.72; translate: var(--space-3) 0; } }
+  @keyframes revision-open { from { opacity: 0.72; } }
 }
 .knowledge-detail-body { overflow-wrap: anywhere; overscroll-behavior: contain; }
 .knowledge-detail-body > p { white-space: pre-line; text-wrap: pretty; }
 .knowledge-detail-body .v2-pane-title:focus { outline: none; }
 .knowledge-detail-body .v2-pane-title { margin-block-start: var(--space-1); margin-block-end: var(--space-1); }
-.knowledge-detail-body :is(h3, legend) { margin-block: var(--space-4) var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+.knowledge-detail-body :is(h3, legend) { margin-block: var(--space-5) var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
 .knowledge-detail-body h4 { margin-block: var(--space-2) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .knowledge-detail-body :is(ul, ol) { margin-block: 0 var(--space-2); padding-inline-start: var(--space-4); }
 .knowledge-detail-body li + li { margin-block-start: var(--space-1); }
@@ -293,7 +300,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-ask-label .v2-icon { color: var(--fg-3); }
 .knowledge-ask-row { display: flex; gap: var(--space-2); min-inline-size: 0; }
 .knowledge-ask-row > .v2-field { flex: 1; min-inline-size: 0; }
-.knowledge-ask-row > .v2-btn { flex: none; box-shadow: inset 0 0 0 1px var(--line-2); }
+.knowledge-ask-row > .v2-btn { flex: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, transparent); }
 
 /* The playbook is a well under the band; its lanes scroll their own steps and the board slides sideways. */
 #main.knowledge > #dealPlaybook:not([hidden]) { flex: 1; min-block-size: 0; }
@@ -304,12 +311,19 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   .knowledge-search { inline-size: 9rem; }
 }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  body:has(#main.knowledge) #appTopbar { box-sizing: border-box; border-block-end: 1px solid var(--line-1); }
+  body:has(#main.knowledge) #appActionsSlot { align-self: stretch; }
+  body:has(#main.knowledge) .knowledge-tabs { align-self: stretch; align-items: stretch; }
+  body:has(#main.knowledge) .knowledge-tabs .v2-tab { border-radius: 0; }
+  .knowledge-pane-toggle { margin-inline: auto calc(var(--space-5) - var(--space-4)); }
   .knowledge-bar fieldset.v2-segmented { margin-inline-start: -2px; }
   #appTabsSlot .knowledge-bar .v2-segment { block-size: 24px; min-block-size: 24px; padding-block: 0; }
   body:has(.knowledge-review[data-open]) .knowledge-count { margin-inline-end: calc(400px + var(--space-5) - var(--space-4)); }
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: calc(var(--space-5) - var(--space-3)); }
   .knowledge-rows > .knowledge-tiles { gap: var(--space-3); padding-block-start: var(--space-4); }
+  .knowledge-group.knowledge-due { padding-block-start: var(--space-4); }
   .knowledge-tile { min-block-size: 96px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-3); }
+  .knowledge-review[data-open] .knowledge-tile { padding-inline: 10px; }
   .knowledge-tile-meta { gap: var(--space-1); }
 }
 
@@ -351,7 +365,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 }
 
 @media (max-width: 760px) {
-  .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; padding-block-end: var(--space-1); }
+  .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; padding-block-end: var(--space-1); }
   .knowledge-tile { min-block-size: 0; padding: var(--space-2); }
 }
 
