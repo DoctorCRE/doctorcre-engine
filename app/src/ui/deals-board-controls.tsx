@@ -249,13 +249,13 @@ function DealsBoardControls({
           container={portalContainer}
           side="bottom"
           align="end"
-          sideOffset={4}
+          sideOffset={6}
           collisionPadding={12}
         >
           <PopoverTitle className="sr-only">Display options</PopoverTitle>
           {state.lanes && (
             <FieldSet>
-              <FieldLegend>Show lanes</FieldLegend>
+              <FieldLegend>Show on board</FieldLegend>
               {LANES.map((lane) => (
                 <CheckField
                   key={lane}
