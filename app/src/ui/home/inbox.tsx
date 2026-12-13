@@ -16,7 +16,7 @@ import { repeatMark } from "../repeat-cadence.ts";
 import type { SendOutcome } from "../send-outcome.ts";
 import { stepChecklist } from "../step-checklist.ts";
 import type { EmailThread } from "./email-thread.ts";
-import { cardKey, type MarkUndo, markArgs, markDropTarget, markTarget } from "./engine-marks.ts";
+import { cardKey, type MarkSelection, type MarkUndo, markArgs, markDropTarget, markTarget } from "./engine-marks.ts";
 import {
   type DealFilingReason,
   draftReference,
@@ -29,6 +29,7 @@ import {
   type Suggestion,
   saveEngineReview,
 } from "./engine-review.ts";
+import { isRecord } from "./record.ts";
 import type { ScheduleState } from "./reply-schedule.ts";
 import {
   type ReviewRequest as LegacyReviewRequest,
@@ -38,12 +39,16 @@ import {
 } from "./review.ts";
 import { completeAction, type TaskReceipt as LegacyReceipt, parseActionReceipt } from "./task-done.ts";
 
-type WaitingIdentity = Readonly<{
-  kind: "party" | "actor";
-  id: string;
-  available: boolean;
-  display_name: string | null;
-}>;
+export function object(value: unknown): value is Record<string, unknown> {
+  return isRecord(value);
+}
+
+type WaitingIdentity = Readonly<
+  {
+    kind: "party" | "actor";
+    id: string;
+  } & ({ available: true; display_name: string } | { available: false; display_name: null })
+>;
 type Waiting = Readonly<{ identity: WaitingIdentity; reason: string; evidence: string[]; version: number }>;
 const primaryActions = [
   "Mark done",
@@ -159,15 +164,16 @@ export type Snapshot = Readonly<
         auto_settle_enabled: true;
       }>
   );
-export type Action = "snooze" | "settle" | "unsettle" | "unsnooze" | "done" | "undo_done";
+type LegacyAction = "settle" | "unsettle";
+export type Action = LegacyAction | MarkSelection["action"];
 type CommandArgs = Readonly<{
   idempotency_key: string;
   items: ReadonlyArray<Pick<InboxItem, "item_id" | "base_version">>;
 }>;
-type DispositionCommand = { engine_marks?: true } & (
-  | Readonly<{ action: "snooze"; args: CommandArgs & Readonly<{ until: string }> }>
-  | Readonly<{ action: Exclude<Action, "snooze">; args: CommandArgs }>
-);
+type DispositionCommand =
+  | Readonly<{ engine_marks?: true; action: "snooze"; args: CommandArgs & Readonly<{ until: string }> }>
+  | Readonly<{ engine_marks: true; action: Exclude<MarkSelection["action"], "snooze">; args: CommandArgs }>
+  | Readonly<{ engine_marks?: never; action: LegacyAction; args: CommandArgs }>;
 
 export type TaskReceipt = LegacyReceipt | { engine: true; action_id: string; version: number; status: "done" };
 
@@ -281,20 +287,22 @@ export type ItemResult = { snapshot?: InboxSnapshot } & (
 );
 const refusalCode = (error: Record<string, unknown>) =>
   object(error.payload) && typeof error.payload.error === "string" ? error.payload.error : null;
-export function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-const timestamp = (value: unknown) => text(value) && Number.isFinite(Date.parse(value));
+const timestamp = (value: unknown): value is string => text(value) && Number.isFinite(Date.parse(value));
+function waitingIdentity(value: unknown): value is WaitingIdentity {
+  return (
+    object(value) &&
+    (value.kind === "party" || value.kind === "actor") &&
+    uuid(value.id) &&
+    ((value.available === true && text(value.display_name)) ||
+      (value.available === false && value.display_name === null))
+  );
+}
 function parseWaiting(value: unknown, version: number): Waiting | null {
   if (value === null) return null;
   if (
     !object(value) ||
-    !object(value.identity) ||
-    !["party", "actor"].includes(String(value.identity.kind)) ||
-    !uuid(value.identity.id) ||
-    typeof value.identity.available !== "boolean" ||
-    (value.identity.available ? !text(value.identity.display_name) : value.identity.display_name !== null) ||
+    !waitingIdentity(value.identity) ||
     !text(value.reason) ||
     !Array.isArray(value.evidence) ||
     !value.evidence.length ||
@@ -303,8 +311,7 @@ function parseWaiting(value: unknown, version: number): Waiting | null {
     value.version !== version
   )
     throw Error("Waiting identity unavailable. Refresh to try again.");
-  // The checks above validate every Waiting field, including its identity discriminant.
-  return value as Waiting;
+  return { identity: value.identity, reason: value.reason, evidence: value.evidence, version };
 }
 function parseBaseItem(value: unknown, engine = false): BaseItem {
   if (
@@ -395,7 +402,23 @@ function parseCovers(value: unknown, itemId: string): readonly [Cover, Cover, ..
   const [first, second, ...rest] = covers;
   return first && second ? [first, second, ...rest] : undefined;
 }
-export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = false): InboxItem {
+const v5 = { version: "v5", schema: "home-inbox.v5", settlement: true, completion: true, waiting: true } as const;
+const inboxVersions = [
+  v5,
+  { version: "v4", schema: "home-inbox.v4", settlement: true, completion: true, waiting: false },
+  { version: "v3", schema: "home-inbox.v3", settlement: true, completion: false, waiting: false },
+  { version: "v2", schema: "home-inbox.v2", settlement: false, completion: false, waiting: false },
+] as const;
+type ItemVersion = (typeof inboxVersions)[number] | "engine";
+function itemCapabilities(version: ItemVersion) {
+  if (version === "engine") return v5;
+  if (!inboxVersions.includes(version)) throw new TypeError("Unknown inbox item version.");
+  return version;
+}
+
+export function parseItem(value: unknown, version: ItemVersion): InboxItem {
+  const engineMarks = version === "engine";
+  const { settlement, completion } = itemCapabilities(version);
   const legacy = parseBaseItem(value, engineMarks);
   if (
     !object(value) ||
@@ -410,7 +433,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
         "Call",
         "Reply draft",
         "Update",
-        ...(v3 ? ["Fact review", "Tour feedback"] : []),
+        ...(settlement ? ["Fact review", "Tour feedback"] : []),
         ...(engineMarks ? ["Suggestion"] : []),
       ].includes(value.kind_label)
     ) ||
@@ -431,7 +454,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
           "capture_session",
           "email_proposal",
           "notification",
-          ...(v3 ? ["fact_review", "tour_feedback"] : []),
+          ...(settlement ? ["fact_review", "tour_feedback"] : []),
         ].includes(legacy.source_type) ||
         value.action_id !== null ||
         !(
@@ -446,7 +469,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
     throw Error("Inbox returned unreadable completion identity. Refresh to try again.");
   if (
     !engineMarks &&
-    v3 &&
+    settlement &&
     (typeof value.auto_settled !== "boolean" ||
       (value.auto_settled &&
         (legacy.section !== "settled" ||
@@ -459,7 +482,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
   )
     throw Error("Inbox returned unreadable settlement context. Refresh to try again.");
   if (
-    (v4 &&
+    (completion &&
       !(
         value.completed_at === null ||
         (typeof value.completed_at === "string" &&
@@ -467,10 +490,10 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
           timestamp(value.completed_at) &&
           new Date(value.completed_at).toISOString().slice(0, 19) === value.completed_at.slice(0, 19))
       )) ||
-    (v4 && legacy.source_state !== "done" && value.completed_at !== null)
+    (completion && legacy.source_state !== "done" && value.completed_at !== null)
   )
     throw Error("Inbox returned unreadable completion time. Refresh to try again.");
-  const reference = v3 ? parseReference(value.review_reference) : null;
+  const reference = settlement ? parseReference(value.review_reference) : null;
   const {
     explicit_unsettle,
     auto_settled,
@@ -514,7 +537,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
     ...(filingEmail && { filingEmail: true as const }),
     ...(covers && { covers }),
     ...(engineMarks && text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
-    ...(engineMarks ? { engine_marks: true } : { explicit_unsettle, auto_settled: v3 ? auto_settled : false }),
+    ...(engineMarks ? { engine_marks: true } : { explicit_unsettle, auto_settled: settlement ? auto_settled : false }),
     ...(engineMarks &&
       task &&
       legacy.section === "done" &&
@@ -528,22 +551,12 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
               ? reference
               : null,
         }),
-    completed_at: v4 ? value.completed_at : null,
+    completed_at: completion ? value.completed_at : null,
   } as InboxItem;
 }
-const inboxVersions = [
-  { version: "v5", schema: "home-inbox.v5", settlement: true, completion: true, waiting: true },
-  { version: "v4", schema: "home-inbox.v4", settlement: true, completion: true, waiting: false },
-  { version: "v3", schema: "home-inbox.v3", settlement: true, completion: false, waiting: false },
-  { version: "v2", schema: "home-inbox.v2", settlement: false, completion: false, waiting: false },
-] as const;
-export function parseInboxCard(
-  item: unknown,
-  contract: Pick<(typeof inboxVersions)[number], "settlement" | "completion" | "waiting">,
-  engine: boolean,
-  value: Record<string, unknown>,
-): InboxItem {
-  const parsed = parseItem(item, contract.settlement, contract.completion, engine);
+export function parseInboxCard(item: unknown, version: ItemVersion, value: Record<string, unknown>): InboxItem {
+  const parsed = parseItem(item, version);
+  const engine = version === "engine";
   const mark = object(item) && repeatMark(item.repeat_cadence);
   const card: InboxItem = engine
     ? {
@@ -572,7 +585,7 @@ export function parseInboxCard(
         }),
       }
     : parsed;
-  if (!contract.waiting) {
+  if (!itemCapabilities(version).waiting) {
     const { waiting_version, waiting_on, ...legacy } = card;
     return legacy;
   }
@@ -784,7 +797,7 @@ function coveringMeeting(value: unknown): CoveredByMeeting | undefined {
 }
 
 export function parseEngineDashboardCard(item: unknown, capabilities: Record<string, unknown>): InboxItem {
-  const parsed = parseInboxCard(item, { settlement: true, completion: true, waiting: true }, true, capabilities);
+  const parsed = parseInboxCard(item, "engine", capabilities);
   if (!object(item)) return parsed;
   const covered_by_meeting = coveringMeeting(item.covered_by_meeting);
   const card = covered_by_meeting ? { ...parsed, covered_by_meeting } : parsed;
@@ -809,10 +822,10 @@ export function parseSnapshot(value: unknown): Snapshot {
     typeof value.truncated !== "boolean" ||
     value.limit !== 1000 ||
     value.working_collapsed !== true ||
-    (engine ? contract.schema !== "home-inbox.v5" : value.auto_settle_enabled !== contract.settlement)
+    (engine ? contract.schema !== v5.schema : value.auto_settle_enabled !== contract.settlement)
   )
     throw Error("Inbox unavailable. The server could not provide the complete inbox.");
-  const items = value.items.map((item) => parseInboxCard(item, contract, engine, value));
+  const items = value.items.map((item) => parseInboxCard(item, engine ? "engine" : contract, value));
   if (new Set(items.map((item) => item.item_id)).size !== items.length)
     throw Error("Inbox returned duplicate items. Refresh to try again.");
   const shared = {
@@ -848,23 +861,19 @@ export function shelves(items: readonly InboxItem[], currentId?: string) {
 export function command(action: Action, items: readonly InboxItem[], until?: string): Command {
   if (!items.length || items.length > 100 || new Set(items.map((item) => item.item_id)).size !== items.length)
     throw Error("Select between 1 and 100 distinct cards.");
-  if (action === "snooze" && (!until || Date.parse(until) <= Date.now() || !timestamp(until)))
-    throw Error("Choose a future snooze time.");
+  const engine = items.some((item) => item.engine_marks);
   const args = {
     idempotency_key: crypto.randomUUID(),
     items: items.map(({ item_id, base_version }) => ({ item_id, base_version })),
   };
-  const engine = items.some((item) => item.engine_marks) ? { engine_marks: true as const } : {};
-  if (
-    (engine.engine_marks && (action === "settle" || action === "unsettle")) ||
-    (!engine.engine_marks && (action === "unsnooze" || action === "done" || action === "undo_done"))
-  )
-    throw Error("This action is unavailable. Refresh the inbox.");
   if (action === "snooze") {
-    if (!until) throw Error("Choose a future snooze time.");
-    return { ...engine, action, args: { ...args, until } };
+    if (!until || !timestamp(until) || Date.parse(until) <= Date.now()) throw Error("Choose a future snooze time.");
+    return { ...(engine && { engine_marks: true }), action, args: { ...args, until } };
   }
-  return { ...engine, action, args };
+  if (action === "settle" || action === "unsettle") {
+    if (!engine) return { action, args };
+  } else if (engine) return { engine_marks: true, action, args };
+  throw Error("This action is unavailable. Refresh the inbox.");
 }
 export function parseResults(
   value: unknown,
@@ -989,23 +998,25 @@ export function createInboxClient(
     const value = await rpc("save-engine-home-mark", args);
     if (object(value) && typeof value.error === "string") throw Object.assign(Error(value.error), { payload: value });
     const previous = object(value) ? value.previous : null;
+    const unreadable = () => Error("Home change could not be confirmed. Retry the same request.");
     if (
       !object(value) ||
       value.ok !== true ||
       value.item_id !== args.item_id ||
       !text(value.base_version) ||
-      !object(previous) ||
-      (previous.disposition !== null && previous.disposition !== "settled" && previous.disposition !== "snoozed") ||
-      (previous.snoozed_until !== null && (!text(previous.snoozed_until) || !timestamp(previous.snoozed_until)))
+      !object(previous)
     )
-      throw Error("Home change could not be confirmed. Retry the same request.");
-    return {
+      throw unreadable();
+    const target = {
       ...(args.action === "done" && { completion: true as const }),
       item_id: args.item_id,
       base_version: value.base_version,
-      disposition: previous.disposition,
-      snoozed_until: previous.snoozed_until,
     };
+    const { disposition, snoozed_until } = previous;
+    if (disposition === "snoozed" && timestamp(snoozed_until)) return { ...target, disposition, snoozed_until };
+    if ((disposition === null || disposition === "settled") && snoozed_until === null)
+      return { ...target, disposition, snoozed_until };
+    throw unreadable();
   }
   async function saveDrop({ args, target, reason }: DropCommand, readback: Readback) {
     const item = args.items[0];
@@ -1373,7 +1384,10 @@ export function createInboxClient(
       }
       if ("engine_marks" in request && request.engine_marks) {
         const { args } = request;
-        const change = { action: request.action, ...("until" in args && { until: args.until }) };
+        const change: MarkSelection =
+          request.action === "snooze"
+            ? { action: request.action, until: request.args.until }
+            : { action: request.action };
         const marks = await Promise.all(
           args.items.map(async (target, index) =>
             markTarget(target.item_id) ? saveMark(markArgs(target, change, args.idempotency_key, index)) : null,

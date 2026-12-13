@@ -461,7 +461,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
         item_id: args.item_id,
         base_version: "1:1:inbox",
         previous: {
-          disposition: "snoozed",
+          disposition: woken?.snoozed_until ? "snoozed" : null,
           snoozed_until: woken?.snoozed_until ?? null,
         },
       };

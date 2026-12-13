@@ -25,18 +25,27 @@ test('a receipt refreshes exactly its card without returning unrelated canonical
   const current = { ...row, source_version: 'v2', review_reference: { ...ref('reply_draft'), source_version: 'v2' } };
   const client = createInboxClient(async (name, args) => { calls.push({ name, args }); return name === 'read-home-inbox-v5' ? snapshot([{ ...row, item_id: 'unrelated', review_reference: null }, current]) : { ok: true, proposal_id: bound.proposal_id, version: 2 }; });
   const request = { verb: 'edit-email-draft', args: { ...bound, subject: 'Exact subject', body: 'Exact body', idempotency_key: crypto.randomUUID() } };
-  const result = await client.review.run(parseItem(row, true), request);
+  const result = await client.review.run(parseItem(row, 'engine'), request);
   assert.equal(result.item.item_id, 'one'); assert.equal(result.item.source_version, 'v2');
   assert.deepEqual(calls.map(c => c.name), ['edit-email-draft', 'read-home-inbox-v5']); assert.deepEqual(calls[0].args, request.args);
 });
 test('wrong-identity receipts and missing readback never confirm another card', async () => {
   for (const receipt of [{ ok: true, proposal_id: 'wrong', version: 2 }, { ok: true, proposal_id: bound.proposal_id, version: 2 }]) {
     const client = createInboxClient(async name => name === 'read-home-inbox-v5' ? snapshot([]) : receipt);
-    await assert.rejects(client.review.run(parseItem(row, true), { verb: 'dismiss-email-proposal', args: { ...bound, reason: 'Reviewed', idempotency_key: crypto.randomUUID() } }));
+    await assert.rejects(client.review.run(parseItem(row, 'engine'), { verb: 'dismiss-email-proposal', args: { ...bound, reason: 'Reviewed', idempotency_key: crypto.randomUUID() } }));
   }
 });
-test('malformed and mismatched references preserve the source card without inline controls', () => {
-  for (const review_reference of [undefined, null, { ...ref('reply_draft'), item_id: 'other' }, { ...ref('reply_draft'), operations: ['delete-deal'] }]) assert.ok(!parseItem({ ...row, review_reference }, true).review_reference);
+test('inline controls require a supported reference matching the card and version', () => {
+  assert.deepEqual(parseItem(row, 'engine').review_reference, ref('reply_draft'));
+  assert.equal(parseItem({ ...row, review_reference: undefined }, 'engine').review_reference, undefined);
+  for (const review_reference of [
+    null,
+    { ...ref('reply_draft'), item_id: 'other' },
+    { ...ref('reply_draft'), source_version: 'v2' },
+    { ...ref('reply_draft'), operations: ['delete-deal'] },
+  ]) {
+    assert.equal(parseItem({ ...row, review_reference }, 'engine').review_reference, null);
+  }
 });
 
 test('producer can offer save and decline without recipients while send requires exact recipients', () => {

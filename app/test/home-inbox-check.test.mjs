@@ -3,10 +3,15 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const createLegacyInboxClient = rpc => createInboxClient((name, ...args) => ['read-home-inbox-v5', 'read-home-inbox-v4'].includes(name) ? Promise.resolve({ error: 'unknown_tool' }) : rpc(name, ...args));
 const bundle = await build({ entryPoints: ['src/ui/home/inbox.tsx'], bundle: true, write: false, platform: 'node', format: 'esm' });
-const { parseSnapshot, shelves, createInboxClient } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+const { command, parseItem, parseSnapshot, shelves, createInboxClient } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 export const item = (item_id, fields = {}) => ({ completed_at: null, auto_settled: false, item_id, source_type: 'next_action', source_id: item_id, source_version: 'source:1', source_state: 'needs_attention', title: 'Synthetic follow-up', activity_at: '2026-10-30T12:00:00Z', hold_until: null, unseen: false, disposition: 'inbox', snoozed_until: null, explicit_unsettle: false, section: 'inbox', base_version: 'opaque:1', context_label: 'Demo practice', due_on: '2026-11-05', open_url: '/deals?deal=00000000-0000-0000-0000-000000000001&focus=next-step', kind_label: 'Task', merged_source_ids: ['00000000-0000-0000-0000-000000000002'], action_id: '00000000-0000-0000-0000-000000000002', action_version: 7, deal_id: '00000000-0000-0000-0000-000000000001', ...fields });
 const legacySnapshot = items => ({ ok: true, schema_version: 'home-inbox.v2', truncated: false, limit: 1000, items, working_collapsed: true, auto_settle_enabled: false });
 const snapshot = items => ({ ...legacySnapshot(items), schema_version: 'home-inbox.v3', auto_settle_enabled: true });
+test('inbox items reject legacy boolean and unknown version contracts', () => {
+  const row = item('a');
+  assert.throws(() => parseItem(row, true), TypeError);
+  assert.throws(() => parseItem(row, { settlement: true }), TypeError);
+});
 test('actor snapshot rejects duplicate identities and refusal is not empty', () => {
   assert.throws(() => parseSnapshot(snapshot([item('a'), item('a')])));
   assert.throws(() => parseSnapshot({ ok: false, error: 'read_limit_exceeded' }));
@@ -216,6 +221,62 @@ test('engine Home returns previously hidden work and wakes a snooze through unsn
   assert.deepEqual(calls, ['unsnooze']);
 });
 
+test('Home keeps settlement on legacy cards and completion marks on Engine cards', () => {
+  const legacy = item('next_action:example');
+  const engine = { ...legacy, engine_marks: true };
+  for (const action of ['settle', 'unsettle']) {
+    assert.equal(command(action, [legacy]).action, action);
+    assert.throws(() => command(action, [engine]), /unavailable/);
+  }
+  for (const action of ['unsnooze', 'done', 'undo_done']) {
+    assert.throws(() => command(action, [legacy]), /unavailable/);
+    assert.equal(command(action, [engine]).action, action);
+  }
+  for (const card of [legacy, engine]) assert.throws(() => command('snooze', [card]), /future snooze time/);
+});
+
+const marks = await build({ entryPoints: ['src/ui/home/engine-marks.ts'], bundle: true, write: false, platform: 'node', format: 'esm' });
+const { restoreMark } = await import(`data:text/javascript;base64,${Buffer.from(marks.outputFiles[0].contents).toString('base64')}`);
+const future = '2099-01-01T00:00:00Z';
+const expired = '2001-01-01T00:00:00Z';
+for (const [disposition, snoozed_until, expected] of [
+  ['snoozed', null, null],
+  [null, future, null],
+  ['settled', future, null],
+  ['snoozed', 'invalid', null],
+  ['snoozed', expired, { action: 'unsnooze' }],
+  ['snoozed', future, { action: 'snooze', until: future }],
+  ['settled', null, { action: 'unsnooze' }],
+  [null, null, { action: 'unsnooze' }],
+]) test(`engine Undo for previous ${disposition} with deadline ${snoozed_until}`, async () => {
+  const target = item('next_action:example', { engine_marks: true, waiting_version: 0, waiting_on: null });
+  const saved = { ...target, base_version: 'opaque:2', disposition: 'snoozed', section: 'snoozed', snoozed_until: future };
+  const calls = [];
+  const client = createInboxClient(async (name, args) => {
+    calls.push({ name, args });
+    if (name === 'read-home-inbox-v5') return { ...snapshot([saved]), schema_version: 'home-inbox.v5', engine_marks: true };
+    return { ok: true, item_id: target.item_id, base_version: saved.base_version, previous: { disposition, snoozed_until } };
+  });
+  const request = command('snooze', [target], future);
+  if (!expected) {
+    await assert.rejects(client.run(request), /Home change could not be confirmed/);
+    assert.deepEqual(calls.map(call => call.name), ['save-engine-home-mark']);
+    return;
+  }
+  const [result] = await client.run(request);
+  assert.equal(result.ok, true);
+  const change = restoreMark(result.undo);
+  assert.deepEqual(change, expected);
+  const undo = command(change.action, [result.item], change.until);
+  await client.run(undo);
+  assert.notEqual(undo.args.idempotency_key, request.args.idempotency_key);
+  const writes = calls.filter(call => call.name === 'save-engine-home-mark').map(call => call.args);
+  assert.deepEqual(writes, [
+    { item_id: target.item_id, base_version: target.base_version, idempotency_key: request.args.idempotency_key, action: 'snooze', until: future },
+    { item_id: target.item_id, base_version: saved.base_version, idempotency_key: undo.args.idempotency_key, ...expected },
+  ]);
+});
+
 test('engine card Drop selects the reason-bearing door and confirms no Undo receipt', async () => {
   const { dropCommand, dropTarget } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
   const id = '00000000-0000-0000-0000-000000000001';
@@ -256,15 +317,15 @@ test('engine card Drop selects the reason-bearing door and confirms no Undo rece
 });
 
 test('a grouped card writes every step it covers under its own key and reports each result', async () => {
-  const { coverCommand, parseItem } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+  const { coverCommand } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
   const ids = [11, 12, 13, 14].map(n => `00000000-0000-0000-0000-0000000000${n}`);
   const covers = ids.map((id, index) => ({ item_id: `next_action:${id}`, base_version: `${index + 3}:0:inbox`, action_id: id, action_version: index + 3, record_name: null }));
   const card = item(covers[0].item_id, { action_id: ids[0], action_version: 3, base_version: covers[0].base_version, merged_source_ids: ids, covers });
-  assert.equal(parseItem(card, true, true, true).covers.length, 4);
-  assert.equal(parseItem({ ...card, covers: undefined }, true, true, true).covers, undefined, 'a card without covers is its own step');
-  assert.equal(parseItem({ ...card, covers: [covers[0]] }, true, true, true).covers, undefined);
-  assert.deepEqual(parseItem({ ...card, covers: covers.map(entry => ({ ...entry, record_name: '' })) }, true, true, true).covers.map(entry => entry.record_name), [null, null, null, null], 'a blank record name reads as none');
-  assert.throws(() => parseItem({ ...card, covers: covers.slice(1) }, true, true, true), /unreadable reminders/);
+  assert.equal(parseItem(card, 'engine').covers.length, 4);
+  assert.equal(parseItem({ ...card, covers: undefined }, 'engine').covers, undefined, 'a card without covers is its own step');
+  assert.equal(parseItem({ ...card, covers: [covers[0]] }, 'engine').covers, undefined);
+  assert.deepEqual(parseItem({ ...card, covers: covers.map(entry => ({ ...entry, record_name: '' })) }, 'engine').covers.map(entry => entry.record_name), [null, null, null, null], 'a blank record name reads as none');
+  assert.throws(() => parseItem({ ...card, covers: covers.slice(1) }, 'engine'), /unreadable reminders/);
   const until = new Date(Date.now() + 3_600_000).toISOString();
   for (const [change, verb] of [[{ change: 'complete' }, 'end-engine-home-step'], [{ change: 'drop', reason: ' Work moved. ' }, 'end-engine-home-step'], [{ change: 'snooze', until }, 'save-engine-home-mark']]) {
     const calls = [];
