@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CRITICAL_DATE_KINDS } from "../../shared/deals.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { UUID } from "../uuid.ts";
 
@@ -22,6 +23,14 @@ const completeProof = z.strictObject({
 	base_version: stepVersion,
 });
 const deal = { deal_id: uuid };
+
+export const criticalDateKind = z
+	.string()
+	.transform((label) => {
+		const kind = label.toLowerCase().replaceAll(" ", "_");
+		return kind === "lease_expiration" ? "lease_end" : kind;
+	})
+	.pipe(z.enum(CRITICAL_DATE_KINDS));
 
 export const proposalAction = z.discriminatedUnion("kind", [
 	z.strictObject({ kind: z.literal("add_deal_note"), ...deal, text }),
@@ -48,7 +57,9 @@ export const proposalAction = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("add_critical_date"),
 		...deal,
-		kind_label: text,
+		kind_label: text.refine(
+			(label) => criticalDateKind.safeParse(label).success,
+		),
 		due_on: day,
 		source: text,
 		note: text.optional(),

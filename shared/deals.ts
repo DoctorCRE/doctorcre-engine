@@ -388,9 +388,23 @@ const THUMBNAIL_TYPES = new Set([
 export const hasThumbnail = (contentType: string | null) =>
 	THUMBNAIL_TYPES.has(contentType?.split(";")[0]?.trim().toLowerCase() ?? "");
 
+export const CRITICAL_DATE_KINDS = [
+	"loi_expiry",
+	"option_notice",
+	"lease_commencement",
+	"rent_start",
+	"lease_end",
+	"due_diligence",
+	"phase_effective_date",
+	"other",
+] as const;
 export const CRITICAL_DATE_RESOLUTIONS = ["done", "dropped", "passed"] as const;
+export const CRITICAL_DATE_SAVED_STATUSES = [
+	"open",
+	...CRITICAL_DATE_RESOLUTIONS,
+] as const;
 export type CriticalDateAddRequest = DealSaveRequest & {
-	kind: string;
+	kind: (typeof CRITICAL_DATE_KINDS)[number];
 	due_on: string;
 	source: string;
 	note?: NullableText;
@@ -399,7 +413,10 @@ export type CriticalDateResolveRequest = DealSaveRequest & {
 	resolution: (typeof CRITICAL_DATE_RESOLUTIONS)[number];
 	reason: string;
 };
-export type CriticalDateReceipt = { critical_date_id: string; status: string };
+export type CriticalDateReceipt = {
+	critical_date_id: string;
+	status: (typeof CRITICAL_DATE_SAVED_STATUSES)[number];
+};
 
 export type NationalAccountOwner = "joe" | "dell";
 export type NationalAccountAddRequest = DealSaveRequest & {
@@ -504,14 +521,14 @@ export type StepCreateRequest = DealSaveRequest &
 export type StepCompleteRequest = DealSaveRequest &
 	StepSubject & { seen_current_step?: SeenStep };
 export type StepChangeRequest = DealSaveRequest &
-	StepFields & {
-		seen_change_id: number;
-		strict_version?: true;
-		require_open?: true;
-		undo_move?: boolean;
-		item_bullets?: StepBullet[];
-		step_items?: StepItemEdit[];
-	};
+	StepFields & { seen_change_id: number } & (
+		| { strict_version: true; require_open?: true; undo_move?: boolean }
+		| { strict_version?: never; require_open?: never; undo_move?: false }
+	) &
+	(
+		| { item_bullets?: StepBullet[]; step_items?: never }
+		| { item_bullets?: never; step_items: StepItemEdit[] }
+	);
 export type StepTakeRequest = DealSaveRequest & { base_version: number };
 export type StepReopenRequest = DealSaveRequest & { base_version?: number };
 export type StepEndRequest = StepReopenRequest & {

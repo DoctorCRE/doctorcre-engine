@@ -19,7 +19,11 @@ import {
 import type { PartnerSession } from "../partner-auth.ts";
 import { SaveRefusal } from "../save.ts";
 import { UUID } from "../uuid.ts";
-import { type ProposalAction, stepProofs } from "./actions.ts";
+import {
+	criticalDateKind,
+	type ProposalAction,
+	stepProofs,
+} from "./actions.ts";
 import type { Audience } from "./grants.ts";
 import { dealLink } from "./reads.ts";
 import {
@@ -78,10 +82,9 @@ async function writeAction(
 		}
 		case "add_critical_date": {
 			const { kind_label, due_on, source, note } = action;
-			const kind = kind_label.toLowerCase().replaceAll(" ", "_");
 			const { critical_date_id } = await addCriticalDate(tx, {
 				deal_id,
-				kind: kind === "lease_expiration" ? "lease_end" : kind,
+				kind: criticalDateKind.parse(kind_label),
 				due_on,
 				source,
 				note,
