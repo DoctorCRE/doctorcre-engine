@@ -189,14 +189,18 @@ function itemRow(
         el("span", { class: "deal-client-portal-vis", "data-vis": "shared" }, "Shared"),
       ),
       "\n        ",
-      shareButton("Stop sharing", { "data-stop": release.id }),
+      shareButton("Stop sharing", { "data-stop": release.id, "aria-label": `Stop sharing ${baseLabel}` }),
     );
   const action =
     item.kind === "property"
       ? [propertyForm(item.subject)]
       : [
           "\n        ",
-          shareButton("Share with client", { "data-share-kind": item.kind, "data-share-subject": item.subject }),
+          shareButton("Share with client", {
+            "data-share-kind": item.kind,
+            "data-share-subject": item.subject,
+            "aria-label": `Share with client: ${baseLabel}`,
+          }),
         ];
   return el(
     "li",

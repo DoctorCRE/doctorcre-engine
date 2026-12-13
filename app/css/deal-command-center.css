@@ -23,7 +23,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 /* Anchor the seam to the body because a sticky seam in the plan grid would stay in its last row. */
 @media (min-width: 901px) {
   .dcc-body { position: relative; }
-  .dcc-body::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-6) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
+  .dcc-body::before { content: ""; position: absolute; inset-block: calc(-1 * var(--space-2)) 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-6) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
   .dcc-col { container-type: scroll-state; scrollbar-color: var(--line-2) transparent; }
   .dcc-col::after { content: ""; position: absolute; bottom: 0; z-index: 1; display: none; border-block-start: 1px solid var(--fg-3); pointer-events: none; }
   .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-6)); }
@@ -211,6 +211,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 .dcc-next dd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; white-space: normal; overflow-wrap: break-word; text-wrap: pretty; }
 .dcc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-start: var(--space-2); }
 .dcc-actions .btn { padding-inline: var(--space-3); }
+.dcc-actions .btn:not(.btn-primary), .dcc-ask .btn { border-color: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet)); }
 .dcc-later { display: block; margin: 0; padding: 3px var(--space-2) 0 40px; border: 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); cursor: pointer; }
 @media (hover: hover) { .dcc-later:hover { color: var(--fg-1); text-decoration: underline; } }
 /* The playbook heading opens every phase's steps. */
@@ -421,10 +422,11 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
   .dcc-next { grid-template-columns: minmax(0, 1fr); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
-  .dcc-issues li { align-items: flex-start; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); white-space: normal; }
+  .dcc-issues li { align-items: flex-start; box-sizing: border-box; inline-size: 100%; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); white-space: normal; }
   .dcc-issues li::before { margin-block-start: 4px; }
   .dcc-stand-meta { flex-wrap: wrap; }
-  .dcc-court { align-items: flex-start; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); line-height: var(--line-height-small); white-space: normal; }
+  .dcc-stand-meta > .dcc-court:first-child { flex: 1 1 100%; }
+  .dcc-court { align-items: flex-start; box-sizing: border-box; inline-size: 100%; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); line-height: var(--line-height-small); white-space: normal; }
   .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 2px; }
   .dcc-court-copy { display: grid; gap: 2px; overflow: visible; }
   .dcc-court-sep { display: none; }

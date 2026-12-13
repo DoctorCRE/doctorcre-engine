@@ -301,11 +301,11 @@
 }
 
 .offer-subsection:has(> .offer-round-meta) {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr);
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--space-2);
+  padding-inline: var(--space-2);
 }
 
 .offer-subsection h5 {
@@ -1301,10 +1301,10 @@
 @media (width < 1024px) {
   #workspace-documents .deal-document-list[data-document-view="grid"] {
     padding: 0 0 var(--space-1);
-    column-gap: var(--space-2);
+    column-gap: var(--space-3);
   }
   #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li {
-    padding: var(--space-1);
+    padding: var(--space-1) 0;
   }
   #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] .deal-doc-meta {
     display: block;
