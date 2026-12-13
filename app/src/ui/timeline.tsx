@@ -206,7 +206,7 @@ const UNDATED_TAIL_DAYS = 4;
 const DEFAULT_ROW_HEIGHT = 34;
 const DIAMOND_HALF = 8.5;
 const BESIDE_CUTOUT_OFFSET = 13;
-const DIAMOND_LABEL_OFFSET = 13;
+const DIAMOND_LABEL_OFFSET = 14;
 const GROUP_LABEL_OFFSET = 9;
 // A folded date's name either covers its bar's end or leaves at least this much bar after it.
 const LABEL_TAIL = 24;
@@ -480,7 +480,7 @@ const CheckIcon = ({ size, className }: { size: number; className?: string }) =>
 );
 
 // A row's mark for its kind and state; a list without owner columns marks a step by its state alone.
-export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: boolean }) {
+export function RowGlyph({ row, owner = true, tone }: { row: TimelineRow; owner?: boolean; tone?: Tone | undefined }) {
   if (row.kind === "step" && owner) {
     return (
       <span className="timeline-owner" role="img" aria-label={row.owner}>
@@ -490,7 +490,12 @@ export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: bool
   }
   const inner =
     row.kind === "date" ? (
-      <i className="timeline-glyph-diamond" data-phase={row.phase} data-state={row.state} />
+      <i
+        className="timeline-glyph-diamond"
+        data-phase={row.phase}
+        data-state={row.state}
+        data-tone={tone ? optTone(tone) : undefined}
+      />
     ) : row.state === "done" || row.state === "checked" ? (
       <CheckIcon size={14} className="timeline-glyph-check" />
     ) : (
@@ -560,8 +565,9 @@ function PhaseBar({ bar, start, now, px }: { bar: TimelinePhaseBar; start: numbe
   const startDay = dayOf(bar.start);
   const { left, width } = spanBox(startDay, dayOf(bar.end), start, px);
   const spent = spentWidth(startDay, width, now, px);
+  const recorded = spent >= width ? "full" : spent > 0 ? "partial" : undefined;
   return (
-    <span className="timeline-phase-bar" data-phase={bar.phase} style={{ left, width }}>
+    <span className="timeline-phase-bar" data-phase={bar.phase} data-recorded={recorded} style={{ left, width }}>
       {spent > 0 && <i className="timeline-phase-spent" style={{ width: spent }} />}
       {spent < width && <i className="timeline-continuation" aria-hidden="true" />}
     </span>
@@ -865,11 +871,13 @@ function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
   }
   const { row, spec } = box;
   const fullFill = spec.spent !== undefined && spec.spent >= spec.width - 1;
+  const partialFill = spec.spent !== undefined && spec.spent > 0 && !fullFill;
   return (
     <button
       type="button"
       className={spec.step ? "timeline-bar timeline-step" : "timeline-bar"}
       data-mark={spec.mark}
+      data-partial={partialFill ? "" : undefined}
       data-label-pos={spec.outside ? "beside" : "inside"}
       {...events}
       style={{ left: spec.left, width: spec.width }}
@@ -1477,7 +1485,7 @@ export function Timeline({
                   ),
               )}
               <span ref={pill} className="timeline-today" style={{ left: x(now) + px / 2 }}>
-                Today
+                {/^\d{4}-\d{2}-(\d{2})$/.test(today) ? `Today ${Number(today.slice(8, 10))}` : "Today"}
               </span>
             </div>
           </div>
@@ -1623,7 +1631,7 @@ export function Timeline({
                           data-quiet={quiet ? "" : undefined}
                         >
                           <div className="timeline-label">
-                            <RowGlyph row={row} />
+                            <RowGlyph row={row} tone={tone} />
                             {onOpen ? (
                               <button
                                 type="button"
@@ -1648,7 +1656,7 @@ export function Timeline({
                                 className="timeline-when"
                                 data-tone={optTone(row.kind === "todo" && row.proofConflict ? "soon" : tone)}
                               >
-                                {when}
+                                {row.kind === "step" && tone === "late" ? `Overdue · ${when}` : when}
                               </span>
                             )}
                           </div>

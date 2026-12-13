@@ -87,24 +87,46 @@ function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
     ]),
     "\n          ",
   );
+  const dueInput = el("input", { type: "date", name: "due", "data-empty": "" });
+  const syncDueEmpty = () => dueInput.toggleAttribute("data-empty", !dueInput.value);
+  dueInput.addEventListener("input", syncDueEmpty);
+  dueInput.addEventListener("change", syncDueEmpty);
   return el(
     "form",
     { "data-create": "" },
     "\n          ",
     el("label", {}, "Contact ", select),
     "\n          ",
-    el("label", {}, "Document to request ", el("input", { name: "label", required: "" })),
+    el(
+      "label",
+      {},
+      "Document to request ",
+      el("input", { name: "label", required: "", placeholder: "e.g. Financial summary" }),
+    ),
     "\n          ",
-    el("label", {}, "Due date ", el("input", { type: "date", name: "due" })),
+    el("label", {}, "Due date ", dueInput),
     "\n          ",
     formats,
     "\n          ",
-    el("button", { class: "btn btn-primary", type: "submit" }, "Request file"),
+    el("button", { class: "btn", type: "submit" }, "Request file"),
     "\n        ",
   );
 }
 
-function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][number]["uploads"][number]) {
+function uploadDateLabel(createdAt: string) {
+  const day = createdAt.slice(0, 10);
+  const parsed = new Date(`${day}T12:00:00Z`);
+  return Number.isFinite(parsed.getTime())
+    ? parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+    : day;
+}
+
+function uploadRow(
+  base: string,
+  upload: z.infer<typeof requests>["requests"][number]["uploads"][number],
+  requestNote: string | null,
+  requestState: string,
+) {
   const review =
     upload.state === "in_review"
       ? el(
@@ -119,15 +141,18 @@ function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][nu
           "\n            ",
         )
       : "";
+  const distinctNote =
+    upload.review_note && upload.review_note.trim() !== (requestNote ?? "").trim() ? upload.review_note : null;
+  const distinctStatus = upload.state !== requestState ? requestStatus(upload.state) : null;
   return el(
     "div",
     {},
     "\n            ",
-    el("a", { href: `${base}/${upload.id}/file` }, `Download upload from ${upload.created_at.slice(0, 10)}`),
+    el("a", { href: `${base}/${upload.id}/file` }, `Download file · ${uploadDateLabel(upload.created_at)}`),
     "\n            ",
-    el("span", {}, requestStatus(upload.state)),
+    distinctStatus ? el("span", { class: "deal-client-portal-upload-status" }, distinctStatus) : "",
     "\n            ",
-    upload.review_note ? el("p", {}, upload.review_note) : "",
+    distinctNote ? el("p", {}, distinctNote) : "",
     "\n            ",
     review,
     "\n          ",
@@ -141,11 +166,17 @@ function requestRow(base: string, request: z.infer<typeof requests>["requests"][
     {},
     "\n          ",
     el("h3", {}, label),
-    el("p", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""} · ${requestStatus(state)}`),
+    el(
+      "p",
+      {},
+      el("span", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""}`),
+      el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+      el("span", { class: "portal-request-status", "data-status": state }, requestStatus(state)),
+    ),
     "\n          ",
     review_note ? el("p", {}, review_note) : "",
     "\n          ",
-    ...uploads.map((upload) => uploadRow(base, upload)),
+    ...uploads.map((upload) => uploadRow(base, upload, review_note, state)),
     "\n        ",
   );
 }
@@ -242,6 +273,7 @@ export function requestStatus(state: string) {
       ["requested", "Requested"],
       ["in_review", "In review"],
       ["accepted", "Accepted"],
+      ["approved", "Approved"],
       ["needs_reupload", "Needs re-upload"],
     ]).get(state) ?? state
   );

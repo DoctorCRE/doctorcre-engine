@@ -2,7 +2,14 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { reportAppFailure } from "./failure-report.ts";
 
-type Tour = { id: string; deal_id: string | null; name: string; status: string };
+type Tour = {
+  id: string;
+  deal_id: string | null;
+  name: string;
+  status: string;
+  date: string | null;
+  summary: string | null;
+};
 type Library = { kind: "loading" } | { kind: "ready"; tours: Tour[] } | { kind: "unavailable" };
 type Selection =
   | { kind: "none" }
@@ -19,6 +26,28 @@ type Client = {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+function formatTourDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const day = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed)?.[1];
+  if (!day) return null;
+  const parsed = new Date(`${day}T12:00:00Z`);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const label = parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  if (trimmed.length > 10 && trimmed.includes("T")) {
+    const stamp = new Date(trimmed);
+    if (Number.isFinite(stamp.getTime())) {
+      const time = stamp.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: "America/Chicago",
+      });
+      return `${label} · ${time}`;
+    }
+  }
+  return label;
+}
+
 function parseTour(value: unknown): Tour {
   if (
     !record(value) ||
@@ -27,11 +56,32 @@ function parseTour(value: unknown): Tour {
     (value.deal_id != null && (typeof value.deal_id !== "string" || !uuid.test(value.deal_id)))
   )
     throw Error("Invalid tour");
+  const rawStatus = typeof value.status === "string" ? value.status.replaceAll("_", " ").trim() : "draft";
+  const status = rawStatus ? rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1) : "Draft";
+  const date = formatTourDate(value.scheduled_at ?? value.scheduled_for ?? value.planned_on ?? value.tour_date);
+  const rawStops = Array.isArray(value.stops) ? value.stops.filter(record) : [];
+  const stopNames = rawStops
+    .map((stop) =>
+      typeof stop.property_name === "string" && stop.property_name.trim()
+        ? stop.property_name.trim()
+        : typeof stop.name === "string" && stop.name.trim()
+          ? stop.name.trim()
+          : "",
+    )
+    .filter(Boolean);
+  const stopCount =
+    rawStops.length || (typeof value.stop_count === "number" && value.stop_count > 0 ? value.stop_count : 0);
+  const summaryParts: string[] = [];
+  if (stopCount > 0) summaryParts.push(`${stopCount} stop${stopCount === 1 ? "" : "s"}`);
+  if (stopNames.length > 0) summaryParts.push(stopNames.slice(0, 3).join(", "));
+  const summary = summaryParts.length ? summaryParts.join(" · ") : null;
   return {
     id: value.id,
     deal_id: typeof value.deal_id === "string" ? value.deal_id : null,
     name: typeof value.name === "string" && value.name ? value.name : "Untitled tour",
-    status: typeof value.status === "string" ? value.status.replaceAll("_", " ") : "draft",
+    status,
+    date,
+    summary,
   };
 }
 
@@ -241,9 +291,11 @@ export function mountDealTours(
                     Start a tour
                   </button>
                 )}
-                <button type="button" className="btn btn-quiet" data-refresh-tours onClick={() => void refresh()}>
-                  Refresh tours
-                </button>
+                {library.kind === "unavailable" && (
+                  <button type="button" className="btn btn-quiet" data-refresh-tours onClick={() => void refresh()}>
+                    Refresh tours
+                  </button>
+                )}
               </div>
               <div aria-live="polite">
                 {library.kind === "loading" && <p>Loading tours…</p>}
@@ -255,13 +307,55 @@ export function mountDealTours(
                         <li key={tour.id}>
                           <button
                             type="button"
-                            className="btn btn-quiet"
+                            className="btn btn-quiet deal-tour-open"
                             data-open-tour={tour.id}
                             onClick={() => void open(tour.id)}
                           >
-                            {tour.name}
+                            <span className="deal-tour-main">
+                              <span className="deal-tour-heading">
+                                <span className="deal-tour-name">{tour.name}</span>
+                                <span className="deal-tour-meta">
+                                  {tour.date && <span className="deal-tour-date">{tour.date}</span>}
+                                  <span className="deal-tour-status" data-status={tour.status.toLowerCase()}>
+                                    {tour.status}
+                                  </span>
+                                </span>
+                              </span>
+                              {tour.summary && (
+                                <span className="deal-tour-summary">
+                                  {(() => {
+                                    const sepIndex = tour.summary.indexOf(" · ");
+                                    if (sepIndex === -1) return tour.summary;
+                                    const prefix = tour.summary.slice(0, sepIndex + 3);
+                                    const stops = tour.summary.slice(sepIndex + 3).split(", ");
+                                    if (stops.length < 2) return tour.summary;
+                                    const seen = new Map<string, number>();
+                                    return (
+                                      <>
+                                        {prefix}
+                                        {stops.map((stop, index) => {
+                                          const count = (seen.get(stop) ?? 0) + 1;
+                                          seen.set(stop, count);
+                                          return (
+                                            <span key={`${stop}#${count}`}>
+                                              <span className="deal-tour-stop">
+                                                {stop}
+                                                {index < stops.length - 1 ? "," : ""}
+                                              </span>
+                                              {index < stops.length - 1 ? " " : ""}
+                                            </span>
+                                          );
+                                        })}
+                                      </>
+                                    );
+                                  })()}
+                                </span>
+                              )}
+                            </span>
+                            <span className="deal-tour-chevron" aria-hidden="true">
+                              ›
+                            </span>
                           </button>
-                          <span>{tour.status}</span>
                         </li>
                       ))}
                     </ul>

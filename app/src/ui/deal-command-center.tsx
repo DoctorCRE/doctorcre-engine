@@ -180,7 +180,7 @@ function Track({
   );
 }
 
-function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandCenterPorts; phaseKey: TrackPhase }) {
   const { nextSteps, lastNote, context, waitingOn, openIssues, updated, vitals, ballInCourt, suggested } = view.stand;
   const waitingText = waitingOn && [waitingOn.role, waitingOn.reason].filter(Boolean).join(" · ");
   return (
@@ -204,7 +204,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
             </dl>
           )}
         </div>
-        <dl className="dcc-lines">
+        <dl className="dcc-lines" key={phaseKey}>
           {nextSteps !== null && (
             <div>
               <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
@@ -225,7 +225,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
                               data-overdue={step.overdue || undefined}
                             >
                               {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
-                              {step.overdue && <span className="sr-only">Overdue, </span>}
+                              {step.overdue && "Overdue · "}
                               {step.who}
                             </span>
                           </>
@@ -266,8 +266,16 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
             <span className="dcc-court" title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}>
               <Icon name="clock" />
               <span className="dcc-court-copy">
-                Waiting on <b>{waitingOn.name}</b>
-                {waitingText && <span className="dcc-court-why"> ·&nbsp;{waitingText}</span>}
+                <span className="dcc-court-who">
+                  Waiting on <b>{waitingOn.name}</b>
+                  {waitingOn.role && <span className="dcc-court-role"> ·&nbsp;{waitingOn.role}</span>}
+                </span>
+                {waitingOn.reason && (
+                  <span className="dcc-court-why">
+                    <span className="dcc-court-sep"> ·&nbsp;</span>
+                    {waitingOn.reason}
+                  </span>
+                )}
               </span>
             </span>
           )}
@@ -406,7 +414,7 @@ function Due({ step }: { step: StepView }) {
       {step.overdue && (
         <>
           {" "}
-          <span className="sr-only">Overdue</span>
+          <span>Overdue</span>
         </>
       )}
     </span>
@@ -851,7 +859,9 @@ function AskDocBox({ prompt, askDoc }: { prompt: string; askDoc: CommandCenterPo
   };
   return (
     <form className="dcc-ask" onSubmit={ask}>
-      <label htmlFor={field}>Ask Doc about this deal</label>
+      <label htmlFor={field} className="dcc-ask-heading">
+        <span className="dcc-ask-title">Ask Doc</span> <span className="dcc-caption">about this deal</span>
+      </label>
       <div className="dcc-ask-row">
         <textarea
           id={field}
@@ -973,7 +983,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
         <section className="dcc-col dcc-plan" aria-label="Deal plan">
           <CriticalDates dates={view.stand.dates} />
           <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
-          <Stand view={view} ports={ports} />
+          <Stand view={view} ports={ports} phaseKey={selected} />
           {ports.mailReview && <MailChanges deal={input.deal.id} port={ports.mailReview} canSave={view.canSave} />}
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}

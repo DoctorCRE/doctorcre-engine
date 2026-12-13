@@ -47,7 +47,7 @@ export function threadHtml({ visibleTo, messages }: Thread) {
       <label for="deal-portal-message-body">Send client message</label>
       <p class="deal-client-portal-audience">Visible to: ${audience}</p>
       <textarea id="deal-portal-message-body" name="body" rows="3" required></textarea>
-      <button class="btn btn-primary" type="submit"${visibleTo.length ? "" : " disabled"}>Send to client</button>
+      <button class="btn" type="submit"${visibleTo.length ? "" : " disabled"}>Send to client</button>
     </form>
     <p role="status" class="deal-client-portal-status"></p>
   </section>`;

@@ -268,7 +268,7 @@ export function DealDocumentUpload(
           </select>
         </label>
       )}
-      <button className="btn btn-primary" type="submit" disabled={busy}>
+      <button className={fileName && kind ? "btn btn-primary" : "btn"} type="submit" disabled={busy}>
         Upload to this deal
       </button>
       <p role="status">{message}</p>

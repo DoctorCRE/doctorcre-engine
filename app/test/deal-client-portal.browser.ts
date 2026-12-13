@@ -758,7 +758,7 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   await property.waitFor();
   assert.equal(await property.evaluate((node) => node.childElementCount), 0);
   await review.getByText("love · Example saved note", { exact: true }).waitFor();
-  await review.getByRole("button", { name: "Matches", exact: true }).click();
+  await review.getByRole("button", { name: "Confirm match and publish", exact: true }).click();
   await review.getByRole("status").getByText("Website published in the client portal.").waitFor();
   assert.deepEqual(parityApprovals, [{ decision: "matches" }]);
 });

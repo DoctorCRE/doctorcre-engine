@@ -153,8 +153,6 @@ const FILTERS = [
   ["changes", "Changes"],
 ] as const;
 type ActivityFilter = (typeof FILTERS)[number][0];
-// A phone's filter strip shows the leading word; the rest stays for screen readers and wider screens.
-const SHORT_FILTERS = new Map<ActivityFilter, string>([["calls", "Calls"]]);
 const EMPTY_LINE = new Map<ActivityFilter, string>([
   ["emails", "No emails."],
   ["notes", "No notes."],
@@ -753,13 +751,10 @@ export function renderDealActivity(document: Document, detail: unknown, options:
         { class: "chip-bar", role: "group", "aria-label": "Activity filter" },
         FILTERS.map(([id, label]) => {
           const count = items.filter((item) => item.filter === id).length;
-          const short = SHORT_FILTERS.get(id);
           return el(
             "button",
             { type: "button", class: "chip", "data-activity-filter": id, "aria-pressed": selected === id },
-            short
-              ? el("span", null, short, el("span", { class: "activity-chip-rest" }, label.slice(short.length)))
-              : label,
+            label,
             count ? el("span", { class: "v2-count", "aria-hidden": "true" }, String(count)) : null,
           );
         }),

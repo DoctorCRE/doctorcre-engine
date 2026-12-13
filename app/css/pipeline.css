@@ -581,7 +581,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 #panelTitle:focus { outline: none; }
 /* The deal's name is the page title, beside the way back to Deals. */
 .workspace-open .deal-crumb h1 { min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
-#previewDealPortal { flex: none; white-space: nowrap; font-size: var(--font-size-body); }
+#previewDealPortal { flex: none; white-space: nowrap; font-size: var(--font-size-body); box-shadow: inset 0 0 0 1px var(--line-2); }
 #previewDealPortal:focus-visible { outline-offset: -2px; }
 #previewDealPortal .portal-short { display: none; }
 @media (max-width: 650px) {
@@ -643,7 +643,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   #workspaceTabs { gap: 2px; }
   #workspaceTabs .workspace-tab { padding-inline: 6px; }
   #workspaceFacts { flex: 0 1 auto; overflow-x: clip; }
-  .workspace-facts { --facts-gap: var(--space-1); }
+  .workspace-facts { --facts-gap: var(--space-1); margin-inline-start: 0; }
   .workspace-facts > div:not([data-fact-tag], .workspace-client, .workspace-market) { flex-shrink: 0; }
   html:not([data-deal-doc-panel]) .workspace-facts > div:not([data-fact-tag], .workspace-client) + div:not([data-fact-tag], .workspace-client)::before {
     content: "·" / ""; margin-inline-end: var(--facts-gap); color: var(--fg-3);
@@ -652,8 +652,8 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
     content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 16px; background-color: var(--line-1);
   }
   /* Keep the signing date whole and leave room to identify a separate client. */
-  #workspaceStatus { flex-shrink: 0; }
-  #workspaceStatus .deal-plan-signing-link { padding-inline-end: var(--space-2); white-space: nowrap; }
+  #workspaceStatus { flex-shrink: 0; margin-inline-start: auto; }
+  #workspaceStatus .deal-plan-signing-link { padding-inline-end: 0; white-space: nowrap; }
   .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(7.5rem, 100%); }
 }
 @media (min-width: 1200px) and (max-width: 1279px) {
@@ -718,22 +718,39 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-open .deal-crumb h1 { flex: 1; }
   #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: flex-start; }
   #workspaceFacts { overflow: clip; overflow-clip-margin: var(--space-1); }
-  .workspace-facts { --facts-gap: var(--space-3); row-gap: var(--space-1); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .workspace-facts { --facts-gap: var(--space-2); row-gap: 2px; inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .workspace-facts > div { position: relative; }
+  .workspace-facts > div[data-fact-tag] { order: -1; }
+  .workspace-facts > div:not([data-fact-tag]) { order: 1; }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   .workspace-facts [data-fact-tag] dd { padding-block: 1px; line-height: var(--line-height-small); }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
-  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); scroll-padding-inline-start: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
+  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); padding-block-end: 4px; scroll-padding-inline: var(--space-5); scroll-snap-type: x proximity; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
   .workspace-facts > div:not([data-fact-tag], .workspace-client) + div:not([data-fact-tag], .workspace-client)::before {
     content: "·" / ""; position: absolute; inset-block: 0; inset-inline-end: 100%; display: grid; place-items: center;
     inline-size: var(--facts-gap); color: var(--fg-3);
   }
-  #workspaceTabs .workspace-tab { min-block-size: var(--touch); padding-inline: 5px; }
+  #workspaceTabs .workspace-tab { min-block-size: var(--touch); padding-inline: 5px; scroll-snap-align: start; }
+  #workspaceTabs::before {
+    content: "‹" / "";
+    position: sticky;
+    inset-inline-start: calc(-1 * var(--space-3));
+    z-index: 1;
+    display: none;
+    flex: none;
+    place-items: center;
+    inline-size: var(--space-5);
+    margin-inline-end: calc(-1 * var(--space-5));
+    background-color: var(--bg-sheet);
+    color: var(--fg-3);
+    pointer-events: none;
+  }
   #workspaceTabs::after {
     content: "›" / "";
     position: sticky;
     inset-inline-end: 0;
+    z-index: 1;
     display: none;
     flex: none;
     place-items: center;
@@ -742,6 +759,9 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
     background-color: var(--bg-sheet);
     color: var(--fg-3);
     pointer-events: none;
+  }
+  @container scroll-state(scrollable: inline-start) {
+    #workspaceTabs::before { display: grid; }
   }
   @container scroll-state(scrollable: inline-end) {
     #workspaceTabs::after { display: grid; }
@@ -766,6 +786,10 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   /* A two-line deal name keeps the same top and bottom inset as a one-line title elsewhere. */
   :root:has(> body.workspace-open) { --mobile-topbar-height: 68px; }
   .workspace-open .app-layout-topbar { position: sticky; top: 0; z-index: 71; padding-inline-start: var(--space-3); }
+  .workspace-open .app-layout-topbar:has(#previewDealPortal:not([hidden])) { gap: 0; }
+  .workspace-open .app-layout-topbar:has(#previewDealPortal:not([hidden])) #appActionsSlot { gap: 0; }
+  .workspace-open .app-layout-topbar:has(#previewDealPortal:not([hidden])) .deal-crumb { gap: 0; }
+  .workspace-open .app-layout-topbar:has(#previewDealPortal:not([hidden])) #panelClose { margin-inline-end: -14px; }
   .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-title); line-height: 1.2; white-space: normal; max-block-size: 48px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-small); max-block-size: 3lh; -webkit-line-clamp: 3; line-clamp: 3; letter-spacing: var(--tracking-title); }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }

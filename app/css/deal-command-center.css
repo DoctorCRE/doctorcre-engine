@@ -12,20 +12,22 @@
 @media (hover: hover) { :is(.dcc-link, .dcc-back, .dcc-more, .dcc-disclose):hover { color: var(--fg-1); } }
 
 
-.dcc-body { --dcc-rail: calc((100% - var(--space-3)) * 0.35); display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--dcc-rail); gap: var(--space-3); min-height: 0; }
+.dcc-body { --dcc-gap: var(--space-3); --dcc-rail: calc((100% - var(--dcc-gap)) * 0.35); display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--dcc-rail); gap: var(--dcc-gap); min-height: 0; }
+@media (min-width: 1280px) { .dcc-body { --dcc-gap: var(--space-5); } }
 /* A laptop shorter than the design scrolls a column inside itself rather than cutting off its last panel. */
 .dcc-col { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding-block-end: var(--space-2); overflow: hidden auto; scroll-padding-block: var(--space-2); scrollbar-width: thin; }
 .dcc-col > * { flex: none; }
 .dcc-col:where(aside) { gap: var(--space-5); padding-block-end: 0; }
 aside.dcc-col > .dcc-panel { padding-block: 0; }
 aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
+aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 /* Anchor the seam to the body because a sticky seam in the plan grid would stay in its last row. */
 @media (min-width: 901px) {
   .dcc-body { position: relative; }
-  .dcc-body::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-3) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
+  .dcc-body::before { content: ""; position: absolute; inset-block: calc(-1 * var(--space-2)) 0; inset-inline-end: calc(var(--dcc-rail) + var(--dcc-gap) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
   .dcc-col { container-type: scroll-state; scrollbar-color: var(--line-2) transparent; }
   .dcc-col::after { content: ""; position: absolute; bottom: 0; z-index: 1; display: none; border-block-start: 1px solid var(--fg-3); pointer-events: none; }
-  .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-3)); }
+  .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--dcc-gap)); }
   .dcc-col:not(.dcc-plan)::after { inset-inline: calc(100% - var(--dcc-rail)) 0; }
   @container scroll-state(scrollable: bottom) {
     .dcc-col::after { display: block; }
@@ -38,17 +40,17 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 
 .dcc-track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); padding: 6px; border-radius: var(--radius-3); background: var(--bg-sheet); }
 .dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
-.dcc-phase:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
+.dcc-phase:hover:where(:not([aria-selected="true"])) { background: var(--hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, var(--line-2)); }
 .dcc .dcc-track > .dcc-phase:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 :is(.dcc-offer, .dcc-phase):is(:hover, :active) { --fg-3: var(--fg-2); }
-.dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring); }
-.dcc-phase[aria-selected="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); --fg-3: var(--fg-2); }
-/* The deal's own phase is tinted and outlined in its phase colour, so it reads at a glance in either theme. */
-.dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dcc-phase) 55%, var(--bg-sheet)); --fg-3: var(--fg-2); }
-.dcc-phase[data-state="active"][aria-selected="true"] { box-shadow: inset 0 0 0 1.5px var(--dcc-phase); }
+.dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1.5px var(--fg-3); }
+.dcc-phase[aria-selected="true"] { background: var(--bg-raised); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); --fg-3: var(--fg-2); }
+/* The deal's own phase keeps a calm tint when viewing another phase so only the selected tile is boxed. */
+.dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 6%, var(--bg-sheet)); box-shadow: none; --fg-3: var(--fg-2); }
+.dcc-phase[data-state="active"][aria-selected="true"] { background: color-mix(in srgb, var(--dcc-phase) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--dcc-phase); }
 @media (hover: hover) {
-  .dcc-phase[aria-selected="true"]:not([data-state="active"]):hover { background: color-mix(in srgb, var(--fg-1) 4%, var(--selected)); }
-  .dcc-phase[data-state="active"]:hover { background: color-mix(in srgb, var(--dcc-phase) 20%, var(--bg-sheet)); }
+  .dcc-phase[aria-selected="true"]:not([data-state="active"]):hover { background: color-mix(in srgb, var(--fg-1) 4%, var(--bg-raised)); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); }
+  .dcc-phase[data-state="active"]:hover { background: color-mix(in srgb, var(--dcc-phase) 18%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dcc-phase) 40%, var(--bg-sheet)); }
 }
 .dcc-phase[aria-selected="true"]:not([data-state="active"]):active { background: var(--pressed); box-shadow: inset 0 0 0 1.5px var(--ring); }
 .dcc-phase[data-state="active"]:active { background: color-mix(in srgb, var(--dcc-phase) 26%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--dcc-phase) 55%, var(--fg-1)); }
@@ -79,8 +81,19 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-plan > .dcc-track > .dcc-phase[data-state="active"] {
     min-inline-size: max-content;
   }
-  .dcc-plan:has(> .dcc-dates) > .dcc-stand { grid-column: 1; grid-row: 2; padding-inline-end: var(--space-3); border-start-end-radius: 0; border-end-end-radius: 0; }
-  .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: var(--space-3) var(--space-2) 10px 0; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
+  .dcc-plan:has(> .dcc-dates) > .dcc-stand { grid-column: 1; grid-row: 2; padding-inline: 0 var(--space-5); border-start-end-radius: 0; border-end-end-radius: 0; }
+  .dcc-plan > .dcc-panel { padding-inline: 0; }
+  .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: var(--space-3) 0 10px; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
+  aside.dcc-col > .dcc-panel { padding-inline: 0; }
+}
+@media (min-width: 901px) and (max-height: 700px) {
+  .dcc { gap: var(--space-1); }
+  .dcc-plan { row-gap: var(--space-1); }
+  .dcc-panel { padding-block: var(--space-2); }
+  .dcc-plan > .dcc-dates { padding-block: var(--space-2) 6px; }
+  aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-2); }
+  aside.dcc-col .dcc-quick-grid { gap: 4px; }
+  aside.dcc-col .dcc-contact { padding: 2px 0; }
 }
 /* Owner and due date share the title row so Next move and the actions can use the width below. */
 @media (min-width: 901px) {
@@ -100,15 +113,20 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-vitals dt { color: var(--fg-3); }
 .dcc-vitals dd { margin: 0; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 /* Labelled shorthand lines; each stays on one line so the screen never grows, and the full text shows on hover. */
-.dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px var(--space-3); margin: 2px 0 0; line-height: 1.4; }
+@keyframes dccLineReveal {
+  from { opacity: 0.78; transform: none; }
+  to { opacity: 1; transform: none; }
+}
+.dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 2px 0 0; line-height: 1.4; }
 .dcc-lines > div { display: contents; }
+.dcc-lines > div:has(ul) > :is(dt, dd) { animation: dccLineReveal var(--duration-hover) var(--ease-out); }
 .dcc-lines dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: 1.6; white-space: nowrap; }
 .dcc-lines dd { min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.dcc-lines ul { margin: 0; padding: 0; list-style: none; }
-.dcc-lines li { display: flex; align-items: first baseline; gap: var(--space-3); min-width: 0; }
+.dcc-lines ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.dcc-lines li { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
 .dcc-next-title { flex: 0 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; text-wrap: pretty; }
 .dcc-lines li:first-child .dcc-next-title { font-weight: var(--font-weight-medium); }
-.dcc-next-who { flex: none; margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
+.dcc-next-who { flex: none; margin-inline-start: auto; padding-block-start: 2px; color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-next-who:is([data-soon], [data-overdue]) { display: inline-flex; align-items: center; gap: 6px; }
 :is(.dcc-next-who, .dcc-due)[data-soon] {
   --tag-mark: var(--warn);
@@ -133,9 +151,9 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 /* A note or context line takes a second line before it loses its end. */
 .dcc-lines dd:not(:has(ul)) { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dcc-issues { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
-.dcc-issues li { max-width: 100%; overflow: hidden; padding: 1px var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--warn-ink) 12%, var(--bg-sheet)); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
-.dcc-issues li[data-overdue] { background: color-mix(in srgb, var(--danger) 16%, var(--bg-sheet)); color: var(--danger-ink); }
-.dcc-issues li::before { content: ""; display: inline-block; inline-size: 8px; block-size: 8px; margin-inline-end: 6px; vertical-align: middle; background-color: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.dcc-issues li { display: inline-flex; align-items: center; gap: 6px; min-block-size: 26px; max-width: 100%; overflow: hidden; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: color-mix(in srgb, var(--warn) 12%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 44%, var(--line-2)); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+.dcc-issues li[data-overdue] { background: color-mix(in srgb, var(--danger) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 48%, var(--line-2)); color: var(--danger-ink); }
+.dcc-issues li::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; margin-inline: 3px; background-color: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .dcc-issues li[data-overdue]::before { background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 /* Waiting on, ball in court and suggestions share one line; the waiting reason gives way first. */
 .dcc-stand-meta { display: flex; align-items: center; gap: 6px var(--space-2); min-width: 0; margin-block-start: 6px; }
@@ -143,7 +161,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-stand-meta > * { flex: none; }
 .dcc-stand-meta > .dcc-court:first-child { flex: 0 1 auto; }
 .dcc-fresh { white-space: nowrap; }
-.dcc-court { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
+.dcc-court { display: inline-flex; align-items: center; gap: 6px; min-block-size: 26px; max-width: 100%; min-width: 0; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 .dcc-court b { color: var(--fg-1); }
 .dcc-court .dcc-icon { color: var(--hold-ink); }
 .dcc-court-copy { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -177,7 +195,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-mark .dcc-icon { width: 10px; height: 10px; color: var(--bg-sheet); }
 .dcc-step[data-state="done"] .dcc-mark, .dcc-step-summary .dcc-mark { border-color: var(--ok); background: var(--ok); }
 .dcc-step[data-state="done"] .dcc-step-title { color: var(--fg-2); }
-.dcc-step[data-state="active"] { align-items: start; margin: 0; padding-block: var(--space-2); border-block-start: 0; background: var(--bg-raised); }
+.dcc-step[data-state="active"] { align-items: start; margin: 0; padding-block: var(--space-2); border-block-start: 0; background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
 :root[data-theme="light"] .dcc-step[data-state="active"] { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); }
 .dcc-step[data-state="active"] + .dcc-step { border-block-start: 0; }
 .dcc-step[data-state="active"] .dcc-mark { margin-block-start: 2px; border: 2px solid var(--dcc-phase); }
@@ -194,6 +212,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-next dd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; white-space: normal; overflow-wrap: break-word; text-wrap: pretty; }
 .dcc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-start: var(--space-2); }
 .dcc-actions .btn { padding-inline: var(--space-3); }
+.dcc-actions .btn:not(.btn-primary), .dcc-ask .btn { border-color: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet)); }
 .dcc-later { display: block; margin: 0; padding: 3px var(--space-2) 0 40px; border: 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); cursor: pointer; }
 @media (hover: hover) { .dcc-later:hover { color: var(--fg-1); text-decoration: underline; } }
 /* The playbook heading opens every phase's steps. */
@@ -237,7 +256,8 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-offer:disabled { cursor: default; }
 .dcc-offer[data-tag="active"], .dcc-offer[data-tag="accepted"] { box-shadow: inset 0 0 0 1px var(--line-2); }
 @media (hover: hover) { .dcc-offer:not(:disabled):hover { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover); } }
-.dcc-offer:not(:disabled):active { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
+.dcc-offer:not(:disabled):active { background: color-mix(in srgb, var(--fg-1) 12%, var(--bg-raised)); box-shadow: inset 0 0 0 1.5px var(--fg-3); }
+:root[data-theme="light"] .dcc-offer:not(:disabled):active { background: var(--pressed); }
 .dcc-offer-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-2); min-width: 0; }
 .dcc-offer-top > .dcc-strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-offer-top > .dcc-big { grid-column: 2; grid-row: 1; white-space: nowrap; }
@@ -264,10 +284,11 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 #dealPane .dcc-ask { margin-block-start: var(--space-4); }
 .dcc-ask { --dcc-ask-button: 4.5rem; --dcc-ask-row: 32px; grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
-.dcc-ask label { color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+.dcc-ask label { display: flex; align-items: baseline; gap: var(--space-2); margin-block-end: 2px; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+.dcc-ask-title { color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: 1.2; }
 .dcc-ask-row { display: grid; min-width: 0; }
 .dcc-ask-row > * { grid-area: 1 / 1; }
-.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(1lh + var(--dcc-ask-row) + 16px); max-block-size: calc(4lh + var(--dcc-ask-row) + 16px); padding: 6px 10px calc(var(--dcc-ask-row) + 10px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
+.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(1lh + var(--dcc-ask-row) + 10px); max-block-size: calc(4lh + var(--dcc-ask-row) + 10px); padding: 6px 8px calc(var(--dcc-ask-row) + 4px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; text-wrap: pretty; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
 .dcc-ask textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .dcc-ask .btn { display: inline-flex; align-items: center; justify-self: end; align-self: end; justify-content: center; gap: 6px; inline-size: var(--dcc-ask-button); height: var(--dcc-ask-row); min-height: 0; margin: 5px; padding-inline: var(--space-3); }
 @container dcc-quick (width < 360px) {
@@ -276,7 +297,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 @container dcc-quick (min-width: 360px) {
   .dcc-quick-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .dcc-quick-grid > .dcc-chip { grid-column: span 2; }
-  .dcc-quick-grid:has(> .dcc-chip:nth-child(6):last-child) > .dcc-chip:nth-child(n+5) { grid-column: span 3; }
+  .dcc-quick-grid:has(> .dcc-chip:nth-child(6):last-child) > .dcc-chip:nth-child(n+5) { grid-column: span 3; margin-block-start: 6px; background: var(--bg-sheet); box-shadow: inset 0 0 0 1px var(--line-2); }
 }
 .dcc-chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; min-inline-size: 0; overflow: hidden; padding: 0 10px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 @media (hover: hover) { .dcc-chip:hover { background: var(--bg-overlay); } }
@@ -292,7 +313,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 @media (hover: hover) { .dcc-way:hover { background: var(--bg-raised); color: var(--fg-1); } }
 .dcc-more { display: block; width: 100%; margin-block-start: 2px; padding: 4px 0 0; border-block-start: 1px solid var(--line-1); text-align: start; }
 .dcc-imported-notes { display: inline-flex; align-items: center; gap: 4px; }
-.dcc-touch li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); padding: var(--space-1) 0; }
+.dcc-touch li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); padding: 3px 0; }
 .dcc-touch li + li { border-block-start: 1px solid var(--line-1); }
 .dcc-touch .dcc-icon { width: 14px; height: 14px; margin-block-start: 3px; color: var(--fg-2); }
 .dcc-touch-text { display: -webkit-box; overflow: hidden; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -368,29 +389,50 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   }
   .dcc-phase-meta > .dcc-phase-part { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .dcc-phase-sep { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .dcc-date { padding-inline: var(--space-2); }
+  .dcc-date { padding: 4px var(--space-2); }
   .dcc-stand, .dcc-playbook { padding-block: 0; }
-  .dcc-stand-head { row-gap: var(--space-1); }
-  .dcc-dates { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
+  .dcc-col { gap: var(--space-3); }
+  .dcc-col.dcc-plan { gap: 10px; }
+  .dcc-track { gap: 6px; }
+  .dcc-phase { padding-block: 5px; }
+  .dcc-stand-head { row-gap: 2px; margin-block-end: 2px; }
+  .dcc-lines { row-gap: 2px; }
+  .dcc-dates { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 4px; }
   .dcc-date { inline-size: auto; }
   /* The phone sheet scrolls, so a note reads whole with its date. */
   .dcc-lines dd:not(:has(ul)) { display: block; -webkit-line-clamp: none; }
   .dcc-offers { grid-template-columns: minmax(0, 1fr); }
   .dcc-popover { min-width: min(320px, calc(100vw - 32px)); }
   .dcc-panel-head { flex-wrap: wrap; row-gap: 2px; }
+  .dcc .dcc-playbook > .dcc-panel-head { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px var(--space-2); margin-block-end: var(--space-1); }
+  .dcc .dcc-playbook > .dcc-panel-head > .dcc-caption { display: inline-flex; align-items: center; flex: none; white-space: nowrap; }
+  .dcc .dcc-playbook .dcc-meter { width: 40px; margin-inline-start: 6px; }
+  /* Lead mobile playbook with the active step so an overdue action is visible above the fold before completed history. */
+  .dcc-playbook .dcc-steps { display: flex; flex-direction: column; }
+  .dcc-playbook .dcc-steps > li[data-state="active"] { order: 0; }
+  .dcc-playbook .dcc-steps > li:has(> .dcc-step-summary) { order: 1; border-block-start: 1px solid var(--line-1); }
+  .dcc-playbook .dcc-steps > li:not([data-state="active"]):not(:has(> .dcc-step-summary)) { order: 2; }
   .dcc-empty-tabs { flex: 1 1 100%; flex-wrap: wrap; margin-inline-start: 0; }
   :is(.dcc-link, .dcc-back) { white-space: nowrap; }
   .dcc-step[data-state="active"] { grid-template-columns: 20px minmax(0, 1fr); }
   .dcc-step[data-state="active"] > .dcc-due { grid-column: 2; justify-content: flex-start; text-align: start; }
+  .dcc-playbook .dcc-step[data-state="active"] { row-gap: 2px; }
+  .dcc-playbook .dcc-step[data-state="active"] > .dcc-mark { grid-column: 1; grid-row: 2; }
+  .dcc-playbook .dcc-step[data-state="active"] > .dcc-due { grid-row: 1; }
+  .dcc-playbook .dcc-step[data-state="active"] > div { grid-column: 2; grid-row: 2; }
   .dcc-next { grid-template-columns: minmax(0, 1fr); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
+  .dcc-issues li { align-items: flex-start; box-sizing: border-box; inline-size: 100%; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); white-space: normal; }
+  .dcc-issues li::before { margin-block-start: 4px; }
   .dcc-stand-meta { flex-wrap: wrap; }
-  .dcc-court { align-items: start; border-radius: var(--radius-2); white-space: normal; }
-  .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 3px; }
-  .dcc-court-copy { overflow: visible; }
+  .dcc-stand-meta > .dcc-court:first-child { flex: 1 1 100%; }
+  .dcc-court { align-items: flex-start; box-sizing: border-box; inline-size: 100%; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); line-height: var(--line-height-small); white-space: normal; }
+  .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 2px; }
+  .dcc-court-copy { display: grid; gap: 2px; overflow: visible; }
+  .dcc-court-sep { display: none; }
   .dcc-next dd { white-space: normal; }
-  .dcc-lines dd { white-space: normal; }
+  .dcc-lines dd { min-width: 0; max-width: 100%; font-size: var(--font-size-small); white-space: normal; overflow-wrap: anywhere; }
   /* Each step is its title, then who and when beneath it, with room between steps. */
   .dcc-lines li { display: grid; gap: 0; }
   .dcc-lines li + li { margin-block-start: var(--space-2); }
@@ -404,7 +446,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn, .dcc-open { min-block-size: 44px; }
   .dcc-way { inline-size: 44px; block-size: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; animation: none !important; } }
 
 .dcc-mail-change { overflow-wrap: anywhere; }
 .dcc-mail-change blockquote { margin: var(--space-3) 0; padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-2); }

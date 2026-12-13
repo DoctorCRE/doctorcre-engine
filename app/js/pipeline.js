@@ -1209,7 +1209,10 @@ function applyBoardSnapshot(board, { ticket }) {
     return;
   }
   syncUpdateForm();
-  if (!previousActor && state.panelDetail) mountDealSharedNote(state.panelDetail);
+  if (!previousActor && state.panelDetail) {
+    mountDealSharedNote(state.panelDetail);
+    renderPlan(state.panelDetail);
+  }
   if (!previousPanelRow && state.panelDetail && state.deals.has(state.panelDeal)) {
     const template = document.createElement('div'); template.replaceChildren(fragment(workspaceHtml(state.panelDetail)));
     for (const section of ['path', 'board-controls', 'prospect']) {
@@ -2790,6 +2793,15 @@ function filedDocumentsHtml(documents) {
   return documents.length ? el("ul", { "class": "deal-document-list", "data-document-list": scope, "data-document-view": documentView(scope) },
     documents.map(file => {
     const version = `Version ${file.version}`;
+    const stamped = file.prepared_at ? sourceTime(file.prepared_at).replace(/\s+(AM|PM)\b/g, '\u00A0$1') : '';
+    const comma = stamped.lastIndexOf(', ');
+    const meta = comma > 0
+      ? [
+          el("span", { "class": "deal-doc-meta-date" }, `${version} · ${stamped.slice(0, comma)}`),
+          el("span", { "class": "deal-doc-meta-sep" }, ", "),
+          el("span", { "class": "deal-doc-meta-time" }, stamped.slice(comma + 2)),
+        ]
+      : [version, stamped ? ` · ${stamped}` : ''];
     return el("li", null,
         documentThumb(document, file.name, file.thumbnail_url),
         el("h3", null,
@@ -2797,7 +2809,7 @@ function filedDocumentsHtml(documents) {
             file.name,
           ),
         ),
-        el("p", null, version, file.prepared_at ? ` · ${sourceTime(file.prepared_at)}` : ''),
+        el("p", { "class": "deal-doc-meta" }, ...meta),
         el("button", { "class": "btn", "type": "button", "data-open-document-text": file.id, "data-detail-focus": `text-${file.id}`, "aria-label": `Open text for ${file.name}, ${version}` },
           "Open text",
         ),

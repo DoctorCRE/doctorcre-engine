@@ -101,46 +101,152 @@ function subscribeListPlan(change: () => void) {
   return () => media.removeEventListener("change", change);
 }
 
+function mobileDateRange(row: TimelineRow, start: string | null, day: string | null, today: string) {
+  if (start && day && start !== day && (row.kind === "todo" || row.kind === "step") && row.state === "done") {
+    return `${dayText(start, today)}–${dayText(day, today)}`;
+  }
+  const prefix = start && start !== day ? `From ${dayText(start, today)} · ` : "";
+  return `${prefix}${row.when ?? (start ? "No end date recorded" : "No date recorded")}`;
+}
+
+function PlanDateItems({
+  rows,
+  today,
+  opened,
+  open,
+  detail,
+  label,
+}: {
+  rows: TimelineRow[];
+  today: string;
+  opened: string | undefined;
+  open: (id: string) => void;
+  detail: ReactNode;
+  label?: string;
+}) {
+  const startOf = (row: TimelineRow) => ("start" in row ? row.start : null);
+  const sortDay = (row: TimelineRow) => rowDay(row) ?? startOf(row) ?? "9999";
+  const sorted = [...rows].sort((a, b) => sortDay(a).localeCompare(sortDay(b)));
+  const items = rowsUnderMilestones(sorted).map((row) => ({ row, start: startOf(row), day: rowDay(row) }));
+  return (
+    <ul className="deal-plan-items" aria-label={label}>
+      {items.map(({ row, start, day }) => {
+        const late = row.kind === "step" && row.state === "open" && row.due < today;
+        const dateLabel = late
+          ? `Overdue · ${row.when ?? dayText(row.due, today)}`
+          : mobileDateRange(row, start, day, today);
+        return (
+          <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
+            <button
+              type="button"
+              data-plan-item={row.id}
+              aria-expanded={opened === row.id}
+              onClick={() => open(row.id)}
+            >
+              {late ? (
+                <span className="timeline-glyph" aria-hidden="true">
+                  <span className="timeline-alert">!</span>
+                </span>
+              ) : (
+                <RowGlyph
+                  row={row}
+                  owner={false}
+                  tone={row.kind === "date" ? dateTone(row, dayOf(today)) : undefined}
+                />
+              )}
+              {row.name}
+            </button>
+            <div className="deal-plan-item-meta">
+              <span>
+                {PHASES[row.phase]}
+                {row.kind === "step" && ` · ${row.owner}`}
+              </span>
+              <span data-tone={late ? "late" : row.kind === "todo" && row.proofConflict ? "soon" : undefined}>
+                {dateLabel}
+              </span>
+            </div>
+            {opened === row.id && detail}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function PlanDateList({
   groups,
   today,
   opened,
   open,
   detail,
+  folds,
+  onToggleFold,
+  filtered,
 }: {
   groups: TimelineGroup[];
   today: string;
   opened: string | undefined;
   open: (id: string) => void;
   detail: ReactNode;
+  folds: Record<string, boolean>;
+  onToggleFold: (id: string) => void;
+  filtered: boolean;
 }) {
-  const startOf = (row: TimelineRow) => ("start" in row ? row.start : null);
-  const sortDay = (row: TimelineRow) => rowDay(row) ?? startOf(row) ?? "9999";
-  const rows = groups.flatMap((group) => group.rows).sort((a, b) => sortDay(a).localeCompare(sortDay(b)));
-  const items = rowsUnderMilestones(rows).map((row) => ({ row, start: startOf(row), day: rowDay(row) }));
-  if (!items.length) return <p role="status">No matching items</p>;
+  const isCompletedEarlierPhase = (group: TimelineGroup) =>
+    Boolean(
+      group.startsFolded &&
+        group.done &&
+        group.rows.length > 0 &&
+        group.rows.every((row) => row.kind !== "date" && (row.state === "done" || row.state === "checked")),
+    );
+  const completedCandidates = filtered ? [] : groups.filter(isCompletedEarlierPhase);
+  const openCandidates = filtered ? groups : groups.filter((group) => !isCompletedEarlierPhase(group));
+  const canFoldCompleted = completedCandidates.length > 0 && openCandidates.some((group) => group.rows.length > 0);
+  const completedGroups = canFoldCompleted ? completedCandidates : [];
+  const openGroups = canFoldCompleted ? openCandidates : groups;
+  const openRows = openGroups.flatMap((group) => group.rows);
+  if (!completedGroups.length && !openRows.length) return <p role="status">No matching items</p>;
   return (
-    <ul className="deal-plan-items" aria-label="Plan items">
-      {items.map(({ row, start, day }) => (
-        <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
-          <button type="button" data-plan-item={row.id} aria-expanded={opened === row.id} onClick={() => open(row.id)}>
-            <RowGlyph row={row} owner={false} />
-            {row.name}
-          </button>
-          <div className="deal-plan-item-meta">
-            <span>
-              {PHASES[row.phase]}
-              {row.kind === "step" && ` · ${row.owner}`}
-            </span>
-            <span data-tone={row.kind === "todo" && row.proofConflict ? "soon" : undefined}>
-              {start && start !== day && `From ${dayText(start, today)} · `}
-              {row.when ?? (start ? "No end date recorded" : "No date recorded")}
-            </span>
-          </div>
-          {opened === row.id && detail}
-        </li>
-      ))}
-    </ul>
+    <>
+      {completedGroups.length > 0 && (
+        <div className="deal-plan-completed-phases">
+          {completedGroups.map((group) => {
+            const collapsed = folds[group.id] ?? group.startsFolded;
+            return (
+              <section key={group.id} className="deal-plan-phase-fold" data-phase={group.id}>
+                <button
+                  type="button"
+                  className="deal-plan-phase-toggle"
+                  aria-expanded={!collapsed}
+                  onClick={() => onToggleFold(group.id)}
+                >
+                  <svg className="timeline-chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M6 4l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span className="deal-plan-phase-name">{group.name}</span>
+                  {group.count && (
+                    <span className="deal-plan-phase-count">
+                      <span>{group.count}</span>
+                      {group.done && (
+                        <span className="deal-plan-phase-done" aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </button>
+                {!collapsed && (
+                  <PlanDateItems rows={[...group.rows]} today={today} opened={opened} open={open} detail={detail} />
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+      {openRows.length > 0 && (
+        <PlanDateItems rows={openRows} today={today} opened={opened} open={open} detail={detail} label="Plan items" />
+      )}
+    </>
   );
 }
 
@@ -220,7 +326,7 @@ function PlanScreen(props: Inputs) {
   const restoreOnClose = useRef(false);
   const foldKey = props.mode === "plan" ? `deal-${props.deal}` : "deals";
   const phaseFolds = useTimelineFolds(foldKey);
-  const [folds] = phaseFolds;
+  const [folds, setFolds] = phaseFolds;
   const [preview, setPreview] = useState<Change | null>(null);
   const [status, setStatus] = useState("");
   const [undo, setUndo] = useState<Undo>();
@@ -309,7 +415,7 @@ function PlanScreen(props: Inputs) {
           plan.stale?.phase === span.phase
             ? `${plan.stale.days} days in ${PHASES[span.phase]}`
             : todos.length
-              ? `${completed} of ${todos.length}`
+              ? `${completed} of ${todos.length} to-do${todos.length === 1 ? "" : "s"}`
               : "Nothing listed",
         startsFolded: folded,
         done: folded && todos.length > 0 && completed === todos.length,
@@ -323,7 +429,20 @@ function PlanScreen(props: Inputs) {
           row.on >= today &&
           rows.some((item) => item.id === row.id)
         ) {
-          milestones.push({ group: span.phase, row: row.id, day: row.on, label: row.label });
+          milestones.push({
+            group: span.phase,
+            row: row.id,
+            day: row.on,
+            label: row.label,
+            tone: dateTone(
+              {
+                atRisk: row.at_risk,
+                day: row.on,
+                state: row.status === "proposed" ? "proposed" : "confirmed",
+              },
+              dayOf(today),
+            ),
+          });
         }
     }
     links.push(...forwardLinks(chartLinks(plan.arrows, plan.rows), rowsById));
@@ -489,7 +608,7 @@ function PlanScreen(props: Inputs) {
             onChange={(event) => setFilter(event.currentTarget.value)}
           />
           <fieldset aria-label="Step owner">
-            {["", "dell", "joe"].map((slug) => (
+            {["", "joe", "dell"].map((slug) => (
               <button type="button" key={slug} aria-pressed={owner === slug} onClick={() => setOwner(slug)}>
                 {partner(slug) ?? "Both"}
               </button>
@@ -974,7 +1093,7 @@ function PlanScreen(props: Inputs) {
     <span className="deal-plan-legend">
       <span>Recorded</span>
       <span data-key="expected">{board && <i aria-hidden="true" />}Expected</span>
-      {board && <span data-key="milestone">Milestone</span>}
+      <span data-key="milestone">Milestone</span>
       <span data-key="soon">Due within 7 days</span>
       <span data-key="late">At risk</span>
       {board && (
@@ -998,7 +1117,21 @@ function PlanScreen(props: Inputs) {
         {auxiliary}
         {gap}
         {review}
-        <PlanDateList groups={groups} today={today} opened={selected?.id} open={openItem} detail={detail} />
+        <PlanDateList
+          groups={groups}
+          today={today}
+          opened={selected?.id}
+          open={openItem}
+          detail={detail}
+          folds={folds}
+          filtered={Boolean(filter || view || owner || recorded)}
+          onToggleFold={(id) =>
+            setFolds((prev) => ({
+              ...prev,
+              [id]: !(prev[id] ?? groups.find((group) => group.id === id)?.startsFolded ?? false),
+            }))
+          }
+        />
       </div>
     );
   return (
@@ -1006,7 +1139,7 @@ function PlanScreen(props: Inputs) {
       {planStatus}
       <aside className="deal-plan-list">
         {review}
-        <h3>Milestones</h3>
+        <h2>Milestones</h2>
         <ul>
           {milestones
             .sort((a, b) => a.day.localeCompare(b.day))
@@ -1018,7 +1151,7 @@ function PlanScreen(props: Inputs) {
                   onClick={() => setReveal({ ...item, ...(board ? {} : { fit: "milestone" }) })}
                   aria-pressed={reveal?.group === item.group && reveal.row === item.row && reveal.day === item.day}
                 >
-                  <i data-tone={item.tone} aria-hidden="true" />
+                  <i data-phase={item.group} data-tone={item.tone} aria-hidden="true" />
                   <span>
                     {item.label}
                     {item.deal && <small>{item.deal}</small>}
@@ -1032,7 +1165,7 @@ function PlanScreen(props: Inputs) {
             ))}
         </ul>
         {!milestones.length && <p>No upcoming milestones</p>}
-        {board && <h3>Saved views</h3>}
+        {board && <h2>Saved views</h2>}
         {board && savedViews}
       </aside>
       {!board && <div className="deal-plan-tools" ref={setToolsHost} />}
@@ -1058,6 +1191,7 @@ function PlanScreen(props: Inputs) {
               <>
                 {controls}
                 {typical}
+                <span className="timeline-tools-sep" aria-hidden="true" />
               </>
             )
           }
@@ -1070,7 +1204,9 @@ function PlanScreen(props: Inputs) {
               )
             ) : (
               <>
-                <span>{groups.length ? count : "No matching items"}</span>
+                <span className="deal-plan-corner-head">
+                  <span>{groups.length ? count : "No matching items"}</span>
+                </span>
                 {legend}
               </>
             )
