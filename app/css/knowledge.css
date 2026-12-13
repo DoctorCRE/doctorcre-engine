@@ -257,9 +257,9 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: calc(var(--space-5) - var(--space-3)); }
   .knowledge-rows > .knowledge-tiles { gap: var(--space-3); padding-block-start: var(--space-4); }
-  /* Reserve full desktop tile height (up to 2-line title + 2-line sections + 1-line meta) so opening the docked pane never shifts review rows below. */
-  .knowledge-tile { min-block-size: 132px; padding: var(--space-3) var(--space-4); border-radius: var(--radius-3); }
-  .knowledge-tile-meta { flex-wrap: nowrap; white-space: nowrap; gap: var(--space-1); }
+  /* Reserve full desktop tile height (up to 2-line title + 2-line sections + 1-line meta) so opening the docked pane never shifts review rows below; keep meta wrapping allowed with compact gap so narrow tiles never overflow horizontally. */
+  .knowledge-tile { min-block-size: 132px; padding: var(--space-3); border-radius: var(--radius-3); }
+  .knowledge-tile-meta { gap: var(--space-1); }
 }
 
 /* Phone: the grouped list scrolls the page and an opened revision is a full-width bottom sheet. */
