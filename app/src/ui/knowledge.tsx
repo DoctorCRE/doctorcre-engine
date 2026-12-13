@@ -724,8 +724,14 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
 const reviewDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const reviewDate = (date: string | null, today: string) =>
   knowledgeDate(date, date?.slice(0, 4) === today.slice(0, 4) ? reviewDay : undefined);
-const staleText = (reasons: string[], due: string) =>
-  [...reasons.map((reason) => staleLabels[reason] ?? words(reason)), due].filter(Boolean).join(" · ");
+// A revision drops the year from both of its dates only when both fall this year, so the row and pane read alike.
+const revisionDay = (revision: Pick<Revision, "due_on" | "last_checked_on">, today: string) => {
+  const short = [revision.due_on, revision.last_checked_on].every(
+    (date) => !date || date.slice(0, 4) === today.slice(0, 4),
+  );
+  return (date: string | null) => knowledgeDate(date, short ? reviewDay : undefined);
+};
+const staleText = (reasons: string[]) => reasons.map((reason) => staleLabels[reason] ?? words(reason)).join(" · ");
 const overdue = (due: string | null, today: string) => Boolean(due && due.slice(0, 10) < today);
 const oldestOverdueFirst = (today: string) => (a: { due_on: string | null }, b: { due_on: string | null }) =>
   (a.due_on && overdue(a.due_on, today) ? a.due_on : today).localeCompare(
@@ -797,11 +803,13 @@ function ReviewContext({
   today,
   day,
   shelf,
+  pane = false,
 }: {
   review: Pick<Revision, "due_on" | "stale_reasons">;
   today: string;
   day: (date: string | null) => string;
   shelf?: string;
+  pane?: boolean;
 }) {
   const { due_on, stale_reasons } = review;
   const late = overdue(due_on, today);
@@ -811,9 +819,9 @@ function ReviewContext({
       ? stale_reasons.filter((reason) => reason !== "check_due" && reason !== "review_due")
       : stale_reasons;
   const deadline = late ? `Overdue · ${day(due_on)}` : dueToday ? "Due today" : reasons.length ? day(due_on) : "";
-  const context = [shelf, staleText(reasons, "")].filter(Boolean).join(" · ");
+  const context = [shelf, staleText(reasons)].filter(Boolean).join(" · ");
   return (
-    <span className="knowledge-row-context">
+    <span className={pane ? "knowledge-row-context knowledge-pane-due" : "knowledge-row-context"}>
       {deadline && <ReviewBadge status={late ? "danger" : "warn"}>{deadline}</ReviewBadge>}
       {context && <span className="knowledge-row-reason">{context}</span>}
     </span>
@@ -834,10 +842,7 @@ function RevisionRows({
   return (
     <>
       {rows.map((row) => {
-        const short = [row.due_on, row.last_checked_on].every(
-          (date) => !date || date.slice(0, 4) === today.slice(0, 4),
-        );
-        const day = (date: string | null) => knowledgeDate(date, short ? reviewDay : undefined);
+        const day = revisionDay(row, today);
         return (
           <li key={revisionId(row)}>
             <button
@@ -1261,14 +1266,14 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   );
   const paneToggle = (
     <button
-      className="v2-btn v2-btn--quiet v2-btn--icon knowledge-pane-toggle"
+      className="v2-btn v2-btn--quiet knowledge-pane-toggle"
       type="button"
-      aria-label="Revision details"
       aria-expanded={showPane}
       disabled={!opened}
       onClick={() => setPaneShown(!paneShown)}
     >
       <Glyph name="pane" />
+      <span className="knowledge-pane-label">Reading pane</span>
     </button>
   );
 
@@ -1521,14 +1526,7 @@ function RevisionReview({
                 {revisionLabel(shown)}
                 {shown.private && " · Private"}
               </p>
-              {shown.stale_reasons.length > 0 && (
-                <p className="v2-tag knowledge-due" data-status="warn">
-                  {shown.last_checked_on
-                    ? `Last checked ${knowledgeDate(shown.last_checked_on)} · `
-                    : "Never checked · "}
-                  {staleText(shown.stale_reasons, reviewDate(shown.due_on, today))}
-                </p>
-              )}
+              <ReviewContext review={shown} today={today} day={revisionDay(shown, today)} pane />
             </>
           )}
           {buttons.some((action) => dated.has(action)) && (

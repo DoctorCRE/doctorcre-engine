@@ -731,9 +731,8 @@ test('a long note row leads with its first sentence and the opened note keeps ev
   const walk = items.find(item => item.id === 'walk');
   assert.equal(walk.title, 'Walked the example suite with the landlord today.');
   assert.equal(walk.text, prose);
-  const cut = items.find(item => item.id === 'long');
-  assert.ok(cut.title.endsWith('…') && cut.title.length <= 73, cut.title);
-  assert.ok(long.startsWith(cut.title.slice(0, -1)), cut.title);
+  // A sentence with no stop is the whole line; the row's own width ellipsizes it, not a fixed character count.
+  assert.equal(items.find(item => item.id === 'long').title, long);
   const opened = activityView(activityDocument, detail, { now: activityNow, ports: activityPorts, open: walk.key });
   assert.equal(opened.element.querySelector('#activityPaneTitle').textContent, prose);
 });

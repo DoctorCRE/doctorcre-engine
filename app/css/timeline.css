@@ -385,6 +385,8 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip-bar { flex-wrap: nowrap; gap: 2px; }
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip { padding-inline: 6px; }
   #appTopbar #boardTimelineTools select { width: auto; min-width: 132px; }
+  /* Sort, zoom and Today read at the same size as the view and owner controls beside them. */
+  #boardTimelineTools :is(button, select) { font-size: var(--font-size-body); }
   body:not(.workspace-open) .app-layout-main:has(#boardTimeline:not([hidden])) { padding-block: 0 var(--space-1); }
   .pipeline-layout:has(#boardTimeline:not([hidden])) { margin-top: 0; }
   #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
