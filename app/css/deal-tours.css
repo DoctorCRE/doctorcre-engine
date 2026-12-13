@@ -66,7 +66,7 @@
   flex: none;
   color: var(--fg-2);
   font-size: var(--font-size-small);
-  font-weight: var(--font-weight-regular);
+  font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
 #workspace-tours .deal-tour-summary {
@@ -220,7 +220,7 @@
     overscroll-behavior: contain;
   }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > [aria-live] { border-block-start: 1px solid var(--line-1); }
-  #workspace-tours .deal-tour-list { max-inline-size: 52rem; border-block-start: 0; }
+  #workspace-tours .deal-tour-list { border-block-start: 0; }
   #workspace-tours .deal-tour-list > li { padding-block: 4px; }
   #workspace-tours .deal-tour-list > li > .deal-tour-open { padding: 8px var(--space-1) 8px 0; }
   #workspace-tours .deal-tour-status { margin-inline-start: auto; }

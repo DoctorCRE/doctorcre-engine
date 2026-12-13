@@ -43,7 +43,7 @@
 .timeline-grid { position: absolute; inset: 0 0 0 var(--list); pointer-events: none; }
 .timeline-weekend { position: absolute; top: 0; bottom: 0; background: var(--hover); }
 .timeline-month-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-1); }
-.timeline-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: color-mix(in srgb, var(--accent) 45%, var(--bg-sheet)); z-index: 1; }
+.timeline-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: color-mix(in srgb, var(--accent) 68%, var(--bg-sheet)); z-index: 1; }
 
 .timeline-row { position: relative; height: var(--row); flex: none; display: flex; box-shadow: inset 0 -1px 0 var(--line-1); }
 .timeline .timeline-label { position: sticky; left: 0; z-index: 4; width: var(--list); flex: none; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 32px; background: var(--bg-sheet); box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1); text-align: left; min-width: 0; transition: background var(--duration-hover); }
@@ -211,9 +211,10 @@
 .deal-plan-mobile .timeline-filters fieldset { flex-wrap: nowrap; }
 .deal-plan-mobile .timeline-filters > fieldset:not(.chip-bar) { order: 1; }
 .deal-plan-mobile .timeline-search { inline-size: 10.5rem; }
-#workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); }
+#workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
+#workspace-plan .timeline-tools .timeline-filters button { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
 #workspace-plan .timeline-zoom { flex: none; }
-.timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+.timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"], #workspace-plan .timeline-tools .timeline-filters button[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deal-plan-list { min-width: 0; display: flex; flex-direction: column; align-items: stretch; overflow: auto; }
 .deal-plan-list :is(h2, h3) { margin: 8px 0; color: var(--fg-3); font-size: var(--font-size-small); }
 .deal-plan-list :is(h2, h3):not(:first-child) { margin-top: 24px; }
@@ -274,8 +275,8 @@
 .deal-plan-details > button:first-child { float: right; }
 .deal-plan[data-board] > .deal-plan-details { position: absolute; z-index: 8; top: 48px; right: 0; width: min(310px, 100%); }
 .deal-plan-mobile .timeline-filters { margin-block-end: var(--space-2); }
-/* Filters are quiet chips, like the chart's toolbar: no browser button frame. */
-.deal-plan-mobile .timeline-filters button { background: transparent; border: 0; }
+/* Filters are quiet chips with a hairline rest affordance: no browser button frame. */
+.deal-plan-mobile .timeline-filters button { background: var(--fill); border: 0; box-shadow: inset 0 0 0 1px var(--line-2); }
 .deal-plan-mobile .timeline-filters [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deal-plan-items { margin: 0; padding: 0; list-style: none; }
 .deal-plan-completed-phases { display: grid; }
@@ -284,7 +285,7 @@
 .deal-plan-phase-toggle .timeline-chevron { inline-size: 20px; }
 .deal-plan-phase-toggle[aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
 .deal-plan-phase-name { font-weight: var(--font-weight-medium); color: var(--fg-1); }
-.deal-plan-phase-count { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.deal-plan-phase-count { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: normal; white-space: nowrap; }
 .deal-plan-phase-done { color: var(--ok-ink); font-weight: var(--font-weight-strong); }
 .deal-plan-phase-fold > .deal-plan-items { border-block-start: 1px solid var(--line-1); padding-inline-start: var(--space-2); }
 .deal-plan-phase-fold > .deal-plan-items > .deal-plan-item:last-child { border-block-end: 0; }
@@ -628,7 +629,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar[data-partial] > .timeline-bar-fill { inset-block: 0; left: 0; border-radius: var(--radius-2) 0 0 var(--radius-2); box-shadow: inset 0 0 0 1.5px var(--edge); }
 #workspace-plan .timeline-bar:is([data-mark="todo-expected"], [data-mark="step-undated"]) { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
 #workspace-plan .timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--danger-ink); }
-#workspace-plan .timeline-phase-bar { top: 14px; height: 6px; background: color-mix(in oklab, var(--tone) 12%, var(--bg-sheet)); border: 1px dashed var(--edge); }
+#workspace-plan .timeline-phase-bar { top: calc((var(--row) - 6px) / 2); height: 6px; background: color-mix(in oklab, var(--tone) 12%, var(--bg-sheet)); border: 1px dashed var(--edge); }
 #workspace-plan .timeline-phase-bar[data-recorded="full"] { border: 0; background: var(--edge); }
 #workspace-plan .timeline-phase-spent { inset-block: -1px; left: -1px; border-radius: var(--radius-1) 0 0 var(--radius-1); background: var(--edge); }
 #workspace-plan .timeline-phase-bar[data-recorded="full"] > .timeline-phase-spent { inset: 0; border-radius: var(--radius-1); }

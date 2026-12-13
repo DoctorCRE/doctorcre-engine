@@ -202,7 +202,8 @@ function itemRow(
 }
 
 export function sharingContent(deal: string, state: SharingState) {
-  const contacts = state.contacts.map(contactRow);
+  const enrolledContacts = state.contacts.filter((contact) => contact.enrolled).map(contactRow);
+  const unenrolledContacts = state.contacts.filter((contact) => !contact.enrolled).map(contactRow);
   const items = state.shareable.map((item) =>
     itemRow(
       deal,
@@ -212,13 +213,27 @@ export function sharingContent(deal: string, state: SharingState) {
   );
   const list = (items: HTMLElement[]) => el("ul", { class: "deal-client-portal-list" }, ...items);
   const note = (message: string) => el("p", { class: "deal-client-portal-none" }, message);
+  const peopleBody =
+    enrolledContacts.length && unenrolledContacts.length
+      ? [
+          list(enrolledContacts),
+          "\n    ",
+          el("h3", { class: "deal-client-portal-subhead" }, "Not in the portal yet"),
+          "\n    ",
+          list(unenrolledContacts),
+        ]
+      : enrolledContacts.length
+        ? [list(enrolledContacts)]
+        : unenrolledContacts.length
+          ? [el("h3", { class: "deal-client-portal-subhead" }, "Not in the portal yet"), "\n    ", list(unenrolledContacts)]
+          : [note("Add a client or client contact to the deal first.")];
   const people = el(
     "section",
     { class: "deal-client-portal", "aria-labelledby": "deal-portal-people" },
     "\n    ",
     el("h2", { id: "deal-portal-people" }, "People in the portal"),
     "\n    ",
-    contacts.length ? list(contacts) : note("Add a client or client contact to the deal first."),
+    ...peopleBody,
     "\n  ",
   );
   const shared = el(

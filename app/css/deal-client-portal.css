@@ -23,7 +23,6 @@ deal-client-portal-website-parity:empty, .deal-client-portal-status:empty, #work
 :is(.deal-client-portal, .deal-client-portal-pane > section) :is(h2, h3, h4) { margin: 0; font-size: var(--font-size-body); line-height: 1.35; }
 :is(.deal-client-portal, .deal-client-portal-pane > section) :is(h3, h4) { font-weight: var(--font-weight-strong); }
 #workspace-client-portal :is(p, ul, ol) { margin: 0; }
-.deal-client-portal li[data-shared] > span { text-wrap: balance; }
 .deal-client-portal-none, .deal-client-portal-audience, .deal-client-portal-warning { color: var(--fg-2); }
 .deal-client-portal-empty-warning {
   display: flex;
@@ -158,6 +157,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 .deal-client-portal-list > li:last-child { border-block-end: 0; }
 .deal-client-portal-list > li > span:first-child { flex: 1 1 12rem; min-width: 0; }
 .deal-client-portal-person { display: block; color: var(--fg-1); font-weight: var(--font-weight-medium); }
+#workspace-client-portal .deal-client-portal-subhead { margin: var(--space-1) 0 0; padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .deal-client-portal-sep,
 .deal-client-portal-vis-sep {
   position: absolute;
@@ -171,13 +171,14 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 .deal-client-portal-item {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 4px var(--space-2);
 }
 .deal-client-portal-item-label { min-width: 0; flex: 1 1 11rem; }
 .deal-client-portal-vis {
   flex: none;
+  min-inline-size: 4rem;
   padding: 1px var(--space-2);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-round);
@@ -185,6 +186,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
   color: var(--fg-2);
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-medium);
+  text-align: center;
   white-space: nowrap;
 }
 .deal-client-portal-vis[data-vis="shared"] {
@@ -223,6 +225,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 #workspace-client-portal .portal-request-status {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 1px var(--space-2);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-round);
@@ -238,7 +241,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
   color: var(--ok-ink);
 }
 #workspace-client-portal .portal-request-status:is([data-status="approved"], [data-status="accepted"])::before {
-  content: "✓ " / "";
+  content: "✓" / "";
 }
 #workspace-client-portal .portal-request-status[data-status="needs_reupload"] {
   border-color: color-mix(in srgb, var(--warn) 44%, var(--line-2));
@@ -412,7 +415,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
     display: flex;
     align-items: center;
     min-height: 36px;
-    padding-block-start: var(--space-1);
+    padding-block: var(--space-1) var(--space-2);
     background: var(--bg-sheet);
   }
   @container scroll-state(scrollable: top) {

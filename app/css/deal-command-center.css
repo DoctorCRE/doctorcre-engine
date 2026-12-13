@@ -12,7 +12,7 @@
 @media (hover: hover) { :is(.dcc-link, .dcc-back, .dcc-more, .dcc-disclose):hover { color: var(--fg-1); } }
 
 
-.dcc-body { --dcc-rail: calc((100% - var(--space-3)) * 0.35); display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--dcc-rail); gap: var(--space-3); min-height: 0; }
+.dcc-body { --dcc-rail: calc((100% - var(--space-6)) * 0.35); display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--dcc-rail); gap: var(--space-6); min-height: 0; }
 /* A laptop shorter than the design scrolls a column inside itself rather than cutting off its last panel. */
 .dcc-col { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding-block-end: var(--space-2); overflow: hidden auto; scroll-padding-block: var(--space-2); scrollbar-width: thin; }
 .dcc-col > * { flex: none; }
@@ -22,10 +22,10 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 /* Anchor the seam to the body because a sticky seam in the plan grid would stay in its last row. */
 @media (min-width: 901px) {
   .dcc-body { position: relative; }
-  .dcc-body::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-3) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
+  .dcc-body::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-6) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
   .dcc-col { container-type: scroll-state; scrollbar-color: var(--line-2) transparent; }
   .dcc-col::after { content: ""; position: absolute; bottom: 0; z-index: 1; display: none; border-block-start: 1px solid var(--fg-3); pointer-events: none; }
-  .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-3)); }
+  .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-6)); }
   .dcc-col:not(.dcc-plan)::after { inset-inline: calc(100% - var(--dcc-rail)) 0; }
   @container scroll-state(scrollable: bottom) {
     .dcc-col::after { display: block; }
@@ -38,16 +38,16 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 
 .dcc-track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); padding: 6px; border-radius: var(--radius-3); background: var(--bg-sheet); }
 .dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
-.dcc-phase:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--ring); }
+.dcc-phase:hover:not([aria-selected="true"]) { background: var(--hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, var(--line-2)); }
 .dcc .dcc-track > .dcc-phase:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 :is(.dcc-offer, .dcc-phase):is(:hover, :active) { --fg-3: var(--fg-2); }
 .dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
-.dcc-phase[aria-selected="true"] { background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); --fg-3: var(--fg-2); }
+.dcc-phase[aria-selected="true"] { background: var(--bg-raised); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); --fg-3: var(--fg-2); }
 /* The deal's own phase keeps a calm tint when viewing another phase so only the selected tile is boxed. */
 .dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 6%, var(--bg-sheet)); box-shadow: none; --fg-3: var(--fg-2); }
 .dcc-phase[data-state="active"][aria-selected="true"] { background: color-mix(in srgb, var(--dcc-phase) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--dcc-phase); }
 @media (hover: hover) {
-  .dcc-phase[aria-selected="true"]:not([data-state="active"]):hover { background: color-mix(in srgb, var(--fg-1) 4%, var(--selected)); }
+  .dcc-phase[aria-selected="true"]:not([data-state="active"]):hover { background: color-mix(in srgb, var(--fg-1) 4%, var(--bg-raised)); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); }
   .dcc-phase[data-state="active"]:hover { background: color-mix(in srgb, var(--dcc-phase) 18%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dcc-phase) 40%, var(--bg-sheet)); }
 }
 .dcc-phase[aria-selected="true"]:not([data-state="active"]):active { background: var(--pressed); box-shadow: inset 0 0 0 1.5px var(--ring); }
@@ -74,7 +74,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-plan > .dcc-track > .dcc-phase {
     flex: 1 1 0;
     min-width: 0;
-    padding-inline: var(--space-2);
+    padding-inline: 10px;
   }
   .dcc-plan > .dcc-track > .dcc-phase[data-state="active"] {
     min-inline-size: max-content;
@@ -385,8 +385,8 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-stand, .dcc-playbook { padding-block: 0; }
   .dcc-plan { gap: 4px; }
   .dcc-col { gap: 6px; }
-  .dcc-track { gap: 4px; }
-  .dcc-phase { padding-block: 3px; }
+  .dcc-track { gap: 6px; }
+  .dcc-phase { padding-block: 5px; }
   .dcc-stand-head { row-gap: 2px; margin-block-end: 2px; }
   .dcc-lines { row-gap: 2px; }
   .dcc-dates { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 4px; }
