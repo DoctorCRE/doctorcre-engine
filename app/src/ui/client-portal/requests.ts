@@ -97,7 +97,7 @@ function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
       "label",
       {},
       "Document to request ",
-      el("input", { name: "label", required: "", placeholder: "e.g. Practice financial summary" }),
+      el("input", { name: "label", required: "", placeholder: "e.g. Financial summary" }),
     ),
     "\n          ",
     el("label", {}, "Due date ", el("input", { type: "date", name: "due" })),

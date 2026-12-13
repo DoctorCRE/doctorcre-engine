@@ -648,13 +648,17 @@
   #panelBody > #workspace-documents:not([hidden]):has(> :is([data-detail-read="filed-documents"], .deal-documents)) {
     display: grid;
     flex: 1;
-    grid-template: auto auto minmax(0, max-content) minmax(min-content, 1fr) / minmax(0, 1fr);
+    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
     min-height: 0;
     margin: 0;
     border: 0;
     border-radius: 0;
     background: var(--bg-sheet);
     overflow: clip;
+  }
+
+  #panelBody > #workspace-documents:not([hidden]):has(> [data-detail-read="filed-documents"] .deal-document-list):not(:has(.deal-document-list > li:nth-child(5))) {
+    grid-template-rows: auto auto auto minmax(0, 1fr);
   }
 
   #workspace-documents:has(> [data-detail-read="filed-documents"]) > :where(:not(dialog)) {
