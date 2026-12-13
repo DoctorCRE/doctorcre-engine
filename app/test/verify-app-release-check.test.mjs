@@ -265,6 +265,8 @@ if (group === 'deployments' && action === 'status') {
   const env = {
     PATH: `${bin}:${process.env.PATH}`, HOME: dir, GITHUB_REPOSITORY: repo, GITHUB_EVENT_PATH: eventPath,
     GITHUB_OUTPUT: output,
+    // Staging starts a fresh Node adapter per command. Keep each V8 pool local to one worker.
+    NODE_OPTIONS: '--v8-pool-size=1',
   };
   const providerEnv = { CLOUDFLARE_ACCOUNT_ID: 'fixture-account', CLOUDFLARE_API_TOKEN: 'fixture-token', EXTRA_CANARY: 'extra' };
   writeFileSync(trace, '');
@@ -286,13 +288,19 @@ if (group === 'deployments' && action === 'status') {
   };
 }
 
+function assertExit({ error, signal, status, stderr, stdout }, expected) {
+  const detail = `error=${error ?? 'none'} signal=${signal} status=${status}\nstderr: ${stderr}\nstdout: ${stdout}`;
+  assert.ok(!error && !signal, detail);
+  assert.equal(status, expected, detail);
+}
+
 function passes(result, assertion) {
-  assert.equal(result.status, 0, result.stderr);
+  assertExit(result, 0);
   if (assertion) assert.match(result.output, assertion);
 }
 
 function refuses(result, assertion) {
-  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assertExit(result, 1);
   assert.match(result.stderr, assertion);
 }
 
