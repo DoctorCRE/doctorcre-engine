@@ -93,7 +93,9 @@ for (const [width, height] of [
         assert.ok(layout.sameRow);
         assert.ok(layout.nextFirst);
         assert.equal(layout.order, "0");
-        assert.equal((await first.boundingBox())?.height, 56);
+        assert.ok(((await first.boundingBox())?.height ?? 0) >= 56);
+        assert.equal(await first.locator(".v2-row-title").evaluate((el) => getComputedStyle(el).fontSize), "16px");
+        assert.equal(await page.locator("#appTopbar").evaluate((el) => el.getBoundingClientRect().height), 52);
         await first.click();
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
@@ -261,7 +263,7 @@ const shortRailMeetings = [
   { title: "Example Dermatology buildout check-in", start: "2026-11-25T21:30:00Z", end: "2026-11-25T22:00:00Z" },
 ].map((meeting) => ({ ...meeting, context_label: "Example practice" }));
 
-test("Home highlights the next meeting and keeps its status beside the time when the title wraps", async (t) => {
+test("Home highlights the next meeting and groups its status beneath the time when the title wraps", async (t) => {
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, { meetings: shortRailMeetings });
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
   const next = schedule.locator(".home-today-row[data-next] > summary");
@@ -277,23 +279,28 @@ test("Home highlights the next meeting and keeps its status beside the time when
       const { top, height } = node.getBoundingClientRect();
       return top + height / 2;
     };
+    const timeBox = time.getBoundingClientRect();
+    const tagBox = tag.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect();
     const probe = document.createElement("span");
     probe.style.backgroundColor = "var(--fill)";
     summary.append(probe);
     const fill = getComputedStyle(probe).backgroundColor;
     probe.remove();
     return {
-      wrapped: title.getBoundingClientRect().height > Number.parseFloat(getComputedStyle(title).lineHeight),
-      timeOffset: Math.abs(center(time) - center(tag)),
+      wrapped: titleBox.height > Number.parseFloat(getComputedStyle(title).lineHeight),
+      statusBelowTime: tagBox.top >= timeBox.bottom - 2 && tagBox.right <= titleBox.left,
       chevronOffset: Math.abs(center(summary) - center(chevron)),
       background: getComputedStyle(summary).backgroundColor,
+      boxShadow: getComputedStyle(summary).boxShadow,
       fill,
     };
   });
   assert.ok(layout.wrapped, JSON.stringify(layout));
-  assert.ok(layout.timeOffset <= 3, JSON.stringify(layout));
+  assert.ok(layout.statusBelowTime, JSON.stringify(layout));
   assert.ok(layout.chevronOffset <= 1, JSON.stringify(layout));
   assert.equal(layout.background, layout.fill);
+  assert.equal(layout.boxShadow, "none");
 });
 
 test("Home separates moves with hairlines and uses quiet styling for empty filters and Ask Doc", async (t) => {
@@ -327,8 +334,8 @@ test("Home separates moves with hairlines and uses quiet styling for empty filte
     assert.equal(await divider(rows.nth(1)), tokens.transparent);
     assert.equal(await divider(rows.nth(2)), tokens.transparent);
   });
-  await t.test("Selection keeps its fill", async () => {
-    await expect(pressed).toHaveCSS("box-shadow", "none");
+  await t.test("Selection keeps its fill and uniform 1px selection ring", async () => {
+    await expect(pressed).not.toHaveCSS("box-shadow", "none");
     await expect(pressed).toHaveCSS("background-color", tokens.selected);
   });
   await t.test("The Ask Doc suggestion has no rim and the record heading uses medium weight", async () => {
@@ -366,7 +373,7 @@ async function expectBoardColumns(rail: Locator) {
   assert.ok(
     cells.every(
       ({ stacked, numberSize, labelLines, labelFits }) =>
-        stacked && numberSize === "24px" && labelLines === 1 && labelFits,
+        stacked && numberSize === "20px" && labelLines === 1 && labelFits,
     ),
     JSON.stringify(cells),
   );
@@ -505,7 +512,7 @@ test("Ask Doc sits under a move's details with a suggestion that fills the quest
   const details = await focus.locator(".v2-pane-body").boundingBox();
   const box = await ask.boundingBox();
   assert.ok(details && box && box.y >= details.y + details.height - 1, "Ask Doc sits under the details");
-  const suggestion = ask.getByRole("button", { name: "Gather the details and draft the follow-up." });
+  const suggestion = ask.getByRole("button", { name: "Insert follow-up question" });
   await suggestion.click();
   const question = ask.getByRole("textbox", { name: "Ask Doc" });
   await expect(question).toHaveValue("Gather the details and draft the follow-up.");
@@ -809,7 +816,8 @@ for (const width of [1440, 1280, 390]) {
               title &&
               tag.getBoundingClientRect().top < title.getBoundingClientRect().top &&
               node.clientHeight >= 36 &&
-              node.clientHeight <= 56 &&
+              node.clientHeight <= 88 &&
+              node.getBoundingClientRect().bottom - title.getBoundingClientRect().bottom >= 7.5 &&
               node.scrollWidth <= node.clientWidth &&
               title.scrollHeight <= title.clientHeight &&
               node.scrollHeight <= node.clientHeight

@@ -26,6 +26,7 @@ import type { RecordDetail } from "../primitives/pane.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
+import { DisclosureChevron } from "./board-snapshot.tsx";
 import { useComingUpDates } from "./coming-up-tile";
 import {
   type AskAction,
@@ -2260,6 +2261,7 @@ function Inbox({
             {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
           <span className="v2-row-title">{move.title}</span>
+          <DisclosureChevron className="home-move-chevron" />
         </button>
       </div>
     );

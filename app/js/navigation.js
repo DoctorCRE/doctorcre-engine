@@ -51,23 +51,45 @@ export function activeDestination(pathname, search = "") {
 const destinationIcons = {
   ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
-  "/calendar": "M4 6h16v15H4zM8 3v5m8-5v5M4 10h16",
+  "/calendar": "M3 4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 1.5v2.5m8-2.5v2.5M3 7.5h18",
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
-  "/marketing": "M3 10h4l8-4v12l-8-4H3zM7 14l2 6h3l-1.5-4.25M19 9l2-1m-2 4h2m-2 3 2 1",
+  "/marketing": "M3 11l18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6",
   "/doc-chats": "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z",
   "/knowledge": "M12 5v15M3 4h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5v15h-5a4 4 0 0 0-4 2 4 4 0 0 0-4-2H3z",
-  "/reports": "M4 4v16h16M8 16v-3m5 3V9m5 7V6",
+  "/reports": "M3 3v18h18M18 17V9M13 17V5M8 17v-3",
   "/territory-radar": "M12 12l7-7M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5h.01",
 };
 
-const calendarDigits = [
-  "m0 0h3v5h-3z", "m0 1 1.5-1v5m-1.5 0h3", "m0 0h3v2.5h-3v2.5h3",
-  "m0 0h3v5h-3m0-2.5h3", "m0 0v2.5h3m0-2.5v5", "m3 0h-3v2.5h3v2.5h-3",
-  "m3 0h-3v5h3v-2.5h-3", "m0 0h3l-2 5", "m0 0h3v5h-3z m0 2.5h3",
-  "m3 2.5h-3v-2.5h3v5h-3",
+// Rounded typographic paths for live calendar days so single and double digits read cleanly at 16px.
+const calendarSingleDigits = [
+  "M12 10.2c-1.8 0-2.8 1.5-2.8 4.5s1 4.5 2.8 4.5 2.8-1.5 2.8-4.5-1-4.5-2.8-4.5z",
+  "M10.4 11.7l1.8-1.5v9m-1.8 0h3.6",
+  "M9.5 12c0-1.1 1-1.8 2.5-1.8s2.5.7 2.5 1.9c0 1.4-1.2 2.4-5 5.4v1.7h5.2",
+  "M9.6 11.4c.5-.8 1.3-1.2 2.4-1.2 1.5 0 2.5.8 2.5 2 0 1.1-.8 1.9-2.1 2.1 1.5.2 2.4 1.1 2.4 2.4 0 1.5-1.1 2.5-2.9 2.5-1.1 0-2-.4-2.5-1.2",
+  "M13.6 19.2v-9l-4.2 6h5.4",
+  "M14.5 10.2H10l-.4 4c.6-.4 1.3-.6 2.1-.6 1.8 0 3 1.1 3 2.8s-1.2 2.8-2.9 2.8c-1.1 0-2-.4-2.5-1.1",
+  "M14.3 11.2c-.5-.6-1.2-1-2.1-1-1.8 0-2.9 1.6-2.9 4.5 0 2.8 1.1 4.5 2.9 4.5 1.6 0 2.7-1.1 2.7-2.6 0-1.6-1-2.6-2.6-2.6-1.2 0-2.1.6-2.7 1.6",
+  "M9.4 10.2h5.4l-3.3 9",
+  "M12 14.4c-1.75 0-2.65-.85-2.65-2.1s.9-2.1 2.65-2.1 2.65.85 2.65 2.1-.9 2.1-2.65 2.1zm0 0c-2 0-3 1-3 2.45s1 2.45 3 2.45 3-1 3-2.45-1-2.45-3-2.45z",
+  "M9.7 18.2c.5.6 1.2 1 2.1 1 1.8 0 2.9-1.6 2.9-4.5 0-2.8-1.1-4.5-2.9-4.5-1.6 0-2.7 1.1-2.7 2.6 0 1.6 1 2.6 2.6 2.6 1.2 0 2.1-.6 2.7-1.6",
 ];
+function calendarDoubleDigit(digit, x) {
+  const paths = [
+    `M${x} 10.8c-1.3 0-2 1.3-2 3.9s.7 3.9 2 3.9 2-1.3 2-3.9-.7-3.9-2-3.9z`,
+    `M${x - 1.1} 12l1.2-1.2v7.8m-1.2 0h2.4`,
+    `M${x - 1.8} 12.2c0-.9.7-1.4 1.8-1.4s1.8.6 1.8 1.6c0 1.2-.9 2-3.6 4.7v1.5h3.8`,
+    `M${x - 1.8} 11.7c.4-.6 1-.9 1.8-.9 1.1 0 1.8.6 1.8 1.6 0 .9-.6 1.5-1.5 1.7 1.1.2 1.7.9 1.7 2 0 1.2-.8 2.1-2.1 2.1-.8 0-1.5-.3-1.9-.9`,
+    `M${x + 1.1} 18.6v-7.8l-3 5.2h3.9`,
+    `M${x + 1.8} 10.8h-3.2l-.3 3.4c.5-.3 1-.5 1.6-.5 1.3 0 2.1.9 2.1 2.4s-.9 2.5-2.1 2.5c-.8 0-1.5-.3-1.8-.9`,
+    `M${x + 1.6} 11.6c-.4-.5-.9-.8-1.5-.8-1.3 0-2.1 1.3-2.1 3.9s.8 3.9 2.1 3.9c1.2 0 2-.9 2-2.2 0-1.4-.7-2.2-1.9-2.2-.9 0-1.5.5-1.9 1.3`,
+    `M${x - 1.9} 10.8h3.8l-2.3 7.8`,
+    `M${x} 14.4c-1.25 0-1.9-.7-1.9-1.8s.65-1.8 1.9-1.8 1.9.7 1.9 1.8-.65 1.8-1.9 1.8zm0 0c-1.45 0-2.15.85-2.15 2.1s.7 2.1 2.15 2.1 2.15-.85 2.15-2.1-.7-2.1-2.15-2.1z`,
+    `M${x - 1.6} 17.8c.4.5.9.8 1.5.8 1.3 0 2.1-1.3 2.1-3.9s-.8-3.9-2.1-3.9c-1.2 0-2 .9-2 2.2 0 1.4.7 2.2 1.9 2.2.9 0 1.5-.5 1.9-1.3`,
+  ];
+  return paths[digit];
+}
 
 function icon(svg, path, content = null) {
   return svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
@@ -78,6 +100,8 @@ function icon(svg, path, content = null) {
 
 const phoneDestinations = new Set(["/", "/deals", "/leads", "/doc-chats"]);
 const phoneOrder = ["/", "/deals", "/leads", "/doc-chats"];
+const sidebarCloseIcon = "M3 4h18v16H3zM8 4v16m8.5-11.5-3.5 3.5 3.5 3.5";
+const sidebarOpenIcon = "M3 4h18v16H3zM8 4v16m5-11.5 3.5 3.5-3.5 3.5";
 const closeIcon = "m6 6 12 12M18 6 6 18";
 // Lucide circle-help, settings, activity, mic and log-out, one path each, for the account menu's icon column.
 const accountIcons = {
@@ -131,7 +155,7 @@ function appShell(api, pathname, search, items) {
             svg("path", { class: "app-shell-flow", d: "M7 21h9l6-9h9M16 21l6 9h9" }),
             [[7,21],[22,12],[31,12],[22,30],[31,30]].map(([cx,cy]) => svg("circle", { cx, cy, r: 3 }))),
           el("span", { class: "app-shell-brand-name" }, "DoctorCRE")),
-        shellButton("Toggle sidebar", "M3 4h18v16H3zM9 4v16", {
+        shellButton("Toggle sidebar", sidebarCloseIcon, {
           id: "appShellCollapse", "aria-controls": "appShellNavigation", "aria-keyshortcuts": "Meta+Backslash Control+Backslash",
         })),
       el("div", { class: "app-shell-phone-title", "aria-hidden": "true" }, text(title)),
@@ -140,7 +164,7 @@ function appShell(api, pathname, search, items) {
           icon(svg, "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21"),
           el("span", { class: "app-shell-search-label" }, "Search"),
           el("kbd", { "aria-hidden": "true" },
-            icon(svg, "M8 8h8v8H8zM8 8H6a2 2 0 1 1 2-2zm8 0V6a2 2 0 1 1 2 2zm0 8h2a2 2 0 1 1-2 2zm-8 0v2a2 2 0 1 1-2-2z"), "K")),
+            icon(svg, "M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"), "K")),
         shellButton("Quick add", "M12 5v14m-7-7h14", { "data-shell-add-placeholder": "" })),
       el("nav", { class: "app-shell-navigation", id: "appShellNavigation", "aria-label": "Primary navigation" },
         groupedNavigation(api, current, "desktop", items)),
@@ -149,7 +173,7 @@ function appShell(api, pathname, search, items) {
           "aria-label": "Account and settings", "aria-expanded": "false", "aria-controls": "accountMenu" },
         el("span", { class: "v2-avatar", id: "selfAvatarInitial", "aria-hidden": "true", "data-initial": "…" }),
         el("span", { class: "app-shell-account-name", id: "selfAvatarName" }, "Account"),
-        icon(svg, "m6 9 6 6 6-6")))),
+        icon(svg, "m6 15 6-6 6 6")))),
     el("nav", { class: "app-phone-navigation", "aria-label": "Phone navigation" },
       phoneOrder.map(href => items.find(item => item.href === href)).filter(Boolean)
         .map(item => link(api, item, current, "phone")),
@@ -168,19 +192,19 @@ function appShell(api, pathname, search, items) {
       el("div", { class: "app-shell-account-group", role: "group", "aria-label": "Account" },
         menuButton("Theme", "M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5z",
           { "data-pref": "theme", "data-on": "dark", "data-off": "light", "aria-pressed": "true" }),
-        menuButton("Color assist", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m-6-5 6-6m-4 9 4-4M4 12l8-8",
+        menuButton("Color assist", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m0-13a4 4 0 0 1 0 8",
           { id: "colorAssistButton", "aria-pressed": "false" }),
         el("button", { class: "v2-menu-item", type: "button", id: "accountHelp", "aria-haspopup": "dialog" }, icon(svg, accountIcons.help), "How DoctorCRE works"),
         el("a", { class: "v2-menu-item", href: "/settings", "aria-current": pathname === "/settings" ? "page" : null }, icon(svg, accountIcons.settings), "Settings"),
         el("a", { class: "v2-menu-item", href: "/settings#app-status" }, icon(svg, accountIcons.status), "Status")),
-      el("div", { id: "accountWorkspaceControls", class: "app-shell-workspace-group", role: "group", "aria-label": "Coverage", hidden: "" },
-        el("h3", null, "Coverage")),
       el("div", { class: "app-shell-call-availability" },
         menuButton(["Call recorder", el("span", { class: "app-shell-recorder-status" }, "Connected")], accountIcons.recorder,
           { id: "callModeButton", "aria-label": "Call mode", "aria-haspopup": "dialog", hidden: "" }),
         el("button", { class: "v2-menu-item", type: "button", id: "callModeRetry", "aria-label": "Check call recorder status", "aria-describedby": "callModeAvailability" },
           icon(svg, accountIcons.recorder), "Call recorder",
           el("span", { class: "app-shell-recorder-status", id: "callModeAvailability", role: "status" }, "Not connected"))),
+      el("div", { id: "accountWorkspaceControls", class: "app-shell-workspace-group", role: "group", "aria-label": "Coverage", hidden: "" },
+        el("h3", null, "Coverage")),
       el("button", { class: "v2-menu-item", type: "button", id: "accountSignOut" }, icon(svg, accountIcons.signOut), "Sign out"),
       el("p", { id: "accountStatus", role: "status" })),
   ];
@@ -220,7 +244,9 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
     host.replaceChildren(...appShell(domElements(root), pathname, win.location.search, navigationItems));
   }
   const today = String(new Date().getDate());
-  const digits = [...today].map((digit, index) => `M${today.length === 1 ? 10.5 : 8 + index * 5} 13.2${calendarDigits[Number(digit)]}`).join(" ");
+  const digits = today.length === 1
+    ? calendarSingleDigits[Number(today)]
+    : [...today].map((digit, index) => calendarDoubleDigit(Number(digit), index === 0 ? 8.4 : 15.6)).join(" ");
   host.querySelectorAll("[data-calendar-day]").forEach(day => {
     day.setAttribute("data-calendar-day", today);
     day.setAttribute("d", digits);
@@ -231,10 +257,12 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
   const phone = win.matchMedia?.(TOUCH_LAYOUT) ?? { matches: false, addEventListener() {} };
   const expanded = () => html.dataset.sidebarMode ? html.dataset.sidebarMode === "expanded" : !rail.matches;
   const paint = () => {
-    const label = expanded() ? "Collapse sidebar" : "Expand sidebar";
-    collapse.setAttribute("aria-expanded", String(expanded()));
+    const isExpanded = expanded();
+    const label = isExpanded ? "Collapse sidebar" : "Expand sidebar";
+    collapse.setAttribute("aria-expanded", String(isExpanded));
     collapse.setAttribute("aria-label", label);
     collapse.title = label;
+    collapse.querySelector("path")?.setAttribute("d", isExpanded ? sidebarCloseIcon : sidebarOpenIcon);
   };
   const toggle = () => {
     html.dataset.sidebarMode = expanded() ? "rail" : "expanded";

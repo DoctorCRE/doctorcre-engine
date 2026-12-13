@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { askDocHref, askDocSuggestion } from "../src/ui/home/ask-doc.ts";
+import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "../src/ui/home/ask-doc.ts";
 
 test("Ask Doc offers the next question a move calls for", () => {
   assert.equal(
@@ -24,6 +24,22 @@ test("Ask Doc offers the next question a move calls for", () => {
     askDocSuggestion({ kind: "quiet", group: "Nudges", filter: "tasks" }),
     "Want me to check in with an email?",
   );
+  assert.equal(
+    askDocSuggestionLabel({ kind: "prep", group: "Today", filter: "tasks" }),
+    "Insert meeting prep question",
+  );
+  assert.equal(
+    askDocSuggestionLabel({ kind: "meeting", group: "Today", filter: "tasks" }),
+    "Insert meeting summary question",
+  );
+  assert.equal(
+    askDocSuggestionLabel({ kind: "date", group: "This week", filter: "tasks" }),
+    "Insert checklist question",
+  );
+  assert.equal(askDocSuggestionLabel({ kind: "quiet", group: "Nudges", filter: "tasks" }), "Insert check-in question");
+  assert.equal(askDocSuggestionLabel({ kind: "item", group: "Waiting", filter: "email" }), "Insert nudge question");
+  assert.equal(askDocSuggestionLabel({ kind: "item", group: "Today", filter: "email" }), "Insert reply question");
+  assert.equal(askDocSuggestionLabel({ kind: "item", group: "Overdue", filter: "tasks" }), "Insert follow-up question");
 });
 
 test("A move with no linked record opens a new chat carrying its title with the question", () => {

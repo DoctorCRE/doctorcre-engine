@@ -106,7 +106,7 @@ for (const [width, height] of [
       }
 
       const ask = focus.getByRole("form", { name: "Ask Doc" });
-      const prompt = ask.getByRole("button", { name: suggestion });
+      const prompt = ask.getByRole("button", { name: "Insert meeting prep question" });
       const send = ask.getByRole("button", { name: "Send", exact: true });
       if (phone) {
         const targets = [
