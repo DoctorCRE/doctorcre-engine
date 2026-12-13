@@ -1096,14 +1096,11 @@ test("a reply after claim links the existing lead and stays on the sender's Home
 	assert.deepEqual(await dashboard("example_colleague"), []);
 });
 
-test("queued replies and bounces stop outreach before receipt and ordinary captured mail is checked after receipt", async (t) => {
+async function queuedOutreach(
+	t: Parameters<typeof setup>[0],
+	candidates: string[],
+) {
 	const { db, partner, job, home } = await setup(t);
-	const candidates = [
-		"queued-reply",
-		"queued-bounce",
-		"second-bounce",
-		"lookback",
-	];
 	const { rows } = await db.query<{ id: string }>(
 		`
 		insert into candidate (source, source_key, source_row, name, qualification)
@@ -1167,6 +1164,187 @@ test("queued replies and bounces stop outreach before receipt and ordinary captu
 			(response) => expectJson(response),
 		);
 	};
+	return { db, partner, home, inbound, send, sentAt };
+}
+
+test("vacation mail pauses follow-ups until a genuine response or opt-out", async (t) => {
+	const { db, home, inbound, send } = await queuedOutreach(t, [
+		"away",
+		"office",
+		"auto",
+	]);
+	const warm = async () =>
+		(await expectJson<{ warm_replies: { party_id: string }[] }>(await home()))
+			.warm_replies;
+	for (const [name, subject] of Object.entries({
+		away: "Away on vacation",
+		office: "Out of office",
+		auto: "Automatic reply: Example",
+	})) {
+		const email = `${name}@example.test`;
+		await send(email);
+		assert.partialDeepStrictEqual(
+			await expectJson(await inbound(email, subject, "Back on Monday."), 201),
+			{ outreach_status: "paused", party_id: null },
+		);
+	}
+	assert.deepEqual(await warm(), []);
+	assert.deepEqual(
+		(
+			await db.query(`
+		select e.status, c.promoted_party_id, s.status as follow_up
+		from lead_sequence_enrollment e join candidate c on c.id = e.candidate_id
+		join lead_outreach_send s on s.enrollment_id = e.id and s.step_order = 2
+	`)
+		).rows,
+		Array(3).fill({
+			status: "paused",
+			promoted_party_id: null,
+			follow_up: "cancelled",
+		}),
+	);
+
+	const reply = await expectJson<{ party_id: string; outreach_status: string }>(
+		await inbound(
+			"away@example.test",
+			"Re: Example",
+			"Thanks, let's talk Tuesday\n> To unsubscribe or stop receiving these emails...\n> Please remove me",
+		),
+		201,
+	);
+	assert.equal(reply.outreach_status, "stopped_reply");
+	assert.ok(reply.party_id);
+	assert.deepEqual(
+		(await warm()).map((row) => row.party_id),
+		[reply.party_id],
+	);
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await inbound(
+				"office@example.test",
+				"Re: Example",
+				"Please remove me from your list",
+			),
+			201,
+		),
+		{ outreach_status: "stopped_dnc", party_id: null },
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select recipient_email from lead_sequence_enrollment where status = 'stopped_dnc'",
+			)
+		).rows,
+		[{ recipient_email: "office@example.test" }],
+	);
+});
+
+test("a newer automatic reply cannot hide an opt-out when a receipt arrives late", async (t) => {
+	const { db, send, sentAt } = await queuedOutreach(t, ["optout"]);
+	await db.query(`
+		begin;
+		set local engine.job = 'mail_capture';
+		with captured as (
+			insert into activity (kind, happened_at) values
+				('email', '${sentAt}'::timestamptz - interval '10 seconds'),
+				('email', '${sentAt}')
+			returning id, happened_at
+		), mail as (
+			insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'optout@example.test', 'Re: Example',
+				case when happened_at < '${sentAt}' then 'Please remove me' else 'I am on vacation' end
+			from captured returning activity_id
+		)
+		insert into email_mailbox (activity_id, user_id) select activity_id, '${owner}' from mail;
+		commit;
+	`);
+	await send("optout@example.test");
+	assert.deepEqual(
+		(await db.query("select status, party_id from lead_sequence_enrollment"))
+			.rows,
+		[{ status: "stopped_dnc", party_id: null }],
+	);
+});
+
+test("a forwarded failure cannot invalidate another enrolled address", async (t) => {
+	const { db, inbound } = await queuedOutreach(t, [
+		"forwarder",
+		"colleague",
+		"failed",
+	]);
+	await expectJson(
+		await inbound(
+			"forwarder@example.test",
+			"Undeliverable: Example",
+			"Ask colleague@example.test\nOn Mon, Example wrote:\nFinal-Recipient: rfc822; colleague@example.test",
+		),
+		201,
+	);
+	await expectJson(
+		await inbound(
+			"postmaster@example.test",
+			"Delivery status notification",
+			"Final-Recipient: rfc822; failed@example.test\nAction: failed\n> Final-Recipient: rfc822; colleague@example.test",
+		),
+		201,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select email from candidate_email_check where status = 'invalid'",
+			)
+		).rows,
+		[{ email: "failed@example.test" }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select recipient_email from lead_outreach_send where status = 'bounced'",
+			)
+		).rows,
+		[{ recipient_email: "failed@example.test" }],
+	);
+});
+
+test("two Outlook text bounces pause outreach and ignore the quoted broker", async (t) => {
+	const { partner, inbound, send } = await queuedOutreach(t, [
+		"lead",
+		"second",
+		"broker",
+	]);
+	await send("broker@example.test");
+	for (const name of ["lead", "second"]) {
+		await send(`${name}@example.test`);
+		assert.partialDeepStrictEqual(
+			await expectJson(
+				await inbound(
+					"postmaster@outlook.test",
+					"Undeliverable: Example",
+					`Your message to ${name}@example.test couldn't be delivered.\n> From: broker@example.test`,
+				),
+				201,
+			),
+			{ outreach_status: "stopped_bounce" },
+		);
+		assert.partialDeepStrictEqual(
+			await expectJson(await partner("/outreach/control")),
+			{
+				control:
+					name === "lead"
+						? { paused: false }
+						: { paused: true, pause_reason: "bounce_circuit_breaker" },
+			},
+		);
+	}
+});
+
+test("queued replies and bounces stop outreach before receipt and ordinary captured mail is checked after receipt", async (t) => {
+	const { db, partner, home, inbound, send, sentAt } = await queuedOutreach(t, [
+		"queued-reply",
+		"queued-bounce",
+		"second-bounce",
+		"lookback",
+	]);
 	const reply = await expectJson<{ party_id: string; outreach_status: string }>(
 		await inbound(
 			"queued-reply@example.test",
@@ -1220,7 +1398,7 @@ test("queued replies and bounces stop outreach before receipt and ordinary captu
 			insert into activity (kind, happened_at) values ('email', '${lookbackAt}') returning id
 		), mail as (
 			insert into email (activity_id, message_id, sender, subject, body)
-			select id, 'lookback-message@example.test', 'lookback@example.test', 'Re: Example', 'Yes, send it.' from captured returning activity_id
+			select id, 'lookback-message@example.test', 'lookback@example.test', 'Re: Example', E'Yes, send it.\\nOn Mon, Dec 7, 2026, Example wrote:\\nUnsubscribe' from captured returning activity_id
 		)
 		insert into email_mailbox (activity_id, user_id) select activity_id, '${owner}' from mail;
 		commit;

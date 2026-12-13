@@ -17,6 +17,7 @@ import {
 } from "../../shared/lead-management.ts";
 import { linkActivity } from "../activity/next-record.ts";
 import { contactHolds, heldEmails } from "../contact-holds.ts";
+import { beforeEmailHistory } from "../leads/email-history.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
@@ -710,13 +711,7 @@ export async function enrollCampaign(
 
 type EnrollmentTransition = {
 	enrollment_id: string;
-	status:
-		| "active"
-		| "completed"
-		| "stopped_reply"
-		| "stopped_bounce"
-		| "stopped_dnc"
-		| "stopped_manual";
+	status: "active" | "completed" | StopStatus | "stopped_manual";
 	stop_reason?: string | null;
 	stopped_at?: string;
 	approved_by_user_id?: string | null;
@@ -1147,7 +1142,7 @@ async function finishEnrollmentSend(
 	}
 }
 
-type StopStatus = "stopped_reply" | "stopped_bounce" | "stopped_dnc";
+type StopStatus = "paused" | "stopped_reply" | "stopped_bounce" | "stopped_dnc";
 
 async function stopEnrollments(
 	tx: Transaction<DB>,
@@ -1165,7 +1160,7 @@ async function stopEnrollments(
 			stop_reason: reason,
 			...(stoppedAt && { stopped_at: stoppedAt }),
 		})),
-		["active", "completed"],
+		["active", "completed", "paused"],
 	);
 	await cancelQueuedSends(tx, stopped, reason, keepSendIds);
 	return stopped;
@@ -1226,46 +1221,102 @@ type Incoming = {
 	happened_at: string;
 };
 
-export function outreachResponse({ sender, subject, authored }: Incoming) {
-	const isBounce =
-		/^(?:mailer-daemon|postmaster)(?:[+._-][^@]*)?@/i.test(sender) ||
-		/^(?:undeliverable|mail delivery (?:failed|subsystem)|delivery status notification|returned mail)\b/i.test(
-			subject,
-		) ||
-		/^\s*(?:smtp\s+)?550\s+5\.1\.1\b/im.test(authored);
-	if (isBounce) {
-		const labeled = [
-			...authored.matchAll(
-				/(?:final-recipient:\s*(?:rfc822;\s*)?|original-recipient:\s*(?:rfc822;\s*)?|recipient address:\s*)<?([^\s<>;,]+@[^\s<>;,]+)/gi,
-			),
-		];
-		const addresses = labeled.length
-			? labeled.map((match) => match[1] ?? "")
-			: [
-					...authored.matchAll(
-						/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi,
-					),
-				].map((match) => match[0]);
-		const recipients = [
-			...new Set(addresses.map((email) => email.toLowerCase())),
-		].slice(0, 50);
-		return { kind: "stopped_bounce", recipients } as const;
+const finalRecipient = /^[ \t]*(?:final-recipient|recipient address):/im;
+const originalRecipient = /^[ \t]*original-recipient:/im;
+
+function noticeRecipients(body: string, sender: string) {
+	const address =
+		/\byour message to\s+<?([^\s<>;,@]+@[^\s<>;,@]+)>?\s+couldn['’]t be delivered/i.exec(
+			body,
+		)?.[1] ??
+		/\byour message wasn['’]t delivered to\s+<?([^\s<>;,@]+@[\w.-]+[\w-])>?(?=[.,]?(?:\s|$))/i.exec(
+			body,
+		)?.[1];
+	if (address) {
+		const email = address.toLowerCase();
+		return email === sender ? [] : [email];
 	}
+	const block = body.split(
+		/^[ \t]*delivery has failed to these recipients or groups:/im,
+		2,
+	)[1];
+	if (!block) return [];
+	const recipients = new Set<string>();
+	for (const line of block.trimStart().split(/\r?\n/)) {
+		const email = /^<?([^\s<>;,@]+@[^\s<>;,@]+)>?$/
+			.exec(line.trim())?.[1]
+			?.toLowerCase();
+		if (!email) break;
+		if (email !== sender) recipients.add(email);
+		if (recipients.size === 50) break;
+	}
+	return [...recipients];
+}
+
+function failedRecipients(body: string, sender: string) {
+	const recipients = new Set<string>();
+	for (const block of body.split(/\r?\n[ \t]*\r?\n/)) {
+		const label = finalRecipient.test(block)
+			? finalRecipient
+			: originalRecipient;
+		for (const report of block.split(label).slice(1)) {
+			const action = /^[ \t]*Action:[ \t]*(\w+)/im.exec(report)?.[1];
+			if (action && action.toLowerCase() !== "failed") continue;
+			if (/^[ \t]*Status:[ \t]*[24]\./im.test(report)) continue;
+			const email =
+				/^[ \t]*(?:rfc822;[ \t]*)?<?([^\s<>;,@]+@[^\s<>;,@]+)>?[ \t]*(?:[\r\n]|$)/i
+					.exec(report)?.[1]
+					?.toLowerCase();
+			if (email && email !== sender) recipients.add(email);
+			if (recipients.size === 50) return [...recipients];
+		}
+	}
+	return [...recipients];
+}
+
+const automaticReply =
+	/\b(?:auto(?:matic|mated)?[- ]?(?:reply|response|message)|out[- ]of[- ](?:the[- ])?office|away from (?:the )?office|on vacation|vacation (?:reply|response|notice))\b/i;
+const automaticHeader =
+	/^(?:auto-submitted:\s*auto-(?:replied|generated)|x-auto(?:reply|respond):)/im;
+const optOutCommand =
+	/(?:^|[\r\n])\s*(?:unsubscribe\b|stop(?:[.!?]|$|\s+(?:sending|emailing|contacting|all)\b)|remove me\b|not interested\b)|\b(?:please (?:unsubscribe|remove) me|stop (?:emailing|contacting) me|(?:am|i'm) not interested)\b/im;
+
+export function outreachResponse({ sender, subject, authored }: Incoming) {
+	const from = sender.toLowerCase();
+	const body = beforeEmailHistory(authored).trim();
+	const title = subject.trim().replace(/^(?:re:\s*)+/i, "");
+	const daemon =
+		/^(?:(?:mailer-daemon|postmaster)(?:[+._-][^@]*)?|microsoftexchange[0-9a-f]+)@/i.test(
+			from,
+		);
+	const isBounce =
+		daemon ||
+		/^(?:undeliverable|mail delivery (?:failed|subsystem)|delivery status notification|returned mail)\b/i.test(
+			title,
+		) ||
+		/^\s*(?:smtp\s+)?550\s+5\.1\.1\b/im.test(body);
+	if (isBounce) {
+		const recipients =
+			daemon && !finalRecipient.test(body) && !originalRecipient.test(body)
+				? noticeRecipients(body, from)
+				: failedRecipients(body, from);
+		if (recipients.length)
+			return { kind: "stopped_bounce", recipients } as const;
+	}
+	const recipients = [from];
+	if (optOutCommand.test(body) || optOutCommand.test(title))
+		return { kind: "stopped_dnc", recipients } as const;
 	if (
-		/^(?:automatic reply|auto(?:matic)?[- ]reply|out of (?:the )?office)\b/i.test(
-			subject,
-		)
+		!body ||
+		isBounce ||
+		/^vacation\b/i.test(title) ||
+		/\booo\b/i.test(title) ||
+		automaticReply.test(title) ||
+		automaticReply.test(body) ||
+		automaticHeader.test(body)
 	)
-		return null;
-	const command =
-		/(?:^|[\r\n])\s*(?:unsubscribe\b|stop(?:[.!?]|$|\s+(?:sending|emailing|contacting|all)\b)|remove me\b|not interested\b)|\b(?:please (?:unsubscribe|remove) me|stop (?:emailing|contacting) me|(?:am|i'm) not interested)\b/i;
-	const optOut =
-		command.test(authored) ||
-		command.test(subject.replace(/^(?:re:\s*)+/i, ""));
-	return {
-		kind: optOut ? "stopped_dnc" : "stopped_reply",
-		recipients: [sender.toLowerCase()],
-	} as const;
+		return { kind: "paused", recipients } as const;
+	return { kind: "stopped_reply", recipients } as const;
 }
 
 async function recordBounces(
@@ -1321,13 +1372,13 @@ function matchingResponses(
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
 		left join candidate c on c.id = e.candidate_id
 		where s.owner_user_id = ${owner} and s.recipient_email = any(${recipients}::text[])
-			and e.status in ('active', 'completed') and (
+			and e.status in ('active', 'completed', 'paused') and (
 				${
 					receiptSendId
 						? sql`s.id = ${receiptSendId} and s.status = 'sent'`
 						: sql`
 				(s.status = 'sent' and s.sent_at <= ${happenedAt}::timestamptz)
-				or (s.status = 'queued' and e.status = 'active' and s.scheduled_for between
+				or (s.status = 'queued' and e.status in ('active', 'paused') and s.scheduled_for between
 					${happenedAt}::timestamptz - interval '24 hours' and ${happenedAt}::timestamptz + interval '5 minutes')
 				`
 				}
@@ -1390,7 +1441,7 @@ async function applyOutreachResponse(
 			tx,
 			rows.map(({ enrollment_id }) => enrollment_id),
 			status,
-			status,
+			status === "paused" ? "unconfirmed_reply" : status,
 			rows.map(({ send_id }) => send_id),
 			happenedAt,
 		);
@@ -1434,32 +1485,34 @@ async function scanRecentResponses(
 			and (e.sender = ${recipient} or strpos(lower(coalesce(e.authored, e.body)), ${recipient}) > 0)
 		order by a.happened_at desc, a.id desc limit 20
 	`.execute(tx);
-	for (const mail of rows) {
-		const response = outreachResponse(mail);
-		if (!response?.recipients.includes(recipient)) continue;
-		const { rows: matches } = await matchingResponses(
-			tx,
-			owner,
-			[recipient],
-			mail.happened_at,
-			sendId,
-		);
-		const stopped = await applyOutreachResponse(
-			tx,
-			owner,
-			matches,
-			response.kind,
-			mail.happened_at,
-		);
-		if (stopped?.status === "stopped_reply" && stopped.party_id) {
-			await linkActivity(tx, mail.activity_id, [
-				{ party_id: stopped.party_id },
-			]);
-			await engageOutreachReply(tx, stopped.party_id, mail.activity_id);
-		}
-		return stopped;
+	const recipientMail = rows
+		.map((mail) => ({ mail, ...outreachResponse(mail) }))
+		.filter(({ recipients }) => recipients.includes(recipient));
+	const response =
+		recipientMail.find(({ kind }) => kind === "stopped_dnc") ??
+		recipientMail.find(({ kind }) => kind !== "paused") ??
+		recipientMail[0];
+	if (!response) return null;
+	const { mail } = response;
+	const { rows: matches } = await matchingResponses(
+		tx,
+		owner,
+		[recipient],
+		mail.happened_at,
+		sendId,
+	);
+	const stopped = await applyOutreachResponse(
+		tx,
+		owner,
+		matches,
+		response.kind,
+		mail.happened_at,
+	);
+	if (stopped?.status === "stopped_reply" && stopped.party_id) {
+		await linkActivity(tx, mail.activity_id, [{ party_id: stopped.party_id }]);
+		await engageOutreachReply(tx, stopped.party_id, mail.activity_id);
 	}
-	return null;
+	return stopped;
 }
 
 export async function stopOutreachOnReplyOrBounce(
@@ -1467,7 +1520,6 @@ export async function stopOutreachOnReplyOrBounce(
 	mail: Incoming,
 ) {
 	const response = outreachResponse(mail);
-	if (!response?.recipients.length) return null;
 	const {
 		rows: [mailbox],
 	} = await sql<{ id: string }>`
