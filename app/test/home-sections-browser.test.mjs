@@ -1333,11 +1333,12 @@ async function homeDropFixture(t, width, { items, invalidDrop = false, theme, pa
           return Response.json({ ok: true, item_id: body.item_id });
         }
         const card = state.items.find(item => item.item_id === body.item_id);
+        const priorUntil = card.snoozed_until;
         const snoozed = body.action === 'snooze';
         Object.assign(card, { base_version: `${card.base_version}+`, disposition: snoozed ? 'snoozed' : 'inbox',
           section: snoozed ? 'snoozed' : 'inbox', snoozed_until: snoozed ? body.until : null, waiting_reason: snoozed ? 'Snoozed' : null });
         return Response.json({ ok: true, item_id: body.item_id, base_version: card.base_version,
-          previous: { disposition: snoozed ? null : 'snoozed', snoozed_until: null } });
+          previous: { disposition: priorUntil ? 'snoozed' : null, snoozed_until: priorUntil } });
       }
       const proposal = path.match(/^\/api\/engine\/proposals\/([^/]+)\/decision$/);
       if (proposal) {
