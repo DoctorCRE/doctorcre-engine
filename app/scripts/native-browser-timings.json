@@ -1,5 +1,5 @@
 {
-  "source": "Top-level JUnit case and suite times summed per scheduled file at four workers in Actions run 48991395133. Leads Home groups joined later and uses its two-worker JUnit time from run 48990299984.",
+  "source": "Top-level JUnit case and suite times summed per scheduled file at four workers in Actions run 48991395133. Leads Home groups joined later and uses its two-worker JUnit time from run 48990299984. The four doc-chat-review*.browser.ts files use top-level JUnit times summed per file from one local four-worker Node 26.12.1 run on 2026-12-12.",
   "milliseconds": {
     "test/accounts-clarity-browser.test.mjs": 11187,
     "test/accounts-priority-browser.test.mjs": 39488,
@@ -105,7 +105,10 @@
     "test/doc-chat-b6-b7.browser.ts": 8308,
     "test/doc-chat-ergonomics.browser.ts": 57105,
     "test/doc-chat-management.browser.ts": 33730,
-    "test/doc-chat-review.browser.ts": 422861,
+    "test/doc-chat-review-decisions.browser.ts": 28748,
+    "test/doc-chat-review-mail.browser.ts": 41104,
+    "test/doc-chat-review-sharing.browser.ts": 8699,
+    "test/doc-chat-review.browser.ts": 17927,
     "test/doc-chat.browser.ts": 267520,
     "test/doc-presence-browser.test.mjs": 23131,
     "test/doc-request-route.test.mjs": 93,

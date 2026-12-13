@@ -1,5 +1,5 @@
 {
-	"source": "Four-worker file totals from Actions run 48991395133 for desktop-dark and phone-light. Desktop-light and phone-dark retain the largest completed file totals from runs 48566619767 and 48567005639, summing case slices. Desktop-light also uses higher median times for the eight timeout-job files from runs 48922012762, 48921672330, 48923098285 and 48925829930.",
+	"source": "Four-worker file totals from Actions run 48991395133 for desktop-dark and phone-light. Desktop-light and phone-dark retain the largest completed file totals from runs 48566619767 and 48567005639, summing case slices. Desktop-light also uses higher median times for the eight timeout-job files from runs 48922012762, 48921672330, 48923098285 and 48925829930. Desktop-light and phone-dark lead-campaign-results and lead-prospect-list use summed passing attempt durations from local four-worker e2e 0.21.1 reports on 2026-12-12.",
 	"milliseconds": {
 		"app-desktop-dark": {
 			"tests/regressions/calendar-spatial.e2e.ts": 114730,
@@ -60,6 +60,8 @@
 			"tests/regressions/doc-chats-spatial.e2e.ts": 154895,
 			"tests/regressions/invoices-spatial.e2e.ts": 86530,
 			"tests/regressions/knowledge-spatial.e2e.ts": 161230,
+			"tests/regressions/lead-campaign-results.e2e.ts": 1026,
+			"tests/regressions/lead-prospect-list.e2e.ts": 3003,
 			"tests/regressions/lease-anniversaries-spatial.e2e.ts": 88560,
 			"tests/regressions/marketing-spatial.e2e.ts": 199625,
 			"tests/regressions/network-isolation.e2e.ts": 6320,
@@ -107,6 +109,8 @@
 			"tests/regressions/doc-chats-spatial.e2e.ts": 98400,
 			"tests/regressions/invoices-spatial.e2e.ts": 63650,
 			"tests/regressions/knowledge-spatial.e2e.ts": 100110,
+			"tests/regressions/lead-campaign-results.e2e.ts": 1016,
+			"tests/regressions/lead-prospect-list.e2e.ts": 2786,
 			"tests/regressions/lease-anniversaries-spatial.e2e.ts": 29320,
 			"tests/regressions/marketing-spatial.e2e.ts": 132590,
 			"tests/regressions/network-isolation.e2e.ts": 2380,
