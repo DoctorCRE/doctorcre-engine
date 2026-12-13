@@ -9,7 +9,11 @@ import { withPartnerAuth } from "../partner-auth.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApp } from "../worker.ts";
-import type { EvidenceRef, ProposalAction } from "./actions.ts";
+import {
+	type EvidenceRef,
+	type ProposalAction,
+	parseProposal,
+} from "./actions.ts";
 import { credential, digest } from "./grants.ts";
 import { proposeSave } from "./proposals.ts";
 import { callReadTool } from "./reads.ts";
@@ -623,6 +627,38 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 				3,
 			);
 			assert.deepEqual(await decide(p), response);
+		},
+	);
+
+	await t.test(
+		"refuses an unsupported date label before proposing a save",
+		async () => {
+			const deal_id = await deal();
+			const action = {
+				kind: "add_critical_date",
+				deal_id,
+				kind_label: "Inspection",
+				due_on: "2027-01-03",
+				source: "Example source",
+			} as const;
+			assert.deepEqual(
+				parseProposal({
+					action,
+					request_id: randomUUID(),
+					evidence: [{ kind: "deal", id: deal_id }],
+				}),
+				{ code: "invalid_input" },
+			);
+			const prior = await propose(action);
+			assert.equal((await decide(prior)).body.status, "refused");
+			assert.equal(
+				(
+					await db.query("select from critical_date where deal_id = $1", [
+						deal_id,
+					])
+				).rowCount,
+				0,
+			);
 		},
 	);
 

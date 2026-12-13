@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type {
+	CriticalDateAddRequest,
+	CriticalDateReceipt,
+} from "../../shared/deals.ts";
 import { type Caller, doorTest } from "../test-door.ts";
+import { criticalDates } from "./critical-dates.ts";
 
 const { db, setup, cleanup, save } = doorTest();
 const alex = randomUUID();
@@ -124,6 +129,54 @@ test("refuse removal of someone absent from the deal", async () => {
 		role: "support",
 	});
 	assert.deepEqual([status, body.error], [404, "not_found"]);
+});
+
+test("refuse an unsupported date kind before a save", async () => {
+	const body = { ...key(), ...dateFields, kind: "inspection" } as const;
+	// @ts-expect-error Only supported date kinds can be added.
+	body satisfies CriticalDateAddRequest;
+	const proposed = {
+		critical_date_id: randomUUID(),
+		status: "proposed",
+	} as const;
+	// @ts-expect-error A proposal is not a successful date save.
+	proposed satisfies CriticalDateReceipt;
+	const response = await criticalDates.request(
+		`/${datePath}`,
+		{ method: "POST", body: JSON.stringify(body) },
+		{},
+	);
+	assert.equal(response.status, 400);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "invalid_field_value",
+		fields: ["kind"],
+	});
+});
+
+test("each supported date kind opens on the deal", async () => {
+	for (const kind of [
+		"loi_expiry",
+		"option_notice",
+		"lease_commencement",
+		"rent_start",
+		"lease_end",
+		"due_diligence",
+		"phase_effective_date",
+		"other",
+	] as const) {
+		const [status, answer] = await save(partner, datePath, {
+			...key(),
+			...dateFields,
+			kind,
+		} satisfies CriticalDateAddRequest);
+		assert.equal(status, 201, kind);
+		assert.equal(answer.status, "open");
+		const saved = await db.query(
+			"select kind from critical_date where deal_id = $1 and id = $2",
+			[deal, answer.critical_date_id],
+		);
+		assert.deepEqual(saved.rows, [{ kind }]);
+	}
 });
 
 test("add a sourced critical date once and stamp the adding partner's confirmation", async () => {
