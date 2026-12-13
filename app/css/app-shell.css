@@ -641,8 +641,8 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-nav-group-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
   .app-shell-brand-row { display: contents; }
   .app-shell-brand { order: 0; block-size: var(--topbar-height); min-block-size: var(--topbar-height); }
-  #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: 0 auto 2px; }
-  .app-shell-tools { position: relative; order: 2; flex-direction: column; margin-block-end: 6px; padding-block-end: 7px; }
+  #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: -2px auto -3px; }
+  .app-shell-tools { position: relative; order: 2; flex-direction: column; gap: 1px; margin-block-end: 0; padding-block-end: 5px; }
   .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-navigation { order: 3; }
   .app-shell-account { position: relative; order: 4; padding-block-start: 6px; }
