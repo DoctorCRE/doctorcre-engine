@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
+import { readReleasedAttention } from "../attention-sweeps.ts";
 import type { NoticeInput } from "../live/core.ts";
 import { livePublishContext } from "../live/publish.ts";
-import { nextTransaction } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
@@ -347,6 +348,45 @@ test("a win with a legacy parking reason warns once per open date without a leas
 	assert.deepEqual(
 		calendar.date_warnings.map((warning) => warning.critical_date_id),
 		[second],
+	);
+});
+
+test("won deals release only date reminders to Updates and immediate attention", async (t) => {
+	const fx = await warningFixture(t);
+	const warning = await fx.addConfirmedDate(
+		closedDeal,
+		"loi_expiry",
+		"2026-12-05",
+	);
+	const deadline = await fx.addConfirmedDate(closedDeal, "other", "2026-12-04");
+	const step = randomUUID();
+	const update = randomUUID();
+	await fx.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into next_step (id, deal_id, what, item_title, source_ref)
+			values ('${step}', '${closedDeal}', 'Review survey', 'Site survey', 'example-survey');
+		insert into home_update (id, user_id, deal_id, what, checklist_item_ref, due_on)
+			values ('${update}', '${partnerA}', '${closedDeal}', 'Review survey', 'deal-item:${step}', '2026-12-04');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+			values ('${partnerA}', 'home_update', '${update}', 1);
+		commit;`);
+	const now = "2026-12-02T14:00:00Z";
+	await fx.runAt(now);
+	const [status, body] = await fx.save(joeCaller, "updates", {}, "GET");
+	assert.equal(status, 200);
+	assert.ok(Array.isArray(body.updates));
+	const updates = body.updates.filter(isArguments);
+	const released = await nextPartnerRead(fx.readerUrl, joeCaller.user, (tx) =>
+		readReleasedAttention(tx, partnerA, now, 1),
+	);
+	assert.deepEqual(updates.map((row) => row.checklist_item_ref).sort(), [
+		`contract-date-warning:${warning}:3`,
+		`critical-date:${deadline}`,
+	]);
+	assert.equal(body.unread_count, 2);
+	assert.deepEqual(
+		released.map((row) => row.source_id).sort(),
+		updates.map((row) => row.source_id).sort(),
 	);
 });
 
