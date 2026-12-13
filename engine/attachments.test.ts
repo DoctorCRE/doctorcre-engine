@@ -314,11 +314,15 @@ test("mail attachments wait for one accepted deal and then file once in their ma
 		const filed = await post();
 		const result = await json(filed);
 		assert.equal(filed.status, 201);
-		assert.equal(typeof result.document_id, "string");
+		const linked = await db.query(
+			"select document_id from email_document where email_activity_id = $1",
+			[activity],
+		);
+		assert.equal(linked.rowCount, 1);
 		assert.deepEqual(result, {
 			status: "filed",
 			deal_id: id(2),
-			document_id: result.document_id,
+			document_id: linked.rows[0].document_id,
 			existing: false,
 		});
 		const replay = await post();
