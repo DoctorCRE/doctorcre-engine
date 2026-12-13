@@ -518,6 +518,132 @@ test("an already-filed source contributes nothing to the released sweep or push"
 	);
 });
 
+test("email lead reviews and attention follow the sender's current address owners", async (t) => {
+	const fx = await setup(t);
+	const created = "2026-12-02T13:55:00Z";
+	const due = "2026-12-02T14:00:00Z";
+	t.mock.timers.enable({ apis: ["Date"], now: Date.parse(due) });
+	const candidates = ["vendor", "contact", "client", "shared", "unknown"].map(
+		(key) => ({ key, id: randomUUID() }),
+	);
+	const ask = randomUUID();
+	await fx.db.query(`begin;
+		set local engine.job = 'mail_capture';
+		set local engine.user_id = '${fx.owner}';
+		${candidates
+			.map(
+				({ id, key }) => `
+			with source as (
+				insert into candidate (source, source_key, source_row, name, qualification)
+				values ('outlook-intake', '${key}', jsonb_build_object('address', ' ${key.toUpperCase()}@Example.TEST '),
+					'Example ${key}', 'Example evidence') returning id
+			)
+			insert into proposal (id, kind, candidate_id, created_at, evidence, proposed_by_job)
+			select '${id}', 'email_lead', id, '${created}', 'Example evidence', 'mail_capture' from source;
+		`,
+			)
+			.join("\n")}
+		-- Seed an older ask. Current mailbox routing cannot hand email leads to another partner.
+		alter table partner_ask disable trigger keep_proposal_ask;
+		insert into partner_ask (id, proposal_id, created_at, author_id, recipient_id, target_kind)
+		values ('${ask}', '${candidates[1]?.id}', '${created}', '${fx.other}', '${fx.owner}', 'proposal');
+		set constraints all immediate;
+		alter table partner_ask enable trigger keep_proposal_ask;
+		commit;`);
+	for (const { id } of candidates) {
+		await docLinkOwnerTransaction(fx.writerUrl, fx.owner, (tx) =>
+			assignAttentionRelease(
+				tx,
+				fx.owner,
+				{ kind: "proposal", id, tier: 2 },
+				new Date(created),
+			),
+		);
+	}
+	const itemIds = async (path: string) => {
+		const response = await fx.request(
+			partner,
+			path,
+			{},
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		const page = await response.json<{
+			items?: { item_id: string }[];
+			inbox?: { items: { item_id: string }[] };
+			reminders?: { items: { item_id: string }[] };
+			waiting?: { items: { item_id: string }[] };
+		}>();
+		return (
+			page.items ?? [
+				...(page.inbox?.items ?? []),
+				...(page.reminders?.items ?? []),
+				...(page.waiting?.items ?? []),
+			]
+		).map(({ item_id }) => item_id);
+	};
+	const snapshot = async () => {
+		const [inbox, dashboard, released, [countStatus, count]] =
+			await Promise.all([
+				itemIds("home/inbox"),
+				itemIds("home/inbox?view=dashboard&contract=home-inbox.v6"),
+				fx.readAt(due),
+				fx.save(partner, "updates/count?attention_tier=1", {}, "GET"),
+			]);
+		assert.equal(countStatus, 200);
+		return {
+			reviews: candidates
+				.filter(({ id }) => inbox.includes(`suggestion:${id}`))
+				.map(({ key }) => key),
+			attention: candidates
+				.filter(({ id }) => released.some(({ source_id }) => source_id === id))
+				.map(({ key }) => key),
+			askOnHome: dashboard.includes(`partner_ask:${ask}`),
+			tierOneCount: count.unread_count,
+		};
+	};
+	assert.deepEqual(await snapshot(), {
+		reviews: ["vendor", "contact", "client", "shared", "unknown"],
+		attention: ["vendor", "client", "shared", "unknown"],
+		askOnHome: true,
+		tierOneCount: 1,
+	});
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor'), ('client', 'Client') on conflict do nothing;
+		insert into how_found (slug, label) values ('inbound', 'Inbound') on conflict do nothing;
+		insert into party (kind, name, how_found) values
+			('company', 'Example Vendor', null), ('person', 'Example Contact', null), ('company', 'Example Client', 'inbound');
+		insert into party_role (party_id, role, relationship_level)
+		select id, case name when 'Example Vendor' then 'vendor' else 'client' end,
+			case when name = 'Example Vendor' then 2 end
+		from party where name in ('Example Vendor', 'Example Client');
+		insert into party_email (party_id, address, label)
+		select id, lower(replace(name, 'Example ', '')) || '@example.test', 'work'
+		from party where name in ('Example Vendor', 'Example Contact', 'Example Client')
+		union all select id, 'shared@example.test', 'work' from party where name in ('Example Vendor', 'Example Contact');
+		commit;`);
+	assert.deepEqual(await snapshot(), {
+		reviews: ["shared", "unknown"],
+		attention: ["shared", "unknown"],
+		askOnHome: false,
+		tierOneCount: 0,
+	});
+	assert.equal(
+		(await fx.db.query("select from proposal where status = 'pending'"))
+			.rowCount,
+		candidates.length,
+	);
+	assert.equal(
+		(
+			await fx.db.query(
+				"select from partner_ask where id = $1 and resolved_at is null",
+				[ask],
+			)
+		).rowCount,
+		1,
+	);
+});
+
 test("an opted-out routine sweep is consumed and stays silent after opt-in", async (t) => {
 	const fx = await setup(t);
 	await fx.addProposal("2026-12-02T13:55:00Z");
