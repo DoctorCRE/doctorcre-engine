@@ -1,5 +1,6 @@
 begin;
-set local search_path = next, pg_catalog;
+set local lock_timeout = '1s';
+set local search_path = next, pg_temp;
 
 -- A responder belongs to one request. An additional offer is a separate request.
 create table if not exists marketing_inquiry_response (

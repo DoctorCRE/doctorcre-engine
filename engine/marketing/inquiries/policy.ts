@@ -22,8 +22,10 @@ export const held = sql`(coalesce(i.email in (select address from holds where ad
 export const disputed = sql`(exists (select from party_email where address = i.email and party_id <> i.party_id)
 	or exists (select from party_phone where number = i.phone and party_id <> i.party_id))`;
 
-export const replied = sql`exists (select from activity a where a.from_party_id = i.party_id and a.kind = 'email'
-	and a.happened_at > i.received_at)`;
+// A newly submitted address is not on the party yet, so its filed reply carries no sender party.
+export const replied = sql`exists (select from activity a where a.kind = 'email' and a.happened_at > i.received_at
+	and (a.from_party_id = i.party_id or exists (select from email e join activity_about about using (activity_id)
+		where e.activity_id = a.id and e.sender = i.email and about.party_id = i.party_id)))`;
 
 export function pendingInquiryCount(userId: string) {
 	return sql`(

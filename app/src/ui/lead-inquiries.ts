@@ -1,7 +1,7 @@
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { dom } from "./dom.ts";
-import { responseCard, responseSchema } from "./inquiry-response.ts";
+import { callWindowOpen, responseCard, responseSchema } from "./inquiry-response.ts";
 import { icon } from "./primitives/icons.ts";
 
 const path = "/api/engine/marketing/inquiries";
@@ -361,6 +361,29 @@ export function mountLeadInquiries({
     return `${paid ? "Paid" : "Organic"} · ${name}`;
   }
 
+  // Submitted details stay readable; only a channel the plan offers is a link, and the clock drops a call link after hours.
+  function contactDetails(row: Inquiry) {
+    if (!row.email && !row.phone) return el("p", null, "No contact details submitted.");
+    const plan = row.work?.response;
+    const callZone = plan?.actions.includes("call") ? plan.zone : null;
+    return [
+      row.email &&
+        el(
+          "p",
+          null,
+          "Email: ",
+          plan?.actions.includes("email") ? el("a", { href: `mailto:${row.email}` }, row.email) : row.email,
+        ),
+      row.phone &&
+        el(
+          "p",
+          null,
+          "Phone: ",
+          callZone ? el("a", { href: `tel:${row.phone}`, "data-call-zone": callZone }, row.phone) : row.phone,
+        ),
+    ];
+  }
+
   function inboxRow(row: Inquiry) {
     const outcome = {
       new_lead: "New lead",
@@ -374,9 +397,7 @@ export function mountLeadInquiries({
       el("p", null, row.offer.label, " · ", receivedTime(row)),
       row.source ? el("p", null, sourceLabel(row.source)) : "",
       el("p", null, outcome),
-      row.email ? el("p", null, "Email: ", el("a", { href: `mailto:${row.email}` }, row.email)) : "",
-      row.phone ? el("p", null, "Phone: ", el("a", { href: `tel:${row.phone}` }, row.phone)) : "",
-      !row.email && !row.phone ? el("p", null, "No contact details submitted.") : "",
+      contactDetails(row),
       [
         ["Practice", row.practice_name],
         ["City", row.city],
@@ -415,6 +436,9 @@ export function mountLeadInquiries({
             notice.textContent = "The request changed. Check the current owner and next action.";
           else if (!result.ok) throw new Error("Inquiry update unavailable");
           else notice.textContent = "Response recorded.";
+          // The saved state outdates every listed draft and contact action until the next read lands.
+          rows = undefined;
+          paint();
           await refresh();
         }),
       row.work?.seen ? "" : markSeen(row.id),
@@ -422,6 +446,10 @@ export function mountLeadInquiries({
   }
 
   function updateTargets() {
+    for (const call of list.querySelectorAll<HTMLAnchorElement>("a[data-call-zone]")) {
+      const zone = call.dataset.callZone;
+      if (!zone || !callWindowOpen(zone)) call.replaceWith(call.textContent);
+    }
     for (const target of list.querySelectorAll<HTMLElement>("[data-response-target]")) {
       const remaining = Date.parse(target.dataset.responseTarget ?? "") - Date.now();
       target.textContent = remaining > 0 ? ` · ${Math.ceil(remaining / 60000)} min left` : " · Missed";

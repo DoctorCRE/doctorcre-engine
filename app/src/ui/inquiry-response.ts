@@ -54,6 +54,14 @@ const time = (instant: string) =>
     timeZoneName: "short",
   });
 
+// Mirrors the Engine's calling hours so an open pane stops offering a call when they end.
+export function callWindowOpen(zone: string) {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(new Date()),
+  );
+  return hour >= 8 && hour < 20;
+}
+
 export function responseCard(
   doc: Document,
   response: z.infer<typeof responseSchema>,

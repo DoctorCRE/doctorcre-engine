@@ -481,3 +481,48 @@ test("a phone match stays with the current owner and its newly supplied address 
 		recipients: [{ email: "new@example.test", blocked: true }],
 	});
 });
+
+test("a reply from the newly submitted address filed to a phone-matched contact ends the prompts", async () => {
+	const [caller, inquiry] = [id(804), id(790)];
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${caller}', 'person', 'Dr. Example Caller');
+		insert into party_phone (party_id, number, label) values ('${caller}', '+12025550177', 'work');
+		commit;
+		begin; set local engine.job = 'marketing_inquiry';
+		insert into marketing_inquiry(id, link_code, post_id, offer, name, email, phone, outcome, party_id)
+		values ('${inquiry}', 'aud0001', '${id(201)}', 'lease_timeline_audit', 'Example', 'caller@example.test',
+			'+12025550177', 'known_contact', '${caller}');
+		commit`);
+	const fileEmail = (activity: string, sender: string, about = caller) =>
+		db.query(`begin; set local engine.job = 'old_system';
+			insert into activity (id, kind, happened_at) values ('${activity}', 'email', now() + interval '1 minute');
+			insert into email (activity_id, message_id, sender, subject, body)
+			values ('${activity}', '<${activity}@example.test>', '${sender}', 'Re: Lease timeline audit', 'Example reply');
+			insert into activity_about (activity_id, party_id) values ('${activity}', '${about}');
+			commit`);
+	const prompt = async () => {
+		const res = await partnerA.request(`${path}?scope=response`, {}, bindings);
+		const { inquiries } = (await res.json()) as {
+			inquiries: { id: string; response: { next: string } }[];
+		};
+		return inquiries.find((row) => row.id === inquiry)?.response.next;
+	};
+	const pending = async () => {
+		const res = await partnerA.request(
+			"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6",
+			{},
+			{ ...bindings, HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		return (
+			((await res.json()) as { inquiry_count?: number }).inquiry_count ?? 0
+		);
+	};
+	const count = await pending();
+	await fileEmail(id(901), "someone@example.test");
+	await fileEmail(id(903), "caller@example.test", pine);
+	assert.doesNotMatch((await prompt()) ?? "", /Contact made/);
+	assert.equal(await pending(), count);
+	await fileEmail(id(902), "caller@example.test");
+	assert.match((await prompt()) ?? "", /Contact made/);
+	assert.equal(await pending(), count - 1);
+});
