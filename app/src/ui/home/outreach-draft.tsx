@@ -53,7 +53,7 @@ function DraftFields({ contact, initial }: { contact: HomeContact; initial: { su
   const { name, email } = contact;
   const href =
     email &&
-    `mailto:${encodeURIComponent(email).replace("%40", "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+    `mailto:${encodeURIComponent(email).replaceAll("%40", "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
   async function copy() {
     try {
       await navigator.clipboard.writeText(`Subject: ${subject}\n\n${message}`);
