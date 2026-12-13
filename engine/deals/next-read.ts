@@ -1,6 +1,7 @@
 import { type Expression, sql, type Transaction } from "kysely";
 import type { DB } from "../next-database.d.ts";
 import type { invoiceStatusOf } from "./invoice-occurrence.ts";
+import { notEndedPhase } from "./shared.ts";
 
 // Local Deals counts only deals placed in a column; keep in step with countsAsOpenDeal.
 const LOCAL_BOARD_PHASES = [
@@ -63,6 +64,7 @@ export function selectOpenClientDeals(
 		| Expression<string> = sql<string>`(now() at time zone 'America/Chicago')::date`,
 ) {
 	return selectOpenDeals(db, { activeOnly: true })
+		.where(notEndedPhase(sql`state.phase`))
 		.innerJoin("deal_party as c", (join) =>
 			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
 		)

@@ -205,7 +205,6 @@ def thread_predecessor(mail, open_deals):
     return prior
 
 
-CANCELED_MEETING = re.compile(r"^\s*cancell?ed\s*:\s*(\S.*?)\s*$", re.I)
 REPLY_ACTION = re.compile(r"^\s*(?:reply|respond)\b", re.I)
 DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"))
 
@@ -226,17 +225,29 @@ def has_competing_open_deal(mail, open_deals, target_deal):
                for deal_id, deal in open_deals.items())
 
 
+def filing_review(mail):
+    return bool(mail.get("filing_review"))
+
+
+def new_engagement(mail):
+    return next((c for c in mail.get("filing_choices") or [] if c.get("kind") == "new_engagement"), None)
+
+
 def to_addresses(mail):
     return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "to"]
+
+
+def cc_addresses(mail):
+    return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "cc"]
 
 
 def home_refusals(config, mail, open_deals, open_steps, settled):
     to = to_addresses(mail)
     alone = to == [config.account]
     sender = (mail["sender"].get("address") or "").casefold()
-    copied = to and config.account not in to
+    copied = config.account not in to and (to or config.account in cc_addresses(mail))
     partner_led = mail["sender"].get("internal") and sender != config.account and not alone
-    if not mail.get("outgoing") and (copied or partner_led):
+    if mail.get("several_deals") or not mail.get("outgoing") and (copied or partner_led):
         return {"next_step", "reply_draft"}
     deal, parties = mail.get("deal_id"), contact_parties(mail)
     if deal:
@@ -283,15 +294,9 @@ def relevant_steps(mail, open_deals, open_steps):
             or s.get("party_id") in parties or step_name_matches_mail(s, open_deals, mail_text)]
 
 
-def settlements(mail, steps, open_steps, rows):
+def settlements(mail, steps, rows):
     subject, text = mail.get("subject") or "", mail.get("body") or ""
     chosen = {}
-    title = CANCELED_MEETING.match(subject)
-    meetings = [s for s in open_steps if title and (not mail.get("deal_id") or s.get("deal_id") == mail["deal_id"])
-                and (s.get("what") or "").casefold().endswith(": " + title[1].casefold())]
-    if len(meetings) == 1 and len(subject.strip()) >= 10:
-        chosen[meetings[0]["id"]] = {"resolution": "cancelled", "evidence": subject[:2000],
-                                     "reason": "The meeting was canceled."}
     known = {s["id"] for s in steps}
     for row in rows:
         step, resolution, evidence = row.get("next_step_id"), row.get("resolution"), row.get("evidence")
@@ -514,6 +519,17 @@ def tour_plan_writes(mail, deal, open_deals, tour_plans):
         yield f"/jobs/deals/{deal}/auto-tour-plans", extraction_request(mail, deal, "auto-tour-plan", evidence, fields)
 
 
+def new_engagement_write(mail, event, sent, seen):
+    choice = new_engagement(mail)
+    passage = (choice or {}).get("passage")
+    if (not passage or sent or "possible_new_deal" in seen or mail.get("deal_id") or mail.get("several_deals")
+            or mail.get("lead_source") or passage not in f"{mail.get('subject') or ''}\n{mail.get('body') or ''}"):
+        return
+    digest = sha256(passage.encode()).hexdigest()
+    yield "/jobs/proposals", {"activity_id": event, "evidence": passage[:2000], "kind": "possible_new_deal",
+                              "idempotency_key": key("studio-mail-router", event, "new-engagement", digest)}
+
+
 def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), inherited=False, recheck=False):
     event, text, sender = mail["activity_id"], mail.get("body") or "", mail["sender"]
     outgoing = mail.get("outgoing")
@@ -521,13 +537,14 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
     result_deal = deal
     partner_sent = outgoing and (sender.get("address") or "").casefold() != config.account
     steps = relevant_steps(mail, open_deals, open_steps)
-    settled = {} if partner_sent else settlements(mail, steps, open_steps, output.get("reconciliations", []))
+    settled = {} if partner_sent else settlements(mail, steps, output.get("reconciliations", []))
     for step, settlement in settled.items():
         yield f"/jobs/next-steps/{step}/reconcile", {
             "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
     # A kind Home refuses counts as already proposed.
     seen = home_refusals(config, mail, open_deals, open_steps, settled)
-    for item in output["proposals"]:
+    # A requested filing must settle before the Engine can select reply guidance.
+    for item in sorted(output["proposals"], key=lambda row: row.get("kind") != "file_to_deal"):
         kind = item.get("kind")
         evidence, confidence = item.get("evidence"), item.get("confidence")
         filing_match = kind == "file_to_deal"
@@ -552,7 +569,10 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
             subject = subject if subject.lower().startswith("re:") else ("Re: " + subject).rstrip()
             if not isinstance(body, str) or not body.strip() or len(body) > 20_000 or len(subject) > 998:
                 continue
-            endpoint, request = "/jobs/reply-drafts", {**common, "body": body, "subject": subject}
+            endpoint, request = "/jobs/reply-drafts", {
+                **common, "body": body, "subject": subject,
+                "idempotency_key": key("studio-mail-router", event, kind, config.owner),
+            }
         elif kind == "email_lead":
             address, summary = sender.get("address") or "", item.get("what")
             if (not ADDRESS.fullmatch(address) or sender.get("internal") or sender.get("party_id")
@@ -587,7 +607,8 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
                 and item.get("deal_id") in open_deals and item["deal_id"] not in mail.get("suppressed_deal_ids", [])):
             target_deal = item["deal_id"]
             high_confidence = confidence >= .85
-            if high_confidence and not has_competing_open_deal(mail, open_deals, target_deal):
+            if (high_confidence and not filing_review(mail)
+                    and not has_competing_open_deal(mail, open_deals, target_deal)):
                 result_deal = target_deal
                 seen.add(kind)
                 yield f"/jobs/activities/{event}/about", {
@@ -604,6 +625,7 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         seen.add(kind)
         request.setdefault("idempotency_key", key("studio-mail-router", event, kind, request.get("deal_id", "")))
         yield endpoint, request
+    yield from new_engagement_write(mail, event, partner_sent or outgoing or recheck, seen)
     if not mail.get("several_deals"):
         yield from workflow_results(mail, result_deal, open_deals, output.get("todo_results", []))
     yield from contact_enrichments(mail, result_deal, open_deals, output.get("contact_updates", []),
@@ -616,10 +638,110 @@ def deal_links(about):
     return {link["deal_id"] for link in about if link.get("deal_id")}
 
 
+def routing_scope(config, mail, deals, target):
+    # Keep a fingerprint, not another mailbox copy. A filing can add an about
+    # link without changing the message, so check that link separately.
+    source = {k: mail.get(k) for k in ("activity_id", "mailbox_user", "message_id", "conversation_id",
+                                       "happened_at", "subject", "body", "outgoing", "sender", "recipients",
+                                       "lead_source")}
+    row = deals.get(target, {})
+    authority = {k: row.get(k) for k in ("deal_id", "owner_user_id", "owned_by_mailbox_user", "parked",
+                                         "phase", "client_party_id", "party_ids", "properties")}
+    authority["participants"] = [(p["party_id"], p.get("role")) for p in row.get("participants", [])]
+    scope = [config.owner, config.account, config.account_id, source, target, authority]
+    return sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+
+
+def step_bindings(steps):
+    return {f"/jobs/next-steps/{s['id']}/reconcile": sha256(json.dumps(s, sort_keys=True).encode()).hexdigest()
+            for s in steps}
+
+
+def pending_plan(config, mail, deals, filing, writes, now, bindings, thread_refused):
+    target = mail["deal_id"]
+    for endpoint, request in writes:
+        if endpoint == filing:
+            target = request["about"][0]["deal_id"]
+        elif request.get("kind") == "file_to_deal":
+            target = request["deal_id"]
+    requested = thread_refused or any(endpoint == filing or request.get("kind") == "file_to_deal"
+                                      for endpoint, request in writes)
+    return {"scope": routing_scope(config, mail, deals, target), "target": target,
+            "filed": mail["deal_id"], "filing_requested": requested, "remaining": writes, "started_at": now.timestamp(),
+            "steps": {path: bindings[path] for path, _ in writes if path in bindings}}
+
+
+def can_resume(plan, config, mail, deals, filing):
+    # Legacy lists have neither a mailbox binding nor a confirmed target.
+    if not isinstance(plan, dict) or not isinstance(plan.get("remaining"), list) or mail["several_deals"]:
+        return False
+    target = plan.get("target")
+    if target and (target not in deals or target in mail.get("suppressed_deal_ids", [])):
+        return False
+    if plan.get("scope") != routing_scope(config, mail, deals, target):
+        return False
+    if plan.get("filed") == mail["deal_id"]:
+        return True
+    # A lost receipt may already have filed the message. Only the exact
+    # requested link can satisfy an outstanding filing.
+    return (not plan.get("filed") and target == mail["deal_id"]
+            and any(path == filing for path, _ in plan["remaining"]))
+
+
+def still_applicable(path, request, config, mail, deals, steps, filing, plan, bindings):
+    deal = mail["deal_id"]
+    if path == filing:
+        return (not deal and not filing_review(mail)
+                and not has_competing_open_deal(mail, deals, request["about"][0]["deal_id"]))
+    if path.startswith("/jobs/next-steps/"):
+        return path in bindings and plan.get("steps", {}).get(path) == bindings[path]
+    if request.get("kind") == "next_step":
+        return ("next_step" not in home_refusals(config, mail, deals, steps, {})
+                and (not request.get("party_id") or request["party_id"] == contact(mail).get("party_id")))
+    if "/workflow/todos/" in path:
+        return any(path == f"/jobs/deals/{deal}/workflow/todos/{t['todo_key']}/result"
+                   and not t.get("partner_edited") and not t.get("skipped")
+                   for t in deals.get(deal, {}).get("workflow_todos", []))
+    if path.endswith("/auto-offers"):
+        day = central_offer_day(request.get("offered_at", mail["happened_at"]))
+        return not any(o["property_id"] == request["property_id"] and o["from_party_id"] == request["from_party_id"]
+                       and central_offer_day(o["offered_at"]) == day for o in deals.get(deal, {}).get("offers", []))
+    if path.endswith("/auto-tour-plans"):
+        return not any(t["planned_on"] == request["planned_on"] and not t.get("cancelled_at")
+                       for t in deals.get(deal, {}).get("tour_plans", []))
+    return True
+
+
+def remaining_writes(plan, save):
+    # Resume the generator only after a definitive response or a local skip.
+    # An exception leaves this request and its original key at the front.
+    while plan["remaining"]:
+        yield plan["remaining"][0]
+        path, _ = plan["remaining"].pop(0)
+        plan["steps"].pop(path, None)
+        save()
+
+
+def routing_pages(door, unseen):
+    yield from pages(door, "/jobs/router-queue", "emails", query={"days": 3, "limit": 200})
+    # Only recover pending IDs outside the routine intake window. Never ask
+    # the classifier to process unrelated older messages.
+    if unseen:
+        for mails, cursor, response in pages(door, "/jobs/router-queue", "emails", query={"days": 7, "limit": 200}):
+            yield [row for row in mails if row["activity_id"] in unseen], cursor, response
+            if not unseen:
+                return
+
+
 def route(config, state, save, door, model, now, clock=monotonic):
     routed = state.setdefault("routed", {})
     attempts = state.setdefault("attempts", {})
     plans = state.setdefault("studio_pending", {})
+    review = state.setdefault("routing_review", {})
+    # Reserve room for new mail, and rotate the retry budget toward the least
+    # attempted messages so outages on the first page cannot starve the rest.
+    unseen = set(sorted(plans, key=lambda ident: attempts.get(ident, 0))[:10])
+    fresh_slots = 25 - len(unseen)
     if state.get("version") != 2:
         state.update(version=2, reply_recheck=routed.copy())
     recheck = state.setdefault("reply_recheck", {})
@@ -629,49 +751,88 @@ def route(config, state, save, door, model, now, clock=monotonic):
             del routed[ident]
             recheck.pop(ident, None)
     limit_at = clock() + 20 * 60
-    failed, count = False, 0
-    for mails, _, response in pages(door, "/jobs/router-queue", "emails", query={"days": 3, "limit": 200}):
+    failed = False
+    for mails, _, response in routing_pages(door, unseen):
         deals = {item["deal_id"]: item for item in response["open_deals"]}
         open_steps = response.get("open_steps", [])
+        bindings = step_bindings(open_steps)
         for mail in mails:
             ident = mail["activity_id"]
-            if count >= 25 or clock() >= limit_at:
+            if (not fresh_slots and not unseen) or clock() >= limit_at:
                 save()
                 return not failed
             if mail.get("mailbox_user") != config.owner:
                 raise JobError("router_mailbox_mismatch")
-            if ident in routed and ident not in recheck:
+            if ident in plans:
+                if ident not in unseen:
+                    continue
+                unseen.remove(ident)
+            elif ident in review or ident in routed and ident not in recheck or not fresh_slots:
                 continue
-            count += 1
+            else:
+                fresh_slots -= 1
             linked = deal_links([*(mail.get("deals") or []), *(mail.get("about") or [])])
             deal = next(iter(linked)) if len(linked) == 1 else None
             filing = f"/jobs/activities/{ident}/about"
-            inherited = False
+            # An unanswered thread filing saves only its deal. The next run
+            # rechecks the thread before it files, and a lost receipt counts.
+            thread_target = plans.pop(ident)["thread"] if "thread" in plans.get(ident, ()) else None
+            inherited = linked == {thread_target}
+            thread_refused = False
             try:
-                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans):
+                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans
+                                       or filing_review(mail)):
                     prior = thread_predecessor(mail, deals)
                     if prior:
                         target = prior["deal_id"]
-                        args = {"activity_id": ident, "thread_activity_id": prior["activity_id"]}
+                        args = {"activity_id": ident, "thread_activity_id": prior["activity_id"], "deal_id": target}
                         digest = sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
                         reply = door("POST", filing, {"idempotency_key": key(digest), "about": [{"deal_id": target}]})
                         if reply.retry:
+                            plans[ident] = {"thread": target}
                             raise JobError("thread_write_unanswered")
                         inherited = reply.ok and deal_links(reply.body.get("about", [])) == {target}
+                        thread_refused = not inherited
+                        if thread_refused:
+                            review[ident] = "filing_unconfirmed"
                         deal = target if inherited else None
                 context = {**mail, "deal_id": deal, "deal": deals.get(deal), "several_deals": len(linked) > 1}
-                if ident not in plans:
+                recovering = ident in plans
+                if recovering:
+                    plan = plans[ident]
+                    if not can_resume(plan, config, context, deals, filing):
+                        review[ident] = "stale_target"
+                        plans[ident] = {"remaining": []}
+                    elif plan.get("started_at", 0) < now.timestamp() - 7 * 86400:
+                        review[ident] = "recovery_expired"
+                        plan["remaining"].clear()
+                    else:
+                        plan["filed"] = deal
+                else:
                     today = now.astimezone(config.timezone).date()
                     output = model(context, list(deals.values()), relevant_steps(context, deals, open_steps), today)
-                    plans[ident] = list(proposed_writes(config, context, deals, today, output, open_steps=open_steps,
-                                                       inherited=inherited, recheck=ident in recheck))
+                    writes = list(proposed_writes(config, context, deals, today, output, open_steps=open_steps,
+                                                  inherited=inherited, recheck=ident in recheck))
+                    plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings,
+                                                thread_refused)
                     save()
-                for endpoint, request in plans[ident]:
+                for endpoint, request in remaining_writes(plans[ident], save):
+                    if recovering and not still_applicable(endpoint, request, config, {**context, "deal_id": deal},
+                                                            deals, open_steps, filing, plans[ident], bindings):
+                        if endpoint != filing or not deal:
+                            review[ident] = "stale_target"
+                        continue
                     if endpoint.startswith("/jobs/deals/") and not (
                             deal and endpoint.startswith(f"/jobs/deals/{deal}/")):
                         continue
                     if endpoint.startswith("/jobs/parties/") and not deal:
                         continue
+                    if endpoint == "/jobs/reply-drafts" or request.get("kind") == "next_step":
+                        if (context["several_deals"] or not deal and plans[ident].get("filing_requested")
+                                or request.get("activity_id") != ident
+                                or not request.get("evidence") or request["evidence"] not in (mail.get("body") or "")
+                                or request.get("deal_id") and request["deal_id"] != deal):
+                            continue
                     if endpoint == filing:
                         target = request["about"][0]["deal_id"]
                         if linked or target in mail.get("suppressed_deal_ids", []):
@@ -679,18 +840,39 @@ def route(config, state, save, door, model, now, clock=monotonic):
                     reply = door("POST", endpoint, request)
                     if reply.retry:
                         raise JobError("router_write_unanswered")
-                    if endpoint == filing and reply.ok and deal_links(reply.body.get("about", [])) == {target}:
+                    if not reply.ok:
+                        review[ident] = "write_refused"
+                    elif reply.body.get("status") == "review_in_doc":
+                        review[ident] = "review_in_doc"
+                    elif endpoint == filing and deal_links(reply.body.get("about", [])) != {target}:
+                        review[ident] = "filing_unconfirmed"
+                    elif endpoint == filing:
                         deal = target
+                        plans[ident]["filed"] = target
             except (OSError, ValueError, JobError, subprocess.SubprocessError):
                 failed = True
                 attempts[ident] = attempts.get(ident, 0) + 1
-                if attempts[ident] < 3:
+                # The next run cannot tell an inherited link from a direct one.
+                if inherited and ident not in plans and attempts[ident] < 3:
+                    plans[ident] = {"thread": deal}
+                if ident in plans or attempts[ident] < 3:
                     save()
                     continue
+                review[ident] = "classification_unavailable"
             plans.pop(ident, None)
             attempts.pop(ident, None)
             recheck.pop(ident, None)
-            routed[ident] = now.timestamp()
+            if ident in review:
+                routed.pop(ident, None)
+            else:
+                routed[ident] = now.timestamp()
             save()
+    # Only a complete recovery scan proves the mailbox source is unavailable.
+    for ident in unseen:
+        review[ident] = "source_unavailable"
+        routed.pop(ident, None)
+        recheck.pop(ident, None)
+        plans.pop(ident, None)
+        attempts.pop(ident, None)
     save()
     return not failed

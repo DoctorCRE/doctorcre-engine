@@ -219,11 +219,13 @@ export function meetingsFromSnapshot(
 		untilMs,
 		handledReviewKeys,
 		reviews: withReviews = true,
+		currentOnly = false,
 	}: {
 		fromMs?: number;
 		untilMs?: number;
 		handledReviewKeys?: ReadonlySet<string>;
 		reviews?: boolean;
+		currentOnly?: boolean;
 	} = {},
 ) {
 	if (snapshot === undefined || snapshot === null) return null;
@@ -234,6 +236,9 @@ export function meetingsFromSnapshot(
 	const schema = field(snapshot, "schema");
 	if (schema !== SCHEMA || observed === null || !Array.isArray(rows))
 		return UNAVAILABLE;
+	const stale = nowMs - observed > 18 * HOUR_MS;
+	const future = observed > nowMs;
+	if (currentOnly && (stale || future)) return UNAVAILABLE;
 	const inWindow = (start: number, end: number) =>
 		start < endWindowMs &&
 		(fromMs === undefined
@@ -287,8 +292,6 @@ export function meetingsFromSnapshot(
 	);
 	markConflicts(meetings);
 
-	const stale = nowMs - observed > 18 * HOUR_MS;
-	const future = observed > nowMs;
 	const reviews = valid
 		.filter(
 			(review) =>

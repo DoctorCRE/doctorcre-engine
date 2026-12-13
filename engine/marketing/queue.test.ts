@@ -6,6 +6,7 @@ import type { DatabaseEnv } from "../reader.ts";
 import type { WriterEnv } from "../save.ts";
 import { copyTest } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
+import { runWeeklyDetectorLessons } from "./lessons.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const id = (n: number) =>
@@ -154,11 +155,12 @@ before(async () => {
 		insert into post_quality_check
 			(post_id, text_version, check_kind, provider, attempt, result, score, threshold, word_count, findings)
 		values
-			('${id(20)}', 1, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.9, 0.5, 60, '[]'),
+			('${id(20)}', 1, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.9, 0.5, 60, '[null]'),
 			('${id(20)}', 1, 'ai_writing_detector', 'example-detector', 2, 'passed', 0.2, 0.5, 60, '[]'),
 			('${id(20)}', 2, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.7, 0.5, 52, '[]'),
 			('${id(20)}', 2, 'writing_lint', 'example-lint', 1, 'passed', null, null, 52, '[]'),
-			('${id(20)}', 2, 'writing_lint', 'example-lint', 2, 'flagged', 0.8, 0.5, 52, '["Example finding"]'),
+			('${id(20)}', 2, 'writing_lint', 'example-lint', 2, 'flagged', 0.8, 0.5, 52,
+				'["Long setup",{"pattern":"Generic opener","span":"An example."}]'),
 			('${id(20)}', 1, 'compliance_firewall', 'example-firewall', 1, 'passed', null, null, 60, '[]'),
 			('${id(21)}', 1, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.9, 0.5, 60, '[]'),
 			('${id(22)}', 1, 'ai_writing_detector', 'example-detector', 1, 'not_scored_short', null, null, 32, '[]'),
@@ -210,6 +212,29 @@ before(async () => {
 });
 after(cleanup);
 
+test("weekly lessons surface malformed findings on earlier flagged attempts", async () => {
+	await assert.rejects(
+		runWeeklyDetectorLessons(
+			connectionString,
+			new Date("2025-03-10T05:00:00Z"),
+		),
+		z.ZodError,
+	);
+});
+
+test("the database rejects non-array findings even outside intake", async () => {
+	for (const findings of ['{"pattern":"Long setup"}', "null"]) {
+		await assert.rejects(
+			db.query(
+				`insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, findings)
+				values ($1, 1, 'writing_lint', 'example-lint', 3, 'passed', $2)`,
+				[id(20), findings],
+			),
+			{ constraint: "post_quality_check_findings_array" },
+		);
+	}
+});
+
 test("the queue requires partner access and a Monday calendar date", async () => {
 	assert.equal(
 		(await app.request(`${path}?week=${week}`, {}, bindings)).status,
@@ -241,6 +266,45 @@ const ownerA = { id: id(1), slug: "partner_a", name: "Example Partner A" };
 const ownerB = { id: id(2), slug: "partner_b", name: "Example Partner B" };
 const ownerC = { id: id(14), slug: "partner_c", name: "Example Partner C" };
 const company = { id: id(3), slug: null, name: "Example Dental" };
+
+test("the weekly queue omits an attribution-only anchor while its inquiry link still redirects", async () => {
+	const week = "2099-03-02";
+	const destination = "https://example.test/inquire/anchor1";
+	await db.query(`
+		begin;
+		set local engine.job = 'intake';
+		insert into post (id, social_account_id, platform, format, scheduled_at, status)
+		values ('${id(101)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted'),
+			('${id(102)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted'),
+			('${id(103)}', '${id(5)}', 'linkedin', 'photo_set', '${week} 18:00+00', 'drafted'),
+			('${id(104)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted'),
+			('${id(105)}', '${id(5)}', 'linkedin', 'text', '${week} 18:00+00', 'drafted');
+		insert into post_text (post_id, version, body) values ('${id(102)}', 1, 'Example caption');
+		insert into document (id, name, content_type, r2_key)
+		values ('${id(106)}', 'example-cancelled.png', 'image/png', '${id(106)}');
+		insert into post_media (post_id, format, position, document_id, content_type)
+		values ('${id(103)}', 'photo_set', 1, '${id(106)}', 'image/png');
+		update post set status = 'cancelled', reason = 'Example cancellation'
+		where id in ('${id(101)}', '${id(102)}', '${id(103)}', '${id(104)}', '${id(105)}');
+		set local engine.job = '';
+		set local engine.user_id = '${id(1)}';
+		insert into post_review (post_id, outcome) values ('${id(104)}', 'cancelled');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('anchor1', '${id(101)}', '${destination}', 'lease_timeline_audit'),
+			('anchor2', '${id(102)}', 'https://example.test/inquire/anchor2', 'lease_timeline_audit'),
+			('anchor3', '${id(103)}', 'https://example.test/inquire/anchor3', 'lease_timeline_audit'),
+			('anchor4', '${id(104)}', 'https://example.test/inquire/anchor4', 'lease_timeline_audit');
+		commit;
+	`);
+	const { posts } = await queue("partner_a", week);
+	assert.deepEqual(
+		posts.map(({ id }) => id),
+		[102, 103, 104, 105].map(id),
+	);
+	const link = await app.request("/go/anchor1", {}, bindings);
+	assert.equal(link.status, 302);
+	assert.equal(link.headers.get("location"), destination);
+});
 
 test("the queue names three partners and the shared company, with the signed-in partner first", async () => {
 	const { partners, accounts, posts, linkedin_day_7 } =
@@ -404,7 +468,10 @@ test("a queue entry expands the latest text, checks, media, template and idea", 
 				score: 0.8,
 				threshold: 0.5,
 				word_count: 52,
-				findings: ["Example finding"],
+				findings: [
+					"Long setup",
+					{ pattern: "Generic opener", span: "An example." },
+				],
 			},
 		],
 	});

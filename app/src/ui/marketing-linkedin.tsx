@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { words } from "./knowledge-values.tsx";
-import { type Api, centralDay, type LinkedInPost, type MarketingQueue, type Read, type Sync } from "./marketing.tsx";
+import type { Api, LinkedInPost, MarketingQueue, Read, Sync } from "./marketing.tsx";
+import { centralDay } from "./marketing-display.tsx";
 import { syncLine } from "./marketing-header.tsx";
 import { type PartnerView, syncFor } from "./marketing-view.ts";
 

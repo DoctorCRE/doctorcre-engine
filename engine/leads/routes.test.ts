@@ -70,13 +70,17 @@ test("lead counts take no fields and answer only a known partner", () =>
 			await db.query(`select set_config('engine.job', 'old_system', false);
 				with p as (insert into party (kind, name) values ('person', 'Example Partner') returning id)
 				insert into app_user (id, slug) select id, 'leads-route-partner' from p;
-				insert into how_found (slug, label) values ('referral', 'Referral');
+				insert into how_found (slug, label) values ('referral', 'Referral'), ('inbound', 'Inbound');
 				insert into role (slug, label) values ('lead', 'Lead');
 				insert into stage (role, slug, label) values ('lead', 'new', 'New');
 				with p as (insert into party (kind, name, how_found)
 					values ('person', 'Example', 'referral') returning id)
 				insert into party_role (party_id, role, stage, created_at)
-					select id, 'lead', 'new', '2020-01-01' from p`);
+					select id, 'lead', 'new', '2020-01-01' from p;
+				with p as (insert into party (kind, name, how_found)
+					values ('person', 'Example Inbound', 'inbound') returning id)
+				insert into party_role (party_id, role, stage)
+					select id, 'lead', 'new' from p`);
 		} finally {
 			await db.end();
 		}
@@ -87,10 +91,32 @@ test("lead counts take no fields and answer only a known partner", () =>
 			new_from_email: 0,
 			follow_ups_late: 1,
 			outreach_active: 0,
-			hot_leads: 0,
+			hot_leads: 1,
 			engaged: 0,
 			etl_sent: 0,
 		});
+		const groupPath = "/api/engine/leads?workspace=leads&group=hot-leads";
+		const anonymous = await worker.request(
+			`https://app.example.test${groupPath}`,
+			{},
+			{
+				TEST_SESSION: signedIn,
+				DATABASE: { connectionString: url },
+			},
+		);
+		assert.equal(anonymous.status, 401);
+		const grouped = await board("?workspace=leads&group=hot-leads", url);
+		assert.equal(grouped.status, 200);
+		const result = (await grouped.json()) as { leads: { name: string }[] };
+		assert.deepEqual(
+			result.leads.map(({ name }) => name),
+			["Example Inbound"],
+		);
+		for (const group of ["unknown", "hot-leads&group=engaged"])
+			assert.equal(
+				(await board(`?workspace=leads&group=${group}`, url)).status,
+				400,
+			);
 	}, process.env.TEST_COPY_SNAPSHOT));
 
 test("quiet follow-ups refuse reserved fields, then unknown fields, then bad numbers, then a bad owner, before any read", async () => {

@@ -209,6 +209,7 @@
 | [next.market_county](next.market_county.md)                                                   | 7       |         | BASE TABLE |
 | [next.marketing_attribution](next.marketing_attribution.md)                                   | 4       |         | BASE TABLE |
 | [next.marketing_inquiry](next.marketing_inquiry.md)                                           | 21      |         | BASE TABLE |
+| [next.marketing_inquiry_response](next.marketing_inquiry_response.md)                         | 7       |         | BASE TABLE |
 | [next.marketing_inquiry_seen](next.marketing_inquiry_seen.md)                                 | 3       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                       | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                     | 7       |         | BASE TABLE |

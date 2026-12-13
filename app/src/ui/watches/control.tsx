@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { dealCutover } from "../deal-cutover.ts";
-import { createEngineWatchClient, createWatchClient, type WatchClient } from "./client.ts";
+import { createWatchClient, type WatchClient } from "./client.ts";
 import { defaultPolicy, isWatchSubjectId, type Policy, type Subject, type Watch } from "./model.ts";
 import { PolicyEditor } from "./policy-editor.tsx";
 
@@ -14,7 +14,7 @@ type WatchEvent = "read" | "confirmed" | "save" | "uncertain" | "failed" | "abse
 const watchTransitions: Record<Phase, Partial<Record<WatchEvent, Phase>>> = {
   loading: { read: "loading", confirmed: "ready", failed: "unavailable", absent: "missing", retire: "retired" },
   ready: { read: "loading", save: "saving", retire: "retired" },
-  saving: { read: "loading", uncertain: "unknown", absent: "missing", retire: "retired" },
+  saving: { read: "loading", uncertain: "unknown", retire: "retired" },
   unknown: { save: "saving", retire: "retired" },
   unavailable: { read: "loading", retire: "retired" },
   missing: { retire: "retired" },
@@ -25,16 +25,8 @@ function watchTransition(phase: Phase, event: WatchEvent): Phase {
   return watchTransitions[phase][event] ?? phase;
 }
 
-export function WatchControl({
-  subject,
-  client,
-  engine = false,
-}: {
-  subject: Subject;
-  client: WatchClient;
-  engine?: boolean;
-}) {
-  const cutover = engine ? null : dealCutover(document);
+export function WatchControl({ subject, client }: { subject: Subject; client: WatchClient }) {
+  const cutover = dealCutover(document);
   const frozen = cutover !== null;
   const opened = useRef(false);
   const [watch, setWatch] = useState<Watch | null | undefined>();
@@ -64,10 +56,10 @@ export function WatchControl({
       dispatch("read");
       const outcome = await client("read-subject-watch-v2", subject, life.controller.signal);
       if (life.retired || sequence !== life.sequence) return;
-      if (outcome.kind === "missing" && (frozen || engine)) {
+      if (outcome.kind === "missing" && frozen) {
         setWatch(undefined);
         dispatch("absent");
-        setMessage(engine ? "Watch settings are not available for this deal." : "");
+        setMessage("");
         return;
       }
       if (outcome.kind === "denied" || outcome.kind === "missing") {
@@ -105,7 +97,7 @@ export function WatchControl({
           : "",
       );
     },
-    [client, subject, retire, frozen, engine],
+    [client, subject, retire, frozen],
   );
   useEffect(() => {
     window.addEventListener("doctorcre-session-invalidated", retire);
@@ -171,13 +163,6 @@ export function WatchControl({
     setMessage("Saving watch.");
     const outcome = await client(command.verb, command.args, life.controller.signal);
     if (life.retired) return;
-    if (outcome.kind === "missing" && engine) {
-      pending.current = null;
-      setWatch(undefined);
-      dispatch("absent");
-      setMessage("Watch settings are not available for this deal.");
-      return;
-    }
     if (outcome.kind === "denied" || outcome.kind === "missing") {
       retire();
       return;
@@ -320,19 +305,10 @@ export function WatchControl({
     </details>
   );
 }
-export function mountWatchControl(
-  host: HTMLElement,
-  { subject, client, engineRequest }: { subject: Subject; client?: WatchClient; engineRequest?: typeof fetch },
-) {
+export function mountWatchControl(host: HTMLElement, { subject, client }: { subject: Subject; client?: WatchClient }) {
   if (!isWatchSubjectId(subject.subject_id)) return { dispose() {} };
   const root = createRoot(host);
-  root.render(
-    <WatchControl
-      subject={subject}
-      client={client ?? (engineRequest ? createEngineWatchClient(engineRequest) : createWatchClient())}
-      engine={!!engineRequest}
-    />,
-  );
+  root.render(<WatchControl subject={subject} client={client ?? createWatchClient()} />);
   return {
     dispose() {
       root.unmount();

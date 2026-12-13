@@ -25,6 +25,7 @@ import {
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { UUID } from "../uuid.ts";
+import { proposeRenewalDates } from "./date-review.ts";
 import {
 	type DealFieldRestoreEntry,
 	extractImportedFieldValue,
@@ -638,6 +639,8 @@ export async function restoreDealFields(
 		.where("id", "=", dealId)
 		.execute();
 
+	if (resolvedFields.some(({ field }) => field === "renews_lease_id"))
+		await proposeRenewalDates(tx, dealId);
 	const dealChangeId = await latestDealUpdateChangeId(tx, dealId);
 	if (dealChangeId <= priorMaxChangeId)
 		throw new SaveRefusal(
@@ -801,6 +804,8 @@ export async function undoDealFieldRestore(
 		.where("id", "=", dealId)
 		.execute();
 
+	if (restoredFields.some(({ field }) => field === "renews_lease_id"))
+		await proposeRenewalDates(tx, dealId);
 	const undoChangeId = await latestDealUpdateChangeId(tx, dealId);
 	if (undoChangeId <= priorMaxChangeId)
 		throw new Error("Deal undo update wrote no new change row");

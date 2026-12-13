@@ -4,25 +4,33 @@ Home collects the moves, decisions, and meetings that need a partner's attention
 
 ## Your Moves
 
-Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting prep and reviews, partner asks, and quiet leads and vendors. All, Email, and Tasks filter it in one click; Tasks holds every move that is not an email. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded.
+Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting prep and reviews, partner asks, and quiet leads and vendors. All, Email, and Tasks filter it in one click; Tasks holds every move that is not an email. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded. Nudges sit last.
 
 Home and Today leave out steps on parked deals and steps opened or due before a deal closed or died; the Deal Page still lists them. A step added after closing, such as a commission follow-up, still appears. An email that only copies the partner on mail addressed to someone else gets a summary but no move.
 
-A row shows the instruction, record, and due date when known. Category labels help distinguish different kinds of moves and disappear when the queue shows only steps. The first available move is selected on arrival. The reading pane shows the move's context, authorized evidence, and available decisions, with Ask Doc under them for a question scoped to the linked record. Open record or Open deal in the pane header goes to the source record or exact review.
+Each Your Moves tile leads with its category, even when the queue shows only tasks. Tasks use the linked record or explicit task category, such as Deals, Leads, Vendor Hunt, or Vendor Nurture. A deal step keeps its instruction even when it mentions a vendor. The tile shows the record and due date when known. The first available move is selected on arrival. The reading pane shows the move's context, authorized evidence, and available decisions, with Ask Doc under them for a question scoped to the linked record. An inbox item or critical date linked to an open Local Deal shows the deal's stage, a distinct next step, and the last contact when available. Open record or Open deal in the pane header goes to the source record or exact review.
 
-When a scheduled meeting covers a deal follow-up, the step appears in the meeting prep's talking points with its due date. Your Moves and the Home badge drop the standalone reminder. The prep also shows recent deal activity. Open deal goes to the linked deal, and Ask Doc uses the deal's context.
+A follow-up appears only in prep when a current meeting brief covers the same deal, occurrence and action. Cancelling the meeting, losing the brief or receiving a stale calendar restores the open action once. Held, snoozed and waiting steps stay out of prep. A snooze expires at the same instant for Home and the meeting brief. Your Moves and the Home badge drop the standalone reminder while the meeting covers it. The prep also shows recent deal activity. Open deal goes to the linked deal, and Ask Doc uses the deal's context.
 
-A lead or vendor that has gone quiet past its follow-up date reads "You should follow up with <name>, it's been a while." Its pane shows the last contact's date, kind, and summary when known, and Ask Doc starts with "Want me to check in with an email?" Updates is no longer a separate screen; its address opens Home.
+Quiet leads and vendors appear under Nudges as Leads or Vendor Nurture. The tile names the contact and shows the company, specialty, and location when known. Nudges have no due date and never count as overdue. The pane explains why to reach out and shows the last contact's date, kind, and summary when known. Ask Doc starts with "Want me to check in with an email?"
+
+For a nudge, warm reply, or Vendor Hunt or Vendor Nurture task with a contact, the signed-in partner can edit a draft in the pane. The draft uses contact details and a suggested check-in. It leaves out internal task wording. **Copy draft** works without an email address. **Open in Mail** appears when the contact has an address. Home never sends the draft.
+
+A link above the moves opens **Inquiries** for unanswered requests assigned to this partner or available to claim. Reading a request leaves this reminder in place.
 
 A warm reply to a campaign appears under **Today** for the partner who sent the outreach. The pane shows the sequence, touch and reply time. **Open** goes to the lead profile. The move clears after that partner logs a follow-up on the lead.
+
+Home orders confirmed dates and meeting prep by Central day and time. The viewer's dates come first on a tie. Warm replies appear before routine decisions in Today and replace older nudges for the same lead. Vendor nudges and later follow-ups stay visible.
+
+A failed or incomplete read identifies the affected source and keeps the other moves available. The queue shows **No open moves** only after the dashboard, meeting reviews, and critical dates have loaded. When every item is deferred, open Waiting to review it.
 
 Mark done advances to the next move after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
 
 ## Schedule and boards
 
-Today's Schedule shows Central time and marks ended, current, and next meetings. When the Engine advances the agenda, the rail shows Tomorrow's Schedule, the phone Next strip says Tomorrow before the time, and the Calendar link opens that day. An ended meeting can require a separate outcome review. Confirmed critical dates in the next 14 days appear in Your Moves. Proposals stay in deal review. [Calendar](calendar.md#critical-dates)
+Today's Schedule shows Central time, dims ended meetings, marks current meetings, and highlights the next meeting. When the Engine advances the agenda, the rail shows Tomorrow's Schedule, the phone Next strip says Tomorrow before the time, and the Calendar link opens that day. An ended meeting can require a separate outcome review. Confirmed critical dates in the next 14 days appear in Your Moves. Proposals stay in deal review. [Calendar](calendar.md#critical-dates)
 
-Deal Board shows Active, Negotiating, Site Selection, and Closing Soon for non-parked Local Deals from Research onward. Lead Board shows Hot Leads, Engaged, and ETL Sent. The Lead Board uses the Opportunity stage as its interim measure for ETL Sent. A failed read shows its own status and keeps any figures already loaded.
+Deal Board shows the active total in its heading and lists Negotiating, Site Selection, and Closing Soon below. The figures count active Local Deals from Research onward. Lead Board shows Hot Leads, Engaged, and ETL Sent. The Lead Board uses the Opportunity stage as its interim measure for ETL Sent. A failed read shows its own status and keeps any figures already loaded.
 
 From Monday 06:30 through Wednesday 23:59 Central, the Monday Morning Territory Radar card follows the boards. It shows the week, the Top Don't-Miss count, stories and stage moves, and up to three top signals with corridor, a Moved from badge, confidence, and Pinned or Watching. Each signal opens on [Territory Radar](territory-radar.md), and Open Territory Radar opens the weekly snapshot. A missed Sunday harvest shows a warning with the last finish time. A quiet week shows one line and a link to All Signals. The card reads on its own: with no snapshot stored it stays hidden, and a failed read shows Retry and keeps any snapshot already loaded. Collapsing it lasts for that week in the browser session. Sign-out removes it at once.
 
@@ -30,9 +38,11 @@ The desktop queue and day rail scroll independently. When the sidebar takes up r
 
 ## Email and Inbox
 
+Home shows the latest email first and summarizes earlier emails in dated bullets. Expand the list to read those emails from newest to oldest.
+
 Email reviews separate the latest sender's words from quoted history and link to the exact source. The mailbox owner edits and authorizes the draft and recipients. Outlook owns sending and scheduling. A reply with an uncertain outcome stays pending until it can be checked. [Reply drafts](../new-database.md#reply-drafts)
 
-The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history.
+The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history. Updates is no longer a separate screen; its address opens Home.
 
 ## Cover
 

@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import { isoMillis, Refusal, refuse } from "./answer.ts";
+import {
+	answerNextRead,
+	checkFields,
+	isoMillis,
+	Refusal,
+	refuse,
+} from "./answer.ts";
 import { failureKind } from "./failure.ts";
 import {
 	nextPartnerRead,
@@ -9,6 +15,7 @@ import {
 } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { WriterEnv } from "./save.ts";
+import { readSourceHealth } from "./source-health.ts";
 
 async function readOutlookRuns(db: Transaction<DB>, userId: string) {
 	const lastMailChange = sql`(select c.changed_at from change c
@@ -90,4 +97,22 @@ export const jobRuns = new Hono<WriterEnv>().get("/job-runs", async (c) => {
 		console.warn("job runs read failed:", failureKind(error));
 		return unavailable();
 	}
+});
+
+jobRuns.get("/job-runs/sources", async (c) => {
+	c.header("Cache-Control", "private, no-store");
+	const invalid = checkFields(new URL(c.req.url).searchParams, []);
+	if (invalid) return refuse(c, invalid);
+	return answerNextRead(c, "read-source-health", async (db, id) => {
+		const outlook = await readOutlookRuns(db, id);
+		if (!outlook) return new Refusal(403, "AUTHORIZATION_REFUSED");
+		const writer = c.env.DATABASE_WRITER;
+		const doc = writer
+			? await readDocHeartbeat(writer.connectionString, id).catch((error) => {
+					console.warn("Doc heartbeat read failed:", failureKind(error));
+					return null;
+				})
+			: null;
+		return readSourceHealth(db, outlook, doc);
+	});
 });

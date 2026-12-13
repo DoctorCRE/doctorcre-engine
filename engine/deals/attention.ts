@@ -1,5 +1,6 @@
 import { type Expression, sql } from "kysely";
 import type { DealCardAttention } from "../../shared/deals.ts";
+import { autoReply } from "../commitments.ts";
 
 // The deal and board queries join deal_state under the same alias.
 export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.parked`;
@@ -44,58 +45,102 @@ const dealMail = sql`
 	where a.kind = 'email'
 `;
 
-function unansweredMail(
+export const partnerAddress = (address: string) => sql<boolean>`exists (
+	select from app_user u join party_email pe on pe.party_id = u.id
+	where pe.address = ${sql.ref(address)} and u.is_account_partner
+)`;
+
+const counterpartyRoles = sql`('client', 'client_contact', 'listing_agent', 'landlord_rep')`;
+
+const fromCounterparty = sql<boolean>`exists (
+	select from deal_party dp
+	join party_email pe on pe.party_id = dp.party_id
+	where pe.address = e.sender
+		and dp.deal_id = a.deal_id
+		and dp.role in ${counterpartyRoles}
+) and not ${partnerAddress("e.sender")}`;
+
+// Sent mail is the deal owner's own, so the deal row must be in scope as d.
+const ownerToCounterparty = sql<boolean>`exists (
+	select from party_email pe where pe.party_id = d.owner_user_id and pe.address = e.sender
+) and exists (
+	select from email_recipient r
+	join party_email pe on pe.address = r.address
+	join deal_party dp on dp.party_id = pe.party_id
+	where r.activity_id = a.id and r.kind = 'to'
+		and dp.deal_id = a.deal_id and dp.role in ${counterpartyRoles}
+)`;
+
+/** Deal mail still waiting on the reader: a partner for inbound mail, the other side for sent mail. */
+function waitingMail(
 	mail: Expression<unknown>,
 	inScope: Expression<boolean>,
+	direction: "inbound" | "sent",
 ) {
+	const answer = partnerAddress("reply_email.sender");
 	return sql`
 	select a.deal_id, a.id as activity_id, a.happened_at, e.conversation_id, (
 		select (${central(sql`a.happened_at`)} + walked.n)::date
 		from generate_series(1, 21) as walked(n)
 		where extract(isodow from ${central(sql`a.happened_at`)} + walked.n) < 6
 		offset 1 limit 1
-	) as due
+	) as due, ${direction}::text as direction
 	from (${mail}) a join email e on e.activity_id = a.id
 	where ${inScope}
-		and exists (
-			select from deal_party dp
-			join party_email pe on pe.party_id = dp.party_id
-			where pe.address = e.sender
-				and dp.deal_id = a.deal_id
-				and dp.role in ('client', 'client_contact', 'listing_agent', 'landlord_rep')
-		)
-		and not exists (
-			select from app_user u
-			join party_email pe on pe.party_id = u.id
-			where pe.address = e.sender
-				and u.is_account_partner
-		)
+		and not ${autoReply("e")}
+		and ${direction === "inbound" ? fromCounterparty : ownerToCounterparty}
 		and not exists (
 			select from (${mail}) reply
 			join email reply_email on reply_email.activity_id = reply.id
-			join party_email pe on pe.address = reply_email.sender
-			join app_user u on u.id = pe.party_id and u.is_account_partner
 			where reply.deal_id = a.deal_id and reply.happened_at > a.happened_at
+				and ${direction === "inbound" ? answer : sql`not ${answer}`}
+				and not ${autoReply("reply_email")}
 				and (e.conversation_id is null or reply_email.conversation_id = e.conversation_id)
 		)
 `;
 }
 
-export const unansweredDealMail = unansweredMail(
-	dealMail,
-	sql<boolean>`a.deal_id = d.id`,
-);
-export const unansweredBoardMail = unansweredMail(
+const inDeal = sql<boolean>`a.deal_id = d.id`;
+export const awaitedDealMail = waitingMail(dealMail, inDeal, "sent");
+export const unansweredDealMail = waitingMail(dealMail, inDeal, "inbound");
+export const unansweredBoardMail = waitingMail(
 	sql`select deal_id, id, happened_at from board_activities where kind = 'email'`,
 	sql<boolean>`true`,
+	"inbound",
 );
+
+export const boardPendingSuggestionDays = sql<{ deal_id: string }>`(
+	select deal_id, min(${central(sql`created_at`)}) as oldest_day
+	from proposal where status = 'pending' and deal_id is not null
+	group by deal_id
+)`;
 
 export const attentionFrom = ({
 	lastActivity = sql`(select max(a.happened_at) from activity_about ab
 		join activity a on a.id = ab.activity_id where ab.deal_id = d.id)`,
 	lastPhase = sql`(state.phase_events[1]).happened_at`,
 	unansweredDue = sql`(select min(waiting.due) from (${unansweredDealMail}) waiting)`,
-} = {}) => sql<{ reason: string; since: string } | null>`
+	oldestPendingDay,
+}: {
+	lastActivity?: Expression<unknown>;
+	lastPhase?: Expression<unknown>;
+	unansweredDue?: Expression<unknown>;
+	oldestPendingDay?: Expression<unknown>;
+} = {}) => {
+	const noPendingSuggestion = oldestPendingDay
+		? sql`${oldestPendingDay} is null`
+		: sql`not exists (
+			select from proposal pr where pr.deal_id = d.id and pr.status = 'pending'
+		)`;
+	const suggestionSince = oldestPendingDay
+		? sql`(${oldestPendingDay} + 2)::text
+			where ${oldestPendingDay} + 2 <= days.today`
+		: sql`(min(${central(sql`pr.created_at`)}) + 2)::text
+			from proposal pr
+			where pr.deal_id = d.id and pr.status = 'pending'
+				and ${central(sql`pr.created_at`)} + 2 <= days.today
+			having min(${central(sql`pr.created_at`)}) is not null`;
+	return sql<{ reason: string; since: string } | null>`
 	case when ${activeOpenDeal} then (
 		select jsonb_build_object('reason', hit.reason, 'since', hit.since)
 		from (select ${today} as today) days
@@ -132,21 +177,14 @@ export const attentionFrom = ({
 			where not exists (
 				select from next_step s
 				where s.deal_id = d.id and s.status = 'open' and s.item_title is null
-			) and not exists (
-				select from proposal pr where pr.deal_id = d.id and pr.status = 'pending'
-			)
+			) and ${noPendingSuggestion}
 			union all
 			select 4, ${unansweredReason}::text,
 				waiting.due::text
 			from (select ${unansweredDue} as due) waiting
 			where waiting.due <= days.today
 			union all
-			select 5, 'Suggestion waiting 2d',
-				(min(${central(sql`pr.created_at`)}) + 2)::text
-			from proposal pr
-			where pr.deal_id = d.id and pr.status = 'pending'
-				and ${central(sql`pr.created_at`)} + 2 <= days.today
-			having min(${central(sql`pr.created_at`)}) is not null
+			select 5, 'Suggestion waiting 2d', ${suggestionSince}
 			union all
 			select 6, 'Quiet 14d', (quiet.last_on + 14)::text
 			from (
@@ -168,5 +206,6 @@ export const attentionFrom = ({
 		limit 1
 	) end
 `;
+};
 
 export const dealAttention = attentionFrom();
