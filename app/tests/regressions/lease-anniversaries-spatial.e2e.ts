@@ -533,7 +533,7 @@ test("Closing anniversaries fits phones and touch screens with 44px targets", {
   }
 });
 
-test("A short closing anniversary on a touch phone is 118px tall", {
+test("A short closing anniversary on a touch phone is two 44px lines tall", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -550,5 +550,5 @@ test("A short closing anniversary on a touch phone is 118px tall", {
     (selector) => document.querySelector(`${selector} tbody tr`)?.getBoundingClientRect().height ?? 0,
     panel,
   );
-  expect(rowHeight).toBe(118);
+  expect(rowHeight).toBe(92);
 });

@@ -36,7 +36,7 @@ A prospect lets the partners decide whether to take on possible work before open
 
 ## Monday review
 
-Review all open local and national deals and all prospects for the Central week, across both owners. Review opens As a list. The stage filters work in both layouts. Research through Closing come first, followed by other deals, Parked, and Prospects. Work closed, lost, or dropped during the week remains visible with its outcome. Conversion replaces the prospect with the deal and carries its review mark. Review marks are shared and attributable, and either partner can undo one. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
+Review all open local and national deals and all prospects for the Central week, across both owners. Review opens As a list. The stage filters work in both layouts. Research through Closing come first, followed by other deals, Parked, and Prospects. Work closed, lost, or dropped during the week remains visible with its outcome. Conversion replaces the prospect with the deal and carries its review mark. Each row says what changed since the previous review, who has the ball, the blocker and the decision waiting. Counts and decisions come only from the signed-in partner's own mailbox and shared records. A step handed over with a due date shows to its recipient with the task and due date only. Review marks are shared and attributable, and either partner can undo one. Only a partner marks an item reviewed. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
 
 ## National Accounts
 
@@ -63,6 +63,8 @@ On a computer Overview is one flush surface that never scrolls the page: the dat
 The details pane holds Ask Doc, Contacts and, once it applies, Invoice. **New email** opens Ask Doc with a question about the deal typed in. The playbook's **Draft email** asks about the active step. Contacts lists the client and every other party with their role, such as client contact, lender, general contractor and the landlord's broker. The pane ends with a Park deal button that opens the park form in a dialog; Cancel or Escape leaves it.
 
 On a computer the Overview is the Command Center and never scrolls the page. Where we stand highlights open steps outside the selected playbook, the last note and any brief context. An overdue issue that repeats the playbook’s visible overdue lead is omitted. When Last note comes from the thread, Touchpoints uses that space for the next most recent entry. The phase track above Where we stand names the phase. Overview has no Since your last visit banner. The playbook heading, its +N more, and the current phase on the track each open every phase's steps in a sheet that scrolls inside itself. Properties and offers shows every property, live offers first. Each card shows the property name and rent when available, then its address on its own line. Extra contacts open downward in place. Call and Email icons open the phone or mail app and never replace the app's tab.
+
+Open **Market survey** in Properties and offers and choose the property to exclude from pricing. Add an approved listing CSV or start with linked inventory. Refresh after requirements change, or select a replacement file and build again. The dated shortlist keeps date preferences separate from requirements. Call the listing broker about unknown restrictions and availability last checked more than 30 days ago. The survey does not save the file.
 
 The Ask Doc box holds a question that fits where the deal stands and grows to show up to four lines. Enter asks and Shift+Enter starts a new line. Asking it opens Doc beside the deal, or over it on a phone, with the deal attached. Next move and Call prep open the same panel with their question typed in, waiting for Enter. Doc continues the deal's last chat on this device, New chat starts another, and Open full Ask Doc opens the full screen with any typed question kept. Skills such as Compare LOIs and Update portal still open the full Ask Doc screen.
 
@@ -101,6 +103,8 @@ On a computer from 1024px wide, Activity is one flush surface and the page never
 A planned route is work in preparation. A confirmed meeting belongs in the calendar for its real day. A visit made is evidence on the activity timeline. Keep route changes and visit outcomes distinguishable. Select a supported property before linking a stop.
 
 A tour shows its date, optional start time, ordered stops and packet notes. A blank time saves as no time; stops can be reordered by drag, keyboard or touch, or removed, and show their address and known property name.
+
+Open **Tour debrief** under Past tours to compare each respondent’s feedback. The shortlist keeps every visited property until you choose **Drop from draft**. Closing the debrief clears those choices. The draft leaves the visit history and client portal unchanged.
 
 ### Documents
 

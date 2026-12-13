@@ -75,7 +75,7 @@ import {
 	proposeDocPreference,
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
-import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import { docHistoryLimit, docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	boundTourAskContext,
 	catchUpContext,
@@ -189,7 +189,6 @@ type ClaimTurn = {
 };
 type TurnRunner = { mac: boolean; continuity: boolean; boundary: string };
 
-const historyLimit = 12;
 const continuityStorage = sql<{ installed: boolean }>`
 	select to_regclass('next.doc_provider_thread') is not null as installed
 `;
@@ -303,7 +302,7 @@ async function planDocContinuity(
 	const { owner_user_id: owner, conversation_id } = turn;
 	const prefix = opinion ? null : await docContinuityPrefix(tx, owner, turn);
 	const { turns = [], parent_id, complete } = prefix ?? {};
-	const window = turns.slice(-historyLimit);
+	const window = turns.slice(-docHistoryLimit);
 	const pairs = (items: typeof turns) =>
 		items.map(({ question, answer }) => ({ question, answer }));
 	const history = pairs(window);
@@ -430,7 +429,7 @@ async function planDocContinuity(
 	if (
 		invalid ||
 		(own &&
-			(cursor < 0 || !complete || turns.length - cursor - 1 > historyLimit))
+			(cursor < 0 || !complete || turns.length - cursor - 1 > docHistoryLimit))
 	) {
 		await deleteProviderThread(tx, owner, candidateChat, provider);
 		return fresh;
@@ -641,7 +640,7 @@ async function claimDocTurn(
 		const { turns } = await docContinuityPrefix(tx, owner_user_id, claimed);
 		dispatch = {
 			history: turns
-				.slice(-historyLimit)
+				.slice(-docHistoryLimit)
 				.map(({ question, answer }) => ({ question, answer })),
 		};
 	} else {

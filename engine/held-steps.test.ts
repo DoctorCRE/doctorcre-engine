@@ -841,6 +841,10 @@ test("completing a held ordinary step keeps its deal date beside a newer call fo
 	);
 	assert.deepEqual(rows, [{ keeps_deal_date: true }]);
 	assert.equal(await dealDate(source.deal_id), "2001-02-01");
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		update next_step set done_at = done_at - interval '1 second' where id = '${source.next_step_id}';
+		commit;`);
+	assert.equal(await dealDate(source.deal_id), "2001-02-02");
 });
 
 test("a later partial message cannot reopen or re-complete a finished step", async () => {

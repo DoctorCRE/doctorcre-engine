@@ -23,13 +23,3 @@ export type DealWatch = {
 	};
 	subscribed_at: string;
 };
-
-export type DealWatchRead = {
-	watch: DealWatch | null;
-	health: {
-		status: "healthy" | "delayed" | "needs_repair";
-		pending_count: number;
-		last_success_at: string | null;
-		oldest_pending_at: string | null;
-	} | null;
-};

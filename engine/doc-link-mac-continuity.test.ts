@@ -18,9 +18,11 @@ import {
 	claude,
 	codex,
 	context,
+	continuityPoll,
 	credential,
 	engine,
 	firstClaim,
+	runLink,
 	secondClaim,
 	signedInFixture,
 	status,
@@ -29,15 +31,65 @@ import {
 before(() => mock.timers.enable({ apis: ["setInterval"] }));
 after(() => mock.timers.reset());
 
+const sessionId = "946bc5d5-953f-4bc8-8cd7-99e601a0da6b";
+const fallback = Array.from({ length: 12 }, (_, i) => ({
+	question: `Cold fixture ${i}`,
+	answer: { text: `Cold only ${i}` },
+}));
+
+test("The Mac rejects oversized history and incomplete resume claims before model startup", async () => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const model = join(directory.path, "claude.ts");
+	await copyFile(claude, model);
+	const binary = await signedInFixture("claude", model, directory.path);
+	const trace = join(directory.path, "trace.jsonl");
+	await writeFile(trace, "");
+	await writeFile(
+		join(directory.path, "user-settings.json"),
+		JSON.stringify({ fixtureTrace: true }),
+	);
+	const { history, ...base } = z
+		.looseObject({ history: z.tuple([z.json()]) })
+		.parse(await claimed("Inspect").json());
+	const oversized = [...fallback, ...history];
+	const fresh = { ...base, mode: "fresh", working_state: null, stale_refs: [] };
+	const resume = {
+		...fresh,
+		mode: "resume",
+		native_session_id: sessionId,
+		delta_turns: [],
+	};
+	const invalid = [
+		{ ...base, history: oversized },
+		{ ...fresh, history: oversized },
+		resume,
+		{ ...resume, fallback_history: oversized },
+		{
+			...resume,
+			mode: "fork",
+			delta_turns: oversized,
+			fallback_history: fallback,
+		},
+	];
+	const requests = await runLink(
+		[...invalid.map((claim) => Response.json(claim)), status(401)],
+		binary,
+	);
+	assert.deepEqual(
+		requests,
+		Array.from({ length: invalid.length + 1 }, () => continuityPoll("ready")),
+	);
+	assert.equal(await readFile(trace, "utf8"), "");
+});
+
 for (const backend of ["claude", "codex"] as const) {
 	describe(`${backend} continuity`, { concurrency: 4 }, () => {
-		const sessionId = "946bc5d5-953f-4bc8-8cd7-99e601a0da6b";
-		const fallback = [
-			{ question: "Cold fixture", answer: { text: "Cold only" } },
-		];
-		const delta = [
-			{ question: "Delta fixture", answer: { text: "Delta only" } },
-		];
+		const delta = Array.from({ length: 12 }, (_, i) => ({
+			question: `Delta fixture ${i}`,
+			answer: { text: `Delta only ${i}` },
+		}));
 		for (const scenario of [
 			{ name: "fresh", mode: "fresh", settles: "answered" },
 			{ name: "resume", mode: "resume", settles: "answered" },

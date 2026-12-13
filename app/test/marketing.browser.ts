@@ -1465,7 +1465,7 @@ for (const layout of viewports) {
     await card(page, /Example post 5 for/).waitFor();
 
     await choosePartner(page, ownerB.name);
-    await band(page).getByText("LinkedIn sync needs sign-in", { exact: true }).waitFor();
+    await band(page).getByText("Sign in to LinkedIn", { exact: true }).waitFor();
     await openView(page, "LinkedIn day 7");
     await page
       .getByText(`${ownerB.name}'s LinkedIn sync needs a sign-in on the office Mac.`, { exact: true })
@@ -1950,7 +1950,7 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
   ]);
   assert.ok(summaryBox && bodyBox && actionsAfter);
   assert.ok(
-    summaryBox.y >= bodyBox.y - 1 && summaryBox.y + summaryBox.height <= bodyBox.y + bodyBox.height + 1,
+    summaryBox.y >= bodyBox.y + bodyBox.height - 1 && summaryBox.y + summaryBox.height <= actionsAfter.y,
     JSON.stringify({ summaryBox, bodyBox }),
   );
   assert.ok(
@@ -2034,7 +2034,7 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       assert.equal(captionFit.clamp, "3");
       assert.equal(captionFit.overflowing, true);
       await body.getByRole("button", { name: "Show more", exact: true }).waitFor();
-      assert.ok(image.height <= 240.5);
+      assert.ok(image.height >= 200 && image.height <= 240.5, JSON.stringify(image));
       const artwork = await slide.evaluate((img) => {
         if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
         return {
@@ -2158,7 +2158,7 @@ test("at 1280×640 the preview keeps full slide width, whole horizontal thumbnai
         };
       });
       assert.ok(metrics.imgWidth >= 0.85 * metrics.previewContentWidth, JSON.stringify(metrics));
-      assert.ok(metrics.imgHeight <= 240.5, JSON.stringify(metrics));
+      assert.ok(metrics.imgHeight >= 200 && metrics.imgHeight <= 240.5, JSON.stringify(metrics));
       assert.equal(metrics.flexDirection, "row");
       assert.ok(metrics.thumbsTop >= metrics.imgBottom - 0.5, JSON.stringify(metrics));
       assert.equal(metrics.thumbsWidth % 52, 0, JSON.stringify(metrics));
@@ -2180,7 +2180,7 @@ test("at 1280×640 the preview keeps full slide width, whole horizontal thumbnai
         actionsBar.boundingBox(),
       ]);
       assert.ok(qualityBox && bodyBox && actionsBefore && actionsAfter);
-      assert.ok(qualityBox.y >= bodyBox.y - 1 && qualityBox.y + qualityBox.height <= bodyBox.y + bodyBox.height + 1);
+      assert.ok(qualityBox.y >= bodyBox.y + bodyBox.height - 1 && qualityBox.y + qualityBox.height <= actionsAfter.y);
       assert.ok(Math.abs(actionsAfter.y - actionsBefore.y) <= 0.5);
     });
   }
@@ -2243,9 +2243,9 @@ for (const viewport of [
       assert.ok(box);
       const ring = await tokenRgb(page, "--ring");
       const edgePixels: [number, number][] = [
-        [box.x + 1, box.y + box.height / 2],
-        [box.x + box.width - 2, box.y + box.height / 2],
-        [box.x + box.width / 2, box.y + 1],
+        [box.x, box.y + box.height / 2],
+        [box.x + box.width - 1, box.y + box.height / 2],
+        [box.x + box.width / 2, box.y],
       ];
       for (const [x, y] of edgePixels) assert.ok(near(await pixelAt(page, x, y), ring), `ring pixel at ${x},${y}`);
       const other = await workspace(page)
@@ -4338,6 +4338,19 @@ test("week day columns use a 1px grid gap divider with no uneven borders or offs
   assert.equal(report.offsetShadows, 0);
 });
 
+test("pressing a light tile keeps its raised surface and adds a soft wash over hover", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "", [], "light");
+  const tile = card(page, /Example post 5 for/);
+  await tile.hover();
+  const box = await tile.boundingBox();
+  assert.ok(box);
+  const sample = () => pixelAt(page, box.x + 4, box.y + box.height / 2);
+  const hover = await sample();
+  await page.mouse.down();
+  const pressed = await sample();
+  assert.ok(near(hover, pressed, 14) && !near(hover, pressed, 0), JSON.stringify({ hover, pressed }));
+});
+
 test("selected tile ring differs from hovered tile and shows focus ring on keyboard focus", async (t) => {
   const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
   const selected = card(page, /Example post 6 for/);
@@ -4348,8 +4361,8 @@ test("selected tile ring differs from hovered tile and shows focus ring on keybo
   const [fg2, focusColor] = await Promise.all([tokenColor(page, "--fg-2"), tokenColor(page, "--focus")]);
   const selectedShadow = await selected.evaluate((node) => getComputedStyle(node).boxShadow);
   assert.ok(
-    selectedShadow.startsWith(`${fg2} 0px 0px 0px 2px inset`),
-    `expected 2px ${fg2} inset shadow, got: ${selectedShadow}`,
+    selectedShadow.startsWith(`${fg2} 0px 0px 0px 1px inset`),
+    `expected 1px ${fg2} inset shadow, got: ${selectedShadow}`,
   );
   await other.hover();
   const hoveredShadow = await other.evaluate((node) => getComputedStyle(node).boxShadow);
@@ -4500,7 +4513,7 @@ test("desktop owner filter keeps All and Mine in the band and named owners in Fi
   await page.keyboard.press("Escape");
 });
 
-test("mobile warning shows its short label beside Filter without wrapping or overflow", async (t) => {
+test("mobile warning shows the sign-in action beside Filter without wrapping or overflow", async (t) => {
   const engine = controlRoomEngine();
   engine.socialAccounts = engine.socialAccounts.filter(({ connection }) => connection.state !== "expired");
   engine.syncs = [sync("linkedin_chrome", "needs_sign_in"), sync("meta_insights", "ok")];
@@ -4509,10 +4522,9 @@ test("mobile warning shows its short label beside Filter without wrapping or ove
   await warning.waitFor();
   const report = await page.evaluate(() => {
     const button = document.querySelector("#marketingBand .marketing-warning");
-    const short = button?.querySelector(".marketing-band-short");
     const full = button?.querySelector(".marketing-band-label");
     const strip = document.querySelector("#marketingBand .marketing-strip");
-    if (!button || !short || !full || !strip) throw Error("Missing mobile warning elements");
+    if (!button || !full || !strip) throw Error("Missing mobile warning elements");
     const box = button.getBoundingClientRect();
     const bandRows = [...(document.getElementById("marketingBand")?.children ?? [])]
       .filter((node) => node.checkVisibility())
@@ -4523,8 +4535,7 @@ test("mobile warning shows its short label beside Filter without wrapping or ove
         bottom: Number.NEGATIVE_INFINITY,
       }).count;
     return {
-      shortVisible: short.checkVisibility(),
-      shortText: short.textContent,
+      label: full.textContent,
       fullClipPath: getComputedStyle(full).clipPath,
       title: button.getAttribute("title"),
       width: box.width,
@@ -4533,10 +4544,9 @@ test("mobile warning shows its short label beside Filter without wrapping or ove
       bandRows,
     };
   });
-  assert.equal(report.shortVisible, true);
-  assert.equal(report.shortText, "LinkedIn sign-in");
-  assert.equal(report.fullClipPath, "inset(50%)");
-  assert.equal(report.title, "LinkedIn sync needs sign-in");
+  assert.equal(report.label, "Sign in to LinkedIn");
+  assert.equal(report.fullClipPath, "none");
+  assert.equal(report.title, "Sign in to LinkedIn");
   assert.ok(report.width >= 44 && report.height >= 44, JSON.stringify(report));
   assert.ok(report.stripOverflow <= 0, JSON.stringify(report));
   assert.ok(report.bandRows <= 3, JSON.stringify(report));

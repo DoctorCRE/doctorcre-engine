@@ -16,10 +16,8 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 :is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding-block: var(--space-4); color: var(--fg-2); }
 #dateReminderSettings:not(:empty) { display: grid; }
 
-/* The index shares the title row on desktop and scrolls when its links exceed the available width. */
-@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
-  #appTopbar:has(.settings-nav) { padding-inline-start: max(var(--space-5), calc((100% - var(--settings-column-width)) / 2)); }
-}
+/* The index shares the title row, which starts on the same edge as every other screen's; the links scroll when they
+ * exceed the available width. Only the sections below sit in the centred column. */
 #appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
 #appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
 #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
@@ -228,7 +226,7 @@ label.setting-row { cursor: pointer; }
   .settings-nav .v2-tab > span, .setting-switch::before, .setting-switch::after { transition: none; }
 }
 /* On a phone the title keeps its 52px line beside the pinned search and account buttons, and the links take a full line
-   under it at the small size, so the four usual sections fit 390px whole; more slide a whole link at a time. */
+   under it at the touch size of the other screens' tabs; they slide a whole link at a time. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: auto minmax(0, 1fr) 24px; }
   #appTopbar:has(.settings-nav) { flex-wrap: wrap; row-gap: 0; padding-block-end: var(--space-1); }
@@ -245,6 +243,16 @@ label.setting-row { cursor: pointer; }
     flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));
     margin-inline-end: calc(var(--space-4) - var(--topbar-reserve));
   }
-  .settings-nav[data-layout-slot] { padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .settings-nav[data-layout-slot] { padding-inline: 0; font-size: var(--font-size-body); scroll-padding-inline: 0 var(--space-6); container-type: scroll-state; }
+  .settings-nav .v2-tab > span { block-size: var(--touch); }
+  /* A link running past the edge slides under a cap that says more follow, so none ends mid-word at the screen edge. */
+  .settings-nav[data-layout-slot]::after {
+    content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
+    place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * (var(--space-6) + 2px));
+    background-color: var(--bg-sheet); color: var(--fg-3);
+  }
+  @container scroll-state(scrollable: inline-end) {
+    .settings-nav[data-layout-slot]::after { display: grid; }
+  }
   html:has(#main.settings) { scroll-padding-block-start: calc(var(--mobile-topbar-height) + var(--touch) + var(--space-2)); }
 }

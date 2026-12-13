@@ -153,6 +153,8 @@ const FILTERS = [
   ["changes", "Changes"],
 ] as const;
 type ActivityFilter = (typeof FILTERS)[number][0];
+// A phone's filter strip shows the leading word; the rest stays for screen readers and wider screens.
+const SHORT_FILTERS = new Map<ActivityFilter, string>([["calls", "Calls"]]);
 const EMPTY_LINE = new Map<ActivityFilter, string>([
   ["emails", "No emails."],
   ["notes", "No notes."],
@@ -182,16 +184,10 @@ function propertyLine(
   return address ? [name ? `${name}, ${address}` : address] : [];
 }
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
-const TOPIC_LENGTH = 72;
-
-/** A note's row leads with its opening sentence, cut at a word; the opened note keeps every word. */
+/** A note's row leads with its whole opening sentence; the row's width decides where it ends. */
 function noteTopic(note: string): string {
   const line = oneLine(note);
-  const sentence = line.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? line;
-  if (sentence.length <= TOPIC_LENGTH) return sentence;
-  const cut = sentence.slice(0, TOPIC_LENGTH + 1);
-  const space = cut.lastIndexOf(" ");
-  return `${cut.slice(0, space > TOPIC_LENGTH / 2 ? space : TOPIC_LENGTH).replace(/[\s,;:.-]+$/, "")}…`;
+  return line.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? line;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -757,10 +753,13 @@ export function renderDealActivity(document: Document, detail: unknown, options:
         { class: "chip-bar", role: "group", "aria-label": "Activity filter" },
         FILTERS.map(([id, label]) => {
           const count = items.filter((item) => item.filter === id).length;
+          const short = SHORT_FILTERS.get(id);
           return el(
             "button",
             { type: "button", class: "chip", "data-activity-filter": id, "aria-pressed": selected === id },
-            label,
+            short
+              ? el("span", null, short, el("span", { class: "activity-chip-rest" }, label.slice(short.length)))
+              : label,
             count ? el("span", { class: "v2-count", "aria-hidden": "true" }, String(count)) : null,
           );
         }),

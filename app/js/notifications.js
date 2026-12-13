@@ -52,6 +52,10 @@ function showPreferenceMessage(text) {
   if (message.textContent !== text) message.textContent = text;
 }
 
+/** The saved values, each part of the summary starting with a capital as its own fact. */
+const savedSummary = model =>
+  `Saved: ${preferenceSummary(model).split(" · ").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" · ")}`;
+
 const preferenceModel = () => source === sources.engine ? view.preference.payload : preferenceView(view.preference.payload);
 
 /**
@@ -70,7 +74,7 @@ function renderPreference() {
   $("prefStateTitle").textContent = state.sentence || "";
   block.hidden = state.state === "ready";
   $("retryPreference").hidden = state.state === "ready" || state.state === "loading";
-  $("prefSummary").textContent = model ? `Last confirmed · ${preferenceSummary(model)}` : "";
+  $("prefSummary").textContent = model ? savedSummary(model) : "";
   $("prefSummary").hidden = !model;
   $("prefClear").hidden = !model?.quietHoursSet;
   const form = $("prefForm");

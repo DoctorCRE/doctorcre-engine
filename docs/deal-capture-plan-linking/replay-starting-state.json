@@ -128,9 +128,10 @@
 		}
 	],
 	"lease_pages": [
-		"LEASE AGREEMENT\nLandlord: Example Landlord LLC\nTenant: Example Cedar Dental PLLC\nPremises: 100 Example Way\nSuite: 210\nEffective Date: October 15, 2026",
+		"LEASE AGREEMENT\nLandlord: Example Landlord LLC\nTenant: Example Cedar Dental PLLC\nPremises: 100 Example Way\nSuite: 210\nExecution Date: October 15, 2026",
 		"Commencement Date: January 1, 2027\nExpiration Date: December 31, 2036\nBase Rent: $32.50 per square foot per year",
-		"LANDLORD: Example Landlord LLC\nBy: /s/ Example Signer\nTENANT: Example Cedar Dental PLLC\nBy: /s/ Example Doctor"
+		"LANDLORD: Example Landlord LLC\nBy: /s/ Example Signer\nTENANT: Example Cedar Dental PLLC\nBy: /s/ Example Doctor",
+		"Base annual rent: $34.00/SF/yr"
 	],
 	"lease_readings": [
 		{
@@ -186,7 +187,7 @@
 			"value": "32.50",
 			"page": 1,
 			"start": 81,
-			"end": 87,
+			"end": 112,
 			"method": "pdf_text"
 		},
 		{
@@ -208,9 +209,9 @@
 		{
 			"field": "rent_per_sf_yr",
 			"value": "34.00",
-			"page": 1,
-			"start": 70,
-			"end": 87,
+			"page": 3,
+			"start": 0,
+			"end": 30,
 			"method": "structured_extraction",
 			"confidence": 0.99
 		}

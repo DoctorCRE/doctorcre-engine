@@ -210,6 +210,7 @@ test("Vendors reserve a secondary Add vendor action", tags, async ({ app, browse
   const add = browser.locator("#appActionsSlot #addRecord.v2-btn--secondary");
   await expect(add).toBeVisible();
   await expect(add).toHaveText("Add vendor");
+  await expect(add).toHaveAttribute("title", "Vendor saves are unavailable on this page.");
   await expect(browser.locator("#appActionsSlot .v2-btn--primary")).toHaveCount(0);
 });
 
