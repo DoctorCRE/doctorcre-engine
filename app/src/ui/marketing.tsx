@@ -884,7 +884,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const tabListRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     tabListRef.current
-      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.querySelector<HTMLElement>(`#marketing-tab-${primaryTab}`)
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [primaryTab]);
   const tabList = (

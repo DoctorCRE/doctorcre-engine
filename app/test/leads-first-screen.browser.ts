@@ -1190,5 +1190,8 @@ test("activating Show all with Enter on a phone focuses the first newly revealed
     };
   });
   assert.equal(focus.isSixth, true, `focus moves to the first revealed lead: ${JSON.stringify(focus)}`);
-  assert.ok(focus.top >= 0 && focus.bottom <= focus.height, `revealed lead stays in viewport: ${JSON.stringify(focus)}`);
+  assert.ok(
+    focus.top >= 0 && focus.bottom <= focus.height,
+    `revealed lead stays in viewport: ${JSON.stringify(focus)}`,
+  );
 });
