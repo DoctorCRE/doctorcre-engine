@@ -49,7 +49,7 @@ type CalendarStep = {
 	what: string;
 	why: string | null;
 	owner: string;
-	record_kind: "deal" | "building" | "vendor" | "lead";
+	record_kind: "deal" | "building" | "vendor" | "client" | "lead";
 	record_id: string;
 	record_label: string;
 	due_on: string;
