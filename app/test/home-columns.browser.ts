@@ -868,3 +868,41 @@ for (const width of [1440, 1280, 390]) {
     });
   }
 }
+
+test("An incomplete decision list keeps the failure visible and never claims all clear", async (t) => {
+  const empty = { ...home, reminders: group([]), inbox: group([]) };
+  const page = await openHome(t, 1440, 900, [], [], empty, undefined, { failedRead: "critical dates" });
+  await expect(page.getByText("Critical dates unavailable.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
+  await page.route("**/api/engine/calendar/critical-dates", (route) =>
+    route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
+  );
+  await page.getByRole("button", { name: "Refresh Home" }).click();
+  await expect(page.getByText("No open moves", { exact: true })).toBeVisible();
+  await page.route("**/api/engine/home/today", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        today,
+        viewer: null,
+        meetings: { state: "partial", meetings_may_be_missing: true, items: [] },
+      },
+    }),
+  );
+  await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ status: 503 }));
+  await page.reload();
+  await waitForHome(page);
+  await expect(page.getByText("Check Outlook for missing meetings.")).toBeVisible();
+  await expect(page.getByText(/Automatic completions unavailable/)).toBeVisible();
+  await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
+});
+
+test("Waiting alone stays collapsed and still reports the deferred work", async (t) => {
+  const page = await openHome(t, 1440, 900, [], [], { ...dashboard, reminders: group([]), inbox: group([]) });
+  await expect(page.getByText("Open Waiting to review deferred moves.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
+  const queue = page.getByRole("region", { name: "Your Moves", exact: true });
+  await queue.locator("summary").filter({ hasText: "Waiting" }).click();
+  await expect(queue.getByRole("button", { name: /Send the sample parking study/ })).toBeVisible();
+});

@@ -10,13 +10,17 @@ Home and Today leave out steps on parked deals and steps opened or due before a 
 
 Each Your Moves tile leads with its category, even when the queue shows only tasks. Tasks use the linked record or explicit task category, such as Deals, Leads, Vendor Hunt, or Vendor Nurture. A deal step keeps its instruction even when it mentions a vendor. The tile shows the record and due date when known. The first available move is selected on arrival. The reading pane shows the move's context, authorized evidence, and available decisions, with Ask Doc under them for a question scoped to the linked record. An inbox item or critical date linked to an open Local Deal shows the deal's stage, a distinct next step, and the last contact when available. Open record or Open deal in the pane header goes to the source record or exact review.
 
-When a scheduled meeting covers a deal follow-up, the step appears in the meeting prep's talking points with its due date. Your Moves and the Home badge drop the standalone reminder. The prep also shows recent deal activity. Open deal goes to the linked deal, and Ask Doc uses the deal's context.
+A follow-up appears only in prep when a current meeting brief covers the same deal, occurrence and action. Cancelling the meeting, losing the brief or receiving a stale calendar restores the open action once. Held, snoozed and waiting steps stay out of prep. A snooze expires at the same instant for Home and the meeting brief. Your Moves and the Home badge drop the standalone reminder while the meeting covers it. The prep also shows recent deal activity. Open deal goes to the linked deal, and Ask Doc uses the deal's context.
 
 Quiet leads and vendors appear under Nudges as Leads or Vendor Nurture. The tile names the contact and shows the company, specialty, and location when known. Nudges have no due date and never count as overdue. The pane explains why to reach out and shows the last contact's date, kind, and summary when known. Ask Doc starts with "Want me to check in with an email?"
 
 For a nudge, warm reply, or Vendor Hunt or Vendor Nurture task with a contact, the signed-in partner can edit a draft in the pane. The draft uses contact details and a suggested check-in. It leaves out internal task wording. **Copy draft** works without an email address. **Open in Mail** appears when the contact has an address. Home never sends the draft.
 
 A warm reply to a campaign appears under **Today** for the partner who sent the outreach. The pane shows the sequence, touch and reply time. **Open** goes to the lead profile. The move clears after that partner logs a follow-up on the lead.
+
+Home orders confirmed dates and meeting prep by Central day and time. The viewer's dates come first on a tie. Warm replies appear before routine decisions in Today and replace older nudges for the same lead. Vendor nudges and later follow-ups stay visible.
+
+A failed or incomplete read identifies the affected source and keeps the other moves available. The queue shows **No open moves** only after the dashboard, meeting reviews, and critical dates have loaded. When every item is deferred, open Waiting to review it.
 
 Mark done advances to the next move after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
 

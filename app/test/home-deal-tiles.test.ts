@@ -158,3 +158,17 @@ test("Home gets move context from the open Local Deals columns", () => {
     legal: { stage: "Legal", next: null, last: null },
   });
 });
+
+test("Coming up keeps earlier commitments first and breaks same-day ties for the viewer", () => {
+  const rows = parseCriticalDates(
+    read([
+      { ...date("tomorrow", "2026-11-26"), owner: "example" },
+      { ...date("other", TODAY, "A Sample"), owner: "other" },
+      { ...date("mine", TODAY, "B Sample"), owner: "example" },
+    ]),
+  );
+  assert.deepEqual(
+    comingUp(rows, TODAY, "example").map(({ id }) => id),
+    ["mine", "other", "tomorrow"],
+  );
+});
