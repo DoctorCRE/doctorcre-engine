@@ -251,6 +251,7 @@ for (const width of [1440, 1280, 390]) {
           }
           if (pathname === "/api/engine/doc/link") return Response.json({ status: "ready", backend: "codex" });
           if (pathname === "/api/engine/doc/shares") return Response.json({ shares: [] });
+          if (pathname === "/api/engine/doc/watches") return Response.json({ items: [], choices: [] });
           if (pathname === "/api/engine/home/today")
             return Response.json({
               ok: true,
