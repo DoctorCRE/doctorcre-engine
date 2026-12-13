@@ -258,7 +258,7 @@ export function candidateById(tx: Transaction<DB>, id: string, lock = false) {
 		.then(({ rows }) => rows[0]);
 }
 
-async function setCandidateStatus(
+export async function setCandidateStatus(
 	tx: Transaction<DB>,
 	{
 		id,

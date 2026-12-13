@@ -1,8 +1,13 @@
 import { sql, type Transaction } from "kysely";
 import type { LeadRadarEnrich } from "../../shared/lead-management.ts";
 import type { DB } from "../next-database.d.ts";
-import { candidateIdentity, prospectBlock } from "../prospect-eligibility.ts";
+import {
+	candidateIdentity,
+	type ProspectBlock,
+	prospectBlock,
+} from "../prospect-eligibility.ts";
 import { saveEmailChecks } from "./campaigns.ts";
+import { setCandidateStatus } from "./hub.ts";
 
 export async function pendingEnrichment(tx: Transaction<DB>, limit: number) {
 	const { rows } = await sql<{ id: string; website_url: string }>`
@@ -27,6 +32,7 @@ export async function enrichContacts(
 	const { rows } = await sql<{
 		enriched: number;
 		checks: NonNullable<LeadRadarEnrich["items"][number]["check"]>[];
+		blocked: { id: string; reason: ProspectBlock }[];
 	}>`
 		with input as (
 			select distinct on (candidate_id) candidate_id, lower(email) as email,
@@ -46,14 +52,11 @@ export async function enrichContacts(
 				and i."check"->>'status' <> 'invalid', false) as email) found
 			where c.status = 'unreviewed' order by c.id for update of c
 		), updated as (
-			update candidate c set
-				source_row = case when e.found then c.source_row || jsonb_build_object(
-					'email', e.email, 'email_source', 'practice_website', 'email_found_on', e.found_on_url
-				) else c.source_row end,
-				status = case when e.block is null then c.status else 'suppressed' end,
-				reason = coalesce(e.block, c.reason)
-			from eligible e where c.id = e.candidate_id and (e.found or e.block is not null)
-			returning c.id, e.found, e."check" || jsonb_build_object('email', e.email) as "check"
+			update candidate c set source_row = c.source_row || jsonb_build_object(
+				'email', e.email, 'email_source', 'practice_website', 'email_found_on', e.found_on_url
+			)
+			from eligible e where c.id = e.candidate_id and e.found
+			returning c.id, e."check" || jsonb_build_object('email', e.email) as "check"
 		), signalled as (
 			insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url)
 			select candidate_id, 'practice-website', 'contact_enriched', current_date,
@@ -65,11 +68,15 @@ export async function enrichContacts(
 			on conflict do nothing
 		)
 		select (select count(*)::int from eligible) as enriched,
-			coalesce((select jsonb_agg(updated."check") from updated where found), '[]') as checks
+			coalesce((select jsonb_agg(updated."check") from updated), '[]') as checks,
+			coalesce((select jsonb_agg(jsonb_build_object('id', candidate_id, 'reason', block))
+				from eligible where block is not null), '[]') as blocked
 	`.execute(tx);
 	const result = rows[0];
 	const checks = result?.checks ?? [];
 	if (checks.length) await saveEmailChecks(tx, { checks });
+	for (const { id, reason } of result?.blocked ?? [])
+		await setCandidateStatus(tx, { id, status: "suppressed", reason });
 	return {
 		enriched: result?.enriched ?? 0,
 		updated: checks.length,

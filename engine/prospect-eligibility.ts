@@ -69,9 +69,11 @@ export const candidateIdentity = (row: RawBuilder<unknown>): Identity => ({
 });
 
 const identityMatches = ({ email, phone, npi }: Identity) =>
-	sql`select party_id, 'email' as via from party_email where address = ${email}::text
-	union all select party_id, 'phone' from party_phone where number = ${phone}::text
-	union all select id, 'npi' from party where npi = ${npi}::text`;
+	sql`select party_id, via from (
+		select party_id, 'email' as via from party_email where address = ${email}::text
+		union all select party_id, 'phone' from party_phone where number = ${phone}::text
+		union all select id, 'npi' from party where npi = ${npi}::text
+	) matches limit 100`;
 
 export const matchesParty = (identity: Identity) =>
 	sql<boolean>`exists (${identityMatches(identity)})`;
