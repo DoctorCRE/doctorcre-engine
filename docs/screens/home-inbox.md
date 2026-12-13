@@ -12,7 +12,7 @@ Each Your Moves tile leads with its category, even when the queue shows only tas
 
 When a scheduled meeting covers a deal follow-up, the step appears in the meeting prep's talking points with its due date. Your Moves and the Home badge drop the standalone reminder. The prep also shows recent deal activity. Open deal goes to the linked deal, and Ask Doc uses the deal's context.
 
-Quiet leads and vendors appear under Nudges as Leads or Vendor Nurture. The tile names the contact and shows the company, specialty, and location when known. Nudges have no due date and never count as overdue. The pane explains why to reach out and shows the last contact's date, kind, and summary when known.
+Quiet leads and vendors appear under Nudges as Leads or Vendor Nurture. The tile names the contact and shows the company, specialty, and location when known. Nudges have no due date and never count as overdue. The pane explains why to reach out and shows the last contact's date, kind, and summary when known. Ask Doc starts with "Want me to check in with an email?"
 
 For a nudge, warm reply, or Vendor Hunt or Vendor Nurture task with a contact, the signed-in partner can edit a draft in the pane. The draft uses contact details and a suggested check-in. It leaves out internal task wording. **Copy draft** works without an email address. **Open in Mail** appears when the contact has an address. Home never sends the draft.
 
@@ -36,7 +36,7 @@ Home shows the latest email first and summarizes earlier emails in dated bullets
 
 Email reviews separate the latest sender's words from quoted history and link to the exact source. The mailbox owner edits and authorizes the draft and recipients. Outlook owns sending and scheduling. A reply with an uncertain outcome stays pending until it can be checked. [Reply drafts](../new-database.md#reply-drafts)
 
-The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history.
+The standalone Inbox keeps the exact card links and shelves for work in progress, held, snoozed, done, and settled. Home omits completion history. Updates is no longer a separate screen; its address opens Home.
 
 ## Cover
 

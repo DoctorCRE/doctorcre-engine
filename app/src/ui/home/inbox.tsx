@@ -408,7 +408,11 @@ const inboxVersions = [
   { version: "v2", schema: "home-inbox.v2", settlement: false, completion: false, waiting: false },
 ] as const;
 type ItemVersion = (typeof inboxVersions)[number] | "engine";
-const itemCapabilities = (version: ItemVersion) => (version === "engine" ? v5 : version);
+function itemCapabilities(version: ItemVersion) {
+  if (version === "engine") return v5;
+  if (!inboxVersions.includes(version)) throw new TypeError("Unknown inbox item version.");
+  return version;
+}
 
 export function parseItem(value: unknown, version: ItemVersion): InboxItem {
   const engineMarks = version === "engine";
