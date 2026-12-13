@@ -5,56 +5,69 @@ import { reportAppFailure } from "./ui/failure-report.ts";
 const SESSION_COOKIE = "__Host-doctorcre_session";
 const BINDING_COOKIE = "__Host-doctorcre_claude";
 
-export type ClaudeRoute = {
-  readonly path: RegExp;
-  readonly cookies: readonly string[];
-  readonly headers: readonly string[];
-  readonly methods?: readonly string[];
-  readonly browser?: boolean;
-  readonly consent?: boolean;
-  readonly review?: boolean;
-  readonly writeProof?: boolean;
-  readonly noBody?: boolean;
-};
+const discovery = { cookies: [], headers: [] } as const;
+const oauth = { cookies: [], headers: ["authorization"] } as const;
+const browser = { cookies: [SESSION_COOKIE, BINDING_COOKIE], headers: [] } as const;
+const session = { cookies: [SESSION_COOKIE], headers: [] } as const;
 
-const browserCookies = [SESSION_COOKIE, BINDING_COOKIE] as const;
+export type ClaudeRoute = { readonly path: RegExp } & (
+  | ({ readonly kind: "discovery" } & typeof discovery)
+  | ({ readonly kind: "oauth" } & typeof oauth)
+  | ({ readonly kind: "browser" | "consent" } & typeof browser)
+  | ({ readonly kind: "connections" | "disconnect" } & typeof session)
+  | ({ readonly kind: "review"; readonly methods: readonly ["GET", "HEAD"] } & typeof session)
+  | ({ readonly kind: "review-api"; readonly methods: readonly ["GET"] } & typeof session)
+  | ({ readonly kind: "decision"; readonly methods: readonly ["POST"] } & typeof session)
+);
+
 const ROUTES: readonly ClaudeRoute[] = [
-  { path: /^\/\.well-known\/oauth-authorization-server$/, cookies: [], headers: [] },
-  { path: /^\/auth\/oauth2\/authorize$/, cookies: browserCookies, headers: [], browser: true },
-  { path: /^\/claude\/resume\/[^/]+$/, cookies: browserCookies, headers: [], browser: true },
-  { path: /^\/claude\/consent\/[^/]+$/, cookies: browserCookies, headers: [], consent: true },
-  { path: /^\/claude\/review\/[^/]+$/, cookies: [SESSION_COOKIE], headers: [], methods: ["GET", "HEAD"], review: true },
-  { path: /^\/api\/engine\/claude\/review\/[^/]+$/, cookies: [SESSION_COOKIE], headers: [], methods: ["GET"] },
-  {
-    path: /^\/api\/engine\/claude\/decision$/,
-    cookies: [SESSION_COOKIE],
-    headers: [],
-    methods: ["POST"],
-    writeProof: true,
-  },
-  { path: /^\/auth\/oauth2\/(?:token|revoke)$/, cookies: [], headers: ["authorization"] },
-  { path: /^\/auth\/claude-connections$/, cookies: [SESSION_COOKIE], headers: [] },
-  { path: /^\/auth\/claude-connections\/[^/]+\/revoke$/, cookies: [SESSION_COOKIE], headers: [], noBody: true },
+  { path: /^\/\.well-known\/oauth-authorization-server$/, kind: "discovery", ...discovery },
+  { path: /^\/auth\/oauth2\/authorize$/, kind: "browser", ...browser },
+  { path: /^\/claude\/resume\/[^/]+$/, kind: "browser", ...browser },
+  { path: /^\/claude\/consent\/[^/]+$/, kind: "consent", ...browser },
+  { path: /^\/claude\/review\/[^/]+$/, kind: "review", methods: ["GET", "HEAD"], ...session },
+  { path: /^\/api\/engine\/claude\/review\/[^/]+$/, kind: "review-api", methods: ["GET"], ...session },
+  { path: /^\/api\/engine\/claude\/decision$/, kind: "decision", methods: ["POST"], ...session },
+  { path: /^\/auth\/oauth2\/(?:token|revoke)$/, kind: "oauth", ...oauth },
+  { path: /^\/auth\/claude-connections$/, kind: "connections", ...session },
+  { path: /^\/auth\/claude-connections\/[^/]+\/revoke$/, kind: "disconnect", ...session },
 ];
 
 export function claudeRoute(pathname: string): ClaudeRoute | null {
   return ROUTES.find(({ path }) => path.test(pathname)) ?? null;
 }
 
-function isConsentDocument(route: ClaudeRoute, request: Request): boolean {
-  return (
-    Boolean(route.consent) &&
-    (request.method === "GET" || request.method === "HEAD") &&
-    request.headers.get("accept") !== "application/json"
-  );
-}
+type ClaudePolicy =
+  | { kind: "method-not-allowed"; allow: string }
+  | { kind: "review" | "forbidden" | "consent-page" }
+  | { kind: "browser" | "forward" | "disconnect"; route: ClaudeRoute };
 
-export function isConsentPage(route: ClaudeRoute, request: Request): boolean {
-  return isConsentDocument(route, request) && !new URL(request.url).search;
-}
-
-export function isClaudeBrowserRequest(route: ClaudeRoute, request: Request): boolean {
-  return Boolean(route.browser) || isConsentDocument(route, request);
+export function claudePolicy(route: ClaudeRoute, request: Request, url: URL): ClaudePolicy {
+  if ("methods" in route && !route.methods.some((method) => method === request.method)) {
+    return { kind: "method-not-allowed", allow: route.methods.join(", ") };
+  }
+  switch (route.kind) {
+    case "review":
+      return { kind: "review" };
+    case "decision":
+      return hasClaudeWriteProof(request, url) ? { kind: "forward", route } : { kind: "forbidden" };
+    case "consent":
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        request.headers.get("accept") !== "application/json"
+      ) {
+        return url.search ? { kind: "browser", route } : { kind: "consent-page" };
+      }
+      return { kind: "forward", route };
+    case "browser":
+    case "disconnect":
+      return { kind: route.kind, route };
+    case "discovery":
+    case "oauth":
+    case "connections":
+    case "review-api":
+      return { kind: "forward", route };
+  }
 }
 
 export function claudeCookieHeader(cookieHeader: string | null, allowed: readonly string[]): string | null {
