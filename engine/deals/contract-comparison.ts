@@ -65,26 +65,37 @@ const termSpecs = [
 type TermField = (typeof termSpecs)[number][0];
 type Terms = { [Field in TermField]?: string | null };
 
-// The reader extracts only these terms; readable pages that never mention one prove it absent.
-const mentions: Partial<Record<TermField, RegExp>> = {
-	rent_per_sf_yr: /\brent\b/i,
-	nnn_per_sf_yr: /\bnnn\b|operating (?:expense|cost)|triple net|common area/i,
-	term_months: /\bterm\b/i,
-	commencement_on: /commenc/i,
-	rent_starts_on: /\brent\b|deliver/i,
-	rent_days_after_delivery: /\brent\b|deliver/i,
-	expiration_on: /expir|\bterm\b/i,
-};
-// Lease intake saves only these terms, so a saved version's blank in any other term records nothing.
-const captured = new Set<TermField>([
-	"rent_per_sf_yr",
-	"nnn_per_sf_yr",
-	"term_months",
-	"commencement_on",
-	"rent_starts_on",
-	"rent_days_after_delivery",
-	"expiration_on",
+const counts = new Map<string, number>([
+	..."one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+		.split(" ")
+		.map((word, index) => [word, index + 1] as const),
+	["thirty", 30],
+	["forty", 40],
+	["fifty", 50],
+	["sixty", 60],
 ]);
+const length = String.raw`\b(\d+|${[...counts.keys()].join("|")})[\s-]+(?:\(\d+\)[\s-]+)?(months?|years?)\b`;
+const deliveryOrRent = /\brent\b|deliver/i;
+
+// The reader extracts only these terms; readable pages that never mention one, even as a stated length, prove it absent.
+const mentions: Partial<Record<TermField, RegExp>> = {
+	rent_per_sf_yr: /\brent\b|\$|\bper (?:square foot|sq|sf|rsf)\b/i,
+	nnn_per_sf_yr:
+		/\bnnn\b|operating (?:expense|cost)|triple net|common area|\bcam\b/i,
+	term_months: new RegExp(
+		String.raw`\bterm\b|\blasts?\b|\bduration\b|${length}`,
+		"i",
+	),
+	commencement_on: /commenc|\bbegin|\bstart/i,
+	rent_starts_on: deliveryOrRent,
+	rent_days_after_delivery: deliveryOrRent,
+	expiration_on: new RegExp(
+		String.raw`expir|terminat|\bterm\b|\bends?\b|${length}`,
+		"i",
+	),
+};
+// Lease intake requires only these terms, so a saved version's blank in any other may just be unentered.
+const required = new Set<TermField>(["commencement_on", "expiration_on"]);
 
 const textClauses = [
 	[
@@ -262,7 +273,7 @@ function sidesOf({ file, offer, versions }: ComparisonFacts) {
 		: { draft: { label, saved, read }, agreed };
 }
 
-// Absence is confirmed only by fully read pages that never mention the clause, or by a term the saved version records.
+// Absence is confirmed only by fully read pages that never mention the clause, or, with no file read, by a term the saved version records.
 function absence(
 	{ read, saved }: Draft,
 	noun: string,
@@ -284,7 +295,7 @@ function absence(
 			kind: "omission",
 			citation: `${read.label}: Not found in readable pages`,
 		};
-	if (saved && recorded)
+	if (!read && saved && recorded)
 		return {
 			kind: "omission",
 			citation: `${versionLabel(saved)}: No ${noun} recorded`,
@@ -403,7 +414,7 @@ function compareTerms(draft: Draft, agreed: Agreed, findings: Findings) {
 					draft,
 					noun,
 					{ mention: mentions[field], field },
-					captured.has(field),
+					required.has(field),
 				),
 			);
 		else if (spots.some((spot) => spot.value !== show(value)))
@@ -429,10 +440,34 @@ const wording = (sentences: string[]) =>
 		.join("|");
 const quote = (sentences: string[]) => `"${sentences.join(" ")}"`;
 
+const headingLine = /^[^\p{Ll}]*\p{Lu}[^\p{Ll}]*$/u;
+const labeledLine = /^[^:\s][^:\n]{0,40}:/;
+// A line that stops mid-sentence continues on the next, unless either is a heading, the next starts a labeled line, or a labeled line is followed by a capitalized one.
+function continues(last: string, next: string) {
+	return (
+		!/[.;:!?]["”]?$/.test(last) &&
+		!headingLine.test(last) &&
+		!headingLine.test(next) &&
+		!labeledLine.test(next) &&
+		!(labeledLine.test(last) && /^\p{Lu}/u.test(next))
+	);
+}
+function unwrapped(text: string) {
+	const lines: string[] = [];
+	for (const line of text.split("\n")) {
+		const last = lines.at(-1)?.trim();
+		const next = line.trim();
+		if (last && next && continues(last, next))
+			lines[lines.length - 1] = `${last} ${next}`;
+		else lines.push(line);
+	}
+	return lines.join("\n");
+}
+
 // The draft's pages carry its own wording; a saved version's notes stand in when no page has the clause.
 function draftWording({ read, saved }: Draft, pattern: RegExp) {
 	const pages = (read?.pages ?? []).flatMap((text, index) => {
-		const sentences = sentencesOf(text, pattern);
+		const sentences = sentencesOf(unwrapped(text), pattern);
 		return sentences.length ? [{ sentences, page: index + 1 }] : [];
 	});
 	if (read && pages.length)
@@ -478,6 +513,14 @@ const optionText = ({ kind, notice_on, terms }: OptionTerms) =>
 	[kind?.replaceAll("_", " "), notice_on && `notice by ${notice_on}`, terms]
 		.filter(Boolean)
 		.join(", ");
+const picked = (
+	terms: OptionTerms,
+	fields: readonly OptionField[],
+): OptionTerms => ({
+	kind: fields.includes("kind") ? terms.kind : null,
+	notice_on: fields.includes("notice_on") ? terms.notice_on : null,
+	terms: fields.includes("terms") ? terms.terms : null,
+});
 
 // The draft's saved options stand when it records any; otherwise the reader's options from its pages.
 function draftOptions({ read, saved }: Draft): Map<number, Drafted> {
@@ -511,19 +554,94 @@ function draftOptions({ read, saved }: Draft): Map<number, Drafted> {
 	);
 }
 
-// Cites the page of the first field named, which is the field that changed.
-function optionSpot(
+// Cites each named field on its own page; a saved option has no page, so it is cited whole.
+function optionSpots(
 	{ seen, pages, label }: Drafted,
 	fields: readonly OptionField[],
-): Spot {
-	const page =
-		fields.map((field) => pages?.[field] ?? null).find((one) => one !== null) ??
-		null;
-	return {
-		value: optionText(seen),
-		source: page === null ? label : `${label}, page ${page}`,
-		page,
-	};
+): Spot[] {
+	if (!pages) return [{ value: optionText(seen), source: label, page: null }];
+	const byPage = Map.groupBy(
+		fields.filter((field) => seen[field] !== null),
+		(field) => pages[field],
+	);
+	return [...byPage]
+		.toSorted(([left], [right]) => (left ?? 0) - (right ?? 0))
+		.map(([page, group]) => ({
+			value: optionText(picked(seen, group)),
+			source: page === null ? label : `${label}, page ${page}`,
+			page,
+		}));
+}
+
+const monthNames =
+	"january february march april may june july august september october november december".split(
+		" ",
+	);
+function noticeIn(text: string) {
+	const dates =
+		/\b(\d{4})-(\d\d)-(\d\d)\b|\b(\d\d)\/(\d\d)\/(\d{4})\b|\b([a-z]+) (\d{1,2}),\s+(\d{4})\b/gi;
+	for (const [, y, m, d, m2, d2, y2, name, d3, y3] of text.matchAll(dates)) {
+		const month = name
+			? monthNames.indexOf(name.toLowerCase()) + 1
+			: Number(m ?? m2);
+		const day = d ?? d2 ?? d3 ?? "";
+		if (month > 0)
+			return `${y ?? y2 ?? y3}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
+	}
+	return null;
+}
+function monthsIn(text: string) {
+	for (const [, count = "", unit = ""] of text.matchAll(
+		new RegExp(length, "gi"),
+	)) {
+		const number = /^\d+$/.test(count)
+			? Number(count)
+			: (counts.get(count.toLowerCase()) ?? 0);
+		if (number > 0) return number * (/^y/i.test(unit) ? 12 : 1);
+	}
+	return null;
+}
+
+// A promise that states a notice date, a length or a rate is checked against the matching option's notice and terms.
+function compareOptionDetails(
+	agreed: Agreed,
+	promised: string,
+	citation: string,
+	option: Drafted,
+	findings: Findings,
+) {
+	const { seen } = option;
+	const changed: OptionField[] = [];
+	const open: OptionField[] = [];
+	const notice = noticeIn(promised);
+	if (notice && seen.notice_on === null) open.push("notice_on");
+	else if (notice && seen.notice_on !== notice) changed.push("notice_on");
+	const promisedLength = monthsIn(promised);
+	const draftedLength = seen.terms === null ? null : monthsIn(seen.terms);
+	if (
+		promisedLength !== null &&
+		draftedLength !== null &&
+		draftedLength !== promisedLength
+	)
+		changed.push("terms");
+	else if (
+		(promisedLength !== null && draftedLength === null) ||
+		(seen.terms === null && /\bmarket\b|\$|%/i.test(promised))
+	)
+		open.push("terms");
+	if (changed.length)
+		findings.change(
+			"options",
+			"options",
+			agreed,
+			citation,
+			optionSpots(option, changed),
+		);
+	if (open.length)
+		findings.gaps.push({
+			noun: `options ${open.map((field) => optionNouns[field]).join(" and ")}`,
+			agreed: citation,
+		});
 }
 
 // A promised option kind is carried only by a drafted option of that kind.
@@ -541,13 +659,22 @@ function compareOptionKinds(
 		({ seen }) => seen.kind !== null,
 	);
 	if (!kinds.length || !known.length) return false;
+	const matched = known.find(({ seen }) => seen.kind === kinds[0]);
 	if (kinds.some((kind) => !known.some(({ seen }) => seen.kind === kind)))
 		findings.change(
 			"options",
 			"options",
 			agreed,
 			citation,
-			known.map((option) => optionSpot(option, ["kind"])),
+			known.flatMap((option) => optionSpots(option, ["kind"])),
+		);
+	else if (kinds.length === 1 && matched)
+		compareOptionDetails(
+			agreed,
+			promised.join(" "),
+			citation,
+			matched,
+			findings,
 		);
 	return true;
 }
@@ -605,22 +732,20 @@ function compareOption(
 	const citation = `${agreed.label}, ${noun}: ${optionText(promised)}`;
 	const changed = optionFields.filter(changedField(promised, option.seen));
 	if (changed.length)
-		findings.change("options", noun, agreed, citation, [
-			optionSpot(option, changed),
-		]);
+		findings.change(
+			"options",
+			noun,
+			agreed,
+			citation,
+			optionSpots(option, changed),
+		);
 	const unverified = optionFields.filter(
 		(field) => option.seen[field] === null,
 	);
 	if (!unverified.length || changed.includes("kind")) return;
-	const only = (field: OptionField) =>
-		unverified.includes(field) ? promised[field] : null;
 	findings.gaps.push({
 		noun: `${noun} ${unverified.map((field) => optionNouns[field]).join(" and ")}`,
-		agreed: `${agreed.label}, ${noun}: ${optionText({
-			kind: only("kind"),
-			notice_on: only("notice_on"),
-			terms: only("terms"),
-		})}`,
+		agreed: `${agreed.label}, ${noun}: ${optionText(picked(promised, unverified))}`,
 	});
 }
 
@@ -638,9 +763,13 @@ function compareOptions(draft: Draft, agreed: Agreed, findings: Findings) {
 		if (promised && option)
 			compareOption(agreed, noun, promised, option, findings);
 		else if (option)
-			findings.change("options", noun, agreed, `${agreed.label}: No ${noun}`, [
-				optionSpot(option, optionFields),
-			]);
+			findings.change(
+				"options",
+				noun,
+				agreed,
+				`${agreed.label}: No ${noun}`,
+				optionSpots(option, optionFields),
+			);
 		else if (promised)
 			findings.missing(
 				"options",

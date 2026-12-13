@@ -970,7 +970,7 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 			agreed_citation:
 				"Lease version 1, option 1: renewal, notice by 2031-06-30, Five years at market",
 			draft_citation:
-				"Example lease redline version 2, page 5: renewal, notice by 2031-03-31",
+				"Example lease redline version 2, page 5: notice by 2031-03-31",
 		},
 	);
 	assert.partialDeepStrictEqual(

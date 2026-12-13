@@ -122,7 +122,7 @@ test("a readable redline is compared with the accepted offer and the prior versi
 				agreed_citation:
 					"Lease version 1, option 1: renewal, notice by 2031-06-30, Five years at market",
 				draft_citation:
-					"Example lease redline version 2, page 7: renewal, notice by 2031-03-31",
+					"Example lease redline version 2, page 7: notice by 2031-03-31",
 			},
 		],
 	);
@@ -569,8 +569,7 @@ test("a promised option is matched by kind, unverified notice stays open and eac
 			{
 				kind: "change",
 				page: 1,
-				draft_citation:
-					"Example lease redline version 2, page 1: expansion, notice by 2031-06-30",
+				draft_citation: "Example lease redline version 2, page 1: expansion",
 			},
 		],
 	);
@@ -578,6 +577,162 @@ test("a promised option is matched by kind, unverified notice stays open and eac
 		changed?.questions.some((line) => line.startsWith("Option 1 terms")),
 		false,
 		"a different kind of option is a change, not an unverified one",
+	);
+});
+
+test("saving a lease version with blank optional terms keeps the same open questions", () => {
+	const pages = [
+		"LEASE AGREEMENT",
+		"Tenant shall pay base rent of $30.00 per square foot per year. The initial term is 60 months.",
+	];
+	const offerTerms = facts({
+		offer: {
+			round: 1,
+			terms: { rent_per_sf_yr: "30.00", term_months: "60" },
+			other_terms: null,
+		},
+	});
+	const saved: SavedVersion = {
+		version: 1,
+		document_id: "draft",
+		terms: {
+			commencement_on: "2027-01-01",
+			expiration_on: "2032-01-31",
+			rent_per_sf_yr: null,
+			term_months: null,
+		},
+		other_terms: null,
+		options: [],
+	};
+	const questions = [
+		"Base rent: Accepted offer round 1: $30.00 per sq ft per year. Does the draft carry this?",
+		"Lease term: Accepted offer round 1: 60 months. Does the draft carry this?",
+	];
+	for (const coverage of ["complete", "unknown"] as const)
+		for (const versions of [[], [saved]]) {
+			const review = compareContract({
+				...offerTerms,
+				versions,
+				file: file(coverage, pages),
+			});
+			assert.deepEqual(review?.findings, [], `${coverage} ${versions.length}`);
+			assert.deepEqual(review?.questions, questions);
+		}
+	const recordOnly = compareContract({ ...offerTerms, versions: [saved] });
+	assert.deepEqual(recordOnly?.findings, []);
+	assert.deepEqual(recordOnly?.questions, questions);
+});
+
+test("a length stated without the word term is an open question, never an omission", () => {
+	const review = compareContract(
+		facts({
+			offer: { round: 1, terms: { term_months: "60" }, other_terms: null },
+			file: file("complete", ["The lease lasts 60 months."]),
+		}),
+	);
+	assert.deepEqual(review?.findings, []);
+	assert.deepEqual(review?.questions, [
+		"Lease term: Accepted offer round 1: 60 months. Does the draft carry this?",
+	]);
+});
+
+test("a clause wrapped across lines is read whole", () => {
+	const guaranty = (page: string) =>
+		compareContract(
+			facts({
+				offer: {
+					round: 1,
+					terms: {},
+					other_terms: "Personal guaranty capped at 12 months of base rent.",
+				},
+				file: file("complete", [`LEASE AGREEMENT\n${page}`]),
+			}),
+		);
+	assert.equal(
+		guaranty("Personal guaranty capped at\n12 months of base rent."),
+		undefined,
+	);
+	const changed = guaranty(
+		"Personal guaranty capped at\n24 months of base rent.",
+	);
+	assert.partialDeepStrictEqual(changed?.findings, [
+		{
+			clause: "guaranty",
+			kind: "change",
+			page: 1,
+			draft_citation:
+				'Example lease redline version 2, page 1: "Personal guaranty capped at 24 months of base rent."',
+		},
+	]);
+	assert.match(
+		changed?.transmittal.body ?? "",
+		/Draft: Example lease redline version 2, page 1: "Personal guaranty capped at 24 months of base rent\."/,
+	);
+});
+
+test("an option promise's notice date and length are checked beyond its kind", () => {
+	const promise = (pages: string[]) =>
+		compareContract(
+			facts({
+				offer: {
+					round: 1,
+					terms: {},
+					other_terms:
+						"Tenant has one five-year renewal option with notice by 2031-06-30.",
+				},
+				file: file("complete", pages),
+			}),
+		);
+	const kindOnly = promise(["Option 1 kind: renewal"]);
+	assert.deepEqual(kindOnly?.findings, []);
+	assert.deepEqual(kindOnly?.questions, [
+		'Options notice date and terms: Accepted offer round 1: "Tenant has one five-year renewal option with notice by 2031-06-30." Does the draft carry this?',
+	]);
+	const changed = promise([
+		"Option 1 kind: renewal\nOption 1 notice date: 2030-06-30\nOption 1 terms: Three years at market",
+	]);
+	assert.deepEqual(changed?.findings, [
+		{
+			clause: "options",
+			kind: "change",
+			impact: "high",
+			summary: "Options differs from accepted offer round 1.",
+			page: 1,
+			agreed_citation:
+				'Accepted offer round 1: "Tenant has one five-year renewal option with notice by 2031-06-30."',
+			draft_citation:
+				"Example lease redline version 2, page 1: notice by 2030-06-30, Three years at market",
+		},
+	]);
+	assert.equal(
+		promise([
+			"Option 1 kind: renewal\nOption 1 notice date: 2031-06-30\nOption 1 terms: Five years at market",
+		]),
+		undefined,
+	);
+});
+
+test("option fields changed on separate pages are each cited on their own page", () => {
+	const review = compareContract(
+		facts({
+			versions: [priorVersion],
+			file: file("complete", [
+				"Option 1 kind: renewal",
+				"Option 1 notice date: 2030-06-30",
+				"Option 1 terms: Three years at market",
+			]),
+		}),
+	);
+	assert.partialDeepStrictEqual(
+		review?.findings.filter(({ clause }) => clause === "options"),
+		[
+			{
+				kind: "change",
+				page: 2,
+				draft_citation:
+					"Example lease redline version 2, page 2: notice by 2030-06-30; Example lease redline version 2, page 3: Three years at market",
+			},
+		],
 	);
 });
 
