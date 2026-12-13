@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { chromium } from './browser-harness.mjs';
-import { profile, screens } from '../scripts/performance-scenarios.mjs';
+import { applyPhoneProfile, profile, runTaskScenario, screens } from '../scripts/performance-scenarios.mjs';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { homeReminder } from './fixtures/home-reminder.ts';
 
@@ -94,9 +94,37 @@ test('phone task guard exercises useful outcomes against the built fixture', asy
 });
 
 
+test('Leads counts the full visits payload when the read is aborted after headers', async t => {
+  const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: profile.viewport, isMobile: true, hasTouch: true });
+  const context = page.context();
+  await applyPhoneProfile(context, page);
+  const html = '<p>Lead detail</p>';
+  await page.route('**/leads', route => route.fulfill({ contentType: 'text/html', body: html }));
+  const visits = '/api/engine/records/lead/30000000-0000-0000-0000-000000000101/visits';
+  const task = {
+    fixture: 'leads', route: '/leads', ready: 'p',
+    async verify(page) {
+      await page.evaluate(async path => {
+        const controller = new AbortController();
+        await fetch(path, { signal: controller.signal });
+        controller.abort();
+      }, visits);
+    },
+  };
+  const result = await runTaskScenario({ page, context, origin: 'http://localhost', task });
+  assert.deepEqual(result.reads, [visits]);
+  assert.equal(result.requestCount, 1);
+  const bytes = Buffer.byteLength('{"items":[],"counts":{}}');
+  assert.deepEqual(result.resources.filter(resource => resource.path === visits),
+    [{ path: visits, bytes, serviceWorker: false }]);
+  assert.equal(result.criticalBytes, Buffer.byteLength(html) + bytes);
+});
+
 test('Home timing covers root Home', () => { assert.equal(screens.find(screen => screen.id === 'home').route, '/'); });
 test('Home performance card opening survives calendar, month and Chicago DST boundaries', async t => {
-  const { applyPhoneProfile, seedPerformanceScreen } = await import('../scripts/performance-scenarios.mjs');
+  const { seedPerformanceScreen } = await import('../scripts/performance-scenarios.mjs');
   const outDir = await temporaryDirectory('doctorcre-home-clock-');
   t.after(() => rm(outDir, { recursive: true, force: true }));
   await buildArtifact({ root: fileURLToPath(new URL('../', import.meta.url)), outDir });
