@@ -444,3 +444,53 @@ test("intake needs the actual Studio fingerprint when approved guidance applies"
 		[{ guidance_hash: hash }],
 	);
 });
+
+test("a draft saved with no applicable guidance goes stale when a rule is approved, unlike an older hashless draft", async () => {
+	const { intake } = await import("../post-intake.ts");
+	const [fresh, legacy] = [id(995), id(996)];
+	await db.query(
+		`begin; set local engine.job = 'intake';
+		update social_account set engine_publishes_from = '2024-01-01T00:00:00Z' where id = '${id(5)}';
+		commit`,
+	);
+	const saved = await intake.request(
+		"/posts",
+		{
+			method: "POST",
+			body: JSON.stringify({
+				id: fresh,
+				social_account_id: id(5),
+				format: "text",
+				scheduled_at: "2030-02-07T15:00:00Z",
+				media: [],
+				text: "Check the lease before selecting a site.",
+				approval_reasons: ["quality_warning"],
+			}),
+			headers: { "Content-Type": "application/json" },
+		},
+		bindings,
+	);
+	assert.equal(saved.status, 201, await saved.clone().text());
+	await db.query(
+		`begin; set local engine.job = 'intake';
+		insert into post (id, social_account_id, platform, format, status, approval_reasons, scheduled_at)
+		values ('${legacy}', '${id(5)}', 'facebook', 'text', 'drafted', array['quality_warning'], '2030-02-08T15:00:00Z');
+		commit`,
+	);
+	const read = async (post: string) =>
+		(await intake.request(`/marketing-guidance?post_id=${post}`, {}, bindings))
+			.status;
+	assert.deepEqual([await read(fresh), await read(legacy)], [200, 200]);
+	await db.query(`
+		begin;
+		set local engine.user_id = '${id(2)}';
+		insert into knowledge_item (id, kind, private_to_user_id) values ('${id(33)}', 'playbook', '${id(2)}');
+		insert into knowledge_revision (item_id, title, notes) values ('${id(33)}', 'Example playbook 33', 'Example drafting guidance');
+		insert into knowledge_revision_topic (item_id, version, topic) values ('${id(33)}', 1, 'marketing_playbook');
+		insert into knowledge_source (item_id, version, locator) values ('${id(33)}', 1, 'https://example.invalid/playbook');
+		select decide_knowledge_revision('${id(33)}', 1, 'draft', 'proposed');
+		select decide_knowledge_revision('${id(33)}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+		commit;
+	`);
+	assert.deepEqual([await read(fresh), await read(legacy)], [409, 200]);
+});

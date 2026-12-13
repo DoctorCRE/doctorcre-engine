@@ -492,3 +492,16 @@ test("an Engine refusal is reported per post", async () => {
 		[{ status: "failed", error: "/intake/posts returned 409 post_exists" }],
 	);
 });
+
+test("a banked post carries the guidance hash it was written against", async () => {
+	const { sent, intake } = engine();
+	const guidance_hash = "a".repeat(64);
+	assert.equal(
+		(await enqueuePost(intake, spec({ guidance_hash }))).status,
+		"enqueued",
+	);
+	const [request] = sent;
+	assert.ok(request);
+	assert.equal(JSON.parse(String(request.body)).guidance_hash, guidance_hash);
+	await engineAccepts(request);
+});

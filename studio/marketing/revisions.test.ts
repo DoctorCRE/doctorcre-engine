@@ -107,6 +107,7 @@ const clean = { clearance: 25, overflow: false, min_contrast: 4.5 };
 function engine(
 	byWeek: Record<string, ReturnType<typeof post>[]>,
 	refusals: Record<string, [number, string]> = {},
+	entries: object[] = [guidance],
 ) {
 	const queried: string[] = [];
 	const uploads: { name: string | null; body: unknown }[] = [];
@@ -128,7 +129,7 @@ function engine(
 				return Response.json({
 					hash: "f".repeat(64),
 					shared: false,
-					entries: [guidance],
+					entries,
 				});
 			}
 			if (url.pathname === "/intake/posts") {
@@ -975,4 +976,76 @@ if (mode === "doc") {
 	assert.equal(doc.data.position, revision(1).position);
 	assert.equal("original_image" in doc.data, false);
 	assert.equal(readFileSync(failures, "utf8"), "{}\n");
+});
+
+test("a redraw leaves out guidance the plan narrows to another platform and keeps the drafted hash", async () => {
+	using temp = mkdtempDisposableSync(
+		join(tmpdir(), "marketing-revisions-test-"),
+	);
+	const runner = join(temp.path, "fixture-command");
+	const capture = join(temp.path, "capture.jsonl");
+	const instagramOnly = {
+		item_id: id(502),
+		version: 1,
+		title: "Open with a swipe hook",
+		notes: "Tease the next slide",
+		topic: "marketing_playbook",
+		status: "approved",
+	};
+	const { intake, attachments } = engine({ "2026-10-26": [post(1)] }, {}, [
+		guidance,
+		instagramOnly,
+	]);
+	writeFileSync(
+		runner,
+		`#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const mode = process.argv.slice(2).includes("--system-prompt") ? "doc" : path.basename(process.argv[2]);
+const answer = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+if (mode === "doc") {
+	fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify(data) + "\\n");
+	answer({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(${JSON.stringify(visual)}) });
+} else if (mode === "render.py") {
+	fs.writeFileSync(path.join(data.output, "slide-001.jpg"), Buffer.from(${JSON.stringify([...jpeg.bytes])}));
+	answer([${JSON.stringify(clean)}]);
+} else {
+	answer({ provider: "fixture", findings: [] });
+}
+`,
+		{ mode: 0o700 },
+	);
+	const result = await runRevisionsPlan(
+		intake,
+		{
+			week: "auto",
+			python: runner,
+			model_directory: "fixture-model",
+			chromium: "fixture-browser",
+			doc: { provider: "claude", binary: runner },
+			external_signals: [runner, "signals"],
+			visual_critic: [runner, "critic"],
+			owner: "partner_a",
+			slots: [
+				{
+					id: id(1),
+					social_account_id: id(90),
+					scheduled_at,
+					platform: "linkedin",
+					format: "photo",
+				},
+			],
+			knowledge: [{ ...instagramOnly, platforms: ["instagram"] }],
+		},
+		undefined,
+		new Date("2026-11-02T05:30:00Z"),
+	);
+	assert.equal(result.replaced, 1);
+	assert.equal(attachments.length, 1);
+	const [doc] = readFileSync(capture, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	assert.deepEqual(doc.knowledge, [guidance]);
 });
