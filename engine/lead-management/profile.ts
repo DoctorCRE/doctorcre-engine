@@ -6,6 +6,7 @@ import {
 	leadProfileV2Schema,
 } from "../../shared/lead-management.ts";
 import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
+import { contactHolds } from "../contact-holds.ts";
 import { currentLeadPractice, leadSpecialty } from "../leads/board.ts";
 import type { DB } from "../next-database.d.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
@@ -219,11 +220,8 @@ async function loadProfileEvidence(
 					order by a.is_primary desc, a.email) from addresses a left join candidate_email_check ch using (email)), '[]') as emails,
 				coalesce((select array_agg(number::text order by is_primary desc, number) from party_phone where party_id = ${partyId}),
 					case when ${partyId}::uuid is null and ${facts.phone}::text is not null then array[${facts.phone}::text] else '{}' end) as phones,
-				exists(select from active_do_not_contact where party_id = ${partyId})
-				or exists(select from addresses a join party_email e on e.address = a.email
-					join active_do_not_contact d on d.party_id = e.party_id)
-				or exists(select from lead_sequence_enrollment e join addresses a on a.email = e.recipient_email
-					where e.status = 'stopped_dnc') as do_not_contact
+				exists(select from (${contactHolds}) h
+					where h.party_id = ${partyId} or h.address in (select email from addresses)) as do_not_contact
 		`.execute(tx),
 			sql<LeadProfile["provenance"]["signals"][number]>`
 			select id, source_id, signal_kind, signal_date::text, summary, source_url, payload

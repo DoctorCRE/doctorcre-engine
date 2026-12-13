@@ -16,6 +16,7 @@ import {
 	OUTREACH_WEEK1_CAP,
 } from "../../shared/lead-management.ts";
 import { linkActivity } from "../activity/next-record.ts";
+import { contactHolds, heldEmails } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
@@ -410,9 +411,7 @@ async function eligibility(
 ) {
 	const { rows } = await sql<RecipientCheck>`
 		select e.email, coalesce(ch.status, 'unverified') as status, ch.provider,
-			exists (select from party_email a join active_do_not_contact d on d.party_id = a.party_id where a.address = e.email)
-				or exists (select from lead_sequence_enrollment optout where optout.recipient_email = e.email and optout.status = 'stopped_dnc')
-				or exists (select from candidate c where ${sourceEmail} = e.email and c.status = 'suppressed' and c.reason = 'do_not_contact') as dnc,
+			e.email in (${heldEmails(recipients)}) as dnc,
 			exists (select from lead_sequence_enrollment a where a.recipient_email = e.email and a.status = 'active'
 				and a.batch_id is distinct from ${batch ?? null}::uuid) as active
 		from unnest(${recipients}::text[]) as e(email)
@@ -997,12 +996,7 @@ export async function dueOutreach(
 				select from lead_outreach_send p where p.enrollment_id = s.enrollment_id
 				and p.step_order < s.step_order and p.status in ('queued', 'dispatched')
 			)
-			and not exists (select from lead_sequence_enrollment optout where optout.recipient_email = s.recipient_email
-				and optout.status = 'stopped_dnc')
-			and not exists (select from party_email p join active_do_not_contact d on d.party_id = p.party_id
-				where p.address = s.recipient_email)
-			and not exists (select from candidate c where ${sourceEmail} = s.recipient_email
-				and c.status = 'suppressed' and c.reason = 'do_not_contact')
+			and not exists (select from (${contactHolds}) h where h.address = s.recipient_email)
 		order by s.scheduled_for, s.id limit (select least(available, ${limit}) from capacity)
 	`.execute(tx);
 	return {
