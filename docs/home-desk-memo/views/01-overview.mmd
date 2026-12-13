@@ -1,0 +1,27 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	accTitle: How Home opens and moves to the next decision
+	accDescr: Home opens the view this device chose, picks the most important move, and opens the next one after each decision.
+	n1(["A partner opens Home in the morning"])
+	n2{{"Did this device last choose Memo?"}}
+	n3["Desk: Day Ribbon over the moves column and the Decision Workbench"]
+	n4["Memo: one centered memo with one move open at a time"]
+	n5["Home opens the move that matters most and Doc's read says why"]
+	n6["The partner decides with the same card and buttons as today"]
+	n7(["The next most important move opens"])
+	n8(["Doc opens beside the move, taking the calm space, never the moves column"])
+	n1 -->|reads this device's choice| n2
+	n2 -->|No or unknown| n3
+	n2 -->|Yes| n4
+	n3 --> n5
+	n4 --> n5
+	n5 -->|Mark done, snooze, drop or send| n6
+	n6 -->|once the save is confirmed| n7
+	n5 -->|Alt+J or Ask Doc| n8
+	n3 -.->|switch at the top, remembered here| n4
+	class n1,n7,n8 terminal
+	class n3,n4,n5,n6 step
+	class n2 gate
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
