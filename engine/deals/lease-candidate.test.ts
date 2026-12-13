@@ -4,10 +4,13 @@ import fixture from "../../docs/deal-capture-plan-linking/replay-starting-state.
 	type: "json",
 };
 import {
+	foldLeaseEvidence,
+	groundLeaseReadings,
 	leaseCandidateOf,
 	leaseReadingsOf,
 	leaseTargetOf,
 } from "./lease-candidate.ts";
+import { groundedEvidence, storedEvidence } from "./lease-projection.ts";
 
 const document_id = "00000000-0000-4000-8000-0000000000d3";
 const sha256 = "a".repeat(64);
@@ -580,4 +583,124 @@ test("lease.target resolves its exact suite or returns deal properties in order"
 			},
 		);
 	}
+});
+
+test("stored grounded evidence folds without pages exactly as the pages do", () => {
+	const structured = (
+		field: Parameters<typeof groundLeaseReadings>[1][number]["field"],
+		value: string,
+		page: number,
+		quote: string,
+		text: readonly string[],
+		extra = {},
+	) => {
+		const start = text[page]?.indexOf(quote) ?? -1;
+		assert.ok(start >= 0, quote);
+		return {
+			field,
+			value,
+			page,
+			start,
+			end: start + quote.length,
+			method: "structured_extraction",
+			...extra,
+		} as const;
+	};
+	const options = [
+		"Option 1 Kind: renewal\nOption 1 Notice Date: 2036-09-30\nOption 1 Terms: Example option",
+		"Option 2 Kind: early termination\nOption 2 Terms: Example exit",
+	];
+	const unsigned = [
+		"LEASE\nBase rent: $3200 per month\nLANDLORD: Example Owner\nBy: TBD\nPremises: 1\u{1f600} Example Way",
+	];
+	const cases = [
+		{
+			pages,
+			readings: [
+				...leaseReadingsOf(pages),
+				structured(
+					"rent_per_sf_yr",
+					"34.00",
+					3,
+					"Base annual rent: $34.00/SF/yr",
+					pages,
+					{
+						confidence: 0.99,
+					},
+				),
+				structured(
+					"expiration_on",
+					"12/31/2036",
+					1,
+					"December 31, 2036",
+					pages,
+				),
+				structured("expiration_on", "2027-01-01", 1, "January 1, 2027", pages),
+			],
+		},
+		{ pages: options, readings: leaseReadingsOf(options) },
+		{
+			pages: unsigned,
+			readings: [
+				...leaseReadingsOf(unsigned),
+				structured("rent_per_sf_yr", "3200.00", 0, "$3200 per month", unsigned),
+				structured(
+					"signature",
+					"landlord",
+					0,
+					"LANDLORD: Example Owner\nBy: TBD",
+					unsigned,
+				),
+				{
+					...structured(
+						"premises_address",
+						"Example Way",
+						0,
+						"Example Way",
+						unsigned,
+					),
+					start: (unsigned[0]?.indexOf("\u{1f600}") ?? 0) + 1,
+				},
+			],
+		},
+	];
+	for (const source of cases) {
+		const fresh = groundLeaseReadings(source.pages, source.readings);
+		const stored = groundedEvidence.parse(
+			JSON.parse(JSON.stringify(storedEvidence(fresh))),
+		);
+		assert.ok(stored.readings.every((reading) => !("confidence" in reading)));
+		assert.deepEqual(
+			foldLeaseEvidence({ document_id, sha256 }, [stored]),
+			leaseCandidateOf({ document_id, sha256, ...source }),
+		);
+	}
+	const [lease, numbered, rejected] = cases.map((source) =>
+		leaseCandidateOf({ document_id, sha256, ...source }),
+	);
+	assert.deepEqual(lease?.terms.expiration_on, {
+		status: "found",
+		value: "2036-12-31",
+		citations: [
+			{ page: 1, start: 52, end: 69, method: "pdf_text" },
+			{ page: 1, start: 52, end: 69, method: "structured_extraction" },
+		],
+	});
+	assert.equal(lease?.terms.rent_per_sf_yr.status, "contradictory");
+	assert.deepEqual(lease?.problems, [
+		"expiration_on_invalid",
+		"rent_per_sf_yr_contradictory",
+	]);
+	assert.deepEqual(
+		numbered?.options.map(({ number, kind }) => [number, kind]),
+		[
+			[1, found("renewal", 0, 15, 22)],
+			[2, found("early_termination", 1, 15, 32)],
+		],
+	);
+	assert.deepEqual(rejected?.problems.slice(0, 3), [
+		"rent_per_sf_yr_invalid",
+		"signature_invalid",
+		"citation_out_of_range",
+	]);
 });

@@ -11,6 +11,8 @@ import { latestChange } from "../seen-change.ts";
 import { doorTest } from "../test-door.ts";
 import { readNextCalendarDates } from "./calendar.ts";
 import { runContractDateWarnings } from "./date-warnings.ts";
+import { groundLeaseReadings, leaseReadingsOf } from "./lease-candidate.ts";
+import { storedEvidence } from "./lease-projection.ts";
 import { changeDeal } from "./next-change.ts";
 import { criticalDatesOf } from "./plan-read.ts";
 
@@ -260,11 +262,19 @@ test("saving a lease amendment proposes the new expiration on every linked renew
 		insert into deal (id, name, owner_user_id, reason, renews_lease_id)
 			values ('${second}', 'Example Second Renewal', '${owner}', 'renewal', '${lease}');
 	`);
+	const pages = replay.lease_pages;
 	await db.query(
-		`insert into document_extraction
-		(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
-		values ($1, $2, now(), 'pdf_text', 'pdf-v1', 'pages-v1', 'produced', $3)`,
-		[document, deal, replay.lease_pages],
+		`with e as (insert into document_extraction
+			(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+			values ($1, $2, now(), 'pdf_text', 'pdf-v1', 'pages-v1', 'produced', $3) returning id)
+		insert into document_extraction_projection (extraction_id, coverage, grounded)
+			select id, 'complete', $4 from e`,
+		[
+			document,
+			deal,
+			pages,
+			storedEvidence(groundLeaseReadings(pages, leaseReadingsOf(pages))),
+		],
 	);
 	const [status, receipt] = await fx.save(fx.partner, `deals/${deal}/leases`, {
 		idempotency_key: randomUUID(),

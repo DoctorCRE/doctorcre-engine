@@ -13,18 +13,27 @@ import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import {
 	type DealLeaseProperty,
-	type FieldValue,
-	leaseCandidateFromSources,
+	groundLeaseReadings,
 	leaseReading,
 	leaseReadingsOf,
-	leaseTargetOf,
 } from "./lease-candidate.ts";
+import {
+	type Coverage,
+	currentLease,
+	engineSelection,
+	extractionCoverage,
+	leaseReview,
+	partnerSelection,
+	projectedCandidate,
+	storedEvidence,
+} from "./lease-projection.ts";
 
 type Tx = Transaction<DB>;
 type DealDocument = { deal_id: string; document_id: string };
 const stampedAt = sql<string>`default`;
 const uuid = z.custom<string>(isUuid).transform((value) => value.toLowerCase());
 const storedText = z.custom<string>(isStoredText);
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const day = z.custom<string>(
 	(value) => isCalendarDate(value) && !value.startsWith("0000-"),
 );
@@ -37,16 +46,17 @@ const extractor = {
 	idempotency_key: uuid,
 	extractor_version: storedText,
 	text_format_version: storedText,
+	sha256: sha256.optional(),
 };
 const structuredReading = leaseReading.extend({
 	method: z.literal("structured_extraction"),
 });
-const structuredReceipt = z.object({ readings: z.array(structuredReading) });
 const extractionBody = z.discriminatedUnion("method", [
 	z.strictObject({
 		...extractor,
 		method: z.literal("pdf_text"),
 		model: z.null(),
+		coverage: extractionCoverage.exclude(["unknown"]).optional(),
 		pages: z
 			.array(z.string().refine((page) => !page.includes("\0")))
 			.max(1000)
@@ -56,12 +66,14 @@ const extractionBody = z.discriminatedUnion("method", [
 		...extractor,
 		method: z.literal("structured_extraction"),
 		model: storedText,
-		readings: structuredReceipt.shape.readings,
+		source_id: uuid.optional(),
+		readings: z.array(structuredReading),
 	}),
 ]);
 const leaseBody = z.strictObject({
 	idempotency_key: uuid,
 	base_version: positiveInteger.nullable(),
+	extraction_id: uuid.optional(),
 	document_id: uuid,
 	property_id: uuid,
 	suite_ids: z.array(uuid),
@@ -85,15 +97,17 @@ const leaseBody = z.strictObject({
 	),
 });
 type Extraction = DealDocument & z.infer<typeof extractionBody>;
+type PdfText = Extract<Extraction, { method: "pdf_text" }>;
+type Structured = Extract<Extraction, { method: "structured_extraction" }>;
 type LeaseSave = { deal_id: string } & z.infer<typeof leaseBody>;
 
 function invalidBody(error: z.ZodError) {
+	return invalidFields(error.issues.map(({ path }) => path.join(".")));
+}
+
+function invalidFields(fields: string[]) {
 	return new Refusal(422, "invalid_field_value", {
-		fields: [
-			...new Set(
-				error.issues.map(({ path }) => path.join(".")).filter(Boolean),
-			),
-		],
+		fields: [...new Set(fields.filter(Boolean))],
 	});
 }
 
@@ -109,10 +123,19 @@ function readDocument(
 ) {
 	const document = tx
 		.selectFrom("document")
-		.select(["id as document_id", "sha256"])
+		.select(["id as document_id", "deal_id", "sha256"])
 		.where("id", "=", document_id)
 		.where("deal_id", "=", deal_id)
-		.$narrowType<{ sha256: string }>();
+		.where(({ not, exists, selectFrom }) =>
+			not(
+				exists(
+					selectFrom("document as successor")
+						.select("successor.id")
+						.whereRef("successor.supersedes_id", "=", "document.id"),
+				),
+			),
+		)
+		.$narrowType<{ deal_id: string; sha256: string }>();
 	return (
 		mailbox
 			? document.where(({ exists, selectFrom }) =>
@@ -132,61 +155,26 @@ function readDocument(
 	).executeTakeFirst();
 }
 
-function readExtractions(tx: Tx, { deal_id, document_id }: DealDocument) {
-	return tx
-		.selectFrom("document_extraction")
-		.select([
-			"id",
-			"method",
-			"model",
-			"extractor_version",
-			"text_format_version",
-			"status",
-			"pages",
-			"receipt",
-		])
-		.where("document_id", "=", document_id)
-		.where("deal_id", "=", deal_id)
-		.orderBy("extracted_at")
-		.orderBy("created_at")
-		.orderBy("id")
-		.execute();
-}
-
-type StoredExtraction = Awaited<ReturnType<typeof readExtractions>>[number];
 type CandidateDocument = NonNullable<Awaited<ReturnType<typeof readDocument>>>;
 
-function pdfSource(rows: StoredExtraction[], format: string) {
-	return rows.findLast(
-		({ method, text_format_version }) =>
-			method === "pdf_text" && text_format_version === format,
-	);
-}
-
-function storedCandidate(
-	document: CandidateDocument,
-	rows: StoredExtraction[],
+// A replacement's foreign key waits on this document lock, so the fresh read sees any successor.
+async function lockDocument(
+	tx: Tx,
+	request: DealDocument,
+	mailbox: boolean,
+	missingDeal: "not_found" | "deal_not_found",
 ) {
-	const pagesByFormat = new Map<string, string[]>();
-	return leaseCandidateFromSources(
-		document,
-		rows.flatMap((row) => {
-			if (row.method === "pdf_text")
-				pagesByFormat.set(row.text_format_version, row.pages);
-			if (row.status === "produced")
-				return [{ pages: row.pages, readings: leaseReadingsOf(row.pages) }];
-			if (
-				row.method !== "structured_extraction" ||
-				row.status !== "receipt_only"
-			)
-				return [];
-			const receipt = structuredReceipt.safeParse(row.receipt);
-			const pages = pagesByFormat.get(row.text_format_version) ?? [];
-			return receipt.success
-				? [{ pages, readings: receipt.data.readings }]
-				: [];
-		}),
-	);
+	if (!(await lockDeal(tx, request.deal_id))) fail(404, missingDeal);
+	await tx
+		.selectFrom("document")
+		.select("id")
+		.where("id", "=", request.document_id)
+		.where("deal_id", "=", request.deal_id)
+		.forUpdate()
+		.execute();
+	const document = await readDocument(tx, request, mailbox);
+	if (!document) fail(404, "not_found");
+	return document;
 }
 
 async function dealProperties(
@@ -229,26 +217,118 @@ function fail(
 	throw new SaveRefusal(new Refusal(status, error, extra));
 }
 
-function extractionSummary(
-	document: CandidateDocument,
-	rows: StoredExtraction[],
-) {
-	const { document_type, executed, savable, problems } = storedCandidate(
-		document,
-		rows,
-	);
-	return { document_type, executed, savable, problems };
-}
-
 const hasPageText =
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: PostgreSQL's extraction status constraint treats these characters as whitespace.
 	/[^\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/u;
 
-async function saveExtraction(tx: Tx, request: Extraction) {
-	const document = await readDocument(tx, request, true);
-	if (!document || !(await lockDeal(tx, request.deal_id)))
-		fail(404, "not_found");
-	const rows = await readExtractions(tx, request);
+function pdfCoverage({ pages, coverage }: PdfText): Coverage | undefined {
+	const texts = pages.filter((page) => hasPageText.test(page)).length;
+	const read: Coverage =
+		texts === 0 ? "no_text" : texts < pages.length ? "partial" : "complete";
+	if (coverage === undefined) return read === "complete" ? "unknown" : read;
+	if (coverage === "unavailable") return pages.length ? undefined : coverage;
+	return coverage === read ? coverage : undefined;
+}
+
+async function summary(tx: Tx, document: CandidateDocument) {
+	const selection = await engineSelection(tx, document);
+	const { document_type, executed, savable, problems } = projectedCandidate(
+		document,
+		selection,
+	).candidate;
+	return { document_type, executed, savable, problems };
+}
+
+async function receipt(
+	tx: Tx,
+	document: CandidateDocument,
+	extraction_id: string,
+	existing: boolean,
+	coverage: string | null,
+	structured_allowed = false,
+) {
+	return {
+		extraction_id,
+		existing,
+		coverage: extractionCoverage.parse(coverage ?? "unknown"),
+		structured_allowed,
+		candidate: await summary(tx, document),
+	};
+}
+
+// One structured attempt per document and text format, whatever the model or file version.
+async function structuredAttempted(tx: Tx, request: Extraction) {
+	return !!(await tx
+		.selectFrom("document_extraction")
+		.select("id")
+		.where("document_id", "=", request.document_id)
+		.where("method", "=", "structured_extraction")
+		.where("text_format_version", "=", request.text_format_version)
+		.executeTakeFirst());
+}
+
+function cachedAttempt(tx: Tx, request: Extraction) {
+	const { document_id, method, extractor_version, model, text_format_version } =
+		request;
+	const content =
+		method === "pdf_text"
+			? sql<boolean>`e.pages = ${request.pages}::text[]`
+			: sql<boolean>`e.receipt = ${JSON.stringify({ readings: request.readings })}::jsonb`;
+	return tx
+		.selectFrom("document_extraction as e")
+		.leftJoin("document_extraction_projection as p", "p.extraction_id", "e.id")
+		.select(["e.id", "p.coverage", "p.source_id", content.as("same")])
+		.where("e.document_id", "=", document_id)
+		.where("e.method", "=", method)
+		.where("e.extractor_version", "=", extractor_version)
+		.where(sql<boolean>`e.model is not distinct from ${model}`)
+		.where("e.text_format_version", "=", text_format_version)
+		.executeTakeFirst();
+}
+
+async function savePdfText(
+	tx: Tx,
+	document: CandidateDocument,
+	request: PdfText,
+) {
+	const coverage = pdfCoverage(request);
+	if (!coverage) fail(422, "invalid_field_value", { fields: ["coverage"] });
+	if (request.sha256 !== undefined && request.sha256 !== document.sha256)
+		fail(422, "sha256_mismatch");
+	const cached = await cachedAttempt(tx, request);
+	if (cached) {
+		if (!cached.same) fail(409, "target_changed");
+		return receipt(tx, document, cached.id, true, cached.coverage);
+	}
+	const { pages } = request;
+	const status =
+		coverage === "no_text" || coverage === "unavailable"
+			? coverage
+			: "produced";
+	const extraction_id = await insertAttempt(tx, request, status, pages, null);
+	await tx
+		.insertInto("document_extraction_projection")
+		.values({
+			extraction_id,
+			coverage,
+			grounded:
+				status === "produced"
+					? storedEvidence(groundLeaseReadings(pages, leaseReadingsOf(pages)))
+					: null,
+		})
+		.execute();
+	const allowed =
+		coverage === "complete" && !(await structuredAttempted(tx, request));
+	return receipt(tx, document, extraction_id, false, coverage, allowed);
+}
+
+function insertAttempt(
+	tx: Tx,
+	request: Extraction,
+	status: "produced" | "no_text" | "unavailable" | "receipt_only",
+	pages: string[],
+	readings: Structured["readings"] | null,
+) {
 	const {
 		deal_id,
 		document_id,
@@ -257,37 +337,7 @@ async function saveExtraction(tx: Tx, request: Extraction) {
 		model,
 		text_format_version,
 	} = request;
-	const cached = rows.find(
-		(row) =>
-			row.method === method &&
-			row.extractor_version === extractor_version &&
-			row.model === model &&
-			row.text_format_version === text_format_version,
-	);
-	if (cached)
-		return {
-			extraction_id: cached.id,
-			existing: true,
-			candidate: extractionSummary(document, rows),
-		};
-
-	if (method === "structured_extraction") {
-		const source = pdfSource(rows, text_format_version);
-		if (!source) fail(409, "pdf_text_missing");
-		if (storedCandidate(document, [source]).savable)
-			fail(409, "parsing_sufficient");
-		if (
-			rows.some(
-				(row) =>
-					row.method === method &&
-					row.text_format_version === text_format_version,
-			)
-		)
-			fail(409, "extraction_attempted");
-	}
-
-	const pages = method === "pdf_text" ? request.pages : [];
-	const row = await tx
+	return tx
 		.insertInto("document_extraction")
 		.values({
 			deal_id,
@@ -297,35 +347,103 @@ async function saveExtraction(tx: Tx, request: Extraction) {
 			model,
 			text_format_version,
 			pages,
+			status,
+			receipt: readings && { readings },
 			changed_at: stampedAt,
 			extracted_at: sql<string>`clock_timestamp()`,
-			status:
-				method === "structured_extraction"
-					? "receipt_only"
-					: pages.some((page) => hasPageText.test(page))
-						? "produced"
-						: "no_text",
-			receipt:
-				method === "structured_extraction"
-					? { readings: request.readings }
-					: null,
 		})
-		.returning([
-			"id",
-			"method",
-			"model",
-			"extractor_version",
-			"text_format_version",
-			"status",
-			"pages",
-			"receipt",
-		])
+		.returning("id")
+		.executeTakeFirstOrThrow()
+		.then(({ id }) => id);
+}
+
+// The PDF a structured attempt reads: the pinned current one, or an old worker's only candidate.
+async function structuredSource(
+	tx: Tx,
+	document: CandidateDocument,
+	request: Structured,
+) {
+	const pinned = request.source_id !== undefined;
+	if (pinned !== (request.sha256 !== undefined))
+		fail(422, "invalid_field_value", {
+			fields: [pinned ? "sha256" : "source_id"],
+		});
+	if (pinned && request.sha256 !== document.sha256)
+		fail(422, "sha256_mismatch");
+	const candidates = await tx
+		.selectFrom("document_extraction as e")
+		.leftJoin("document_extraction_projection as p", "p.extraction_id", "e.id")
+		.select(["e.id", "e.status", "e.text_format_version", "p.coverage"])
+		.where("e.document_id", "=", document.document_id)
+		.where("e.deal_id", "=", document.deal_id)
+		.where("e.method", "=", "pdf_text")
+		.$if(pinned, (query) => query.where("e.id", "=", request.source_id ?? ""))
+		.$if(!pinned, (query) =>
+			query.where("e.text_format_version", "=", request.text_format_version),
+		)
+		.limit(2)
+		.execute();
+	const [source] = candidates;
+	const current = (await engineSelection(tx, document))?.extraction_id;
+	if (pinned) {
+		if (!source) fail(404, "not_found");
+		if (source.id !== current) fail(409, "target_changed");
+		if (source.status !== "produced") fail(409, "pdf_text_missing");
+		if (source.text_format_version !== request.text_format_version)
+			fail(409, "target_changed");
+		if (source.coverage !== "complete") fail(409, "pdf_text_missing");
+	} else if (
+		candidates.length !== 1 ||
+		!source ||
+		source.id !== current ||
+		source.status !== "produced" ||
+		(source.coverage !== "complete" && source.coverage !== "unknown")
+	)
+		fail(409, "pdf_text_missing");
+	return source;
+}
+
+async function saveStructured(
+	tx: Tx,
+	document: CandidateDocument,
+	request: Structured,
+) {
+	const source = await structuredSource(tx, document, request);
+	const cached = await cachedAttempt(tx, request);
+	if (cached) {
+		if (!cached.same || (cached.source_id && cached.source_id !== source.id))
+			fail(409, "target_changed");
+		return receipt(tx, document, cached.id, true, source.coverage);
+	}
+	if (await structuredAttempted(tx, request)) fail(409, "extraction_attempted");
+	const { pages } = await tx
+		.selectFrom("document_extraction")
+		.select("pages")
+		.where("id", "=", source.id)
 		.executeTakeFirstOrThrow();
-	return {
-		extraction_id: row.id,
-		existing: false,
-		candidate: extractionSummary(document, [...rows, row]),
-	};
+	const extraction_id = await insertAttempt(
+		tx,
+		request,
+		"receipt_only",
+		[],
+		request.readings,
+	);
+	await tx
+		.insertInto("document_extraction_projection")
+		.values({
+			extraction_id,
+			source_id: source.id,
+			grounded: storedEvidence(groundLeaseReadings(pages, request.readings)),
+		})
+		.execute();
+	return receipt(tx, document, extraction_id, false, source.coverage);
+}
+
+async function saveExtraction(tx: Tx, request: Extraction) {
+	const document = await lockDocument(tx, request, true, "not_found");
+	return request.method === "pdf_text"
+		? savePdfText(tx, document, request)
+		: saveStructured(tx, document, request);
 }
 
 async function replayExtraction(
@@ -336,12 +454,18 @@ async function replayExtraction(
 	if (!replayed) return result;
 	const document = await readDocument(tx, request, true);
 	if (!document) fail(404, "not_found");
-	const rows = await readExtractions(tx, request);
-	return {
-		...result,
-		existing: true,
-		candidate: extractionSummary(document, rows),
-	};
+	const extraction_id = z.string().parse(result.extraction_id);
+	const coverage =
+		request.method === "pdf_text"
+			? ((
+					await tx
+						.selectFrom("document_extraction_projection")
+						.select("coverage")
+						.where("extraction_id", "=", extraction_id)
+						.executeTakeFirst()
+				)?.coverage ?? null)
+			: (await structuredSource(tx, document, request)).coverage;
+	return receipt(tx, document, extraction_id, true, coverage);
 }
 
 export const leaseExtractions = new Hono<NextSaveEnv>().post(
@@ -356,9 +480,14 @@ export const leaseExtractions = new Hono<NextSaveEnv>().post(
 			"document_extraction",
 			(body) => {
 				const parsed = extractionBody.safeParse(body);
-				return parsed.success
-					? { ...ids, ...parsed.data }
-					: invalidBody(parsed.error);
+				if (!parsed.success) return invalidBody(parsed.error);
+				const { data } = parsed;
+				if (
+					data.method === "pdf_text" &&
+					(data.sha256 === undefined) !== (data.coverage === undefined)
+				)
+					return invalidFields([data.sha256 ? "coverage" : "sha256"]);
+				return { ...ids, ...data };
 			},
 			saveExtraction,
 			201,
@@ -369,9 +498,6 @@ export const leaseExtractions = new Hono<NextSaveEnv>().post(
 	},
 );
 
-const found = (field: FieldValue) =>
-	field.status === "found" ? field.value : null;
-
 export const leaseCandidates = new Hono<DatabaseEnv>().get(
 	"/deals/:deal/documents/:document/lease-candidate",
 	async (c): Promise<Response> => {
@@ -379,16 +505,20 @@ export const leaseCandidates = new Hono<DatabaseEnv>().get(
 		if (ids instanceof Refusal) return refuse(c, ids);
 		return answerNextRead(c, "read-lease-candidate", async (tx) => {
 			const document = await readDocument(tx, ids);
-			if (!document) return new Refusal(404, "not_found");
-			const rows = await readExtractions(tx, ids);
-			if (!rows.length) return new Refusal(404, "not_found");
-			const candidate = storedCandidate(document, rows);
-			const target = leaseTargetOf({
-				premises_address: found(candidate.terms.premises_address),
-				suite_label: found(candidate.terms.suite_label),
-				deal_properties: await dealProperties(tx, ids.deal_id),
-			});
-			return { document_id: document.document_id, candidate, target };
+			const selection = document && (await partnerSelection(tx, ids));
+			if (!document || !selection) return new Refusal(404, "not_found");
+			const saved = await currentLease(tx, ids.deal_id);
+			return {
+				document_id: document.document_id,
+				...leaseReview(
+					projectedCandidate(document, selection),
+					await dealProperties(tx, ids.deal_id),
+					saved,
+				),
+				base_version: saved?.version ?? null,
+				extraction_id: selection.extraction_id,
+				coverage: selection.coverage ?? "unknown",
+			};
 		});
 	},
 );
@@ -403,9 +533,13 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 		terms,
 		options,
 	} = request;
-	if (!(await lockDeal(tx, deal_id))) fail(404, "deal_not_found");
-	const document = await readDocument(tx, request);
-	if (!document) fail(404, "not_found");
+	const document = await lockDocument(tx, request, false, "deal_not_found");
+	const selection = await engineSelection(tx, document);
+	if (
+		request.extraction_id !== undefined &&
+		request.extraction_id !== selection?.extraction_id
+	)
+		fail(409, "target_changed");
 
 	const lease = await tx
 		.selectFrom("lease as l")
@@ -417,10 +551,7 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 	if (base_version !== current_version)
 		fail(409, "version_conflict", { current_version });
 
-	const candidate = storedCandidate(
-		document,
-		await readExtractions(tx, request),
-	);
+	const { candidate } = projectedCandidate(document, selection);
 	if (candidate.document_type !== "lease") fail(422, "document_not_lease");
 	if (!candidate.executed) fail(422, "document_not_executed");
 

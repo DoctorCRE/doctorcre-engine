@@ -29,7 +29,6 @@ const HINTS = {
 	object_mismatch: "Upload the matching file before attaching it.",
 	pdf_text_missing:
 		"Save the PDF page text before sending structured readings.",
-	parsing_sufficient: "Use the lease candidate already read from the PDF text.",
 	extraction_attempted: "Review the existing structured readings.",
 	document_not_lease: "Choose a lease document.",
 	document_not_executed:
