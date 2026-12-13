@@ -67,9 +67,9 @@
 .home-focus-host, .home-focus-host > .v2-pane { inline-size: 100%; block-size: 100%; min-block-size: 0; }
 .home-focus-host > .v2-pane { display: flex; flex-direction: column; }
 .home-focus-host > .v2-pane > :is(.v2-pane-band, .home-ask-doc-host, .v2-pane-actions) { flex: none; }
-.home-focus-host > .v2-pane > .v2-pane-body { flex: 0 1 auto; }
-.home-focus-host > .v2-pane > .home-ask-doc-host { padding-block-start: var(--space-2); border-block-start: 0; }
-.home-focus-host > .v2-pane > .v2-pane-actions { margin-block-start: auto; }
+.home-focus-host > .v2-pane > .v2-pane-body { flex: 1 1 auto; }
+.home-focus-host > .v2-pane > .home-ask-doc-host { padding-block: var(--space-3); border-block-start: 1px solid var(--line-1); }
+.home-focus-host > .v2-pane > .v2-pane-actions { padding-block-start: 0; border-block-start: 0; }
 .home-focus-empty .home-next { margin-inline: var(--space-5); }
 .home-next-chevron { flex: none; color: var(--fg-3); transform: rotate(-90deg); }
 .home-focus-empty > p { margin: var(--space-4) var(--space-5); color: var(--fg-2); }
@@ -311,7 +311,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-day-rail .home-event-copy > .v2-row-meta { margin-block-start: 0; }
   .home-day-rail .home-now-line { min-block-size: 28px; padding-block: var(--space-1) var(--space-2); }
   .home-day-rail .home-read-message { margin-block: var(--space-1); }
-  .home-day-rail .home-snapshot { padding-block: 0; }
+  .home-day-rail .home-snapshot { padding-block: var(--space-1); }
 }
 
 @media (min-width: 761px) and (max-height: 760px) {
@@ -367,16 +367,18 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-move-list { overflow: visible; padding-inline: var(--space-1); }
   .home-workspace:has(> .home-focus dialog.v2-sheet[open]) .home-move-list .home-move-row[aria-pressed="true"] { box-shadow: none; }
   .home-move-row .v2-row-title { font-size: var(--font-size-body); line-height: 22px; }
-  .home-focus-host > dialog.v2-sheet .v2-pane-band::before { background-color: var(--ring); }
+  .home-focus-host > dialog.v2-sheet .v2-pane-band { padding-block: 10px 6px; }
+  .home-focus-host > dialog.v2-sheet .v2-pane-band::before { inset-block-start: 2px; background-color: var(--ring); }
   .home-focus-host > dialog.v2-sheet .v2-pane-facts dd[data-clamp] { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .home-focus-host > dialog.v2-sheet .v2-pane-actions { padding-block-start: 0; border-block-start: 0; }
   .home-outreach :is(.v2-btn, .v2-field) { min-block-size: 44px; }
   .home-group-heading { padding-inline: var(--space-3); min-block-size: 24px; }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }
   .home-focus-empty, .home-schedule { display: none; }
   .home-workspace .home-day-rail { display: block; }
   .home-board-figures > .home-snapshot:first-of-type::before { inset-inline: calc(-1 * var(--space-1)); }
-  .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); box-shadow: var(--shadow); }
-  :root[data-theme="light"] .home-focus-host > dialog.v2-sheet::backdrop { background-color: color-mix(in srgb, var(--fg-1) 48%, transparent); }
+  .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); padding-block-start: var(--space-2); box-shadow: var(--shadow); }
+  :root[data-theme="light"] .home-focus-host > dialog.v2-sheet::backdrop { background-color: color-mix(in srgb, var(--fg-1) 56%, transparent); }
   :root:not([data-theme="light"]) .home-focus-host > dialog.v2-sheet { --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); }
   .home-focus-host .v2-pane-band { min-block-size: 44px; block-size: auto; }
   .home-focus-host .v2-pane-band :is(button, a) { min-block-size: 44px; }

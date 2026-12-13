@@ -94,17 +94,18 @@ function MoveDoc({
           <svg
             className="v2-icon home-ask-doc-prompt-icon"
             viewBox="0 0 24 24"
-            width="14"
-            height="14"
+            width="15"
+            height="15"
             aria-hidden="true"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.25"
+            strokeWidth="2.1"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
-            <polyline points="9 10 4 15 9 20" />
-            <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            <path d="M12 7v6" />
+            <path d="M9 10h6" />
           </svg>
           {suggestionLabel}
         </button>
