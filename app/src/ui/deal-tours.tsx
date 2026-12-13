@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { reportAppFailure } from "./failure-report.ts";
 
-type Tour = { id: string; deal_id: string | null; name: string; status: string };
+type Tour = { id: string; deal_id: string | null; name: string; status: string; date: string | null };
 type Library = { kind: "loading" } | { kind: "ready"; tours: Tour[] } | { kind: "unavailable" };
 type Selection =
   | { kind: "none" }
@@ -19,6 +19,28 @@ type Client = {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+function formatTourDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const day = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed)?.[1];
+  if (!day) return null;
+  const parsed = new Date(`${day}T12:00:00Z`);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const label = parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  if (trimmed.length > 10 && trimmed.includes("T")) {
+    const stamp = new Date(trimmed);
+    if (Number.isFinite(stamp.getTime())) {
+      const time = stamp.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: "America/Chicago",
+      });
+      return `${label} · ${time}`;
+    }
+  }
+  return label;
+}
+
 function parseTour(value: unknown): Tour {
   if (
     !record(value) ||
@@ -29,11 +51,13 @@ function parseTour(value: unknown): Tour {
     throw Error("Invalid tour");
   const rawStatus = typeof value.status === "string" ? value.status.replaceAll("_", " ").trim() : "draft";
   const status = rawStatus ? rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1) : "Draft";
+  const date = formatTourDate(value.scheduled_at ?? value.scheduled_for ?? value.planned_on ?? value.tour_date);
   return {
     id: value.id,
     deal_id: typeof value.deal_id === "string" ? value.deal_id : null,
     name: typeof value.name === "string" && value.name ? value.name : "Untitled tour",
     status,
+    date,
   };
 }
 
@@ -264,6 +288,7 @@ export function mountDealTours(
                             onClick={() => void open(tour.id)}
                           >
                             <span className="deal-tour-name">{tour.name}</span>
+                            {tour.date && <span className="deal-tour-date">{tour.date}</span>}
                             <span className="deal-tour-status">{tour.status}</span>
                             <span className="deal-tour-chevron" aria-hidden="true">
                               ›

@@ -1184,7 +1184,7 @@
 .deal-document-list[data-document-view="grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); align-content: start; gap: var(--space-3); padding: var(--space-2) 0; }
 .deal-document-list[data-document-view="grid"] > li { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; padding: var(--space-2); border: 0; border-radius: var(--radius-3); }
 .deal-document-list[data-document-view="grid"] > li > * { grid-column: auto; grid-row: auto; margin: 0; }
-.deal-document-list[data-document-view="grid"] h3 { display: -webkit-box; overflow: hidden; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.deal-document-list[data-document-view="grid"] h3 { display: -webkit-box; overflow: hidden; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: 1.35; text-wrap: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* The card opens its file from anywhere on it; Open text stays its own button above that. */
 .deal-document-list[data-document-view="grid"] h3 a { color: var(--fg-1); text-decoration: none; }
 .deal-document-list[data-document-view="grid"] h3 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-3); }

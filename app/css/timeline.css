@@ -194,7 +194,7 @@
 .deal-plan-mobile .timeline-filters > * { flex: none; scroll-snap-align: start; }
 .deal-plan-mobile .timeline-filters fieldset { flex-wrap: nowrap; }
 .deal-plan-mobile .timeline-filters > fieldset:not(.chip-bar) { order: 1; }
-.deal-plan-mobile .timeline-search { inline-size: 7.5rem; }
+.deal-plan-mobile .timeline-search { inline-size: 10.5rem; }
 #workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); }
 #workspace-plan .timeline-zoom { flex: none; }
 .timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
@@ -238,6 +238,8 @@
   outline: 1px dashed var(--fg-2); outline-offset: -1px;
 }
 .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 7px; background: var(--fg-1); transform: rotate(45deg); }
+#workspace-plan .deal-plan-legend > [data-key="milestone"]::before { background: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--fg-1); }
+#workspace-plan :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond):not([data-tone="soon"], [data-tone="late"]) { background: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--tone, var(--fg-1)); }
 .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
 :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond)[data-tone="soon"],
 .deal-plan-legend > [data-key="soon"]::before {
