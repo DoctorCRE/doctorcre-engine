@@ -21,10 +21,11 @@ test("website jobs add checked email and remember completed attempts", async (t)
 		.then(() =>
 			database.db.query<{ id: string; source_key: string }>(`
 		insert into candidate (source, source_key, source_row, name, qualification, status, reason)
-		select 'nppes-weekly', k, jsonb_build_object('website_url', scheme || '://practice.example.test'),
+		select 'nppes-weekly', k, jsonb_build_object('website_url', scheme || '://practice.example.test',
+				'phone', case when k = 'held-stale' then '850-555-0141' end),
 			'Example ' || k, 'Example', case when k = 'reviewed' then 'suppressed' else 'unreviewed' end,
 			case when k = 'reviewed' then 'existing_party' end
-		from (values ('found', 'https'), ('empty', 'https'), ('invalid', 'https'), ('reviewed', 'https'), ('plain', 'http')) f(k, scheme)
+		from (values ('found', 'https'), ('empty', 'https'), ('invalid', 'https'), ('reviewed', 'https'), ('plain', 'http'), ('held-stale', 'https'), ('client-match', 'https')) f(k, scheme)
 		returning id, source_key
 	`),
 		);
@@ -52,8 +53,29 @@ test("website jobs add checked email and remember completed attempts", async (t)
 	};
 	assert.deepEqual(
 		await pending(),
-		["found", "empty", "invalid"].map((key) => byKey.get(key)).sort(),
+		["found", "empty", "invalid", "held-stale", "client-match"]
+			.map((key) => byKey.get(key))
+			.sort(),
 	);
+	await database.db.query(`
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into party (name, kind, how_found) values
+			('Example Staff', 'person', 'referral'), ('Example Held Clinic', 'company', 'referral'),
+			('Example Client', 'company', 'referral');
+		insert into party_phone (party_id, number, label)
+		select id, '+18505550141', 'work' from party where name = 'Example Staff';
+		insert into party_company (person_id, company_id)
+		select person.id, firm.id from party person, party firm
+		where person.name = 'Example Staff' and firm.name = 'Example Held Clinic';
+		insert into do_not_contact (party_id, reason)
+		select id, 'Example opt-out' from party where name = 'Example Held Clinic';
+		insert into party_role (party_id, role) select id, 'client' from party where name = 'Example Client';
+		insert into client (party_id) select id from party where name = 'Example Client';
+		insert into party_email (party_id, address, label)
+		select id, 'client-match@practice.example.test', 'work' from party where name = 'Example Client';
+	`);
+	assert.ok(!(await pending()).includes(byKey.get("held-stale") ?? ""));
 	const post = (value: unknown) =>
 		app.request(
 			"/jobs/lead-radar/enrich",
@@ -85,6 +107,8 @@ test("website jobs add checked email and remember completed attempts", async (t)
 			contact("found", "verified"),
 			contact("empty", null),
 			contact("invalid", "invalid"),
+			contact("held-stale", "verified"),
+			contact("client-match", "verified"),
 			contact("reviewed", "verified"),
 			contact("missing", null),
 		],
@@ -92,12 +116,30 @@ test("website jobs add checked email and remember completed attempts", async (t)
 	const result = await post(payload);
 	assert.equal(result.status, 200, await result.clone().text());
 	assert.deepEqual(await result.json(), {
-		enriched: 3,
-		updated: 1,
+		enriched: 5,
+		updated: 3,
 		skipped: 2,
 	});
 	assert.equal((await post(payload)).status, 200);
 	assert.deepEqual(await pending(), []);
+	const { rows: blocked } = await database.db.query(`
+		select source_key, status, reason, source_row->>'email' as email from candidate
+		where source_key in ('client-match', 'held-stale') order by source_key
+	`);
+	assert.deepEqual(blocked, [
+		{
+			source_key: "client-match",
+			status: "suppressed",
+			reason: "existing_party",
+			email: "client-match@practice.example.test",
+		},
+		{
+			source_key: "held-stale",
+			status: "suppressed",
+			reason: "do_not_contact",
+			email: "held-stale@practice.example.test",
+		},
+	]);
 	assert.deepEqual(
 		(
 			await database.db.query(`

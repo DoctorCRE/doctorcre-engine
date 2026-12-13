@@ -14,6 +14,7 @@ from unittest.mock import Mock, call, patch
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
+import cadence
 import dispatch
 import schedule
 import transport
@@ -153,6 +154,16 @@ class DispatchTests(unittest.TestCase):
             "idempotency_key": str(uuid5(NAMESPACE_URL, json.dumps(
                 ["apply-invoice-email", INVOICE, uid(5), uid(6), "fixture-partner"]))),
         })
+
+    def test_active_client_is_excluded_from_prospect_cadence_only(self):
+        rules = [cadence.Rule(**rule) for rule in RULES["rules"]]
+        subject = {"id": LEAD, "name": "Fixture Clinic", "ref": "L-FIXTURE",
+                   "owner_party_id": ACTOR, "client_status": "active_deal",
+                   "estimated_lease_on": "2026-07-19", "old_ids": []}
+        subjects = {"client": {LEAD: subject}, "lead": {LEAD: subject}}
+        completions = [(DAY, {"party_id": LEAD, "owner_party_id": ACTOR, "id": uid(11)})]
+        steps = cadence.plan(rules, subjects, completions, set(), DAY, 60)
+        self.assertEqual([step.rule.id for step in steps], ["follow"])
 
     def test_cadence_honors_legacy_evidence_and_concurrent_open_step(self):
         server = FakeEngine()

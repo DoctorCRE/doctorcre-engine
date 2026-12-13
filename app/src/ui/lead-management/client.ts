@@ -213,6 +213,7 @@ const candidateSchema = z.object({
   estimated_lease_on: date.nullable(),
   action_channel: actionChannelSchema,
   email_status: emailCheckStatusSchema,
+  do_not_contact: z.boolean().nullable().default(null),
   enrolled_by: enrolledBy.nullable().default(null),
 });
 const candidatePage = z.object({ candidates: z.array(candidateSchema), next_cursor: z.string().nullable() });

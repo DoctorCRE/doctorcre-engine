@@ -3,6 +3,7 @@ import type { LeadRadarEnrich } from "../../shared/lead-management.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	candidateIdentity,
+	clearedCandidate,
 	type ProspectBlock,
 	prospectBlock,
 } from "../prospect-eligibility.ts";
@@ -13,7 +14,7 @@ export async function pendingEnrichment(tx: Transaction<DB>, limit: number) {
 	const { rows } = await sql<{ id: string; website_url: string }>`
 		select c.id, c.source_row->>'website_url' as website_url
 		from candidate c
-		where c.status = 'unreviewed' and c.action_channel <> 'email'
+		where c.status = 'unreviewed' and c.action_channel <> 'email' and ${clearedCandidate}
 			and c.source_row->>'website_url' like 'https://%'
 			and not exists (
 				select from candidate_signal s

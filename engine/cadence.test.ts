@@ -195,6 +195,40 @@ test("only party steps are returned, with holds and completion dates preserved",
 	);
 });
 
+test("a parked or service relationship stays eligible for prospect cadence", async () => {
+	await db
+		.query(`
+		begin;
+		select set_config('engine.user_id', '${id(1)}', true);
+		insert into deal (id, name, owner_user_id, parking_reason)
+		values ('${id(29)}', 'Example Parked Lead Deal', '${id(1)}', 'other');
+		insert into party_role (party_id, role) values ('${id(3)}', 'client');
+		insert into deal_party (deal_id, party_id, role) values
+			('${id(10)}', '${id(3)}', 'vendor'), ('${id(29)}', '${id(3)}', 'client');
+		commit;
+	`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const { items: parked } = await items("collection=leads");
+	assert.ok(Array.isArray(parked));
+	assert.ok(parked.some((row: { id: string }) => row.id === id(3)));
+	await db.query(`
+		begin; select set_config('engine.user_id', '${id(1)}', true);
+		update deal set parking_reason = null where id = '${id(29)}';
+		commit;
+	`);
+	const { items: represented } = await items("collection=leads");
+	assert.ok(Array.isArray(represented));
+	assert.ok(represented.every((row: { id: string }) => row.id !== id(3)));
+	const { items: obligations } = await items(
+		"collection=next_steps&status=open",
+	);
+	assert.ok(Array.isArray(obligations));
+	assert.ok(obligations.some((row: { id: string }) => row.id === id(26)));
+});
+
 test("cadence refuses invalid requests, deal reads and other or unregistered jobs", async () => {
 	for (const query of [
 		"",

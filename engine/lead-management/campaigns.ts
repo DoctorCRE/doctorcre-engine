@@ -17,7 +17,7 @@ import {
 	OUTREACH_WEEK1_CAP,
 } from "../../shared/lead-management.ts";
 import { linkActivity } from "../activity/next-record.ts";
-import { contactHolds, heldEmails } from "../contact-holds.ts";
+import { heldEmails } from "../contact-holds.ts";
 import { beforeEmailHistory } from "../leads/email-history.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
@@ -525,8 +525,9 @@ function reviewedEnrollmentId(
 }
 
 const partyAddress = sql`(select address::text from party_email where party_id = p.id order by is_primary desc, address limit 1)`;
-const candidateAddress = sql`coalesce((select address::text from party_email where party_id = c.promoted_party_id and is_primary),
-	${sourceEmail})`;
+const candidateAddress = sql`case when c.promoted_party_id is null then ${sourceEmail}
+	else (select address::text from party_email where party_id = c.promoted_party_id
+		and (is_primary or address = ${sourceEmail}) order by is_primary desc, address limit 1) end`;
 // prospectEmail for an enrollment's candidate c or party p, so approval and release read one address.
 const currentRecipient = trimmed(
 	sql`case when c.id is not null then ${candidateAddress} else ${partyAddress} end`,
@@ -550,6 +551,7 @@ const candidateBlock = recipientBlock(
 async function loadProspects(
 	tx: Transaction<DB>,
 	input: z.infer<typeof enrollmentSchema>,
+	checkBlock: boolean,
 ) {
 	const { rows } =
 		"party_ids" in input
@@ -557,13 +559,13 @@ async function loadProspects(
 		select p.id, null::uuid as candidate_id, p.name, p.city, jsonb_build_object('city', p.city, 'segment', r.segment) as source_row,
 			r.estimated_lease_on::text, 'promoted' as status, p.id as promoted_party_id,
 			${partyAddress} as recipient_email,
-			${prospectBlock({ party: sql.ref("p.id"), email: partyAddress, phone: sql`null`, npi: sql`null` })} as block
+			${checkBlock ? prospectBlock({ party: sql.ref("p.id"), email: partyAddress, phone: sql`null`, npi: sql`null` }) : sql`null`} as block
 		from party p join party_role r on p.id = r.party_id and r.role = 'lead'
 		where p.id = any(${input.party_ids}::uuid[]) order by p.id limit 50
 	`.execute(tx)
 			: await sql<Prospect>`
 		select c.id, c.id as candidate_id, c.name, c.city, c.source_row, c.estimated_lease_on::text, c.status, c.promoted_party_id,
-			${candidateAddress} as recipient_email, ${candidateBlock} as block
+			${candidateAddress} as recipient_email, ${checkBlock ? candidateBlock : sql`null`} as block
 		from candidate c
 		where ${
 			"candidate_ids" in input
@@ -699,26 +701,29 @@ export async function enrollCampaign(
 	const sequence = available[0];
 	if (!sequence?.active || !sequence.steps.length)
 		throw new LeadManagementError(404, "sequence_not_found");
-	const prospects = await loadProspects(tx, input);
-	const emails = [
-		...new Set(
-			prospects.flatMap(({ recipient_email }) =>
-				recipient_email ? [recipient_email] : [],
-			),
-		),
-	];
 	await ownerLock(tx, owner);
-	await recipientLocks(tx, emails);
+	const initial = await loadProspects(tx, input, false);
+	const emails = new Set(
+		initial.flatMap(({ recipient_email }) =>
+			recipient_email ? [recipient_email] : [],
+		),
+	);
+	await recipientLocks(tx, [...emails]);
 	await retireDrafts(
 		tx,
 		owner,
-		prospects.flatMap(({ candidate_id }) =>
-			candidate_id ? [candidate_id] : [],
-		),
-		emails,
+		initial.flatMap(({ candidate_id }) => (candidate_id ? [candidate_id] : [])),
+		[...emails],
 	);
+	const prospects = await loadProspects(tx, input, true);
+	if (
+		prospects.some(
+			({ recipient_email }) => recipient_email && !emails.has(recipient_email),
+		)
+	)
+		throw new LeadManagementError(409, "batch_preview_changed");
 	const [checks, holds] = await Promise.all([
-		eligibility(tx, emails),
+		eligibility(tx, [...emails]),
 		prospectHolds(tx, prospects, owner),
 	]);
 	const allowMxOnly = input.allow_mx_only ?? control.allow_mx_only;
@@ -1074,8 +1079,7 @@ export async function dueOutreach(
 				and earlier.step_order < s.step_order and (earlier.status in ('queued', 'dispatched')
 					or earlier.sent_at + (s.scheduled_for - earlier.scheduled_for) > ${at})
 			)
-			and not exists (select from (${contactHolds}) h where h.address = s.recipient_email)
-			and ${recipientBlock(sql`coalesce(e.party_id, c.promoted_party_id)`, sql.ref("s.recipient_email"))} is null
+			and ${recipientBlock(sql`coalesce(c.promoted_party_id, e.party_id)`, sql.ref("s.recipient_email"))} is null
 		order by s.scheduled_for, s.id limit (select least(available, ${limit}) from capacity)
 	`.execute(tx);
 	return {

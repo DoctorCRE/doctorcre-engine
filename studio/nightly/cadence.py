@@ -29,6 +29,8 @@ class Rule:
 
     def allows(self, subject: dict) -> bool:
         status = subject["client_status"]
+        if self.subject_type == "lead" and status == "active_deal":
+            return False
         return bool(subject["owner_party_id"] and status not in ("cold", "paused")
                     and (not self.status_filter or status in self.status_filter))
 
