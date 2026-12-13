@@ -191,7 +191,7 @@ type Draft = {
 type Spot = { value: string; source: string; page: number | null };
 type Absence = { kind: "omission" | "unreadable"; citation: string };
 type Proof = { mention: RegExp | undefined; field: string | null };
-type Gap = { noun: string; agreed: string };
+type Gap = { noun: string; agreed: string; draft?: string };
 
 const unreadableReasons = {
 	partial: "some pages have no readable text",
@@ -330,9 +330,7 @@ class Findings {
 			summary: summaries.change(noun, agreed.label),
 			page: spots.find(({ page }) => page !== null)?.page ?? null,
 			agreed_citation: agreedCitation,
-			draft_citation: spots
-				.map(({ source, value }) => `${source}: ${value}`)
-				.join("; "),
+			draft_citation: cited(spots),
 		});
 	}
 
@@ -427,61 +425,50 @@ const sentencesOf = (text: string | null, pattern: RegExp) =>
 		.split(/(?<=[.;!?])\s+|\n+/)
 		.map((sentence) => sentence.trim())
 		.filter((sentence) => pattern.test(sentence));
-const wording = (sentences: string[]) =>
-	sentences
-		.map((sentence) =>
-			sentence
-				.toLowerCase()
-				.replace(/[^\p{L}\p{N}%$.]+/gu, " ")
-				.replace(/[ .]+$/, "")
-				.trim(),
-		)
-		.sort()
-		.join("|");
-const quote = (sentences: string[]) => `"${sentences.join(" ")}"`;
+const spaced = (text: string) => text.replace(/\s+/g, " ").trim();
+const folded = (text: string) => spaced(text).toLowerCase();
+const bare = (sentence: string) => folded(sentence).replace(/[.;!?]+$/, "");
+const quote = (passages: string[]) => `"${passages.join(" ")}"`;
+const cited = (spots: Spot[]) =>
+	spots.map(({ source, value }) => `${source}: ${value}`).join("; ");
 
-const headingLine = /^[^\p{Ll}]*\p{Lu}[^\p{Ll}]*$/u;
-const labeledLine = /^[^:\s][^:\n]{0,40}:/;
-// A line that stops mid-sentence continues on the next, unless either is a heading, the next starts a labeled line, or a labeled line is followed by a capitalized one.
-function continues(last: string, next: string) {
-	return (
-		!/[.;:!?]["”]?$/.test(last) &&
-		!headingLine.test(last) &&
-		!headingLine.test(next) &&
-		!labeledLine.test(next) &&
-		!(labeledLine.test(last) && /^\p{Lu}/u.test(next))
-	);
-}
-function unwrapped(text: string) {
-	const lines: string[] = [];
-	for (const line of text.split("\n")) {
-		const last = lines.at(-1)?.trim();
-		const next = line.trim();
-		if (last && next && continues(last, next))
-			lines[lines.length - 1] = `${last} ${next}`;
-		else lines.push(line);
+// The text says the sentence word for word, ignoring case, spacing and its closing punctuation, and the sentence ends there.
+function states(text: string, sentence: string) {
+	const haystack = folded(text);
+	const wanted = bare(sentence);
+	for (
+		let at = haystack.indexOf(wanted);
+		wanted && at >= 0;
+		at = haystack.indexOf(wanted, at + 1)
+	) {
+		const before = haystack[at - 1] ?? " ";
+		const after = haystack[at + wanted.length] ?? ".";
+		if (!/[\p{L}\p{N}]/u.test(before) && /[.;!?"”')]/.test(after)) return true;
 	}
-	return lines.join("\n");
+	return false;
 }
 
-// The draft's pages carry its own wording; a saved version's notes stand in when no page has the clause.
+// The draft's pages carry its own wording, quoted by whole blank-line paragraph; a saved version's notes stand in when no page has the clause.
 function draftWording({ read, saved }: Draft, pattern: RegExp) {
 	const pages = (read?.pages ?? []).flatMap((text, index) => {
-		const sentences = sentencesOf(unwrapped(text), pattern);
-		return sentences.length ? [{ sentences, page: index + 1 }] : [];
+		const paragraphs = text
+			.split(/\n\s*\n/)
+			.map(spaced)
+			.filter((paragraph) => pattern.test(paragraph));
+		return paragraphs.length ? [{ paragraphs, page: index + 1 }] : [];
 	});
 	if (read && pages.length)
 		return {
-			sentences: pages.flatMap(({ sentences }) => sentences),
-			spots: pages.map(({ sentences, page }) => ({
-				value: quote(sentences),
+			text: read.pages.join("\n"),
+			spots: pages.map(({ paragraphs, page }) => ({
+				value: quote(paragraphs),
 				source: `${read.label}, page ${page}`,
 				page,
 			})),
 		};
 	const written = saved ? sentencesOf(saved.other_terms, pattern) : [];
 	return {
-		sentences: written,
+		text: saved?.other_terms ?? "",
 		spots:
 			saved && written.length
 				? [{ value: quote(written), source: versionLabel(saved), page: null }]
@@ -573,78 +560,17 @@ function optionSpots(
 		}));
 }
 
-const monthNames =
-	"january february march april may june july august september october november december".split(
+const kindWords = new Set(
+	"a an and the or one is are has have gets may shall will tenant landlord buyer seller option options renewal renew extension extend expansion expand early termination terminate".split(
 		" ",
-	);
-function noticeIn(text: string) {
-	const dates =
-		/\b(\d{4})-(\d\d)-(\d\d)\b|\b(\d\d)\/(\d\d)\/(\d{4})\b|\b([a-z]+) (\d{1,2}),\s+(\d{4})\b/gi;
-	for (const [, y, m, d, m2, d2, y2, name, d3, y3] of text.matchAll(dates)) {
-		const month = name
-			? monthNames.indexOf(name.toLowerCase()) + 1
-			: Number(m ?? m2);
-		const day = d ?? d2 ?? d3 ?? "";
-		if (month > 0)
-			return `${y ?? y2 ?? y3}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
-	}
-	return null;
-}
-function monthsIn(text: string) {
-	for (const [, count = "", unit = ""] of text.matchAll(
-		new RegExp(length, "gi"),
-	)) {
-		const number = /^\d+$/.test(count)
-			? Number(count)
-			: (counts.get(count.toLowerCase()) ?? 0);
-		if (number > 0) return number * (/^y/i.test(unit) ? 12 : 1);
-	}
-	return null;
-}
+	),
+);
+const namesOnlyKinds = (sentence: string) =>
+	folded(sentence)
+		.split(/[^\p{L}\p{N}$%]+/u)
+		.every((word) => !word || kindWords.has(word));
 
-// A promise that states a notice date, a length or a rate is checked against the matching option's notice and terms.
-function compareOptionDetails(
-	agreed: Agreed,
-	promised: string,
-	citation: string,
-	option: Drafted,
-	findings: Findings,
-) {
-	const { seen } = option;
-	const changed: OptionField[] = [];
-	const open: OptionField[] = [];
-	const notice = noticeIn(promised);
-	if (notice && seen.notice_on === null) open.push("notice_on");
-	else if (notice && seen.notice_on !== notice) changed.push("notice_on");
-	const promisedLength = monthsIn(promised);
-	const draftedLength = seen.terms === null ? null : monthsIn(seen.terms);
-	if (
-		promisedLength !== null &&
-		draftedLength !== null &&
-		draftedLength !== promisedLength
-	)
-		changed.push("terms");
-	else if (
-		(promisedLength !== null && draftedLength === null) ||
-		(seen.terms === null && /\bmarket\b|\$|%/i.test(promised))
-	)
-		open.push("terms");
-	if (changed.length)
-		findings.change(
-			"options",
-			"options",
-			agreed,
-			citation,
-			optionSpots(option, changed),
-		);
-	if (open.length)
-		findings.gaps.push({
-			noun: `options ${open.map((field) => optionNouns[field]).join(" and ")}`,
-			agreed: citation,
-		});
-}
-
-// A promised option kind is carried only by a drafted option of that kind.
+// A promised kind the draft lacks is a change; any detail beyond the kinds stays open beside every drafted option of those kinds.
 function compareOptionKinds(
 	draft: Draft,
 	agreed: Agreed,
@@ -652,15 +578,19 @@ function compareOptionKinds(
 	citation: string,
 	findings: Findings,
 ) {
-	const kinds = optionKinds.flatMap(([kind, pattern]) =>
-		promised.some((sentence) => pattern.test(sentence)) ? [kind] : [],
+	const kinds = new Set<string>(
+		optionKinds.flatMap(([kind, pattern]) =>
+			promised.some((sentence) => pattern.test(sentence)) ? [kind] : [],
+		),
 	);
 	const known = [...draftOptions(draft).values()].filter(
 		({ seen }) => seen.kind !== null,
 	);
-	if (!kinds.length || !known.length) return false;
-	const matched = known.find(({ seen }) => seen.kind === kinds[0]);
-	if (kinds.some((kind) => !known.some(({ seen }) => seen.kind === kind)))
+	if (!kinds.size || !known.length) return false;
+	const carried = known.filter(({ seen }) => kinds.has(seen.kind ?? ""));
+	if (
+		[...kinds].some((kind) => !carried.some(({ seen }) => seen.kind === kind))
+	)
 		findings.change(
 			"options",
 			"options",
@@ -668,14 +598,22 @@ function compareOptionKinds(
 			citation,
 			known.flatMap((option) => optionSpots(option, ["kind"])),
 		);
-	else if (kinds.length === 1 && matched)
-		compareOptionDetails(
-			agreed,
-			promised.join(" "),
-			citation,
-			matched,
-			findings,
-		);
+	else if (
+		!promised.every((sentence) =>
+			carried.some(({ seen }) => seen.terms && states(seen.terms, sentence)),
+		) &&
+		(!promised.every(namesOnlyKinds) ||
+			carried.some(
+				({ seen }) => seen.notice_on !== null || seen.terms !== null,
+			))
+	)
+		findings.gaps.push({
+			noun: "options",
+			agreed: citation,
+			draft: cited(
+				carried.flatMap((option) => optionSpots(option, optionFields)),
+			),
+		});
 	return true;
 }
 
@@ -683,17 +621,16 @@ function compareText(draft: Draft, agreed: Agreed, findings: Findings) {
 	for (const [clause, noun, pattern] of textClauses) {
 		const promised = sentencesOf(agreed.text, pattern);
 		if (!promised.length) continue;
+		const { text, spots } = draftWording(draft, pattern);
+		if (promised.every((sentence) => states(text, sentence))) continue;
 		const citation = `${agreed.label}: ${quote(promised)}`;
 		if (
 			clause === "options" &&
 			compareOptionKinds(draft, agreed, promised, citation, findings)
 		)
 			continue;
-		const { sentences, spots } = draftWording(draft, pattern);
-		if (spots.length) {
-			if (wording(sentences) !== wording(promised))
-				findings.change(clause, noun, agreed, citation, spots);
-		} else
+		if (spots.length) findings.change(clause, noun, agreed, citation, spots);
+		else
 			findings.missing(
 				clause,
 				noun,
@@ -712,12 +649,18 @@ function compareText(draft: Draft, agreed: Agreed, findings: Findings) {
 	}
 }
 
+const words = (text: string) =>
+	text
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}%$.]+/gu, " ")
+		.replace(/[ .]+$/, "")
+		.trim();
 const changedField =
 	(promised: Option, seen: OptionTerms) => (field: OptionField) => {
 		const value = seen[field];
 		if (value === null) return false;
 		return field === "terms"
-			? wording([value]) !== wording([promised.terms])
+			? words(value) !== words(promised.terms)
 			: value !== promised[field];
 	};
 
@@ -873,8 +816,8 @@ export function compareContract(
 				`Send a readable copy of ${name} version ${version}; ${reason}.`,
 		),
 		...findings.gaps.map(
-			({ noun, agreed }) =>
-				`${capital(noun)}: ${ended(agreed)} Does the draft carry this?`,
+			({ noun, agreed, draft }) =>
+				`${capital(noun)}: ${ended(agreed)}${draft ? ` Draft: ${ended(draft)}` : ""} Does the draft carry this?`,
 		),
 	];
 	return {

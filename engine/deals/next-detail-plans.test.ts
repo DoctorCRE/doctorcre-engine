@@ -995,7 +995,7 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 			agreed_citation:
 				'Accepted offer round 1: "Personal guaranty capped at 12 months of base rent."',
 			draft_citation:
-				'Example lease redline version 2, page 1: "Guaranty: Unlimited"',
+				'Example lease redline version 2, page 1: "LEASE AGREEMENT Guaranty: Unlimited"',
 		},
 	);
 

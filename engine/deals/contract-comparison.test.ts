@@ -294,7 +294,7 @@ test("clause wording on readable lease and purchase pages is compared with its p
 			agreed_citation:
 				'Accepted offer round 3: "Buyer may assign to an affiliate before closing."',
 			draft_citation:
-				'Example purchase agreement version 1, page 1: "Assignment: Buyer may not assign this agreement."',
+				'Example purchase agreement version 1, page 1: "PURCHASE AGREEMENT Assignment: Buyer may not assign this agreement."',
 		},
 	]);
 });
@@ -636,7 +636,7 @@ test("a length stated without the word term is an open question, never an omissi
 	]);
 });
 
-test("a clause wrapped across lines is read whole", () => {
+test("a clause the page states word for word matches across headings, wraps and capitals", () => {
 	const guaranty = (page: string) =>
 		compareContract(
 			facts({
@@ -645,70 +645,109 @@ test("a clause wrapped across lines is read whole", () => {
 					terms: {},
 					other_terms: "Personal guaranty capped at 12 months of base rent.",
 				},
-				file: file("complete", [`LEASE AGREEMENT\n${page}`]),
+				file: file("complete", [page]),
 			}),
 		);
-	assert.equal(
-		guaranty("Personal guaranty capped at\n12 months of base rent."),
-		undefined,
+	for (const page of [
+		"Purchase Agreement\nPersonal guaranty capped at 12 months of base rent.",
+		"Purchase Agreement\nPersonal guaranty capped at\n12 months of base rent.",
+		"PERSONAL GUARANTY CAPPED AT\n12 MONTHS OF BASE RENT.",
+	])
+		assert.equal(guaranty(page), undefined, page);
+	assert.ok(
+		guaranty(
+			"Personal guaranty capped at 12 months of base rent, increasing to 24 months on default.",
+		),
+		"a sentence that continues past the agreed wording is not the agreed wording",
 	);
 	const changed = guaranty(
-		"Personal guaranty capped at\n24 months of base rent.",
+		"LEASE AGREEMENT\n\nPERSONAL GUARANTY CAPPED AT\n24 MONTHS OF BASE RENT.",
 	);
+	const quoted =
+		'Example lease redline version 2, page 1: "PERSONAL GUARANTY CAPPED AT 24 MONTHS OF BASE RENT."';
 	assert.partialDeepStrictEqual(changed?.findings, [
 		{
 			clause: "guaranty",
 			kind: "change",
 			page: 1,
-			draft_citation:
-				'Example lease redline version 2, page 1: "Personal guaranty capped at 24 months of base rent."',
+			draft_citation: quoted,
 		},
 	]);
-	assert.match(
-		changed?.transmittal.body ?? "",
-		/Draft: Example lease redline version 2, page 1: "Personal guaranty capped at 24 months of base rent\."/,
-	);
+	assert.ok(changed?.transmittal.body.includes(`Draft: ${quoted}`));
+	assert.ok(changed?.questions[0]?.includes(quoted));
 });
 
-test("an option promise's notice date and length are checked beyond its kind", () => {
-	const promise = (pages: string[]) =>
+test("option details beyond a matching kind stay open beside every drafted option of that kind", () => {
+	const promise = (other_terms: string, pages: string[]) =>
 		compareContract(
 			facts({
-				offer: {
-					round: 1,
-					terms: {},
-					other_terms:
-						"Tenant has one five-year renewal option with notice by 2031-06-30.",
-				},
+				offer: { round: 1, terms: {}, other_terms },
 				file: file("complete", pages),
 			}),
 		);
-	const kindOnly = promise(["Option 1 kind: renewal"]);
-	assert.deepEqual(kindOnly?.findings, []);
+	const rated =
+		"Tenant has one five-year renewal option at $30 per square foot with notice by 2031-06-30.";
+	for (const terms of ["Five years at $35 per square foot", "Five years"]) {
+		const review = promise(rated, [
+			`Option 1 kind: renewal\nOption 1 notice date: 2031-06-30\nOption 1 terms: ${terms}`,
+		]);
+		assert.deepEqual(review?.findings, [], terms);
+		assert.deepEqual(review?.questions, [
+			`Options: Accepted offer round 1: "${rated}" Draft: Example lease redline version 2, page 1: renewal, notice by 2031-06-30, ${terms}. Does the draft carry this?`,
+		]);
+	}
+
+	const started = promise(
+		"Tenant has one five-year renewal option beginning 2032-01-01 with notice by 2031-06-30.",
+		[
+			"Option 1 kind: renewal\nOption 1 notice date: 2031-06-30\nOption 1 terms: Five years",
+		],
+	);
+	assert.deepEqual(
+		started?.findings,
+		[],
+		"a start date is never read as the notice date",
+	);
+	assert.equal(started?.questions.length, 1);
+
+	const both = promise(
+		"Tenant has one five-year renewal option with notice by 2031-06-30. Tenant has an expansion option.",
+		[
+			"Option 1 kind: renewal\nOption 1 notice date: 2030-06-30\nOption 1 terms: Three years at market",
+			"Option 2 kind: expansion",
+		],
+	);
+	assert.deepEqual(both?.findings, []);
+	assert.deepEqual(both?.questions, [
+		'Options: Accepted offer round 1: "Tenant has one five-year renewal option with notice by 2031-06-30. Tenant has an expansion option." Draft: Example lease redline version 2, page 1: renewal, notice by 2030-06-30, Three years at market; Example lease redline version 2, page 2: expansion. Does the draft carry this?',
+	]);
+
+	const kindOnly = promise(
+		"Tenant has one five-year renewal option with notice by 2031-06-30.",
+		["Option 1 kind: renewal"],
+	);
 	assert.deepEqual(kindOnly?.questions, [
-		'Options notice date and terms: Accepted offer round 1: "Tenant has one five-year renewal option with notice by 2031-06-30." Does the draft carry this?',
+		'Options: Accepted offer round 1: "Tenant has one five-year renewal option with notice by 2031-06-30." Draft: Example lease redline version 2, page 1: renewal. Does the draft carry this?',
 	]);
-	const changed = promise([
-		"Option 1 kind: renewal\nOption 1 notice date: 2030-06-30\nOption 1 terms: Three years at market",
-	]);
-	assert.deepEqual(changed?.findings, [
-		{
-			clause: "options",
-			kind: "change",
-			impact: "high",
-			summary: "Options differs from accepted offer round 1.",
-			page: 1,
-			agreed_citation:
-				'Accepted offer round 1: "Tenant has one five-year renewal option with notice by 2031-06-30."',
-			draft_citation:
-				"Example lease redline version 2, page 1: notice by 2030-06-30, Three years at market",
-		},
-	]);
+	assert.partialDeepStrictEqual(
+		promise("Tenant has a renewal option and an expansion option.", [
+			"Option 1 kind: renewal\nOption 1 notice date: 2031-06-30",
+		])?.findings,
+		[
+			{
+				clause: "options",
+				kind: "change",
+				draft_citation: "Example lease redline version 2, page 1: renewal",
+			},
+		],
+		"a promised kind the draft lacks is a change",
+	);
 	assert.equal(
-		promise([
-			"Option 1 kind: renewal\nOption 1 notice date: 2031-06-30\nOption 1 terms: Five years at market",
+		promise(rated, [
+			`Option 1 kind: renewal\nOption 1 notice date: 2031-06-30\n\n${rated}`,
 		]),
 		undefined,
+		"a promise the draft states word for word matches",
 	);
 });
 
