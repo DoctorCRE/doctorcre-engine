@@ -308,7 +308,8 @@
   #workspace-activity > .deal-activity > .activity-side > .activity-note { max-inline-size: none; margin-block-end: var(--space-2); }
 }
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
-  #workspace-activity .deal-freshness > button { min-inline-size: 24px; inline-size: 24px; }
+  #workspace-activity .deal-freshness > button { min-inline-size: 24px; inline-size: 24px; color: var(--fg-3); }
+  #workspace-activity .deal-freshness > button:is(:hover, :focus-visible) { color: var(--fg-1); }
   #workspace-activity .deal-freshness time { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
 }
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {

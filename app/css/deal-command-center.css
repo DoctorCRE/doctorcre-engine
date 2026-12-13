@@ -19,6 +19,7 @@
 .dcc-col:where(aside) { gap: var(--space-5); padding-block-end: 0; }
 aside.dcc-col > .dcc-panel { padding-block: 0; }
 aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
+aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 /* Anchor the seam to the body because a sticky seam in the plan grid would stay in its last row. */
 @media (min-width: 901px) {
   .dcc-body { position: relative; }
@@ -41,8 +42,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-phase:hover:where(:not([aria-selected="true"])) { background: var(--hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, var(--line-2)); }
 .dcc .dcc-track > .dcc-phase:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 :is(.dcc-offer, .dcc-phase):is(:hover, :active) { --fg-3: var(--fg-2); }
-.dcc-phase:active { background: var(--bg-app); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
-:root[data-theme="light"] .dcc-phase:active { background: var(--pressed); }
+.dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1.5px var(--fg-3); }
 .dcc-phase[aria-selected="true"] { background: var(--bg-raised); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); --fg-3: var(--fg-2); }
 /* The deal's own phase keeps a calm tint when viewing another phase so only the selected tile is boxed. */
 .dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 6%, var(--bg-sheet)); box-shadow: none; --fg-3: var(--fg-2); }
@@ -250,7 +250,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-offer:disabled { cursor: default; }
 .dcc-offer[data-tag="active"], .dcc-offer[data-tag="accepted"] { box-shadow: inset 0 0 0 1px var(--line-2); }
 @media (hover: hover) { .dcc-offer:not(:disabled):hover { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover); } }
-.dcc-offer:not(:disabled):active { background: var(--bg-app); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.dcc-offer:not(:disabled):active { background: color-mix(in srgb, var(--fg-1) 8%, var(--bg-raised)); box-shadow: inset 0 0 0 1.5px var(--fg-3); }
 :root[data-theme="light"] .dcc-offer:not(:disabled):active { background: var(--pressed); }
 .dcc-offer-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-2); min-width: 0; }
 .dcc-offer-top > .dcc-strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -281,7 +281,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-ask label { color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .dcc-ask-row { display: grid; min-width: 0; }
 .dcc-ask-row > * { grid-area: 1 / 1; }
-.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(1lh + var(--dcc-ask-row) + 16px); max-block-size: calc(4lh + var(--dcc-ask-row) + 16px); padding: 6px 10px calc(var(--dcc-ask-row) + 10px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
+.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(1lh + var(--dcc-ask-row) + 10px); max-block-size: calc(4lh + var(--dcc-ask-row) + 10px); padding: 6px 10px calc(var(--dcc-ask-row) + 4px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
 .dcc-ask textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .dcc-ask .btn { display: inline-flex; align-items: center; justify-self: end; align-self: end; justify-content: center; gap: 6px; inline-size: var(--dcc-ask-button); height: var(--dcc-ask-row); min-height: 0; margin: 5px; padding-inline: var(--space-3); }
 @container dcc-quick (width < 360px) {
@@ -306,7 +306,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 @media (hover: hover) { .dcc-way:hover { background: var(--bg-raised); color: var(--fg-1); } }
 .dcc-more { display: block; width: 100%; margin-block-start: 2px; padding: 4px 0 0; border-block-start: 1px solid var(--line-1); text-align: start; }
 .dcc-imported-notes { display: inline-flex; align-items: center; gap: 4px; }
-.dcc-touch li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); padding: var(--space-1) 0; }
+.dcc-touch li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); padding: 3px 0; }
 .dcc-touch li + li { border-block-start: 1px solid var(--line-1); }
 .dcc-touch .dcc-icon { width: 14px; height: 14px; margin-block-start: 3px; color: var(--fg-2); }
 .dcc-touch-text { display: -webkit-box; overflow: hidden; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -423,7 +423,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-court-copy { display: grid; gap: 2px; overflow: visible; }
   .dcc-court-sep { display: none; }
   .dcc-next dd { white-space: normal; }
-  .dcc-lines dd { font-size: var(--font-size-small); white-space: normal; }
+  .dcc-lines dd { font-size: var(--font-size-small); white-space: normal; overflow-wrap: break-word; }
   /* Each step is its title, then who and when beneath it, with room between steps. */
   .dcc-lines li { display: grid; gap: 0; }
   .dcc-lines li + li { margin-block-start: var(--space-2); }

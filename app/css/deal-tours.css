@@ -200,7 +200,8 @@
   .app-layout-main:has(#workspace-tours:not([hidden]) > #dealToursContent) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-tours:not([hidden]) > #dealToursContent) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: var(--space-2); inset-inline-end: 0; inline-size: auto; block-size: 48px; gap: 0; color: var(--fg-3); }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button { min-inline-size: 24px; inline-size: 24px; }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button { min-inline-size: 24px; inline-size: 24px; color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button:is(:hover, :focus-visible) { color: var(--fg-1); }
   #workspace-tours .deal-tours:not(.deal-tour-plans) { row-gap: 0; }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 48px; }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child time { position: static; order: 1; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
@@ -229,6 +230,8 @@
   #workspace-tours .deal-tour-list { max-inline-size: 52rem; border-block-start: 0; }
   #workspace-tours .deal-tour-list > li { padding-block: 4px; }
   #workspace-tours .deal-tour-list > li > .deal-tour-open { padding: 8px var(--space-1) 8px 0; }
+  #workspace-tours .deal-tour-heading { display: grid; grid-template-columns: minmax(14rem, 16rem) auto; align-items: center; justify-content: start; }
+  #workspace-tours .deal-tour-date { min-inline-size: 3.25rem; }
   #workspace-tours .deal-tour-chevron { margin-inline-start: auto; }
   #workspace-tours > #dealToursContent:has(> .deal-tour-plans) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
   .deal-tour-plans { display: flex; flex: 1; flex-direction: column; min-height: 0; }
