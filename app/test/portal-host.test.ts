@@ -69,7 +69,10 @@ function environment() {
           return Response.json({ error: "link_expired" }, { status: 410 });
         if (pathname === "/preview")
           return Response.json({ error: "not_found", message: "This preview ended" }, { status: 404 });
-        return Response.json({}, { headers: { "x-portal-csrf": "session-proof" } });
+        return Response.json(
+          { viewer: { name: "Example", preview: false, app_origin: null, deals: [] } },
+          { headers: { "x-portal-csrf": "session-proof" } },
+        );
       },
     },
   };
@@ -234,7 +237,9 @@ test("the portal shell exposes sign out with the session token and renders an en
   const { env } = environment();
   const browser = { headers: { accept: "text/html" } };
   const home = await handleDoctorcreRequest(request("/", browser), env);
+  assert.equal(home.status, 200);
   const html = await home.text();
+  assert.match(html, /Waiting on your broker/);
   assert.match(html, /<form action="\/sign-out" method="post">/);
   assert.match(html, /name="csrf" value="session-proof"/);
   const preview = await handleDoctorcreRequest(request("/preview", browser), env);
@@ -444,6 +449,42 @@ test("the partner Deals document permits a top-level form to the exact portal or
   assert.equal(calls.portal.length, 0);
 });
 
+for (const preview of [false, true]) {
+  const path = preview ? "/preview" : "/";
+  test(`a malformed viewer at ${path} shows an unavailable page in the requested scope`, async () => {
+    const { env } = environment();
+    const deal = { id: "00000000-0000-4000-8000-0000000000d1", name: "Example clinic" };
+    const viewer = { name: "Example Contact", preview, app_origin: preview ? partner : null, deals: [deal] };
+    for (const invalid of [
+      { ...viewer, deals: {} },
+      undefined,
+      { ...viewer, preview: undefined },
+      { ...viewer, preview: String(preview) },
+      { ...viewer, preview: !preview },
+      { ...viewer, name: null },
+      { ...viewer, app_origin: 1 },
+      { ...viewer, deals: [deal, null] },
+      { ...viewer, deals: [{ ...deal, id: "invalid" }] },
+      { ...viewer, deals: [{ id: deal.id }] },
+      { ...viewer, deals: [{ ...deal, has_website: "false" }] },
+    ]) {
+      env.CLIENT_PORTAL.fetch = async () => Response.json({ viewer: invalid });
+      const response = await handleDoctorcreRequest(request(path, { headers: { accept: "text/html" } }), env);
+      assert.equal(response.status, 503, JSON.stringify({ viewer: invalid }));
+      const html = await response.text();
+      assert.match(html, /This page isn’t available/);
+      assert.ok(html.includes(`href="${path}">Portal home`));
+      assert.doesNotMatch(html, /Waiting on your broker|Example Contact|Deal sections|Broker Preview/);
+    }
+    env.CLIENT_PORTAL.fetch = async () =>
+      Response.json({ deal, composer: { csrf: "proof", idempotency_key: deal.id } });
+    const messages = `${preview ? "/preview" : ""}/deals/${deal.id}/messages`;
+    const response = await handleDoctorcreRequest(request(messages, { headers: { accept: "text/html" } }), env);
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /<textarea|data-portal-message/);
+  });
+}
+
 test("deal navigation works from the single-deal landing and stays in the selected scope on every page", async () => {
   const { env } = environment();
   // PostgreSQL identifiers on imported deals need not have RFC version or variant bits.
@@ -453,11 +494,11 @@ test("deal navigation works from the single-deal landing and stays in the select
   for (const preview of [true, false]) {
     const prefix = preview ? "/preview" : "";
     const base = `${prefix}/deals/${id}`;
-    for (const suffix of sections) {
+    for (const suffix of [null, ...sections]) {
       env.CLIENT_PORTAL.fetch = async () =>
         Response.json({
-          viewer: { name: "Example", preview, app_origin: partner, deals: [deal] },
-          deal: suffix === "" || suffix === "/messages" ? deal : id,
+          viewer: { name: "Example", preview, app_origin: preview ? partner : null, deals: [deal] },
+          deal: !suffix || suffix === "/messages" ? deal : id,
           preview,
           writable: !preview,
           csrf: preview ? null : "proof",
@@ -470,16 +511,16 @@ test("deal navigation works from the single-deal landing and stays in the select
           messages: [],
         });
       const response = await handleDoctorcreRequest(
-        request(suffix ? base + suffix : prefix || "/", { headers: { accept: "text/html" } }),
+        request(suffix === null ? prefix || "/" : base + suffix, { headers: { accept: "text/html" } }),
         env,
       );
       const { window } = new JSDOM(await response.text());
       try {
         const { document } = window;
         const nav = document.querySelector('nav[aria-label="Deal sections"]');
-        assert.ok(nav, suffix);
+        assert.ok(nav, suffix ?? "landing");
         for (const target of sections) assert.ok(nav.querySelector(`a[href="${base}${target}"]`), target);
-        assert.equal(nav.querySelector('[aria-current="page"]')?.getAttribute("href"), base + suffix);
+        assert.equal(nav.querySelector('[aria-current="page"]')?.getAttribute("href"), base + (suffix ?? ""));
         assert.equal(document.querySelectorAll("h1").length, 1);
         assert.doesNotMatch(document.querySelector("h1")?.textContent ?? "", /isn’t available/);
         assert.equal(document.querySelectorAll(".portal-preview-banner").length, Number(preview));

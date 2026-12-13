@@ -18,7 +18,10 @@ export async function portalMessages(ctx: PortalRouteContext) {
 		: Response.json({ viewer, deal, ...(await readThread(ctx, deal.id)) });
 }
 
-async function readThread({ db, session }: PortalRouteContext, deal: string) {
+async function readThread(
+	{ db, session, request }: PortalRouteContext,
+	deal: string,
+) {
 	const messages = await db
 		.selectFrom("portal_messages")
 		.select(["id", "author", "author_kind", "body", "sent_at"])
@@ -41,7 +44,7 @@ async function readThread({ db, session }: PortalRouteContext, deal: string) {
 		.executeTakeFirstOrThrow();
 	const writable = session.kind === "client" && access.writable;
 	// MS-7. Only a real client read moves the marker, and only while the deal takes writes.
-	if (writable)
+	if (writable && request.method === "GET")
 		await sql`
 			insert into portal_message_seen (deal_id, party_id) values (${deal}, portal_session_party())
 			on conflict (deal_id, party_id) do update set last_seen_at = statement_timestamp()`.execute(

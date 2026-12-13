@@ -1,14 +1,10 @@
 import { sql } from "kysely";
+import type { PortalViewer } from "../../shared/portal-viewer.ts";
 import { isUuid } from "../uuid.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, redirectPortal } from "./session.ts";
 
-export type PortalViewer = {
-	name: string;
-	preview: boolean;
-	app_origin: string | null;
-	deals: { id: string; name: string; has_website: boolean }[];
-};
+export type { PortalViewer } from "../../shared/portal-viewer.ts";
 
 /** Who is looking and which deals they can switch between. A preview session sees only its one deal. */
 export async function portalViewer({
