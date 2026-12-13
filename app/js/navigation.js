@@ -51,7 +51,7 @@ export function activeDestination(pathname, search = "") {
 const destinationIcons = {
   ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
-  "/calendar": "M2.25 3.75h19.5v18H2.25zM6.75 1.5v2.25m10.5-2.25v2.25M2.25 6.75h19.5",
+  "/calendar": "M3 4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 1.5v2.5m8-2.5v2.5M3 7.5h18",
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
@@ -62,16 +62,34 @@ const destinationIcons = {
   "/territory-radar": "M12 12l7-7M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5h.01",
 };
 
-function calendarDigitPaths(w) {
-  return [
-    `m0 0h${w}v9h-${w}z`, `m${w / 2} 0v9`, `m0 0h${w}v4.5h-${w}v4.5h${w}`,
-    `m0 0h${w}v9h-${w}m0-4.5h${w}`, `m0 0v4.5h${w}m0-4.5v9`, `m${w} 0h-${w}v4.5h${w}v4.5h-${w}`,
-    `m${w} 0h-${w}v9h${w}v-4.5h-${w}`, `m0 0h${w}v9`, `m0 0h${w}v9h-${w}z m0 4.5h${w}`,
-    `m${w} 4.5h-${w}v-4.5h${w}v9h-${w}`,
+// Rounded typographic paths for live calendar days so single and double digits read cleanly at 16px.
+const calendarSingleDigits = [
+  "M12 10.2c-1.8 0-2.8 1.5-2.8 4.5s1 4.5 2.8 4.5 2.8-1.5 2.8-4.5-1-4.5-2.8-4.5z",
+  "M10.4 11.7l1.8-1.5v9m-1.8 0h3.6",
+  "M9.5 12c0-1.1 1-1.8 2.5-1.8s2.5.7 2.5 1.9c0 1.4-1.2 2.4-5 5.4v1.7h5.2",
+  "M9.6 11.4c.5-.8 1.3-1.2 2.4-1.2 1.5 0 2.5.8 2.5 2 0 1.1-.8 1.9-2.1 2.1 1.5.2 2.4 1.1 2.4 2.4 0 1.5-1.1 2.5-2.9 2.5-1.1 0-2-.4-2.5-1.2",
+  "M13.6 19.2v-9l-4.2 6h5.4",
+  "M14.5 10.2H10l-.4 4c.6-.4 1.3-.6 2.1-.6 1.8 0 3 1.1 3 2.8s-1.2 2.8-2.9 2.8c-1.1 0-2-.4-2.5-1.1",
+  "M14.3 11.2c-.5-.6-1.2-1-2.1-1-1.8 0-2.9 1.6-2.9 4.5 0 2.8 1.1 4.5 2.9 4.5 1.6 0 2.7-1.1 2.7-2.6 0-1.6-1-2.6-2.6-2.6-1.2 0-2.1.6-2.7 1.6",
+  "M9.4 10.2h5.4l-3.3 9",
+  "M12 14.4c-1.75 0-2.65-.85-2.65-2.1s.9-2.1 2.65-2.1 2.65.85 2.65 2.1-.9 2.1-2.65 2.1zm0 0c-2 0-3 1-3 2.45s1 2.45 3 2.45 3-1 3-2.45-1-2.45-3-2.45z",
+  "M9.7 18.2c.5.6 1.2 1 2.1 1 1.8 0 2.9-1.6 2.9-4.5 0-2.8-1.1-4.5-2.9-4.5-1.6 0-2.7 1.1-2.7 2.6 0 1.6 1 2.6 2.6 2.6 1.2 0 2.1-.6 2.7-1.6",
+];
+function calendarDoubleDigit(digit, x) {
+  const paths = [
+    `M${x} 10.8c-1.3 0-2 1.3-2 3.9s.7 3.9 2 3.9 2-1.3 2-3.9-.7-3.9-2-3.9z`,
+    `M${x - 1.1} 12l1.2-1.2v7.8m-1.2 0h2.4`,
+    `M${x - 1.8} 12.2c0-.9.7-1.4 1.8-1.4s1.8.6 1.8 1.6c0 1.2-.9 2-3.6 4.7v1.5h3.8`,
+    `M${x - 1.8} 11.7c.4-.6 1-.9 1.8-.9 1.1 0 1.8.6 1.8 1.6 0 .9-.6 1.5-1.5 1.7 1.1.2 1.7.9 1.7 2 0 1.2-.8 2.1-2.1 2.1-.8 0-1.5-.3-1.9-.9`,
+    `M${x + 1.1} 18.6v-7.8l-3 5.2h3.9`,
+    `M${x + 1.8} 10.8h-3.2l-.3 3.4c.5-.3 1-.5 1.6-.5 1.3 0 2.1.9 2.1 2.4s-.9 2.5-2.1 2.5c-.8 0-1.5-.3-1.8-.9`,
+    `M${x + 1.6} 11.6c-.4-.5-.9-.8-1.5-.8-1.3 0-2.1 1.3-2.1 3.9s.8 3.9 2.1 3.9c1.2 0 2-.9 2-2.2 0-1.4-.7-2.2-1.9-2.2-.9 0-1.5.5-1.9 1.3`,
+    `M${x - 1.9} 10.8h3.8l-2.3 7.8`,
+    `M${x} 14.4c-1.25 0-1.9-.7-1.9-1.8s.65-1.8 1.9-1.8 1.9.7 1.9 1.8-.65 1.8-1.9 1.8zm0 0c-1.45 0-2.15.85-2.15 2.1s.7 2.1 2.15 2.1 2.15-.85 2.15-2.1-.7-2.1-2.15-2.1z`,
+    `M${x - 1.6} 17.8c.4.5.9.8 1.5.8 1.3 0 2.1-1.3 2.1-3.9s-.8-3.9-2.1-3.9c-1.2 0-2 .9-2 2.2 0 1.4.7 2.2 1.9 2.2.9 0 1.5-.5 1.9-1.3`,
   ];
+  return paths[digit];
 }
-const calendarSingleDigits = calendarDigitPaths(7.5);
-const calendarDoubleDigits = calendarDigitPaths(4.5);
 
 function icon(svg, path, content = null) {
   return svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
@@ -227,8 +245,8 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
   }
   const today = String(new Date().getDate());
   const digits = today.length === 1
-    ? `M8.25 9.75${calendarSingleDigits[Number(today)]}`
-    : [...today].map((digit, index) => `M${5.25 + index * 9} 9.75${calendarDoubleDigits[Number(digit)]}`).join(" ");
+    ? calendarSingleDigits[Number(today)]
+    : [...today].map((digit, index) => calendarDoubleDigit(Number(digit), index === 0 ? 8.4 : 15.6)).join(" ");
   host.querySelectorAll("[data-calendar-day]").forEach(day => {
     day.setAttribute("data-calendar-day", today);
     day.setAttribute("d", digits);

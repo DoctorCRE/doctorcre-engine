@@ -527,8 +527,8 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-brand .app-shell-flow { fill: none; }
 .app-shell-icon { flex: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 #appShellCollapse .app-shell-icon { stroke-width: 1.9; }
-.app-shell-calendar-day { stroke-width: 1.5; }
-.app-shell-nav-row[href="/calendar"] .app-shell-icon { stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter; shape-rendering: crispEdges; }
+.app-shell-calendar-day { stroke-width: 1.65; }
+.app-shell-nav-row[href="/calendar"] .app-shell-icon { stroke-width: 1.75; }
 .app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; gap: var(--space-2); padding-inline: 10px var(--space-3); }
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger { inline-size: var(--touch); block-size: var(--touch); color: var(--fg-2); }
