@@ -1071,3 +1071,144 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 	);
 	assert.deepEqual(rows, [{ versions: 1, accepted: 1, progress: 0 }]);
 });
+
+test("the closing room reads filed signatures and payment changes without sending, sharing or closing", async () => {
+	const dealId = randomUUID();
+	const counsel = randomUUID();
+	const title = randomUUID();
+	const statement = randomUUID();
+	const agreement = randomUUID();
+	const firstWire = randomUUID();
+	const changedWire = randomUUID();
+	const tourNote = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('attorney','Attorney'), ('title','Title') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into document_kind (slug, label) values ('other','Other') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${counsel}', 'person', 'Example Closing Counsel'), ('${title}', 'company', 'Example Title Co');
+		insert into party_email (party_id, address, label) values
+			('${counsel}', 'closing-counsel@example.test', 'work'), ('${title}', 'title@example.test', 'work');
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','purchase','Example Clinic Building','${joe}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${dealId}','${client}','client'), ('${dealId}','${counsel}','attorney'), ('${dealId}','${title}','title');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'closing');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${statement}','Example settlement statement','example/settlement','${dealId}','other',1,'application/pdf',repeat('f',64),12),
+			('${agreement}','Example purchase agreement','example/psa','${dealId}','other',1,'application/pdf',repeat('0',64),12);
+		insert into activity (id, kind, happened_at) values
+			('${firstWire}', 'email', '2026-01-10T15:00:00Z'),
+			('${changedWire}', 'email', '2026-01-12T15:00:00Z'),
+			('${tourNote}', 'email', '2026-01-11T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${firstWire}', '<wire-1@example.test>', 'escrow@example.test', 'Wire instructions',
+				'Routing number 111000025, account number 123456789.'),
+			('${changedWire}', '<wire-2@example.test>', 'escrow@example.test', 'Updated wire instructions',
+				'Please disregard the previous instructions. New routing 026009593, account number 987654321.'),
+			('${tourNote}', '<tour@example.test>', 'joe@example.test', 'Tour follow-up', 'Thanks for walking the building.');
+		insert into activity_about (activity_id, deal_id) values
+			('${firstWire}', '${dealId}'), ('${changedWire}', '${dealId}'), ('${tourNote}', '${dealId}');
+		commit;`);
+	const extract = async (document: string, pages: string[]) => {
+		await db.query("begin; set local engine.job = 'old_system'");
+		await db.query(
+			`with e as (insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+					text_format_version, status, pages)
+				values ($1, $2, '2026-01-13T12:00Z', 'pdf_text', 'pdf-closing', 'pages-v1', 'produced', $3) returning id)
+			insert into document_extraction_projection (extraction_id, coverage, grounded) select id, 'complete', $4 from e`,
+			[
+				dealId,
+				document,
+				pages,
+				JSON.stringify(
+					storedEvidence(groundLeaseReadings(pages, leaseReadingsOf(pages))),
+				),
+			],
+		);
+		await db.query("commit");
+	};
+	await extract(statement, [
+		"SETTLEMENT STATEMENT\nBuyer: ____________\nSeller: ____________",
+	]);
+	await extract(agreement, [
+		"PURCHASE AGREEMENT with Example Client",
+		"DocuSign Envelope ID: 0000\nSigned by: Example Client",
+	]);
+	const page = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		return result.plan;
+	};
+	const room = (await page(dealId)).closing_room;
+	assert.ok(room);
+	assert.partialDeepStrictEqual(room.closing_statement, {
+		state: "unsigned",
+		blocks_won: true,
+		message: "Unsigned closing statement — cannot mark deal won",
+		document: { id: statement, name: "Example settlement statement" },
+	});
+	assert.partialDeepStrictEqual(room.final_agreements, [
+		{ id: agreement, signature: "signed", version: 1 },
+	]);
+	const states = new Map(room.readiness.map(({ key, state }) => [key, state]));
+	assert.equal(states.get("entity"), "ready");
+	assert.equal(states.get("attorney"), "ready");
+	assert.equal(states.get("title"), "ready");
+	assert.equal(states.get("signatures"), "missing");
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind }) => kind),
+		["changed", "conflicting", "conflicting"],
+	);
+	assert.equal(room.payment.mentions, 2);
+	assert.doesNotMatch(
+		JSON.stringify(room),
+		/111000025|026009593|123456789|987654321/,
+	);
+	assert.equal(
+		room.packets.closing.to,
+		"Example Closing Counsel, Example Title Co, Example Client",
+	);
+	assert.deepEqual(room.packets.closing.emails, [
+		"closing-counsel@example.test",
+		"title@example.test",
+	]);
+	assert.match(
+		room.packets.documents.body,
+		/Example purchase agreement · Other · version 1 · Signed/,
+	);
+
+	const { result: unsigned } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, dealId),
+		() => false,
+	);
+	assert.ok(!("error" in unsigned));
+	assert.equal(
+		"closing_room" in unsigned.plan,
+		false,
+		"only the signed-in page reads the closing room",
+	);
+	assert.equal(
+		(await page(batchedDeal)).closing_room,
+		undefined,
+		"an early deal has no closing room",
+	);
+
+	const { rows } = await db.query(
+		`select d.closed_value,
+			(select count(*) from deal_phase_change p where p.deal_id = d.id)::int as phase_moves,
+			(select count(*) from reply_draft r where r.email_activity_id in ($2, $3))::int as drafts,
+			(select count(*) from portal_release r where r.deal_id = d.id)::int as releases
+		from deal d where d.id = $1`,
+		[dealId, firstWire, changedWire],
+	);
+	assert.deepEqual(rows, [
+		{ closed_value: null, phase_moves: 1, drafts: 0, releases: 0 },
+	]);
+});
