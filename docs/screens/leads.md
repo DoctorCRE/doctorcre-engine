@@ -4,6 +4,8 @@ Leads are opportunities the partners may pursue. Unclaimed is a normal state. Th
 
 ## Lead Management
 
+On a worked lead profile, Ask Doc uses the linked party and offers a brief about lease timing and prior contact. A do-not-contact lead gets an internal review of the restriction.
+
 Leads opens on **Pipeline**, the board or list. **Categories** shows the prospect reservoir as play tiles with total, email-ready, walk-in and sequence counts. Every figure on **Lease Renewals (<24 mo)** covers the next 24 months. **All Prospects** includes the full reservoir, and the renewal list can show all lease dates. **Associate Doctors** opens specialty tiles. Open a tile to see prospects grouped by county, with lease estimates where available, email checks, the available contact channel and actions to claim, enroll, log a visit or decline. Lease-renewal prospects without usable email route to in-person office visits. Phone callbacks belong to inbound inquiries.
 
 Home's **Hot Leads**, **Engaged**, and **ETL Sent** totals open the leads counted in each group as a list, including any matching Nurture leads. The group chip clears the group and returns to the regular Leads view with the other filters still applied.
@@ -28,7 +30,7 @@ Territory docks under the board. Market chips filter the board, and **Show terri
 
 ## Reading pane
 
-Leads opens with no lead selected unless a link names one. Selecting a lead opens the **Details** and **Doc** pane beside the results. Close it or press Escape to return to the results. **Open** shows the lead as a page. On a phone the pane is a bottom sheet with the same parts.
+Leads opens with no lead selected unless a link names one. Selecting a lead opens the **Details** and **Doc** pane beside the results. Close it or press Escape to return to the results. **Open** shows the lead as a page. **Doc** opens a question about the selected lead or a saved result in its original chat. On a phone the pane is a bottom sheet with the same parts.
 
 Show the exact lead, recent evidence, any step and the decision available now. Stage and score lead the details. **Where** marks the lead's market on a still picture of the territory, at market-area precision, from the App's own map data. Claiming assigns responsibility. A converted or suppressed lead keeps its history. On a conflict, return the partner to the current selected lead and its actual state.
 

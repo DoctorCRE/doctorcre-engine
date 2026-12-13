@@ -21,6 +21,7 @@ const shortcuts: Shortcut[] = [
   ...destinations.map(({ key, label }) => ({ keys: ["g", key], sequence: true, description: `Go to ${label}` })),
   { keys: ["/"], description: "Search this page, or open the quick switcher" },
   { keys: ["N"], description: "Quick add" },
+  { keys: ["Alt", "J"], description: "Ask Doc about this page" },
   { keys: ["?"], description: "Show keyboard shortcuts" },
   { keys: ["⌘/Ctrl", "K"], description: "Open search" },
   // Reopen last record uses Cmd+Shift+T (or Ctrl+Shift+T off Mac) outside editors and modals.

@@ -1,10 +1,92 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDocContext, docAnswer, docPage, DOC_CONTEXT_TTL_MS, normalizeDocRead } from '../js/doc-context-model.js';
-import { observeDocClient, observeDocRead } from '../js/doc-context.js';
+import { currentDocFocus, observeDocClient, observeDocRead } from '../js/doc-context.js';
 import { docEvaluationSet, unsupportedDocPages } from './fixtures/doc-context-evaluations.mjs';
 
 const docClock = () => Date.parse('2026-10-01T15:00:00Z');
+const recordId = '12345678-1234-4567-8901-123456789abc';
+const partyId = '01234567-1234-4567-8901-123456789abc';
+
+test('Doc offers a deadline check for a fresh selected deal without passing notes or filters', () => {
+  let now = docClock();
+  const context = createDocContext({page:'deals', now:() => now});
+  context.filter({query:'private filter'});
+  context.finish(context.begin('getDeal',[recordId]), {
+    deal:{id:recordId, name:'Sample lease', next_date:'2026-09-30', next_step:'Private step'},
+    thread:[{text:'Private notes'}],
+  });
+  assert.equal(currentDocFocus(context).href, '/doc-chats');
+  context.select('deal',recordId);
+  const focus = currentDocFocus(context);
+  assert.equal(focus.href, `/doc-chats?deal=${recordId}`);
+  assert.equal(focus.key, `deal:${recordId}`);
+  assert.equal(focus.label, 'Sample lease');
+  assert.match(focus.suggestions[0].question, /overdue/i);
+  assert.doesNotMatch(JSON.stringify(focus), /private/i);
+  now += DOC_CONTEXT_TTL_MS;
+  assert.equal(currentDocFocus(context).href, '/doc-chats');
+  assert.doesNotMatch(JSON.stringify(currentDocFocus(context)), /Sample lease/);
+});
+
+test('Doc uses the canonical party for an alias, respects a contact hold and drops stale selections', () => {
+  const context = createDocContext({page:'leads', now:docClock});
+  const record = {id:recordId, party_id:partyId, name:'Sample Practice', do_not_contact:true, new_inquiry:true};
+  context.finish(context.begin('getWorkspace'), {leads:[record]});
+  context.select('lead',recordId);
+  assert.equal(currentDocFocus(context).href, `/doc-chats?lead=${partyId}`);
+  assert.doesNotMatch(JSON.stringify(currentDocFocus(context).suggestions), /call|draft|reach out/i);
+  context.begin('getLeadDetail',[record]);
+  assert.equal(currentDocFocus(context).href, '/doc-chats');
+  context.navigate('clients');
+  const args = [{dataset:'clients',id:recordId}];
+  context.finish(context.begin('businessRecord',args), {record});
+  context.select('clients',recordId);
+  assert.equal(currentDocFocus(context).href, `/doc-chats?client=${partyId}`);
+  context.finish(context.begin('businessRecord',args), {record:{...record,party_id:'invalid'}});
+  assert.equal(currentDocFocus(context).href, '/doc-chats');
+  context.clear();
+  assert.doesNotMatch(JSON.stringify(currentDocFocus(context)), /Sample Practice/);
+});
+
+test('Search scopes a selected deal, lead or client by exact ID, never a generic party or a name', () => {
+  const context = createDocContext({page:'search', now:docClock});
+  const row = {id:partyId, name:'Sample Practice'};
+  for (const role of ['lead','client','vendor',null]) {
+    const party = {...row, roles:role ? [role] : [], lead_id:role === 'lead' ? recordId : null};
+    context.finish(context.begin('find'), {schema_version:'search.v1',parties:[party],deals:[row]});
+    context.select('party',partyId);
+    assert.equal(currentDocFocus(context).href, role === 'client' || role === 'lead' ? `/doc-chats?${role}=${partyId}` : '/doc-chats');
+    context.select('deal',partyId);
+    assert.equal(currentDocFocus(context).href, `/doc-chats?deal=${partyId}`);
+  }
+  context.filter({query:'other'});
+  assert.equal(currentDocFocus(context).href, '/doc-chats');
+});
+
+test('A vendor question stays editable and never starts an outreach session', () => {
+  const context = createDocContext({page:'vendors', now:docClock});
+  context.finish(context.begin('businessRecord',[{dataset:'vendors',id:recordId}]), {record:{id:recordId, name:'Sample Builder'}});
+  context.select('vendors',recordId);
+  const focus = currentDocFocus(context);
+  assert.equal(focus.href, '/doc-chats');
+  assert.equal(focus.key, `vendor:${recordId}`);
+  assert.equal(focus.label, 'Sample Builder');
+  assert.match(focus.suggestions[0].question, /Sample Builder/);
+});
+
+test('Workspace suggestions name the screen but never trust record IDs from the address', () => {
+  for (const [pathname,label] of Object.entries({
+    '/inbox':'Inbox', '/invoices':'Invoices', '/knowledge':'Knowledge', '/leases':'Closing anniversaries',
+    '/marketing':'Marketing', '/relationships':'Relationships', '/settings':'Settings', '/territory-radar':'Territory Radar',
+  })) {
+    const page = docPage({pathname, search:`?deal=${recordId}`});
+    const focus = currentDocFocus(createDocContext({page, now:docClock}));
+    assert.equal(focus.label, label);
+    assert.equal(focus.href, '/doc-chats');
+    assert.ok(focus.suggestions[0].label && focus.suggestions[0].question);
+  }
+});
 
 for (const item of docEvaluationSet) test(`Doc accuracy: ${item.page} — ${item.prompt}`, () => {
   let now = Date.parse('2026-10-01T15:00:00.000Z');
@@ -78,10 +160,14 @@ test('a newer row revision outranks older detailed activity; stale auth refusals
  const old=c.begin('getBoard');c.filter({owner:'demo-new-partner'});c.finish(c.begin('getBoard'),{deals:[deal()]});c.fail(old,{status:401});assert.equal(c.snapshot().ready,false);
 });
 
-test('Calendar selection uses the recorded deal ID', async () => {
- const {readFile}=await import('node:fs/promises');
- const calendar=await readFile(new URL('../js/calendar.js',import.meta.url),'utf8');
- assert.match(calendar,/selectDocRecord\(currentEntry\?\.deal_id \? "deal" : null, currentEntry\?\.deal_id\)/);
+test('Calendar scopes Doc to the chosen event’s deal and drops it when the day changes', () => {
+  const calendar = createDocContext({ page:'calendar', now:docClock });
+  calendar.select('deal',recordId);
+  calendar.finish(calendar.begin('getDeal',[recordId]), {deal:deal(recordId)});
+  assert.equal(currentDocFocus(calendar).href, `/doc-chats?deal=${recordId}`);
+  calendar.select(null,null);
+  assert.equal(currentDocFocus(calendar).href, '/doc-chats');
+  assert.equal(currentDocFocus(calendar).label, 'Calendar');
 });
 
 test('versioned Leads workspace and detail preserve canonical identity and original correspondence', () => {

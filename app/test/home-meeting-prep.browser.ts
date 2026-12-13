@@ -4,7 +4,15 @@ import { expect } from "@playwright/test";
 import axe from "axe-core";
 import { animationsSettled } from "./browser-harness.mjs";
 import { coveredReminder, meetingPrep } from "./fixtures/home-meeting-prep.ts";
-import { card, dashboard, group, id, openHome, prepareHomeColumnsArtifact } from "./home-columns-fixture.ts";
+import {
+  answerMoveQuestion,
+  card,
+  dashboard,
+  group,
+  id,
+  openHome,
+  prepareHomeColumnsArtifact,
+} from "./home-columns-fixture.ts";
 
 prepareHomeColumnsArtifact();
 
@@ -27,7 +35,7 @@ for (const [width, height] of [
   for (const theme of ["light", "dark"] as const) {
     test(`Home opens tomorrow's connected meeting prep at ${width} × ${height} in ${theme}`, async (t) => {
       const errors: string[] = [];
-      const questions: unknown[] = [];
+      const questions: { question?: string }[] = [];
       const page = await openHome(t, width, height, [], [], home, undefined, {
         theme,
         now: "2026-11-26T00:30:00Z",
@@ -45,10 +53,7 @@ for (const [width, height] of [
           await page.route("**/api/engine/home/held-steps", (route) =>
             route.fulfill({ json: { automatic_resolutions: [] } }),
           );
-          await page.route("**/api/engine/doc/turns", (route) => {
-            questions.push(route.request().postDataJSON());
-            return route.fulfill({ json: { conversation_id: id(85) } });
-          });
+          await answerMoveQuestion(page, id(85), questions);
         },
       });
       page.setDefaultTimeout(5000);
@@ -142,6 +147,10 @@ for (const [width, height] of [
       await prompt.click();
       await expect(ask.getByRole("textbox", { name: "Ask Doc" })).toHaveValue(suggestion);
       await send.click();
+      const companion = page.locator("#docCompanion");
+      await expect(companion.getByText("Check the sample lease.")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(companion).toBeHidden();
       await expect(focus.getByRole("link", { name: "Open conversation" })).toBeVisible();
       assert.equal(questions.length, 1);
       const question = questions[0];
