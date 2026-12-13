@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
+import replay from "../../docs/deal-capture-plan-linking/replay-starting-state.json" with {
+	type: "json",
+};
 import { nextTransaction } from "../next-connection.ts";
+import { stampNextSave } from "../next-save.ts";
+import { latestChange } from "../seen-change.ts";
 import { doorTest } from "../test-door.ts";
 import { readNextCalendarDates } from "./calendar.ts";
 import { runContractDateWarnings } from "./date-warnings.ts";
+import { changeDeal } from "./next-change.ts";
 import { criticalDatesOf } from "./plan-read.ts";
 
 async function fixture(t: TestContext) {
@@ -57,9 +63,9 @@ async function fixture(t: TestContext) {
 			resolution: "dropped",
 			reason: "Reviewed new terms",
 		});
-	const dates = () =>
+	const dates = (id = deal) =>
 		nextTransaction(readerUrl, "read", (tx) =>
-			criticalDatesOf(tx, sql.val(deal)).execute(),
+			criticalDatesOf(tx, sql.val(id)).execute(),
 		);
 	const calendar = () =>
 		nextTransaction(readerUrl, "read", (tx) =>
@@ -70,7 +76,20 @@ async function fixture(t: TestContext) {
 			{ DATABASE_WRITER: { connectionString: writerUrl } },
 			new Date("2030-05-08T14:00:00Z"),
 		);
-	return { db, other, offer, confirm, drop, dates, calendar, sweep };
+	return {
+		...door,
+		partner,
+		owner,
+		property,
+		deal,
+		other,
+		offer,
+		confirm,
+		drop,
+		dates,
+		calendar,
+		sweep,
+	};
 }
 
 test("the latest offer replaces only an unconfirmed expiry for that property", async (t) => {
@@ -140,4 +159,129 @@ test("late confirmation produces one catch-up for the owner and no proposal warn
 		(await fx.db.query("select id from contract_date_warning")).rowCount,
 		0,
 	);
+});
+
+async function renewalFixture(t: TestContext) {
+	const fx = await fixture(t);
+	const { db, owner, property, deal, dates } = fx;
+	const tenant = randomUUID();
+	const lease = randomUUID();
+	const document = randomUUID();
+	const renewal = randomUUID();
+	await db.query(`
+		insert into deal_reason values ('renewal', 'Renewal');
+		insert into document_kind values ('lease', 'Lease');
+		insert into role values ('client', 'Client');
+		insert into how_found values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${tenant}', 'company', 'Example Tenant', 'referral');
+		insert into party_role (party_id, role) values ('${tenant}', 'client');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${tenant}', 'client');
+		insert into lease (id, party_id, property_id, deal_id) values ('${lease}', '${tenant}', '${property}', '${deal}');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
+			values ('${document}', '${deal}', 'Example signed lease.pdf', 'example/lease', 'application/pdf', repeat('a', 64), 42, 'lease');
+		insert into lease_version (lease_id, version, document_id, expiration_on)
+			values ('${lease}', 1, '${document}', '2035-12-31');
+		insert into deal (id, name, owner_user_id) values ('${renewal}', 'Example Renewal', '${owner}');
+	`);
+	const proposals = async (id = renewal) =>
+		(await dates(id)).map(({ kind, due_on, status, review_reason }) => ({
+			kind,
+			due_on,
+			status,
+			review_reason,
+		}));
+	return { ...fx, tenant, lease, document, renewal, proposals };
+}
+
+const leaseEnd = (due_on: string) => ({
+	kind: "lease_end",
+	due_on,
+	status: "proposed",
+	review_reason: null,
+});
+
+test("linking an existing deal proposes the signed lease end", async (t) => {
+	const { writerUrl, partner, renewal, lease, proposals } =
+		await renewalFixture(t);
+	await nextTransaction(writerUrl, "save", async (tx) => {
+		await stampNextSave(tx, partner);
+		const seen = await latestChange(tx, "deal", renewal);
+		assert.ok(seen);
+		await changeDeal(tx, renewal, seen, {
+			reason: "renewal",
+			renews_lease_id: lease,
+		});
+	});
+	assert.deepEqual(await proposals(), [leaseEnd("2035-12-31")]);
+});
+
+test("restoring and undoing a lease link proposes each lease end in turn", async (t) => {
+	const fx = await renewalFixture(t);
+	const { db, renewal, lease, tenant, property, document } = fx;
+	const replacement = randomUUID();
+	await db.query(`
+		insert into lease (id, party_id, property_id) values ('${replacement}', '${tenant}', '${property}');
+		insert into lease_version (lease_id, version, document_id, expiration_on)
+			values ('${replacement}', 1, '${document}', '2037-12-31');
+		update deal set reason = 'renewal', renews_lease_id = '${lease}' where id = '${renewal}';
+		update deal set renews_lease_id = '${replacement}' where id = '${renewal}';
+	`);
+	const version = await nextTransaction(fx.readerUrl, "read", (tx) =>
+		latestChange(tx, "deal", renewal),
+	);
+	assert.ok(version);
+	const path = `deals/${renewal}/field-restore`;
+	const [status, receipt] = await fx.save(fx.partner, path, {
+		idempotency_key: randomUUID(),
+		source: { kind: "change", id: String(version), side: "before" },
+		fields: [{ field: "renews_lease_id", expected_version: version }],
+	});
+	assert.equal(status, 200, JSON.stringify(receipt));
+	const original = leaseEnd("2035-12-31");
+	assert.deepEqual(await fx.proposals(), [original]);
+	const [undone, undo] = await fx.save(
+		fx.partner,
+		`${path}/${receipt.receipt_id}/undo`,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(undone, 200, JSON.stringify(undo));
+	assert.deepEqual(await fx.proposals(), [
+		{ ...original, review_reason: "superseded" },
+		leaseEnd("2037-12-31"),
+	]);
+});
+
+test("saving a lease amendment proposes the new expiration on every linked renewal", async (t) => {
+	const fx = await renewalFixture(t);
+	const { db, owner, property, document, deal, renewal, lease } = fx;
+	const second = randomUUID();
+	await db.query(`
+		update deal set reason = 'renewal', renews_lease_id = '${lease}' where id = '${renewal}';
+		insert into deal (id, name, owner_user_id, reason, renews_lease_id)
+			values ('${second}', 'Example Second Renewal', '${owner}', 'renewal', '${lease}');
+	`);
+	await db.query(
+		`insert into document_extraction
+		(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values ($1, $2, now(), 'pdf_text', 'pdf-v1', 'pages-v1', 'produced', $3)`,
+		[document, deal, replay.lease_pages],
+	);
+	const [status, receipt] = await fx.save(fx.partner, `deals/${deal}/leases`, {
+		idempotency_key: randomUUID(),
+		base_version: 1,
+		document_id: document,
+		property_id: property,
+		suite_ids: [],
+		options: [],
+		terms: {
+			executed_on: "2026-10-15",
+			commencement_on: "2027-01-01",
+			expiration_on: "2036-12-31",
+		},
+	});
+	assert.equal(status, 201, JSON.stringify(receipt));
+	assert.equal(receipt.version, 2);
+	for (const id of [renewal, second]) {
+		assert.deepEqual(await fx.proposals(id), [leaseEnd("2036-12-31")]);
+	}
 });
