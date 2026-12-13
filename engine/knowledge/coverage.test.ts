@@ -8,6 +8,7 @@ const { db, request, setup, cleanup } = doorTest();
 const owner = randomUUID();
 const member = randomUUID();
 const lender = randomUUID();
+const lesson = randomUUID();
 const unsourced = randomUUID();
 const path = "/api/engine/knowledge/coverage";
 const read = (user: string, query = "") =>
@@ -36,7 +37,8 @@ before(async () => {
 				where item_id in (select id from workflow where selector = 'standard');
 			select decide_knowledge_revision(id, 1, 'draft', 'proposed') from workflow where selector = 'standard';
 			select decide_knowledge_revision(id, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day()) from workflow where selector = 'standard';
-			insert into knowledge_item(kind, private_to_user_id) values ('playbook', '${owner}'), ('lesson', null), ('lender_term', null), ('rubric', null);
+			insert into knowledge_item(kind, private_to_user_id) values ('playbook', '${owner}'), ('lender_term', null), ('rubric', null);
+			insert into knowledge_item(id, kind) values ('${lesson}', 'lesson');
 			insert into knowledge_revision(item_id, title, notes)
 			select id, 'Example protected title', 'Example notes' from knowledge_item where kind not in ('workflow', 'lender_term');
 			insert into knowledge_revision(item_id, title, measure, unit, amount, vendor_party_id, loan_program, expires_on)
@@ -53,6 +55,12 @@ before(async () => {
 			select decide_knowledge_revision(id, 1, 'draft', 'proposed') from knowledge_item where kind in ('playbook', 'lender_term');
 			select decide_knowledge_revision(id, 1, 'proposed', 'approved', knowledge_business_day()-2, knowledge_business_day()-2)
 				from knowledge_item where kind in ('playbook', 'lender_term');
+			insert into knowledge_revision(item_id, title, notes) values ('${lesson}', 'Revised lesson', 'Example notes');
+			insert into knowledge_revision_topic(item_id, version, topic) values ('${lesson}', 2, 'client_intake');
+			insert into knowledge_source(item_id, version, locator) values ('${lesson}', 2, 'Example locator');
+			select decide_knowledge_revision('${lesson}', 2, 'draft', 'reference');
+			insert into knowledge_revision(item_id, title, notes) values ('${lesson}', 'Pending lesson', 'Example notes');
+			insert into knowledge_revision_topic(item_id, version, topic) values ('${lesson}', 3, 'client_intake');
 			commit;`)
 		.catch(async (error) => {
 			await db.query("rollback");
@@ -101,6 +109,44 @@ test("coverage refuses other members and extra filters", async () => {
 	assert.equal((await read("joe", "?other=true")).status, 400);
 });
 
+for (const [decision, topic, effectiveIn, live, expired] of [
+	["approved", "financing", 0, 1, 0],
+	["retired", "vendor_relationships", 0, 0, 0],
+	["approved", "lease_terms", 1, 0, 1],
+] as const) {
+	test(`coverage for an expired term with a replacement ${decision} effective ${effectiveIn ? "tomorrow" : "today"}`, async () => {
+		const term = randomUUID();
+		await db
+			.query(`
+				begin;
+				set local engine.user_id = '${owner}';
+				insert into knowledge_item(id, kind) values ('${term}', 'lender_term');
+				insert into knowledge_revision(item_id, title, measure, unit, amount, vendor_party_id, loan_program, expires_on)
+				values ('${term}', 'Expired term', 'loan_amount', 'usd', 50000, '${lender}', 'Example program', knowledge_business_day());
+				insert into knowledge_revision_topic(item_id, version, topic) values ('${term}', 1, '${topic}');
+				insert into knowledge_source(item_id, version, locator) values ('${term}', 1, 'Example locator');
+				select decide_knowledge_revision('${term}', 1, 'draft', 'proposed');
+				select decide_knowledge_revision('${term}', 1, 'proposed', 'approved', knowledge_business_day()-2, knowledge_business_day()-2);
+				insert into knowledge_revision(item_id, title, notes, measure, unit, amount, vendor_party_id, loan_program, expires_on)
+				values ('${term}', 'Updated term', 'Example change', 'loan_amount', 'usd', 60000, '${lender}', 'Example program', knowledge_business_day()+30);
+				insert into knowledge_revision_topic(item_id, version, topic) values ('${term}', 2, '${topic}');
+				insert into knowledge_source(item_id, version, locator) values ('${term}', 2, 'Example locator');
+				select decide_knowledge_revision('${term}', 2, 'draft', 'proposed');
+				select decide_knowledge_revision('${term}', 2, 'proposed', '${decision}', knowledge_business_day()+${effectiveIn}, knowledge_business_day());
+				commit;`)
+			.catch(async (error) => {
+				await db.query("rollback");
+				throw error;
+			});
+		const result: KnowledgeCoverage = await (await read("joe")).json();
+		const row = result.topics.find((row) => row.topic === topic);
+		assert.equal(row?.live, live);
+		assert.equal(row.expired, expired);
+		assert.equal(row.reference, 0);
+		assert.equal(row.unreviewed, 0);
+	});
+}
+
 test("coverage stops counting a playbook once its latest version is retired", async () => {
 	const playbook = randomUUID();
 	const topic = (rows: KnowledgeCoverage["topics"]) =>
@@ -115,6 +161,10 @@ test("coverage stops counting a playbook once its latest version is retired", as
 			insert into knowledge_source(item_id, version, locator) values ('${playbook}', 1, 'Example locator');
 			select decide_knowledge_revision('${playbook}', 1, 'draft', 'proposed');
 			select decide_knowledge_revision('${playbook}', 1, 'proposed', 'approved', knowledge_business_day()-3, knowledge_business_day()-3);
+			insert into knowledge_revision(item_id, title, notes) values ('${playbook}', 'Example retiring playbook', 'Example retirement reason');
+			insert into knowledge_revision_topic(item_id, version, topic) values ('${playbook}', 2, 'vertical_guide');
+			insert into knowledge_source(item_id, version, locator) values ('${playbook}', 2, 'Example locator');
+			select decide_knowledge_revision('${playbook}', 2, 'draft', 'proposed');
 			commit;`)
 		.catch(async (error) => {
 			await db.query("rollback");
@@ -134,10 +184,6 @@ test("coverage stops counting a playbook once its latest version is retired", as
 		.query(`
 			begin;
 			set local engine.user_id = '${owner}';
-			insert into knowledge_revision(item_id, title, notes) values ('${playbook}', 'Example retiring playbook', 'Example retirement reason');
-			insert into knowledge_revision_topic(item_id, version, topic) values ('${playbook}', 2, 'vertical_guide');
-			insert into knowledge_source(item_id, version, locator) values ('${playbook}', 2, 'Example locator');
-			select decide_knowledge_revision('${playbook}', 2, 'draft', 'proposed');
 			select decide_knowledge_revision('${playbook}', 2, 'proposed', 'retired', knowledge_business_day()-2, knowledge_business_day()-2);
 			commit;`)
 		.catch(async (error) => {
