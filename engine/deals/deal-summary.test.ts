@@ -100,6 +100,7 @@ test("the topic leads, the sender address beats a name match, and Thursday eveni
 test("email topics drop only a matching property and keep industry acronyms", () => {
 	for (const [subject, topic] of [
 		["Example Plaza — HVAC REPAIR ESTIMATES", "HVAC repair estimates"],
+		["FW: Example Plaza — RFP FOR NNN AND CAM", "RFP for NNN and CAM"],
 		["100 Example Avenue – LOI and PSA", "LOI and PSA"],
 		["100 Example Avenue, Sample City: TI allowance", "TI allowance"],
 		["EXAMPLE PLAZA | LOI", "LOI"],

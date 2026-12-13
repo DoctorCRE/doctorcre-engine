@@ -70,6 +70,8 @@
 
 **Synthesize and connect dots; do not itemize.** On deal cards, status briefs and touchpoints, connect related emails, notes, offers and calls into one 2-to-3-line status. It says what happened and where the deal stands. Raw notes and emails stay in the activity or evidence drawer instead of separate entries a partner must piece together.
 
+**Activity summaries lead with the recorded outcome (2026-12-12, #2945).** Use plain English across partner views. Omit redundant property addresses and `Re:` or `Fwd:` prefixes without changing names or acronyms. Use the sender's deal or relationship role only when the record identifies both uniquely. Otherwise keep the recorded sender label. Use Central time for "today", "yesterday" and weekdays through six days ago, then give the month and day with the year if different. A plan or confirmation of availability never proves attendance. Activity, Evidence and Contacts retain verbatim subjects, bodies, timestamps and full names. [Design principles](design-principles.md#10-labels-and-wording-name-the-thing-and-skip-the-explanation)
+
 **210. Deal and vendor calls are shared business.** Both partners can see business calls and meetings. The recorder keeps the call follow-up. Mailbox ownership continues to govern mail bodies and sending. [Call read policy migration](../schema/remove-call-privacy.sql)
 
 **165. An automatic phase move needs its source and receipt.** Use the exact triggering activity to explain the move and keep the previous phase for Undo. A partner accepting a suggestion owns that decision. Undo depends on the exact move still being current. An invoice date is separate evidence and can make a historical closing require a different correction.

@@ -19,3 +19,14 @@ General has a Single-key shortcuts switch. It is on by default. Off, single lett
 ## Phone
 
 On a phone the column fills the width inside the side gutters, the section links take a full scrolling line under the title, every control is at least 44px tall and nothing scrolls sideways.
+
+## Source activity
+
+Under App status, an Engine partner can choose Check sources to read a private snapshot. Check again requests a fresh snapshot. Neither action runs a job or changes Settings. Each row shows the latest successful observation when recorded, its age when checked and a recovery step when attention is needed. The public Status page has no source readings.
+
+- Mail, calls and publications show the last recorded save. After 24 quiet hours their state is Unknown because silence alone says little about the connection. Additional mailbox enrollment is unreported. A scheduled post more than 15 minutes overdue or still publishing past that window shows Behind and the oldest due time.
+- Outlook agenda age follows Calendar's 18-hour limit. Doc uses its 30-second recorded Mac heartbeat. The nightly checklist uses its most recent successful run, including empty runs, with 36 hours allowed for scheduling variation.
+- Lead radar checks each enabled automatic feed against its cadence. Territory radar uses a week. A failed or overdue feed shows Behind even if another feed recently succeeded. An empty successful collection counts. A missing or future reading gives Unknown.
+- Deal PDF text checks current PDF versions with recorded bytes for produced text. The oldest unresolved time is the earliest filing without text. A receipt alone cannot establish searchable text.
+
+These are stored observations. They cannot verify device connectivity, file retrieval or every nightly task. Mail, calendar, calls and Mac heartbeat belong to the signed-in partner. Shared jobs, publications and deal files reflect the brokerage.

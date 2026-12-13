@@ -45,3 +45,7 @@ A marketing inquiry from a new contact appears in **New**, unclaimed. The card's
 The lead's details show inquiries newest first above captured correspondence. For a known contact, they show any submitted email or phone that differs from the saved details.
 
 Open **Inquiries** in the band to review unseen submissions beside the board. Each row shows the submitted contact details and inquiry, alongside links to the lead, known contact, or records that matched by email or phone. A text opt-in names the phone supplied with that inquiry. **Mark seen** clears the inquiry from the tray and keeps it in the lead's history. [Marketing lead capture](../marketing-lead-capture/screen.md)
+
+### Reply outcomes
+
+A sequence stop identifies a reply or opt-out. It cannot establish interest. Home shows the sender’s reply for review. Campaigns counts responses, promotions and opened deals separately. Until there is reviewed evidence of intent, omit the positive column even on a response from an older Engine. The v1 positive count is reserved for verified outcomes.
