@@ -692,7 +692,7 @@
   }
 
   #panelBody > #workspace-documents:not([hidden]):has(> #dealOfferRounds:not(:empty)):has(> [data-detail-read="filed-documents"] .deal-document-list):not(:has(.deal-document-list > li:nth-child(5))) {
-    grid-template-rows: auto auto minmax(0, max-content) minmax(min-content, 1fr);
+    grid-template-rows: auto auto minmax(0, max-content) minmax(0, 1fr);
   }
 
   #workspace-documents:has(> [data-detail-read="filed-documents"]) > :where(:not(dialog)) {
