@@ -1,14 +1,7 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { words } from "./knowledge-values.tsx";
-import {
-  type Api,
-  centralDay,
-  centralTime,
-  type MarketingQueue,
-  platformLabels,
-  type Read,
-  useMedia,
-} from "./marketing.tsx";
+import type { Api, MarketingQueue, Read } from "./marketing.tsx";
+import { platformLabels } from "./marketing-ads-model.ts";
 import { Calendar } from "./marketing-calendar.tsx";
 import {
   byScheduledTime,
@@ -18,6 +11,7 @@ import {
   type QueueView,
   queueShortcut,
 } from "./marketing-calendar-model.ts";
+import { centralDay, centralTime, useMedia } from "./marketing-display.tsx";
 import {
   announce,
   BadgeView,

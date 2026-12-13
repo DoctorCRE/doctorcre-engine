@@ -1,24 +1,17 @@
 import { Fragment } from "react";
 import { words } from "./knowledge-values.tsx";
-import {
-  type ChannelRanking,
-  centralDay,
-  type MarketingBrain,
-  type MarketingQueue,
-  percent,
-  platformLabels,
-  type Read,
-  type Week,
-} from "./marketing.tsx";
+import type { ChannelRanking, MarketingBrain, MarketingQueue, Read, Week } from "./marketing.tsx";
 import {
   adBadge,
   capMeter,
   dollars,
   type PaidScorecard,
+  platformLabels,
   stageEstimateNote,
   stageReadingFacts,
 } from "./marketing-ads-model.ts";
 import { addDays, weekRange } from "./marketing-calendar-model.ts";
+import { centralDay, percent } from "./marketing-display.tsx";
 import { BadgeView } from "./marketing-review.tsx";
 import { channelBlocks } from "./marketing-scorecard-model.ts";
 import type { PartnerView } from "./marketing-view.ts";

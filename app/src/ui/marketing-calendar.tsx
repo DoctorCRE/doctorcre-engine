@@ -1,6 +1,8 @@
 import { words } from "./knowledge-values.tsx";
-import { centralDay, centralTime, platformLabels, type QueuePost } from "./marketing.tsx";
+import type { QueuePost } from "./marketing.tsx";
+import { platformLabels } from "./marketing-ads-model.ts";
 import { calendarDays } from "./marketing-calendar-model.ts";
+import { centralDay, centralTime } from "./marketing-display.tsx";
 import { BadgeView, captionOf, statusBadge, Thumbnail } from "./marketing-review.tsx";
 
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
