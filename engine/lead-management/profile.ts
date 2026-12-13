@@ -9,6 +9,7 @@ import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
 import { contactHolds } from "../contact-holds.ts";
 import { currentLeadPractice, leadSpecialty } from "../leads/board.ts";
 import type { DB } from "../next-database.d.ts";
+import { candidateIdentity, prospectBlock } from "../prospect-eligibility.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -221,7 +222,13 @@ async function loadProfileEvidence(
 				coalesce((select array_agg(number::text order by is_primary desc, number) from party_phone where party_id = ${partyId}),
 					case when ${partyId}::uuid is null and ${facts.phone}::text is not null then array[${facts.phone}::text] else '{}' end) as phones,
 				exists(select from (${contactHolds}) h
-					where h.party_id = ${partyId} or h.address in (select email from addresses)) as do_not_contact
+					where h.party_id = ${partyId} or h.address in (select email from addresses))
+					or ${prospectBlock({
+						party: sql`${partyId}::uuid`,
+						...candidateIdentity(
+							sql`(select source_row from candidate where id = ${candidateId}::uuid)`,
+						),
+					})} is not distinct from 'do_not_contact' as do_not_contact
 		`.execute(tx),
 			sql<LeadProfile["provenance"]["signals"][number]>`
 			select id, source_id, signal_kind, signal_date::text, summary, source_url, payload

@@ -2,6 +2,7 @@ import { sql, type Transaction } from "kysely";
 import type { HomeWarmReply } from "../../shared/home.ts";
 import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
+import { isProspect } from "../prospect-eligibility.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { sourcePractice } from "./hub.ts";
 
@@ -27,6 +28,7 @@ export function partnerWarmRepliesSql(
 			) touch on true
 			where e.owner_user_id = ${userId} and e.status = 'stopped_reply'
 				and e.stopped_at between ${now}::timestamptz - interval '30 days' and ${now}::timestamptz
+				and ${isProspect(sql.ref("e.party_id"))}
 				and not exists (
 					select from activity_about aa join activity a on a.id = aa.activity_id
 					where aa.party_id = e.party_id and a.happened_at > e.stopped_at

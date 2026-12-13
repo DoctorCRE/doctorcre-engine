@@ -1,0 +1,107 @@
+import { type RawBuilder, sql } from "kysely";
+import { contactHolds, heldParties } from "./contact-holds.ts";
+
+const RECENT_CONTACT_DAYS = 30;
+
+export type ProspectBlock =
+	| "do_not_contact"
+	| "existing_client"
+	| "archived_lead"
+	| "recently_contacted"
+	| "existing_party"
+	| "shared_phone";
+
+const clientRelationship = (party: RawBuilder<unknown>) =>
+	sql`(exists (select from client where party_id = ${party})
+		or exists (select from deal_party where party_id = ${party} and role in ('client', 'client_contact'))
+		or exists (select from party_role where party_id = ${party} and role = 'lead' and lead_client_id is not null))`;
+
+const archivedLead = (party: RawBuilder<unknown>) =>
+	sql`exists (select from party_role where party_id = ${party} and role = 'lead' and stage = 'archived')`;
+
+// An uncorrelated IN list is hashed once per query, not rescanned per row.
+const held = (party: RawBuilder<unknown>) =>
+	sql`coalesce(${party} in (select party_id from (${heldParties}) h), false)`;
+
+export const isProspect = (party: RawBuilder<unknown>) =>
+	sql<boolean>`not ${clientRelationship(party)} and not ${archivedLead(party)} and not ${held(party)}`;
+
+// Outreach sends are not a partner's own contact.
+const recentPartnerContact = (party: RawBuilder<unknown>) =>
+	sql`exists (select from activity_about link join activity a on a.id = link.activity_id
+		where link.party_id = ${party} and a.kind in ('email', 'call', 'meeting')
+			and a.happened_at > now() - make_interval(days => ${RECENT_CONTACT_DAYS})
+			and a.changed_by_job is distinct from 'lead_outreach'
+			and (a.changed_by_user_id is not null or a.from_party_id in (select id from app_user)))`;
+
+// The same E.164 form as contactPhone, so a source phone finds a saved one.
+const e164 = (phone: RawBuilder<unknown>) =>
+	sql<string | null>`(select case when raw like '+%' then '+' || digits
+		when length(digits) = 10 then '+1' || digits
+		when length(digits) = 11 and digits like '1%' then '+' || digits end
+	from (select btrim(r) as raw, nullif(regexp_replace(r, '\\D', '', 'g'), '') as digits
+		from (values (${phone}::text)) v(r)) p)`;
+
+// Every character String.prototype.trim strips; btrim alone strips only spaces.
+const jsWhitespace =
+	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+export const trimmed = (value: RawBuilder<unknown>) =>
+	sql<string>`btrim(${value}, ${sql.lit(jsWhitespace)})`;
+
+// candidate_field, written out because the partner reader cannot execute it.
+export function candidateField(row: RawBuilder<unknown>, keys: string[]) {
+	const value = trimmed(sql`facts ->> key`);
+	return sql`(
+		select ${value}
+		from (values (1, ${row}), (2, ${row}->'pool'), (3, ${row}->'row')) source(priority, facts)
+		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
+		where jsonb_typeof(facts -> key) = 'string' and ${value} <> ''
+		order by source.priority, alias.priority limit 1
+	)`;
+}
+
+type Identity = Record<"email" | "phone" | "npi", RawBuilder<unknown>>;
+
+export const candidateIdentity = (row: RawBuilder<unknown>): Identity => ({
+	email: sql`lower(${candidateField(row, ["email", "email_address", "address"])})`,
+	phone: e164(candidateField(row, ["phone", "telephone"])),
+	npi: candidateField(row, ["npi"]),
+});
+
+const identityMatches = ({ email, phone, npi }: Identity) =>
+	sql`select party_id, 'email' as via from party_email where address = ${email}::text
+	union all select party_id, 'phone' from party_phone where number = ${phone}::text
+	union all select id, 'npi' from party where npi = ${npi}::text`;
+
+export const matchesParty = (identity: Identity) =>
+	sql<boolean>`exists (${identityMatches(identity)})`;
+
+// A prospect with its own party is judged by that party. One without is
+// judged by whoever its email, phone or NPI already names; a phone that
+// names several people is a shared line someone has to review.
+export const prospectBlock = ({
+	party,
+	...identity
+}: { party: RawBuilder<unknown> } & Identity) => sql<ProspectBlock | null>`(
+	select case
+		when bool_or(${held(sql.ref("m.party_id"))})
+			or coalesce(${identity.email}::text in (select address from (${contactHolds}) h where address is not null), false)
+			then 'do_not_contact'
+		when ${party}::uuid is not null then case
+			when ${clientRelationship(party)} then 'existing_client'
+			when ${archivedLead(party)} then 'archived_lead'
+			when ${recentPartnerContact(party)} then 'recently_contacted' end
+		when bool_or(m.via <> 'phone') then 'existing_party'
+		when count(distinct m.party_id) > 1 then 'shared_phone'
+		when count(*) > 0 then 'existing_party'
+	end
+	from (
+		select ${party}::uuid as party_id, 'own' as via where ${party}::uuid is not null
+		union all select * from (${identityMatches(identity)}) i where ${party}::uuid is null
+	) m
+)`;
+
+export const clearedCandidate = sql<boolean>`${prospectBlock({
+	party: sql`null`,
+	...candidateIdentity(sql.ref("c.source_row")),
+})} is null`;

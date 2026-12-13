@@ -1,4 +1,4 @@
-import { type RawBuilder, sql, type Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	type ActionChannel,
@@ -21,6 +21,13 @@ import {
 	type LeadHubCategoriesV2,
 } from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
+import {
+	candidateField,
+	candidateIdentity,
+	clearedCandidate,
+	matchesParty,
+	trimmed,
+} from "../prospect-eligibility.ts";
 import {
 	candidateFields,
 	classifyCandidate,
@@ -69,22 +76,8 @@ export type CandidateRow = StoredClassification & {
 
 export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
 
-// Every character String.prototype.trim strips; btrim alone strips only spaces.
-const jsWhitespace =
-	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
-export const trimmed = (value: RawBuilder<unknown>) =>
-	sql<string>`btrim(${value}, ${sql.lit(jsWhitespace)})`;
-
-export function sourceField(keys: string[]) {
-	const value = trimmed(sql`facts ->> key`);
-	return sql`(
-		select ${value}
-		from (values (1, c.source_row), (2, c.source_row->'pool'), (3, c.source_row->'row')) source(priority, facts)
-		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
-		where jsonb_typeof(facts -> key) = 'string' and ${value} <> ''
-		order by source.priority, alias.priority limit 1
-	)`;
-}
+export const sourceField = (keys: string[]) =>
+	candidateField(sql.ref("c.source_row"), keys);
 
 export const sourcePractice = sql`coalesce(
 	${sourceField(["practice_name", "org_name", "organization_name"])},
@@ -170,7 +163,7 @@ export async function categories(
 			select false as renewal_window
 			${contract ? sql`union all select true where c.play_category = 'lease_renewal' and (${withinRenewalWindow})` : sql``}
 		) scope
-		where c.status = 'unreviewed'
+		where c.status = 'unreviewed' and ${clearedCandidate}
 		group by scope.renewal_window, grouping sets ((c.play_category), (c.play_category, c.vertical))
 		having not scope.renewal_window or grouping(c.vertical) = 1
 	`.execute(tx);
@@ -224,7 +217,7 @@ export async function candidates(
 			${reservoirEmailStatus} as email_status, ${activeSequence} as in_sequence,
 			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = ${trimmed(sourceEmail)}`)}) h) as enrolled_by
 		${reservoirRows}
-		where c.status = 'unreviewed'
+		where c.status = 'unreviewed' and ${clearedCandidate}
 			${play ? sql`and c.play_category = ${play}` : sql``}
 			${vertical ? sql`and c.vertical = ${vertical}` : sql``}
 			${action_channel ? sql`and c.action_channel = ${action_channel}` : sql``}
@@ -298,6 +291,14 @@ export async function promoteCandidate(
 		return { party_id: candidate.promoted_party_id, promoted: false };
 	if (candidate.status !== "unreviewed")
 		throw new LeadManagementError(409, "candidate_already_reviewed");
+	const {
+		rows: [identity],
+	} = await sql<{ matched: boolean }>`
+		select ${matchesParty(candidateIdentity(sql.ref("c.source_row")))} as matched
+		from candidate c where c.id = ${id}
+	`.execute(tx);
+	if (identity?.matched)
+		throw new LeadManagementError(409, "candidate_matches_party");
 
 	const facts = classifyCandidate(candidate, new Date());
 	const field = candidateFields(candidate.source_row);

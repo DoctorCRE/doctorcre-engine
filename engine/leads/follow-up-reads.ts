@@ -1,5 +1,6 @@
 import { type RawBuilder, sql } from "kysely";
 import type { QuietFollowUp } from "../../shared/leads.ts";
+import { heldParties } from "../contact-holds.ts";
 import { emailTopic } from "../plain-activity.ts";
 
 export const openPartySteps = (partyId?: RawBuilder<unknown>) =>
@@ -83,7 +84,7 @@ export const vendorIsQuiet = (
 ) => {
 	const partyId = sql.ref(`${role}.party_id`);
 	return sql`${sql.ref(`${role}.disposition`)} is null
-		and not exists (select from active_do_not_contact dnc where dnc.party_id = ${partyId})
+		and not exists (select from (${heldParties}) held where held.party_id = ${partyId})
 		and not (${hasOpenStep})
 		and ${lastVendorContactDay(role, recorded)} + ${days}::int <= ${chicagoDay(sql`now()`)}`;
 };

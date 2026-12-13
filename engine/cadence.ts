@@ -6,6 +6,7 @@ import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
+import { isProspect } from "./prospect-eligibility.ts";
 import { isUuid } from "./request-shape.ts";
 
 const subjectRoles = {
@@ -70,7 +71,11 @@ async function subjects(
 		.leftJoin("client as c", "c.party_id", "p.id")
 		.leftJoin("client_status as cs", "cs.party_id", "p.id")
 		.leftJoin("app_user as u", "u.id", owner)
-		.$if(collection === "leads", (q) => q.select("r.estimated_lease_on"))
+		.$if(collection === "leads", (q) =>
+			q
+				.select("r.estimated_lease_on")
+				.where(sql<boolean>`${isProspect(sql.ref("p.id"))}`),
+		)
 		.select((eb) => [
 			eb
 				.case()
