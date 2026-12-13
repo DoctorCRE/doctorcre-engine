@@ -5338,7 +5338,7 @@ function LeadJobs({
                 </button>
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button
-                    className="v2-btn v2-btn--secondary doc-chat__job-main"
+                    className="v2-btn v2-btn--secondary"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "retry" })}
@@ -6757,7 +6757,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                     )}
                     {id && (
                       <button
-                        className="doc-chat__icon"
+                        className="v2-btn v2-btn--quiet doc-chat__band-action"
                         type="button"
                         aria-label="Find in chat"
                         title={`Find in chat (${shortcutLabel("F")})`}
