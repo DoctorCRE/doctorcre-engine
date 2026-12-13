@@ -55,12 +55,16 @@ export const viewerSchema: z.ZodType<PortalViewer> = z.object({
   deals: z.array(z.object({ id: z.guid(), name: z.string(), has_website: z.boolean().optional() })),
 });
 
-export function viewerOf(data: unknown): PortalViewer {
-  return viewerSchema.parse(fields(data).viewer);
+export function viewerOf(data: unknown) {
+  const page = fields(data);
+  // A standalone message composer has no page identity or preview scope.
+  if (page.composer && !("viewer" in page)) return { name: undefined, preview: undefined, deals: [] };
+  return viewerSchema.parse(page.viewer);
 }
 
 /** Portal paths stay under /preview while a partner previews, so every link keeps the read-only session. */
-export const portalPath = (viewer: PortalViewer, path: string) => `${viewer.preview ? "/preview" : ""}${path}`;
+export const portalPath = (viewer: { preview: boolean | undefined }, path: string) =>
+  `${viewer.preview ? "/preview" : ""}${path}`;
 
 const symbols = {
   home: "M3 10 12 3l9 7v10H15v-7H9v7H3Z",
@@ -210,8 +214,7 @@ function dealStatus(page: Fields) {
 }
 
 /** SH-6. The partner's next step leads. Every count comes from the viewer's own portal. */
-export function homeSection(data: unknown): string {
-  const viewer = viewerOf(data);
+export function homeSection(data: unknown, viewer = viewerSchema.parse(fields(data).viewer)): string {
   const page = fields(data);
   const deal = fields(page.deal);
   const id = text(deal.id);

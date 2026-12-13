@@ -204,7 +204,7 @@ async function renderPortal(request: Request, env: PortalAppEnv, response: Respo
     context,
     navigation: portalNavigation(viewer, id, section),
     content:
-      sections[section](data) ||
+      sections[section](data, viewer) ||
       `<h1>This page isn’t available</h1><a class="portal-primary" href="${home}">Portal home</a>`,
   });
 }

@@ -476,6 +476,12 @@ for (const preview of [false, true]) {
       assert.ok(html.includes(`href="${path}">Portal home`));
       assert.doesNotMatch(html, /Waiting on your broker|Example Contact|Deal sections|Broker Preview/);
     }
+    env.CLIENT_PORTAL.fetch = async () =>
+      Response.json({ deal, composer: { csrf: "proof", idempotency_key: deal.id } });
+    const messages = `${preview ? "/preview" : ""}/deals/${deal.id}/messages`;
+    const response = await handleDoctorcreRequest(request(messages, { headers: { accept: "text/html" } }), env);
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /<textarea|data-portal-message/);
   });
 }
 
