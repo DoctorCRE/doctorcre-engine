@@ -8,8 +8,13 @@ import {
 	stepOnHeldDeal,
 } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
+import {
+	activityWhen,
+	DAY_MS,
+	activityDay as dayOf,
+	emailTopic,
+} from "./plain-activity.ts";
 
-const DAY_MS = 86_400_000;
 const SHOWN = 3;
 
 type DealMatch = Record<"email", string> &
@@ -41,9 +46,6 @@ type MeetingPreps = {
 
 export const noPreps: MeetingPreps = { briefs: [], covered: new Map() };
 
-const centralDate = new Intl.DateTimeFormat("en-CA", {
-	timeZone: "America/Chicago",
-});
 const centralTime = new Intl.DateTimeFormat("en-US", {
 	timeZone: "America/Chicago",
 	hour: "numeric",
@@ -53,16 +55,8 @@ const weekday = new Intl.DateTimeFormat("en-US", {
 	timeZone: "America/Chicago",
 	weekday: "long",
 });
-const monthDay = new Intl.DateTimeFormat("en-US", {
-	timeZone: "UTC",
-	month: "short",
-	day: "numeric",
-});
-
-const dayOf = (at: string | number) => centralDate.format(new Date(at));
 const nextDay = (day: string) =>
 	new Date(Date.parse(day) + DAY_MS).toISOString().slice(0, 10);
-const shortDate = (day: string) => monthDay.format(new Date(day));
 export const meetingId = (meeting: Meeting) =>
 	meeting.key ?? `${meeting.start}|${meeting.title}`;
 const emailsOf = (meeting: Meeting) =>
@@ -279,6 +273,7 @@ function daySaid(start: string, today: string) {
 function prepSummary(
 	brief: Omit<MeetingPrepBrief, "summary">,
 	phrase: string,
+	today: string,
 	tours: Context["tours"],
 	viewer: ReadonlySet<string>,
 ) {
@@ -286,17 +281,27 @@ function prepSummary(
 		.filter((person) => person.name && !viewer.has(lower(person.email)))
 		.map((person) => person.name);
 	const phase = brief.phase ? ` (${brief.phase})` : "";
-	const opening = `${brief.subject} is ${phrase} at ${centralTime.format(new Date(brief.start_at))} Central${
+	const opening = `${emailTopic(brief.subject, brief.properties) || "Meeting"} is ${phrase} at ${centralTime.format(new Date(brief.start_at))} Central${
 		guests.length ? ` with ${guests.join(", ")}` : ""
 	} on ${brief.deal_name}${phase}.`;
 	const [tour] = tours;
 	const [email] = brief.recent_emails;
 	const call = brief.recent_notes.find((note) => note.kind === "call");
-	const touches = [
-		tour && `toured ${tour.stops ?? "a building"} on ${shortDate(tour.at)}`,
+	const topic =
 		email &&
-			`${shortDate(dayOf(email.at))} email, ${firstSentence(email.summary ?? email.subject)}`,
-		call && `${shortDate(dayOf(call.at))} call, ${firstSentence(call.text)}`,
+		firstSentence(
+			emailTopic(email.summary, brief.properties) ||
+				emailTopic(email.subject, brief.properties),
+		);
+	const touches = [
+		tour &&
+			`Tour planned for ${tour.stops ?? "a building"} ${activityWhen(tour.at, today)}`,
+		email &&
+			(topic
+				? `${topic} (email ${activityWhen(email.at, today)})`
+				: `Email ${activityWhen(email.at, today)}`),
+		call &&
+			`${firstSentence(call.text)} (call ${activityWhen(call.at, today)})`,
 	].filter(Boolean);
 	const recent = touches.length
 		? `Recent: ${touches.join("; ")}.`
@@ -457,7 +462,7 @@ export async function readMeetingPreps(
 		};
 		briefs.push({
 			...brief,
-			summary: prepSummary(brief, phrase, tours, viewer),
+			summary: prepSummary(brief, phrase, today, tours, viewer),
 		});
 	}
 	return { briefs, covered };

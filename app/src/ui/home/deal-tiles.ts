@@ -1,4 +1,5 @@
-const DAY_MS = 86_400_000;
+import { activityDay, DAY_MS } from "../../../../shared/plain-activity.ts";
+
 const isDay = (value: unknown): value is string =>
   typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value));
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -100,9 +101,14 @@ function nextStep(actions: unknown): DealGlance["next"] {
 }
 
 function lastContact({ last_step, last_touch }: BoardDeal): DealGlance["last"] {
-  if (record(last_step) && text(last_step.summary) && text(last_step.occurred_at)) {
-    const day = last_step.occurred_at.slice(0, 10);
-    if (isDay(day)) return { text: last_step.summary.trim(), day };
+  if (
+    record(last_step) &&
+    text(last_step.summary) &&
+    text(last_step.occurred_at) &&
+    isDay(last_step.occurred_at.slice(0, 10)) &&
+    Number.isFinite(Date.parse(last_step.occurred_at))
+  ) {
+    return { text: last_step.summary.trim(), day: activityDay(last_step.occurred_at) };
   }
   return isDay(last_touch) ? { text: null, day: last_touch } : null;
 }

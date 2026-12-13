@@ -127,7 +127,7 @@ test("Home gets move context from the open Local Deals columns", () => {
             { description: "Call the landlord", due_on: "2026-11-27" },
             { description: "Send the plans" },
           ],
-          last_step: { summary: "Reviewed the plans.", occurred_at: "2026-11-24T15:30:00Z" },
+          last_step: { summary: "Reviewed the plans.", occurred_at: "2026-11-25T02:30:00Z" },
           last_touch: "2026-11-21",
         }),
         deal("prospect", {

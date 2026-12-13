@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
+import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import type { DocLinkRequest } from "../doc-link";
@@ -494,20 +495,22 @@ function PartnerAskCard({
   );
 }
 
-const contactKind = { meeting: "Meeting", call: "Call", email: "Email" } as const;
+function lastContact(text: string | null, day: string | null, today: string, kind: string | null) {
+  const summary = emailTopic(text, []);
+  const when = activityWhen(day, today);
+  const source = [kind, when].filter(Boolean).join(" ");
+  if (!summary) return capitalize(source) || "None on record";
+  return source ? `${summary} (${source})` : summary;
+}
 
-function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>) {
-  const kind = quiet.last_contact_kind && contactKind[quiet.last_contact_kind];
-  const last = quiet.last_contact_on
-    ? [cardDate.format(new Date(quiet.last_contact_on)), kind].filter(Boolean).join(" · ")
-    : "None on record";
+function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>, today: string) {
+  const last = lastContact(quiet.last_contact_summary, quiet.last_contact_on, today, quiet.last_contact_kind);
   const facts = [
     {
       label: "Why reach out",
       value: "The usual check-in date has passed. Ask what has changed since the last update.",
     },
     { label: "Last contact", value: last },
-    { label: "Summary", value: quiet.last_contact_summary },
     { label: "Due", value: due, late: group === "Overdue" },
   ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
   return { facts, openHref: quiet.open_url };
@@ -570,7 +573,7 @@ function moveDealId(move: HomeMove) {
 }
 
 function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
-  if (move.kind === "quiet") return quietRecord(move);
+  if (move.kind === "quiet") return quietRecord(move, today);
   if (move.kind === "prep") return prepRecord(move.prep, headerRecord);
   const item = move.kind === "item" ? move.item : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
@@ -585,7 +588,7 @@ function moveRecord(move: HomeMove, today: string, headerRecord: string | null, 
       facts.push({ label: "Next step", value });
     }
     if (last) {
-      const value = [last.day && moveDay(last.day, today), last.text].filter(Boolean).join(" · ");
+      const value = lastContact(last.text, last.day, today, last.text ? "recorded" : null);
       facts.push({ label: "Last contact", value, clamp: true });
     }
   }

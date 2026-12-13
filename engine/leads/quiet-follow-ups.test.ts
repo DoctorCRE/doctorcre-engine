@@ -259,7 +259,7 @@ test("each row names its latest email, call or meeting and what it said", () =>
 			13,
 			"2026-01-02T12:00:00Z",
 			" \n ",
-			"Lease  timing\nquestion",
+			"Fwd: Re: Lease  timing\nquestion",
 		);
 		await lead(tx, 14);
 		await touch(tx, 14, "2026-01-02T12:00:00Z", "call", null);

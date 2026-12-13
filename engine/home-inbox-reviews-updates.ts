@@ -25,6 +25,7 @@ import { stagePartnerPing } from "./live/partner-ping.ts";
 import { mailReviewId, reviewEmail, reviewStep } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
+import { activityWhen, capitalize } from "./plain-activity.ts";
 import { type Fitted, fitting, isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 
@@ -99,6 +100,7 @@ export type CompletionReview = Omit<DealNotice, "title"> & {
 export async function readCompletionReviews(
 	db: Transaction<DB>,
 	stepIds: string[],
+	today: string,
 ) {
 	const { rows } = await sql<CompletionReview>`
 		with latest as (
@@ -122,20 +124,19 @@ export async function readCompletionReviews(
 	return new Map(
 		rows.map((review) => [
 			review.next_step_id,
-			{ ...review, ...completionReviewText(review) },
+			{ ...review, ...completionReviewText(review, today) },
 		]),
 	);
 }
 
-export function completionReviewText(review: CompletionReview) {
+export function completionReviewText(review: CompletionReview, today: string) {
 	return {
 		title: homeTitle("next_step_done", homeDisplayText(review.deal_name)),
 		why: homeWhy(
-			homeDisplayText(review.evidence) ||
-				homeDisplayText(review.summary) ||
-				(review.happened_at
-					? `The ${review.activity_kind} was recorded on ${homeDate(review.happened_at)}`
-					: null),
+			homeDisplayText(review.evidence) || homeDisplayText(review.summary),
+			review.happened_at && review.activity_kind
+				? `${capitalize(review.activity_kind)} ${activityWhen(review.happened_at, today)}`
+				: null,
 			homeStepText(review.what),
 		),
 	};

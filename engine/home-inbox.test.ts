@@ -355,6 +355,36 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 	});
 });
 
+test("a call step names the matching relationship role only in its caption", async (t) => {
+	const { db, request } = await homeFixture(t);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party_role (party_id, role) values ('${contact}', 'vendor'); commit;`);
+	const response = await request(
+		user,
+		`${path}?view=dashboard&contract=home-inbox.v6`,
+		{ method: "GET" },
+		reader,
+	);
+	const result: unknown = await response.json();
+	assert.ok(
+		isArguments(result) &&
+			isArguments(result.reminders) &&
+			Array.isArray(result.reminders.items),
+	);
+	const card = result.reminders.items
+		.filter(isArguments)
+		.find((item) => item.source_id === followUp);
+	assert.match(String(card?.why), /Call with Vendor yesterday\./);
+	assert.partialDeepStrictEqual(card?.source_activity, {
+		contact: "Dr. Example",
+		quote: "Please send the floor plan.",
+	});
+});
+
 test("the v6 dashboard keeps call follow-ups in Reminders and refuses a contract on the flat list", async () => {
 	const response = await request(
 		user,
@@ -463,7 +493,11 @@ test("v6 Home lists the partner's ten most overdue quiet leads and vendors with 
 	);
 });
 
-test("dashboard shows each copy of a follow-up once and keeps distinct steps apart", async () => {
+test("dashboard shows each copy of a follow-up once and keeps distinct steps apart", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	const viewer = randomUUID();
 	const [maya, sam, lee, pat, otherPat, kim, ana, gus] = Array.from(
 		{ length: 8 },
@@ -566,7 +600,7 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 		});
 	assert.partialDeepStrictEqual(cards.get(visitLead), {
 		title: "Follow up on the Nov 3 meeting",
-		why: "Send the site plan. From meeting. Asked for the site plan.",
+		why: "Send the site plan. Asked for the site plan. Meeting on Nov 3.",
 	});
 	assert.deepEqual(
 		new Set(covers(visitLead)),
@@ -587,6 +621,10 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 });
 
 test("copies share a card only in one Home state and on one record whatever their origin", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	const { db, request } = await homeFixture(t);
 	const viewer = randomUUID();
 	const dee = randomUUID();
@@ -694,7 +732,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 	const [lunchLead] = [deeStep, eveStep].toSorted();
 	assert.partialDeepStrictEqual(card(lunchLead), {
 		title: "Follow up on the Nov 5 meeting",
-		why: "Lunch. From meeting. Raised in the meeting.",
+		why: "Lunch. Raised in the meeting. Meeting on Nov 5.",
 	});
 	assert.deepEqual(covers(lunchLead), new Set([deeStep, eveStep]));
 	for (const single of [fayStep, gilStep, halStep, ivyStep, plainStep])
@@ -823,14 +861,18 @@ test("A long lease reminder keeps both the event and the saved instruction", asy
 	});
 });
 
-test("a call follow-up appears once with its call, deal and evidence", async () => {
+test("a call follow-up appears once with its call, deal and evidence", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	const item = (await inbox()).get(followUp);
 	assert.ok(item);
 	assert.equal(Object.hasOwn(item, "source_ref"), false);
 	assert.partialDeepStrictEqual(item, {
 		item_id: `capture_post_call_action:${followUp}`,
 		title: "Call about suite",
-		why: "Call Dr. Example about the second-floor suite. Call — Dr. Example, Nov 17, 2026. Please send the floor plan.",
+		why: "Call Dr. Example about the second-floor suite. Please send the floor plan. Call with Dr. Example yesterday.",
 		primary_action: "Mark done",
 		kind_label: "Call follow-up",
 		section: "inbox",
@@ -849,10 +891,14 @@ test("a call follow-up appears once with its call, deal and evidence", async () 
 	});
 });
 
-test("a step created by a suggestion keeps the meeting source", async () => {
+test("a step created by a suggestion keeps the meeting source", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	assert.partialDeepStrictEqual((await inbox()).get(proposal), {
 		title: "Check renewal dates on Thursday, Nov 5, 2026",
-		why: "From meeting. The meeting started at Nov 5, 2026, 7:00 PM.",
+		why: "The meeting started at Nov 5, 2026, 7:00 PM. Meeting yesterday.",
 		source_activity: { kind: "meeting", id: meeting },
 	});
 });

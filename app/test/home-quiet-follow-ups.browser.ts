@@ -90,6 +90,9 @@ const quiet = {
 };
 const vendor = {
   ...quiet,
+  last_contact_kind: "email",
+  last_contact_summary: "RE: Fwd: LOI timing",
+  last_contact_on: "2026-11-24",
   subject_type: "vendor",
   subject_id: id(6),
   name: "Demo Surveyor",
@@ -204,7 +207,7 @@ test("a quiet lead's pane shows the last contact, Open record in its header, and
       .locator(".v2-pane-facts dt")
       .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
   );
-  assert.equal(facts["Last contact"], "Sep 14, 2026 · Call");
+  assert.equal(facts["Last contact"], "Talked through a second location (call on Sep 14)");
   assert.match(
     await pane.getByRole("textbox", { name: "Message", exact: true }).inputValue(),
     /Hi Demo Coastal Ortho team,/,
@@ -213,7 +216,6 @@ test("a quiet lead's pane shows the last contact, Open record in its header, and
     (await pane.getByRole("link", { name: "Open in Mail" }).getAttribute("href")) ?? "",
     /^mailto:office@example.test/,
   );
-  assert.equal(facts.Summary, "Talked through a second location");
   assert.equal(facts.Due, undefined, "a nudge has no due date");
 
   const band = pane.locator(".v2-pane-band");
@@ -249,7 +251,8 @@ test("quiet leads and vendors sit under Nudges, never Overdue, and still open", 
   const pane = page.locator(".home-focus-host .v2-pane");
   await pane.getByRole("heading", { name: vendorTitle }).waitFor();
   const labels = await pane.locator(".v2-pane-facts dt").allTextContents();
-  assert.deepEqual(labels, ["Why reach out", "Last contact", "Summary"]);
+  assert.deepEqual(labels, ["Why reach out", "Last contact"]);
+  assert.equal(await pane.getByText("LOI timing (email yesterday)", { exact: true }).count(), 1);
   assert.equal(await pane.getByText(/days? late/).count(), 0);
   assert.equal(await pane.getByRole("link", { name: "Open record" }).getAttribute("href"), vendor.open_url);
 });

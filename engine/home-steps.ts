@@ -8,6 +8,13 @@ import {
 	nameOldRecords,
 	type OldRecordNames,
 } from "./old-record-names.ts";
+import {
+	type ActivityContact,
+	activitySender,
+	activityWhen,
+	capitalize,
+	emailTopic,
+} from "./plain-activity.ts";
 
 const stepMetadata =
 	/\b(?:[CL]-\d+|V-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+|T\s*[-−]\s*\d+\s*(?:days?|weeks?|months?|years?)|loop\s*#\s*\d+)\b/gi;
@@ -91,6 +98,7 @@ type StepEvidence = {
 	set_by: string | null;
 	source_kind: "call" | "email" | "meeting" | null;
 	source_evidence: string | null;
+	source_at: string | null;
 };
 
 function stepInstruction(what: string) {
@@ -247,10 +255,25 @@ function taskCopy(step: HomeStep, names: OldRecordNames) {
 		: { title: first, instruction: full.slice(first.length + 1).trim() };
 }
 
+export type HomeActivity = {
+	today: string;
+	contacts: readonly ActivityContact[];
+};
+
+export function homeContactLabel(
+	name: string | null,
+	{ contacts }: HomeActivity,
+) {
+	return homeDisplayText(
+		activitySender({ sender: null, sender_name: name }, contacts),
+	);
+}
+
 export function homeStepCopy(
 	step: HomeStep,
 	evidence: StepEvidence,
 	names: OldRecordNames,
+	activity: HomeActivity,
 	heading?: string,
 	category?: HomeTaskCategory,
 ) {
@@ -270,28 +293,46 @@ export function homeStepCopy(
 			? null
 			: text;
 	};
+	if (step.call_at) {
+		const contact = homeContactLabel(step.call_contact, activity);
+		const summary =
+			homeDisplayText(evidence.call_quote) ||
+			homeDisplayText(evidence.call_summary);
+		const call = `Call${contact ? ` with ${contact}` : ""} ${activityWhen(step.call_at, activity.today)}`;
+		return {
+			title,
+			why: homeWhy(
+				instruction,
+				extraEvidence(summary),
+				call,
+				summary ? null : "No call details",
+				hold,
+			),
+		};
+	}
 	const setter = homeDisplayText(evidence.set_by);
-	const set = evidence.source_kind
-		? `From ${evidence.source_kind}`
+	const source = evidence.source_kind
+		? [
+				capitalize(evidence.source_kind),
+				activityWhen(evidence.source_at, activity.today),
+			]
+				.filter(Boolean)
+				.join(" ")
 		: setter
 			? `Set by ${setter}`
 			: `Set ${homeDate(evidence.created_at)}`;
-	const contact = homeDisplayText(step.call_contact);
-	const details = step.call_at
-		? homeWhy(
-				`Call${contact ? ` — ${contact}` : ""}, ${homeDate(step.call_at)}`,
-				extraEvidence(
-					homeDisplayText(evidence.call_quote) ||
-						homeDisplayText(evidence.call_summary) ||
-						"No call details",
-				),
-				hold,
-			)
-		: homeWhy(
-				hold || set,
-				extraEvidence(homeDisplayText(evidence.source_evidence)),
-			);
-	return { title, why: homeWhy(instruction, details) };
+	const detail =
+		evidence.source_kind === "email"
+			? emailTopic(evidence.source_evidence, [])
+			: evidence.source_evidence;
+	return {
+		title,
+		why: homeWhy(
+			instruction,
+			extraEvidence(homeDisplayText(detail)),
+			hold || source,
+		),
+	};
 }
 
 const dateLabel = new Intl.DateTimeFormat("en-US", {
