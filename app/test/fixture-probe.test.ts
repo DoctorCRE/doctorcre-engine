@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { ExerciseClock, fixtureProbe } from "./fixture-probe.ts";
 
 test("exercise clock waits for Ready and cancels once at its boundary", () => {
@@ -54,7 +54,7 @@ test("early ready is retained until the caller awaits it", { timeout: 60000 }, a
   assert.equal(await probe.ready, ready);
 });
 
-test("late readiness after Closing is discarded and reaped", { timeout: 60000 }, async (t) => {
+function holdReadiness(t: TestContext) {
   const spawn = cp.spawn;
   let deliverReady: (() => void) | undefined;
   let markHeld: () => void = () => {};
@@ -80,6 +80,17 @@ test("late readiness after Closing is discarded and reaped", { timeout: 60000 },
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
+  return async (probe: ReturnType<typeof fixtureProbe>) => {
+    await probe.started;
+    await Promise.race([held, probe.ready]);
+    assert.equal(Boolean(probe.ownership), false);
+    assert.ok(deliverReady);
+    return deliverReady;
+  };
+}
+
+test("late readiness after Closing is discarded and reaped", { timeout: 60000 }, async (t) => {
+  const held = holdReadiness(t);
   const probe = fixtureProbe({
     server: {
       args: [
@@ -92,13 +103,10 @@ server.listen(0, "127.0.0.1", () => console.log("http://127.0.0.1:" + server.add
     },
   });
   t.after(() => probe.close());
-  await probe.started;
-  await Promise.race([held, probe.ready]);
-  assert.equal(Boolean(probe.ownership), false);
+  const deliverReady = await held(probe);
   const rejection = assert.rejects(probe.ready, /closed/);
   const closed = probe.close();
   await rejection;
-  assert.ok(deliverReady);
   deliverReady();
   await closed;
   await assert.rejects(probe.ready, /closed/);
@@ -112,7 +120,9 @@ server.listen(0, "127.0.0.1", () => console.log("http://127.0.0.1:" + server.add
 test("held readiness cannot expire the exercise budget", { timeout: 60000 }, async (t) => {
   let expire: (() => void) | undefined;
   let armed = 0;
+  const held = holdReadiness(t);
   const probe = fixtureProbe({
+    scenario: "early-ready",
     scheduleExercise: (callback) => {
       armed++;
       expire = callback;
@@ -122,9 +132,10 @@ test("held readiness cannot expire the exercise budget", { timeout: 60000 }, asy
     },
   });
   t.after(() => probe.close());
-  await probe.started;
+  const deliverReady = await held(probe);
   expire?.();
   assert.equal(armed, 0);
+  deliverReady();
   await probe.ready;
   const result = assert.rejects(probe.exercise("timeout"), /exercise timeout/);
   await Promise.resolve();
