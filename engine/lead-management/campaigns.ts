@@ -30,6 +30,7 @@ import {
 	promoteCandidate,
 	sourceEmail,
 	sourceField,
+	trimmed,
 } from "./hub.ts";
 import { type emailChecksSchema, LeadManagementError } from "./ingest.ts";
 
@@ -525,7 +526,7 @@ const candidateAddress = sql`coalesce((select address::text from party_email whe
 // prospectEmail for an enrollment's candidate c or party p, so approval and release read one address.
 const currentRecipient = sql`(
 	select case when address like '%@%' then address else lower(${sourceField(["email", "email_address", "address"])}) end
-	from (select btrim(case when c.id is not null then ${candidateAddress} else ${partyAddress} end) as address) latest
+	from (select ${trimmed(sql`case when c.id is not null then ${candidateAddress} else ${partyAddress} end`)} as address) latest
 )`;
 
 async function loadProspects(

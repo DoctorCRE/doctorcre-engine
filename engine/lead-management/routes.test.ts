@@ -895,8 +895,8 @@ test("a touch never goes to an address the recipient no longer uses", async (t) 
 
 test("a candidate's touch goes to the address its preview read from the source row", async (t) => {
 	const { due } = await approvedCampaign(t, [
-		{ row: { email_address: "Nested@Example.test" } },
-		{ email: " padded@example.test " },
+		{ row: { email_address: "\tNested@Example.test\r\n" } },
+		{ email: " \tpadded@example.test\n" },
 	]);
 	t.mock.timers.enable({
 		apis: ["Date"],

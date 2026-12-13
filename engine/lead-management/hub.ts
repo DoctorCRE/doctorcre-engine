@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	type ActionChannel,
@@ -69,12 +69,19 @@ export type CandidateRow = StoredClassification & {
 
 export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
 
+// Every character String.prototype.trim strips; btrim alone strips only spaces.
+const jsWhitespace =
+	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+export const trimmed = (value: RawBuilder<unknown>) =>
+	sql<string>`btrim(${value}, ${sql.lit(jsWhitespace)})`;
+
 export function sourceField(keys: string[]) {
+	const value = trimmed(sql`facts ->> key`);
 	return sql`(
-		select btrim(facts ->> key)
+		select ${value}
 		from (values (1, c.source_row), (2, c.source_row->'pool'), (3, c.source_row->'row')) source(priority, facts)
 		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
-		where jsonb_typeof(facts -> key) = 'string' and btrim(facts ->> key) <> ''
+		where jsonb_typeof(facts -> key) = 'string' and ${value} <> ''
 		order by source.priority, alias.priority limit 1
 	)`;
 }
@@ -86,7 +93,7 @@ export const sourcePractice = sql`coalesce(
 export const reservoirEmailStatus = sql`coalesce(ch.status, 'unverified')`;
 export const reservoirRows = sql`
 	from candidate c
-	left join candidate_email_check ch on ch.email = btrim(${sourceEmail})
+	left join candidate_email_check ch on ch.email = ${trimmed(sourceEmail)}
 `;
 const activeSequence = sql`exists (
 	select from lead_sequence_enrollment e where e.candidate_id = c.id and e.status = 'active'
@@ -215,7 +222,7 @@ export async function candidates(
 		select c.id, c.name, c.source, c.source_row, c.qualification, c.created_at, c.status, c.reason,
 			c.promoted_party_id, c.estimated_lease_on::text, c.lease_estimate_source, ${classificationColumns},
 			${reservoirEmailStatus} as email_status, ${activeSequence} as in_sequence,
-			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = btrim(${sourceEmail})`)}) h) as enrolled_by
+			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = ${trimmed(sourceEmail)}`)}) h) as enrolled_by
 		${reservoirRows}
 		where c.status = 'unreviewed'
 			${play ? sql`and c.play_category = ${play}` : sql``}
