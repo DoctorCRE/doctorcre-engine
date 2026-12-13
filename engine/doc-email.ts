@@ -19,6 +19,7 @@ import {
 	targetRef,
 	uuid,
 } from "./doc-email-draft.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import { currentProposalGuidance } from "./doc-task-guidance.ts";
 import { findUnfilledTemplateSlots } from "./email-templates/template.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
@@ -64,7 +65,7 @@ const docEmailSkill = z.discriminatedUnion("kind", [
 	}),
 ]);
 export const docEmailContext = docEmailSkill.and(
-	z.object({ email_revision: docEmailRevision }),
+	z.object({ email_revision: docEmailRevision, ...playbookChoiceField }),
 );
 
 export const documentIds = z

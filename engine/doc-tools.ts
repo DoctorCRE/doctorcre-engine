@@ -1816,6 +1816,13 @@ export function registerDocTools(
 		);
 	}
 
+	async function readReplyDeals(db: Transaction<DB>) {
+		if (draft && Object.hasOwn(state.sources, `reply_draft:${draft.id}`))
+			return emailDeals(db, draft.activity_id);
+		const id = state.reply_email;
+		return id && state.exact_mail?.[id] ? emailDeals(db, id) : [];
+	}
+
 	function rememberGuidanceFacts(
 		items: Pick<
 			NonNullable<
@@ -2863,7 +2870,14 @@ export function registerDocTools(
 		({ playbook_id, ...filters }) =>
 			readKnowledge(
 				async (db, { remember, observe }) => {
-					if (filters.deal_id && !canReadDeal(filters.deal_id))
+					if (
+						filters.deal_id &&
+						!canReadDeal(filters.deal_id) &&
+						!(
+							filters.topic === "email_reply" &&
+							(await readReplyDeals(db)).includes(filters.deal_id)
+						)
+					)
 						return { status: "unavailable" };
 					const result = await readDocKnowledge(
 						db,

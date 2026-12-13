@@ -39,9 +39,24 @@ async function forMessage(tx: Tx, id: string, draft: boolean, topic: string) {
 	)
 		return;
 	const deals = await emailDeals(tx, activity);
-	if (deals.length > 1)
-		return { topic, status: "ambiguous", choices: [], guidance: [] };
-	return readTaskGuidance(tx, topic, deals[0]);
+	if (deals.length <= 1) return readTaskGuidance(tx, topic, deals[0]);
+
+	const tasks: Awaited<ReturnType<typeof readTaskGuidance>>[] = [];
+	for (const deal of deals) tasks.push(await readTaskGuidance(tx, topic, deal));
+	const status = ["review", "ambiguous", "stale", "narrow", "missing"].find(
+		(state) => tasks.some((task) => task.status === state),
+	);
+	return {
+		topic,
+		status: status ?? "current",
+		deals: tasks.map(({ deal_id, status }) => ({ deal_id, status })),
+		choices: tasks.flatMap(({ deal_id, choices }) =>
+			choices.map((choice) => ({ ...choice, deal_id })),
+		),
+		guidance: tasks.flatMap(({ deal_id, guidance }) =>
+			guidance.map((item) => ({ ...item, deal_id })),
+		),
+	};
 }
 
 function dealTopic(skill: unknown, workflow: unknown) {
@@ -60,7 +75,7 @@ function dealTopic(skill: unknown, workflow: unknown) {
 	}
 }
 
-async function forTask(tx: Tx, context: unknown) {
+export async function taskGuidance(tx: Tx, context: unknown) {
 	if (!isArguments(context) || !isUuid(context.id)) return;
 	const { kind, id, skill, workflow } = context;
 	if (kind === "lead" && skill === "lead_outreach")
@@ -81,7 +96,7 @@ async function forTask(tx: Tx, context: unknown) {
 
 export async function claimGuidance(tx: Tx, context: unknown) {
 	const standing_guidance = await readDocStandingGuidance(tx);
-	const task_guidance = await forTask(tx, context);
+	const task_guidance = await taskGuidance(tx, context);
 	const packet = {
 		...(standing_guidance.length > 0 && { standing_guidance }),
 		...(task_guidance && { task_guidance }),
@@ -119,7 +134,7 @@ export async function currentProposalGuidance(
 	if (task?.status === "review") return false;
 	if (task?.status === "ambiguous") {
 		// Only the partner's request can name the playbook, and the turn must have
-		// read exactly that revision. Multiple deals need a new subject.
+		// read exactly that revision.
 		const chosen = isArguments(context)
 			? playbookChoice.safeParse(context.playbook_choice).data
 			: undefined;
@@ -131,8 +146,8 @@ export async function currentProposalGuidance(
 			.select(["item_id", "version"])
 			.where("turn_id", "=", turnId)
 			.execute();
-		const selected = task.choices.filter((choice) =>
-			reads.some((read) => same(read, choice)),
+		const selected = reads.filter((read) =>
+			task.choices.some((choice) => same(read, choice)),
 		);
 		const [only] = selected;
 		if (selected.length !== 1 || !only || !same(only, chosen)) return false;

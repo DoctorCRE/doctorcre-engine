@@ -113,6 +113,7 @@ import {
 	discardDocReuse,
 	expireDocTurns,
 	lockDocQueue,
+	readClaimContextAccess,
 	stopDocTurn,
 } from "./doc-queue.ts";
 import {
@@ -140,6 +141,7 @@ import {
 	reserveStandingJob,
 	saveStandingJob,
 } from "./doc-standing-jobs.ts";
+import { taskGuidance } from "./doc-task-guidance.ts";
 import { readTemplateReview } from "./doc-template-review.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
@@ -1011,6 +1013,32 @@ async function ownerIdForProjection(tx: DocTransaction) {
 	return actor.id;
 }
 
+async function playbookChoices(tx: DocTransaction, turn: Turn | undefined) {
+	if (
+		!turn?.context ||
+		turn.second_opinion_of ||
+		!isArguments(turn.answer) ||
+		turn.answer.kind !== "clarification"
+	)
+		return;
+	const access = await readClaimContextAccess(
+		tx,
+		await ownerIdForProjection(tx),
+		turn.context,
+	);
+	if (!access.complete) return;
+	const task = await taskGuidance(tx, turn.context);
+	if (task?.status !== "ambiguous") return;
+	return [
+		...new Map(
+			task.choices.map(({ item_id, version, title }) => [
+				item_id,
+				{ item_id, version, title },
+			]),
+		).values(),
+	];
+}
+
 async function projectTurnContexts<
 	T extends Pick<Turn, "id" | "context" | "answer" | "confirmation">,
 >(
@@ -1352,6 +1380,9 @@ async function reserve(
 		const bound = {
 			kind: ref.kind,
 			id,
+			...(requested?.playbook_choice && {
+				playbook_choice: requested.playbook_choice,
+			}),
 			activity_id,
 			mailbox_user_id,
 			version: revision,
@@ -1914,9 +1945,7 @@ function editedQuestionHash(turn: WaitingAsk, question: string) {
 	// Saved context can be inherited or expanded from a draft reference.
 	const storedContext = withoutKnowledgeDraftContext(turn.context);
 	const draft = draftContext.safeParse(storedContext).data;
-	const context = draft
-		? { kind: draft.kind, id: draft.id, version: draft.version }
-		: storedContext;
+	const context = draft ? draftReference.strip().parse(draft) : storedContext;
 	const explicit = { ...args, context };
 	if (sortedHash(explicit) !== turn.request_hash)
 		throw new Error("Waiting Doc question has inconsistent request arguments");
@@ -2199,6 +2228,8 @@ export function docRoutes() {
 					);
 					const { turns: projectedTurns, clauseDraftComments } =
 						await projectTurnContexts(tx, turns);
+					const latest = projectedTurns.at(-1);
+					const choices = await playbookChoices(tx, latest);
 					return {
 						conversation,
 						child_jobs,
@@ -2214,6 +2245,8 @@ export function docRoutes() {
 								: undefined;
 							return {
 								...projectKnowledgeDraft(turn, compatible),
+								...(turn === latest &&
+									choices && { playbook_choices: choices }),
 								...(approval && { approval }),
 								local_filing_id: filingIds.get(turn.id),
 								...(email_draft && { email_draft }),

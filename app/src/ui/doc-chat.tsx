@@ -628,6 +628,9 @@ const chatTurn = z
         emailSkill,
       ])
       .nullable(),
+    playbook_choices: z
+      .array(z.object({ item_id: z.guid(), version: z.int().positive(), title: z.string() }))
+      .optional(),
     draft_review: draftReview.nullable(),
     state: z.enum(["queued", "working", "waiting", "failed", "answered", "cancelled"]),
     answer: answer.nullable(),
@@ -745,13 +748,14 @@ type ProposalDraft = z.infer<typeof proposalDraft>;
 type DraftField = "doc-question" | "doc-proposal" | "doc-second-opinion" | "doc-email-action" | "doc-child-retry";
 type Ask = Pick<Turn, "question" | "idempotency_key"> & {
   conversation_id?: string;
-  context?:
+  context?: (
     | z.infer<typeof recordContext>
     | EmailQuoteAsk
     | z.infer<typeof draftRequest>
     | z.infer<typeof skillContext>
     | z.infer<typeof outreachContext>
-    | z.infer<typeof emailRevisionContext>;
+    | z.infer<typeof emailRevisionContext>
+  ) & { playbook_choice?: { item_id: string; version: number } };
 };
 type QuestionFile = { id: string; file: File };
 type AskAttempt = { ask: Ask; files?: readonly File[] };
@@ -5382,6 +5386,15 @@ function DocChat() {
   );
   const { view, setView, failed: viewFailed } = chatView;
   const latest = turns.at(-1);
+  const playbookPicker = useRef<HTMLSelectElement>(null);
+  const playbookTask =
+    latest?.playbook_choices?.length && latest.context && !quickAction && !firstPick && !emailRevision
+      ? latest.context.kind === "reply_draft"
+        ? draftRequest.parse(latest.context)
+        : "workflow" in latest.context || "skill" in latest.context
+          ? latest.context
+          : undefined
+      : undefined;
   const latestQuestion = latest?.second_opinion_of ? turns.filter((turn) => !turn.second_opinion_of).at(-1) : latest;
   const comparedTurns = new Set(
     turns.flatMap((turn) => (turn.second_opinion_of && turn.state === "answered" ? [turn.second_opinion_of] : [])),
@@ -6470,6 +6483,9 @@ function DocChat() {
     if (!canSend) return;
     recall.current = null;
     askToNotifyAnswers();
+    const selected = latest?.playbook_choices?.find(
+      ({ item_id, version }) => playbookPicker.current?.value === `${item_id}:${version}`,
+    );
     const context: Ask["context"] =
       workflowContext ??
       emailRevision?.context ??
@@ -6478,7 +6494,7 @@ function DocChat() {
         ? { ...filingRecord, documents }
         : pickedRecords.length === 2
           ? { kind: "comparison", records: [pickedRecords[0].ref, pickedRecords[1].ref] }
-          : (firstPick?.ref ?? (!id ? initialContext : undefined)));
+          : (firstPick?.ref ?? playbookTask ?? (!id ? initialContext : undefined)));
     const askQuestion = question.trim().length > 0 ? question : "Review this quoted email.";
     send(
       {
@@ -6486,7 +6502,11 @@ function DocChat() {
           question: askQuestion,
           idempotency_key: crypto.randomUUID(),
           ...(id && !(workflowContext && "skill" in workflowContext) && { conversation_id: id }),
-          ...(context && { context }),
+          ...(context && {
+            context: selected
+              ? { ...context, playbook_choice: { item_id: selected.item_id, version: selected.version } }
+              : context,
+          }),
         },
         files: questionFiles.map(({ file }) => file),
       },
@@ -7171,6 +7191,26 @@ function DocChat() {
                   Cancel revision
                 </button>
               </fieldset>
+            )}
+            {playbookTask && latest && (
+              <label className="doc-chat__record-chips">
+                Playbook
+                <select
+                  key={latest.id}
+                  ref={playbookPicker}
+                  disabled={!!pendingAsk}
+                  onChange={(event) => {
+                    if (event.currentTarget.value && !question.trim()) writeQuestion("Use the selected playbook.");
+                  }}
+                >
+                  <option value="">Choose a playbook</option>
+                  {latest.playbook_choices?.map(({ item_id, version, title }) => (
+                    <option key={item_id} value={`${item_id}:${version}`}>
+                      {title} (v{version})
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
             {quickActions.menu}
             <label className="sr-only" htmlFor="docQuestion">
