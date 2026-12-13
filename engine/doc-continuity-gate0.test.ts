@@ -404,6 +404,7 @@ test("Link authorizes one same-claim cold retry only before prompt or MCP tool u
 		);
 	const before = await load();
 	assert.equal((await result(otherLink.credential, id, retry)).status, 404);
+	assert.equal((await result(credential, id, retry, "6")).status, 404);
 	assert.equal(
 		(await result(credential, id, { ...retry, native_session_id: "wrong" }))
 			.status,
@@ -423,6 +424,27 @@ test("Link authorizes one same-claim cold retry only before prompt or MCP tool u
 	const consulted = await resumeClaim();
 	await tool(send(credential, consulted), "validate_answer", answer([]));
 	assert.equal((await result(credential, consulted, retry)).status, 404);
+});
+
+test("a native turn claimed before the prompt update can finish only on its original boundary", async () => {
+	const { credential } = await issue(owner);
+	const id = await continuityClaim({ credential });
+	await db.query(
+		`update doc_turn set claim_state = jsonb_set(claim_state, '{continuity,native,prompt_boundary}', '"6"') where claim_id = $1`,
+		[id],
+	);
+	assert.equal(
+		(await result(credential, id, { kind: "started" }, "6")).status,
+		204,
+	);
+	const completion = {
+		kind: "answered",
+		provider: "codex",
+		native_session_id: randomUUID(),
+		answer: answer([]),
+	};
+	assert.equal((await result(credential, id, completion)).status, 422);
+	assert.equal((await result(credential, id, completion, "6")).status, 204);
 });
 
 test("a Link without continuity capability receives the legacy claim shape at the current boundary", async () => {
@@ -516,6 +538,7 @@ test("an older Link gets fresh authorized history and the current boundary can r
 		return response.json<{
 			claim_id: string;
 			mode?: string;
+			ephemeral?: boolean;
 			history?: unknown;
 			native_session_id?: string;
 		}>();
@@ -549,10 +572,25 @@ test("an older Link gets fresh authorized history and the current boundary can r
 
 	await queue(3);
 	const currentWork = `${legacyWork}, continuity`;
+	const previous = await poll("6", currentWork);
+	assert.equal(previous.mode, "fresh");
+	assert.equal(previous.ephemeral, true);
+	assert.equal(previous.native_session_id, undefined);
+	assert.equal(
+		(await result(credential, previous.claim_id, { kind: "started" }, "6"))
+			.status,
+		204,
+	);
+	assert.equal(
+		(await result(credential, previous.claim_id, settle, "6")).status,
+		204,
+	);
+	await queue(4);
 	const current = await poll(docLinkPromptBoundary, currentWork);
 	assert.equal(current.mode, "fresh");
 	assert.deepEqual(current.history, [
 		{ question: "Earlier question", answer: earlier },
+		{ question: "Synthetic question", answer: earlier },
 		{ question: "Synthetic question", answer: earlier },
 	]);
 	const native_session_id = randomUUID();
@@ -569,7 +607,7 @@ test("an older Link gets fresh authorized history and the current boundary can r
 		).status,
 		204,
 	);
-	await queue(4);
+	await queue(5);
 	const resumed = await poll(docLinkPromptBoundary, currentWork);
 	assert.equal(resumed.mode, "resume");
 	assert.equal(resumed.native_session_id, native_session_id);

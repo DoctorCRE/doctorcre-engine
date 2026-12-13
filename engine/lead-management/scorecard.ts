@@ -11,7 +11,8 @@ const counts = sql`
 		'enrolled', count(*) filter (where event = 'enrolled'),
 		'sent', count(*) filter (where event = 'sent'),
 		'replied', count(*) filter (where event in ('reply', 'opt_out')),
-		'positive', count(*) filter (where event = 'reply'),
+		-- Reserved v1 count. Stopping a sequence does not establish interest.
+		'positive', 0,
 		'bounced', count(*) filter (where event = 'bounce'),
 		'promoted', count(*) filter (where event = 'promotion'),
 		'deals_opened', count(distinct deal_id)

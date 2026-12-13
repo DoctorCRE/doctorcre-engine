@@ -67,6 +67,25 @@ type PlaybookProgress = {
 	evidence: string | null;
 	skip_reason: string | null;
 };
+export type RepresentationFile = {
+	document_id: string;
+	name: string;
+	version: number;
+};
+export type RepresentationAgreement =
+	| { status: "none" }
+	| { status: "sent"; sent: RepresentationFile }
+	| { status: "executed"; signed: RepresentationFile }
+	| {
+			status: "replacement_sent";
+			signed: RepresentationFile;
+			sent: RepresentationFile;
+	  };
+export type PlaybookRepresentation = {
+	agreement: RepresentationAgreement;
+	skip_reason: string | null;
+	outreach: "clear" | "unconfirmed";
+};
 export type PlaybookDeal = {
 	id: string;
 	name: string;
@@ -76,6 +95,7 @@ export type PlaybookDeal = {
 	phase: PlaybookPhase | null;
 	workflow: { id: string; version: number } | null;
 	next_todo_key: string | null;
+	representation: PlaybookRepresentation;
 	progress: Record<string, PlaybookProgress>;
 	move: { from: string | null; seen_change_id: number; today: string } | null;
 	advisories: {

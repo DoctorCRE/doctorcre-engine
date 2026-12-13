@@ -1975,7 +1975,7 @@ for (const width of [1440, 390]) {
     await open.waitFor();
     await settles(async () => {
       assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 4),
-        ['Manage', 'Client view', 'Copy client link', 'View as Example Contact (opens in a new tab)']);
+        ['Manage', 'Shared items', 'Copy client link', 'View as Example Contact (opens in a new tab)']);
     });
     await page.route('http://127.0.0.1:4682/api/state', route => route.fulfill({ json: { state: 'idle' } }));
     await page.getByRole('button', { name: /account and settings/i }).click();

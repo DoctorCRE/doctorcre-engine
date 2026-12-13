@@ -16,7 +16,11 @@ import {
 	OUTREACH_HARD_CAP,
 	OUTREACH_WEEK1_CAP,
 } from "../../shared/lead-management.ts";
+import { linkActivity } from "../activity/next-record.ts";
+import { contactHolds, heldEmails } from "../contact-holds.ts";
+import { beforeEmailHistory } from "../leads/email-history.ts";
 import type { DB } from "../next-database.d.ts";
+import { ACTING_USER } from "../next-save.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -72,6 +76,18 @@ function wallTime(timeZone: string) {
 }
 
 const calendarDay = (wall: number) => Math.floor(wall / DAY) * DAY;
+const centralWallTime = wallTime(CENTRAL);
+
+function inOutreachWindow(at: Date) {
+	const local = centralWallTime(at.getTime());
+	const weekday = new Date(local).getUTCDay();
+	const minute = (local - calendarDay(local)) / MINUTE;
+	return (
+		weekday > 0 &&
+		weekday < 6 &&
+		WINDOWS.some(([start, end]) => minute >= start && minute <= end)
+	);
+}
 
 function jitter(key: string) {
 	const width = OUTREACH_GAP_MAX_MINUTES - OUTREACH_GAP_MIN_MINUTES + 1;
@@ -400,9 +416,7 @@ async function eligibility(
 ) {
 	const { rows } = await sql<RecipientCheck>`
 		select e.email, coalesce(ch.status, 'unverified') as status, ch.provider,
-			exists (select from party_email a join active_do_not_contact d on d.party_id = a.party_id where a.address = e.email)
-				or exists (select from lead_sequence_enrollment optout where optout.recipient_email = e.email and optout.status = 'stopped_dnc')
-				or exists (select from candidate c where ${sourceEmail} = e.email and c.status = 'suppressed' and c.reason = 'do_not_contact') as dnc,
+			e.email in (${heldEmails(recipients)}) as dnc,
 			exists (select from lead_sequence_enrollment a where a.recipient_email = e.email and a.status = 'active'
 				and a.batch_id is distinct from ${batch ?? null}::uuid) as active
 		from unnest(${recipients}::text[]) as e(email)
@@ -734,13 +748,7 @@ export async function enrollCampaign(
 
 type EnrollmentTransition = {
 	enrollment_id: string;
-	status:
-		| "active"
-		| "completed"
-		| "stopped_reply"
-		| "stopped_bounce"
-		| "stopped_dnc"
-		| "stopped_manual";
+	status: "active" | "completed" | StopStatus | "stopped_manual";
 	stop_reason?: string | null;
 	stopped_at?: string;
 	approved_by_user_id?: string | null;
@@ -1004,29 +1012,33 @@ export async function dueOutreach(
 		schema_version: LEAD_OUTREACH_DUE_VERSION,
 		sends: [],
 	} satisfies LeadOutreachDue;
-	if (control.paused || !control.daily_cap) return empty;
+	const now = new Date();
+	if (control.paused || !control.daily_cap || !inOutreachWindow(now))
+		return empty;
+	const at = sql`${now.toISOString()}::timestamptz`;
+	const gapCutoff = new Date(
+		now.getTime() - OUTREACH_GAP_MIN_MINUTES * MINUTE,
+	).toISOString();
 	const { rows } = await sql<LeadOutreachDue["sends"][number]>`
 		with capacity as (
-			select greatest(0, ${control.daily_cap} - count(*)) as available
-			from lead_outreach_send where owner_user_id = ${owner} and sent_at >= ${today} and sent_at < ${tomorrow}
+			select case when max(sent_at) > ${gapCutoff}::timestamptz then 0
+				else greatest(0, ${control.daily_cap} - count(*)) end as available
+			from lead_outreach_send where owner_user_id = ${owner}
+				and sent_at >= date_trunc('day', ${at}, ${CENTRAL})
+				and sent_at < (((${at} at time zone ${CENTRAL})::date + 1)::timestamp at time zone ${CENTRAL})
 		)
 		select s.id, s.enrollment_id, s.step_order, s.owner_user_id, s.recipient_email,
 			s.subject, s.body, s.scheduled_for, s.body_sha256
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
 		join candidate_email_check ch on ch.email = s.recipient_email
-		where s.owner_user_id = ${owner} and s.scheduled_for <= now() and s.status in ('queued', 'dispatched')
+		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
 			and e.status = 'active' and ch.status = 'verified' and ch.provider = any(${paidProviders}::text[])
 			and not exists (select from candidate c where c.id = e.candidate_id and c.status in ('declined', 'suppressed'))
 			and not exists (
 				select from lead_outreach_send p where p.enrollment_id = s.enrollment_id
 				and p.step_order < s.step_order and p.status in ('queued', 'dispatched')
 			)
-			and not exists (select from lead_sequence_enrollment optout where optout.recipient_email = s.recipient_email
-				and optout.status = 'stopped_dnc')
-			and not exists (select from party_email p join active_do_not_contact d on d.party_id = p.party_id
-				where p.address = s.recipient_email)
-			and not exists (select from candidate c where ${sourceEmail} = s.recipient_email
-				and c.status = 'suppressed' and c.reason = 'do_not_contact')
+			and not exists (select from (${contactHolds}) h where h.address = s.recipient_email)
 		order by s.scheduled_for, s.id limit (select least(available, ${limit}) from capacity)
 	`.execute(tx);
 	return {
@@ -1177,7 +1189,7 @@ async function finishEnrollmentSend(
 	}
 }
 
-type StopStatus = "stopped_reply" | "stopped_bounce" | "stopped_dnc";
+type StopStatus = "paused" | "stopped_reply" | "stopped_bounce" | "stopped_dnc";
 
 async function stopEnrollments(
 	tx: Transaction<DB>,
@@ -1195,9 +1207,10 @@ async function stopEnrollments(
 			stop_reason: reason,
 			...(stoppedAt && { stopped_at: stoppedAt }),
 		})),
-		["active", "completed"],
+		["active", "completed", "paused"],
 	);
 	await cancelQueuedSends(tx, stopped, reason, keepSendIds);
+	return stopped;
 }
 
 async function cancelQueuedSends(
@@ -1255,46 +1268,102 @@ type Incoming = {
 	happened_at: string;
 };
 
-export function outreachResponse({ sender, subject, authored }: Incoming) {
-	const isBounce =
-		/^(?:mailer-daemon|postmaster)(?:[+._-][^@]*)?@/i.test(sender) ||
-		/^(?:undeliverable|mail delivery (?:failed|subsystem)|delivery status notification|returned mail)\b/i.test(
-			subject,
-		) ||
-		/^\s*(?:smtp\s+)?550\s+5\.1\.1\b/im.test(authored);
-	if (isBounce) {
-		const labeled = [
-			...authored.matchAll(
-				/(?:final-recipient:\s*(?:rfc822;\s*)?|original-recipient:\s*(?:rfc822;\s*)?|recipient address:\s*)<?([^\s<>;,]+@[^\s<>;,]+)/gi,
-			),
-		];
-		const addresses = labeled.length
-			? labeled.map((match) => match[1] ?? "")
-			: [
-					...authored.matchAll(
-						/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi,
-					),
-				].map((match) => match[0]);
-		const recipients = [
-			...new Set(addresses.map((email) => email.toLowerCase())),
-		].slice(0, 50);
-		return { kind: "stopped_bounce", recipients } as const;
+const finalRecipient = /^[ \t]*(?:final-recipient|recipient address):/im;
+const originalRecipient = /^[ \t]*original-recipient:/im;
+
+function noticeRecipients(body: string, sender: string) {
+	const address =
+		/\byour message to\s+<?([^\s<>;,@]+@[^\s<>;,@]+)>?\s+couldn['’]t be delivered/i.exec(
+			body,
+		)?.[1] ??
+		/\byour message wasn['’]t delivered to\s+<?([^\s<>;,@]+@[\w.-]+[\w-])>?(?=[.,]?(?:\s|$))/i.exec(
+			body,
+		)?.[1];
+	if (address) {
+		const email = address.toLowerCase();
+		return email === sender ? [] : [email];
 	}
+	const block = body.split(
+		/^[ \t]*delivery has failed to these recipients or groups:/im,
+		2,
+	)[1];
+	if (!block) return [];
+	const recipients = new Set<string>();
+	for (const line of block.trimStart().split(/\r?\n/)) {
+		const email = /^<?([^\s<>;,@]+@[^\s<>;,@]+)>?$/
+			.exec(line.trim())?.[1]
+			?.toLowerCase();
+		if (!email) break;
+		if (email !== sender) recipients.add(email);
+		if (recipients.size === 50) break;
+	}
+	return [...recipients];
+}
+
+function failedRecipients(body: string, sender: string) {
+	const recipients = new Set<string>();
+	for (const block of body.split(/\r?\n[ \t]*\r?\n/)) {
+		const label = finalRecipient.test(block)
+			? finalRecipient
+			: originalRecipient;
+		for (const report of block.split(label).slice(1)) {
+			const action = /^[ \t]*Action:[ \t]*(\w+)/im.exec(report)?.[1];
+			if (action && action.toLowerCase() !== "failed") continue;
+			if (/^[ \t]*Status:[ \t]*[24]\./im.test(report)) continue;
+			const email =
+				/^[ \t]*(?:rfc822;[ \t]*)?<?([^\s<>;,@]+@[^\s<>;,@]+)>?[ \t]*(?:[\r\n]|$)/i
+					.exec(report)?.[1]
+					?.toLowerCase();
+			if (email && email !== sender) recipients.add(email);
+			if (recipients.size === 50) return [...recipients];
+		}
+	}
+	return [...recipients];
+}
+
+const automaticReply =
+	/\b(?:auto(?:matic|mated)?[- ]?(?:reply|response|message)|out[- ]of[- ](?:the[- ])?office|away from (?:the )?office|on vacation|vacation (?:reply|response|notice))\b/i;
+const automaticHeader =
+	/^(?:auto-submitted:\s*auto-(?:replied|generated)|x-auto(?:reply|respond):)/im;
+const optOutCommand =
+	/(?:^|[\r\n])\s*(?:unsubscribe\b|stop(?:[.!?]|$|\s+(?:sending|emailing|contacting|all)\b)|remove me\b|not interested\b)|\b(?:please (?:unsubscribe|remove) me|stop (?:emailing|contacting) me|(?:am|i'm) not interested)\b/im;
+
+export function outreachResponse({ sender, subject, authored }: Incoming) {
+	const from = sender.toLowerCase();
+	const body = beforeEmailHistory(authored).trim();
+	const title = subject.trim().replace(/^(?:re:\s*)+/i, "");
+	const daemon =
+		/^(?:(?:mailer-daemon|postmaster)(?:[+._-][^@]*)?|microsoftexchange[0-9a-f]+)@/i.test(
+			from,
+		);
+	const isBounce =
+		daemon ||
+		/^(?:undeliverable|mail delivery (?:failed|subsystem)|delivery status notification|returned mail)\b/i.test(
+			title,
+		) ||
+		/^\s*(?:smtp\s+)?550\s+5\.1\.1\b/im.test(body);
+	if (isBounce) {
+		const recipients =
+			daemon && !finalRecipient.test(body) && !originalRecipient.test(body)
+				? noticeRecipients(body, from)
+				: failedRecipients(body, from);
+		if (recipients.length)
+			return { kind: "stopped_bounce", recipients } as const;
+	}
+	const recipients = [from];
+	if (optOutCommand.test(body) || optOutCommand.test(title))
+		return { kind: "stopped_dnc", recipients } as const;
 	if (
-		/^(?:automatic reply|auto(?:matic)?[- ]reply|out of (?:the )?office)\b/i.test(
-			subject,
-		)
+		!body ||
+		isBounce ||
+		/^vacation\b/i.test(title) ||
+		/\booo\b/i.test(title) ||
+		automaticReply.test(title) ||
+		automaticReply.test(body) ||
+		automaticHeader.test(body)
 	)
-		return null;
-	const command =
-		/(?:^|[\r\n])\s*(?:unsubscribe\b|stop(?:[.!?]|$|\s+(?:sending|emailing|contacting|all)\b)|remove me\b|not interested\b)|\b(?:please (?:unsubscribe|remove) me|stop (?:emailing|contacting) me|(?:am|i'm) not interested)\b/i;
-	const optOut =
-		command.test(authored) ||
-		command.test(subject.replace(/^(?:re:\s*)+/i, ""));
-	return {
-		kind: optOut ? "stopped_dnc" : "stopped_reply",
-		recipients: [sender.toLowerCase()],
-	} as const;
+		return { kind: "paused", recipients } as const;
+	return { kind: "stopped_reply", recipients } as const;
 }
 
 async function recordBounces(
@@ -1350,19 +1419,59 @@ function matchingResponses(
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
 		left join candidate c on c.id = e.candidate_id
 		where s.owner_user_id = ${owner} and s.recipient_email = any(${recipients}::text[])
-			and e.status in ('active', 'completed') and (
+			and e.status in ('active', 'completed', 'paused') and (
 				${
 					receiptSendId
 						? sql`s.id = ${receiptSendId} and s.status = 'sent'`
 						: sql`
 				(s.status = 'sent' and s.sent_at <= ${happenedAt}::timestamptz)
-				or (s.status = 'queued' and e.status = 'active' and s.scheduled_for between
+				or (s.status = 'queued' and e.status in ('active', 'paused') and s.scheduled_for between
 					${happenedAt}::timestamptz - interval '24 hours' and ${happenedAt}::timestamptz + interval '5 minutes')
 				`
 				}
 			)
 		order by s.recipient_email, coalesce(s.sent_at, s.scheduled_for) desc, s.id limit 50
 	`.execute(tx);
+}
+
+async function asOutreachJob<Result>(
+	tx: Transaction<DB>,
+	run: () => Promise<Result>,
+) {
+	const {
+		rows: [stamp],
+	} = await sql<{ previous: string | null }>`
+		select current_setting('engine.job', true) as previous
+	`.execute(tx);
+	await sql`select set_config('engine.job', 'lead_outreach', true)`.execute(tx);
+	const result = await run();
+	await sql`select set_config('engine.job', ${stamp?.previous ?? ""}, true)`.execute(
+		tx,
+	);
+	return result;
+}
+
+export async function engageOutreachReply(
+	tx: Transaction<DB>,
+	partyId: string,
+	activityId: string,
+) {
+	await asOutreachJob(tx, () =>
+		sql`
+			insert into lead_stage_move (party_id, from_stage, to_stage, activity_id, evidence_ref, strength, reason)
+			select r.party_id, r.stage, 'engaged', ${activityId}, ${`activity:${activityId}`}, 'strong', 'Replied to outreach.'
+			from party_role r
+			where r.party_id = ${partyId} and r.role = 'lead'
+				and r.stage in ('new', 'qualified', 'outreach_active')
+				and (r.owner_user_id is null or r.owner_user_id = ${ACTING_USER})
+				and r.lead_client_id is null
+				and not exists (select from active_do_not_contact where party_id = r.party_id)
+				and not exists (select from party_role where party_id = r.party_id and role = 'client')
+				and not exists (select from deal_party where party_id = r.party_id and role in ('client', 'client_contact'))
+			for no key update of r
+			on conflict (party_id, from_stage, to_stage, activity_id) do nothing
+		`.execute(tx),
+	);
 }
 
 async function applyOutreachResponse(
@@ -1372,48 +1481,40 @@ async function applyOutreachResponse(
 	status: StopStatus,
 	happenedAt: string,
 ) {
-	if (!rows.length) return null;
-	const stamp =
-		(
-			await sql<{ previous: string }>`
-		select current_setting('engine.job', true) as previous
-	`.execute(tx)
-		).rows[0]?.previous ?? "";
-	await sql`select set_config('engine.job', 'lead_outreach', true)`.execute(tx);
-	await stopEnrollments(
-		tx,
-		rows.map(({ enrollment_id }) => enrollment_id),
-		status,
-		status,
-		rows.map(({ send_id }) => send_id),
-		happenedAt,
-	);
-	let partyId = rows[0]?.party_id ?? null;
-	if (status === "stopped_bounce") {
-		await recordBounces(tx, owner, rows, happenedAt);
-	} else if (status === "stopped_reply") {
-		const reply = rows[0];
-		if (reply?.candidate_id && !reply.party_id) {
-			const candidate = await candidateById(tx, reply.candidate_id, true);
-			if (
-				candidate &&
-				(candidate.status === "unreviewed" || candidate.status === "promoted")
-			) {
-				const promoted = await promoteCandidate(tx, {
-					id: candidate.id,
-					owner,
-					stage: "engaged",
-				});
-				partyId = promoted.party_id;
-				await sql`update lead_sequence_enrollment set party_id = ${partyId}
-					where id = ${reply.enrollment_id} and status = 'stopped_reply' and party_id is null`.execute(
-					tx,
-				);
+	const [match] = rows;
+	if (!match) return null;
+	return asOutreachJob(tx, async () => {
+		const stopped = await stopEnrollments(
+			tx,
+			rows.map(({ enrollment_id }) => enrollment_id),
+			status,
+			status === "paused" ? "unconfirmed_reply" : status,
+			rows.map(({ send_id }) => send_id),
+			happenedAt,
+		);
+		let partyId = match.party_id;
+		if (status === "stopped_bounce") {
+			await recordBounces(tx, owner, rows, happenedAt);
+		} else if (status === "stopped_reply") {
+			if (!stopped.includes(match.enrollment_id)) return null;
+			if (!partyId && match.candidate_id) {
+				const candidate = await candidateById(tx, match.candidate_id, true);
+				if (candidate?.promoted_party_id) partyId = candidate.promoted_party_id;
+				else if (candidate?.status === "unreviewed")
+					partyId = (
+						await promoteCandidate(tx, {
+							id: candidate.id,
+							owner,
+							stage: "engaged",
+						})
+					).party_id;
 			}
+			if (partyId)
+				await sql`update lead_sequence_enrollment set party_id = ${partyId}
+					where id = ${match.enrollment_id} and party_id is null`.execute(tx);
 		}
-	}
-	await sql`select set_config('engine.job', ${stamp}, true)`.execute(tx);
-	return { status, party_id: partyId };
+		return { status, party_id: partyId };
+	});
 }
 
 async function scanRecentResponses(
@@ -1423,33 +1524,42 @@ async function scanRecentResponses(
 	recipient: string,
 	sentAt: string,
 ) {
-	const { rows } = await sql<Incoming>`
-		select e.sender, e.subject, coalesce(e.authored, e.body) as authored, a.happened_at
+	const { rows } = await sql<Incoming & { activity_id: string }>`
+		select e.activity_id, e.sender, e.subject, coalesce(e.authored, e.body) as authored, a.happened_at
 		from email_mailbox m join email e on e.activity_id = m.activity_id
 		join activity a on a.id = e.activity_id
 		where m.user_id = ${owner} and a.happened_at >= ${sentAt}::timestamptz - interval '5 minutes'
 			and (e.sender = ${recipient} or strpos(lower(coalesce(e.authored, e.body)), ${recipient}) > 0)
 		order by a.happened_at desc, a.id desc limit 20
 	`.execute(tx);
-	for (const mail of rows) {
-		const response = outreachResponse(mail);
-		if (!response?.recipients.includes(recipient)) continue;
-		const { rows: matches } = await matchingResponses(
-			tx,
-			owner,
-			[recipient],
-			mail.happened_at,
-			sendId,
-		);
-		return applyOutreachResponse(
-			tx,
-			owner,
-			matches,
-			response.kind,
-			mail.happened_at,
-		);
+	const recipientMail = rows
+		.map((mail) => ({ mail, ...outreachResponse(mail) }))
+		.filter(({ recipients }) => recipients.includes(recipient));
+	const response =
+		recipientMail.find(({ kind }) => kind === "stopped_dnc") ??
+		recipientMail.find(({ kind }) => kind !== "paused") ??
+		recipientMail[0];
+	if (!response) return null;
+	const { mail } = response;
+	const { rows: matches } = await matchingResponses(
+		tx,
+		owner,
+		[recipient],
+		mail.happened_at,
+		sendId,
+	);
+	const stopped = await applyOutreachResponse(
+		tx,
+		owner,
+		matches,
+		response.kind,
+		mail.happened_at,
+	);
+	if (stopped?.status === "stopped_reply" && stopped.party_id) {
+		await linkActivity(tx, mail.activity_id, [{ party_id: stopped.party_id }]);
+		await engageOutreachReply(tx, stopped.party_id, mail.activity_id);
 	}
-	return null;
+	return stopped;
 }
 
 export async function stopOutreachOnReplyOrBounce(
@@ -1457,7 +1567,6 @@ export async function stopOutreachOnReplyOrBounce(
 	mail: Incoming,
 ) {
 	const response = outreachResponse(mail);
-	if (!response?.recipients.length) return null;
 	const {
 		rows: [mailbox],
 	} = await sql<{ id: string }>`

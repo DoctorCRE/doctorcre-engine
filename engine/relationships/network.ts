@@ -110,8 +110,8 @@ const held = (node: RelationshipNode, today: string) =>
 		node.contact_state !== "active" &&
 		(!node.contact_state_until || node.contact_state_until >= today));
 
-const samePair = (a: RelationshipEdge, b: RelationshipEdge) =>
-	(a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from);
+const unorderedPair = ({ from, to }: RelationshipEdge) =>
+	JSON.stringify(to < from ? [to, from] : [from, to]);
 
 const SYMMETRIC = new Set(["knows", "works_with"]);
 
@@ -164,6 +164,11 @@ export function projectNetwork(
 	const today = observed_at.slice(0, 10);
 	const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
 	const edges = mergeEdges(snapshot.edges);
+	const introducedPairs = new Set<string>();
+	for (const edge of edges) {
+		if (INTRODUCED.includes(edge.kind))
+			introducedPairs.add(unorderedPair(edge));
+	}
 	const free = (id: string) => {
 		const node = nodes.get(id);
 		return node !== undefined && !held(node, today);
@@ -176,9 +181,7 @@ export function projectNetwork(
 				free(edge.from) &&
 				free(edge.to) &&
 				(edge.via === null || free(edge.via)) &&
-				!edges.some(
-					(other) => INTRODUCED.includes(other.kind) && samePair(edge, other),
-				),
+				!introducedPairs.has(unorderedPair(edge)),
 		)
 		// The old Worker's localeCompare, which is not byte order.
 		.sort(

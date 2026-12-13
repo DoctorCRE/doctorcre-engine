@@ -104,8 +104,8 @@ test('natural CLI release ancestry and deadline exit matrix', async t => {
   const unrelated = git(['commit-tree',tree,'-m','unrelated']);
   git(['update-ref','refs/remotes/origin/main',descendant]);
   await mkdir(resolve(root,'bin'));
-  const slowPid = resolve(root,'slow-git.pid');
-  await writeFile(resolve(root,'bin/git'), `#!/bin/sh\nif [ "$PROOF_SLOW_GIT" = 1 ]; then printf '%s' "$$" > '${slowPid}'; read -r line; exit 1; fi\nexec /usr/bin/git -C '${root}' "$@"\n`);
+  const slowPids = resolve(root,'slow-git.pids');
+  await writeFile(resolve(root,'bin/git'), `#!/bin/sh\nif [ "$PROOF_SLOW_GIT" = 1 ]; then echo "$$" >> '${slowPids}'; read -r line; exit 1; fi\nexec /usr/bin/git -C '${root}' "$@"\n`);
   await chmod(resolve(root,'bin/git'),0o755);
   let release = equal, mode = 'pass';
   const assets = await proofAssetSnapshot();
@@ -138,8 +138,17 @@ test('natural CLI release ancestry and deadline exit matrix', async t => {
   await page.locator('.answer-table tbody tr').first().waitFor();
   const runNatural = async (options = {}) => {
     await prepare();
+    const proofTimeoutMs = options.timeout ?? 10000;
+    const startupAndCleanupMs = 5000;
     return new Promise((resolve,reject) => {
-      const child = spawn(process.execPath,['scripts/prove-answer-table-sourced-csv-download.mjs','--origin',origin,...(options.defaultCommit ? [] : ['--commit',equal]),'--timeout-ms',String(options.timeout || 10000),...(options.noSession ? [] : ['--cdp-url',contextFixture.endpoint])],{env:{...process.env,PATH:`${root}/bin:${process.env.PATH}`,PROOF_SLOW_GIT:options.slow ? '1' : '0'}, ...(options.slow ? { timeout: 2000, killSignal: 'SIGKILL' } : {})});
+      const child = spawn(process.execPath, [
+        'scripts/prove-answer-table-sourced-csv-download.mjs','--origin',origin,
+        ...(options.defaultCommit ? [] : ['--commit',equal]),'--timeout-ms',String(proofTimeoutMs),
+        ...(options.noSession ? [] : ['--cdp-url',contextFixture.endpoint]),
+      ], {
+        env:{...process.env,PATH:`${root}/bin:${process.env.PATH}`,PROOF_SLOW_GIT:options.slow ? '1' : '0'},
+        ...(options.slow ? { timeout: proofTimeoutMs + startupAndCleanupMs, killSignal: 'SIGKILL' } : {}),
+      });
       let output = '';
       child.stdout.on('data',data=>output+=data);
       child.on('error',reject);
@@ -180,7 +189,10 @@ test('natural CLI release ancestry and deadline exit matrix', async t => {
   await t.test('slow ancestry shares total deadline',async()=>{
     const result=await runNatural({slow:true,timeout:1000});
     assert.equal(result.code,78,JSON.stringify(result.receipt));
-    const pid = Number(await readFile(slowPid,'utf8'));
-    assert.throws(() => process.kill(pid,0), {code:'ESRCH'});
+    const pids = (await readFile(slowPids,'utf8')).trim().split('\n').map(Number);
+    for (const pid of pids) {
+      assert.ok(Number.isSafeInteger(pid) && pid > 0, 'the stalled Git fixture started');
+      assert.throws(() => process.kill(pid,0), {code:'ESRCH'});
+    }
   });
 });

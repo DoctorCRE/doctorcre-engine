@@ -718,3 +718,44 @@ test('a filter holding only imported rows opens its fold', () => {
   const { element } = activityView(activityDocument, detail, { now: activityNow, filter: 'notes', ports: activityPorts });
   assert.equal(element.querySelector('details.activity-imported[data-activity-kind="notes"]').open, true);
 });
+
+test('a long note row leads with its first sentence and the opened note keeps every word', () => {
+  const when = '2026-11-17T20:00:00Z';
+  const prose = 'Walked the example suite with the landlord today. They will repaint the waiting room and replace the carpet before move-in, and the parking count stays the same.';
+  const long = 'Example landlord agreed to cover the waiting room repaint plus new carpet and signage without a rent change';
+  const detail = { thread: [
+    { id: 'walk', kind: 'note', text: prose, created_at: when },
+    { id: 'long', kind: 'note', text: long, created_at: when },
+  ] };
+  const items = activityItems(detail, { now: activityNow, ports: activityPorts });
+  const walk = items.find(item => item.id === 'walk');
+  assert.equal(walk.title, 'Walked the example suite with the landlord today.');
+  assert.equal(walk.text, prose);
+  // A sentence with no stop is the whole line; the row's own width ellipsizes it, not a fixed character count.
+  assert.equal(items.find(item => item.id === 'long').title, long);
+  const opened = activityView(activityDocument, detail, { now: activityNow, ports: activityPorts, open: walk.key });
+  assert.equal(opened.element.querySelector('#activityPaneTitle').textContent, prose);
+});
+
+test('a digest does not collapse imported notes that only share an opening sentence', () => {
+  const created_at = '2026-11-17T22:00:00Z';
+  const thread = [
+    {
+      id: 'same-opening-1', kind: 'note', origin: 'ai_import', created_at,
+      text: 'Walked the example suite today. Landlord agreed to replace the roof.',
+    },
+    {
+      id: 'same-opening-2', kind: 'note', origin: 'ai_import', created_at: '2026-11-17T21:00:00Z',
+      text: 'Walked the example suite today. Tenant requested extra parking spaces.',
+    },
+  ];
+  const { element } = activityView(activityDocument, {
+    ...activitySample(), thread,
+    note_digests: [{
+      text: 'Walked the example suite today. (2 notes)', origin: 'ai_import',
+      count: 2, latest_at: created_at, source_note_ids: thread.map(note => note.id),
+    }],
+  }, { now: activityNow, filter: 'notes', ports: activityPorts });
+  const rows = element.querySelectorAll('[data-activity-kind="notes"].activity-imported [data-activity-open]');
+  assert.deepEqual([...rows].map(node => node.dataset.activityOpen), ['notes:same-opening-1', 'notes:same-opening-2']);
+});
