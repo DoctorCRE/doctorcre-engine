@@ -8,7 +8,7 @@ import { escapeText, fieldLabel, readableValue } from './change-receipts.mjs';
 import { sourceTime } from './email-source-line.js';
 import { concise, isEngineDealDetail, PARKING_REASONS } from './local-deals-model.js';
 import { ACTOR_LABEL, authorLabel, dealTypeLabel, knownAuthor } from './client.js';
-import { dealActivityContacts, emailActivity, isEmailActivity, recentDay } from './ui-plain-activity.generated.js';
+import { dealActivityContacts, emailActivity, isEmailActivity, recentDay } from './ui-activity-phrasing.generated.js';
 
 const DAY = 86400000;
 const esc = escapeText;
