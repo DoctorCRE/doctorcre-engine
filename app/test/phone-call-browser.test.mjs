@@ -505,7 +505,9 @@ for (const focus of ['review action', 'summary toggle']) test(`refreshing a phon
   const { page } = await open(t, { review: true, transferred: true });
   const toggle = page.getByText('Call summary and notes', { exact: true });
   await toggle.click();
-  const control = focus === 'summary toggle' ? toggle : page.getByRole('button', { name: 'Undo', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await undo.waitFor();
+  const control = focus === 'summary toggle' ? toggle : undo;
   await control.focus();
   await page.route('**/api/v1/call-sessions/*/report', route => route.fulfill({ json: {
     schema_version: 1, session_id: id, state: 'ready_review', transferred: true, filed: false,
