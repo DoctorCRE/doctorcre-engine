@@ -219,19 +219,8 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 #workspace-client-portal article { display: grid; gap: var(--space-2); min-width: 0; }
 /* A document request is one line of name and status; its uploads and review fit on the lines below. */
 #workspace-client-portal partner-portal-requests > article { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
-#workspace-client-portal partner-portal-requests > article > h3 + p { flex: 1 1 14rem; color: var(--fg-2); text-align: end; }
+#workspace-client-portal partner-portal-requests > article > h3 + p { display: inline-flex; flex: 1 1 14rem; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px var(--space-2); color: var(--fg-2); text-align: end; }
 #workspace-client-portal .portal-request-status {
-  color: var(--fg-1);
-  font-weight: var(--font-weight-medium);
-  white-space: nowrap;
-}
-#workspace-client-portal .portal-request-status:is([data-status="approved"], [data-status="accepted"]) {
-  color: var(--ok-ink);
-}
-#workspace-client-portal .portal-request-status:is([data-status="approved"], [data-status="accepted"])::before {
-  content: "✓ " / "";
-}
-#workspace-client-portal .portal-request-status[data-status="requested"] {
   display: inline-flex;
   align-items: center;
   padding: 1px var(--space-2);
@@ -240,8 +229,20 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
   background: var(--fill);
   color: var(--fg-2);
   font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+#workspace-client-portal .portal-request-status:is([data-status="approved"], [data-status="accepted"]) {
+  border-color: color-mix(in srgb, var(--ok) 44%, var(--line-2));
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok-ink);
+}
+#workspace-client-portal .portal-request-status:is([data-status="approved"], [data-status="accepted"])::before {
+  content: "✓ " / "";
 }
 #workspace-client-portal .portal-request-status[data-status="needs_reupload"] {
+  border-color: color-mix(in srgb, var(--warn) 44%, var(--line-2));
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
   color: var(--warn-ink);
 }
 #workspace-client-portal partner-portal-requests > article > :not(h3, h3 + p) { flex-basis: 100%; }
@@ -249,7 +250,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 #workspace-client-portal partner-portal-requests > article > div > :is(p, form) { flex-basis: 100%; }
 #workspace-client-portal form[data-review] > label { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); }
 #workspace-client-portal form[data-create] > fieldset { flex: 1 1 14rem; }
-#workspace-client-portal :is(partner-portal-requests, partner-portal-tours) { display: grid; gap: var(--space-3); min-width: 0; }
+#workspace-client-portal :is(partner-portal-requests, partner-portal-tours) { display: grid; align-content: start; gap: var(--space-3); min-width: 0; }
 #workspace-client-portal :is(partner-portal-tours, deal-client-portal-website-parity) :is(ul, ol:not(form ol)) { display: grid; gap: var(--space-2); padding-inline-start: var(--space-4); }
 #workspace-client-portal a:not(.btn) { color: var(--fg-1); text-decoration-color: var(--line-2); text-underline-offset: 0.2em; }
 @media (hover: hover) { #workspace-client-portal a:not(.btn):hover { color: var(--accent-ink); text-decoration-color: currentColor; } }
@@ -283,6 +284,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
 }
 #workspace-client-portal textarea { min-height: calc(3lh + 2 * var(--space-2)); padding-block: var(--space-2); resize: vertical; }
 #workspace-client-portal :is(input, textarea)::placeholder { color: var(--fg-2); opacity: 1; }
+:root #recordPanel #workspace-client-portal input[type="date"][data-empty] { color: var(--fg-2); }
 #workspace-client-portal label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch); }
 :root #recordPanel #workspace-client-portal input[type="checkbox"] {
   appearance: none;
@@ -364,8 +366,9 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #workspace-client-portal form[data-enroll] > label:has(> select),
   #workspace-client-portal form[data-plan] > label:has(> select[name="zone"]) { max-inline-size: 20rem; }
   #workspace-client-portal deal-client-portal-website-parity { min-block-size: 8rem; }
-  #workspace-client-portal partner-portal-requests { min-block-size: 20rem; }
-  #workspace-client-portal partner-portal-tours { min-block-size: 16rem; }
+  #workspace-client-portal partner-portal-requests { min-block-size: 15rem; }
+  #workspace-client-portal partner-portal-tours { min-block-size: 11rem; }
+  #workspace-client-portal .deal-client-portal-list > li > button:is([data-stop], [data-share-kind]) { min-inline-size: 9.25rem; justify-content: center; }
   #workspace-client-portal .deal-client-portal-pane:first-of-type { grid-area: 2 / 1; }
   #workspace-client-portal .deal-client-portal-pane:last-of-type { grid-area: 2 / 2; border-inline-start: 1px solid var(--line-1); }
   /* Shared items: who sees the portal across the top, then two columns that each scroll themselves. */

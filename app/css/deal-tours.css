@@ -219,7 +219,8 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  #workspace-tours .deal-tour-list { max-inline-size: 52rem; }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > [aria-live] { border-block-start: 1px solid var(--line-1); }
+  #workspace-tours .deal-tour-list { max-inline-size: 52rem; border-block-start: 0; }
   #workspace-tours .deal-tour-list > li { padding-block: 4px; }
   #workspace-tours .deal-tour-list > li > .deal-tour-open { padding: 8px var(--space-1) 8px 0; }
   #workspace-tours .deal-tour-status { margin-inline-start: auto; }
@@ -316,11 +317,14 @@
 @media (width < 1024px) {
   #appLayout > #appSheet:has(#workspace-tours:not([hidden])) { min-block-size: calc(100dvh - var(--layout-bottom, 0px)); }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { min-block-size: var(--touch); }
-  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 44px; }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 44px; font-size: var(--font-size-title); }
   #workspace-tours .deal-tour-list > li { padding-block: 2px; }
-  #workspace-tours .deal-tour-list > li > .deal-tour-open { flex-wrap: wrap; row-gap: 2px; padding-block: var(--space-2); }
-  #workspace-tours .deal-tour-name { flex: 1 1 calc(100% - 8rem); }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); row-gap: 6px; padding: var(--space-2) 0; }
+  #workspace-tours .deal-tour-main { grid-column: 1; grid-row: 1; }
+  #workspace-tours .deal-tour-name { font-weight: var(--font-weight-medium); }
   #workspace-tours .deal-tour-date { order: 3; flex-basis: 100%; }
+  #workspace-tours .deal-tour-status { grid-column: 1; grid-row: 2; justify-self: start; }
+  #workspace-tours .deal-tour-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; justify-self: end; inline-size: var(--touch); margin-inline-start: 0; text-align: center; }
   .deal-tour-plans > .deal-tours-bar { min-height: var(--touch); margin-block-end: var(--space-2); }
   .deal-tour-plans .tour-plan > summary { padding-inline: var(--space-1); }
   .deal-tour-plans .tour-plan > div { padding-inline: var(--space-1); }

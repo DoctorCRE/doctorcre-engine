@@ -233,8 +233,12 @@ function PlanDateList({
                   <span className="deal-plan-phase-name">{group.name}</span>
                   {group.count && (
                     <span className="deal-plan-phase-count">
-                      {group.count}
-                      {group.done ? " ✓" : ""}
+                      <span>{group.count}</span>
+                      {group.done && (
+                        <span className="deal-plan-phase-done" aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
                     </span>
                   )}
                 </button>

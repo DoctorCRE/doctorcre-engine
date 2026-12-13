@@ -179,10 +179,10 @@
   #recordPanel:has(#workspace-plan:not([hidden])) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block: 8px 0; }
   #workspace-plan:not([hidden]) { min-height: 0; min-width: 0; flex: 1; }
   #workspace-plan .timeline { --row: 42px; }
-  @media (max-width: 1360px) {
-    #workspace-plan .timeline .timeline-label { padding-inline: 18px var(--space-2); gap: 6px; }
-    #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: var(--space-2); }
-  }
+  #workspace-plan .timeline .timeline-label { padding-inline: 18px var(--space-2); gap: 6px; }
+  #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: var(--space-2); }
+  #workspace-plan .timeline .timeline-row[data-parent] .timeline-label { padding-inline-start: 34px; }
+  #workspace-plan .timeline .timeline-row[data-parent] .timeline-label::before { inset-inline-start: 19px; }
   #workspace-plan .timeline-bar { top: calc((var(--row) - 22px) / 2); }
   #workspace-plan .timeline-step { top: calc((var(--row) - 18px) / 2); }
   #workspace-plan .timeline-phase-bar { top: calc((var(--row) - 4px) / 2); }
@@ -284,7 +284,8 @@
 .deal-plan-phase-toggle .timeline-chevron { inline-size: 20px; }
 .deal-plan-phase-toggle[aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
 .deal-plan-phase-name { font-weight: var(--font-weight-medium); color: var(--fg-1); }
-.deal-plan-phase-count { margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.deal-plan-phase-count { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.deal-plan-phase-done { color: var(--ok-ink); font-weight: var(--font-weight-strong); }
 .deal-plan-phase-fold > .deal-plan-items { border-block-start: 1px solid var(--line-1); padding-inline-start: var(--space-2); }
 .deal-plan-phase-fold > .deal-plan-items > .deal-plan-item:last-child { border-block-end: 0; }
 .deal-plan-item { display: grid; border-block-end: 1px solid var(--line-1); }

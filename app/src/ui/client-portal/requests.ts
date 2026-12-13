@@ -87,6 +87,10 @@ function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
     ]),
     "\n          ",
   );
+  const dueInput = el("input", { type: "date", name: "due", "data-empty": "" });
+  const syncDueEmpty = () => dueInput.toggleAttribute("data-empty", !dueInput.value);
+  dueInput.addEventListener("input", syncDueEmpty);
+  dueInput.addEventListener("change", syncDueEmpty);
   return el(
     "form",
     { "data-create": "" },
@@ -100,7 +104,7 @@ function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
       el("input", { name: "label", required: "", placeholder: "e.g. Financial summary" }),
     ),
     "\n          ",
-    el("label", {}, "Due date ", el("input", { type: "date", name: "due" })),
+    el("label", {}, "Due date ", dueInput),
     "\n          ",
     formats,
     "\n          ",
@@ -165,7 +169,8 @@ function requestRow(base: string, request: z.infer<typeof requests>["requests"][
     el(
       "p",
       {},
-      `${contact}${due_on ? ` · Due ${due_on}` : ""} · `,
+      el("span", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""}`),
+      el("span", { class: "deal-client-portal-vis-sep" }, " · "),
       el("span", { class: "portal-request-status", "data-status": state }, requestStatus(state)),
     ),
     "\n          ",

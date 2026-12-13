@@ -331,7 +331,7 @@ export function portalAccessBody(document: Document, state: Pick<SharingState, "
     .map(({ party, name }) =>
       el(
         "button",
-        { class: "btn btn-primary", type: "button", "data-view-as": party },
+        { class: "btn", type: "button", "data-view-as": party },
         `View as ${name}`,
         el("span", { class: "sr-only" }, " (opens in a new tab)"),
       ),

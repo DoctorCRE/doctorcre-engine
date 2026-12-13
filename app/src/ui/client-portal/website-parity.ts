@@ -69,7 +69,7 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
     const hasWebsite = host.dataset.hasWebsite === "true";
     const button = el(
       "button",
-      { class: "btn", type: "button", "data-website-matches": "" },
+      { class: "btn btn-primary", type: "button", "data-website-matches": "" },
       hasWebsite ? "Confirm match and publish" : "Publish imported website",
     );
     const status = el("p", { role: "status" });
