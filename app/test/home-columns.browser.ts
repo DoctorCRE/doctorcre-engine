@@ -443,10 +443,15 @@ for (const theme of ["light", "dark"] as const) {
     assert.equal(overflow.height, "1px");
     assert.equal(overflow.color, overflow.expectedColor);
     assert.equal(overflow.scrollbar, "thin");
-    await rail.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-    await expect.poll(fold).toBe("none");
+    // Board figures can render after the meetings, so keep scrolling until the rail settles.
+    await expect
+      .poll(async () => {
+        await rail.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        return fold();
+      })
+      .toBe("none");
 
     meetings.splice(shortRailMeetings.length);
     await page.setViewportSize({ width: 1440, height: 900 });
