@@ -1,3 +1,4 @@
+/** @public */
 export const SOURCE_KEYS = [
 	"mail",
 	"calendar",
