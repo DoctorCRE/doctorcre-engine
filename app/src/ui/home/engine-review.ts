@@ -5,7 +5,7 @@ import { sendOutcome } from "../send-outcome.ts";
 import { type EmailThread, emailThread } from "./email-thread.ts";
 import type { CardReview, InboxItem, ReviewItem, ReviewRequest } from "./inbox.tsx";
 import { isRecord } from "./record.ts";
-import { deriveScheduleState, parseReplyRelease } from "./reply-schedule.ts";
+import { deriveScheduleState, parseReplyRelease, replySender } from "./reply-schedule.ts";
 
 type Rpc = (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>;
 const string = (value: unknown) => (typeof value === "string" ? value : null);
@@ -425,6 +425,8 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
     value.review_required === true
       ? replyEvidence(isRecord(value.review_block) ? value.review_block : {}, value.review_activity_id)
       : null;
+  const managed = Boolean(evidence || (status === "pending" && !attachments.length));
+  const sender = replySender(value.managed_sender);
   const failure = string(value.failure_reason);
   const correctRecipients = !exactDelivery && status === "failed" && failure === "submission_recipients_invalid";
   const operations: Extract<CardReview, { kind: "reply_draft" }>["operations"] =
@@ -436,6 +438,7 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
       : [];
   if (
     recipients &&
+    (!managed || sender.ready) &&
     (evidence?.activityId ||
       status === "pending" ||
       (status === "failed" && !exactDelivery && resendable.has(failure ?? "")))
@@ -447,7 +450,7 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
         subject,
         body,
         ...recipients,
-        ...(evidence || (status === "pending" && !attachments.length) ? { delivery_contract: "managed" } : {}),
+        ...(managed ? { delivery_contract: "managed" } : {}),
       },
     });
   const statusMessage =
@@ -470,6 +473,7 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
     body,
     recipients,
     operations,
+    managedSender: sender,
     sendUnavailableReason: statusMessage || "A reply needs the sender and the other partner’s work email.",
     thread,
     sourceActivityId,

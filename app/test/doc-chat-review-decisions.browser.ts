@@ -787,6 +787,7 @@ for (const [width, theme, conflict, unavailable] of [
               merged_source_ids: [],
             }
           : {
+              managed_sender: { state: "ready", sender: "reply@example.test" },
               ...draft,
               status: "pending",
               to: "sender@example.test",

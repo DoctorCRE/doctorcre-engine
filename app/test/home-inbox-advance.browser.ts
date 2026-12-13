@@ -223,6 +223,7 @@ async function openHome(
     }
     if (name === "read-engine-home-draft" && args.id === replyId && remote.draft)
       result = {
+        managed_sender: { state: "ready", sender: "reply@example.test" },
         draft_id: replyId,
         status: "pending",
         to: "sam@example.test",

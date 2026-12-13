@@ -66,6 +66,8 @@ const HINTS = {
 	portal_deal_already_registered: "This deal already has a client website.",
 	home_item_not_found: "Choose a card from your Home inbox.",
 	invalid_snooze_time: "Choose a future snooze time.",
+	managed_transport_unavailable:
+		"Outlook delivery is unavailable for this mailbox. Your reply is still saved.",
 	pick_another_send_time:
 		"Choose another future send time. That local time may be skipped or repeated when the clocks change.",
 	reply_attachment_unavailable:
