@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
+import { readReleasedAttention } from "../attention-sweeps.ts";
 import type { NoticeInput } from "../live/core.ts";
 import { livePublishContext } from "../live/publish.ts";
-import { nextTransaction } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
@@ -30,12 +31,13 @@ const deal = randomUUID();
 const dealTwo = randomUUID();
 const parkedDeal = randomUUID();
 const closedDeal = randomUUID();
+const lostDeal = randomUUID();
 
 before(async () => {
 	await template.setup();
 	await template.db.query(`begin;
 		set local engine.job = 'old_system';
-		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed');
+		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed'), ('dead', 'Dead');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Example Partner A'),
@@ -46,6 +48,7 @@ before(async () => {
 		insert into deal (id, name, kind, owner_user_id) values
 			('${deal}', 'Example Clinic Lease', 'lease', '${partnerA}'),
 			('${dealTwo}', 'Example Dental Expansion', 'lease', '${partnerA}'),
+			('${lostDeal}', 'Example Lost Deal', 'lease', '${partnerA}'),
 			('${closedDeal}', 'Example Closed Deal', 'lease', '${partnerA}');
 		set local engine.user_id = '${partnerA}';
 		insert into deal (id, name, kind, owner_user_id, parking_reason) values
@@ -57,6 +60,8 @@ before(async () => {
 			('${parkedDeal}', '2026-01-01T12:00:00Z', 'negotiation'),
 			('${closedDeal}', '2026-01-01T12:00:00Z', 'negotiation'),
 			('${closedDeal}', '2026-01-02T12:00:00Z', 'closed');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+			values ('${lostDeal}', '2026-01-02', 'dead', 'Example withdrawal');
 		commit;`);
 	await template.db.end();
 });
@@ -180,7 +185,7 @@ async function warningFixture(t: TestContext) {
 	};
 }
 
-test("G02 exercises all initial offsets on deterministic Central dates and skips proposed, parked, and closed deals", async (t) => {
+test("G02 exercises all initial offsets on deterministic Central dates and skips proposals, parked deals, and lost deals", async (t) => {
 	const fx = await warningFixture(t);
 	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
@@ -206,7 +211,7 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 		"2026-06-21",
 	);
 	const rentStartId = await fx.addConfirmedDate(
-		fx.deal,
+		fx.closedDeal,
 		"rent_start",
 		"2026-06-22",
 	);
@@ -217,10 +222,9 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 	);
 	const otherId = await fx.addConfirmedDate(fx.deal, "other", "2026-06-24");
 
-	// Ineligible dates: proposed, parked deal, closed deal
 	await fx.addProposedDate(fx.deal, "loi_expiry", "2026-06-10");
 	await fx.addConfirmedDate(fx.parkedDeal, "loi_expiry", "2026-06-10");
-	await fx.addConfirmedDate(fx.closedDeal, "loi_expiry", "2026-06-10");
+	await fx.addConfirmedDate(lostDeal, "loi_expiry", "2026-06-10");
 
 	const expectedHits: [string, string, number, string][] = [
 		// option_notice: 180, 90, 30 before 2026-12-01
@@ -290,6 +294,100 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 		);
 	}
 	assert.equal(delivered.length, expectedHits.length);
+});
+
+test("a win with a legacy parking reason warns once per open date without a lease version", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(partnerA, { pushToDevice: true });
+	const first = await fx.addConfirmedDate(
+		closedDeal,
+		"lease_commencement",
+		"2026-06-09",
+	);
+	const second = await fx.addConfirmedDate(
+		closedDeal,
+		"rent_start",
+		"2026-06-17",
+	);
+	await fx.addProposedDate(closedDeal, "other", "2026-06-17");
+	for (const resolution of ["done", "dropped"]) {
+		const id = await fx.addConfirmedDate(closedDeal, "other", "2026-06-17");
+		const [status] = await fx.save(joeCaller, `critical-dates/${id}/resolve`, {
+			idempotency_key: randomUUID(),
+			resolution,
+			reason: "Example resolution",
+		});
+		assert.equal(status, 200);
+	}
+	await fx.db.query(`begin;
+		set local engine.user_id = '${partnerA}';
+		update deal set parking_reason = 'client_paused' where id = '${closedDeal}';
+		commit;`);
+
+	const delivered: string[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload.critical_date_id);
+			return { status: "delivered" };
+		},
+	};
+	const now = "2026-06-10T14:00:00Z";
+	await fx.runAt("2026-06-02T14:00:00Z", sender);
+	assert.equal((await fx.runAt(now, sender)).sweep.created, 1);
+	assert.equal((await fx.runAt(now, sender)).sweep.existing, 1);
+	assert.deepEqual(delivered, [first, second]);
+
+	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
+		readNextCalendarDates(tx, partnerA, now),
+	);
+	assert.ok("date_warnings" in calendar);
+	assert.deepEqual(
+		calendar.critical_dates.map((date) => date.id),
+		[first, second],
+	);
+	assert.deepEqual(
+		calendar.date_warnings.map((warning) => warning.critical_date_id),
+		[second],
+	);
+});
+
+test("won deals release only date reminders to Updates and immediate attention", async (t) => {
+	const fx = await warningFixture(t);
+	const warning = await fx.addConfirmedDate(
+		closedDeal,
+		"loi_expiry",
+		"2026-12-05",
+	);
+	const deadline = await fx.addConfirmedDate(closedDeal, "other", "2026-12-04");
+	const step = randomUUID();
+	const update = randomUUID();
+	await fx.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into next_step (id, deal_id, what, item_title, source_ref)
+			values ('${step}', '${closedDeal}', 'Review survey', 'Site survey', 'example-survey');
+		insert into home_update (id, user_id, deal_id, what, checklist_item_ref, due_on)
+			values ('${update}', '${partnerA}', '${closedDeal}', 'Review survey', 'deal-item:${step}', '2026-12-04');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+			values ('${partnerA}', 'home_update', '${update}', 1);
+		commit;`);
+	const now = "2026-12-02T14:00:00Z";
+	await fx.runAt(now);
+	const [status, body] = await fx.save(joeCaller, "updates", {}, "GET");
+	assert.equal(status, 200);
+	assert.ok(Array.isArray(body.updates));
+	const updates = body.updates.filter(isArguments);
+	const released = await nextPartnerRead(fx.readerUrl, joeCaller.user, (tx) =>
+		readReleasedAttention(tx, partnerA, now, 1),
+	);
+	assert.deepEqual(updates.map((row) => row.checklist_item_ref).sort(), [
+		`contract-date-warning:${warning}:3`,
+		`critical-date:${deadline}`,
+	]);
+	assert.equal(body.unread_count, 2);
+	assert.deepEqual(
+		released.map((row) => row.source_id).sort(),
+		updates.map((row) => row.source_id).sort(),
+	);
 });
 
 test("G02 respects DST spring-forward and fall-back 8 AM Central boundaries cleanly", async (t) => {
