@@ -225,10 +225,10 @@ test("Invoices uses one overdue hue and a visible Color Assist outline", {
     const rings = [
       ...document.querySelectorAll('.invoice-age[aria-pressed="true"], .invoice-tabs [aria-pressed="true"]'),
     ].map((node) => getComputedStyle(node).boxShadow.match(/rgba?\([^)]+\)/)?.[0] ?? "transparent");
-    const glyphs = [...document.querySelectorAll(".invoice-age-glyph")].map(
-      (node) => getComputedStyle(node).backgroundColor,
+    const fills = [...document.querySelectorAll(".invoice-age-bar")].map(
+      (bar) => getComputedStyle(bar, "::before").backgroundColor,
     );
-    return [...rings, ...glyphs].map(ratio);
+    return [...rings, ...fills].map(ratio);
   });
   expect(contrast).toHaveLength(6);
   expect(Math.min(...contrast)).toBeGreaterThanOrEqual(3);

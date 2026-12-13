@@ -41,6 +41,7 @@ export const OUTREACH_SEND_STATUSES = [
 ] as const;
 
 export const LEASE_BUCKETS = ["0_12m", "12_24m", "24_36m", "past_due"] as const;
+export const LEASE_RENEWAL_WINDOW = "24m";
 
 export const WALK_IN_OUTCOMES = [
 	"spoke_staff",
@@ -74,6 +75,7 @@ export const LEAD_RADAR_BATCH_LIMIT = 2000;
 
 export const LEAD_RADAR_INGEST_VERSION = "lead-radar-ingest.v1";
 export const LEAD_HUB_CATEGORIES_VERSION = "lead-hub-categories.v1";
+export const LEAD_HUB_CATEGORIES_V2_VERSION = "lead-hub-categories.v2";
 export const LEAD_PROFILE_VERSION = "lead-profile.v1";
 export const LEAD_CAMPAIGNS_VERSION = "lead-campaigns.v1";
 export const LEAD_OUTREACH_DUE_VERSION = "lead-outreach-due.v1";
@@ -92,6 +94,11 @@ export type LeadHubCategories = {
 	schema_version: typeof LEAD_HUB_CATEGORIES_VERSION;
 	categories: ({ play_category: LeadPlayCategory } & TileCounts)[];
 	associate_verticals: ({ vertical: LeadVertical } & TileCounts)[];
+};
+
+export type LeadHubCategoriesV2 = Omit<LeadHubCategories, "schema_version"> & {
+	schema_version: typeof LEAD_HUB_CATEGORIES_V2_VERSION;
+	lease_renewal_24m: TileCounts;
 };
 
 export type LeadProfile = {

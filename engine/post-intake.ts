@@ -9,6 +9,7 @@ import { failureKind } from "./failure.ts";
 import { brandFirewall, readBrandTerms } from "./marketing/brand-firewall.ts";
 import { publisherFor } from "./marketing/cut-over.ts";
 import { scanPostIdentifiers } from "./marketing/identifier-scan.ts";
+import { qualityFindings } from "./marketing/lessons.ts";
 import {
 	InquiryLinkRefusal,
 	mintPostLinks,
@@ -78,7 +79,7 @@ const qualityCheck = z.strictObject({
 	score: z.number().min(0).max(1).nullish(),
 	threshold: z.number().min(0).max(1).nullish(),
 	word_count: z.int().min(0).max(2147483647).nullish(),
-	findings: z.json().optional(),
+	findings: qualityFindings.default([]),
 });
 const slideReplacement = z.strictObject({
 	position: z.int().min(1).max(20),
@@ -545,7 +546,7 @@ async function saveIntakePost(
 					...receipt,
 					post_id: post.id,
 					text_version: 1,
-					findings: sql`${JSON.stringify(findings === undefined ? [] : findings)}::jsonb`,
+					findings: sql`${JSON.stringify(findings)}::jsonb`,
 				})),
 			)
 			.execute();

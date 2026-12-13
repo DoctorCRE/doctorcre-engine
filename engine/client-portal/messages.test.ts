@@ -222,10 +222,41 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	});
 
 	await t.test(
-		"MS-2 and MS-7 co-contacts share one thread; only a real read marks it seen",
+		"MS-2 and MS-7 HEAD leaves the thread unread and GET marks it seen for just that contact",
 		async () => {
-			const first = await thread(tokens.b);
+			const path = `/deals/${deal}/messages`;
+			const markers = async () =>
+				(
+					await db.query<{ party_id: string; last_seen_at: string }>(
+						"select party_id, last_seen_at::text from portal_message_seen where deal_id = $1 order by party_id",
+						[deal],
+					)
+				).rows;
+			const before = await markers();
+			assert.equal(
+				(await read(await check(`/deals/${deal}`, tokens.b))).unread,
+				1,
+			);
+			const head = await check(path, tokens.b, { method: "HEAD" });
+			assert.equal(head.status, 200);
+			assert.equal(head.headers.get("cache-control"), "private, no-store");
+			assert.ok(head.headers.get("x-portal-csrf"));
+			assert.equal(head.body, null);
+			assert.deepEqual(await markers(), before);
+
+			const get = await check(path, tokens.b);
+			assert.equal(get.status, 200);
+			assert.deepEqual([...get.headers], [...head.headers]);
+			const first = await read(get);
+			assert.ok(first.composer);
 			assert.equal(first.last_seen_at, null);
+			assert.equal(first.unread, 1);
+			const after = await markers();
+			assert.ok(after.some(({ party_id }) => party_id === contactB));
+			assert.deepEqual(
+				after.filter(({ party_id }) => party_id !== contactB),
+				before,
+			);
 			assert.deepEqual(
 				first.messages.map(
 					({ author, author_kind, body }: Record<string, string>) => ({
@@ -244,6 +275,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			);
 			const again = await thread(tokens.b);
 			assert.ok(again.last_seen_at);
+			assert.equal(again.unread, 0);
 			const unread = await check(`/deals/${deal}`, tokens.b);
 			assert.equal((await read(unread)).unread, 0);
 		},

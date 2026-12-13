@@ -25,7 +25,7 @@ for (const sheet of sheets) {
       if (property === "font" && value.trim() !== "inherit") assert.match(value, ramp, declaration);
     }
     for (const [, selector = "", declarations = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (/:hover(?:[^,{}]*\s+[^,{}]*|[^,{}]*[>+~][^,{}]*)$/.test(selector.trim())) {
+      if (/:hover\b/.test(selector) && /(?:\s|[>+~])/.test(selector.trim())) {
         assert.doesNotMatch(declarations, /\b(?:display|visibility|opacity)\s*:/, `${sheet}: ${selector.trim()}`);
       }
     }

@@ -142,7 +142,9 @@ test("Claude consent page names partner, client, and permissions and handles app
       await page.getByRole("heading", { name: new RegExp(`Connect ${client} to DoctorCRE`) }).waitFor();
       await page.getByText(`Signed in as ${partner}`).waitFor();
       const permissions = page.getByRole("list", { name: "Permissions" });
-      assert.match((await permissions.textContent()) ?? "", /Read your deals/i);
+      const reads = permissions.getByRole("listitem").filter({ hasText: /Read your deals/i });
+      assert.match((await reads.textContent()) ?? "", /automatically include applicable save requirements/i);
+      assert.match((await reads.textContent()) ?? "", /Knowledge notes and sources you can access/i);
       assert.match((await permissions.textContent()) ?? "", /Propose saves/i);
 
       const approve = page.getByRole("button", { name: "Approve", exact: true });

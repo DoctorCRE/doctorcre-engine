@@ -42,7 +42,7 @@ export function knowledgeSources(
 		.orderBy("source.id");
 }
 
-type Categorized = Pick<
+export type Categorized = Pick<
 	KnowledgeRevision,
 	"kind" | "measure" | "vendor_party_id" | "loan_program"
 > & {
@@ -344,7 +344,7 @@ function reviewRows(
 		`);
 }
 
-function staleRevisions(db: Transaction<DB>) {
+export function staleRevisions(db: Transaction<DB>) {
 	return db
 		.selectFrom(reviewRows(db).as("review"))
 		.where("review.current", "=", true)

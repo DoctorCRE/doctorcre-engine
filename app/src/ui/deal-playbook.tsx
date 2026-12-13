@@ -15,6 +15,7 @@ import {
   type KindFilter,
   kindLabels,
   phaseAdvisories,
+  representationNotice,
   roleLabels,
   statusLabels,
 } from "./deal-playbook-model.ts";
@@ -144,6 +145,14 @@ function TodoDetails({
         </p>
       )}
       {status === "skipped" && live?.skip_reason && <p>{live.skip_reason}</p>}
+      {deal && step.todo_key === "representation" && (
+        <section className="playbook-representation">
+          <h3>Representation</h3>
+          {representationNotice(deal.representation).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </section>
+      )}
       {placement.subtasks.length > 0 && (
         <section>
           <h3>Subtasks</h3>

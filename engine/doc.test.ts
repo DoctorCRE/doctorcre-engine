@@ -7,7 +7,7 @@ import { URL } from "node:url";
 import { sql } from "kysely";
 import pg from "pg";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
-import { recentDocTurns } from "./doc.ts";
+import { recentDocTurns } from "./doc-history.ts";
 import {
 	docLinkOwnerTransaction,
 	issueDocLink,
@@ -15,7 +15,8 @@ import {
 } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { findDocRecords } from "./doc-reads.ts";
-import { nextTransaction } from "./next-connection.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB as NextDB } from "./next-database.d.ts";
 import { connect } from "./reader.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -40,6 +41,7 @@ import {
 	expire,
 	firstOpinion,
 	fixtureReplyReview,
+	followUp,
 	issue,
 	mac,
 	nonPartner,
@@ -455,6 +457,123 @@ for (const door of ["poll", "list", "read"]) {
 		assert.equal((await poll(credential, "ready")).status, 204);
 		assert.equal((await send("/turns", 202, ask)).turn.state, "queued");
 		assert.notEqual((await claim(credential)).claim_id, claimed.claim_id);
+	});
+}
+
+async function expiredChat(slug: string, user: string) {
+	const credential = await issue(user);
+	const { conversation_id, turn } = await askDoc(slug);
+	const work = await claim(credential);
+	assert.equal(work.turn.id, turn.id);
+	const started = await complete(credential, {
+		claim_id: work.claim_id,
+		kind: "started",
+	});
+	assert.equal(started.status, 204);
+	const { turn: waiting } = await client(slug)(
+		"/turns",
+		202,
+		followUp(conversation_id),
+	);
+	assert.equal(waiting.state, "waiting");
+	await expire(turn.id);
+	return { credential, conversation_id, turn, waiting };
+}
+
+for (const door of ["list", "detail", "poll"]) {
+	test(`Doc ${door} settles only the owner's expired claim and promotes its waiting turn`, async () => {
+		await expiredChat("dell", other);
+		const { credential, conversation_id, turn, waiting } = await expiredChat(
+			"joe",
+			owner,
+		);
+		const foreignTurns = async () =>
+			(
+				await db.query(
+					"select * from doc_turn where owner_user_id = $1 order by position",
+					[other],
+				)
+			).rows;
+		const before = await foreignTurns();
+		assert.deepEqual(
+			before.map((row) => row.state),
+			["working", "waiting"],
+		);
+		const published: unknown[] = [];
+		const LIVE_CHANNEL: LiveChannelBinding = {
+			getByName: () => ({
+				async fetch(request) {
+					if (new URL(request.url).pathname === "/publish")
+						published.push(await request.json());
+					return new Response(null, { status: 204 });
+				},
+			}),
+		};
+		const send = client("joe", undefined, { LIVE_CHANNEL });
+		assert.deepEqual(await send("/standing-jobs", 200), { jobs: [] });
+		assert.deepEqual(published, []);
+		if (door === "list") {
+			const { conversations } = await send("/conversations", 200);
+			assert.deepEqual(
+				conversations.map(({ id, state }) => ({ id, state })),
+				[{ id: conversation_id, state: "working" }],
+			);
+		} else if (door === "detail") {
+			const { turns } = await send(`/conversations/${conversation_id}`, 200);
+			assert.partialDeepStrictEqual(turns, [
+				{
+					id: turn.id,
+					state: "failed",
+					failure_reason: "Doc lost this turn; ask again",
+				},
+				{ id: waiting.id, state: "queued" },
+			]);
+		} else {
+			const env = { DATABASE_WRITER: { connectionString }, LIVE_CHANNEL };
+			const response = await mac.request(
+				"/claim",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+						"Doc-Link-Readiness": "signed_out",
+					},
+				},
+				env,
+			);
+			assert.equal(response.status, 204);
+		}
+		const { rows } = await db.query(
+			`select id, state, claim_id, claim_until, claim_state, requeued_at is not null as promoted
+			from doc_turn where owner_user_id = $1 order by position`,
+			[owner],
+		);
+		const cleared = { claim_id: null, claim_until: null, claim_state: null };
+		assert.deepEqual(rows, [
+			{ id: turn.id, state: "failed", ...cleared, promoted: false },
+			{ id: waiting.id, state: "queued", ...cleared, promoted: true },
+		]);
+		assert.deepEqual(await foreignTurns(), before);
+		const tabs = {
+			topic: "doc_turn",
+			version: null,
+			audience: { kind: "user_tabs", userId: owner },
+		};
+		assert.deepEqual(published, [
+			{
+				notices: [
+					{ id: turn.id, ...tabs },
+					{ id: waiting.id, ...tabs },
+					{
+						id: waiting.id,
+						topic: "doc_work",
+						version: null,
+						audience: { kind: "user_mac", userId: owner },
+					},
+				],
+			},
+		]);
 	});
 }
 
@@ -1011,7 +1130,8 @@ test("an answered proposal needs a matching save receipt at commit", async () =>
 	}
 });
 
-test("only the latest 12 private answered turns provide follow-up context", async () => {
+test("read-only history stops at revoked mail before taking the latest 12 private answers", async () => {
+	const mail = await replyEmail();
 	const conversation = randomUUID();
 	await db.query(
 		"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
@@ -1023,19 +1143,29 @@ test("only the latest 12 private answered turns provide follow-up context", asyn
 		select $1, $2, position, gen_random_uuid(), 'example', 'Question ' || position,
 			case when position = 15 then 'failed' else 'answered' end,
 			case when position <> 15 then '{"kind":"refusal","text":"Sample","sources":[],"proposal":null}'::jsonb end,
-			'[]'::jsonb
+			case when position = 2 then $3::jsonb else '[]'::jsonb end
 		from generate_series(1, 16) position`,
-		[conversation, owner],
+		[conversation, owner, JSON.stringify([{ kind: "email", id: mail }])],
 	);
 	const history = (user: string) =>
-		docLinkOwnerTransaction(connectionString, user, (tx) =>
-			recentDocTurns(tx, user, conversation, 16),
-		);
+		nextTransaction(connectionString, "job", async (tx) => {
+			await setNextReadViewer(tx, user);
+			return recentDocTurns(tx, user, conversation, 16);
+		});
 	assert.deepEqual(await history(other), []);
 	const own = await history(owner);
 	assert.deepEqual(
 		own.map(({ question }) => question),
 		Array.from({ length: 12 }, (_, i) => `Question ${i + 3}`),
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[mail, owner],
+	);
+	assert.deepEqual(
+		(await history(owner)).map((turn) => turn.question),
+		["Question 1"],
 	);
 });
 
