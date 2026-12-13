@@ -34,6 +34,20 @@ const newLead = {
   sms_opt_in: true,
   brief_opt_in: false,
 };
+const emailPlan = {
+  revision: 1,
+  owner: "Joe",
+  actions: ["email"],
+  next: "Email the prospect",
+  zone: null,
+  target_at: "2027-01-12T15:09:00Z",
+  first_attempt_at: null,
+  late: false,
+  deliverable: "A first reply",
+  draft: null,
+  evidence: null,
+  stage: "Claimed",
+};
 const knownContact = {
   ...submission,
   timing: "twelve_to_24_months",
@@ -147,7 +161,11 @@ for (const [width, theme] of [
       const request = route.request();
       if (request.method() === "GET")
         return route.fulfill({
-          json: { inquiries: [newLead, knownContact, review, incomplete].filter((row) => !seen.has(row.id)) },
+          json: {
+            inquiries: [{ ...newLead, response: emailPlan }, knownContact, review, incomplete].filter(
+              (row) => !seen.has(row.id),
+            ),
+          },
         });
       const [, inquiry] = new URL(request.url()).pathname.slice(path.length).split("/");
       assert.ok(inquiry);
@@ -182,8 +200,10 @@ for (const [width, theme] of [
     const pane = page.getByRole("dialog", { name: "Inquiries", exact: true });
     const reviewRow = pane.getByRole("listitem").filter({ has: page.getByRole("heading", { name: review.name }) });
     await reviewRow.getByText("Matches more than one record", { exact: true }).waitFor();
-    await reviewRow.getByRole("link", { name: submission.email }).waitFor();
-    await reviewRow.getByRole("link", { name: submission.phone }).waitFor();
+    await reviewRow.getByText(`Email: ${submission.email}`, { exact: true }).waitFor();
+    await reviewRow.getByText(`Phone: ${submission.phone}`, { exact: true }).waitFor();
+    assert.equal(await reviewRow.getByRole("link", { name: submission.email }).count(), 0, "unclaimed email is text");
+    assert.equal(await reviewRow.getByRole("link", { name: submission.phone }).count(), 0, "unclaimed phone is text");
     for (const text of [
       `Practice: ${submission.practice_name}`,
       `City: ${submission.city}`,
@@ -208,6 +228,15 @@ for (const [width, theme] of [
     const knownRow = pane
       .getByRole("listitem")
       .filter({ has: page.getByRole("link", { name: "Open record", exact: true }) });
+    assert.equal(
+      await newRow.getByRole("link", { name: submission.email }).getAttribute("href"),
+      `mailto:${submission.email}`,
+    );
+    assert.equal(
+      await newRow.getByRole("link", { name: submission.phone }).count(),
+      0,
+      "plan without call keeps phone text",
+    );
     await newRow.getByText("Practice type: Medical / Physician", { exact: true }).waitFor();
     await newRow.getByText(`How they found us: ${newLead.heard_about}`, { exact: true }).waitFor();
     await newRow.getByText(`Text messages: Opted in · ${submission.phone}`, { exact: true }).waitFor();

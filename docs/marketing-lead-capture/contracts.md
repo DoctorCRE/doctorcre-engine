@@ -183,6 +183,10 @@ Mounted on `partnerApi` under `/api/engine` as router `marketingInquiries` in `e
 
 `matches` is recomputed at read time for `needs_review` rows and empty otherwise. `party` is `{ "party_id", "name" }` for the other outcomes. Refusals: `503 database_unavailable`; `422 unauthenticated`.
 
+`GET /api/engine/marketing/inquiries?scope=response` returns up to 200 requests without a recorded delivery, including seen requests. Each row adds `seen` and a current response plan with owner, revision, first attempt, target time, allowed actions and requested review. An ambiguous match or competing assignment requires review.
+
+`POST /api/engine/marketing/inquiries/:id/response` takes an idempotency key, current revision and one listed action. Confirm the time zone by name. Supply a source reference for preparation and a delivery reference for fulfillment. The Engine locks the request and checks the current responder, restrictions and timing. A stale request returns `409 response_changed`. Response history is append-only. Apply the [response migration](../../schema/add-marketing-inquiry-response.sql) before the Engine release. The action records manual work and never dispatches a message.
+
 `POST /api/engine/marketing/inquiries/:id/seen` with `{ "idempotency_key" }`, through `runNextSave` with verb `marketing.inquiry.seen`. Refusals in order: `404 not_found` for a non-UUID `:id`; `503 database_unavailable`; `422 unauthenticated`; `400 invalid_request`; `404 not_found` for an unknown inquiry; `409 key_reuse`. An inquiry already seen answers `200` with the first seen row. `200 {"inquiry_id","seen_by":"partner_a","seen_at"}`.
 
 ## Lead reads (MI-8)
@@ -194,7 +198,7 @@ Each lead board row and the lead detail gain:
 "new_inquiry": true
 ```
 
-`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route (including `source.post_name`) except `matches`, plus `seen: boolean`.
+`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route (including `source.post_name`) except `matches`, plus `seen: boolean` and an optional `fulfillment` stage of `prepared`, `reviewed` or `delivered`.
 
 ## Scorecard reads (MI-9)
 

@@ -16,6 +16,8 @@ Quiet leads and vendors appear under Nudges as Leads or Vendor Nurture. The tile
 
 For a nudge, warm reply, or Vendor Hunt or Vendor Nurture task with a contact, the signed-in partner can edit a draft in the pane. The draft uses contact details and a suggested check-in. It leaves out internal task wording. **Copy draft** works without an email address. **Open in Mail** appears when the contact has an address. Home never sends the draft.
 
+A link above the moves opens **Inquiries** for unanswered requests assigned to this partner or available to claim. Reading a request leaves this reminder in place.
+
 A warm reply to a campaign appears under **Today** for the partner who sent the outreach. The pane shows the sequence, touch and reply time. **Open** goes to the lead profile. The move clears after that partner logs a follow-up on the lead.
 
 Home orders confirmed dates and meeting prep by Central day and time. The viewer's dates come first on a tie. Warm replies appear before routine decisions in Today and replace older nudges for the same lead. Vendor nudges and later follow-ups stay visible.

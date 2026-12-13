@@ -3141,6 +3141,7 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	marketing_inquiry_response: ["first_revision", "recorded_at"],
 	doc_skill_push_event: [
 		"sweep_deliver_after",
 		"sweep_exempt",
