@@ -21,6 +21,7 @@ import { ACTING_USER } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText } from "../request-shape.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
+import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
 import { type RangeFailure, verifyEvidenceSpan } from "./evidence-grounding.ts";
 
@@ -726,6 +727,88 @@ function projectCitationRow(
 	};
 }
 
+const receiptAnchor = z.object({
+	document_id: z.string(),
+	content_hash: z.string(),
+	extraction_id: z.string(),
+	page: z.number(),
+	start: z.number(),
+	end: z.number(),
+	quote: z.string(),
+});
+
+async function loadReceiptWithholder(
+	tx: Transaction<DB>,
+	dealId: string,
+	items: JsonObject[],
+) {
+	const anchors = new Map(
+		items.map((item) => [item, receiptAnchor.safeParse(item).data]),
+	);
+	const records = await loadExtractionRecords(tx, [
+		...new Set(
+			[...anchors.values()].flatMap((anchor) =>
+				anchor ? [anchor.extraction_id] : [],
+			),
+		),
+	]);
+	return (item: JsonObject): JsonObject => {
+		const anchor = anchors.get(item);
+		if (
+			anchor &&
+			checkExtractionRecord(records.get(anchor.extraction_id), {
+				deal_id: dealId,
+				...anchor,
+			}) === "ok"
+		)
+			return item;
+		const {
+			document_name: _name,
+			content_hash: _hash,
+			page: _page,
+			start: _start,
+			end: _end,
+			quote: _quote,
+			open_text_href: _href,
+			...kept
+		} = item;
+		return { ...kept, available: false, unavailable: true };
+	};
+}
+
+// A fresh save has just checked its anchors; a replayed receipt shows a quote only while its extraction still holds it.
+function onReplay(
+	project: (tx: Transaction<DB>, receipt: JsonObject) => Promise<JsonObject>,
+) {
+	return async (tx: Transaction<DB>, _request: unknown, result: JsonObject) =>
+		result.replayed === true ? project(tx, result) : result;
+}
+
+const replayComment = (dealId: string) =>
+	onReplay(async (tx, receipt) =>
+		(await loadReceiptWithholder(tx, dealId, [receipt]))(receipt),
+	);
+
+const replayNote = (dealId: string) =>
+	onReplay(async (tx, receipt) => {
+		const citation = isArguments(receipt.citation) ? receipt.citation : {};
+		const withhold = await loadReceiptWithholder(tx, dealId, [citation]);
+		return { ...receipt, citation: withhold(citation) };
+	});
+
+const replayEmailDraft = (dealId: string) =>
+	onReplay(async (tx, receipt) => {
+		const comments = Array.isArray(receipt.comments)
+			? receipt.comments.filter(isArguments)
+			: [];
+		const withhold = await loadReceiptWithholder(tx, dealId, comments);
+		const projected = comments.map(withhold);
+		if (comments.length && !projected.some((item) => item.unavailable))
+			return receipt;
+		const { subject: _subject, body: _body, ...kept } = receipt;
+		return { ...kept, unavailable: true, comments: projected };
+	});
+
 function parseBody<T>(
 	schema: z.ZodType<T>,
 	body: JsonObject,
@@ -876,6 +959,7 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 			201,
 			(input) => ({ ...input, deal_id: dealId, document_id: docId }),
 			{ partnerReceipt: true },
+			replayComment(dealId),
 		);
 	})
 	.post("/deals/:deal/documents/:document/comments/:comment/edit", (c) => {
@@ -934,6 +1018,7 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 				comment_id: commentId,
 			}),
 			{ partnerReceipt: true },
+			replayComment(dealId),
 		);
 	})
 	.post("/deals/:deal/documents/:document/comments/:comment/delete", (c) => {
@@ -1110,6 +1195,7 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 			201,
 			(input) => ({ ...input, deal_id: dealId, document_id: docId }),
 			{ partnerReceipt: true },
+			replayNote(dealId),
 		);
 	})
 	.get("/deals/:deal/document-citations", async (c) => {
@@ -1388,5 +1474,6 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 			201,
 			(input) => ({ ...input, deal_id: dealId }),
 			{ partnerReceipt: true },
+			replayEmailDraft(dealId),
 		);
 	});

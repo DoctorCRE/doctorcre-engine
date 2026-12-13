@@ -1108,6 +1108,107 @@ test("withholds derived draft subject and body and refuses approval when a bound
 	assert.deepEqual(rows, [{ version: 1, approval_id: null }]);
 });
 
+test("replaying a clause comment, note, or email draft request keeps its receipt while the extraction is open and withholds the quote after revocation", async () => {
+	const replayExtraction = randomUUID();
+	const quote = "Replayed clause text that must stay withheld once revoked.";
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			($1, $2, $3, '2026-01-06T10:00:00Z', 'text_layer', 'v6', 'page-text.v1', 'produced', array[$4::text])`,
+		[replayExtraction, docId, dealId, quote],
+	);
+	await db.query("commit");
+
+	const commentBody = {
+		...key(),
+		content_hash: docHash,
+		extraction_id: replayExtraction,
+		page: 1,
+		start: 0,
+		end: quote.length,
+		quote,
+		comment: "Ask counsel before signing",
+	};
+	const [, comment] = await save(joe, commentsPath, commentBody);
+	assert.equal(comment.quote, quote);
+	const editPath = `${commentsPath}/${comment.id}/edit`;
+	const editBody = { ...key(), revision: 1, comment: "Ask counsel today" };
+	const [, edited] = await save(joe, editPath, editBody);
+	assert.equal(edited.quote, quote);
+	const noteBody = { ...key(), comment_id: comment.id, revision: 2 };
+	const [, note] = await save(joe, notesPath, noteBody);
+	assert.equal((note.citation as Record<string, unknown>).quote, quote);
+	const draftBody = {
+		...key(),
+		comments: [{ id: comment.id, revision: 2 }],
+		recipients: ["counsel@example.com"],
+	};
+	const [draftStatus, draft] = await save(joe, emailDraftPath, draftBody);
+	assert.equal(draftStatus, 201);
+	assert.ok(String(draft.body).includes(quote));
+
+	for (const [path, body, receipt] of [
+		[commentsPath, commentBody, comment],
+		[editPath, editBody, edited],
+		[notesPath, noteBody, note],
+		[emailDraftPath, draftBody, draft],
+	] as const) {
+		const [, replay] = await save(joe, path, body);
+		assert.deepEqual(replay, { replayed: true, ...receipt });
+	}
+	const { rows: drafts } = await db.query(
+		"select id from doc_email_draft where id in (select id from doc_turn where context ->> 'skill' = 'clause_comments' and context -> 'comments' -> 0 ->> 'extraction_id' = $1)",
+		[replayExtraction],
+	);
+	assert.equal(drafts.length, 1);
+
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`update document_extraction set status = 'unavailable', pages = '{}' where id = $1`,
+		[replayExtraction],
+	);
+	await db.query("commit");
+
+	const [, commentReplay] = await save(joe, commentsPath, commentBody);
+	assert.equal(JSON.stringify(commentReplay).includes(quote), false);
+	assert.equal(commentReplay.id, comment.id);
+	assert.equal(commentReplay.unavailable, true);
+	assert.equal(commentReplay.available, false);
+	const [, editReplay] = await save(joe, editPath, editBody);
+	assert.equal(JSON.stringify(editReplay).includes(quote), false);
+	assert.equal(editReplay.unavailable, true);
+	const [, noteReplay] = await save(joe, notesPath, noteBody);
+	assert.equal(JSON.stringify(noteReplay).includes(quote), false);
+	assert.equal(noteReplay.activity_id, note.activity_id);
+	assert.deepEqual(noteReplay.citation, {
+		activity_id: note.activity_id,
+		deal_id: dealId,
+		document_id: docId,
+		extraction_id: replayExtraction,
+		comment_id: comment.id,
+		available: false,
+		unavailable: true,
+	});
+	const [, draftReplay] = await save(joe, emailDraftPath, draftBody);
+	assert.equal(JSON.stringify(draftReplay).includes(quote), false);
+	assert.equal(draftReplay.draft_id, draft.draft_id);
+	assert.equal(draftReplay.unavailable, true);
+	assert.equal("subject" in draftReplay, false);
+	assert.equal("body" in draftReplay, false);
+	assert.deepEqual(draftReplay.comments, [
+		{
+			id: comment.id,
+			revision: 2,
+			document_id: docId,
+			extraction_id: replayExtraction,
+			available: false,
+			unavailable: true,
+		},
+	]);
+});
+
 test("refuses mail_capture dispatch with 409 draft_changed when a bound clause extraction becomes unavailable after approval", async () => {
 	const dispatchExtraction = randomUUID();
 	const quote = "Approved clause text later revoked before mail dispatch.";
