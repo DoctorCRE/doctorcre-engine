@@ -642,15 +642,15 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-brand-row { display: contents; }
   .app-shell-brand { order: 0; block-size: var(--touch); min-block-size: var(--touch); margin-block: calc((var(--topbar-height) - var(--touch)) / 2); }
   #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: -2px auto -3px; }
-  .app-shell-tools { position: relative; order: 2; flex-direction: column; gap: 1px; margin-block-end: 0; padding-block-end: 5px; }
-  .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 72%, var(--bg-app)); pointer-events: none; }
+  .app-shell-tools { position: relative; order: 2; flex-direction: column; gap: 1px; margin-block-end: 0; padding-block-end: 6px; }
+  .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-navigation { order: 3; }
   .app-shell-account { position: relative; order: 4; padding-block-start: 4px; }
-  .app-shell-account::before { content: ""; position: absolute; inset: 4px auto auto 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 72%, var(--bg-app)); pointer-events: none; }
+  .app-shell-account::before { display: none; }
   .app-shell-account .app-shell-avatar { min-block-size: var(--touch); block-size: var(--touch); }
-  .app-shell-nav-group { gap: 1px; margin-block-end: 4px; }
-  .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: 5px; }
-  .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 72%, var(--bg-app)); pointer-events: none; }
+  .app-shell-nav-group { gap: 1px; margin-block-end: 6px; }
+  .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: 7px; }
+  .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
   .app-shell-nav-row { position: relative; inline-size: var(--touch); block-size: var(--touch); margin-inline: auto; }
@@ -877,11 +877,11 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     display: grid;
     justify-items: center;
     align-content: center;
-    gap: 3px;
+    gap: 2px;
     box-sizing: border-box;
     block-size: 55px;
     min-block-size: 55px;
-    padding: 4px 2px 5px;
+    padding: 6px 2px 4px;
     white-space: nowrap;
     border: 0;
     border-radius: var(--radius-2);
@@ -903,10 +903,10 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     place-items: center end;
   }
   /* Match the desktop icon rail's rounded-rectangle active geometry on links and More alike. */
-  .app-phone-tab .app-shell-nav-mark { inline-size: 48px; max-inline-size: 100%; block-size: 26px; border-radius: var(--radius-2); }
+  .app-phone-tab .app-shell-nav-mark { inline-size: 44px; max-inline-size: 100%; block-size: 24px; border-radius: var(--radius-2); }
   .app-phone-tab .app-shell-nav-label { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
   .app-phone-tab[aria-current="page"] { color: var(--fg-1); }
-  .app-phone-tab[aria-current="page"] .app-shell-nav-mark { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+  .app-phone-tab[aria-current="page"] .app-shell-nav-mark { background-color: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 76%, var(--line-2)); }
   .app-phone-tab:active .app-shell-nav-mark { background-color: var(--pressed); }
   .app-phone-tab .app-shell-icon { inline-size: 20px; block-size: 20px; }
   .app-phone-tab .app-shell-icon path { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
