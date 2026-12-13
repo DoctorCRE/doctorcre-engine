@@ -76,7 +76,28 @@ const workflowList = {
   ],
 } satisfies DocWorkflowList;
 
-async function fixture(t: TestContext, path: string, { phone = false, theme = "light" } = {}) {
+const reviewList = {
+  workflows: [
+    ...workflowList.workflows,
+    {
+      ...workflow,
+      kind: "playbook",
+      item_id: dealId,
+      version: 4,
+      title: "Check occupancy",
+      summary: "Ask for the certificate.",
+      launches: [],
+    },
+    {
+      ...workflow,
+      item_id: "00000000-0000-4000-8000-000000000305",
+      title: "Mailbox response",
+      launches: [{ kind: "email", workflow: "email_reply" }],
+    },
+  ],
+} satisfies DocWorkflowList;
+
+async function fixture(t: TestContext, path: string, { phone = false, theme = "light", guidance = false } = {}) {
   const requests: string[] = [];
   const asks: unknown[] = [];
   let currentTurn: object = turn;
@@ -107,7 +128,25 @@ async function fixture(t: TestContext, path: string, { phone = false, theme = "l
             case "/api/engine/doc/link":
               return Response.json({ status: "ready", readiness_code: "doc_ready", backend: null });
             case "/api/engine/doc/workflows":
-              return Response.json(workflowList);
+              return Response.json(guidance ? reviewList : workflowList);
+            case "/api/engine/doc/workflows/prerequisites":
+              if (request.method !== "GET" || new URL(request.url).searchParams.get("deal_id") !== dealId)
+                return new Response(null, { status: 400 });
+              return Response.json({
+                deal_id: dealId,
+                required: [
+                  { kind: "document", key: "example_checklist", name: "Example checklist", concept: "example_concept" },
+                ],
+                email: {
+                  key: "example_timeline",
+                  name: "Example timeline",
+                  variant: ["financing · cash"],
+                  recipients: ["client"],
+                  copies: ["deal_partner"],
+                  event: "agreement_sent",
+                },
+                questions: ["Confirm Title company."],
+              });
             case `/api/engine/deals/${dealId}`:
               return Response.json({ deal_id: dealId, name: dealName });
             case "/api/engine/doc/records":
@@ -207,6 +246,29 @@ test("read-only copies display formatting and omit follow-up controls", async (t
   await expect(page.getByRole("button", { name: followUp })).toHaveCount(0);
 });
 
+test("Quick actions hand off approved guidance without sending the question or launching the wrong context", async (t) => {
+  const { page, composer, requests, asks } = await fixture(t, "", { guidance: true });
+  await expect(composer).toBeEnabled();
+  await composer.pressSequentially("My note /occupancy");
+  await page.getByRole("option", { name: "Review Check occupancy" }).click();
+  const review = page.getByRole("complementary", { name: "Approved guidance" });
+  await expect(review).toContainText("Ask for the certificate.");
+  await expect(review.getByRole("link", { name: "Open in Knowledge" })).toHaveAttribute(
+    "href",
+    `/knowledge?item=${dealId}&version=4`,
+  );
+  await expect(composer).toHaveValue("My note ");
+  await composer.pressSequentially("/email reply");
+  await expect(page.getByRole("option", { name: "Review Mailbox response" })).toBeVisible();
+  await composer.press("Enter");
+  await expect(review).toContainText("Open the message in Inbox");
+  await expect(composer).toHaveValue("My note ");
+  await review.getByRole("button", { name: "Close guidance" }).click();
+  await expect(review).toHaveCount(0);
+  assert.equal(asks.length, 0);
+  assert.equal(requests.filter((route) => route.endsWith("/prerequisites")).length, 0);
+});
+
 test("Quick actions load once, filter and pair with a record before an explicit send", async (t) => {
   const { page, composer, requests, asks } = await fixture(t, "");
   const menu = page.getByRole("listbox", { name: "Quick actions" });
@@ -241,6 +303,15 @@ test("Quick actions load once, filter and pair with a record before an explicit 
   await page.getByRole("searchbox", { name: "Find a deal" }).fill("Juniper");
   await page.getByRole("button", { name: new RegExp(dealName) }).click();
   await expect(page.getByRole("button", { name: `Remove ${dealName}` })).toBeVisible();
+  const prerequisites = page.getByRole("complementary", { name: "Template prerequisites" });
+  await expect(prerequisites).toContainText("Confirm Title company.");
+  await expect(prerequisites).toContainText("Example checklist");
+  await expect(prerequisites).toContainText("agreement sent");
+  await expect(prerequisites).toContainText("Copy deal partner");
+  await expect(prerequisites.getByRole("link", { name: "Review deal" })).toHaveAttribute(
+    "href",
+    `/deals?deal=${dealId}`,
+  );
   await composer.fill("Draft requirements for this example site.");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
   assert.equal(asks.length, 0);
