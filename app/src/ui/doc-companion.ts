@@ -107,6 +107,7 @@ export function mountDocCompanion(
   const host = root.createElement("dialog");
   host.setAttribute("closedby", "closerequest");
   host.id = "docCompanion";
+  host.tabIndex = -1;
   host.setAttribute("aria-label", "Ask Doc");
   const links = root.querySelectorAll<HTMLAnchorElement>('a:is(.app-shell-nav-row,.app-phone-tab)[href="/doc-chats"]');
   const phone = matchMedia("(max-width: 1000px), (pointer: coarse) and (max-width: 1023px)");
@@ -200,9 +201,10 @@ export function mountDocCompanion(
       subscribeToFocus();
     }
     reflect();
+    if (replacing && (focusComposer || host.contains(root.activeElement))) host.focus({ preventScroll: true });
     render();
-    if (!focusComposer) return;
-    const field = replacing ? null : host.querySelector<HTMLElement>("#docQuestion:enabled");
+    if (!focusComposer || replacing) return;
+    const field = host.querySelector<HTMLElement>("#docQuestion:enabled");
     (field ?? host).focus({ preventScroll: true });
   }
 
