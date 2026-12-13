@@ -774,7 +774,8 @@ async function addLinks(
 		.where("id", "=", activity_id)
 		.executeTakeFirst();
 	if (!stored) throw new SaveRefusal(new Refusal(404, "not_found"));
-	if (stored.message_id) await lockEmail(tx, stored.message_id);
+	if (stored.kind === "email")
+		await lockEmail(tx, stored.message_id ?? activity_id.toLowerCase());
 	if (stamp.job !== undefined && stored.kind === "email") {
 		if (stamp.job !== "mail_capture")
 			throw new SaveRefusal(new Refusal(403, "unknown_job"));

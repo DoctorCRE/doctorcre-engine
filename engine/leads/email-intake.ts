@@ -702,6 +702,9 @@ async function reconcileEmail(tx: Transaction<DB>, request: Reconcile) {
 		where e.activity_id = ${activity_id} and u.id = ${ACTING_USER}
 	`.execute(tx);
 	if (!stored) return none;
+	// Before the filing rows, as every writer that settles them does.
+	if (!dry_run)
+		await lockEmail(tx, stored.message_id ?? activity_id.toLowerCase());
 	const { rows: filings } = await sql<{ id: string }>`
 		select id from proposal where activity_id = ${activity_id} and status = 'pending'
 		and kind in ('file_to_deal', 'possible_new_deal') order by id ${dry_run ? sql`` : sql`for update`}

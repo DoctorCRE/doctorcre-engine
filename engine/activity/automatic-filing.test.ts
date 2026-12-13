@@ -204,7 +204,7 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 	const { rows } = await db.query("select status from proposal where id = $1", [
 		filing,
 	]);
-	assert.deepEqual(rows, [{ status: "pending" }]);
+	assert.deepEqual(rows, [{ status: "superseded" }]);
 });
 
 test("conversation filing needs the exact conversation ID and accepts a new outside participant", async () => {
@@ -776,7 +776,8 @@ for (const reason of ["unlink", "dismissal", "conflict", "unverified"]) {
 			await db.query(`begin; select set_config('engine.user_id', '${partnerA}', true);
 				delete from activity_about where activity_id = '${activity}' and deal_id = '${deal}'; commit`);
 		if (reason === "dismissal") {
-			const proposal = await propose(activity);
+			// A request for the deal the email is already on is saved settled.
+			const proposal = await propose(activity, otherDeal);
 			const [status] = await save(partner, `proposals/${proposal}/decision`, {
 				idempotency_key: randomUUID(),
 				decision: "dismiss",

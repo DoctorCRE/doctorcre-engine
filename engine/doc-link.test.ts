@@ -2281,7 +2281,13 @@ async function exerciseDocLink(
 									[mail],
 								)
 							).rows,
-							[{ kind: "file_to_deal", deal_id: deal.id, status: "pending" }],
+							[
+								{
+									kind: "file_to_deal",
+									deal_id: deal.id,
+									status: "superseded",
+								},
+							],
 						);
 					},
 				);

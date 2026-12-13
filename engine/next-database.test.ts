@@ -9,7 +9,12 @@ import {
 	dropTestDatabase,
 	testDatabaseName,
 } from "../scripts/test-database.ts";
-import { copyTest, RAW_PHASE_CLIENT_STATUS, readSchema } from "./test-copy.ts";
+import {
+	copyTest,
+	PRE_DIRECT_FILING_SETTLEMENT,
+	RAW_PHASE_CLIENT_STATUS,
+	readSchema,
+} from "./test-copy.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -10409,6 +10414,46 @@ test("the client status migration replaces the raw phase view, keeps its grants 
 		await legacy.db.query(migration);
 		assert.deepEqual(await view(), fresh, `migration run ${run}`);
 	}
+});
+
+test("the direct deal filing migration installs the settlement, keeps saved requests and replays", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const settlement = async () =>
+		(
+			await legacy.db.query(`select
+				(select pg_get_constraintdef(oid) from pg_constraint
+					where conrelid = 'next.proposal'::regclass and conname = 'proposal_superseded_reason') as reason,
+				array(select pg_get_functiondef(oid) from pg_proc where pronamespace = 'next'::regnamespace
+					and proname in ('supersede_filing', 'settle_answered_request', 'settle_filed_requests', 'lock_filed_email')
+					order by proname) as functions,
+				array(select pg_get_triggerdef(oid) from pg_trigger
+					where tgname in ('settle_answered_request', 'settle_filed_requests', 'lock_filed_email') order by tgname) as triggers`)
+		).rows;
+	const fresh = await settlement();
+	await legacy.db.query(PRE_DIRECT_FILING_SETTLEMENT);
+	assert.notDeepEqual(await settlement(), fresh);
+	const saved = id(3081);
+	await legacy.db.query(`begin; set local search_path = next, pg_catalog; ${asJob("old_system")}; ${USERS}; ${SEED};
+		${asJob("mail_capture")};
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job)
+		values ('${saved}', 'file_to_deal', '${EMAIL}', 'email', '${DEAL}', 'Saved before the migration.', 'mail_capture');
+		commit;`);
+	const migration = await readSchema("settle-direct-deal-filing.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(await settlement(), fresh, `migration run ${run}`);
+	}
+	assert.deepEqual(
+		(
+			await legacy.db.query(
+				"select status, decided_at from next.proposal where id = $1",
+				[saved],
+			)
+		).rows,
+		[{ status: "pending", decided_at: null }],
+	);
 });
 
 test("a trusted invoice closes its deal, dates one payment once, and a user undoes it", async () => {

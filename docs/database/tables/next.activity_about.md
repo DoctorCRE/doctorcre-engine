@@ -53,11 +53,13 @@
 
 ## Triggers
 
-| Name                 | Definition                                                                                                                                                            |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| email_about_a_record | CREATE CONSTRAINT TRIGGER email_about_a_record AFTER DELETE ON next.activity_about DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION email_about_a_record() |
-| record_change        | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.activity_about FOR EACH ROW EXECUTE FUNCTION record_change()                                    |
-| stamp_change         | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.activity_about FOR EACH ROW EXECUTE FUNCTION stamp_change()                                               |
+| Name                  | Definition                                                                                                                                                            |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| email_about_a_record  | CREATE CONSTRAINT TRIGGER email_about_a_record AFTER DELETE ON next.activity_about DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION email_about_a_record() |
+| lock_filed_email      | CREATE TRIGGER lock_filed_email BEFORE INSERT ON next.activity_about FOR EACH ROW WHEN ((new.deal_id IS NOT NULL)) EXECUTE FUNCTION lock_filed_email()                |
+| record_change         | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.activity_about FOR EACH ROW EXECUTE FUNCTION record_change()                                    |
+| settle_filed_requests | CREATE TRIGGER settle_filed_requests AFTER INSERT ON next.activity_about FOR EACH ROW WHEN ((new.deal_id IS NOT NULL)) EXECUTE FUNCTION settle_filed_requests()       |
+| stamp_change          | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.activity_about FOR EACH ROW EXECUTE FUNCTION stamp_change()                                               |
 
 ---
 

@@ -514,7 +514,7 @@ test("an already-filed source contributes nothing to the released sweep or push"
 	assert.deepEqual(
 		(await fx.db.query("select status from proposal where id = $1", [filing]))
 			.rows,
-		[{ status: "pending" }],
+		[{ status: "superseded" }],
 	);
 });
 
