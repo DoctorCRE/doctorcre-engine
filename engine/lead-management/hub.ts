@@ -1,4 +1,4 @@
-import { type RawBuilder, sql, type Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	type ActionChannel,
@@ -21,6 +21,15 @@ import {
 	type LeadHubCategoriesV2,
 } from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
+import {
+	candidateEmail,
+	candidateField,
+	candidateIdentity,
+	clearedCandidate,
+	type ProspectBlock,
+	prospectBlock,
+	trimmed,
+} from "../prospect-eligibility.ts";
 import {
 	candidateFields,
 	classifyCandidate,
@@ -67,24 +76,10 @@ export type CandidateRow = StoredClassification & {
 	lease_estimate_source: string | null;
 };
 
-export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
+export const sourceEmail = candidateEmail(sql.ref("c.source_row"));
 
-// Every character String.prototype.trim strips; btrim alone strips only spaces.
-const jsWhitespace =
-	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
-export const trimmed = (value: RawBuilder<unknown>) =>
-	sql<string>`btrim(${value}, ${sql.lit(jsWhitespace)})`;
-
-export function sourceField(keys: string[]) {
-	const value = trimmed(sql`facts ->> key`);
-	return sql`(
-		select ${value}
-		from (values (1, c.source_row), (2, c.source_row->'pool'), (3, c.source_row->'row')) source(priority, facts)
-		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
-		where jsonb_typeof(facts -> key) = 'string' and ${value} <> ''
-		order by source.priority, alias.priority limit 1
-	)`;
-}
+const sourceField = (keys: string[]) =>
+	candidateField(sql.ref("c.source_row"), keys);
 
 export const sourcePractice = sql`coalesce(
 	${sourceField(["practice_name", "org_name", "organization_name"])},
@@ -170,7 +165,7 @@ export async function categories(
 			select false as renewal_window
 			${contract ? sql`union all select true where c.play_category = 'lease_renewal' and (${withinRenewalWindow})` : sql``}
 		) scope
-		where c.status = 'unreviewed'
+		where c.status = 'unreviewed' and ${clearedCandidate}
 		group by scope.renewal_window, grouping sets ((c.play_category), (c.play_category, c.vertical))
 		having not scope.renewal_window or grouping(c.vertical) = 1
 	`.execute(tx);
@@ -224,7 +219,7 @@ export async function candidates(
 			${reservoirEmailStatus} as email_status, ${activeSequence} as in_sequence,
 			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = ${trimmed(sourceEmail)}`)}) h) as enrolled_by
 		${reservoirRows}
-		where c.status = 'unreviewed'
+		where c.status = 'unreviewed' and ${clearedCandidate}
 			${play ? sql`and c.play_category = ${play}` : sql``}
 			${vertical ? sql`and c.vertical = ${vertical}` : sql``}
 			${action_channel ? sql`and c.action_channel = ${action_channel}` : sql``}
@@ -265,7 +260,7 @@ export function candidateById(tx: Transaction<DB>, id: string, lock = false) {
 		.then(({ rows }) => rows[0]);
 }
 
-async function setCandidateStatus(
+export async function setCandidateStatus(
 	tx: Transaction<DB>,
 	{
 		id,
@@ -288,14 +283,47 @@ async function setCandidateStatus(
 	`.execute(tx);
 }
 
-export async function promoteCandidate(
+// Overlapping claims of prospects that share an identity take turns, so the
+// second sees the party the first created.
+async function promotionBlock(tx: Transaction<DB>, id: string) {
+	const identity = candidateIdentity(sql.ref("c.source_row"));
+	await sql`
+		select pg_advisory_xact_lock(hashtextextended('prospect identity ' || key, 0))
+		from (
+			select distinct key from candidate c
+			cross join lateral (values ('email ' || ${identity.email}), ('phone ' || ${identity.phone}), ('npi ' || ${identity.npi})) k(key)
+			where c.id = ${id} and key is not null order by key
+		) keys
+	`.execute(tx);
+	const {
+		rows: [row],
+	} = await sql<{ block: ProspectBlock | null }>`
+		select ${prospectBlock({ party: sql`null`, ...identity })} as block
+		from candidate c where c.id = ${id}
+	`.execute(tx);
+	return row?.block ?? null;
+}
+
+type ClaimInput = { id: string; owner: string; stage: "new" | "engaged" };
+
+export async function promoteCandidate(tx: Transaction<DB>, input: ClaimInput) {
+	const claimed = await claimCandidate(tx, input);
+	if ("block" in claimed) throw new LeadManagementError(409, claimed.block);
+	return claimed;
+}
+
+export async function claimCandidate(
 	tx: Transaction<DB>,
-	{ id, owner, stage }: { id: string; owner: string; stage: "new" | "engaged" },
-) {
+	{ id, owner, stage }: ClaimInput,
+): Promise<{ party_id: string; promoted: boolean } | { block: ProspectBlock }> {
 	const candidate = await candidateById(tx, id, true);
 	if (!candidate) throw new LeadManagementError(404, "not_found");
 	if (candidate.promoted_party_id)
 		return { party_id: candidate.promoted_party_id, promoted: false };
+	const reviewable =
+		candidate.status === "unreviewed" || candidate.status === "suppressed";
+	const block = reviewable ? await promotionBlock(tx, id) : null;
+	if (block) return { block };
 	if (candidate.status !== "unreviewed")
 		throw new LeadManagementError(409, "candidate_already_reviewed");
 

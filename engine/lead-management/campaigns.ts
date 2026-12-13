@@ -21,16 +21,20 @@ import { contactHolds, heldEmails } from "../contact-holds.ts";
 import { beforeEmailHistory } from "../leads/email-history.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
+import {
+	candidateIdentity,
+	type ProspectBlock,
+	prospectBlock,
+	trimmed,
+} from "../prospect-eligibility.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
 	type CandidateRow,
 	candidateById,
+	claimCandidate,
 	partnerFirstName,
-	promoteCandidate,
 	sourceEmail,
-	sourceField,
-	trimmed,
 } from "./hub.ts";
 import { type emailChecksSchema, LeadManagementError } from "./ingest.ts";
 
@@ -394,13 +398,13 @@ type Prospect = Pick<
 > & {
 	recipient_email: string | null;
 	candidate_id: string | null;
+	block: ProspectBlock | null;
 };
 type Recipient = Prospect & { recipient_email: string };
 
 function prospectEmail(row: Prospect) {
 	const raw = row.recipient_email?.trim().toLowerCase();
-	if (raw?.includes("@")) return raw;
-	return classifyCandidate(row, new Date()).email;
+	return raw?.includes("@") ? raw : null;
 }
 
 type RecipientCheck = {
@@ -524,10 +528,24 @@ const partyAddress = sql`(select address::text from party_email where party_id =
 const candidateAddress = sql`coalesce((select address::text from party_email where party_id = c.promoted_party_id and is_primary),
 	${sourceEmail})`;
 // prospectEmail for an enrollment's candidate c or party p, so approval and release read one address.
-const currentRecipient = sql`(
-	select case when address like '%@%' then address else lower(${sourceField(["email", "email_address", "address"])}) end
-	from (select ${trimmed(sql`case when c.id is not null then ${candidateAddress} else ${partyAddress} end`)} as address) latest
-)`;
+const currentRecipient = trimmed(
+	sql`case when c.id is not null then ${candidateAddress} else ${partyAddress} end`,
+);
+
+const recipientBlock = (
+	party: RawBuilder<unknown>,
+	email: RawBuilder<unknown>,
+) =>
+	prospectBlock({
+		party,
+		...candidateIdentity(sql.ref("c.source_row")),
+		email,
+	});
+
+const candidateBlock = recipientBlock(
+	sql.ref("c.promoted_party_id"),
+	candidateAddress,
+);
 
 async function loadProspects(
 	tx: Transaction<DB>,
@@ -538,13 +556,14 @@ async function loadProspects(
 			? await sql<Prospect>`
 		select p.id, null::uuid as candidate_id, p.name, p.city, jsonb_build_object('city', p.city, 'segment', r.segment) as source_row,
 			r.estimated_lease_on::text, 'promoted' as status, p.id as promoted_party_id,
-			${partyAddress} as recipient_email
+			${partyAddress} as recipient_email,
+			${prospectBlock({ party: sql.ref("p.id"), email: partyAddress, phone: sql`null`, npi: sql`null` })} as block
 		from party p join party_role r on p.id = r.party_id and r.role = 'lead'
 		where p.id = any(${input.party_ids}::uuid[]) order by p.id limit 50
 	`.execute(tx)
 			: await sql<Prospect>`
 		select c.id, c.id as candidate_id, c.name, c.city, c.source_row, c.estimated_lease_on::text, c.status, c.promoted_party_id,
-			${candidateAddress} as recipient_email
+			${candidateAddress} as recipient_email, ${candidateBlock} as block
 		from candidate c
 		where ${
 			"candidate_ids" in input
@@ -571,6 +590,7 @@ function exclusionReason(
 ) {
 	if (row.status !== "unreviewed" && row.status !== "promoted")
 		return "candidate_already_reviewed";
+	if (row.block) return row.block;
 	if (!row.recipient_email) return "email_missing";
 	if (!z.email().safeParse(row.recipient_email).success) return "invalid";
 	if (seen.has(row.recipient_email)) return "duplicate_email";
@@ -849,7 +869,8 @@ export async function approveCampaign(
 			coalesce(c.status, 'promoted') as status, case when c.id is not null then c.city else p.city end as city,
 			coalesce(c.source_row, jsonb_build_object('city', p.city, 'segment', r.segment)) as source_row,
 			coalesce(c.estimated_lease_on, r.estimated_lease_on)::text as estimated_lease_on,
-			coalesce(c.promoted_party_id, e.party_id) as promoted_party_id
+			coalesce(c.promoted_party_id, e.party_id) as promoted_party_id,
+			${recipientBlock(sql`coalesce(c.promoted_party_id, e.party_id)`, currentRecipient)} as block
 		from lead_sequence_enrollment e left join candidate c on c.id = e.candidate_id
 		left join party p on p.id = e.party_id
 		left join party_role r on r.party_id = p.id and r.role = 'lead'
@@ -897,7 +918,8 @@ export async function approveCampaign(
 		const reason =
 			row.status !== "unreviewed" && row.status !== "promoted"
 				? "candidate_already_reviewed"
-				: ineligible(checks.get(row.recipient_email), allowMxOnly);
+				: (row.block ??
+					ineligible(checks.get(row.recipient_email), allowMxOnly));
 		if (reason) excluded.push({ enrollment_id: row.enrollment_id, reason });
 		else allowed.push(row);
 	}
@@ -1049,6 +1071,7 @@ export async function dueOutreach(
 					or earlier.sent_at + (s.scheduled_for - earlier.scheduled_for) > ${at})
 			)
 			and not exists (select from (${contactHolds}) h where h.address = s.recipient_email)
+			and ${recipientBlock(sql`coalesce(e.party_id, c.promoted_party_id)`, sql.ref("s.recipient_email"))} is null
 		order by s.scheduled_for, s.id limit (select least(available, ${limit}) from capacity)
 	`.execute(tx);
 	return {
@@ -1484,6 +1507,23 @@ export async function engageOutreachReply(
 	);
 }
 
+// A prospect someone else now answers to stays for review.
+async function replyingLead(
+	tx: Transaction<DB>,
+	owner: string,
+	candidateId: string,
+) {
+	const candidate = await candidateById(tx, candidateId, true);
+	if (candidate?.promoted_party_id) return candidate.promoted_party_id;
+	if (candidate?.status !== "unreviewed") return null;
+	const claimed = await claimCandidate(tx, {
+		id: candidate.id,
+		owner,
+		stage: "engaged",
+	});
+	return "party_id" in claimed ? claimed.party_id : null;
+}
+
 async function applyOutreachResponse(
 	tx: Transaction<DB>,
 	owner: string,
@@ -1507,18 +1547,8 @@ async function applyOutreachResponse(
 			await recordBounces(tx, owner, rows, happenedAt);
 		} else if (status === "stopped_reply") {
 			if (!stopped.includes(match.enrollment_id)) return null;
-			if (!partyId && match.candidate_id) {
-				const candidate = await candidateById(tx, match.candidate_id, true);
-				if (candidate?.promoted_party_id) partyId = candidate.promoted_party_id;
-				else if (candidate?.status === "unreviewed")
-					partyId = (
-						await promoteCandidate(tx, {
-							id: candidate.id,
-							owner,
-							stage: "engaged",
-						})
-					).party_id;
-			}
+			if (!partyId && match.candidate_id)
+				partyId = await replyingLead(tx, owner, match.candidate_id);
 			if (partyId)
 				await sql`update lead_sequence_enrollment set party_id = ${partyId}
 					where id = ${match.enrollment_id} and party_id is null`.execute(tx);

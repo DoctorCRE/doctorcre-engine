@@ -8,10 +8,12 @@ import {
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
 import { Refusal, refuse } from "../answer.ts";
+import { contactHolds } from "../contact-holds.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, stampNextSave } from "../next-save.ts";
+import { clearedCandidate, isProspect } from "../prospect-eligibility.ts";
 import { SaveRefusal } from "../save.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import {
@@ -159,25 +161,19 @@ leadManagementJobs.get("/lead-radar/email-checks/pending", async (c) => {
 			-- Match the exact address selected by campaign enrollment (primary first, then address).
 			select distinct on (r.party_id) a.address::text as email
 			from party_role r join party_email a on a.party_id = r.party_id
-			where r.role = 'lead' and r.stage <> 'archived' and r.lead_client_id is null
-				and not exists (select from party_role c where c.party_id = r.party_id and c.role = 'client')
-				and not exists (select from deal_party d where d.party_id = r.party_id
-					and d.role in ('client', 'client_contact'))
+			where r.role = 'lead' and ${isProspect(sql.ref("r.party_id"))}
 			order by r.party_id, a.is_primary desc, a.address
 		), addresses as (
-			select btrim(${sourceEmail}) as email from candidate c where c.status = 'unreviewed'
+			select btrim(${sourceEmail}) as email from candidate c where c.status = 'unreviewed' and ${clearedCandidate}
 			union
 			select email from worked_addresses
 		)
 		select a.email from addresses a
 		where a.email like '%@%' and a.email !~ '[[:space:]]'
 			and not exists (select from candidate_email_check ch where ch.email = a.email and ch.status <> 'unverified')
-			and not exists (select from party_email e join active_do_not_contact d on d.party_id = e.party_id
-				where e.address = a.email)
+			and not exists (select from (${contactHolds}) h where h.address = a.email)
 			and not exists (select from lead_sequence_enrollment e where e.recipient_email = a.email
-				and e.status in ('draft_batch', 'active', 'stopped_dnc'))
-			and not exists (select from candidate c where btrim(${sourceEmail}) = a.email
-				and c.status = 'suppressed' and c.reason = 'do_not_contact')
+				and e.status in ('draft_batch', 'active'))
 		order by email limit ${limit}
 	`
 		).execute(tx),

@@ -5,9 +5,9 @@ import {
 	type QuietFollowUpCadence,
 	type QuietFollowUps,
 } from "../../shared/leads.ts";
-import { heldParties } from "../contact-holds.ts";
 import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
+import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
 	chicagoDay,
 	contactSummary,
@@ -53,7 +53,7 @@ export const dueQuietSubjects = (
 	), subjects as (
 		select r.role as subject_type, coalesce(legacy.value, p.id::text) as subject_id, p.id as party_id,
 			coalesce(legacy.registry_ref, vendor.ref, legacy.value, p.id::text) as ref,
-			p.name, r.owner_user_id as owner_id, u.slug as owner, c.party_id as client_id,
+			p.name, r.owner_user_id as owner_id, u.slug as owner, null::uuid as client_id,
 			(r.created_at at time zone 'America/Chicago')::date as created_on,
 			(recorded.happened_at at time zone 'America/Chicago')::date as last_contact_on,
 			steps.next_action_date,
@@ -62,9 +62,7 @@ export const dueQuietSubjects = (
 		join party p on p.id = r.party_id
 		left join app_user u on u.id = r.owner_user_id
 		left join (${lastRecordedContacts}) recorded on recorded.party_id = p.id
-		left join client c on r.role = 'lead' and c.party_id = coalesce(r.lead_client_id, p.id)
 		left join open_steps steps on steps.party_id = p.id
-		left join open_steps client_steps on client_steps.party_id = c.party_id and c.party_id <> p.id
 		left join lateral (${copiedLeadIdentity(sql.ref("p.id"))}) legacy on r.role = 'lead'
 		left join lateral (
 			select min(value) as ref from outside_id
@@ -73,14 +71,13 @@ export const dueQuietSubjects = (
 		where (${ownerSlug}::text is null or u.slug = ${ownerSlug}::text)
 			${scope === "lead" ? sql`and r.role = 'lead'` : sql``}
 			and ((r.role = 'lead' and r.stage = any(${OPEN_STAGES}::text[])
-				and not exists (select from (${heldParties}) dnc where dnc.party_id = p.id)
-				and coalesce(c.status, '') not in ('cold', 'paused')
+				and ${isProspect(sql.ref("p.id"))}
 				-- A fresh inbound request already has its own callback cadence.
 				and not exists (select from marketing_inquiry i where i.party_id = p.id
 					and i.received_at between now() - interval '15 days' and now())
-				and steps.has_regular_step is not true
-				and client_steps.party_id is null)
-			or (r.role = 'vendor' and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}))
+				and steps.has_regular_step is not true)
+			or (r.role = 'vendor' and not ${held(sql.ref("p.id"))}
+				and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}))
 	), due as (
 		select s.*, coalesce(last_contact_on, created_on) as anchor_on,
 			coalesce(next_action_date, coalesce(last_contact_on, created_on) + interval_days) as due_on
@@ -92,7 +89,7 @@ export const dueQuietSubjects = (
 export const partnerQuietFollowUps = (userId: string, limit: number) =>
 	sql`select coalesce(jsonb_agg(to_jsonb(q) order by q.due_on, q.subject_type, q.subject_id), '[]'::jsonb)
 	from (
-		select d.*, ${homeContact(sql.ref("d.party_id"), today)} as contact, contact.last_contact_kind, contact.last_contact_summary
+		select d.*, ${offeredContact(homeContact(sql.ref("d.party_id"), today))} as contact, contact.last_contact_kind, contact.last_contact_summary
 		from (
 			select d.subject_type, d.subject_id, d.party_id, d.name, d.owner,
 				to_char(d.last_contact_on, 'YYYY-MM-DD') as last_contact_on,
