@@ -97,14 +97,28 @@ const inquiryFields = z.strictObject({
 		.optional(),
 });
 
+const checklistFields = inquiryFields.extend({
+	sms_opt_in: z
+		.unknown()
+		.transform(() => undefined)
+		.optional(),
+});
+
 export const inquiryInput = (offer?: string) =>
-	inquiryFields.refine(
-		(form) => Boolean(form.email || (!isChecklist(offer) && form.phone)),
-		{
-			message: isChecklist(offer) ? checklistEmailMissing : contactMissing,
-			path: ["email"],
-		},
-	);
+	isChecklist(offer)
+		? checklistFields.refine((form) => Boolean(form.email), {
+				message: checklistEmailMissing,
+				path: ["email"],
+			})
+		: inquiryFields
+				.refine((form) => Boolean(form.email || form.phone), {
+					message: contactMissing,
+					path: ["email"],
+				})
+				.refine((form) => !form.sms_opt_in || Boolean(form.phone), {
+					message: "Add a phone number or uncheck text message consent.",
+					path: ["phone"],
+				});
 
 export type InquiryInput = z.infer<typeof inquiryFields>;
 export type InquiryField = keyof z.input<typeof inquiryFields>;

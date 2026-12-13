@@ -2,6 +2,12 @@ import { posix } from "node:path";
 import { sql, type Transaction } from "kysely";
 import type { SaxesTagNS } from "saxes";
 import { z } from "zod";
+import {
+	type Assumptions,
+	compareOptions,
+	comparisonCellValues,
+	type FiledTerms,
+} from "../shared/option-comparison.ts";
 import { docFileBytes } from "./doc-file-binding.ts";
 import type { DocSkillBindings, SkillArtifact } from "./doc-skill-results.ts";
 import {
@@ -529,7 +535,62 @@ export const documentTemplateArtifact = z.strictObject({
 	...documentMetadata,
 	unfilled_slots: z.array(z.strictObject({ label: z.string() })),
 });
+const amount = z.number().finite().min(0).nullable();
+const filedTerms: z.ZodType<FiledTerms> = z.strictObject({
+	rentableSf: amount,
+	rentBasis: z.enum(["nnn", "gross"]).nullable(),
+	baseRentPerSfYr: amount,
+	nnnPerSfYr: amount,
+	escalationPct: amount,
+	freeRentMonths: amount,
+	tiPerSf: amount,
+	termMonths: z.number().int().min(1).max(1200).nullable(),
+	occupancyStart: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable(),
+	purchasePrice: amount,
+});
+const assumptions: z.ZodType<Assumptions> = z.strictObject({
+	approved: z.boolean(),
+	relocationCost: amount,
+	financing: z
+		.discriminatedUnion("kind", [
+			z.strictObject({ kind: z.literal("cash") }),
+			z.strictObject({
+				kind: z.literal("loan"),
+				ltvPct: amount,
+				ratePct: amount,
+				amortMonths: z.number().int().min(1).max(1200).nullable(),
+			}),
+		])
+		.nullable(),
+	closingCostPct: amount,
+	ownerOpexPerSfYr: amount,
+	exitAppreciationPctYr: z.number().finite().nullable(),
+	sellingCostPct: amount,
+});
+const comparisonInput = z.strictObject({
+	horizon_months: z.number().int().min(1).max(600),
+	options: z
+		.array(
+			z.strictObject({
+				id: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+				label: storedText,
+				kind: z.enum(["purchase", "lease", "renewal"]),
+				relocates: z.boolean(),
+				filed: filedTerms,
+				assumptions,
+			}),
+		)
+		.min(1)
+		.max(6)
+		.refine(
+			(options) => new Set(options.map(({ id }) => id)).size === options.length,
+		),
+});
 export const fileTemplateInput = z.strictObject({
+	comparison: comparisonInput.optional(),
 	template_key: templateKey,
 	deal_id: uuid,
 	values: z
@@ -774,7 +835,16 @@ export async function draftFromFileTemplate(
 		docFileBytes(bytes).sha256 !== template.sha256
 	)
 		return { status: 409 as const, error: "target_changed" as const };
-	const values = input.values ?? {};
+	const values = {
+		...(input.comparison &&
+			comparisonCellValues(
+				compareOptions(
+					input.comparison.options,
+					input.comparison.horizon_months,
+				),
+			)),
+		...input.values,
+	};
 	const fill = (label: string, source: string): TemplateValue | undefined => {
 		if (Object.hasOwn(values, label)) return values[label];
 		if (Object.hasOwn(values, source)) return values[source];

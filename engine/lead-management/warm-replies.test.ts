@@ -49,6 +49,8 @@ test("receipt activity at or before the reply leaves the owner's card visible", 
 	});
 	assert.deepEqual(await read("other_partner", other), []);
 	await database.db.query(`
+		set engine.job = '';
+		set engine.user_id = '${owner}';
 		with contact as (
 			insert into activity (kind, happened_at, from_party_id, summary)
 			values ('note', '2026-12-10T14:00Z', '${owner}', 'Followed up') returning id

@@ -85,6 +85,7 @@ export function examplePlaybook(
           phase,
           workflow: { id: exampleWorkflowId, version: 3 },
           next_todo_key: phase === "pending" ? (status === "open" ? "example_keys" : "example_site_brief") : null,
+          representation: { agreement: { status: "none" }, skip_reason: null, outreach: "unconfirmed" },
           progress: {
             example_site_brief: {
               placement: checklistNext,

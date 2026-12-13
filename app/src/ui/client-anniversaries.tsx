@@ -295,7 +295,9 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                 <table className="anniversary-table">
                   <thead>
                     <tr>
-                      <th scope="col">Client</th>
+                      <th scope="col">
+                        Client <span className="v2-count">{rows.length}</span>
+                      </th>
                       <th scope="col">Deal</th>
                       <th scope="col">Anniversary</th>
                       <th scope="col">How far off</th>
@@ -321,7 +323,11 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                           </a>
                         </td>
                         <td>
-                          <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on)}</time> · {r.years} years
+                          <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on)}</time>
+                          <span className="anniversary-years">
+                            {" · "}
+                            {r.years} {r.years === 1 ? "year" : "years"}
+                          </span>
                         </td>
                         <td data-soon={r.days_until <= 1 ? "" : undefined}>{howFarOff(r.days_until)}</td>
                       </tr>

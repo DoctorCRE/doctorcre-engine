@@ -149,7 +149,7 @@ export type DocActionPreference =
 export type DocLinkCredential = { credential: string };
 
 // Versions through 5 were reported as the prompt boundary.
-export const docLinkProtocolVersion = 7;
+export const docLinkProtocolVersion = 8;
 export type DocLinkProtocol = { installed: number | null; expected: number };
 
 export const docLinkUpdateRequiredReason = "Update Doc on this Mac";

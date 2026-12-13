@@ -149,8 +149,8 @@ test("the paid dashboard summary formats the month's funnel without dividing by 
       "Leads 4",
       "Cost per lead $37.50",
       "Page views 135",
-      "Qualified conversations 2",
-      "Cost per qualified conversation $75.00",
+      "People by stage (estimate) 2",
+      "Cost per person (estimate) $75.00",
     ],
   );
   assert.deepEqual(

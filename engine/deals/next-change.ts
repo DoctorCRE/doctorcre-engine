@@ -20,6 +20,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave, userId } from "../next-save.ts";
 import {
+	conversionStages,
 	isActiveProspect,
 	lockLead,
 	requireProspect,
@@ -41,6 +42,7 @@ import { SaveRefusal } from "../save.ts";
 import { latestChange, seenAnswer, unseenChanges } from "../seen-change.ts";
 import { UUID } from "../uuid.ts";
 import { leaseDecisions } from "./client-leases.ts";
+import { proposeRenewalDates } from "./date-review.ts";
 import { linkMarketAgent, marketClient } from "./national-market.ts";
 import { automaticPhaseReceipt, withinUndoWindow } from "./phase-receipt.ts";
 import { ENDED_PHASES, isLostDeal } from "./shared.ts";
@@ -266,11 +268,7 @@ async function saveNewDeal(
 			.executeTakeFirst();
 		if (!current || current.renewed_by)
 			throw new SaveRefusal(new Refusal(409, "version_conflict"));
-		const created = await addDeal(tx, request, signedIn);
-		await sql`select propose_critical_dates(${created.deal_id}::uuid)`.execute(
-			tx,
-		);
-		return created;
+		return addDeal(tx, request, signedIn);
 	}
 
 	const client_id = await marketClient(
@@ -291,7 +289,7 @@ async function convertProspect(
 	const { prospect_id } = request;
 	const existingClient = "client_id" in request ? request.client_id : undefined;
 	const lead = await lockLead(tx, prospect_id, existingClient);
-	await requireProspect(tx, prospect_id, lead?.stage);
+	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
 
 	const client_id =
 		"client" in request
@@ -375,6 +373,7 @@ export async function addDeal(
 	if (!added) throw new Error("Deal insert returned no id");
 	const { deal_id } = added;
 	if (isProspect) await carryReview(tx, client_id, deal_id);
+	if (renews_lease_id) await proposeRenewalDates(tx, deal_id);
 	const phase_changed_at = await movePhase(tx, deal_id, {
 		from: null,
 		to: phase,
@@ -428,6 +427,7 @@ export async function changeDeal(
 			.set(fields)
 			.where("id", "=", deal_id)
 			.execute();
+	if (fields.renews_lease_id) await proposeRenewalDates(tx, deal_id);
 	return {
 		deal_id,
 		...(await seenAnswer(tx, "deal", deal_id, seen, unseen)),

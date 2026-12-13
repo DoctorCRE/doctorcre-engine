@@ -37,10 +37,33 @@ const account = (index: number) => {
   return found;
 };
 
+const topics = [
+  "Rent review",
+  "Patient access",
+  "Build-out costs",
+  "Tour checklist",
+  "Lease terms",
+  "Parking needs",
+  "Second office",
+  "Office tour",
+  "Renewal dates",
+  "Market report",
+  "New signage",
+  "Moving costs",
+  "Floor plans",
+  "Shared space",
+  "Lease options",
+  "Site selection",
+  "Expansion",
+  "Patient flow",
+  "Fit-out timing",
+  "Space needs",
+  "Reel tour",
+];
 const sentence =
   "Demo practices in Example Metro are weighing a second office as patient demand climbs, and the numbers favor a careful lease review before signing anything. ";
 const caption = (sequence: number, sentences: number) =>
-  `Demo post ${sequence}. ${sentence.repeat(sentences)}#DemoDental #ExampleMetro`.trim();
+  `${topics[(sequence - 1) % topics.length]}. ${sentence.repeat(sentences)}#DemoDental #ExampleMetro`.trim();
 
 const check = (check_kind: string, result: string, score: number | null, findings: string[] = []) => ({
   check_kind,

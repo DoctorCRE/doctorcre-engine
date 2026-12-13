@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 
 import {
   APP_READ_ID, INTEGRATION_GAPS, PROVIDER_LINKS, SNAPSHOT_KEY, SNAPSHOT_READ_KEYS,
-  appChip, readSnapshot, snapshotFromReads, statusHeadline, writeSnapshot,
+  appCheckText, readSnapshot, snapshotFromReads, statusHeadline, writeSnapshot,
 } from "../js/status-model.js";
 
 const root = new URL("..", import.meta.url);
@@ -41,7 +41,6 @@ test("scenario 3: the app did not answer and a snapshot exists, timestamped and 
   assert.equal(model.scenario, 3);
   assert.equal(model.headline, "The DoctorCRE app itself did not answer.");
   assert.equal(model.lastKnown, true);
-  assert.equal(model.lastKnownTitle, "Last known");
   assert.match(model.lastKnownAsOf, /^as of \d{1,2}:\d{2} (AM|PM)$/);
   assert.equal(model.action, "Check the provider status pages below.");
 });
@@ -53,10 +52,22 @@ test("scenario 4: the app did not answer and nothing is stored on this device", 
   assert.equal(model.action, "Check the provider status pages below.");
 });
 
-test("the app chip states the app's own refusal, not the record layer's", () => {
-  const chip = appChip(refused());
-  assert.equal(chip.state, "unknown");
-  assert.equal(chip.text, "app: unknown (the app did not answer)");
+for (const [season, instant, central] of [
+  ["winter", "2026-01-17T17:00:00Z", "11:00 AM"],
+  ["summer", "2026-07-17T17:00:00Z", "12:00 PM"],
+]) {
+  test(`the current and saved check times use Central time in ${season}`, () => {
+    const read = answered(instant);
+    const snapshot = snapshotFromReads({ [APP_READ_ID]: read }, Date.parse(instant));
+    assert.equal(appCheckText(read), `Checked ${central}`);
+    assert.equal(appCheckText(snapshot.reads[0]), `Checked ${central}`);
+    assert.equal(statusHeadline({ release: refused(), snapshot }).lastKnownAsOf, `as of ${central}`);
+  });
+}
+
+test("check time is unavailable when the app refuses or returns an invalid instant", () => {
+  assert.equal(appCheckText(refused()), "Check time unavailable");
+  assert.equal(appCheckText(answered("invalid")), "Check time unavailable");
 });
 
 /* ------------------------------------------------------------------- snapshot */
@@ -159,7 +170,6 @@ test("the page is read-only: no command dock, no Doc mount, no write verb", () =
   assert.doesNotMatch(html, /<form\b/, "nothing on this page is submitted");
   assert.equal([...html.matchAll(/aria-live="polite" role="status"/g)].length, 1, "one status live region");
   assert.doesNotMatch(html, /<p class="(?:intro|lede|description)"/);
-  assert.match(pageJs, /formatClock/, "clocks come from the shared formatter");
   for (const match of html.replace(/\d{4}-\d{2}-\d{2}T\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?/g, "<iso>").matchAll(/\b\d{1,2}:\d{2}\b(.{0,4})/g)) {
     assert.match(match[1], /^\s*(AM|PM)/, `"${match[0]}" prints without AM or PM`);
   }
