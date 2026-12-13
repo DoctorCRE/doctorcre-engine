@@ -239,13 +239,6 @@ for (const schema of [undefined, "next"]) {
 				done: false,
 			};
 			assert.equal(schema_version, "calendar-critical-dates.v1");
-			if (switched) {
-				const confirmed = critical_dates
-					.filter(isArguments)
-					.filter(({ status }) => status === "confirmed")
-					.map(({ status, movable, ...row }) => row);
-				assert.deepEqual(confirmed, confirmedDates);
-			}
 			assert.deepEqual(
 				critical_dates,
 				switched
@@ -256,12 +249,108 @@ for (const schema of [undefined, "next"]) {
 								movable: false,
 							})),
 							{ ...proposal, status: "proposed", movable: false },
+							{
+								id: closedDate,
+								deal_id: closed,
+								deal_name: "Example closed lease",
+								owner: "joe",
+								kind: "Lease end",
+								due_on: "2030-03-01",
+								done: false,
+								status: "confirmed",
+								movable: false,
+							},
 						]
 					: [...confirmedDates, proposal],
 			);
 		}
 	});
 }
+
+test("Calendar keeps confirmed obligations after a win and client tasks on the party", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const lost = id(14);
+	const stepId = id(30);
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${alex}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'joe', true);
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${clinic}', 'company', 'Example Clinic', 'referral');
+		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client');
+		insert into stage (role, slug, label) values ('lead', 'opportunity', 'Opportunity');
+		insert into party_role (party_id, role, stage) values ('${clinic}', 'lead', 'opportunity'), ('${clinic}', 'client', null);
+		insert into client (party_id) values ('${clinic}');
+		insert into next_step (id, party_id, owner_party_id, what, due_on)
+			values ('${stepId}', '${clinic}', '${alex}', 'Call the client', '2030-01-15');
+		insert into phase (slug, label) values ('closed', 'Closed'), ('dead', 'Dead'), ('research', 'Research');
+		insert into deal (id, name, owner_user_id) values
+			('${open}', 'Example Expansion', '${alex}'), ('${lost}', 'Example Loss', '${alex}'),
+			('${closed}', 'Example Lease', '${alex}'), ('${parked}', 'Example Pause', '${alex}');
+		insert into deal_party (deal_id, party_id, role) values ('${open}', '${clinic}', 'client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${open}', '2029-01-01', 'research'),
+			('${closed}', '2029-01-01', 'closed'), ('${parked}', '2029-01-01', 'research');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+			values ('${lost}', '2029-01-01', 'dead', 'Example withdrawal');
+		insert into critical_date (id, deal_id, kind, due_on, source) values
+			('${pastDate}', '${closed}', 'lease_commencement', '2030-01-14', 'Example lease'),
+			('${closedDate}', '${closed}', 'rent_start', '2030-02-01', 'Example lease'),
+			('${automatedDate}', '${closed}', 'lease_end', '2030-02-01', 'Example draft'),
+			('${done}', '${closed}', 'other', '2030-02-01', 'Example completed'),
+			('${id(27)}', '${closed}', 'other', '2030-02-01', 'Example cancelled'),
+			('${parkedDate}', '${parked}', 'lease_end', '2030-02-01', 'Example pause'),
+			('${id(28)}', '${lost}', 'lease_end', '2030-02-01', 'Example loss');
+		set local engine.job = '';
+		set local engine.user_id = '${alex}';
+		update deal set parking_reason = 'client_paused' where id in ('${parked}', '${closed}');
+		update critical_date set status = 'open' where id <> '${automatedDate}';
+		update critical_date set status = 'done', resolution_reason = 'Completed' where id = '${done}';
+		update critical_date set status = 'dropped', resolution_reason = 'Cancelled' where id = '${id(27)}';
+		commit;`);
+
+	const now = "2030-01-15T16:00:00Z";
+	const dates = await nextTransaction(fixture.connectionString, "read", (tx) =>
+		readNextCalendarDates(tx, alex, now),
+	);
+	const list = await nextTransaction(fixture.connectionString, "read", (tx) =>
+		readCalendarList(
+			tx,
+			alex,
+			{ owner: "both", group: "time", limit: 50 },
+			now,
+		),
+	);
+	assert.ok("critical_dates" in dates && "items" in list);
+	await t.test(
+		"both reads include overdue and upcoming dates without a lease version",
+		() => {
+			assert.deepEqual(rowIds(dates.critical_dates), [pastDate, closedDate]);
+			assert.deepEqual(
+				list.items
+					.filter((row) => row.source_kind === "critical_date")
+					.map((row) => [row.id, row.group_label]),
+				[
+					[pastDate, "Late"],
+					[closedDate, "Later"],
+				],
+			);
+		},
+	);
+	await t.test(
+		"a client who is also a lead keeps the party link in both reads",
+		() => {
+			for (const rows of [dates.next_steps, list.items]) {
+				const step = rows.find((row) => row.id === stepId);
+				assert.equal(step?.record_kind, "client");
+				assert.equal(step.record_id, clinic);
+				assert.equal(step.open_url, `/clients?record=${clinic}`);
+			}
+		},
+	);
+});
 
 test("Calendar includes Lead steps while keeping existing Vendor links", async () => {
 	const body = await nextTransaction(connectionString, "read", (tx) =>
@@ -419,6 +508,7 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 					date,
 					otherDate,
 					automatedDate,
+					closedDate,
 				]);
 				assert.deepEqual(
 					rowIds(calendar.next_steps),
