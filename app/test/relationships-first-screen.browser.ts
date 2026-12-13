@@ -181,7 +181,7 @@ for (const [width, height] of [
     const outgoing = lens.locator("[data-side=out]");
     await expect(outgoing.locator(".rel-node")).toHaveCount(3);
     await expect(lens.locator("[data-side=in]")).toHaveCount(0);
-    await expect(lens.locator(".rel-lens-focus")).toContainText("+1 deal");
+    await expect(lens.locator(".rel-lens-focus")).toContainText("1 open deal");
     await expect(page.locator("#relationshipConnections")).toHaveText("Connections 4");
     await expect(outgoing.getByText("Introduction on offer", { exact: true })).toBeVisible();
     if (width === 1280) {
@@ -197,14 +197,18 @@ for (const [width, height] of [
           if (!element) throw Error(`Missing ${selector}`);
           return element.getBoundingClientRect();
         };
-        const grid = bounds(".rel-lens-grid");
+        const lens = node.getBoundingClientRect();
         return {
           heading: bounds("[data-side=out] .rel-node").top - bounds("#lensOut").bottom,
-          above: grid.top - node.getBoundingClientRect().top,
+          above: bounds(".rel-lens-grid").top - lens.top,
+          below: lens.bottom - bounds(".rel-paths").bottom,
         };
       });
       assert.ok(gaps.heading <= 8, `heading gap: ${gaps.heading}px`);
-      assert.ok(gaps.above <= 1, `the columns start at the top of the lens: ${JSON.stringify(gaps)}`);
+      assert.ok(
+        Math.abs(gaps.above - gaps.below) <= 1,
+        `the lens sits centred in a tall canvas: ${JSON.stringify(gaps)}`,
+      );
       await expect(lens.locator(".rel-lens-focus")).not.toContainText(/\bconnections?\b/);
     }
     assert.equal(
@@ -841,7 +845,7 @@ test("trail hides at depth 1 and uses a neutral current crumb after pivoting", a
   assert.equal(crumb.borderTopColor, crumb.ring);
 });
 
-test("warm paths show glyphs, keep tags beside the destination, hold 36px height and fit at 1280 with pane open", async (t) => {
+test("warm paths show glyphs, count one arrow per hop, right-align the tag, hold 36px height and fit at 1280 with pane open", async (t) => {
   const page = await openRelationships(t, 1440, 900, 0, "", outboundNetwork, "party:demo-lender");
   const metrics = await page.locator(".rel-paths").evaluate((section) => {
     const rows = [...section.querySelectorAll<HTMLElement>(".rel-path")];
@@ -852,7 +856,13 @@ test("warm paths show glyphs, keep tags beside the destination, hold 36px height
       if (!tag || !lastNode) throw Error("Missing warm path parts");
       return {
         allGlyphs: nodes.every((node) => Boolean(node.querySelector("svg.rel-glyph"))),
-        tagGap: tag.getBoundingClientRect().left - lastNode.getBoundingClientRect().right,
+        tagEnd:
+          row.getBoundingClientRect().right -
+          parseFloat(getComputedStyle(row).paddingRight) -
+          tag.getBoundingClientRect().right,
+        arrows: row.querySelectorAll(".rel-path-track > [aria-hidden='true']").length,
+        hops: Number(/(\d) hops/.exec(tag.textContent ?? "")?.[1] ?? Number.NaN),
+        boxed: getComputedStyle(row).borderTopWidth !== "0px" && !row.matches(".rel-path + .rel-path"),
         height: row.getBoundingClientRect().height,
         repeated: row.textContent?.includes("Demo Healthcare Lending"),
       };
@@ -861,7 +871,9 @@ test("warm paths show glyphs, keep tags beside the destination, hold 36px height
   assert.ok(metrics.length > 0);
   for (const row of metrics) {
     assert.equal(row.allGlyphs, true);
-    assert.ok(row.tagGap <= 12, `tag gap: ${row.tagGap}`);
+    assert.ok(Math.abs(row.tagEnd) <= 1, `tag meets the row's trailing edge: ${row.tagEnd}`);
+    if (!Number.isNaN(row.hops)) assert.equal(row.arrows, row.hops, "one arrow per hop");
+    assert.equal(row.boxed, false, "a warm path is a hairline row, not a box");
     assert.ok(row.height >= 36, `row height: ${row.height}`);
     assert.equal(row.repeated, false);
   }

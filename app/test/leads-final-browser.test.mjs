@@ -394,9 +394,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     });
     await page.goto('http://localhost/leads');
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    // A computer folds a long lane; a phone's list shows every lead.
-    if (width > 760) await page.getByRole('button', { name: 'Show all 223 New leads', exact: true }).click();
-    else await page.locator('#leadBoard .lead-row').first().waitFor();
+    // A computer's lane and a phone's stage both fold past five leads.
+    await page.getByRole('button', { name: 'Show all 223 New leads', exact: true }).click();
     assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 223);
     const filter = page.getByRole('button', { name: 'Needs attention, 2', exact: true });
     const before = reads.length;

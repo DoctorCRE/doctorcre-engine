@@ -163,11 +163,13 @@ for (const width of [1440, 390])
       await expect(rows).toHaveText([...prioritized, ...ordinary, "Nurture Practice"]);
       await page.locator("#leadView").getByRole("button", { name: "Board" }).click();
     } else {
-      await expect(rows).toHaveText([...prioritized, ...ordinary]);
+      // A phone keeps each stage to five rows, as the board's lanes do.
+      await expect(rows).toHaveText(prioritized);
+      await expect(page.getByRole("button", { name: "Show all 10 New leads", exact: true })).toBeVisible();
     }
     await attention.click();
     await expect(page.locator("#leadCount")).toHaveText("6 leads");
-    await expect(rows).toHaveText(width === 1440 ? prioritized : [...prioritized, "Aspen Practice"]);
+    await expect(rows).toHaveText(prioritized);
     await chooseFilter(page, "owner", "unclaimed");
     await expect(attention).toHaveAccessibleName("Needs attention, 5");
     await page.locator("#leadSearch").fill("Birch");
@@ -463,6 +465,9 @@ for (const width of [1280, 1440])
       },
     );
     assert.ok(start.boardRight > width - 400, `the board takes the whole width: ${start.boardRight}`);
+    const closedWidths = await page
+      .locator("#leadBoard .stage-column")
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)));
     const lanes = await page
       .locator("#leadBoard .stage-columns, #leadBoard .stage-column")
       .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).scrollbarWidth));
@@ -484,13 +489,17 @@ for (const width of [1280, 1440])
     assert.equal(opened.selected, 1);
     assert.ok(opened.boardRight <= start.boardRight - 399, `the pane sits beside the board: ${opened.boardRight}`);
     if (width === 1440) {
+      const well = page.locator("#leadBoard .stage-columns");
       const whole = await page.locator("#leadBoard .stage-columns").evaluate((well) => {
         const edge = well.getBoundingClientRect().right;
         return [...well.querySelectorAll(".stage-column")].filter((lane) => lane.getBoundingClientRect().right <= edge)
           .length;
       });
-      assert.equal(whole, 4, "four whole lanes share the width beside the pane");
-      const well = page.locator("#leadBoard .stage-columns");
+      assert.ok(whole >= 3, `whole lanes keep their width beside the pane: ${whole}`);
+      const widths = await well.evaluate((node) =>
+        [...node.querySelectorAll(".stage-column")].map((lane) => Math.round(lane.getBoundingClientRect().width)),
+      );
+      assert.deepEqual(widths, closedWidths, "opening a lead never squeezes the lanes");
       const cue = () => well.evaluate((node) => getComputedStyle(node, "::after").display);
       await expect.poll(cue).toBe("grid");
       await well.evaluate((node) => {
@@ -552,7 +561,7 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
             widthChange: board.getBoundingClientRect().width - firstWidth,
           };
         });
-      assert.equal(result.movingLane, motion === "no-preference");
+      assert.equal(result.movingLane, false, "the lanes hold their width while the pane opens");
       assert.deepEqual(result.targets, motion === "no-preference" ? ["board", "lead-pane-in"] : []);
       assert.ok(
         result.timing.every((end) => end <= 260),

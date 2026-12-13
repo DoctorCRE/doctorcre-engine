@@ -22,6 +22,10 @@
 #teamsTab { display: block; text-transform: lowercase; }
 #teamsTab::first-letter { text-transform: uppercase; }
 .rel-views .v2-tab:focus-visible { outline-offset: -2px; }
+/* A dark press on the chosen view sinks toward the ground, so it never reads as the lighter hover. */
+:root:not([data-theme="light"]) .rel-views .v2-tab[aria-selected="true"]:active {
+  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px color-mix(in srgb, var(--bg-app) 70%, transparent);
+}
 #networkPaneToggle { margin-inline-start: auto; }
 
 /* Band: what the map is centered on, owner scope, Filter and its chips, then zoom at the trailing edge. */
@@ -84,6 +88,7 @@
 .rel-line { flex: none; inline-size: 24px; block-size: 12px; fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
 .rel-line[data-edge="referred"] { stroke-width: 3; }
 .rel-line[data-edge="can_introduce"] { stroke-dasharray: 4 3; }
+.rel-line .rel-line-head { stroke-dasharray: none; stroke-linejoin: round; }
 
 .rel-lens, .rel-teams {
   display: grid;
@@ -91,7 +96,8 @@
   block-size: 100%;
   min-block-size: 0;
 }
-.rel-lens { grid-template: auto minmax(0, auto) auto / minmax(0, 1fr); align-content: start; }
+/* The lens sits in the middle of a tall canvas rather than leaving its lower half empty. */
+.rel-lens { grid-template: auto minmax(0, auto) auto / minmax(0, 1fr); align-content: safe center; }
 .rel-lens:where(:not(:has(> .rel-trail))) { grid-template-rows: minmax(0, auto) auto; }
 .rel-teams { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 .rel-lens :where(ol, ul), .rel-teams :where(ol, ul) { margin: 0; padding: 0; list-style: none; }
@@ -229,35 +235,27 @@
 }
 .rel-crumb[aria-current] { box-shadow: none; border-color: var(--ring); background-color: var(--fill); font-weight: var(--font-weight-medium); }
 .rel-crumb-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rel-paths ol { display: grid; gap: var(--space-1); }
+/* Warm paths are plain hairline rows: the path reads left to right and its hop count sits at the trailing edge. */
+.rel-paths ol { display: grid; }
 .rel-path {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-block-size: 32px;
   padding-block: var(--space-1);
-  padding-inline: var(--space-2);
-  border: 1px solid var(--card-edge);
-  border-radius: var(--radius-2);
+  padding-inline: var(--space-1);
   color: var(--fg-2);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-.rel-path.is-active { border-color: var(--accent); }
+.rel-path + .rel-path { border-block-start: 1px solid var(--line-1); }
+.rel-path.is-active { background-color: var(--selected); color: var(--fg-1); }
+.rel-path-track { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-inline-size: 0; }
+.rel-paths .rel-path-node:not(:hover) { border-color: transparent; background-color: transparent; }
 .rel-path-node { display: inline-grid; grid-template-columns: 12px minmax(0, auto); column-gap: 6px; align-items: center; }
 .rel-path-node > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: start; }
-.rel-path-fork {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: center;
-  min-inline-size: 0;
-  padding-inline: var(--space-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-2);
-}
-.rel-path-tag { flex: none; margin-inline-start: var(--space-2); }
+.rel-path-fork { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; min-inline-size: 0; }
+.rel-path-tag { flex: none; margin-inline-start: auto; background-color: transparent; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .rel-path-extra { white-space: nowrap; }
 
 .rel-provenance > li { min-inline-size: 0; }

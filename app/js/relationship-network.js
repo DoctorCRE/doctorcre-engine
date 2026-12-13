@@ -152,6 +152,9 @@ export function mountRelationshipNetwork({
   const canvas = $("networkCanvas");
   const localEvents = new window.AbortController();
   const empty = message => el("p", { class: "rel-empty" }, message);
+  // An introduction runs one way, so its legend line ends in the same arrowhead its wires draw.
+  document.querySelector('.rel-legend .rel-line[data-edge="can_introduce"]')
+    ?.append(svg("path", { class: "rel-line-head", d: "M18 2.5L23 6L18 9.5" }));
   const intro = mountIntroductionRequest({ document, client, validNetwork, onConfirmed: () => auto.refresh(), recoveryHost: $("networkNotice").parentElement });
   const detail = mountRelationshipPane({
     host: paneHost,
@@ -294,7 +297,7 @@ export function mountRelationshipNetwork({
     }
     const nodes = new Map(network.nodes.map((node) => [node.id, node]));
     const rendered = renderLens(builders, {
-      deals: (network.connectionsByNode.get(centre.id) ?? []).filter(({ other }) => other.kind === "deal").length,
+      deals: (network.connectionsByNode.get(centre.id) ?? []).filter(({ other }) => other.kind === "deal" && !other.outcome).length,
       lens, paths: warmPaths(network, centre.id), trail: trail.map((id) => nodes.get(id)).filter(Boolean),
       focus, expanded, nodeMeta, ownerName: partnerName,
     });

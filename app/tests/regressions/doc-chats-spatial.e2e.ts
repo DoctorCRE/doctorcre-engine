@@ -485,11 +485,16 @@ for (const [theme, assist] of [
           width: Number.parseFloat(style.outlineWidth),
           offset: Number.parseFloat(style.outlineOffset),
           marker: style.boxShadow,
+          weight: getComputedStyle(node.querySelector(".doc-chat__chat-name") ?? node).fontWeight,
         };
       });
       expect(ring?.width).toBeGreaterThan(0);
       expect((ring?.offset ?? 0) + (ring?.width ?? 0)).toBeLessThanOrEqual(0);
-      if (selector.includes("[aria-current]") && !selector.includes(":not")) expect(ring?.marker).toContain("inset");
+      // Owner ruling 2026-12-12: the chosen chat is a fill and a heavier name; only focus draws a ring.
+      if (selector.includes("[aria-current]") && !selector.includes(":not")) {
+        expect(ring?.marker).toBe("none");
+        expect(ring?.weight).toBe("600");
+      }
     }
   });
 
@@ -534,9 +539,10 @@ for (const [theme, assist] of [
         const field = document.querySelector(".doc-chat__search .v2-field");
         const current = document.querySelector("#docChats a[aria-current]");
         if (!field || !current) throw Error("Missing the chat search or selection");
-        return { field: getComputedStyle(field).borderTopColor, ring: getComputedStyle(current).boxShadow };
+        return { ring: getComputedStyle(current).boxShadow, fill: getComputedStyle(current).backgroundColor };
       });
-      expect(edges.ring.startsWith(edges.field), "the chosen chat's ring is heavier than the search edge").toBe(false);
+      expect(edges.ring, "the chosen chat draws no resting ring").toBe("none");
+      expect(edges.fill, "the chosen chat sits on a fill").not.toBe("rgba(0, 0, 0, 0)");
     }
     if (phone) {
       // The scrim's visible strip is to the right of the drawer.
@@ -686,8 +692,8 @@ function simulateTouch(browser: Browser) {
 }
 
 /**
- * Text against what is behind it; button labels on their fill; the composer, fields and chosen chat against their
- * pane. Cards and tables sit on hairline separators, which carry no control edge.
+ * Text against what is behind it; button labels on their fill; the composer and fields against their pane; the chosen
+ * chat's name on its fill. Cards and tables sit on hairline separators, which carry no control edge.
  */
 function docContrast(browser: Browser) {
   return browser.evaluate(() => {
@@ -741,8 +747,6 @@ function docContrast(browser: Browser) {
     const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
     const border = (node: Element, side = "Top") =>
       getComputedStyle(node).getPropertyValue(`border-${side.toLowerCase()}-color`);
-    const shadow = (node: Element) =>
-      getComputedStyle(node).boxShadow.match(/^(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent";
     // A filled button is read by its label on its own fill; a quiet button is text and is read as text.
     const buttons = pick(".v2-btn:not(:disabled, .v2-btn--quiet)");
     const ink = (button: Element) =>
@@ -759,9 +763,7 @@ function docContrast(browser: Browser) {
       ...pick("textarea, select, input:not([type='checkbox'], [type='radio'], [type='file'])")
         .filter((field) => !field.closest(".doc-chat__composer"))
         .map((field) => ["field edge", edge(field, border(field))] as const),
-      ...pick(".doc-chat__chats a[aria-current]").map(
-        (row) => ["chosen chat", ratio(channels(shadow(row)), backdrop(row))] as const,
-      ),
+      ...pick(".doc-chat__chats a[aria-current]").map((row) => ["chosen chat", ink(row), 4.5] as const),
     ];
     // An empty field's placeholder is read as a hint and holds text contrast.
     const placeholders = pick("input[placeholder], textarea[placeholder]")

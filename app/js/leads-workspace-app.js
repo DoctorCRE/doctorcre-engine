@@ -337,6 +337,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     refresh() { void readDetail(state.detailId, { open: false }); },
   };
   const leadById = id => state.board?.leads.find(lead => lead.id === id && eligibleLead(lead));
+  // Inquiries is another way to look at leads, so it sits with Board and List rather than after the count.
+  $("leadView")?.after($("showInquiries"));
   const inquiries = mountLeadInquiries({
     trigger: $("showInquiries"),
     leadDialog: $("leadDetail"),
@@ -530,11 +532,15 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       ),
     );
   }
+  // A phone keeps each stage to the board's five leads too, so the first screen reaches past New.
   function stageGroup(shown, key, text) {
-    const rows = shown.filter(({ lead }) => normalizedStage(lead) === key);
+    const rows = shown.filter(({ lead }) => normalizedStage(lead) === key), expanded = expandedStages.has(key);
+    const more = phoneLeads?.matches ? rows.length - LANE_LIMIT : 0;
     return rows.length ? el("section", { "class": "lead-group", "data-stage": key, "aria-labelledby": `group-${key}` },
       el("h2", { "class": "lead-group-heading", "id": `group-${key}` }, text, " ", el("span", { "class": "v2-count" }, rows.length)),
-      el("ul", { "class": "lead-rows", "role": "list" }, rows.map(({ lead, attention }) => row(lead, attention.badge))),
+      el("ul", { "class": "lead-rows", "role": "list", "id": `leads-${key}` }, (more > 0 && !expanded ? rows.slice(0, LANE_LIMIT) : rows).map(({ lead, attention }) => row(lead, attention.badge))),
+      more > 0 ? el("button", { "class": "v2-btn v2-btn--ghost lead-group-more", "type": "button", "data-expand-stage": key, "aria-expanded": expanded, "aria-controls": `leads-${key}`, "aria-label": expanded ? `Show fewer ${text} leads` : `Show all ${rows.length} ${text} leads` },
+        expanded ? "Show fewer" : `Show all ${rows.length}`) : "",
     ) : "";
   }
   const listView = () => Boolean(group) || state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
@@ -675,7 +681,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const shown = viewLeads(matching);
     const quietReady = Boolean(state.quiet?.rows);
     const attentionCount = quietReady || attention.length ? viewLeads(attention).length : null;
-    quietFilter.replaceChildren("Needs attention", ...(attentionCount === null ? [] : [" ", el("span", { class: "v2-count" }, String(attentionCount))]));
+    quietFilter.replaceChildren(el("span", { "class": "v2-status-glyph", "data-status": "warn", "aria-hidden": "true" }), "Needs attention", ...(attentionCount === null ? [] : [" ", el("span", { class: "v2-count" }, String(attentionCount))]));
     quietFilter.setAttribute("aria-label", attentionCount === null ? "Needs attention" : `Needs attention, ${attentionCount}`);
     quietFilter.setAttribute("aria-pressed", String(state.filters.quiet));
     quietFilter.disabled = attentionCount === null && !state.filters.quiet;

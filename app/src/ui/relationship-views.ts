@@ -105,6 +105,7 @@ function railArrow(el: Dom["el"], glyph: string, text: string) {
   return [el("span", { "aria-hidden": "true" }, glyph), el("span", { class: "sr-only" }, ` ${text} `)];
 }
 
+// Each arrow is one hop out from the focused record, so the arrows count the same hops as the tag.
 function renderPath(dom: Dom, path: WarmPath, active: boolean) {
   const { el, svg } = dom;
   const button = (node: LensNode) =>
@@ -117,6 +118,7 @@ function renderPath(dom: Dom, path: WarmPath, active: boolean) {
   const track =
     path.shape === "fork"
       ? [
+          railArrow(el, "→", "through"),
           el(
             "span",
             { class: "rel-path-fork" },
@@ -126,11 +128,11 @@ function renderPath(dom: Dom, path: WarmPath, active: boolean) {
           railArrow(el, "⇒", "to"),
           button(path.target),
         ]
-      : path.chain.map((node, index) => [index ? railArrow(el, "→", "to") : null, button(node)]);
+      : path.chain.map((node, index) => [railArrow(el, "→", index ? "to" : "through"), button(node)]);
   return el(
     "li",
     { class: active ? "rel-path is-active" : "rel-path", "data-shape": path.shape },
-    track,
+    el("span", { class: "rel-path-track" }, track),
     el("span", { class: "v2-tag rel-path-tag" }, pathTag(path)),
   );
 }
@@ -185,7 +187,7 @@ export function renderLens(
     centre,
     nodeMeta,
     "rel-card rel-lens-focus",
-    deals ? el("span", { class: "rel-card-stat" }, `+${deals} ${deals === 1 ? "deal" : "deals"}`) : null,
+    deals ? el("span", { class: "rel-card-stat" }, `${deals} open ${deals === 1 ? "deal" : "deals"}`) : null,
     offers
       ? el("span", { class: "rel-card-stat" }, `${offers} ${offers === 1 ? "introduction" : "introductions"} on offer`)
       : null,
@@ -367,6 +369,14 @@ function visibleAnchor(node: HTMLElement, grid: DOMRect, edge: "left" | "right")
   return { node, point: { x: box[edge] - grid.left, y: y - grid.top } };
 }
 
+/** Wires leave the focused card across its inset height, in the order of their ends, so they never pinch together. */
+function spreadAnchors(edge: { x: number; top: number; bottom: number }, count: number): Point[] {
+  const inset = 12;
+  const span = Math.max(0, edge.bottom - edge.top - 2 * inset);
+  if (count < 2 || span < 8 * (count - 1)) return fanAnchors(edge, count);
+  return Array.from({ length: count }, (_, i) => ({ x: edge.x, y: edge.top + inset + (i * span) / (count - 1) }));
+}
+
 export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
   const wires = grid.querySelector(".rel-lens-wires");
   const anchor = grid.querySelector(".rel-lens-anchor");
@@ -382,7 +392,7 @@ export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
       const ends = [...grid.querySelectorAll<HTMLElement>(`[data-side="${side}"] .rel-node`)]
         .map((node) => visibleAnchor(node, frame, inbound ? "right" : "left"))
         .filter((wire) => wire !== null);
-      const anchors = fanAnchors(
+      const anchors = spreadAnchors(
         {
           x: (inbound ? card.left : card.right) - frame.left,
           top: card.top - frame.top,

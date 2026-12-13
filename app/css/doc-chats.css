@@ -90,15 +90,17 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 .doc-chat__chat-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
 .doc-chat__chat-row > .v2-row { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-inline-size: 0; padding-inline-end: calc(var(--touch) + var(--space-1)); color: var(--fg-2); }
 .doc-chat__chat-row > .v2-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.doc-chat__chat-row > .v2-row.is-selected { color: var(--fg-1); }
-.doc-chat__chat-row > .v2-row.is-selected .doc-chat__chat-name { color: var(--fg-1); font-weight: var(--font-weight-medium); }
+/* Owner ruling 2026-12-12: the open chat reads as a quiet fill and heavier name, not a ring; focus keeps its outline. */
+.doc-chat__chat-row > .v2-row.is-selected { box-shadow: none; color: var(--fg-1); }
+.doc-chat__chat-row > .v2-row.is-selected .doc-chat__chat-name { color: var(--fg-1); font-weight: var(--font-weight-strong); }
 :root[data-theme="light"] .doc-chat__search .v2-field:not(:hover, :focus-within),
 .v2-field.doc-chat__composer:not(:hover, :focus-within, [data-dragging-file]) { border-color: var(--fg-4); }
 :root[data-theme="light"] .doc-chat__chat-row > .v2-row.is-selected { background-color: var(--pressed); }
 .doc-chat__chat-row > .doc-chat__rename { flex: 1; margin-inline-end: calc(var(--touch) + var(--space-1)); }
 .doc-chat__rename { box-sizing: border-box; inline-size: 100%; min-block-size: var(--touch); padding-inline: var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
 .doc-chat__rename:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; border-color: var(--focus); }
-.doc-chat__row-menu { position: absolute; inset-block-start: 50%; inset-inline-end: 0; translate: 0 -50%; color: var(--fg-3); }
+.doc-chat__row-menu { position: absolute; inset-block-start: 50%; inset-inline-end: 0; translate: 0 -50%; color: var(--fg-4); }
+.doc-chat__chat-row:has(> .v2-row.is-selected) > .doc-chat__row-menu { color: var(--fg-2); }
 .doc-chat__chat-row:is(:hover, :focus-within) > .doc-chat__row-menu { color: var(--fg-1); }
 .doc-chat__chat-row:has(> .doc-chat__row-actions) > .doc-chat__row-menu { inset-block-start: var(--space-1); translate: none; }
 .doc-chat__row-actions { display: grid; flex: 1 0 100%; min-inline-size: 0; margin: 0; padding: var(--space-1) 0 var(--space-2); border: 0; }
@@ -453,7 +455,7 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 .doc-chat__job-actions > .v2-btn--quiet:hover { color: var(--fg-1); }
 .doc-chat__job-actions > .doc-chat__job-main { font-weight: var(--font-weight-medium); }
 .doc-chat__job-actions > .doc-chat__job-cancel { margin-inline-start: auto; color: var(--fg-3); }
-.doc-chat__job-queue .doc-chat__job-actions { margin-inline: 0 calc(-1 * var(--space-2)); }
+.doc-chat__job-queue .doc-chat__job-actions { flex-wrap: nowrap; margin-inline: 0 calc(-1 * var(--space-2)); }
 .doc-chat__lead-jobs form li, .doc-chat__job-heading { justify-content: space-between; }
 .doc-chat__job-state { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .doc-chat__job-state[data-state="ready"] { color: var(--ok-ink); }

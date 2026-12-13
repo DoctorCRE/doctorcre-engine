@@ -1429,10 +1429,18 @@ for (const layout of viewports) {
       });
       const [tabs, week, strip, warning, monday] = rows;
       assert.ok(tabs && week && strip && warning && monday);
-      const tabsFit = await page.locator(".marketing-tabs").evaluate((node) => node.scrollWidth <= node.clientWidth);
-      assert.ok(tabsFit, "all tabs fit without scrolling");
-      const accounts = await page.locator(".marketing-tabs").getByRole("tab", { name: "Accounts" }).boundingBox();
-      assert.ok(accounts && accounts.x + accounts.width <= tabs.right, "Accounts fits inside the tab strip");
+      const tabStrip = await page.locator(".marketing-tabs").evaluate((node) => {
+        const boxes = [...node.querySelectorAll(".v2-tab")].map((tab) => tab.getBoundingClientRect());
+        return {
+          scrolls: getComputedStyle(node).overflowX === "auto",
+          gaps: boxes.slice(1).map((box, index) => box.left - (boxes[index]?.right ?? 0)),
+        };
+      });
+      assert.ok(tabStrip.scrolls, "the tab strip scrolls sideways");
+      assert.ok(
+        tabStrip.gaps.every((gap) => gap >= 12 && gap <= 16),
+        `tabs keep 12-16px apart: ${tabStrip.gaps.join(", ")}`,
+      );
       const targets = await page.locator(".marketing-tabs .v2-tab").evaluateAll((nodes) =>
         nodes.map((node) => {
           const { width, height } = node.getBoundingClientRect();
@@ -4286,7 +4294,8 @@ test("tiles carry one caption line on image and video faces and hide it on text 
       await calendar(page)
         .locator(`[data-post-card="${id(12)}"]`)
         .waitFor();
-      const fg2 = await tokenColor(page, "--fg-2");
+      // The caption is the post's subject, so it reads in the primary ink above the quieter channel and time.
+      const fg1 = await tokenColor(page, "--fg-1");
       const tiles = await calendar(page)
         .locator(".marketing-tile")
         .evaluateAll((nodes) =>
@@ -4315,7 +4324,7 @@ test("tiles carry one caption line on image and video faces and hide it on text 
           assert.equal(tile.visible, true, JSON.stringify(tile));
           assert.equal(tile.oneLine, true, JSON.stringify(tile));
           assert.equal(tile.textOverflow, "ellipsis", JSON.stringify(tile));
-          assert.equal(tile.color, fg2, JSON.stringify(tile));
+          assert.equal(tile.color, fg1, JSON.stringify(tile));
         }
       }
     });
