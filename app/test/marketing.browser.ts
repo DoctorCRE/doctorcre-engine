@@ -3578,7 +3578,7 @@ for (const theme of ["light", "dark"] as const)
     await checkLayout();
   });
 
-function imageRevision(parts: Partial<VisualRevision> = {}): VisualRevision {
+function imageRevision(): VisualRevision {
   return {
     id: id(499),
     position: 1,
@@ -3589,9 +3589,74 @@ function imageRevision(parts: Partial<VisualRevision> = {}): VisualRevision {
     replaced_document_id: null,
     requested_at: now.toISOString(),
     resolved_at: null,
-    ...parts,
   };
 }
+
+test("the queue refuses unreadable findings and inconsistent image revisions, then accepts corrected evidence", async (t) => {
+  const engine = freshEngine();
+  const revision = imageRevision();
+  const pin = { kind: "pin", id: "pin", comment: "At the edge", x: 0, y: 1 };
+  const box = { ...pin, kind: "box", id: "box", x: 0, y: 0, width: 1, height: 1 };
+  const path = (length: number) => ({
+    kind: "path",
+    id: String(length),
+    comment: "Trace",
+    points: Array.from({ length }, (_, index) => ({ x: index % 2, y: 1 })),
+  });
+  const pins = (count: number) => Array.from({ length: count }, (_, i) => ({ ...pin, id: `pin-${i}` }));
+  const marked = (...annotations: unknown[]) => ({ visual_revisions: [{ ...revision, annotations }] });
+  const quality = (findings: unknown) => ({ quality_checks: [{ ...check("writing_lint", "flagged"), findings }] });
+  const invalid = {
+    object: quality({ pattern: "Long setup" }),
+    element: quality(["Long setup", { pattern: 1 }]),
+    unresolved: { visual_revisions: [{ ...revision, status: "resolved" }] },
+    dated: { visual_revisions: [{ ...revision, resolved_at: now.toISOString() }] },
+    replaced: { visual_revisions: [{ ...revision, replaced_document_id: id(22) }] },
+    slide: { visual_revisions: [{ ...revision, position: 21 }] },
+    id: marked({ ...pin, id: "a".repeat(65) }),
+    comment: marked({ ...pin, comment: " " }),
+    pin: marked({ ...pin, x: -0.01 }),
+    boxWidth: marked({ ...box, width: 0 }),
+    boxHeight: marked({ ...box, height: 1.01 }),
+    short: marked(path(1)),
+    long: marked(path(201)),
+    tooMany: marked(...pins(31)),
+    outside: marked({
+      ...path(2),
+      points: [
+        { x: 0, y: 0 },
+        { x: 1, y: 1.01 },
+      ],
+    }),
+  };
+  const query = `view=list&post=${id(1)}`;
+  const row = (parts: object) => post(1, { media: [media(11)], ...parts });
+  const valid = row({
+    visual_revisions: [
+      { ...revision, annotations: [...pins(27), box, path(2), path(200)] },
+      { ...revision, id: id(500), status: "resolved", resolved_at: now.toISOString() },
+    ],
+    ...quality(["Long setup", { pattern: "Generic opener", span: "An example." }]),
+  });
+  engine.posts = [valid];
+  const page = await openMarketing(t, viewports[0], engine, query);
+  await detail(page).waitFor();
+  const unavailable = page.getByText("The marketing queue is unavailable.");
+  for (const [name, parts] of Object.entries(invalid)) {
+    engine.posts = [row(parts)];
+    await page.reload();
+    await unavailable.or(page.getByRole("navigation", { name: "Posts" })).waitFor();
+    assert.ok(await unavailable.isVisible(), name);
+  }
+  engine.posts = [valid];
+  await button(page, "Try again").click();
+  await detail(page)
+    .getByText(/checks? flagged/)
+    .click();
+  await detail(page).getByText("Writing: flagged", { exact: true }).click();
+  await detail(page).getByText("Long setup", { exact: true }).waitFor();
+  await detail(page).getByText("Generic opener", { exact: true }).waitFor();
+});
 
 test("Save & Approve writes the edited X caption once and opens the next pending post", async (t) => {
   const engine = freshEngine();
@@ -3836,7 +3901,7 @@ test("compare shows v1 and its pins beside the current revision controls", async
     post(1, {
       media: [media(22), media(33, 2)],
       visual_revisions: [
-        imageRevision({ status: "resolved", replaced_document_id: id(22), resolved_at: now.toISOString() }),
+        { ...imageRevision(), status: "resolved", replaced_document_id: id(22), resolved_at: now.toISOString() },
       ],
     }),
   ];

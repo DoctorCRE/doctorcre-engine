@@ -165,14 +165,6 @@ export function Thumbnail({ post }: { post: QueuePost }) {
 }
 
 const share = (value: number) => `${Math.round(value * 100)}%`;
-const findingTexts = (findings: unknown) =>
-  (Array.isArray(findings) ? findings : []).flatMap((finding: unknown) =>
-    typeof finding === "string"
-      ? [finding]
-      : typeof finding === "object" && finding && "pattern" in finding && typeof finding.pattern === "string"
-        ? [finding.pattern]
-        : [],
-  );
 
 type Check = { badge: Badge; facts: string[]; findings: string[] };
 function checks(post: QueuePost): Check[] {
@@ -191,7 +183,7 @@ function checks(post: QueuePost): Check[] {
     rotation,
     ...post.quality_checks.map((check): Check => {
       const label = checkLabels[check.check_kind] ?? words(check.check_kind);
-      const findings = findingTexts(check.findings);
+      const findings = check.findings.map((finding) => (typeof finding === "string" ? finding : finding.pattern));
       const detector = check.check_kind === "ai_writing_detector";
       const detectorFacts = [
         ...(detector && check.threshold !== null ? [`Threshold ${share(check.threshold)}`] : []),

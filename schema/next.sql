@@ -3364,6 +3364,7 @@ create table post_quality_check (
 	findings jsonb not null default '[]',
 	primary key (post_id, text_version, check_kind, attempt),
 	foreign key (post_id, text_version) references post_text,
+	constraint post_quality_check_findings_array check (jsonb_typeof(findings) = 'array'),
 	constraint post_quality_check_result check (
 		(result <> 'not_scored_short' or check_kind = 'ai_writing_detector' and score is null)
 		and (score is null or threshold is not null and (result = 'flagged') = (score > threshold))
