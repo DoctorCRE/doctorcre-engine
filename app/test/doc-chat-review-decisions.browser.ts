@@ -833,8 +833,8 @@ for (const [width, theme, conflict, unavailable] of [
     await fits();
     await revision.fill(edited);
     const save = page.getByRole("button", { name: "Confirm", exact: true });
-    await save.click();
     if (conflict) {
+      await save.click();
       const alert = page.getByRole("alert");
       await expect(alert).toContainText(
         conflict === "version_conflict" ? "This draft has a newer revision." : "This draft is no longer pending.",
@@ -844,10 +844,13 @@ for (const [width, theme, conflict, unavailable] of [
       await expect(save).toBeDisabled();
       return;
     }
+    await Promise.all([page.waitForEvent("load"), save.click()]);
     await expect(page).toHaveURL(app + draftHref);
-    await expect(page.getByText(edited, { exact: true })).toBeVisible();
-    await expect(page.getByText(draft[field === "subject" ? "body" : "subject"], { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Send reply", exact: true })).toBeVisible();
+    await expect(page.locator("#docCompanion")).toBeHidden();
+    const card = page.getByRole("region", { name: "Details for Reply about the floor plan" });
+    await expect(card.getByText(edited, { exact: true })).toBeVisible();
+    await expect(card.getByText(draft[field === "subject" ? "body" : "subject"], { exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Send reply", exact: true })).toBeVisible();
     await fits();
   });
 }
