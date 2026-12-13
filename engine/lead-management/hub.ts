@@ -320,10 +320,12 @@ export async function claimCandidate(
 	if (!candidate) throw new LeadManagementError(404, "not_found");
 	if (candidate.promoted_party_id)
 		return { party_id: candidate.promoted_party_id, promoted: false };
+	const reviewable =
+		candidate.status === "unreviewed" || candidate.status === "suppressed";
+	const block = reviewable ? await promotionBlock(tx, id) : null;
+	if (block) return { block };
 	if (candidate.status !== "unreviewed")
 		throw new LeadManagementError(409, "candidate_already_reviewed");
-	const block = await promotionBlock(tx, id);
-	if (block) return { block };
 
 	const facts = classifyCandidate(candidate, new Date());
 	const field = candidateFields(candidate.source_row);

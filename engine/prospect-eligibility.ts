@@ -77,15 +77,16 @@ export const candidateIdentity = (row: RawBuilder<unknown>): Identity => ({
 // A phone that names one person identifies them; a phone several people
 // share names none of them, so its holds and relationships stay theirs.
 const identityMatches = ({ email, phone, npi }: Identity) =>
-	sql`select party_id, via <> 'phone' or (
-		select count(distinct party_id) from party_phone where number = ${phone}::text
-	) = 1 as definite from (
-		select party_id, 'email' as via from party_email where address = ${email}::text
-		union all select party_id, 'phone' from party_phone where number = ${phone}::text
-		union all select id, 'npi' from party where npi = ${npi}::text
-	) matches limit 100`;
+	sql`(select party_id, true as definite from party_email where address = ${email}::text limit 100)
+		union all (select id, true from party where npi = ${npi}::text limit 100)
+		union all select any_value(party_id), count(distinct party_id) = 1
+			from party_phone where number = ${phone}::text having count(*) > 0`;
 
-// A prospect with its own party is judged by that party. One without is
+const clientAtAddress = (email: RawBuilder<unknown>) =>
+	sql`exists (select from party_email o where o.address = ${email}::text and ${clientRelationship(sql.ref("o.party_id"))})`;
+
+// A prospect with its own party is judged by that party, and by any client
+// sharing its address, since holds already follow the address. One without is
 // judged by whoever its email, phone or NPI already names; a phone that
 // names several people is a shared line someone has to review.
 export const prospectBlock = ({
@@ -97,7 +98,7 @@ export const prospectBlock = ({
 			then 'do_not_contact'
 		when ${party}::uuid is not null then case
 			when ${held(party)} then 'do_not_contact'
-			when ${clientRelationship(party)} then 'existing_client'
+			when ${clientRelationship(party)} or ${clientAtAddress(identity.email)} then 'existing_client'
 			when ${archivedLead(party)} then 'archived_lead'
 			when ${recentPartnerContact(party)} then 'recently_contacted' end
 		else (

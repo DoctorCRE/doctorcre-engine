@@ -2116,6 +2116,76 @@ test("the due read rechecks an approved prospect's identity and recent partner c
 	assert.deepEqual(await due(), ["claimed@example.test"]);
 });
 
+test("a worked or claimed lead's address that a client shares gets no prospect outreach", async (t) => {
+	const { db, partner, job } = await setup(t);
+	const claims = [
+		"00000000-0000-4000-8000-000000000407",
+		"00000000-0000-4000-8000-000000000408",
+	];
+	await db.query(`
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into candidate (id, source, source_key, source_row, name, qualification) values
+			('${claims[0]}', 'nppes-weekly', 'shared-claim', '{"email":"shared-claim@example.test"}', 'Example Shared Claim', 'Example'),
+			('${claims[1]}', 'nppes-weekly', 'own-claim', '{"email":"own-claim@example.test"}', 'Example Own Claim', 'Example');
+		insert into candidate_email_check (email, status, provider, checked_at)
+		select n || '@example.test', 'verified', 'millionverifier', now() from unnest(array['shared-claim', 'own-claim', 'worked']) n;
+		with enrolled as (
+			insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, status, batch_id, approved_by_user_id, approved_at)
+			values ('${sequence}', '${lead}', '${owner}', 'worked@example.test', 'active', gen_random_uuid(), '${owner}', now()) returning id
+		)
+		insert into lead_outreach_send (enrollment_id, step_order, owner_user_id, recipient_email, subject, body, scheduled_for, body_sha256)
+		select id, 1, '${owner}', 'worked@example.test', 'Example', 'Example', '2025-03-10T13:00:00Z', repeat('a', 64) from enrolled;
+	`);
+	for (const id of claims)
+		await expectJson(await partner(`/candidates/${id}/promote`, {}));
+	const batch = await expectJson<{ batch_id: string; excluded: unknown[] }>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: claims,
+		}),
+	);
+	assert.deepEqual(batch.excluded, []);
+	await db.query(`
+		with client as (insert into party (name, kind, how_found) values ('Example Client', 'company', 'public_records') returning id),
+			role as (insert into party_role (party_id, role) select id, 'client' from client),
+			email as (insert into party_email (party_id, address, label)
+				select id, address, 'work' from client, unnest(array['worked@example.test', 'shared-claim@example.test']) address)
+		insert into client (party_id) select id from client;
+	`);
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await partner("/campaigns/approve-batch", { batch_id: batch.batch_id }),
+		),
+		{ approved: 1, excluded: [{ reason: "existing_client" }] },
+	);
+	assert.deepEqual(
+		(
+			await expectJson<{ excluded: { reason: string }[] }>(
+				await partner("/campaigns/enroll", {
+					sequence_id: sequence,
+					candidate_ids: [claims[0]],
+				}),
+			)
+		).excluded.map(({ reason }) => reason),
+		["existing_client"],
+	);
+	await db.query(
+		"update lead_outreach_send set scheduled_for = '2025-03-10T13:00:00Z' where step_order = 1",
+	);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-10T13:01:00Z"),
+	});
+	assert.deepEqual(
+		leadOutreachDueSchema
+			.parse(
+				await expectJson(await job("/lead-outreach/due?owner=example_partner")),
+			)
+			.sends.map(({ recipient_email }) => recipient_email),
+		["own-claim@example.test"],
+	);
+});
+
 test("a reply from a prospect whose email now names another party is kept and stops outreach", async (t) => {
 	const { db, inbound, send } = await queuedOutreach(t, ["late"]);
 	await send("late@example.test");
@@ -2375,6 +2445,104 @@ test("a prospect whose phone two people later share shows why it needs review", 
 		),
 		{ error: "shared_phone" },
 	);
+});
+
+test("an exact NPI hold outranks a switchboard many people share", async (t) => {
+	const { db, job } = await setup(t);
+	await db.query(`
+		with held as (
+			insert into party (name, kind, npi) values ('Example NPI Held', 'person', '1234567893') returning id
+		)
+		insert into do_not_contact (party_id, reason) select id, 'Example opt-out' from held;
+		with people as (
+			insert into party (name, kind) select 'Example Switchboard ' || n, 'person' from generate_series(1, 101) n returning id
+		)
+		insert into party_phone (party_id, number, label) select id, '+18505550144', 'work' from people;
+	`);
+	await expectJson(
+		await job(
+			"/lead-radar/ingest",
+			{
+				schema_version: "lead-radar-ingest.v1",
+				run_key: "00000000-0000-4000-8000-000000004057",
+				source_id: "nppes-weekly",
+				started_at: "2026-12-11T10:00:00Z",
+				finished_at: "2026-12-11T10:10:00Z",
+				items: [
+					{
+						source_key: "switchboard-npi",
+						source_row: {
+							email: "switchboard@example.test",
+							phone: "850-555-0144",
+							npi: "1234567893",
+							play_category: "associate",
+						},
+						name: "Example Switchboard NPI",
+						qualification: "Example provider",
+						estimated_lease_on: null,
+						lease_estimate_source: null,
+						signals: [],
+					},
+				],
+			},
+			"lead_radar",
+		),
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select status, reason from candidate where source_key = 'switchboard-npi'",
+			)
+		).rows,
+		[{ status: "suppressed", reason: "do_not_contact" }],
+	);
+});
+
+test("claiming a prospect set aside at ingest names why", async (t) => {
+	const { db, partner, job } = await setup(t);
+	await db.query(`
+		with people as (insert into party (name, kind) values ('Example Line One', 'person'), ('Example Line Two', 'person') returning id)
+		insert into party_phone (party_id, number, label) select id, '+18505550155', 'work' from people;
+	`);
+	const item = (source_key: string, source_row: Record<string, string>) => ({
+		source_key,
+		source_row: { ...source_row, play_category: "associate" },
+		name: `Example ${source_key}`,
+		qualification: "Example provider",
+		estimated_lease_on: null,
+		lease_estimate_source: null,
+		signals: [],
+	});
+	await expectJson(
+		await job(
+			"/lead-radar/ingest",
+			{
+				schema_version: "lead-radar-ingest.v1",
+				run_key: "00000000-0000-4000-8000-000000004058",
+				source_id: "nppes-weekly",
+				started_at: "2026-12-11T10:00:00Z",
+				finished_at: "2026-12-11T10:10:00Z",
+				items: [
+					item("aside-line", { phone: "850-555-0155" }),
+					item("aside-party", { email: "worked@example.test" }),
+					item("aside-hold", { email: "dnc@example.test" }),
+				],
+			},
+			"lead_radar",
+		),
+	);
+	const { rows } = await db.query<{ id: string; reason: string }>(
+		"select id, reason from candidate where status = 'suppressed' order by source_key",
+	);
+	assert.deepEqual(
+		rows.map(({ reason }) => reason),
+		["do_not_contact", "shared_phone", "existing_party"],
+	);
+	for (const { id, reason } of rows)
+		assert.deepEqual(
+			await expectJson(await partner(`/candidates/${id}/promote`, {}), 409),
+			{ error: reason },
+		);
 });
 
 // Returns once `count` sessions in this database wait on a lock, or false if a claim finished first.

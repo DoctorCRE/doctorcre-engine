@@ -532,10 +532,20 @@ const currentRecipient = trimmed(
 	sql`case when c.id is not null then ${candidateAddress} else ${partyAddress} end`,
 );
 
-const candidateBlock = prospectBlock({
-	party: sql.ref("c.promoted_party_id"),
-	...candidateIdentity(sql.ref("c.source_row")),
-});
+const recipientBlock = (
+	party: RawBuilder<unknown>,
+	email: RawBuilder<unknown>,
+) =>
+	prospectBlock({
+		party,
+		...candidateIdentity(sql.ref("c.source_row")),
+		email,
+	});
+
+const candidateBlock = recipientBlock(
+	sql.ref("c.promoted_party_id"),
+	candidateAddress,
+);
 
 async function loadProspects(
 	tx: Transaction<DB>,
@@ -860,10 +870,7 @@ export async function approveCampaign(
 			coalesce(c.source_row, jsonb_build_object('city', p.city, 'segment', r.segment)) as source_row,
 			coalesce(c.estimated_lease_on, r.estimated_lease_on)::text as estimated_lease_on,
 			coalesce(c.promoted_party_id, e.party_id) as promoted_party_id,
-			${prospectBlock({
-				party: sql`coalesce(c.promoted_party_id, e.party_id)`,
-				...candidateIdentity(sql.ref("c.source_row")),
-			})} as block
+			${recipientBlock(sql`coalesce(c.promoted_party_id, e.party_id)`, currentRecipient)} as block
 		from lead_sequence_enrollment e left join candidate c on c.id = e.candidate_id
 		left join party p on p.id = e.party_id
 		left join party_role r on r.party_id = p.id and r.role = 'lead'
@@ -1064,10 +1071,7 @@ export async function dueOutreach(
 					or earlier.sent_at + (s.scheduled_for - earlier.scheduled_for) > ${at})
 			)
 			and not exists (select from (${contactHolds}) h where h.address = s.recipient_email)
-			and ${prospectBlock({
-				party: sql`coalesce(e.party_id, c.promoted_party_id)`,
-				...candidateIdentity(sql.ref("c.source_row")),
-			})} is null
+			and ${recipientBlock(sql`coalesce(e.party_id, c.promoted_party_id)`, sql.ref("s.recipient_email"))} is null
 		order by s.scheduled_for, s.id limit (select least(available, ${limit}) from capacity)
 	`.execute(tx);
 	return {
