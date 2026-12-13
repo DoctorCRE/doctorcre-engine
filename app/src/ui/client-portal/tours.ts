@@ -154,7 +154,7 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
   return el(
     "article",
     {},
-    el("h3", {}, tour.planned_on),
+    el("h3", {}, formatTourHeadingDate(tour.planned_on)),
     "\n              ",
     planForm(tour, tour.revisions[0]),
     "\n              ",
@@ -163,6 +163,19 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
     ...earlier,
     "\n            ",
   );
+}
+
+function formatTourHeadingDate(day: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.trim());
+  if (!match) return day;
+  const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+  if (Number.isNaN(parsed.getTime())) return day;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(parsed);
 }
 
 function reactionList(reactions: Tours["reactions"]) {

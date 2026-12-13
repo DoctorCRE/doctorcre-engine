@@ -374,13 +374,15 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   }
   .dcc-phase-meta > .dcc-phase-part { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .dcc-phase-sep { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .dcc-date { padding-inline: var(--space-2); }
+  .dcc-date { padding: 4px var(--space-2); }
   .dcc-stand, .dcc-playbook { padding-block: 0; }
-  .dcc-plan { gap: var(--space-2); }
+  .dcc-plan { gap: 4px; }
+  .dcc-col { gap: 6px; }
   .dcc-track { gap: 4px; }
-  .dcc-phase { padding-block: 4px; }
-  .dcc-stand-head { row-gap: var(--space-1); }
-  .dcc-dates { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
+  .dcc-phase { padding-block: 3px; }
+  .dcc-stand-head { row-gap: 2px; margin-block-end: 2px; }
+  .dcc-lines { row-gap: 2px; }
+  .dcc-dates { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 4px; }
   .dcc-date { inline-size: auto; }
   /* The phone sheet scrolls, so a note reads whole with its date. */
   .dcc-lines dd:not(:has(ul)) { display: block; -webkit-line-clamp: none; }

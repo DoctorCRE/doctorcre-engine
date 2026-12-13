@@ -116,26 +116,27 @@ function mobileDateRange(row: TimelineRow, start: string | null, day: string | n
   return `${prefix}${row.when ?? (start ? "No end date recorded" : "No date recorded")}`;
 }
 
-function PlanDateList({
-  groups,
+function PlanDateItems({
+  rows,
   today,
   opened,
   open,
   detail,
+  label,
 }: {
-  groups: TimelineGroup[];
+  rows: TimelineRow[];
   today: string;
   opened: string | undefined;
   open: (id: string) => void;
   detail: ReactNode;
+  label?: string;
 }) {
   const startOf = (row: TimelineRow) => ("start" in row ? row.start : null);
   const sortDay = (row: TimelineRow) => rowDay(row) ?? startOf(row) ?? "9999";
-  const rows = groups.flatMap((group) => group.rows).sort((a, b) => sortDay(a).localeCompare(sortDay(b)));
-  const items = rowsUnderMilestones(rows).map((row) => ({ row, start: startOf(row), day: rowDay(row) }));
-  if (!items.length) return <p role="status">No matching items</p>;
+  const sorted = [...rows].sort((a, b) => sortDay(a).localeCompare(sortDay(b)));
+  const items = rowsUnderMilestones(sorted).map((row) => ({ row, start: startOf(row), day: rowDay(row) }));
   return (
-    <ul className="deal-plan-items" aria-label="Plan items">
+    <ul className="deal-plan-items" aria-label={label}>
       {items.map(({ row, start, day }) => (
         <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
           <button type="button" data-plan-item={row.id} aria-expanded={opened === row.id} onClick={() => open(row.id)}>
@@ -155,6 +156,79 @@ function PlanDateList({
         </li>
       ))}
     </ul>
+  );
+}
+
+function PlanDateList({
+  groups,
+  today,
+  opened,
+  open,
+  detail,
+  folds,
+  onToggleFold,
+  filtered,
+}: {
+  groups: TimelineGroup[];
+  today: string;
+  opened: string | undefined;
+  open: (id: string) => void;
+  detail: ReactNode;
+  folds: Record<string, boolean>;
+  onToggleFold: (id: string) => void;
+  filtered: boolean;
+}) {
+  const isCompletedEarlierPhase = (group: TimelineGroup) =>
+    Boolean(
+      group.startsFolded &&
+        group.done &&
+        group.rows.length > 0 &&
+        group.rows.every((row) => row.kind !== "date" && (row.state === "done" || row.state === "checked")),
+    );
+  const completedCandidates = filtered ? [] : groups.filter(isCompletedEarlierPhase);
+  const openCandidates = filtered ? groups : groups.filter((group) => !isCompletedEarlierPhase(group));
+  const canFoldCompleted = completedCandidates.length > 0 && openCandidates.some((group) => group.rows.length > 0);
+  const completedGroups = canFoldCompleted ? completedCandidates : [];
+  const openGroups = canFoldCompleted ? openCandidates : groups;
+  const openRows = openGroups.flatMap((group) => group.rows);
+  if (!completedGroups.length && !openRows.length) return <p role="status">No matching items</p>;
+  return (
+    <>
+      {completedGroups.length > 0 && (
+        <div className="deal-plan-completed-phases">
+          {completedGroups.map((group) => {
+            const collapsed = folds[group.id] ?? group.startsFolded;
+            return (
+              <section key={group.id} className="deal-plan-phase-fold" data-phase={group.id}>
+                <button
+                  type="button"
+                  className="deal-plan-phase-toggle"
+                  aria-expanded={!collapsed}
+                  onClick={() => onToggleFold(group.id)}
+                >
+                  <svg className="timeline-chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M6 4l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span className="deal-plan-phase-name">{group.name}</span>
+                  {group.count && (
+                    <span className="deal-plan-phase-count">
+                      {group.count}
+                      {group.done ? " ✓" : ""}
+                    </span>
+                  )}
+                </button>
+                {!collapsed && (
+                  <PlanDateItems rows={[...group.rows]} today={today} opened={opened} open={open} detail={detail} />
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+      {openRows.length > 0 && (
+        <PlanDateItems rows={openRows} today={today} opened={opened} open={open} detail={detail} label="Plan items" />
+      )}
+    </>
   );
 }
 
@@ -234,7 +308,7 @@ function PlanScreen(props: Inputs) {
   const restoreOnClose = useRef(false);
   const foldKey = props.mode === "plan" ? `deal-${props.deal}` : "deals";
   const phaseFolds = useTimelineFolds(foldKey);
-  const [folds] = phaseFolds;
+  const [folds, setFolds] = phaseFolds;
   const [preview, setPreview] = useState<Change | null>(null);
   const [status, setStatus] = useState("");
   const [undo, setUndo] = useState<Undo>();
@@ -323,7 +397,7 @@ function PlanScreen(props: Inputs) {
           plan.stale?.phase === span.phase
             ? `${plan.stale.days} days in ${PHASES[span.phase]}`
             : todos.length
-              ? `${completed} of ${todos.length}`
+              ? `${completed} of ${todos.length} to-dos`
               : "Nothing listed",
         startsFolded: folded,
         done: folded && todos.length > 0 && completed === todos.length,
@@ -1025,7 +1099,21 @@ function PlanScreen(props: Inputs) {
         {auxiliary}
         {gap}
         {review}
-        <PlanDateList groups={groups} today={today} opened={selected?.id} open={openItem} detail={detail} />
+        <PlanDateList
+          groups={groups}
+          today={today}
+          opened={selected?.id}
+          open={openItem}
+          detail={detail}
+          folds={folds}
+          filtered={Boolean(filter || view || owner || recorded)}
+          onToggleFold={(id) =>
+            setFolds((prev) => ({
+              ...prev,
+              [id]: !(prev[id] ?? groups.find((group) => group.id === id)?.startsFolded ?? false),
+            }))
+          }
+        />
       </div>
     );
   return (

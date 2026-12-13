@@ -114,7 +114,12 @@ function contactRow(contact: SharingState["contacts"][number]) {
     return el(
       "li",
       {},
-      el("span", {}, `${name} · In the portal${address ? ` as ${address}` : ""}`),
+      el(
+        "span",
+        {},
+        el("strong", { class: "deal-client-portal-person" }, name),
+        el("span", { class: "deal-client-portal-enrollment" }, ` · In the portal${address ? ` as ${address}` : ""}`),
+      ),
       "\n      ",
       shareButton(`Remove ${name} from the portal`, { "data-unenroll": contact.party }),
     );

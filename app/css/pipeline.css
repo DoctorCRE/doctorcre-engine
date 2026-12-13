@@ -718,11 +718,10 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-open .deal-crumb h1 { flex: 1; }
   #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: flex-start; }
   #workspaceFacts { overflow: clip; overflow-clip-margin: var(--space-1); }
-  .workspace-facts { --facts-gap: var(--space-3); row-gap: var(--space-1); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .workspace-facts { --facts-gap: var(--space-2); row-gap: 2px; inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .workspace-facts > div { position: relative; }
   .workspace-facts > div[data-fact-tag] { order: -1; }
   .workspace-facts > div:not([data-fact-tag]) { order: 1; }
-  .workspace-facts:has(> div[data-fact-tag]):has(> div:not([data-fact-tag]))::after { content: ""; flex-basis: 100%; height: 0; order: 0; margin-block: -2px; }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   .workspace-facts [data-fact-tag] dd { padding-block: 1px; line-height: var(--line-height-small); }
   /* A long client name may take two lines; its link is already a full touch target tall. */
