@@ -69,11 +69,29 @@ export function filingReviewNeeded(
 	)} and not ${hasFiledFacts(activityId, true)}`;
 }
 
+// The email already sits on the proposed deal, or a deal-only question was answered by filing the email to a deal
+// after it was asked. A vendor question, a different deal than proposed, or a correction asked after the email was
+// filed is still a decision for the partner.
+export function filedDealRequest(alias: string) {
+	const kind = sql.ref(`${alias}.kind`);
+	const activity = sql.ref<string | null>(`${alias}.activity_id`);
+	const deal = sql.ref<string | null>(`${alias}.deal_id`);
+	const asked = sql.ref<string>(`${alias}.created_at`);
+	return sql<boolean>`(
+		(${kind} = 'file_to_deal' and exists (
+			select from activity_about filed where filed.activity_id = ${activity} and filed.deal_id = ${deal}))
+		or (${kind} = 'possible_new_deal' and coalesce(${filingScope(alias)}, 'deal') = 'deal' and exists (
+			select from activity_about filed
+			where filed.activity_id = ${activity} and filed.deal_id is not null and filed.created_at > ${asked}))
+	)`;
+}
+
 export function pendingFilingReviewEligible(alias: string) {
 	const kind = sql.ref(`${alias}.kind`);
 	const activity = sql.ref<string | null>(`${alias}.activity_id`);
 	const deal = sql.ref<string | null>(`${alias}.deal_id`);
 	return sql<boolean>`case
+		when ${filedDealRequest(alias)} then false
 		when ${kind} in ('file_to_deal', 'possible_new_deal') and exists (
 			select from email sent join party_email pe on pe.address = sent.sender
 			join app_user u on u.id = pe.party_id and u.is_account_partner
@@ -86,6 +104,14 @@ export function pendingFilingReviewEligible(alias: string) {
 			(${filingScope(alias)} is not null and ${hasFiledFacts(activity)})
 		) then false
 		else true end`;
+}
+
+// An ask about a filing request the email already answers is as stale as the request itself.
+export function askedProposalCurrent(proposalId: Expression<string | null>) {
+	return sql<boolean>`not exists (
+		select from proposal asked
+		where asked.id = ${proposalId} and asked.status = 'pending' and not ${pendingFilingReviewEligible("asked")}
+	)`;
 }
 
 export async function eligibleMailLinks(

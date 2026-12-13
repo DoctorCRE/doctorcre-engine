@@ -1064,6 +1064,36 @@ for (const decision of ["accept", "dismiss"] as const) {
 	});
 }
 
+test("a filing card opened before the email was filed cannot move it to another deal", async () => {
+	const email = randomUUID();
+	const proposal = randomUUID();
+	await db.query(`begin;
+		select set_config('engine.job', 'mail_capture', true), set_config('engine.user_id', '${USER}', true);
+		insert into activity (id, kind, happened_at) values ('${email}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${email}', '${email}@example.test', 'clinic@example.test', 'Example tour', 'The tour is confirmed.');
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${USER}');
+		insert into activity_about (activity_id, party_id) values ('${email}', '${CLIENT}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id)
+		values ('${proposal}', 'file_to_deal', '${email}', 'email', 'Review the tour.', 'mail_capture', '${DEAL}');
+		commit;`);
+	await db.query(`begin;
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${USER}', true);
+		insert into activity_about (activity_id, deal_id) values ('${email}', '${DEAL}');
+		commit;`);
+	const [status] = await decide(proposal, {
+		deal_id: OTHER,
+		reason: "Partner corrected the filing",
+	});
+	assert.equal(status, 409);
+	const { rows } = await db.query(
+		`select (select array_agg(deal_id) from activity_about where activity_id = $1 and deal_id is not null) as deals,
+			(select status from proposal where id = $2) as status`,
+		[email, proposal],
+	);
+	assert.deepEqual(rows, [{ deals: [DEAL], status: "pending" }]);
+});
+
 test("filing accepts the suggested deal, requires a correction reason, and never creates a deal", async () => {
 	const countDeals = async () =>
 		(await db.query<{ count: number }>("select count(*)::int from deal"))

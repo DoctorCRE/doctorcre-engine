@@ -92,8 +92,22 @@ export function homeTitle(
 	return render("", "");
 }
 
+export function firstHomeTitle(...titles: string[]) {
+	return titles.find(fitsTitle) ?? "";
+}
+
 export function savedHomeTitle(text: string) {
 	return fitsLength(text) ? text : "";
+}
+
+/** Cuts at the last whole word that fits, so a summary never ends inside a word or on stray punctuation. */
+export function clipWords(text: string, limit: number) {
+	if (text.length <= limit) return text;
+	const head = text.slice(0, limit - 1);
+	const words = /^\s/.test(text.slice(head.length))
+		? head
+		: head.replace(/\s+\S*$/, "");
+	return `${(words || head).replace(/[\s,;:.·–—-]+$/, "")}…`;
 }
 
 export function shortHomeTitle(text: string) {

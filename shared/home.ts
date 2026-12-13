@@ -22,9 +22,13 @@ export type DealStakeAmounts = {
 
 export type HomeDealStakes = DealStakeAmounts & { deal_phase: string | null };
 
+// Read-only deal context for a card whose saved subject is not the deal, such as a mail review or a party task.
+export type HomeDisplayDeal = { id: string; name: string };
+
 export type HomeDashboardCard = Partial<HomeDealStakes> & {
 	card_id: string;
 	item_id: string;
+	display_deal?: HomeDisplayDeal;
 };
 
 export type HomeCardGroup<Card> = { count: number; items: Card[] };
@@ -55,6 +59,7 @@ export type HomeTaskCategory =
 	| "Deals"
 	| "Leads"
 	| "Clients"
+	| "Buildings"
 	| "Marketing"
 	| "Knowledge";
 
@@ -62,6 +67,8 @@ export type HomeContact = {
 	name: string;
 	kind: "person" | "company";
 	company: string | null;
+	/** The person's job title at that company, never a specialty. */
+	title?: string | null;
 	vertical: string | null;
 	location: string | null;
 	email: string | null;
@@ -102,6 +109,8 @@ export type HomeQuietFollowUp = {
 	party_id: string;
 	name: string;
 	owner: string | null;
+	/** An established or core vendor relationship, so a first recorded touch is still a reconnect. */
+	established?: boolean;
 	last_contact_on: string | null;
 	last_contact_kind: QuietContactKind | null;
 	last_contact_summary: string | null;

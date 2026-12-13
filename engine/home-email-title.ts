@@ -1,7 +1,9 @@
 import { type Expression, sql } from "kysely";
+import { filingReviewTitle } from "./activity/filing-evidence.ts";
 import { homeDisplayText, homeStepText } from "./home-steps.ts";
-import { homeTitle, savedHomeTitle } from "./home-title.ts";
+import { firstHomeTitle, homeTitle, savedHomeTitle } from "./home-title.ts";
 import type { JsonObject } from "./next-database.d.ts";
+import { emailTopic } from "./plain-activity.ts";
 
 // LIMIT keeps the summary lookup tied to the source email in the query plan.
 export const currentEmailSummary = (activityId: Expression<string | null>) =>
@@ -48,5 +50,30 @@ export function emailSuggestionTitle({
 	return (
 		savedEmailTitle(email_action_title) ||
 		homeTitle(kind, target, homeDisplayText(decision_label))
+	);
+}
+
+// Filing cards for several emails from one sender stay distinct by the email's own subject.
+export function filingEmailTitle({
+	review,
+	email_sender,
+	email_subject,
+}: {
+	review: boolean;
+	email_sender: string | null;
+	email_subject: string | null;
+}) {
+	const sender = homeDisplayText(email_sender);
+	const topic = homeDisplayText(emailTopic(email_subject, []));
+	const verb = review ? "Where to file" : "File";
+	const email = sender ? `${sender}'s email` : "email";
+	return firstHomeTitle(
+		...(topic ? [`${verb} ${email} — ${topic}`, `${verb}: ${topic}`] : []),
+		review
+			? sender
+				? `${verb} ${email}`
+				: filingReviewTitle
+			: `${verb} ${email}`,
+		review ? filingReviewTitle : "File email",
 	);
 }

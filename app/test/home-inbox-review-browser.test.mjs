@@ -190,7 +190,6 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const actions = () => detail.locator('.v2-pane-actions button');
   const rowFor = name => today.locator('[data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
   const activeRow = name => today.locator('.home-move-group [data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
-  const waitingRow = name => today.locator('details [data-inbox-row]').filter({ has: page.locator('.home-move-row .v2-row-title', { hasText: name }) });
   const closeSheet = async () => {
     const sheet = page.locator('dialog.v2-sheet[open]');
     if (phone && await sheet.count()) {
@@ -209,11 +208,6 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     if (phone) await page.waitForFunction(() => !document.querySelector('#toast[data-transient]:not(:has(button))')?.matches(':popover-open'), null, { timeout: 10_000 });
     await row.locator('.home-move-row').click();
   };
-  // Held and snoozed cards wait in the collapsed Waiting group.
-  const showWaiting = async () => {
-    const waiting = today.locator('details');
-    if (!(await waiting.evaluate(node => node.open))) await waiting.locator('summary').click();
-  };
   const confirmDrop = async (reason) => {
     const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
     await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill(reason);
@@ -228,7 +222,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(await inbox.getByRole('navigation', { name: 'Review workflows' }).count(), 0);
-  assert.equal(await inbox.locator('[data-inbox-row]').count(), state.items.length);
+  // Held and snoozed cards stay off Home until they return.
+  assert.equal(await inbox.locator('[data-inbox-row]').count(), state.items.filter(item => !item.hold_until && !item.snoozed_until).length);
   assert.equal(await inbox.getByText('needs attention', { exact: true }).count(), 0);
   assert.equal(await inbox.getByText(/Ready for your attention/).count(), 0);
   for (const task of tasks) {
@@ -250,13 +245,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeSheet();
   // Opening cards reads only the Home dashboard, never the legacy inbox.
   assert.deepEqual([...new Set(reads)], ['dashboard']);
-  const held = rowFor('Wait for sample terms');
-  await showWaiting();
-  await select(held);
-  await detail.getByText(/On hold until Nov 5, 2026/).waitFor();
-  assert.doesNotMatch(await detail.innerText(), /needs attention|Ready for your attention/i);
-  assert.equal(await actions().count(), 0);
-  await closeSheet();
+  assert.equal(await rowFor('Wait for sample terms').count(), 0);
+  assert.equal(await today.locator('details').count(), 0);
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const clickSnooze = async () => {
     await select(activeRow(/Read the (revised )?sample lease/));
@@ -271,11 +261,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const [door, applied] = writes[0];
   assert.deepEqual(applied, { item_id: id, base_version: original, action: 'snooze', until: applied.until, idempotency_key: applied.idempotency_key });
   assert.equal(door, '/api/engine/home/marks');
-  const snoozed = waitingRow(/^Read the sample lease/);
-  await select(snoozed);
-  await detail.getByText(/^Snoozed until .* [AP]M$/).waitFor();
-  assert.deepEqual(await actions().allTextContents(), ['Wake']);
-  await closeSheet();
+  assert.equal(await rowFor(/^Read the sample lease/).count(), 0);
   const snoozedVersion = state.items[0].base_version;
   await undo.click();
   await activeRow(/^Read the sample lease/).waitFor();
@@ -423,15 +409,15 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     await openModalRow(row);
     await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
     await snoozeSaved(page, () => page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click());
-    // A snoozed card waits in the Waiting group.
-    const snoozed = today.locator(`details [data-inbox-row="${id}"]`);
-    await snoozed.waitFor({ state: 'attached' });
+    // A snoozed card leaves Home until it returns; Undo brings it back.
+    const shown = today.locator(`[data-inbox-row="${id}"]`);
+    await shown.waitFor({ state: 'detached' });
     await closeModalReview();
     assert.equal(writes.at(-1)[1].item_id, id);
     assert.equal(writes.at(-1)[1].base_version, base_version);
     await undo.click();
     await page.getByText('Undone.', { exact: true }).waitFor();
-    await snoozed.waitFor({ state: 'detached' });
+    await shown.waitFor({ state: 'attached' });
   }
   const writesBeforeReview = writes.length;
   await openModalRow(suggestions);
@@ -648,25 +634,14 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await select(activeRow(lease));
   await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
   await snoozeSaved(page, () => page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click());
-  const earlierUntil = writes.at(-1)[1].until;
-  async function undoRestore(label, action, until, advanceClock = false) {
-    await showWaiting();
-    await select(waitingRow(lease));
-    await detail.getByRole('button', { name: label, exact: true }).press('Enter');
-    await activeRow(lease).waitFor();
-    await closeSheet();
-    const version = state.items[0].base_version;
-    const key = writes.at(-1)[1].idempotency_key;
-    if (advanceClock) await page.clock.setFixedTime(new Date(Date.parse(earlierUntil) + 60_000));
-    await undo.click();
-    await page.getByText('Undone.', { exact: true }).waitFor();
-    const restored = writes.at(-1)[1];
-    assert.deepEqual(restored, { item_id: id, base_version: version, action, idempotency_key: restored.idempotency_key,
-      ...(until && { until }) });
-    assert.notEqual(restored.idempotency_key, key);
-  }
-  await undoRestore('Wake', 'snooze', earlierUntil);
-  await undoRestore('Wake', 'unsnooze', undefined, true);
+  await activeRow(lease).waitFor({ state: 'detached' });
+  const version = state.items[0].base_version;
+  const key = writes.at(-1)[1].idempotency_key;
+  await undo.click();
+  await activeRow(lease).waitFor();
+  const restored = writes.at(-1)[1];
+  assert.deepEqual(restored, { item_id: id, base_version: version, action: 'unsnooze', idempotency_key: restored.idempotency_key });
+  assert.notEqual(restored.idempotency_key, key);
   await select(activeRow(lease));
   assert.equal(await detail.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
   await detail.getByRole('link', { name: 'Open deal', exact: true }).click();
@@ -1035,13 +1010,13 @@ test('late automatic Home walkthrough preserves an open account menu', async t =
 });
 
 
-test('Home keeps the Deals tag when the chosen filter shows steps alone', async t => {
+test('Home keeps the Deal tag when the chosen filter shows steps alone', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
   state.items = [step(1, 'Send the example plan'), mailCard];
   await open('/?mode=live');
   const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
   const row = moves.locator('.home-move-row', { hasText: 'Send the example plan' });
-  const category = row.getByText('Deals', { exact: true });
+  const category = row.getByText('Deal', { exact: true });
   await category.waitFor();
   await moves.getByRole('button', { name: /^Tasks\b/ }).click();
   await category.waitFor();

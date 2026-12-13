@@ -269,9 +269,23 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 	const { reminders, waiting } = await read();
 	assert.deepEqual(
 		new Set(reminders.keys()),
-		new Set([open, dueToday, vendorStep, buildingTask, checklist, feedback]),
+		new Set([
+			open,
+			dueToday,
+			vendorStep,
+			leadStep,
+			buildingTask,
+			checklist,
+			feedback,
+		]),
 	);
 	assert.deepEqual([...waiting.keys()], [held]);
+	// The lead is also the client on one active deal, so its task joins Home with that deal's context.
+	assert.partialDeepStrictEqual(reminders.get(leadStep), {
+		deal_id: null,
+		display_deal: { id: dashboardDeal, name: "Example Dashboard Deal" },
+		days_late: 2,
+	});
 	assert.partialDeepStrictEqual(reminders.get(open), {
 		item_id: `next_action:${open}`,
 		card_id: `next_action:${open}`,
@@ -323,7 +337,7 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 	const split = await read("home-inbox.v6");
 	assert.deepEqual(
 		new Set(split.reminders.keys()),
-		new Set([open, dueToday, vendorStep, buildingTask, checklist]),
+		new Set([open, dueToday, vendorStep, leadStep, buildingTask, checklist]),
 	);
 	assert.deepEqual(new Set(split.inbox?.keys()), new Set([review, feedback]));
 	const stakes = {
@@ -1754,6 +1768,12 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 	const hunt = randomUUID();
 	const lunch = randomUUID();
 	const dealHunt = randomUUID();
+	const lender = randomUUID();
+	const introduced = randomUUID();
+	const met = randomUUID();
+	const lenderStep = randomUUID();
+	const introducedStep = randomUUID();
+	const metStep = randomUUID();
 	const action = formerlyHidden;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
@@ -1774,6 +1794,18 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 		insert into next_step (id, deal_id, owner_party_id, what, item_title, source_ref, call_activity_id, call_evidence_quote)
 			values ('${dealHunt}', '${deal}', '${owner}', 'Do not start vendor hunt', 'Find a surveyor', 'vendor_hunt_2',
 				'${call}', 'Check the survey requirements.');
+		insert into role (slug, label, category_of) values ('lender', 'Lender', 'vendor');
+		insert into party (id, kind, name) values
+			('${lender}', 'company', 'Example Lending'), ('${introduced}', 'company', 'Example Movers'),
+			('${met}', 'person', 'Sam Example');
+		insert into party_role (party_id, role, relationship_level) values
+			('${lender}', 'vendor', null), ('${lender}', 'lender', null),
+			('${introduced}', 'vendor', 2), ('${met}', 'vendor', 0);
+		insert into activity_about (activity_id, party_id) values ('${meeting}', '${met}');
+		insert into next_step (id, party_id, owner_party_id, what) values
+			('${lenderStep}', '${lender}', '${owner}', 'Ask about rates'),
+			('${introducedStep}', '${introduced}', '${owner}', 'Ask about rates'),
+			('${metStep}', '${met}', '${owner}', 'Ask about rates');
 		commit;`);
 	const response = await request(
 		user,
@@ -1792,16 +1824,20 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 	const card = (id: string) => cards.find((row) => row.action_id === id);
 	assert.equal(cards.filter((row) => row.action_id === hunt).length, 1);
 	assert.partialDeepStrictEqual(card(hunt), {
-		task_category: "Task",
+		task_category: "Vendor Hunt",
 		title: "First contact with a vendor",
 		contact: null,
 	});
 	assert.match(String(card(hunt)?.why), /Do not start vendor hunt/);
 	assert.partialDeepStrictEqual(card(lunch), {
-		task_category: "Task",
+		task_category: "Vendor Hunt",
 		title: "Do not schedule lunch",
 		contact: null,
 	});
+	// A service category is not a second business role, and warmth comes only from a touch or an established level.
+	assert.equal(card(lenderStep)?.task_category, "Vendor Hunt");
+	assert.equal(card(introducedStep)?.task_category, "Vendor Nurture");
+	assert.equal(card(metStep)?.task_category, "Vendor Nurture");
 	assert.partialDeepStrictEqual(card(held), {
 		task_category: "Clients",
 		title: "Review lead paint",
@@ -1821,4 +1857,69 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 		task_category: "Deals",
 		contact: null,
 	});
+});
+
+test("A client's own task joins Home with its one active deal and keeps that deal's task", async (t) => {
+	const { db, request } = await homeFixture(t);
+	const practice = randomUUID();
+	const active = randomUUID();
+	const paused = randomUUID();
+	const partyTask = randomUUID();
+	const dealTask = randomUUID();
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name, how_found) values ('${practice}', 'company', 'Example Family Dental', 'referral');
+		insert into party_role (party_id, role) values ('${practice}', 'client');
+		insert into deal (id, name, owner_user_id) values
+			('${active}', 'Example Family Dental Lease', '${owner}'), ('${paused}', 'Example Family Dental Expansion', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values ('${active}', '${practice}', 'client');
+		insert into next_step (id, party_id, owner_party_id, what) values
+			('${partyTask}', '${practice}', '${owner}', 'Send the practice the parking count');
+		insert into next_step (id, deal_id, owner_party_id, what) values
+			('${dealTask}', '${active}', '${owner}', 'Confirm the lease term');
+		commit;`);
+	const reminders = async () => {
+		const response = await request(
+			user,
+			`${path}?view=dashboard&contract=home-inbox.v6`,
+			{ method: "GET" },
+			reader,
+		);
+		assert.equal(response.status, 200);
+		const result: unknown = await response.json();
+		assert.ok(
+			isArguments(result) &&
+				isArguments(result.reminders) &&
+				Array.isArray(result.reminders.items),
+		);
+		const cards = result.reminders.items.filter(isArguments);
+		return (id: string) => cards.filter((card) => card.action_id === id);
+	};
+	const shown = await reminders();
+	assert.equal(shown(partyTask).length, 1);
+	assert.partialDeepStrictEqual(shown(partyTask)[0], {
+		item_id: `next_action:${partyTask}`,
+		deal_id: null,
+		display_deal: { id: active, name: "Example Family Dental Lease" },
+		task_category: "Deals",
+		context_label: "Example Family Dental",
+		merged_source_ids: [partyTask],
+	});
+	assert.partialDeepStrictEqual(shown(dealTask), [
+		{ deal_id: active, merged_source_ids: [dealTask] },
+	]);
+
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into deal_party (deal_id, party_id, role) values ('${paused}', '${practice}', 'client');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+		update deal set parking_reason = 'client_paused', parked_at = now() where id = '${paused}';
+		commit;`);
+	const doubtful = await reminders();
+	assert.deepEqual(
+		doubtful(partyTask),
+		[],
+		"a second open deal, even parked, leaves the client task unmatched",
+	);
+	assert.equal(doubtful(dealTask).length, 1);
 });

@@ -4,42 +4,24 @@ import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "../src/ui/h
 
 test("Ask Doc offers the next question a move calls for", () => {
   assert.equal(
-    askDocSuggestion({ kind: "meeting", group: "Today", filter: "tasks" }),
+    askDocSuggestion({ kind: "meeting", filter: "tasks" }),
     "Summarize this meeting and draft the follow-up.",
   );
+  assert.equal(askDocSuggestion({ kind: "date", filter: "tasks" }), "What needs to happen before this date?");
   assert.equal(
-    askDocSuggestion({ kind: "date", group: "This week", filter: "tasks" }),
-    "What needs to happen before this date?",
-  );
-  assert.equal(
-    askDocSuggestion({ kind: "item", group: "Waiting", filter: "email" }),
+    askDocSuggestion({ kind: "item", status: "hold", filter: "email" }),
     "Draft a short nudge to follow up.",
   );
-  assert.equal(askDocSuggestion({ kind: "item", group: "Today", filter: "email" }), "Draft a reply to this email.");
-  assert.equal(
-    askDocSuggestion({ kind: "item", group: "Overdue", filter: "tasks" }),
-    "Gather the details and draft the follow-up.",
-  );
-  assert.equal(
-    askDocSuggestion({ kind: "quiet", group: "Nudges", filter: "tasks" }),
-    "Want me to check in with an email?",
-  );
-  assert.equal(
-    askDocSuggestionLabel({ kind: "prep", group: "Today", filter: "tasks" }),
-    "Insert meeting prep question",
-  );
-  assert.equal(
-    askDocSuggestionLabel({ kind: "meeting", group: "Today", filter: "tasks" }),
-    "Insert meeting summary question",
-  );
-  assert.equal(
-    askDocSuggestionLabel({ kind: "date", group: "This week", filter: "tasks" }),
-    "Insert checklist question",
-  );
-  assert.equal(askDocSuggestionLabel({ kind: "quiet", group: "Nudges", filter: "tasks" }), "Insert check-in question");
-  assert.equal(askDocSuggestionLabel({ kind: "item", group: "Waiting", filter: "email" }), "Insert nudge question");
-  assert.equal(askDocSuggestionLabel({ kind: "item", group: "Today", filter: "email" }), "Insert reply question");
-  assert.equal(askDocSuggestionLabel({ kind: "item", group: "Overdue", filter: "tasks" }), "Insert follow-up question");
+  assert.equal(askDocSuggestion({ kind: "item", filter: "email" }), "Draft a reply to this email.");
+  assert.equal(askDocSuggestion({ kind: "item", filter: "tasks" }), "Gather the details and draft the follow-up.");
+  assert.equal(askDocSuggestion({ kind: "quiet", filter: "tasks" }), "Want me to check in with an email?");
+  assert.equal(askDocSuggestionLabel({ kind: "prep", filter: "tasks" }), "Insert meeting prep question");
+  assert.equal(askDocSuggestionLabel({ kind: "meeting", filter: "tasks" }), "Insert meeting summary question");
+  assert.equal(askDocSuggestionLabel({ kind: "date", filter: "tasks" }), "Insert checklist question");
+  assert.equal(askDocSuggestionLabel({ kind: "quiet", filter: "tasks" }), "Insert check-in question");
+  assert.equal(askDocSuggestionLabel({ kind: "item", status: "hold", filter: "email" }), "Insert nudge question");
+  assert.equal(askDocSuggestionLabel({ kind: "item", filter: "email" }), "Insert reply question");
+  assert.equal(askDocSuggestionLabel({ kind: "item", filter: "tasks" }), "Insert follow-up question");
 });
 
 test("A move with no linked record opens a new chat carrying its title with the question", () => {

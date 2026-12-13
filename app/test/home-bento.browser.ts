@@ -707,19 +707,12 @@ for (const [event, frame] of [
   });
 }
 
-test("Waiting expands only on request and wakes the exact selected move", async (t) => {
-  const marks: Record<string, unknown>[] = [];
-  const page = await openBentoHome(t, { width: 1440, height: 900, onMark: (body) => marks.push(body) });
+test("Snoozed moves stay off Your Moves with no Waiting dropdown", async (t) => {
+  const page = await openBentoHome(t, { width: 1440, height: 900 });
   const moves = page.getByRole("region", { name: "Your Moves", exact: true });
-  const waiting = moves.locator("details");
-  const item = waiting.getByRole("button", { name: /^Deals .*Send parking study to landlord/ });
-  await expect(item).toBeHidden();
-  await waiting.locator("summary").click();
-  await item.click();
-  await page.locator(".home-focus-host").getByRole("button", { name: "Wake", exact: true }).click();
-  await expect(item).toHaveCount(0);
-  await expect(moves.getByRole("button", { name: /^Deals .*Send parking study to landlord/ })).toBeVisible();
-  assert.equal(marks.at(-1)?.action, "unsnooze");
+  await moves.locator("[data-inbox-row]").first().waitFor();
+  assert.equal(await moves.locator("details").count(), 0);
+  await expect(moves.getByRole("button", { name: /Send parking study to landlord/ })).toHaveCount(0);
 });
 
 test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside the phone sheet", async (t) => {
@@ -823,12 +816,12 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   await expect(value("Last contact")).toHaveCSS("-webkit-line-clamp", "2");
 
   const queue = page.getByRole("region", { name: "Your Moves" });
-  await queue.getByRole("button", { name: /^Deals .*Call landlord/ }).click();
+  await queue.getByRole("button", { name: /^Deal .*Call landlord/ }).click();
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveCount(0);
   await expect(value("Last contact")).toContainText(last);
 
-  await queue.getByRole("button", { name: /^Dates .*Due diligence ends/ }).click();
+  await queue.getByRole("button", { name: /^Deal · Dates .*Due diligence ends/ }).click();
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");

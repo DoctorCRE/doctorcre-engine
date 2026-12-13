@@ -909,3 +909,46 @@ test("tiered Updates hydrates only released decisions on a shared thread and sen
 	assert.ok(JSON.stringify(grouped).includes(held));
 	assert.ok(JSON.stringify(grouped).includes(released));
 });
+
+test("a handed-off deal-filing question the email already answers leaves the recipient's Home and tier-one updates", async () => {
+	const target = await deal(b);
+	const filed = await mail();
+	const answered = await proposal(filed);
+	const open = await proposal(await mail());
+	const asks: unknown[] = [];
+	for (const id of [answered, open]) {
+		const [status, body] = await handoff(aUser.user, transfer(id));
+		assert.equal(status, 200, JSON.stringify(body));
+		asks.push(body.partner_ask_id);
+	}
+	await db.query(`begin;
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${b}', true);
+		insert into activity_about (activity_id, deal_id) values ('${filed}', '${target}');
+		commit;`);
+	assert.equal((await read(bUser.user, answered))[0], 404);
+	const home = await request(
+		bUser,
+		"home/inbox?view=dashboard&contract=home-inbox.v6",
+		{},
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+	assert.equal(home.status, 200);
+	const dashboard = await home.json<{
+		inbox: { items: { partner_ask_id?: string; item_id: string }[] };
+	}>();
+	const shown = dashboard.inbox.items.flatMap((item) =>
+		asks.filter(
+			(ask) =>
+				item.partner_ask_id === ask || item.item_id === `partner_ask:${ask}`,
+		),
+	);
+	assert.deepEqual(shown, [asks[1]]);
+	const updates = await request(bUser, "updates?attention_tier=1", {});
+	const feed = await updates.json<{ updates: { source_id: string }[] }>();
+	assert.deepEqual(
+		feed.updates
+			.map((item) => item.source_id)
+			.filter((source) => asks.includes(source)),
+		[asks[1]],
+	);
+});

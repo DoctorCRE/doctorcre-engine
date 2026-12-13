@@ -229,7 +229,7 @@ for (const [width, height] of [
       await expect(queue.getByRole("button", { name: /File the confirmation email/ })).toBeVisible();
       await expect(first).toHaveCount(0);
       await queue.getByRole("button", { name: /^Tasks/ }).click();
-      await expect(queue.getByText("Dates", { exact: true }).first()).toBeVisible();
+      await expect(queue.getByText("Deal · Dates", { exact: true }).first()).toBeVisible();
       await expect(
         page.getByRole("region", { name: "Deal Board" }).getByRole("link", { name: /Site Selection/ }),
       ).toBeVisible();
@@ -667,7 +667,7 @@ test("Home keeps Cover in the account menu and opens Reports from the sidebar", 
 
 /** Tasks holds steps, meetings and dates together; a date row carries the Dates label. */
 const dateRows = (moves: Locator) =>
-  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Dates", { exact: true }) });
+  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Deal · Dates", { exact: true }) });
 
 test("Shared critical dates show proposals on Calendar and confirmed dates on Home", async (t) => {
   const proposed = {
@@ -809,7 +809,7 @@ for (const width of [1440, 1280, 390]) {
       });
       const rows = page.locator(".home-move-row");
       await expect(rows).toHaveCount(3);
-      assert.deepEqual(await rows.locator(".v2-tag").allTextContents(), ["Vendor Hunt", "Vendor Nurture", "Deals"]);
+      assert.deepEqual(await rows.locator(".v2-tag").allTextContents(), ["Vendor Outreach", "Vendor Nurture", "Deal"]);
       assert.deepEqual(await rows.locator(".v2-row-title").allTextContents(), [
         identity,
         "Alex Rivera · Practice Management",
@@ -836,7 +836,7 @@ for (const width of [1440, 1280, 390]) {
       );
       await rows.first().click();
       const pane = page.locator(".home-focus-host");
-      await expect(pane.locator(".v2-pane-eyebrow")).toHaveText("Vendor Hunt");
+      await expect(pane.locator(".v2-pane-eyebrow")).toHaveText("Vendor Outreach");
       await expect(pane.locator(".v2-pane-title")).toHaveText(identity);
       await expect(pane.getByText("Why reach out", { exact: true })).toBeVisible();
       await expect(pane.getByText(why, { exact: true })).toHaveCount(1);
@@ -915,13 +915,12 @@ test("An incomplete decision list keeps the failure visible and never claims all
   await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
 });
 
-test("Waiting alone stays collapsed and still reports the deferred work", async (t) => {
+test("Snoozed work stays off Home until it returns, with no Waiting section", async (t) => {
   const page = await openHome(t, 1440, 900, [], [], { ...dashboard, reminders: group([]), inbox: group([]) });
-  await expect(page.getByText("Open Waiting to review deferred moves.", { exact: true })).toBeVisible();
-  await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("No open moves", { exact: true })).toBeVisible();
   const queue = page.getByRole("region", { name: "Your Moves", exact: true });
-  await queue.locator("summary").filter({ hasText: "Waiting" }).click();
-  await expect(queue.getByRole("button", { name: /Send the sample parking study/ })).toBeVisible();
+  await expect(queue.locator("summary")).toHaveCount(0);
+  await expect(queue.getByRole("button", { name: /Send the sample parking study/ })).toHaveCount(0);
 });
 
 for (const width of [390, 1440])

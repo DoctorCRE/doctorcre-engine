@@ -9,7 +9,7 @@ import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts
 import { tag } from "../primitives/tag.ts";
 import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.ts";
 import { object } from "./inbox.tsx";
-import type { HomeMove, QueueMove } from "./move-queue.ts";
+import { type HomeMove, paneHeader, type QueueMove } from "./move-queue.ts";
 
 let previousDesktopMoveId: string | null = null;
 
@@ -243,10 +243,11 @@ export function MoveFocus({
     const title = surface?.querySelector(".v2-pane-title");
     const band = surface?.querySelector(".v2-pane-band--controls");
     const context = band?.querySelector(".home-focus-context");
-    if (band && move.record) {
+    const header = paneHeader(move);
+    if (band && header) {
       const label = context ?? document.createElement("span");
       label.className = "home-focus-context";
-      label.textContent = move.record;
+      label.textContent = header;
       if (!context) band.prepend(label);
     } else context?.remove();
     const key = JSON.stringify([phone, move.title, move.category, move.status, record.facts]);
@@ -275,7 +276,7 @@ export function MoveFocus({
         band.dataset.entering = "";
       }
     }
-  }, [move.title, move.category, move.record, move.status, record.facts, phone]);
+  }, [move, record.facts, phone]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
   const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";

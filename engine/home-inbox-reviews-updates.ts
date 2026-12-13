@@ -1,4 +1,5 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
+import { askedProposalCurrent } from "./activity/filing-evidence.ts";
 import { Refusal } from "./answer.ts";
 import {
 	contractDateCalendarUrl,
@@ -692,7 +693,12 @@ export async function readPartnerAsks(
 		left join party p on p.id = a.party_id
 		where ${askScope(sql`${userId}::uuid`)}
 			${id ? sql`and a.id = ${id}` : sql``}
-			${home ? sql`and a.resolved_at is null and (a.proposal_id is not null or a.note_id is not null or a.first_read_at is null)` : sql``}
+			${
+				home
+					? sql`and a.resolved_at is null and (a.proposal_id is not null or a.note_id is not null or a.first_read_at is null)
+				and (a.proposal_id is null or ${askedProposalCurrent(sql.ref("a.proposal_id"))})`
+					: sql``
+			}
 			${page?.unreadOnly ? sql`and ${unreadAsk}` : sql``}
 			${afterUpdatePosition("a", page?.before)}
 		order by a.created_at desc, a.id

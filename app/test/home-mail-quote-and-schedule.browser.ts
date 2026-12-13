@@ -923,7 +923,6 @@ test("#1739 stale 409 conflict on Cancel surfaces Review updated card and Doc re
     },
   });
   const { page } = ctx;
-  await page.getByText(/^Waiting [1-9]/).click();
   await page.getByRole("button", { name: "Reply scheduled to Sam" }).click();
   const dialog = page.locator(".home-focus-host");
   await dialog.getByText(/Scheduled for Mon, Jul 6.*8:00 AM/).waitFor();
@@ -1107,7 +1106,6 @@ test("#1739 HM12 newer_partner_reply on Send now exits waiting read-only state o
     },
   });
   const { page } = ctx;
-  await page.getByText(/^Waiting [1-9]/).click();
   await page.getByRole("button", { name: "Reply scheduled to Sam" }).click();
   const dialog = page.locator(".home-focus-host");
   await dialog.getByRole("button", { name: "Send now", exact: true }).click();

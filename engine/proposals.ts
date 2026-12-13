@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { ProposalDecisionReceipt } from "../shared/home.ts";
-import { filingReviewNeeded, filingScope } from "./activity/filing-evidence.ts";
+import {
+	filedDealRequest,
+	filingReviewNeeded,
+	filingScope,
+} from "./activity/filing-evidence.ts";
 import { lockEmail } from "./activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
 import { assignProposalRelease } from "./attention-sweeps.ts";
@@ -443,7 +447,7 @@ async function lockDecision(
 	const { rows: locked } = await sql<{ id: string }>`
 		select sibling.id from proposal sibling
 		where sibling.id = any(${rows.map((row) => row.id)}::uuid[])
-			and (sibling.id = ${id}::uuid or (sibling.status = 'pending' and
+			and (sibling.id = ${id}::uuid or (sibling.status = 'pending' and not ${filedDealRequest("sibling")} and
 				(sibling.kind <> 'file_to_deal' or
 					${filingReviewNeeded(sql.ref("sibling.activity_id"), sql.ref("sibling.deal_id"))})))
 		order by sibling.id for update
@@ -455,6 +459,14 @@ async function lockDecision(
 				and proposal_partner_can_route(p, knowledge_partner()))
 	`.execute(tx);
 	return members.map((row) => row.id);
+}
+
+// A card opened before the email was filed must not move it or create a second deal from a request the filing answered.
+async function filedSinceShown(tx: Transaction<DB>, id: string) {
+	const { rows } = await sql`
+		select from proposal p where p.id = ${id}::uuid and ${filedDealRequest("p")}
+	`.execute(tx);
+	return rows.length > 0;
 }
 
 export const proposalHandoffs = new Hono<NextSaveEnv>().post(
@@ -624,6 +636,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						status: p.status,
 						decided_by: p.decided_by_user_id,
 					});
+				if (r.decision === "accept" && (await filedSinceShown(tx, p.id)))
+					return fail(409, "version_conflict");
 				if (p.kind === "workflow_step" && p.deal_id && p.todo_key) {
 					await tx
 						.selectFrom("deal")

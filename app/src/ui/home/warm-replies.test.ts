@@ -57,18 +57,21 @@ test("untyped tasks stay visible without a category or recipient inferred from a
     const reminders = [{ ...item, contact }];
     const moves = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
     assert.equal(moves.length, 1);
-    assert.partialDeepStrictEqual(moves[0], { category: "Task", title, contact: null, filter: "tasks" });
+    assert.partialDeepStrictEqual(moves[0], { category: "Follow-up", title, contact: null, filter: "tasks" });
   }
 });
 
 test("typed vendor outreach keeps the same neutral draft when wording changes", () => {
   const item = parseEngineDashboardCard({ ...homeReminder, deal_id: null, open_url: null }, {});
-  for (const taskCategory of ["Vendor Nurture", "Vendor Hunt"] as const) {
+  for (const [taskCategory, category] of [
+    ["Vendor Nurture", "Vendor Nurture"],
+    ["Vendor Hunt", "Vendor Outreach"],
+  ] as const) {
     function draft(title: string, taskWhy: string) {
       const reminders = [{ ...item, taskCategory, contact, title, taskWhy }];
       const [move] = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
       assert.ok(move);
-      assert.equal(move.category, taskCategory);
+      assert.equal(move.category, category);
       assert.deepEqual(move.contact, contact);
       return renderToStaticMarkup(createElement(OutreachDraft, { move, actor: "joe" }));
     }
@@ -82,19 +85,19 @@ test("typed vendor outreach keeps the same neutral draft when wording changes", 
 test("deal work and other non-outreach tasks keep their action without a check-in draft", () => {
   const title = "Send parking study to landlord";
   const item = parseEngineDashboardCard({ ...homeReminder, party_id: reply.party_id, title }, {});
-  for (const [taskCategory, deal_id, open_url] of [
-    ["Deals", item.deal_id, item.open_url],
-    ["Deals", null, null],
-    ["Vendor Hunt", item.deal_id, null],
-    ["Leads", null, item.open_url],
-    ["Clients", null, null],
-    ["Marketing", null, null],
-    ["Knowledge", null, null],
+  for (const [taskCategory, deal_id, open_url, category] of [
+    ["Deals", item.deal_id, item.open_url, "Deal"],
+    ["Deals", null, null, "Deal"],
+    ["Vendor Hunt", item.deal_id, null, "Deal"],
+    ["Leads", null, item.open_url, "Lead"],
+    ["Clients", null, null, "Client"],
+    ["Marketing", null, null, "Marketing"],
+    ["Knowledge", null, null, "Knowledge"],
   ] as const) {
     const reminders = [{ ...item, deal_id, open_url, taskCategory, contact }];
     const [move] = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
     assert.partialDeepStrictEqual(move, {
-      category: deal_id ? "Deals" : taskCategory,
+      category,
       title,
       record: homeReminder.context_label,
       contact: null,
@@ -152,7 +155,7 @@ test("Today projects warm replies from Home v6 without interrupting the other da
   assert.ok(first && second);
   assert.equal(first.title, "Example Doctor · Example Practice · Tampa, FL");
   assert.equal(first.group, "Today");
-  assert.equal(first.category, "Leads");
+  assert.equal(first.category, "Lead");
   assert.ok(moveMatches(first, "tasks"));
   assert.ok(!moveMatches(first, "email"));
   assert.equal(first.openHref, "/leads/00000000-0000-4000-8000-000000000002");
@@ -208,8 +211,84 @@ test("a warm reply replaces only the same lead's older quiet reminder and replay
     moves.map(({ id, group }) => [id, group]),
     [
       [`warm-reply:${reply.enrollment_id}`, "Today"],
-      ["quiet:vendor:sample-lead", "Nudges"],
-      ["quiet:lead:later", "Nudges"],
+      ["quiet:vendor:sample-lead", "Today"],
+      ["quiet:lead:later", "Today"],
     ],
   );
+});
+
+test("a review about a known contact keeps that contact's domain through the dashboard read", async (t) => {
+  const review = {
+    ...homeReminder,
+    item_id: "suggestion:33333333-3333-4333-8333-333333333333",
+    card_id: "email:vendor-review",
+    source_type: "email_proposal",
+    source_id: "33333333-3333-4333-8333-333333333333",
+    kind_label: "Suggestion",
+    action_id: null,
+    action_version: null,
+    deal_id: null,
+    open_url: null,
+    due_on: null,
+    primary_action: "Review follow-up",
+    merged_source_ids: ["33333333-3333-4333-8333-333333333333"],
+    suggestions: [{ id: "33333333-3333-4333-8333-333333333333", kind: "next_step" }],
+    task_category: "Vendor Nurture",
+    tile: "inbox",
+  };
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path === "/api/engine/home/held-steps") return Response.json({ automatic_resolutions: [] });
+    return Response.json({ ...homeReminderDashboard, inbox: { count: 1, items: [review] } });
+  });
+  const dashboard = await readDashboard(new AbortController().signal);
+  const inbox = dashboard.items.filter((item) => item.dashboard_tile === "inbox");
+  const [move] = queueMoves({ reminders: [], inbox, waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+  assert.ok(move?.kind === "item");
+  assert.equal(move.category, "Vendor Nurture · Review");
+  assert.equal(move.item.title, review.title, "the review keeps its own wording");
+  assert.equal(move.contact, null);
+});
+
+test("a reply draft keeps its email's deal or contact domain through the dashboard read", async (t) => {
+  const draft = (n: number, fields: object) => {
+    const draftId = `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;
+    return {
+      ...homeReminder,
+      item_id: `reply_draft:${draftId}`,
+      card_id: `email:draft-${n}`,
+      source_type: "email_proposal",
+      source_id: draftId,
+      kind_label: "Reply draft",
+      action_id: null,
+      action_version: null,
+      deal_id: null,
+      open_url: null,
+      due_on: null,
+      reply_draft_id: draftId,
+      reply_draft_status: "pending",
+      primary_action: "Review reply",
+      merged_source_ids: [draftId],
+      tile: "inbox",
+      ...fields,
+    };
+  };
+  const items = [
+    draft(1, { display_deal: { id: "22222222-2222-4222-8222-222222222222", name: "Example Client Lease" } }),
+    draft(2, { task_category: "Vendor Nurture" }),
+  ];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path === "/api/engine/home/held-steps") return Response.json({ automatic_resolutions: [] });
+    return Response.json({ ...homeReminderDashboard, inbox: { count: items.length, items } });
+  });
+  const dashboard = await readDashboard(new AbortController().signal);
+  const inbox = dashboard.items.filter((item) => item.dashboard_tile === "inbox");
+  const moves = queueMoves({ reminders: [], inbox, waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+  assert.deepEqual(
+    moves.map((move) => move.category),
+    ["Deal · Draft ready", "Vendor Nurture · Draft ready"],
+  );
+  for (const move of moves) {
+    assert.ok(move.kind === "item");
+    assert.equal(move.item.deal_id, null, "the reply still saves against its own draft");
+  }
 });

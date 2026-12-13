@@ -231,19 +231,19 @@ test("a quiet lead's pane shows the last contact, Open record in its header, and
   assert.equal(await pane.getByRole("textbox", { name: "Ask Doc" }).inputValue(), "Want me to check in with an email?");
 });
 
-test("quiet leads and vendors sit under Nudges, never Overdue, and still open", async (t) => {
+test("quiet leads and vendors join Today in the one feed, never Overdue, and still open", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page, region } = await openHome(browser);
   const headings = await region.locator(".home-group-heading").allTextContents();
   assert.deepEqual(
     headings.map((text) => text.replace(/\s*\d+$/, "").trim()),
-    ["Today", "Nudges"],
-    "no Overdue group for contacts that only went quiet",
+    ["Today"],
+    "no Overdue group or separate Nudges section for contacts that only went quiet",
   );
-  const nudges = region.locator("section.home-move-group").filter({ hasText: "Nudges" });
-  assert.deepEqual(await nudges.locator(".v2-row-title").allTextContents(), [title, vendorTitle]);
-  assert.deepEqual(await nudges.locator(".v2-tag").allTextContents(), ["Leads", "Vendor Nurture"]);
+  const today = region.locator("section.home-move-group").filter({ hasText: "Today" });
+  assert.deepEqual((await today.locator(".v2-row-title").allTextContents()).slice(-2), [title, vendorTitle]);
+  assert.deepEqual((await today.locator(".v2-tag").allTextContents()).slice(-2), ["Lead", "Vendor Nurture"]);
   assert.equal(await region.getByText(/days? late/).count(), 0, "a quiet contact never reads as late");
   assert.equal(await region.locator(".home-move-due.urgent").count(), 0);
 

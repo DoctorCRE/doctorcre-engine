@@ -9,6 +9,11 @@ function invitation(move: QueueMove): [subject: string, message: string] {
       "Thanks for getting back to me",
       "Thanks for your reply. Would you have a few minutes this week to talk through your plans?",
     ];
+  if (move.category === "Vendor Outreach")
+    return [
+      "Introduction",
+      "I work with healthcare practices on their real estate and would like to learn more about what you do. Would you have a few minutes for a quick call?",
+    ];
   if (move.kind === "item") return ["Checking in", "How have things been going for you?"];
   if (move.category === "Vendor Nurture")
     return [
@@ -21,15 +26,21 @@ function invitation(move: QueueMove): [subject: string, message: string] {
   ];
 }
 
+// A specialty reads "in"; a job title reads "as", so a title is never mistaken for a field of work.
+function workPhrase({ kind, vertical, title }: HomeContact, firm: string | null) {
+  const role = vertical ? ` in ${vertical}` : kind === "person" && title ? ` as ${title}` : "";
+  return `your work${role}${firm ? ` at ${firm}` : ""}`;
+}
+
 function draftFor(move: QueueMove, contact: HomeContact, sender: string) {
   const { name, kind, company, vertical, location } = contact;
   const greeting = kind === "company" ? `${name} team` : name.trim().replace(/^(Dr\. )?([^ ]+).*$/, "$1$2");
   const [subject, ask] = invitation(move);
-  const firm = kind === "company" ? name : company !== name && company;
-  const work = vertical ? `your work in ${vertical}` : "your work";
+  const firm = kind === "company" ? name : company !== name ? company : null;
+  const title = kind === "person" ? contact.title : null;
   const context =
-    firm || vertical || location
-      ? `I’m curious about ${work}${firm ? ` at ${firm}` : ""}${location ? ` in ${location}` : ""}. `
+    firm || vertical || title || location
+      ? `I’m curious about ${workPhrase(contact, firm)}${location ? ` in ${location}` : ""}. `
       : "";
   return { subject, message: `Hi ${greeting},\n\n${context}${ask}\n\nBest,\n${sender}` };
 }

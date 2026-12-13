@@ -176,15 +176,15 @@ test("Your Moves replaces only covered reminders and prioritizes prep in its Cen
       [current.subject, "Today", "Wednesday · 7:30 PM"],
       ["Review Sample morning call", "Today", "Today"],
       [inbox.title, "Today", "Mon"],
+      [waiting.title, "Today", "Mon"],
       [`Prep for ${meetingPrep.subject}`, "This week", "Tomorrow · 10:30 AM"],
-      [waiting.title, "Waiting", "Mon"],
     ],
   );
   const move = moves.find((move) => move.id === `prep:${meetingPrep.meeting_id}:${meetingPrep.deal_id}`);
   assert.ok(move?.kind === "prep");
   assert.deepEqual(move.prep, meetingPrep);
   assert.equal(move.record, meetingPrep.deal_name);
-  assert.equal(move.category, "Prep");
+  assert.equal(move.category, "Deal · Prep");
   assert.equal(move.status, "info");
   assert.equal(move.filter, "tasks");
   assert.equal(askDocSuggestion(move), "Help me prepare for this meeting and list key questions.");

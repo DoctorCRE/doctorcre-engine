@@ -2,6 +2,7 @@ import type {
   CoveredByMeeting,
   HomeContact,
   HomeDealStakes,
+  HomeDisplayDeal,
   HomeInbox,
   HomeMarkReceipt,
   HomeQuietFollowUp,
@@ -93,6 +94,8 @@ export type InboxItem = BaseItem &
     returns_at?: string;
     dashboard_tile?: HomeTileName;
     taskCategory?: HomeTaskCategory;
+    /** Read-only deal context; mutations keep using the card's own IDs. */
+    display_deal?: HomeDisplayDeal;
     contact?: HomeContact | null;
     taskWhy?: string;
     covered_by_meeting?: CoveredByMeeting;
@@ -344,6 +347,10 @@ function parseBaseItem(value: unknown, engine = false): BaseItem {
 }
 const uuid = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+/** A malformed deal context is dropped: it only labels the card. */
+function homeDisplayDeal(value: unknown): HomeDisplayDeal | null {
+  return object(value) && uuid(value.id) && text(value.name) ? { id: value.id, name: value.name } : null;
+}
 const day = (value: unknown) =>
   typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(value) &&
@@ -521,8 +528,10 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
     contact: _contact,
     taskCategory: _taskCategory,
     taskWhy: _taskWhy,
+    display_deal,
     ...fields
   } = value;
+  const displayDeal = engineMarks && homeDisplayDeal(display_deal);
   const covers = task && engineMarks ? parseCovers(value.covers, legacy.item_id) : undefined;
   const actionLabel =
     Array.isArray(value.filing_choices) &&
@@ -546,6 +555,7 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
     ...fields,
     title: task && !presentation ? legacy.title.replace(/\*\*([^*]+)\*\*/g, "$1") : legacy.title,
     ...(presentation && { presentation }),
+    ...(displayDeal && { display_deal: displayDeal }),
     ...(filingEmail && { filingEmail: true as const }),
     ...(covers && { covers }),
     ...(engineMarks && text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),

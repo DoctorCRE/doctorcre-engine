@@ -1,9 +1,15 @@
-import type { HomeContact, HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
+import type {
+  HomeContact,
+  HomeQuietFollowUp,
+  HomeTaskCategory,
+  HomeWarmReply,
+  MeetingPrepBrief,
+} from "../../../../shared/home.ts";
 import { homeOutreachContact } from "../../../../shared/home.ts";
 import { centralToday, centralWallTime } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
-import { isEmailItem, queueTagForItem } from "./bento.ts";
+import { isEmailItem, leadSuggestionKind, queueTagForItem } from "./bento.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
@@ -26,12 +32,13 @@ type QueueRow = {
   contact?: HomeContact | null;
   status: Status | undefined;
   filter: Exclude<MoveFilter, "all">;
-  group: "Overdue" | "Today" | "This week" | "Waiting" | "Nudges";
+  group: (typeof moveGroups)[number];
   due: string | null;
 };
 export type HomeMove = MoveSource & QueueRow;
 export type WarmReplyMove = QueueRow & {
   kind: "warm_reply";
+  header: string;
   facts: { label: string; value: string }[];
   openHref: string;
 };
@@ -44,7 +51,7 @@ const replyTime = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
   timeStyle: "short",
 });
-export const moveGroups = ["Overdue", "Today", "This week", "Waiting", "Nudges"] as const;
+export const moveGroups = ["Overdue", "Today", "This week"] as const;
 
 function dueText(due: string | null, today: string, late: number) {
   if (late) return `${late} day${late === 1 ? "" : "s"} late`;
@@ -58,8 +65,7 @@ function dueText(due: string | null, today: string, late: number) {
 /** Every move filed under Today says so, dated or not. */
 const groupDue = (group: HomeMove["group"], due: string | null) => due ?? (group === "Today" ? "Today" : null);
 
-function itemGroup(waiting: boolean, late: number, due: string | null, today: string): HomeMove["group"] {
-  if (waiting) return "Waiting";
+function itemGroup(late: number, due: string | null, today: string): HomeMove["group"] {
   if (late > 0) return "Overdue";
   return due && due > today ? "This week" : "Today";
 }
@@ -71,12 +77,53 @@ function contactLine(contact: HomeContact, practice?: string | null) {
   return [name, [...new Set(work)].join(" / "), location].filter(Boolean).join(" · ");
 }
 
-function taskCategory(item: InboxItem, partner: string) {
+// The record or line of work leads; the waiting action, when there is one, follows it.
+const domains: Record<HomeTaskCategory, string> = {
+  Deals: "Deal",
+  Leads: "Lead",
+  Clients: "Client",
+  "Vendor Hunt": "Vendor Outreach",
+  "Vendor Nurture": "Vendor Nurture",
+  Buildings: "Building",
+  Marketing: "Marketing",
+  Knowledge: "Knowledge",
+  Task: "Contact",
+};
+const leadKinds: readonly (string | null)[] = ["email_lead", "new_lead", "lead_stage_move"];
+
+function itemDomain(item: InboxItem, partner: string, email: boolean) {
+  if (item.deal_id || item.display_deal || item.partnerAsk?.target?.kind === "deal") return "Deal";
   if (item.partnerAsk) return `From ${partner}`;
-  if (item.deal_id) return "Deals";
-  if (item.taskCategory) return item.taskCategory;
+  if (item.taskCategory) return domains[item.taskCategory];
   if (item.knowledgeReviewUrl) return "Knowledge";
-  return item.action_id ? "Task" : item.kind_label;
+  if (leadKinds.includes(leadSuggestionKind(item))) return "Lead";
+  if (email) return "Email";
+  if (item.source_type === "capture_session") return "Call";
+  if (item.source_type === "capture_post_call_action") return "Call follow-up";
+  return item.action_id ? "Follow-up" : item.kind_label;
+}
+
+function itemAction(item: InboxItem, email: string | null, partner: string) {
+  if (item.partnerAsk) return `From ${partner}`;
+  if (email) return email;
+  return item.source_type === "capture_post_call_action" ? "Call follow-up" : null;
+}
+
+/** A due quiet vendor with no recorded touch and no established relationship is a first touch. */
+const quietCategory = (quiet: HomeQuietFollowUp) =>
+  quiet.subject_type === "lead"
+    ? "Lead"
+    : quiet.last_contact_on || quiet.established
+      ? "Vendor Nurture"
+      : "Vendor Outreach";
+
+/** The record name for a pane's header, where a contact row's title already carries the details. */
+export function paneHeader(move: QueueMove) {
+  if (move.record) return move.record;
+  if (move.kind === "warm_reply") return move.header;
+  if (move.kind === "quiet") return move.quiet.name;
+  if (move.kind === "item") return move.item.context_label ?? move.contact?.name ?? null;
+  return null;
 }
 
 export function queueMoves(
@@ -90,15 +137,18 @@ export function queueMoves(
   warmReplies: readonly HomeWarmReply[] = [],
 ): QueueMove[] {
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
-  const items = [...reminders, ...tiles.inbox, ...tiles.waiting].map((item): HomeMove => {
+  // Snoozed and held work stays off Home until it returns; work already in motion stays in the one feed.
+  const inMotion = tiles.waiting.filter((item) => !item.snoozed_until && !item.hold_until);
+  const items = [...reminders, ...tiles.inbox, ...inMotion].map((item): HomeMove => {
     const tile = tileOf(item);
-    const waiting = tile === "waiting";
     // Only a reminder is late, and only by the days the engine reports.
     const late = tile === "reminders" ? (item.days_late ?? 0) : 0;
     const email = isEmailItem(item) && !item.action_id;
     const emailTag = email ? queueTagForItem(item, partner) : null;
-    const contact = item.deal_id ? null : homeOutreachContact(item.taskCategory, item.contact);
-    const group = itemGroup(waiting, late, item.due_on, today);
+    const contact = item.deal_id || item.display_deal ? null : homeOutreachContact(item.taskCategory, item.contact);
+    const group = itemGroup(late, item.due_on, today);
+    const domain = itemDomain(item, partner, email);
+    const action = itemAction(item, emailTag?.label ?? null, partner);
     return {
       kind: "item",
       item,
@@ -106,33 +156,35 @@ export function queueMoves(
       title: contact ? contactLine(contact) : item.title,
       record: contact ? null : item.context_label,
       contact,
-      category: emailTag?.label ?? taskCategory(item, partner),
-      status: waiting
-        ? "hold"
-        : emailTag?.tone === "danger" || item.source_state === "failed"
-          ? "danger"
-          : email
-            ? "info"
-            : undefined,
+      category: action && action !== domain ? `${domain} · ${action}` : domain,
+      status:
+        tile === "waiting"
+          ? "hold"
+          : emailTag?.tone === "danger" || item.source_state === "failed"
+            ? "danger"
+            : email
+              ? "info"
+              : undefined,
       filter: email ? "email" : "tasks",
       group,
       due: groupDue(group, dueText(item.due_on, today, late)),
     };
   });
-  const dateMoves = dates.map(
-    (date): HomeMove => ({
+  const dateMoves = dates.map((date): HomeMove => {
+    const late = lateDays(date.day, today);
+    return {
       kind: "date",
       date,
       id: `date:${date.id}`,
       title: date.kind,
       record: date.dealName,
-      category: "Dates",
-      status: "warn",
+      category: "Deal · Dates",
+      status: late ? "danger" : "warn",
       filter: "tasks",
-      group: date.day === today ? "Today" : "This week",
-      due: dueText(date.day, today, 0),
-    }),
-  );
+      group: late ? "Overdue" : date.day === today ? "Today" : "This week",
+      due: dueText(date.day, today, late),
+    };
+  });
   const meetingMoves = meetings.map(
     (meeting): HomeMove => ({
       kind: "meeting",
@@ -155,7 +207,7 @@ export function queueMoves(
       id: `prep:${prep.meeting_id}:${prep.deal_id}`,
       title: /^prep\b/i.test(prep.subject.trimStart()) ? prep.subject : `Prep for ${prep.subject}`,
       record: prep.deal_name,
-      category: "Prep",
+      category: "Deal · Prep",
       status: "info",
       filter: "tasks",
       group: prep.day_label.toLowerCase() === "today" || centralToday(start) <= today ? "Today" : "This week",
@@ -185,10 +237,11 @@ export function queueMoves(
       title: nudge.contact ? contactLine(nudge.contact) : nudge.name,
       contact: nudge.contact ?? null,
       record: null,
-      category: nudge.subject_type === "lead" ? "Leads" : "Vendor Nurture",
+      category: quietCategory(nudge),
       status: undefined,
       filter: "tasks",
-      group: "Nudges",
+      // A contact that only went quiet has no due date and never reads as late.
+      group: "Today",
       due: null,
     }),
   );
@@ -200,8 +253,9 @@ export function queueMoves(
         ? contactLine(reply.contact, reply.practice_name)
         : [reply.name, reply.practice_name !== reply.name && reply.practice_name].filter(Boolean).join(" · "),
       record: null,
+      header: reply.name,
       contact: reply.contact ? { ...reply.contact, company: reply.contact.company ?? reply.practice_name } : null,
-      category: "Leads",
+      category: "Lead",
       status: "info",
       filter: "tasks",
       group: "Today",
@@ -222,13 +276,12 @@ export function queueMoves(
   const moves: QueueMove[] = [...items, ...extra.values()];
   return moveGroups.flatMap((group) => {
     const queued = moves.filter((move) => move.group === group);
-    if (group !== "Today" && group !== "This week") return queued;
     const hasPrep = queued.some((move) => move.kind === "prep");
     function priority(move: QueueMove) {
       if (move.kind === "date" || move.kind === "prep") return 0;
       if (move.kind === "warm_reply") return 1;
       if (move.kind === "meeting" && hasPrep) return 2;
-      return 3;
+      return move.kind === "quiet" ? 4 : 3;
     }
     function scheduled(move: QueueMove) {
       if (move.kind === "date") return move.date.day;

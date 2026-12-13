@@ -1,5 +1,5 @@
 import { sql, type Transaction } from "kysely";
-import type { HomeTaskCategory } from "../shared/home.ts";
+import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import type { DB, Json } from "./next-database.d.ts";
@@ -202,22 +202,25 @@ export function stepCopy(
 	};
 }
 
-export function homeTaskCategory(step: {
-	deal_id: string | null;
-	building_deal_id: string | null;
-	party_id: string | null;
-	party_role?: string | null;
-	has_vendor_role: boolean;
-	prospect: boolean;
-}): HomeTaskCategory {
-	if (step.deal_id || step.building_deal_id) return "Deals";
-	if (!step.party_id) return "Task";
+export function homeTaskCategory(
+	step: HomeStepTarget & {
+		party_id: string | null;
+		party_role?: string | null;
+		prospect: boolean;
+		vendor_warm?: boolean;
+	},
+): HomeTaskCategory {
+	if (homeStepTarget(step) === "deal") return "Deals";
+	if (!step.party_id) return step.property_id ? "Buildings" : "Task";
 	if (step.party_role === "client") return "Clients";
 	if (
 		step.party_role === "lead" ||
 		(step.party_role === undefined && step.prospect && !step.has_vendor_role)
 	)
 		return "Leads";
+	// Warmth comes from a recorded touch or an established relationship, never a service category or the wording.
+	if (step.has_vendor_role)
+		return step.vendor_warm ? "Vendor Nurture" : "Vendor Hunt";
 	return "Task";
 }
 
@@ -423,10 +426,11 @@ export type HomeStepTarget = {
 	building_deal_id: string | null;
 	property_id: string | null;
 	has_vendor_role: boolean;
+	display_deal?: HomeDisplayDeal | null;
 };
 
 export function homeStepTarget(step: HomeStepTarget) {
-	if (step.deal_id || step.building_deal_id) return "deal";
+	if (step.deal_id || step.building_deal_id || step.display_deal) return "deal";
 	if (step.has_vendor_role) return "vendor";
 	if (step.property_id) return "building";
 	return "other";

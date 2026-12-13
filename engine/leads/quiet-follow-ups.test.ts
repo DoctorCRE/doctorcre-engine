@@ -269,6 +269,14 @@ test("each row names its latest email, call or meeting and what it said", () =>
 		await lead(tx, 15);
 		await touch(tx, 15, "2026-01-02T12:00:00Z", "call", "x".repeat(200));
 		await vendor(tx, 16);
+		await lead(tx, 17);
+		await touch(
+			tx,
+			17,
+			"2026-01-02T12:00:00Z",
+			"call",
+			`${"a".repeat(150)} parking garage, level two`,
+		);
 		const quiet = await read(tx);
 		const contacts = new Map(
 			quiet.proposals.map((p) => [
@@ -282,8 +290,9 @@ test("each row names its latest email, call or meeting and what it said", () =>
 			[uuid(12)]: ["email", "Sent the lease draft."],
 			[uuid(13)]: ["email", "Lease timing question"],
 			[uuid(14)]: ["call", null],
-			[uuid(15)]: ["call", "x".repeat(160)],
+			[uuid(15)]: ["call", `${"x".repeat(159)}…`],
 			[uuid(16)]: [null, null],
+			[uuid(17)]: ["call", `${"a".repeat(150)} parking…`],
 		});
 	}));
 

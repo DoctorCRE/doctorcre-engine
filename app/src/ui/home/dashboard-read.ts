@@ -107,13 +107,15 @@ function homeContact(value: unknown): HomeContact | null {
     !textOrNull(value.company) ||
     !textOrNull(value.vertical) ||
     !textOrNull(value.location) ||
-    !textOrNull(value.email)
+    !textOrNull(value.email) ||
+    !(value.title === undefined || textOrNull(value.title))
   )
     return null;
   return {
     name: value.name,
     kind: value.kind,
     company: value.company,
+    ...(value.title !== undefined && { title: value.title }),
     vertical: value.vertical,
     location: value.location,
     email: value.email,
@@ -126,6 +128,7 @@ const categories: readonly HomeTaskCategory[] = [
   "Deals",
   "Leads",
   "Clients",
+  "Buildings",
   "Marketing",
   "Knowledge",
 ];
@@ -156,6 +159,7 @@ function quietFollowUp(row: unknown): HomeQuietFollowUp | null {
     name: row.name,
     ...(row.contact !== undefined && { contact: homeContact(row.contact) }),
     owner: row.owner,
+    ...(row.established === true && { established: true }),
     last_contact_on: row.last_contact_on,
     last_contact_kind: contactKinds.find((kind) => kind === row.last_contact_kind) ?? null,
     last_contact_summary: row.last_contact_summary,
@@ -301,10 +305,14 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
   const items = dashboardTiles.flatMap((tile) =>
     groups[tile].map((item): InboxItem => {
       const parsed = parseEngineDashboardCard(item, groups);
-      const taskCategory = parsed.action_id && categories.find((category) => category === item.task_category);
+      const category = categories.find((known) => known === item.task_category);
+      const taskCategory = parsed.action_id && category;
+      // A review about a known contact names the contact's domain; it keeps its own wording and actions.
+      const reviewCategory = !parsed.action_id && parsed.source_type === "email_proposal" && category;
       return {
         ...reconcilePrep(parsed, preps),
         dashboard_tile: tile,
+        ...(reviewCategory && { taskCategory: reviewCategory }),
         ...(taskCategory && {
           taskCategory,
           contact: homeContact(item.contact),
