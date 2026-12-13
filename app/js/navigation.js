@@ -51,7 +51,7 @@ export function activeDestination(pathname, search = "") {
 const destinationIcons = {
   ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
-  "/calendar": "M4 6h16v15H4zM8 3v5m8-5v5M4 10h16",
+  "/calendar": "M3 5h18v16H3zM8 2.5v4.5m8-4.5v4.5M3 9h18",
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
@@ -63,10 +63,10 @@ const destinationIcons = {
 };
 
 const calendarDigits = [
-  "m0 0h3v5h-3z", "m0 1 1.5-1v5m-1.5 0h3", "m0 0h3v2.5h-3v2.5h3",
-  "m0 0h3v5h-3m0-2.5h3", "m0 0v2.5h3m0-2.5v5", "m3 0h-3v2.5h3v2.5h-3",
-  "m3 0h-3v5h3v-2.5h-3", "m0 0h3l-2 5", "m0 0h3v5h-3z m0 2.5h3",
-  "m3 2.5h-3v-2.5h3v5h-3",
+  "m0 0h4v6.5h-4z", "m0 1.2 2-1.2v6.5m-2 0h4", "m0 0h4v3.25h-4v3.25h4",
+  "m0 0h4v6.5h-4m0-3.25h4", "m0 0v3.25h4m0-3.25v6.5", "m4 0h-4v3.25h4v3.25h-4",
+  "m4 0h-4v6.5h4v-3.25h-4", "m0 0h4l-2.5 6.5", "m0 0h4v6.5h-4z m0 3.25h4",
+  "m4 3.25h-4v-3.25h4v6.5h-4",
 ];
 
 function icon(svg, path, content = null) {
@@ -222,7 +222,7 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
     host.replaceChildren(...appShell(domElements(root), pathname, win.location.search, navigationItems));
   }
   const today = String(new Date().getDate());
-  const digits = [...today].map((digit, index) => `M${today.length === 1 ? 10.5 : 8 + index * 5} 13.2${calendarDigits[Number(digit)]}`).join(" ");
+  const digits = [...today].map((digit, index) => `M${today.length === 1 ? 10 : 6.75 + index * 6.5} 11.75${calendarDigits[Number(digit)]}`).join(" ");
   host.querySelectorAll("[data-calendar-day]").forEach(day => {
     day.setAttribute("data-calendar-day", today);
     day.setAttribute("d", digits);

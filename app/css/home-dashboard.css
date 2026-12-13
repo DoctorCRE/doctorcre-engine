@@ -106,10 +106,10 @@
 :root[data-motion="reduced"] .home-focus-host .v2-pane-body[data-entering] > div :is(.v2-pane-title, .v2-pane-facts dd),
 :root[data-motion="reduced"] .home-focus-host .v2-pane-band[data-entering] > .home-focus-context { animation: none; }
 .home-focus-host .v2-pane-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 38%, var(--line-2)); }
-.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, var(--line-2)), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 9%, transparent); }
-.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 16%, transparent); }
-:root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 48%, var(--line-2)); }
+.home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 76%, var(--line-2)); }
+.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 9%, transparent); }
+.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 16%, transparent); }
+:root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 84%, var(--line-2)); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 16%, transparent); }
 .home-focus-host .v2-pane-actions:not(:has(button, a)) { display: none; }
@@ -141,7 +141,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 :root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 7.5%, var(--bg-sheet)); }
 .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 14%, var(--bg-sheet)); }
 :root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 12%, var(--bg-sheet)); }
-.home-move-list .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+.home-move-list .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 82%, var(--bg-sheet)); color: var(--fg-1); }
 :root:not([data-theme="light"]) .home-move-list .home-move-row:is([aria-pressed="true"], :hover, :active, [data-preview-state="hover"], [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: var(--bg-app); box-shadow: none; }
 :root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] { background-color: color-mix(in srgb, var(--fg-1) 9%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px var(--ring); }
 :root[data-theme="light"] .home-move-list .home-move-row:is([aria-pressed="true"], :hover, :active, [data-preview-state="hover"], [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: var(--bg-raised); box-shadow: none; }
@@ -246,13 +246,13 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-block-size: 28px;
+  min-block-size: 26px;
   box-sizing: border-box;
-  padding: var(--space-1) var(--space-2) var(--space-2);
+  padding: 0 var(--space-2) 10px;
   color: var(--fg-2);
   font-size: var(--font-size-small);
 }
-.home-now-line::after { content: ""; block-size: 1px; flex: 1; background: var(--line-1); }
+.home-now-line::after { content: ""; block-size: 1px; flex: 1; background: var(--line-2); }
 .home-now-dot { inline-size: 8px; block-size: 8px; border-radius: var(--radius-round); background: var(--accent-mark); }
 .home-board-figures { padding: 0 var(--space-1) var(--space-2); }
 .home-snapshot { padding-block: var(--space-1); }
@@ -297,8 +297,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .v2-sheet .home-ask-doc-host { padding: var(--space-4) var(--space-4) var(--space-2); }
 .home-ask-doc { display: grid; gap: var(--space-2); }
 .home-ask-doc > .v2-btn { justify-self: start; }
-.home-ask-doc-suggestion { justify-content: flex-start; min-block-size: var(--touch); max-inline-size: 100%; border: 1px solid color-mix(in srgb, var(--ring) 38%, var(--line-2)); border-radius: var(--radius-2); background-color: var(--fill); box-shadow: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); padding-inline: var(--space-2); margin-inline-start: 0; text-align: start; }
-:root[data-theme="light"] .home-ask-doc-suggestion { border-color: color-mix(in srgb, var(--ring) 48%, var(--line-2)); }
+.home-ask-doc-suggestion { justify-content: flex-start; min-block-size: var(--touch); max-inline-size: 100%; border: 1px solid color-mix(in srgb, var(--ring) 76%, var(--line-2)); border-radius: var(--radius-2); background-color: var(--fill); box-shadow: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); padding-inline: var(--space-2); margin-inline-start: 0; text-align: start; }
+:root[data-theme="light"] .home-ask-doc-suggestion { border-color: color-mix(in srgb, var(--ring) 84%, var(--line-2)); }
 .home-ask-doc-prompt-icon { color: var(--fg-2); }
 .home-ask-doc-suggestion:is(:hover, :active, :focus-visible) .home-ask-doc-prompt-icon { color: var(--fg-1); }
 @media (hover: hover) { .home-ask-doc-suggestion:hover { background-color: color-mix(in srgb, var(--fg-1) 10%, transparent); color: var(--fg-1); } }
@@ -315,6 +315,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-focus-host > .v2-pane .home-ask-doc-box > .v2-btn { min-block-size: 24px; padding-inline: var(--space-2); }
 /* An empty question's Send stays quiet, borderless, and regular weight until text is entered, identically on desktop and mobile. */
 .home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { background-color: transparent; box-shadow: none; color: var(--fg-2); font-weight: var(--font-weight-regular); opacity: .72; }
+:root[data-theme="light"] .home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { opacity: .88; }
 .home-ask-doc p { margin: 0; color: var(--danger-ink); }
 /* A notice floats above the focus pane's action bar, so Mark done, Snooze and Drop stay reachable while it shows. */
 .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) {
@@ -339,7 +340,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-day-rail .home-today-row[data-next] > summary { padding-block: 6px; }
   .home-day-rail .home-event-copy > .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .home-day-rail .home-event-copy > .v2-row-meta { margin-block-start: 0; }
-  .home-day-rail .home-now-line { min-block-size: 28px; padding-block: var(--space-1) var(--space-2); }
+  .home-day-rail .home-now-line { min-block-size: 24px; padding-block: 0 8px; }
   .home-day-rail .home-read-message { margin-block: var(--space-1); }
   .home-day-rail .home-snapshot { padding-block: var(--space-1); }
 }
