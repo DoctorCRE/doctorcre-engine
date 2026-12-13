@@ -15,7 +15,6 @@ import {
 	documentClauseContext,
 	projectDocumentClauseContext,
 } from "./deals/document-comments.ts";
-import { docContinuityPrefix, recentDocTurns } from "./doc.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
 import {
@@ -42,6 +41,7 @@ import {
 	newDocEmailResult,
 	saveDocEmailResult,
 } from "./doc-email.ts";
+import { docContinuityPrefix, recentDocTurns } from "./doc-history.ts";
 import {
 	addressedToOthers,
 	type judgmentClaimSchema,
