@@ -52,6 +52,8 @@ Open it from **Accounts**. **Needs your review** lists drafts and proposals besi
 
 In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, or a private voice guide. Edit and retire active rules in their own sections. If someone saves a newer version while you edit, the form keeps your text. **All** and individual owner views show shared guidance and shared waiting revisions. Each partner can see their private voice guide and private drafts only in **Mine**.
 
+Studio checks the current Brain rules for each account when drafting or redrawing a slide. Company posts use shared guidance visible to all partners. An approval also checks the guidance used for the draft. If the rules or access have changed, cancel the draft and prepare a new one. The partner still decides on explicit approval.
+
 ## Accounts
 
 **Syncs** comes first: the automatic stats pulls that keep Scorecard numbers current. Meta stats pull Instagram and Facebook reach, clicks and saves. The office's LinkedIn stats and each partner's in view pull 7-day views and clicks from LinkedIn in Chrome on the office Mac. Each row shows its state (Current, Some stats missing, Needs sign-in on office Mac, Chrome setting off, Chrome unavailable, Chrome timed out, LinkedIn layout changed or No stats pulled yet) and when it last pulled. A source with no pull in 48 hours shows **No stats pulled in 48 hours**.

@@ -8,6 +8,12 @@ import { isInstant } from "./calendar-date.ts";
 import { failureKind } from "./failure.ts";
 import { brandFirewall, readBrandTerms } from "./marketing/brand-firewall.ts";
 import { publisherFor } from "./marketing/cut-over.ts";
+import {
+	accountGuidance,
+	guidanceQuery,
+	matchesGuidance,
+	postGuidance,
+} from "./marketing/guidance.ts";
 import { scanPostIdentifiers } from "./marketing/identifier-scan.ts";
 import { qualityFindings } from "./marketing/lessons.ts";
 import {
@@ -82,6 +88,7 @@ const qualityCheck = z.strictObject({
 	findings: qualityFindings.default([]),
 });
 const slideReplacement = z.strictObject({
+	guidance_hash: z.hash("sha256").optional(),
 	position: z.int().min(1).max(20),
 	document_id: uuid,
 });
@@ -89,6 +96,7 @@ const postInput = z
 	.strictObject({
 		id: uuid,
 		social_account_id: uuid,
+		guidance_hash: z.hash("sha256").optional(),
 		format: z.string(),
 		scheduled_at: z.string().refine(isInstant),
 		text: z.string(),
@@ -341,6 +349,29 @@ function intakeRefusal(c: Context<IntakeEnv>, error: unknown) {
 
 export const intake = new Hono<IntakeEnv>();
 
+intake.get("/marketing-guidance", async (c) => {
+	c.header("Cache-Control", "private, no-store");
+	const query = guidanceQuery.safeParse(c.req.query());
+	if (
+		!query.success ||
+		Object.values(c.req.queries()).some((values) => values.length !== 1)
+	)
+		return c.json({ error: "invalid_guidance_query" }, 400);
+	const target = query.data;
+	return inTransaction(c, "job", async (db) => {
+		if ("post_id" in target) {
+			const guidance = await postGuidance(db, target.post_id);
+			return guidance
+				? c.json(guidance)
+				: c.json({ error: "guidance_changed" }, 409);
+		}
+		const guidance = await accountGuidance(db, target);
+		return guidance
+			? c.json(guidance)
+			: c.json({ error: "not_your_account" }, 403);
+	});
+});
+
 intake.post("/media", async (c) => {
 	const length = Number(c.req.header("content-length"));
 	const body = c.req.raw.body;
@@ -499,7 +530,7 @@ async function savePostMedia(
 
 async function saveIntakePost(
 	tx: Transaction<DB>,
-	post: z.infer<typeof postInput>,
+	post: z.infer<typeof postInput> & { guidance_hash: string },
 	account: Parameters<typeof publisherFor>[0] & {
 		platform: string;
 		scheduled_at: string;
@@ -514,6 +545,7 @@ async function saveIntakePost(
 		.insertInto("post")
 		.values({
 			id: post.id,
+			guidance_hash: post.guidance_hash,
 			social_account_id: post.social_account_id,
 			platform,
 			format: post.format,
@@ -589,6 +621,19 @@ intake.post("/posts", async (c) => {
 			.executeTakeFirst();
 		if (!account) return c.json({ error: "unknown_account" }, 422);
 		const { platform } = account;
+		const guidance = await accountGuidance(db, {
+			account: post.social_account_id,
+			format: post.format,
+		});
+		if (!guidance || !matchesGuidance(guidance, post.guidance_hash))
+			return c.json({ error: "guidance_changed" }, 409);
+		const approved = new Set(guidance.entries.map(({ item_id }) => item_id));
+		if (
+			post.idea?.sources.some(
+				(source) => "item_id" in source && !approved.has(source.item_id),
+			)
+		)
+			return c.json({ error: "invalid_post" }, 400);
 		const findings = brandFirewall({
 			platform,
 			text: post.text,
@@ -616,7 +661,7 @@ intake.post("/posts", async (c) => {
 			(tx) =>
 				saveIntakePost(
 					tx,
-					post,
+					{ ...post, guidance_hash: guidance.hash },
 					account,
 					new URL(c.req.url).host,
 					c.env.MARKETING_INQUIRY_ORIGIN,
@@ -680,6 +725,9 @@ intake.post("/posts/:id/media", async (c) => {
 			.executeTakeFirst();
 		if (!post) return c.json({ error: "not_found" }, 404);
 		if (post.status !== "drafted") return c.json({ error: "not_drafted" }, 409);
+		const guidance = await postGuidance(db, id);
+		if (!guidance || !matchesGuidance(guidance, parsed.data.guidance_hash))
+			return c.json({ error: "guidance_changed" }, 409);
 		const existing = await db
 			.selectFrom("post_media")
 			.select("document_id")

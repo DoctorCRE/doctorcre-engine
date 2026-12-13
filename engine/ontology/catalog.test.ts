@@ -70,6 +70,8 @@ before(async () => {
 		drop trigger sync_deal_invoice_on_delete on next.commission_payment;
 		drop table next.deal_invoice;
 		drop function next.sync_deal_invoice(), next.check_deal_invoice_payment_day();
+		drop function next.marketing_guidance(uuid);
+		alter table next.post drop column guidance_hash;
 		drop function next.marketing_week(uuid,date), next.marketing_day_7_averages(timestamptz);
 		drop function next.post_latest_quality_checks(uuid), next.post_rotation_conflicts(uuid), next.posts_at_day_7(timestamptz);
 		drop function next.post_day_7(timestamptz);
