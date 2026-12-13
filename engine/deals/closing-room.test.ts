@@ -466,6 +466,9 @@ test("instructions, a bare envelope ID or a pending signer never count as a sign
 		"Closing statement\nDocuSign Envelope ID: 1A2B3C4D-0000",
 		"Closing statement\nBuyer: /s/ Example Buyer\nSeller: [pending]",
 		"Closing statement\nTo be electronically signed by Example Seller",
+		"Closing statement\nThis must be signed by Buyer and Seller.",
+		"Closing statement\nBuyer: /s/ Example Buyer\nSeller:",
+		"Closing statement\nBuyer: /s/ Example Buyer\nSeller:\nDate:",
 	]) {
 		const room = closingRoomOf(
 			subject(),
@@ -545,6 +548,9 @@ test("updated payment instructions, changed wire instructions and bare account v
 	const phrasings = [
 		["Updated payment instructions", "Please use these for funding."],
 		["Funding", "Our wire instructions changed this week."],
+		["Funding", "Our wire instructions have been updated."],
+		["Deposit", "Our bank account has changed."],
+		["Deposit", "The wire instructions were updated."],
 	] as const;
 	for (const [title, body] of phrasings) {
 		const fromEmail = closingRoomOf(
@@ -596,12 +602,22 @@ test("full account and routing numbers never reach the room or either packet", (
 			documents: [
 				file("statement", "Closing statement acct_123456789012.pdf", "other"),
 				file("psa", "Example purchase agreement.pdf", "other", 2),
+				file(
+					"payoff",
+					"Example payoff letter account 1111-2222 routing 999-990-002.pdf",
+					"other",
+				),
 			],
 			next_actions: [
 				{
 					status: "open",
 					display_title:
 						"Confirm wire to routing 999990002 account 55556666777",
+					due_on: null,
+				},
+				{
+					status: "open",
+					display_title: "Confirm deposit to account 1111-2222",
 					due_on: null,
 				},
 			],
@@ -617,6 +633,11 @@ test("full account and routing numbers never reach the room or either packet", (
 					"Updated wire instructions acct 44445555666 routing 999990003",
 					"New routing number 999990003, account number 44445555666.",
 				),
+				email(
+					"m2",
+					"Revised wire for account 1111-2222, routing 999-990-002",
+					"Use routing 999-990-002 and account 1111-2222.",
+				),
 			],
 		}),
 	);
@@ -627,8 +648,11 @@ test("full account and routing numbers never reach the room or either packet", (
 		"55556666777",
 		"44445555666",
 		"999990003",
+		"1111-2222",
+		"999-990-002",
 	])
 		assert.doesNotMatch(serialized, new RegExp(number), number);
+	assert.match(room.packets.closing.body, /account ending 2222/);
 	assert.match(serialized, /ending 9012/);
 	assert.match(
 		room.packets.closing.body,
@@ -654,6 +678,20 @@ test("the client named only for notices stays to verify, and executed terms wait
 	);
 	const byKey = new Map(notices.readiness.map((item) => [item.key, item]));
 	assert.equal(byKey.get("entity")?.state, "verify");
+	const noticedBuyer = closingRoomOf(
+		subject(),
+		facts({
+			files: [
+				text("psa", [
+					"PURCHASE AGREEMENT\nBuyer: Example Holdings LLC\nNotices to Buyer: Example Dental PLLC\n/s/ Example Buyer",
+				]),
+			],
+		}),
+	);
+	assert.equal(
+		noticedBuyer.readiness.find(({ key }) => key === "entity")?.state,
+		"verify",
+	);
 	assert.deepEqual(byKey.get("executed_comparable"), {
 		key: "executed_comparable",
 		label: "Executed comparable",

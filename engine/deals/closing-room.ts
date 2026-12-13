@@ -74,10 +74,10 @@ const FILE_CAP = 12;
 const EMAIL_CAP = 25;
 
 const CLOSING_STATEMENT =
-	/closing[\s_-]+statement|settlement[\s_-]+statement|closing[\s_-]+disclosure|\bhud[\s_-]?1\b|final[\s_-]+settlement/i;
+	/closing\s+statement|settlement\s+statement|closing\s+disclosure|\bhud\s?1\b|final\s+settlement/i;
 const ESTOPPEL = /estoppel/i;
 const PAYMENT_FILE =
-	/wire|wiring|escrow|payoff|disbursement|remittance|payment[\s_-]+instructions/i;
+	/wire|wiring|escrow|payoff|disbursement|remittance|payment\s+(?:instructions|letter|notice|form)/i;
 const AGREEMENT_KINDS = new Set(["lease", "amendment", "purchase", "closing"]);
 const AGREEMENT_NAME =
 	/\b(?:lease|amendment|purchase|sale|psa|deed|assignment|execution)\b/i;
@@ -86,20 +86,23 @@ const NOT_AGREEMENT =
 const NOT_AGREEMENT_KINDS = new Set(["loi", "counter", "invoice"]);
 const FINAL_AGREEMENT = /\b(?:executed|countersigned|signed|final)\b/i;
 
+// File names separate words with underscores, hyphens and dots as often as with spaces.
+const words = (name: string) => name.replace(/[_.-]+/g, " ");
 const describe = ({ name, kind }: Pick<Filed, "name" | "kind">) =>
-	`${kind ?? ""} ${name}`;
+	words(`${kind ?? ""} ${name}`);
 const isClosingStatement = (file: Filed) =>
 	CLOSING_STATEMENT.test(describe(file));
 const isEstoppel = (file: Filed) => ESTOPPEL.test(describe(file));
 const isPaymentFile = (file: Filed) => PAYMENT_FILE.test(describe(file));
 const isAgreement = (file: Filed) =>
 	!NOT_AGREEMENT_KINDS.has(file.kind ?? "") &&
-	!NOT_AGREEMENT.test(file.name) &&
-	(AGREEMENT_KINDS.has(file.kind ?? "") || AGREEMENT_NAME.test(file.name));
+	!NOT_AGREEMENT.test(words(file.name)) &&
+	(AGREEMENT_KINDS.has(file.kind ?? "") ||
+		AGREEMENT_NAME.test(words(file.name)));
 const closingFile = (file: Filed) =>
 	isClosingStatement(file) || isEstoppel(file) || isPaymentFile(file);
 const finalAgreement = (file: Filed) =>
-	isAgreement(file) && FINAL_AGREEMENT.test(file.name);
+	isAgreement(file) && FINAL_AGREEMENT.test(words(file.name));
 
 /** The newest version of each filed document, newest first. */
 function currentFiles(documents: Filed[]) {
@@ -158,11 +161,14 @@ function closingFiles({ documents }: Subject): ClosingFiles {
 // E-signature services stamp their own marks beside each signature; a wet signature leaves none.
 // An envelope ID is stamped before anyone signs, so it proves nothing.
 const SIGNED_MARK =
-	/\/s\/\s*[a-z]|(?:electronically|digitally|e-?)\s*signed by:?\s+(?!(?:both|all|each|either|every|any|the)\b)[a-z]|signed by:\s*(?!(?:both|all|each|either|every|any|the)\b)[a-z]|dotloop verified/gi;
+	/\/s\/\s*[a-z]|\b(?:electronically|digitally|e-?)\s*signed by:?\s+(?!(?:both|all|each|either|every|any|the)\b)[a-z]|signed by:\s*(?!(?:both|all|each|either|every|any|the)\b)[a-z]|dotloop verified/gi;
 const INSTRUCTION =
 	/\b(?:must|shall|will|should|to|may|needs?\s+to|be)\s+(?:be\s+)?$/i;
 const BLANK_SIGNATURE =
 	/\b(?:signature|signed|by|buyer|seller|purchaser|borrower|tenant|landlord|lessee|lessor)\s*:?\s*_{4,}|_{6,}\s*\n\s*(?:signature|buyer|seller|purchaser|borrower|tenant|landlord)\b/i;
+// A signer label with nothing after it, followed by a blank line, another label or the end.
+const EMPTY_SIGNATURE =
+	/^[ \t]*(?:signature|buyer|seller|purchaser|borrower|tenant|landlord|lessee|lessor)[ \t]*:[ \t]*(?:\n[ \t]*(?:$|[a-z][a-z ]{0,20}:)|$(?![\s\S]))/im;
 const PENDING_SIGNATURE =
 	/\b(?:signature|signed|by|buyer|seller|purchaser|borrower|tenant|landlord|lessee|lessor)\s*:?\s*\[?\s*(?:pending|awaiting|not (?:yet )?signed|unsigned)\b/i;
 
@@ -200,6 +206,8 @@ export function signatureOf(file: FiledText | undefined): {
 		};
 	if (PENDING_SIGNATURE.test(text))
 		return { signature: "unverified", reason: "a signature is still pending" };
+	if (EMPTY_SIGNATURE.test(text))
+		return { signature: "unverified", reason: "a signature line is empty" };
 	return signedMark(text)
 		? { signature: "signed", reason: "the page text carries a signature mark" }
 		: {
@@ -235,13 +243,14 @@ const statementMessages = {
 
 // PostgreSQL's ~* prefilter and the page-text reader share this pattern, so both see the same mentions.
 const PAYMENT_TERMS =
-	"(^|[^a-z])(wire|wiring|routing|aba|ach|swift|beneficiary bank|escrow account|remit|remittance|payment instructions|(account|acct) *(number|no|#|:))([^a-z]|$)";
+	"(^|[^a-z])(wire|wiring|routing|aba|ach|swift|bank account|beneficiary bank|escrow account|remit|remittance|payment instructions|(account|acct) *(number|no|#|:))([^a-z]|$)";
 const PAYMENT_WORDS = new RegExp(PAYMENT_TERMS, "i");
 const CHANGED_PAYMENT =
-	/\b(?:updated|new|revised|changed|amended|corrected|different|replacement)\s+(?:wire|wiring|routing|bank(?:ing)?|account|payment|remittance)\b|\b(?:disregard|ignore)\s+(?:the\s+|our\s+|my\s+)?(?:previous|prior|earlier|old)\b|\b(?:bank|account|routing|wire|wiring|payment|remittance)(?:\s+(?:details|information|info|instructions))?\s+(?:(?:has|have)\s+(?:been\s+)?)?changed\b/i;
-const ROUTING = /\b(?:routing|aba|rtn)\b[^0-9\n]{0,30}(\d{9})\b/gi;
+	/\b(?:updated|new|revised|changed|amended|corrected|different|replacement)\s+(?:wire|wiring|routing|bank(?:ing)?|account|payment|remittance)\b|\b(?:disregard|ignore)\s+(?:the\s+|our\s+|my\s+)?(?:previous|prior|earlier|old)\b|\b(?:bank|account|routing|wire|wiring|payment|remittance)(?:\s+(?:details|information|info|instructions))?\s+(?:(?:has|have|was|were)\s+(?:been\s+)?)?(?:changed|updated|revised)\b/i;
+const ROUTING =
+	/\b(?:routing|aba|rtn)\b[^0-9\n]{0,30}(\d(?:[ -]?\d){8})(?!\d)/gi;
 const ACCOUNT =
-	/\b(?:account|acct)\s*(?:number|no\.?|#|:)\s*[:#]?\s*(\d[\d -]{2,18}\d)\b/gi;
+	/\b(?:account|acct)\b\s*(?:number|no\.?|#)?\s*[:#]?\s*(\d[\d -]{2,18}\d)\b/gi;
 const LONG_NUMBER = /(?<!\d)\d{8,}(?!\d)/g;
 
 const digits = (text: string, pattern: RegExp) =>
@@ -357,6 +366,7 @@ const signatureList = (files: ClosingDocument[]) =>
 const contacts = (parties: Party[]) => parties.map(contactLine).join("; ");
 
 const SIGNING_ROLE = "(?:buyer|purchaser|tenant|lessee|borrower|assignee)";
+const NOTICE_CLAUSE = /\b(?:notices?|cop(?:y|ies))\s+to\b[^\n]*/gi;
 
 /** Whether the agreement text names the client as the buying or leasing party, not only for notices. */
 function namesClientAsSigner(text: string, client: string) {
@@ -364,7 +374,7 @@ function namesClientAsSigner(text: string, client: string) {
 	return new RegExp(
 		`\\b${SIGNING_ROLE}\\s*:\\s*${name}|${name}[^\\n]{0,40}?\\(\\s*(?:the\\s+)?["“]?${SIGNING_ROLE}\\b|${name},?\\s+as\\s+(?:the\\s+)?${SIGNING_ROLE}\\b`,
 		"i",
-	).test(text);
+	).test(text.replace(NOTICE_CLAUSE, ""));
 }
 
 function entityItem(client: string | null, agreementText: string): Item {
