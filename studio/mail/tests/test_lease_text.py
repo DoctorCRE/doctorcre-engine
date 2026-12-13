@@ -213,3 +213,58 @@ class LeaseTextTests(unittest.TestCase):
                     self.assertNotEqual(structured["idempotency_key"], text["idempotency_key"])
                     self.assertEqual(json.loads(model.call_args.kwargs["input"]),
                                      {"pages": text["pages"]})
+
+    def test_malformed_model_replies_post_nothing_and_the_sibling_still_runs(self):
+        malformed = [None, [], "readings", {"structured_output": None},
+                     {"structured_output": {"readings": [], "extra": 1}}]
+        valid = {"structured_output": {"readings": []}}
+        for reply in malformed:
+            with self.subTest(reply=reply):
+                files = {"lease-a.pdf": pdf("LEASE AGREEMENT", "First"),
+                         "lease-b.pdf": pdf("LEASE AGREEMENT", "Second")}
+                mail = filed_mail(files["lease-a.pdf"]).messages[0]
+                attachments = [{"id": n, "message_id": 1, "name": name, "size": len(data), "name_verified": 1,
+                                "path": name} for n, (name, data) in enumerate(files.items(), 2)]
+                copy = SimpleNamespace(messages=[mail], attachments=attachments, events=[], meta={}, sent=[])
+                documents = iter([DRAFT, SOURCE])
+                receipt = lambda body: Reply(201, {"existing": False, "structured_allowed": True,
+                                                   "extraction_id": SOURCE} if body["method"] == "pdf_text" else {})
+                door = door_for(files["lease-a.pdf"], receipt)
+                door.routes.update({
+                    f"/jobs/files/{sha256(files['lease-b.pdf']).hexdigest()}": {},
+                    "/jobs/attachments": lambda _: Reply(201, {"status": "filed", "deal_id": DEAL,
+                                                               "document_id": next(documents)}),
+                    f"/jobs/deals/{DEAL}/documents/{SOURCE}/extractions": receipt,
+                })
+                config = SimpleNamespace(**(vars(CONFIG) | {"claude": "/fixture/claude"}))
+                outputs = [SimpleNamespace(stdout=json.dumps(item)) for item in (reply, valid)]
+                with patch("subprocess.run", side_effect=outputs) as model:
+                    self.assertTrue(capture(config, {}, lambda: None, door, copy, NOW, files.get))
+                self.assertEqual(model.call_count, 2)
+                bodies = text_posts(door)
+                self.assertEqual([body["method"] for body in bodies],
+                                 ["pdf_text", "pdf_text", "structured_extraction"])
+                self.assertEqual(bodies[2]["readings"], [])
+                self.assertEqual(bodies[2]["sha256"], sha256(files["lease-b.pdf"]).hexdigest())
+
+    def test_a_generic_pdf_posts_its_text_but_never_reaches_the_model(self):
+        allowed = {"existing": False, "structured_allowed": True, "extraction_id": SOURCE}
+        reply = SimpleNamespace(stdout=json.dumps({"structured_output": {"readings": []}}))
+        config = SimpleNamespace(**(vars(CONFIG) | {"claude": "/fixture/claude"}))
+        cases = [
+            ("equipment-inventory.pdf", pdf("Equipment inventory", "Dental chair, 3 units"), 0),
+            ("scan0042.pdf", pdf("AMENDMENT", "Extension terms"), 1),
+            ("Example LOI.pdf", pdf("Proposal", "Terms"), 1),
+            ("signed-lease.pdf", pdf("Signed copy", "Terms"), 1),
+        ]
+        for name, data, calls in cases:
+            with self.subTest(name=name):
+                door = door_for(data, lambda body: Reply(201, allowed if body["method"] == "pdf_text" else {}))
+                with patch("subprocess.run", return_value=reply) as model:
+                    self.assertTrue(capture(config, {}, lambda: None, door, filed_mail(data, name), NOW,
+                                            lambda _: data))
+                self.assertEqual(model.call_count, calls)
+                text = text_posts(door)[0]
+                self.assertEqual((text["method"], text["sha256"]), ("pdf_text", sha256(data).hexdigest()))
+                self.assertEqual(text["coverage"], "complete")
+                self.assertEqual(len(text_posts(door)), 1 + calls)

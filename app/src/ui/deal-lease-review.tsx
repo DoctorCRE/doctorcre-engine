@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { DealDocumentUploadProps } from "./deal-document-upload";
 import {
   candidateResponse,
@@ -131,6 +131,8 @@ function PremisesPicker({
     if (refused) picker.current?.focus();
   }, [refused]);
   const { candidate, target } = read;
+  // A saved lease's suite label names its saved suite; the file's own label stays in the evidence.
+  const fileSuite = (read.observed ?? candidate).terms.suite_label;
   const resolved = target.status === "resolved" ? target : undefined;
   const properties = choices ? deal.properties.filter(({ id }) => choices.includes(id)) : deal.properties;
   const selected = properties.some(({ id }) => id === draft.propertyId) ? draft.propertyId : "";
@@ -181,7 +183,7 @@ function PremisesPicker({
       </div>
       <div className="lease-review-field">
         <span>Extracted suite</span>
-        <Evidence field={candidate.terms.suite_label} />
+        <Evidence field={fileSuite} />
       </div>
       {knownSuite && (
         <label className="lease-review-option">
@@ -397,6 +399,36 @@ function refusalState(refusal: SaveRefusal): SaveState {
   }
 }
 
+// A projected read reloads its saved terms with the base, so the next save cannot repost stale terms.
+function ConflictAlert({
+  alert,
+  conflict,
+  projected,
+  reload,
+  reopen,
+}: {
+  alert: RefObject<HTMLDivElement | null>;
+  conflict: Extract<SaveState, { kind: "conflict" }>;
+  projected: boolean;
+  reload(): void;
+  reopen(): void;
+}) {
+  return (
+    <div ref={alert} tabIndex={-1} role="alert" className="lease-review-warning">
+      <p>
+        {conflict.latest === null ? "The saved lease changed." : `Version ${conflict.latest} is now current.`}{" "}
+        {projected
+          ? "Reload the current lease to review its saved terms before saving."
+          : "Reload the current lease before saving. Your edits are still here."}
+      </p>
+      {conflict.reloadFailed && <p>Could not reload the current lease. Try again.</p>}
+      <button className="btn" type="button" disabled={conflict.reloading} onClick={projected ? reopen : reload}>
+        {conflict.reloading ? "Reloading…" : "Reload current lease"}
+      </button>
+    </div>
+  );
+}
+
 function LeaseReviewForm({
   input,
   loaded,
@@ -506,16 +538,13 @@ function LeaseReviewForm({
           </div>
         )}
         {save.kind === "conflict" && (
-          <div ref={alert} tabIndex={-1} role="alert" className="lease-review-warning">
-            <p>
-              {save.latest === null ? "The saved lease changed." : `Version ${save.latest} is now current.`} Reload the
-              current lease before saving. Your edits are still here.
-            </p>
-            {save.reloadFailed && <p>Could not reload the current lease. Try again.</p>}
-            <button className="btn" type="button" disabled={save.reloading} onClick={() => void reloadDeal()}>
-              {save.reloading ? "Reloading…" : "Reload current lease"}
-            </button>
-          </div>
+          <ConflictAlert
+            alert={alert}
+            conflict={save}
+            projected={read.base_version !== undefined}
+            reload={() => void reloadDeal()}
+            reopen={reopen}
+          />
         )}
         <fieldset className="lease-review-fields" disabled={!eligible || busy}>
           <PremisesPicker

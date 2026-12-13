@@ -52,7 +52,7 @@ after(async () => {
 	await cleanup();
 });
 
-async function dealWithFile() {
+async function dealWithFile(content_type = "application/pdf") {
 	const deal = randomUUID();
 	const document = randomUUID();
 	const activity = randomUUID();
@@ -63,7 +63,7 @@ async function dealWithFile() {
 		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
 		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
 			values ('${document}', '${deal}', 'Example signed lease.pdf', 'example/${document}',
-				'application/pdf', repeat('a', 64), 42, 'lease');
+				'${content_type}', repeat('a', 64), 42, 'lease');
 		insert into activity (id, kind, happened_at) values ('${activity}', 'email', now());
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${activity}', '${activity}@example.test', 'sender@example.test', 'Example', 'Example body');
@@ -1224,6 +1224,44 @@ test("a partner's corrected lease reopens over new evidence, and a late model re
 	}
 });
 
+test("a saved suite stays the selection while the current file names another suite or none", async () => {
+	for (const suiteLine of ["Suite: 220", ""]) {
+		const { deal, document, path } = await dealWithFile();
+		const first = await extracted(
+			extract(path, marked(lease_pages, "complete")),
+		);
+		await accepted(
+			save(
+				partner,
+				`deals/${deal}/leases`,
+				saveBody(document, { extraction_id: first.extraction_id }),
+			),
+		);
+		const pages = lease_pages.map((page) =>
+			page.replace("Suite: 210", suiteLine),
+		);
+		await extracted(
+			extract(path, marked(pages, "complete", { extractor_version: "pdf-v2" })),
+		);
+		const reopened = review((await read(path))[1]);
+		assert.partialDeepStrictEqual(reopened, {
+			target: { status: "resolved", property_id: property, suite_ids: [suite] },
+			candidate: {
+				terms: {
+					suite_label: { status: "found", value: "210", citations: [] },
+				},
+			},
+			observed: {
+				terms: {
+					suite_label: suiteLine
+						? { status: "found", value: "220" }
+						: { status: "missing" },
+				},
+			},
+		});
+	}
+});
+
 test("one PDF and one structured receipt land per key and format, and a failed projection leaves neither half", async () => {
 	const { document, path } = await dealWithFile();
 	const body = marked(lease_pages, "complete");
@@ -1438,6 +1476,54 @@ async function asEngine<T>(
 		await connection.end();
 	}
 }
+
+test("imported page text or fact receipts alone read neutral while a file with no extraction history stays missing", async () => {
+	for (const [method, status, pages, receipt] of [
+		["text_layer", "produced", lease_pages, null],
+		["legacy_fact_receipt", "receipt_only", [], {}],
+	] as const) {
+		const imported = await dealWithFile();
+		await db.query("begin; set local engine.job = 'old_system'");
+		await db.query(
+			`insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+				model, text_format_version, status, pages, receipt, changed_at)
+			values ($1, $2, now(), $3, 'imported-v1', null, 'imported-v1', $4, $5, $6, now())`,
+			[imported.deal, imported.document, method, status, pages, receipt],
+		);
+		await db.query("commit");
+		const [code, neutral] = await read(imported.path);
+		assert.equal(code, 200, JSON.stringify(neutral));
+		assert.partialDeepStrictEqual(neutral, {
+			extraction_id: null,
+			coverage: "unknown",
+			base_version: null,
+			target: { status: "property_unresolved", choices: [property] },
+			candidate: {
+				document_type: "other",
+				executed: false,
+				savable: false,
+				options: [],
+				terms: {
+					executed_on: { status: "missing" },
+					rent_per_sf_yr: { status: "missing" },
+					suite_label: { status: "missing" },
+				},
+			},
+		});
+	}
+	const empty = await dealWithFile();
+	await refusal(read(empty.path), 404, "not_found");
+	const word = await dealWithFile("application/msword");
+	await db.query(
+		`begin; set local engine.job = 'old_system';
+		insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+			model, text_format_version, status, pages, receipt, changed_at)
+		values ('${word.deal}', '${word.document}', now(), 'text_layer', 'imported-v1', null, 'imported-v1',
+			'produced', array['Example page'], null, now());
+		commit;`,
+	);
+	await refusal(read(word.path), 404, "not_found");
+});
 
 test("projections stay inside the mailbox, the deal and real role grants", async () => {
 	const { deal, document, path } = await dealWithFile();

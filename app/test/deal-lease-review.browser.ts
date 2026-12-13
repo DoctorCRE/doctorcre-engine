@@ -39,7 +39,7 @@ const currentLease = {
   expiration_on: "2032-01-01",
 };
 
-function engineFixture(resolved: boolean, projected?: { coverage: string }) {
+function engineFixture(resolved: boolean, projected?: { coverage: string; fileSuite?: string | null }) {
   const gate = Promise.withResolvers<void>();
   const state: {
     candidateGate: typeof gate;
@@ -53,9 +53,11 @@ function engineFixture(resolved: boolean, projected?: { coverage: string }) {
       property_id: string;
       suite_ids: string[];
       terms: Record<string, unknown>;
+      options: unknown[];
     }[];
-    reject: (number | "target_changed")[];
+    reject: (number | "target_changed" | "concurrent")[];
     saved: boolean;
+    concurrent: boolean;
   } = {
     candidateGate: gate,
     current: projected ? currentLease : null,
@@ -64,6 +66,7 @@ function engineFixture(resolved: boolean, projected?: { coverage: string }) {
     writes: [],
     reject: [],
     saved: false,
+    concurrent: false,
   };
   let choices = [
     { id: property, name: "Example Plaza", address: "100 Example Way" },
@@ -100,20 +103,27 @@ function engineFixture(resolved: boolean, projected?: { coverage: string }) {
     };
     if (!projected) return Response.json(read);
     const saved = { status: "found", citations: [] };
+    const { fileSuite = "210" } = projected;
     return Response.json({
       ...read,
       candidate: {
         ...read.candidate,
-        terms: { ...read.candidate.terms, rent_per_sf_yr: { ...saved, value: "27.50" } },
+        terms: {
+          ...read.candidate.terms,
+          rent_per_sf_yr: { ...saved, value: state.concurrent ? "31.00" : "27.50" },
+          suite_label: fileSuite === "210" ? found("210") : { ...saved, value: "210" },
+        },
+        options: state.concurrent ? [] : read.candidate.options,
       },
       observed: {
         ...read.candidate,
+        terms: { ...read.candidate.terms, suite_label: fileSuite === null ? missing : found(fileSuite) },
         options: [
           ...read.candidate.options,
           { number: 2, kind: found("expansion"), notice_on: found("2030-01-01"), terms: found("Example expansion") },
         ],
       },
-      base_version: 1,
+      base_version: state.current?.version ?? null,
       extraction_id: state.extraction,
       coverage: projected.coverage,
     });
@@ -129,6 +139,10 @@ function engineFixture(resolved: boolean, projected?: { coverage: string }) {
       case 409:
         state.current = currentLease;
         return Response.json({ error: "version_conflict", current_version: 1 }, { status: 409 });
+      case "concurrent":
+        state.current = { ...currentLease, version: 2 };
+        state.concurrent = true;
+        return Response.json({ error: "version_conflict", current_version: 2 }, { status: 409 });
       case 422:
         choices = [{ id: replacementProperty, name: "Example Tower", address: "300 Example Way" }];
         return Response.json({ error: "property_unresolved", choices: [replacementProperty] }, { status: 422 });
@@ -378,6 +392,58 @@ test("a saved lease reopens as saved beside the file's evidence and a re-read fi
       [1, id(50011), "27.50"],
     ],
   );
+});
+
+test("a concurrent save reloads the other partner's saved terms before the next save", async (t) => {
+  const fixture = engineFixture(true, { coverage: "complete" });
+  fixture.state.reject.push("concurrent");
+  fixture.state.candidateGate.resolve();
+  const page = await openDeal(t, fixture);
+  await page.getByRole("button", { name: "Review lease terms" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review lease terms" });
+  const rent = dialog.getByLabel("Base rent ($/SF/yr)", { exact: true });
+  await expect(rent).toHaveValue("27.50");
+  await rent.fill("28.00");
+  const save = dialog.getByRole("button", { name: "Save signed lease" });
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("Version 2 is now current.");
+  await dialog.getByRole("button", { name: "Reload current lease" }).click();
+  await expect(dialog.getByText("Save after version 2 · Example prior signed lease.pdf")).toBeVisible();
+  await expect(rent).toHaveValue("31.00");
+  await expect(dialog.getByText("Option 1 in the file")).toBeVisible();
+  await save.click();
+  await expect(page.getByRole("status", { name: "Lease saved" })).toContainText("Lease version 3 saved");
+  assert.deepEqual(
+    fixture.state.writes.map(({ base_version, terms, options }) => [
+      base_version,
+      terms.rent_per_sf_yr,
+      options.length,
+    ]),
+    [
+      [1, "28.00", 1],
+      [2, "31.00", 0],
+    ],
+  );
+});
+
+test("a saved suite keeps its own label while the file names another suite or none", async (t) => {
+  for (const fileSuite of ["220", null]) {
+    const fixture = engineFixture(true, { coverage: "complete", fileSuite });
+    fixture.state.candidateGate.resolve();
+    const page = await openDeal(t, fixture);
+    await page.getByRole("button", { name: "Review lease terms" }).click();
+    const dialog = page.getByRole("dialog", { name: "Review lease terms" });
+    await expect(dialog.getByRole("checkbox", { name: "Link suite 210" })).toBeChecked();
+    const evidence = dialog.locator(".lease-review-field", { hasText: "Extracted suite" });
+    await expect(evidence).toContainText(fileSuite ?? "Missing from extraction");
+    await expect(evidence).not.toContainText("210");
+    await dialog.getByRole("button", { name: "Save signed lease" }).click();
+    await expect(page.getByRole("status", { name: "Lease saved" })).toBeVisible();
+    assert.deepEqual(
+      fixture.state.writes.map(({ suite_ids }) => suite_ids),
+      [[suite]],
+    );
+  }
 });
 
 test("incomplete PDF text cannot be saved as a signed lease", async (t) => {

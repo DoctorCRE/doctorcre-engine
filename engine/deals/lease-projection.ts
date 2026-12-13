@@ -44,7 +44,7 @@ const row = z.object({
 	structured_grounded: z.unknown(),
 });
 type Selection = {
-	extraction_id: string;
+	extraction_id: string | null;
 	coverage: Coverage | null;
 	evidence: GroundedEvidence[] | null;
 };
@@ -89,13 +89,28 @@ export async function engineSelection(tx: Tx, ids: DealDocument) {
 	return selectionOf(rows[0]);
 }
 
-export async function partnerSelection(tx: Tx, ids: DealDocument) {
+// Imported page text and fact receipts have no projection, but their file still reads as a neutral review.
+export async function partnerSelection(
+	tx: Tx,
+	ids: DealDocument,
+): Promise<Selection | undefined> {
 	const { rows } = await sql`
 		select extraction_id, coverage, pdf_grounded, structured_grounded
 		from next_partner.lease_projection
 		where deal_id = ${ids.deal_id} and document_id = ${ids.document_id}
 	`.execute(tx);
-	return selectionOf(rows[0]);
+	const selection = selectionOf(rows[0]);
+	if (selection) return selection;
+	const { rows: history } = await sql`
+		select from document_extraction e
+		join document d on d.id = e.document_id and d.deal_id = e.deal_id
+		where d.id = ${ids.document_id} and d.deal_id = ${ids.deal_id}
+			and d.content_type = 'application/pdf'
+		limit 1
+	`.execute(tx);
+	return history.length
+		? { extraction_id: null, coverage: null, evidence: null }
+		: undefined;
 }
 
 const executable = new Set<Coverage | null>(["complete", "unknown"]);
@@ -194,6 +209,16 @@ export function leaseReview(
 	const terms = { ...candidate.terms };
 	for (const field of savedTerms)
 		terms[field] = savedValue(candidate.terms[field], saved.terms[field]);
+	const suites = deal_properties.find(
+		({ property_id }) => property_id === saved.property_id,
+	)?.suites;
+	const labels = saved.suite_ids.flatMap(
+		(id) => suites?.find(({ suite_id }) => suite_id === id)?.label ?? [],
+	);
+	terms.suite_label = savedValue(
+		candidate.terms.suite_label,
+		labels.length ? labels.join(", ") : null,
+	);
 	const missing = { status: "missing" } as const;
 	const options = saved.options.map((option) => {
 		const observed = candidate.options.find(
