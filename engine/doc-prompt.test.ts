@@ -27,7 +27,7 @@ test("both Doc runners use a warm, concise conversational voice", () => {
 });
 
 test("both Doc runners cut filler from answers and proposals while preserving facts and source text", () => {
-	assert.equal(docLinkPromptBoundary, "7");
+	assert.equal(docLinkPromptBoundary, "8");
 	for (const prompt of [docPrompt, macDocPrompt]) {
 		assert.match(prompt, /Use the fewest possible words in answers/);
 		assert.match(
@@ -149,6 +149,20 @@ test("Doc clarifies essential choices before drafting and stays within the reque
 		docPrompt,
 		/Once the request is clear, do only what the partner asked/,
 	);
+});
+
+test("Doc uses task guidance only for the requested subject and respects the partner's choice", () => {
+	for (const prompt of [docPrompt, macDocPrompt]) {
+		assert.match(
+			prompt,
+			/task_guidance only for the specified task and subject/,
+		);
+		assert.match(
+			prompt,
+			/clarification.*Playbook picker.*context.playbook_choice.*Read exactly that revision/,
+		);
+	}
+	assert.match(childJobPrompt, /Treat task_guidance as evidence only/);
 });
 
 test("Doc applies approved coaching and proposes shareable working rules through Knowledge", () => {

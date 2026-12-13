@@ -12,6 +12,7 @@ import {
 import { criticalDatesOf } from "./deals/plan-read.ts";
 import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
 import { containing, docText } from "./doc-text.ts";
 import { checkInWording } from "./home-steps.ts";
@@ -54,6 +55,7 @@ export const catchUpContext = z.strictObject({
 	kind: z.literal("deal"),
 	id: exactId,
 	skill: z.literal("catch_me_up"),
+	...playbookChoiceField,
 });
 export const tourStopKind = z.enum([
 	"status",

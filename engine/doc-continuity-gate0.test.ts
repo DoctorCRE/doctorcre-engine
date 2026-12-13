@@ -570,26 +570,31 @@ test("an older Link gets fresh authorized history and the current boundary can r
 		204,
 	);
 
-	await queue(3);
 	const currentWork = `${legacyWork}, continuity`;
-	const previous = await poll("6", currentWork);
-	assert.equal(previous.mode, "fresh");
-	assert.equal(previous.ephemeral, true);
-	assert.equal(previous.native_session_id, undefined);
-	assert.equal(
-		(await result(credential, previous.claim_id, { kind: "started" }, "6"))
-			.status,
-		204,
-	);
-	assert.equal(
-		(await result(credential, previous.claim_id, settle, "6")).status,
-		204,
-	);
-	await queue(4);
+	let position = 3;
+	for (const boundary of ["6", "7"]) {
+		await queue(position++);
+		const previous = await poll(boundary, currentWork);
+		assert.equal(previous.mode, "fresh");
+		assert.equal(previous.ephemeral, true);
+		assert.equal(previous.native_session_id, undefined);
+		const { claim_id } = previous;
+		assert.equal(
+			(await result(credential, claim_id, { kind: "started" }, boundary))
+				.status,
+			204,
+		);
+		assert.equal(
+			(await result(credential, claim_id, settle, boundary)).status,
+			204,
+		);
+	}
+	await queue(position++);
 	const current = await poll(docLinkPromptBoundary, currentWork);
 	assert.equal(current.mode, "fresh");
 	assert.deepEqual(current.history, [
 		{ question: "Earlier question", answer: earlier },
+		{ question: "Synthetic question", answer: earlier },
 		{ question: "Synthetic question", answer: earlier },
 		{ question: "Synthetic question", answer: earlier },
 	]);
@@ -607,7 +612,7 @@ test("an older Link gets fresh authorized history and the current boundary can r
 		).status,
 		204,
 	);
-	await queue(5);
+	await queue(position);
 	const resumed = await poll(docLinkPromptBoundary, currentWork);
 	assert.equal(resumed.mode, "resume");
 	assert.equal(resumed.native_session_id, native_session_id);

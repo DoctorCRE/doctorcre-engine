@@ -19,6 +19,8 @@ import {
 	targetRef,
 	uuid,
 } from "./doc-email-draft.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
+import { currentProposalGuidance } from "./doc-task-guidance.ts";
 import { findUnfilledTemplateSlots } from "./email-templates/template.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
@@ -63,7 +65,7 @@ const docEmailSkill = z.discriminatedUnion("kind", [
 	}),
 ]);
 export const docEmailContext = docEmailSkill.and(
-	z.object({ email_revision: docEmailRevision }),
+	z.object({ email_revision: docEmailRevision, ...playbookChoiceField }),
 );
 
 export const documentIds = z
@@ -467,6 +469,41 @@ export function changeDocEmail(action: "edit" | "approve") {
 						content.recipients ?? draft.recipients,
 					);
 					if (refusal) fail(409, "draft_changed", { ...refusal, version });
+					const turns = await tx
+						.selectFrom("doc_turn")
+						.select([
+							"id",
+							"context",
+							sql<string | null>`answer->>'guidance_digest'`.as("digest"),
+						])
+						.where("conversation_id", "=", draft.conversation_id)
+						.where("owner_user_id", "=", ACTING_USER)
+						.where("state", "=", "answered")
+						.where(sql<boolean>`id = ${draft.id} or (
+							context #>> '{email_revision,draft_id}' = ${draft.id}
+							and answer #>> '{proposal,kind}' = 'new_email_revision'
+						)`)
+						.orderBy("position")
+						.execute();
+					if (!turns.some(({ id }) => id === draft.id))
+						fail(409, "guidance_changed");
+					for (const origin of turns) {
+						if (
+							!(await currentProposalGuidance(
+								tx,
+								origin.id,
+								origin.context,
+								{
+									kind: "new_email",
+									target: {
+										ref: { kind: draft.target_kind, id: draft.target_id },
+									},
+								},
+								origin.digest,
+							))
+						)
+							fail(409, "guidance_changed");
+					}
 					requireFilledEmail(content, version);
 				} else if (draft.target_kind === "deal") {
 					const comments = await projectClauseEmailDraftComments(tx, draft.id);

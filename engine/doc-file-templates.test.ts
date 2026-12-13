@@ -145,6 +145,15 @@ async function saveProposal(turnId: string, artifact: TemplateArtifact) {
 			{ kind: "answer", text: "Example draft", proposal: artifact },
 		],
 	);
+	// Simulate the mandatory reads that precede the saved template proposal.
+	await db.query(
+		`insert into doc_knowledge_revision (turn_id, item_id, version)
+		select distinct $1::uuid, r.item_id, r.version from knowledge_revision r
+		join knowledge_concept_link k on k.knowledge_item_id = r.item_id
+		join knowledge_concept_link t on t.concept = k.concept
+		where t.document_template_key = $2 and r.status = 'approved'`,
+		[turnId, artifact.template_key],
+	);
 }
 
 function artifactDownload(href: string, bindings: DocSkillBindings) {

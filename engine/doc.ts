@@ -107,11 +107,13 @@ import {
 	secondOpinionChoice,
 } from "./doc-models.ts";
 import { readDocOntologyPin } from "./doc-ontology.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import { proposeDocPreference } from "./doc-preferences.ts";
 import {
 	discardDocReuse,
 	expireDocTurns,
 	lockDocQueue,
+	readClaimContextAccess,
 	stopDocTurn,
 } from "./doc-queue.ts";
 import {
@@ -139,6 +141,7 @@ import {
 	reserveStandingJob,
 	saveStandingJob,
 } from "./doc-standing-jobs.ts";
+import { taskGuidance } from "./doc-task-guidance.ts";
 import { readTemplateReview } from "./doc-template-review.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
@@ -200,16 +203,19 @@ const contextId = z
 const recordContext = z.strictObject({
 	kind: z.enum(["deal", "lead", "client", "email"]),
 	id: contextId,
+	...playbookChoiceField,
 });
 const dealDocumentSkill = z.strictObject({
 	kind: z.literal("deal"),
 	id: contextId,
 	skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
+	...playbookChoiceField,
 });
 const leadDocumentSkill = z.strictObject({
 	kind: z.literal("lead"),
 	id: contextId,
 	skill: z.literal("lead_outreach"),
+	...playbookChoiceField,
 });
 const docSkillContext = z.union([
 	catchUpContext,
@@ -219,6 +225,7 @@ const docSkillContext = z.union([
 		kind: z.literal("vendor"),
 		id: contextId,
 		skill: z.literal("vendor_outreach"),
+		...playbookChoiceField,
 	}),
 ]);
 const documents = z
@@ -573,7 +580,7 @@ const actingLink = sql`link as materialized (select * from ${docLinkState(ACTING
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
 	t.has_question_files,
 	nullif(t.context - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft', '{}'::jsonb) as context,
-	t.answer - 'answered_model' as answer, t.idempotency_key,
+	t.answer - 'answered_model' - 'guidance_digest' as answer, t.idempotency_key,
 	t.context ->> 'second_opinion_of' as second_opinion_of,
 	t.answer -> 'answered_model' as answered_model,
 	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
@@ -1006,6 +1013,32 @@ async function ownerIdForProjection(tx: DocTransaction) {
 	return actor.id;
 }
 
+async function playbookChoices(tx: DocTransaction, turn: Turn | undefined) {
+	if (
+		!turn?.context ||
+		turn.second_opinion_of ||
+		!isArguments(turn.answer) ||
+		turn.answer.kind !== "clarification"
+	)
+		return;
+	const access = await readClaimContextAccess(
+		tx,
+		await ownerIdForProjection(tx),
+		turn.context,
+	);
+	if (!access.complete) return;
+	const task = await taskGuidance(tx, turn.context);
+	if (task?.status !== "ambiguous") return;
+	return [
+		...new Map(
+			task.choices.map(({ item_id, version, title }) => [
+				item_id,
+				{ item_id, version, title },
+			]),
+		).values(),
+	];
+}
+
 async function projectTurnContexts<
 	T extends Pick<Turn, "id" | "context" | "answer" | "confirmation">,
 >(
@@ -1347,6 +1380,9 @@ async function reserve(
 		const bound = {
 			kind: ref.kind,
 			id,
+			...(requested?.playbook_choice && {
+				playbook_choice: requested.playbook_choice,
+			}),
 			activity_id,
 			mailbox_user_id,
 			version: revision,
@@ -1909,9 +1945,7 @@ function editedQuestionHash(turn: WaitingAsk, question: string) {
 	// Saved context can be inherited or expanded from a draft reference.
 	const storedContext = withoutKnowledgeDraftContext(turn.context);
 	const draft = draftContext.safeParse(storedContext).data;
-	const context = draft
-		? { kind: draft.kind, id: draft.id, version: draft.version }
-		: storedContext;
+	const context = draft ? draftReference.strip().parse(draft) : storedContext;
 	const explicit = { ...args, context };
 	if (sortedHash(explicit) !== turn.request_hash)
 		throw new Error("Waiting Doc question has inconsistent request arguments");
@@ -2194,6 +2228,8 @@ export function docRoutes() {
 					);
 					const { turns: projectedTurns, clauseDraftComments } =
 						await projectTurnContexts(tx, turns);
+					const latest = projectedTurns.at(-1);
+					const choices = await playbookChoices(tx, latest);
 					return {
 						conversation,
 						child_jobs,
@@ -2209,6 +2245,8 @@ export function docRoutes() {
 								: undefined;
 							return {
 								...projectKnowledgeDraft(turn, compatible),
+								...(turn === latest &&
+									choices && { playbook_choices: choices }),
 								...(approval && { approval }),
 								local_filing_id: filingIds.get(turn.id),
 								...(email_draft && { email_draft }),

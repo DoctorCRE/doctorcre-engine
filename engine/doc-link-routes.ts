@@ -171,7 +171,9 @@ export function docLinkCredential(c: Pick<Context<WriterEnv>, "req">) {
 }
 
 function supportsContinuity(boundary: string | undefined) {
-	return boundary === "6" || boundary === docLinkPromptBoundary;
+	return (
+		boundary === "6" || boundary === "7" || boundary === docLinkPromptBoundary
+	);
 }
 
 function supportsCatalogClaims(boundary: string | undefined) {

@@ -16,6 +16,7 @@ import {
 	docMailExcerpt,
 	readCanonicalDocMail,
 } from "./doc-mail.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
 	docPlanLineId,
@@ -44,6 +45,7 @@ import {
 	skillEdits,
 	storeDocSkillFile,
 } from "./doc-skill-results.ts";
+import { currentProposalGuidance } from "./doc-task-guidance.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -60,7 +62,9 @@ import { isUuid } from "./uuid.ts";
 const uuid = z.string().refine(isUuid);
 const version = z.int().positive();
 const ref = z.object({ kind: z.literal("reply_draft"), id: uuid });
-export const draftReference = ref.strict().extend({ version });
+export const draftReference = ref
+	.strict()
+	.extend({ version, ...playbookChoiceField });
 export const draftContext = draftReference.extend({
 	activity_id: uuid,
 	mailbox_user_id: uuid,
@@ -248,6 +252,20 @@ export async function confirmDocSave(
 				!(await docEvidenceAccess(tx, turn.owner_user_id, turn)).safe
 			)
 				return fail(404, "not_found");
+			if (
+				turn.state === "answered" &&
+				isArguments(turn.answer) &&
+				isArguments(turn.answer.proposal) &&
+				turn.answer.proposal.kind !== "knowledge_draft" &&
+				!(await currentProposalGuidance(
+					tx,
+					turn_id,
+					withoutKnowledgeDraftContext(turn.context),
+					turn.answer.proposal,
+					turn.answer.guidance_digest,
+				))
+			)
+				return fail(409, "guidance_changed");
 			const markConfirmed = async () => {
 				await sql`update doc_turn set confirmation_key = ${idempotency_key}
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER}`.execute(tx);

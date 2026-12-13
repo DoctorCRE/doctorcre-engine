@@ -21,7 +21,7 @@ bash scripts/install-doc-link.sh --refresh
 
 Refresh verifies the saved credential and reloads the existing LaunchAgent from this checkout with the saved configuration. If the credential was revoked, use the setup instructions above to link the Mac again. Choose **Refresh Doc status** in Settings to see the new version after the Mac reports in.
 
-The revised answer instructions use prompt boundary 7 and Doc link protocol 8. Refresh each linked Mac after the Engine rollout. A link on boundary 6 can still answer from fresh history. It cannot resume a native session with the old instructions. The partner's saved chat stays available.
+The task guidance instructions use prompt boundary 8 and Doc link protocol 8. Refresh each linked Mac after the Engine rollout. A link on boundary 6 or 7 can still answer from fresh history. It cannot resume a native session with the old instructions. The partner's saved chat stays available.
 
 The Settings status comes from the Mac's most recent report. It includes the version, Claude Code and Codex chat readiness, and the synced folder projection when available. The Engine retains the last reported version while the Mac is disconnected. Apply [the protocol version migration](../../schema/add-doc-link-protocol-version.sql) before deploying the Engine that reads it.
 

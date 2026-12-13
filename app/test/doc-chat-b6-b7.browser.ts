@@ -97,10 +97,19 @@ const reviewList = {
   ],
 } satisfies DocWorkflowList;
 
-async function fixture(t: TestContext, path: string, { phone = false, theme = "light", guidance = false } = {}) {
+async function fixture(
+  t: TestContext,
+  path: string,
+  {
+    phone = false,
+    theme = "light",
+    guidance = false,
+    initialTurn = turn,
+  }: { phone?: boolean; theme?: string; guidance?: boolean; initialTurn?: object } = {},
+) {
   const requests: string[] = [];
   const asks: unknown[] = [];
-  let currentTurn: object = turn;
+  let currentTurn = initialTurn;
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -237,6 +246,33 @@ test("formatted answers can be found, quoted and copied and follow-ups only fill
   await expect(composer).toHaveValue(followUp);
   await expect(composer).toBeFocused();
   assert.equal(asks.length, 0);
+});
+
+test("choosing a tied playbook sends its exact revision with the original email task", async (t) => {
+  const context = { kind: "email", id: dealId, workflow: "email_reply" };
+  const initialTurn = {
+    ...turn,
+    context,
+    answer: { kind: "clarification", text: "Which playbook should I use?", sources: [], proposal: null },
+    playbook_choices: [
+      { item_id: id, version: 1, title: "Example intake" },
+      { item_id: turnId, version: 3, title: "Example tours" },
+    ],
+  };
+  const { page, asks, composer } = await fixture(t, `chat=${id}`, { initialTurn });
+  const picker = page.getByRole("combobox", { name: "Playbook" });
+  await expect(picker).toHaveValue("");
+  await picker.selectOption({ label: "Example tours (v3)" });
+  await expect(composer).toHaveValue("Use the selected playbook.");
+  assert.equal(asks.length, 0);
+  await composer.fill("Confirm the tour time.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => asks.length).toBe(1);
+  assert.partialDeepStrictEqual(asks[0], {
+    conversation_id: id,
+    question: "Confirm the tour time.",
+    context: { ...context, playbook_choice: { item_id: turnId, version: 3 } },
+  });
 });
 
 test("read-only copies display formatting and omit follow-up controls", async (t) => {
