@@ -114,7 +114,11 @@ export async function readNextCalendarDates(
 				.as("status"),
 		])
 		.where("cd.status", "in", ["open", "proposed"])
-		.where(sql<boolean>`cd.deal_id = any(array(select id from date_deals))`)
+		.where(
+			"cd.deal_id",
+			"=",
+			sql<string>`any(array(select id from date_deals))`,
+		)
 		.where(sql<boolean>`(cd.status = 'open' or (
 			cd.deal_id = any(array(select id from date_deals where cohort = 'open'))
 			and ${currentDateSource}
