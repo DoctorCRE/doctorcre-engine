@@ -3,10 +3,15 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const createLegacyInboxClient = rpc => createInboxClient((name, ...args) => ['read-home-inbox-v5', 'read-home-inbox-v4'].includes(name) ? Promise.resolve({ error: 'unknown_tool' }) : rpc(name, ...args));
 const bundle = await build({ entryPoints: ['src/ui/home/inbox.tsx'], bundle: true, write: false, platform: 'node', format: 'esm' });
-const { command, parseSnapshot, shelves, createInboxClient } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+const { command, parseItem, parseSnapshot, shelves, createInboxClient } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 export const item = (item_id, fields = {}) => ({ completed_at: null, auto_settled: false, item_id, source_type: 'next_action', source_id: item_id, source_version: 'source:1', source_state: 'needs_attention', title: 'Synthetic follow-up', activity_at: '2026-10-30T12:00:00Z', hold_until: null, unseen: false, disposition: 'inbox', snoozed_until: null, explicit_unsettle: false, section: 'inbox', base_version: 'opaque:1', context_label: 'Demo practice', due_on: '2026-11-05', open_url: '/deals?deal=00000000-0000-0000-0000-000000000001&focus=next-step', kind_label: 'Task', merged_source_ids: ['00000000-0000-0000-0000-000000000002'], action_id: '00000000-0000-0000-0000-000000000002', action_version: 7, deal_id: '00000000-0000-0000-0000-000000000001', ...fields });
 const legacySnapshot = items => ({ ok: true, schema_version: 'home-inbox.v2', truncated: false, limit: 1000, items, working_collapsed: true, auto_settle_enabled: false });
 const snapshot = items => ({ ...legacySnapshot(items), schema_version: 'home-inbox.v3', auto_settle_enabled: true });
+test('inbox items reject legacy boolean and unknown version contracts', () => {
+  const row = item('a');
+  assert.throws(() => parseItem(row, true), TypeError);
+  assert.throws(() => parseItem(row, { settlement: true }), TypeError);
+});
 test('actor snapshot rejects duplicate identities and refusal is not empty', () => {
   assert.throws(() => parseSnapshot(snapshot([item('a'), item('a')])));
   assert.throws(() => parseSnapshot({ ok: false, error: 'read_limit_exceeded' }));
@@ -312,7 +317,7 @@ test('engine card Drop selects the reason-bearing door and confirms no Undo rece
 });
 
 test('a grouped card writes every step it covers under its own key and reports each result', async () => {
-  const { coverCommand, parseItem } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+  const { coverCommand } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
   const ids = [11, 12, 13, 14].map(n => `00000000-0000-0000-0000-0000000000${n}`);
   const covers = ids.map((id, index) => ({ item_id: `next_action:${id}`, base_version: `${index + 3}:0:inbox`, action_id: id, action_version: index + 3, record_name: null }));
   const card = item(covers[0].item_id, { action_id: ids[0], action_version: 3, base_version: covers[0].base_version, merged_source_ids: ids, covers });
