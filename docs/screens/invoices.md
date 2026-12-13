@@ -6,9 +6,9 @@ The ledger keeps closed deals visible while they await an invoice. A dash marks 
 
 Overdue invoices appear first. Within each group, rows with more days appear first. For paid invoices, age is the number of days from invoice to payment. Rows awaiting an invoice have no age.
 
-On a computer the column names stay put as the ledger scrolls. Selecting a row opens the **Details** and **Doc** reading pane beside the ledger. On a phone, search and Filter share the line under the owner selector, and the aging buttons use a two-by-two grid. Selecting a row opens the reading pane as a bottom sheet. The pane shows how long an invoice is overdue beside its due date. The payment history shows invoice sent and payment received as separate events.
+On a computer the column names stay put as the ledger scrolls. Selecting a row opens the reading pane beside the ledger. **Ask Doc** sits below the invoice details. An explicit selection gives Doc the linked deal and offers questions about this invoice. The first row preview on a wide screen leaves Doc on the ledger. On a phone, search and Filter share the line under the owner selector, and the aging buttons use a two-by-two grid. Selecting a row opens the reading pane as a bottom sheet. The pane shows how long an invoice is overdue beside its due date. The payment history shows invoice sent and payment received as separate events.
 
-**Mark paid** opens confirmation with the commission and receipt date filled in. Use **Record installment** to save an amount and an optional invoice date. **Draft reminder** opens a prefilled Doc draft for review. [Invoice evidence](../new-database.md#invoices-found-in-email)
+**Mark paid** opens confirmation with the commission and receipt date filled in. Use **Record installment** to save an amount and an optional invoice date. **Ask Doc** and **Draft reminder** open an editable question beside the ledger or over the phone sheet. They include the installment, amount, date and status when available. The partner sends from Doc and reviews any proposed email separately. [Invoice evidence](../new-database.md#invoices-found-in-email)
 
 **Your billing review** appears on the new ledger when there is evidence for the signed-in partner across accounts. It stays separate from the ledger totals and filters.
 

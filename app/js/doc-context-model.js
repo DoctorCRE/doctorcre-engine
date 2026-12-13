@@ -1,7 +1,7 @@
-import { isoTimestamp, parseTimestamp } from './business-date.js';
+import { businessDay, isoTimestamp, parseBusinessDate, parseTimestamp } from './business-date.js';
 import { compareInstants } from './change-receipts.mjs';
 import { leadName } from './leads-model.js';
-import { partnerName } from './visual-system.js';
+import { partnerName, withoutRecordCodes } from './visual-system.js';
 // App-owned, ephemeral context. Values come from the same authorized responses
 // as the page; names and screen text never resolve an identity or authorize work.
 const text = value => typeof value === 'string' && value.trim() ? value : null;
@@ -9,7 +9,7 @@ const field = (label, value) => ({ label, value: ['string','boolean'].includes(t
 export const DOC_CONTEXT_TTL_MS = 60_000;
 export const DOC_PAGES = Object.freeze({
   home: { label: 'Home', reads: ['getHomeAgenda', 'getLeadBoard'] },
-  deals: { label: 'Local Deals', reads: ['getBoard', 'getDeal'] },
+  deals: { label: 'Deals', reads: ['getBoard', 'getDeal'] },
   leads: { label: 'Leads', reads: ['getWorkspace', 'getLeadDetail'] },
   tours: { label: 'Tours', reads: ['tourLibrary', 'tourDetail', 'tourProperties'] },
   clients: { label: 'Clients', reads: ['businessList', 'businessRecord', 'businessActivity'] },
@@ -18,7 +18,15 @@ export const DOC_PAGES = Object.freeze({
   updates: { label: 'Updates', reads: ['notificationFeed'] },
   chats: { label: 'Ask Doc', reads: ['listDocConversations', 'readDocConversation'] },
   search: { label: 'Search', reads: ['find'] },
-  charts: { label: 'Charts', reads: ['getBoard'] },
+  charts: { label: 'Reports', reads: ['getBoard'] },
+  inbox: { label: 'Inbox', reads: [] },
+  invoices: { label: 'Invoices', reads: [] },
+  knowledge: { label: 'Knowledge', reads: [] },
+  anniversaries: { label: 'Closing anniversaries', reads: [] },
+  marketing: { label: 'Marketing', reads: [] },
+  relationships: { label: 'Relationships', reads: [] },
+  settings: { label: 'Settings', reads: [] },
+  radar: { label: 'Territory Radar', reads: [] },
   status: { label: 'Status', reads: ['readAssuranceHealth'] },
   page: { label: 'DoctorCRE', reads: [] },
 });
@@ -28,12 +36,19 @@ const routes = { '/': 'home', '/review-workflows': 'home', '/workspace': 'home',
   '/leads': 'leads', '/leads.html': 'leads', '/tours': 'tours', '/tours/index.html': 'tours', '/tours/route-editor.html':'tours',
   '/clients': 'clients', '/vendors': 'vendors', '/business.html': 'clients',
   '/calendar': 'calendar', '/calendar.html': 'calendar',
+  '/inbox': 'inbox', '/invoices': 'invoices', '/knowledge': 'knowledge', '/leases': 'anniversaries',
+  '/marketing': 'marketing', '/relationships': 'relationships', '/reports': 'charts',
+  '/settings': 'settings', '/territory-radar': 'radar',
   '/doc-chats': 'chats', '/doc-chats.html': 'chats', '/conversations.html': 'chats',
   '/search': 'search', '/search.html': 'search', '/charts.html': 'charts', '/status': 'status', '/status.html': 'status',
 };
 export function docPage(location = {}) {
+  if (location.pathname?.startsWith('/inbox/card/')) return 'inbox';
+  if (location.pathname?.startsWith('/leads/')) return 'leads';
   const page = routes[location.pathname] || 'page';
-  if(page === 'home' && new URLSearchParams(location.search).get('view') === 'charts') return 'charts';
+  const params = new URLSearchParams(location.search);
+  if (page === 'home' && params.get('view') === 'charts') return 'charts';
+  if (page === 'clients' && params.get('tab') === 'anniversaries') return 'anniversaries';
   return page;
 }
 
@@ -42,15 +57,27 @@ function record(kind, row, id, title, fields, activity = []) {
   if (!(typeof id === 'string' && text(id) || typeof id === 'number' && Number.isSafeInteger(id)) || !text(title)) return null;
   const candidate = row.version ?? row.record_version ?? row.base_version ?? row.revision ?? row.updated_at ?? null;
   const version = typeof candidate === 'string' && text(candidate) || typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0 ? candidate : null;
-  return { kind, id: String(id), title, version, fields,
+  // The page can open an old record ID. Doc reads a lead or client by its current party ID.
+  const partyId = kind === 'lead' || kind === 'clients' ? row.party_id ?? id : null;
+  return { kind, id: String(id), title, version, fields, ...(partyId !== null && { partyId: text(partyId) }),
     activity: activity.filter(item => text(item.text)).map(item => ({ text: item.text, at: item.at ?? null })) };
 }
 const deal = (row = {}) => record('deal', row, row.id, row.name, [field('Owner', partnerName(row.owner) || null), field('Stage', row.phase),
   field('Next step', row.next_step), field('Due', row.next_date), field('Needs attention', row.attention)]);
 const lead = (row = {}) => record('lead', row, row.id, leadName(row),
-  [field('Owner', partnerName(row.owner) || null), field('Stage', row.stage), field('Score', row.score), field('Next step', row.next_action), field('Market', row.city)]);
+  [field('Owner', partnerName(row.owner) || null), field('Stage', row.stage), field('Score', row.score), field('Next step', row.next_action), field('Market', row.city),
+    field('Do not contact', row.contact_state === 'do_not_contact' ? true : row.do_not_contact), field('New inquiry', row.new_inquiry)]);
 const conversation = (row = {}) => record('conversation', row, row.id, row.title,
   [field('Visibility', row.visibility), field('Last activity', row.latest_turn_at), field('Status', row.archived_at ? 'Archived' : 'Open')]);
+
+// Match Search's record destination. lead_id confirms that the lead is openable.
+// Its party ID is the one Doc needs.
+export function searchDocRole(row) {
+  if (!row?.id || !Array.isArray(row.roles)) return null;
+  if (row.roles.includes('client')) return 'client';
+  if (row.roles.includes('vendor')) return 'vendor';
+  return row.roles.includes('lead') && text(row.lead_id) ? 'lead' : null;
+}
 
 // Normalizers enumerate supported fields; hostile note text stays inert text.
 // A malformed collection fails closed, including a successful HTTP response.
@@ -69,8 +96,7 @@ export function normalizeDocRead(method, payload, args = []) {
       sortActivity(row);
       return [row];
     }
-    case 'getLeadBoard': rows = payload.leads; map = row => record('lead', row, row.id, row.name,
-      [field('Owner', partnerName(row.owner) || null), field('Stage', row.stage), field('Score', row.score), field('Next step', row.next_action), field('Market', row.city)]); break;
+    case 'getLeadBoard':
     case 'getWorkspace': rows = payload.leads; map = lead; break;
     case 'getLeadDetail': {
       const row = lead(payload.detail);
@@ -108,8 +134,17 @@ export function normalizeDocRead(method, payload, args = []) {
       [field('Status', row.status), field('Date', row.scheduled_at || row.tour_date), field('Client', row.client_name)]); break;
     case 'tourProperties': rows = payload.items || payload.properties; map = row => record('property', row, row.id || row.property_id, row.name || row.display_name,
       [field('Size', row.area_sf), field('Rent', row.asking_rent), field('Address', row.address)]); break;
-    case 'find': rows = payload.parties; map = row => record('party', row, row.id || row.ref, row.name,
-      [field('Market', row.city), field('Specialty', row.specialty)]); break;
+    case 'find': {
+      const deals = payload.deals === undefined ? [] : payload.deals;
+      if (![payload.parties, deals].every(list => Array.isArray(list) && list.every(row => row && typeof row === 'object'))) return null;
+      const parties = payload.parties.map(row => {
+        const role = payload.schema_version === 'search.v1' ? searchDocRole(row) : null;
+        return record('party', row, row.id || row.ref, row.name,
+          [field('Market', row.city), field('Specialty', row.specialty), field('Role', role)]);
+      });
+      // Identity-less search matches cannot safely become the active record.
+      return [...parties, ...deals.map(deal)].filter(Boolean);
+    }
 
     case 'readAssuranceHealth': rows = [payload]; map = row => record('workflow', row, row.scope?.workflow_key, row.scope?.workflow_key,
       [field('Status', row.state), field('Capability', row.capability_stage)]); break;
@@ -118,8 +153,6 @@ export function normalizeDocRead(method, payload, args = []) {
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object')) return null;
   const normalized = rows.map(map);
   for (const item of normalized.filter(Boolean)) { sortActivity(item); }
-  // Identity-less search matches cannot safely become the active record.
-  if (method === 'find') return normalized.filter(Boolean);
   if (normalized.some(row => !row)) return null;
   return normalized;
 }
@@ -218,4 +251,80 @@ export function docAnswer(context, { recordId, kind, question }) {
   }
   const value = question === 'Name' ? row.title : row.fields.find(item => item.label === question)?.value ?? null;
   return { state: value === null || value === '' ? 'unknown' : 'answered', value: value === '' ? null : value, recordId: row.id, version: row.version };
+}
+
+const suggestion = (label, question) => ({ label, question });
+const priorities = suggestion('Plan my day', 'Which three things should I tackle first today? Show the deadline and the next move for each.');
+const mail = suggestion('Triage my inbox', 'Which emails still need my reply? Rank them by urgency and link the threads.');
+const pageSuggestions = {
+  home: [priorities, mail],
+  inbox: [mail, suggestion('Find open promises', 'What have I promised in email this week that still looks open?')],
+  deals: [suggestion('Spot stalled deals', 'Which deals have an overdue step or no next move? Who can unblock each one?')],
+  leads: [suggestion('Prioritize follow-ups', 'Which lead follow-ups are overdue? Flag any contact restrictions before recommending outreach.')],
+  clients: [suggestion('Find client requests', 'Which client requests in my recent email still need an answer? Link the relevant deals.')],
+  vendors: [suggestion('Find a vendor', 'Help me shortlist local vendors. Ask me for the trade and market first.')],
+  calendar: [suggestion('Check deadlines', 'Which deal deadlines are coming up this week? What should I prepare for each?')],
+  invoices: [suggestion('Check payment updates', 'Find recent emails about invoices and payments. Separate promised payment dates from confirmed receipts.')],
+  knowledge: [suggestion('Find a playbook', 'Which approved playbook fits my next task? Ask me what I’m working on first.')],
+  marketing: [suggestion('Draft a post', 'Draft a short post for practice owners using approved guidance. Leave out client names and deal details.')],
+  relationships: [suggestion('Find introductions', 'Who could introduce me to a new contact? Ask who I want to meet, then check our shared connections.')],
+  radar: [suggestion('Scan new signals', 'Which recent development signals could affect our clients? Include the corridor and source for each.')],
+  charts: [suggestion('Compare phases', 'Break down open deals by phase and flag where work is piling up.')],
+  anniversaries: [suggestion('Draft a check-in', 'Draft a warm closing anniversary note that asks how the space is working out.')],
+  search: [suggestion('Find a record', 'Help me find a record across deals, leads and clients. Ask what I know about it first.')],
+  settings: [suggestion('Review preferences', 'What preferences are you using when you answer my questions?')],
+  tours: [suggestion('Prepare a tour', 'Make me a site tour checklist for a medical practice. Include access, utilities and build-out risks.')],
+};
+
+function recordSuggestions(kind, value, today) {
+  if (kind === 'deal') {
+    const due = value('Due');
+    const next = typeof due === 'string' && due < today && parseBusinessDate(due).day === due
+      ? suggestion('Check overdue work', 'Is the overdue step still open? Check recent activity and suggest who can unblock it.')
+      : value('Needs attention')
+        ? suggestion('Find the blocker', 'Why does this deal need attention? Cite the latest evidence and suggest a next step.')
+        : suggestion('Plan the next move', 'What should I do next on this deal? Check the latest activity, dates and playbook.');
+    return [next, suggestion('Prepare for a call', 'Give me a short call brief with the latest terms, open questions and the decision I need.')];
+  }
+  if (kind === 'lead') {
+    if (value('Do not contact') || value('Stage') === 'do_not_contact')
+      return [suggestion('Review contact restrictions', 'Summarize the contact restrictions and any internal follow-up for this lead.')];
+    const next = value('New inquiry')
+      ? suggestion('Review the inquiry', 'What did this lead ask for? Check the latest messages and draft a reply for review.')
+      : suggestion('Qualify this lead', 'What do we know about timing, space and budget? Which questions are still open?');
+    return [next, suggestion('Check prior contact', 'Summarize our recent contact with this lead and flag any outreach restrictions.')];
+  }
+  return [
+    suggestion('Brief me on this client', 'Summarize this client’s active deals, key people and pending decisions.'),
+    suggestion('Check commitments', 'What did we last promise this client? Cite the relevant emails and notes.'),
+  ];
+}
+
+export function docRecordHref(kind, id) {
+  if (!['deal', 'lead', 'client', 'email'].includes(kind) || typeof id !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return null;
+  return `/doc-chats?${kind}=${id}`;
+}
+
+// Only an explicit selection in a fresh, authorized read can attach a record. The
+// screen chooses editable suggestions locally and never supplies hidden prompt text.
+export function docFocus(snapshot) {
+  const page = snapshot?.page ?? 'page';
+  const fallback = { key: `page:${page}`, label: DOC_PAGES[page].label, href: '/doc-chats',
+    suggestions: pageSuggestions[page] ?? [priorities] };
+  const active = snapshot?.ready && snapshot.active;
+  if (!active) return fallback;
+  const value = label => active.fields.find(field => field.label === label)?.value;
+  const kind = active.kind === 'party' ? value('Role') : active.kind === 'clients' ? 'client' : active.kind;
+  const label = withoutRecordCodes(active.title);
+  if (kind === 'vendors' || kind === 'vendor') {
+    // A vendor link starts the outreach workflow, which an ordinary question must not do.
+    return { ...fallback, key: `vendor:${active.id}`, label, suggestions: [suggestion('Review this vendor',
+      `Find the vendor named ${JSON.stringify(label)}. If the match is clear, summarize recent deals, notes and outreach.`)] };
+  }
+  const id = Object.hasOwn(active, 'partyId') ? active.partyId : active.id;
+  const href = docRecordHref(kind, id);
+  if (!href) return fallback;
+  return { key: `${kind}:${id}`, label, href,
+    suggestions: recordSuggestions(kind, value, businessDay(parseTimestamp(snapshot.observedAt))) };
 }

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
+import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
@@ -19,7 +21,8 @@ async function openClients(
     ready = ".record-row",
     held,
     sortFixture = false,
-  }: { path?: string; ready?: string; held?: Promise<void>; sortFixture?: boolean } = {},
+    partyId,
+  }: { path?: string; ready?: string; held?: Promise<void>; sortFixture?: boolean; partyId?: string } = {},
 ) {
   const server = await startFixtureServer();
   t.after(() => server.stop());
@@ -28,10 +31,17 @@ async function openClients(
   const page = await browser.newPage({ viewport: { width, height } });
   await page.clock.install({ time: new Date("2026-10-01T18:00:00Z") });
   await page.route("https://**", (r) => r.abort());
+  if (partyId) {
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+    );
+    await docCompanionReads(page);
+  }
   await page.route("**/api/v1/business/**", async (r) => {
     await held;
     const url = new URL(r.request().url());
     const fixture = directoryFixture(url.href);
+    if (partyId && fixture.record) fixture.record = { ...fixture.record, party_id: partyId };
     if (sortFixture && url.pathname === "/api/v1/business/clients" && !url.searchParams.has("tiles")) {
       const source = directoryFixture("http://fixture.test/api/v1/business/clients?contract=vendor-directory.v2");
       assert.ok(Array.isArray(source.rows));
@@ -62,8 +72,16 @@ async function openClients(
   });
   await page.route("**/mcp", (route) => {
     const request = route.request().postDataJSON();
+    const text =
+      partyId && request.params.name === "find-and-catch-up"
+        ? JSON.stringify({
+            state: "completed",
+            match: { target: request.params.arguments.ref },
+            catch_up: { timeline: [] },
+          })
+        : "{}";
     return route.fulfill({
-      json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "{}" }] } },
+      json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text }] } },
     });
   });
   await page.goto(`${server.url}${path}`);
@@ -256,19 +274,51 @@ test("selecting a row opens its record in the docked 400px pane, and Open goes t
     };
   });
   assert.deepEqual(fit, { width: 400, right: 0, beside: true }, "the pane docks beside the table at the sheet's edge");
-  assert.deepEqual(await pane.getByRole("group", { name: "Record view" }).getByRole("button").allTextContents(), [
-    "Details",
-    "Doc",
-  ]);
+  assert.equal(await pane.getByRole("group", { name: "Record view" }).count(), 0);
   assert.deepEqual(await page.locator("#recordFooter > *").allTextContents(), ["Email", "Log a call", "Add note"]);
-  await pane.getByRole("button", { name: "Doc" }).click();
-  await pane.getByText("Ask Doc about Demo Practice 02.").waitFor();
+  const ask = pane.getByRole("form", { name: "Ask Doc" });
+  const question = ask.getByRole("textbox", { name: "Question for Doc about Demo Practice 02" });
+  assert.match(await question.inputValue(), /Demo Practice 02/);
+  await question.fill("What did we last promise?");
   await page.screenshot({ path: `${shots}/clients-pane-1440.png` });
   await pane.getByRole("link", { name: "Open", exact: true }).click();
   await page.waitForURL(/record-view=page/);
   await page.waitForFunction(() => document.body.dataset.recordView === "page");
   assert.equal(await page.locator(".result-column").isVisible(), false, "the full page replaces the table");
+  const client = new URL(page.url()).searchParams.get("record");
+  assert.equal(await question.inputValue(), "What did we last promise?");
+  await ask.getByRole("button", { name: "Ask Doc" }).click();
+  await page.waitForURL((url) => url.pathname === "/doc-chats" && url.searchParams.get("client") === client);
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question"), "What did we last promise?");
+});
+
+test("the quick switcher and inline Ask Doc use the client’s party without leaving the directory", async (t) => {
+  const partyId = "00000000-0000-4000-8000-000000005531";
+  const { page } = await openClients(t, 1440, 900, { path: "/clients?all=true&mode=live", partyId });
+  await page.locator(".record-row").first().click();
+  const pane = page.locator("#recordPanel");
+  const heading = pane.getByRole("heading", { name: "Demo Practice 02" });
+  await heading.waitFor();
+  await pane.getByText("No recent activity", { exact: true }).waitFor();
+  const address = page.url();
+  assert.notEqual(new URL(address).searchParams.get("record"), partyId);
+  const companion = page.locator("#docCompanion");
+  const full = companion.getByRole("link", { name: "Open full Ask Doc" });
+  await page.getByRole("button", { name: "Quick switcher" }).click();
+  const switcher = page.getByRole("dialog", { name: "Quick switcher" });
+  await switcher.getByRole("option", { name: "Ask Doc", exact: true }).click();
+  await expect(switcher).toBeHidden();
+  await expect(full).toHaveAttribute("href", new RegExp(`[?&]client=${partyId}(?:&|$)`));
+  await companion.locator(".doc-companion__head").getByRole("button", { name: "Close", exact: true }).click();
+  const ask = pane.getByRole("form", { name: "Ask Doc" });
+  await ask.getByRole("textbox").fill("Who needs an update?");
+  await ask.getByRole("button", { name: "Ask Doc" }).click();
+  await expect(companion.locator("#docQuestion")).toHaveValue("Who needs an update?");
+  await expect(full).toHaveAttribute("href", new RegExp(`[?&]client=${partyId}(?:&|$)`));
+  assert.equal(page.url(), address);
   await page.keyboard.press("Escape");
+  await expect(companion).toBeHidden();
+  await expect(heading).toBeVisible();
 });
 
 test("a Clients search with no match says so in one line with one action", async (t) => {

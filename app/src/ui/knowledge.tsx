@@ -18,6 +18,7 @@ import type {
   KnowledgeRevisionKey as RevisionKey,
 } from "../../../shared/knowledge.ts";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { openDoc, setDocFocus } from "./doc-companion.ts";
 import { Coverage } from "./knowledge-coverage.tsx";
 import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
 import { PlaybookResourceItem } from "./playbook-resource.tsx";
@@ -593,9 +594,9 @@ function ReadingPane({
       </header>
       <div className="v2-pane-body knowledge-detail-body">
         {body}
-        {phone && <AskDoc subject={subject} />}
+        {phone && <AskDoc key={subject} subject={subject} />}
       </div>
-      {!phone && <AskDoc subject={subject} />}
+      {!phone && <AskDoc key={subject} subject={subject} />}
       {actions && <footer className="v2-pane-actions knowledge-decide">{actions}</footer>}
     </>
   );
@@ -634,7 +635,7 @@ function AskDoc({ subject }: { subject: string | null }) {
           return;
         }
         const typed = subject ? `About "${subject}": ${question}` : question;
-        location.assign(`/doc-chats#${new URLSearchParams({ question: typed })}`);
+        openDoc(`/doc-chats#${new URLSearchParams({ question: typed })}`, { label: subject ?? "Knowledge" });
       }}
     >
       <label className="knowledge-ask-label" htmlFor={field}>
@@ -1467,6 +1468,21 @@ function RevisionReview({
   const editorRevision = editor?.state === "ready" ? editor.data : null;
   const buttons = revision && !editorRevision ? actions(revision.status, revision.kind) : [];
   const shown = editorRevision ?? revision;
+  const subject = shown && `${shown.title} · Version ${shown.version}`;
+  useEffect(() => {
+    if (!shown || !subject) return;
+    return setDocFocus({
+      key: `knowledge:${revisionId(shown)}`,
+      label: subject,
+      href: "/doc-chats",
+      suggestions: [
+        {
+          label: "Check this revision",
+          question: `What evidence supports "${subject}"? Which details should I verify before using it?`,
+        },
+      ],
+    });
+  }, [shown, subject]);
   const formId = useId();
   function decide(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1499,7 +1515,7 @@ function RevisionReview({
     <ReadingPane
       phone={phone}
       label="Revision review"
-      subject={shown?.title ?? null}
+      subject={subject}
       closeDisabled={busy}
       close={close}
       actions={

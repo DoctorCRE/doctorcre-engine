@@ -906,7 +906,11 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     </div>
   );
   const newPost = (
-    <a className="v2-btn v2-btn--secondary marketing-new" data-primary-add="" href="/doc-chats">
+    <a
+      className="v2-btn v2-btn--secondary marketing-new"
+      data-primary-add=""
+      href={`/doc-chats#${new URLSearchParams({ question: "Help me draft a new post using our approved voice. Ask me about the channel, audience and topic first.", workspace: "marketing:new" })}`}
+    >
       {glyph("M5 12h14M12 5v14")}
       New post
     </a>
