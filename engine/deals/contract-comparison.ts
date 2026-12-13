@@ -289,7 +289,7 @@ function absence(
 		read?.settled &&
 		mention &&
 		!(field && read.problems.has(`${field}_invalid`)) &&
-		!read.pages.some((text) => mention.test(text))
+		!read.pages.some((text) => mention.test(spaced(text)))
 	)
 		return {
 			kind: "omission",
@@ -454,9 +454,11 @@ function settles(passages: string[], promised: string[], pattern: RegExp) {
 		passages.every(
 			(passage) =>
 				!pattern.test(
-					promised.reduce(
-						(rest, sentence) => rest.replace(sentenceIn(sentence), " "),
-						passage,
+					spaced(
+						promised.reduce(
+							(rest, sentence) => rest.replace(sentenceIn(sentence), " "),
+							passage,
+						),
 					),
 				),
 		)
@@ -468,7 +470,7 @@ function draftWording({ read, saved }: Draft, pattern: RegExp) {
 	const pages = (read?.pages ?? []).flatMap((text, index) => {
 		const paragraphs = text
 			.split(/\n\s*\n/)
-			.filter((paragraph) => pattern.test(paragraph));
+			.filter((paragraph) => pattern.test(spaced(paragraph)));
 		return paragraphs.length ? [{ paragraphs, page: index + 1 }] : [];
 	});
 	if (read && pages.length)
@@ -584,7 +586,43 @@ const namesOnlyKinds = (sentence: string) =>
 		.split(/[^\p{L}\p{N}$%]+/u)
 		.every((word) => !word || kindWords.has(word));
 
-// Drafted options settle a promise before any page recital: a kind they lack is a change, and any detail beyond the kinds stays open beside every drafted option of those kinds unless their terms state it.
+// Conflicting or rejected option readings on the pages leave the drafted options in doubt.
+function optionDoubts({ read, saved }: Draft): Spot[] {
+	if (!read || saved?.options.length) return [];
+	const conflicts = read.options.flatMap((option) =>
+		optionFields.flatMap((field) => {
+			const reading = option[field];
+			if (reading.status !== "contradictory") return [];
+			return reading.values.map((one) => {
+				const page = pageOf({ status: "found", ...one });
+				return {
+					value: optionText({
+						kind: null,
+						notice_on: null,
+						terms: null,
+						[field]: one.value,
+					}),
+					source: `${read.label}, page ${page}`,
+					page,
+				};
+			});
+		}),
+	);
+	return [...read.problems].some((problem) =>
+		/^option_\w+_invalid$/.test(problem),
+	)
+		? [
+				...conflicts,
+				{
+					value: "an option reading could not be used",
+					source: read.label,
+					page: null,
+				},
+			]
+		: conflicts;
+}
+
+// Once the draft has option readings, no page recital settles a promise: doubtful readings stay open, a promised kind they lack is a change, and any detail beyond the kinds stays open beside the drafted options unless their terms state it.
 function compareOptionKinds(
 	draft: Draft,
 	agreed: Agreed,
@@ -600,9 +638,23 @@ function compareOptionKinds(
 	const known = [...draftOptions(draft).values()].filter(
 		({ seen }) => seen.kind !== null,
 	);
-	if (!kinds.size || !known.length) return false;
-	const carried = known.filter(({ seen }) => kinds.has(seen.kind ?? ""));
-	if (
+	const doubts = optionDoubts(draft);
+	if (!known.length && !doubts.length) return false;
+	const carried = kinds.size
+		? known.filter(({ seen }) => kinds.has(seen.kind ?? ""))
+		: known;
+	const open = (spots: Spot[]) =>
+		findings.gaps.push({
+			noun: "options",
+			agreed: citation,
+			draft: cited(spots),
+		});
+	if (doubts.length)
+		open([
+			...doubts,
+			...known.flatMap((option) => optionSpots(option, optionFields)),
+		]);
+	else if (
 		[...kinds].some((kind) => !carried.some(({ seen }) => seen.kind === kind))
 	)
 		findings.change(
@@ -616,18 +668,13 @@ function compareOptionKinds(
 		!promised.every((sentence) =>
 			carried.some(({ seen }) => seen.terms && states(seen.terms, sentence)),
 		) &&
-		(!promised.every(namesOnlyKinds) ||
+		(!kinds.size ||
+			!promised.every(namesOnlyKinds) ||
 			carried.some(
 				({ seen }) => seen.notice_on !== null || seen.terms !== null,
 			))
 	)
-		findings.gaps.push({
-			noun: "options",
-			agreed: citation,
-			draft: cited(
-				carried.flatMap((option) => optionSpots(option, optionFields)),
-			),
-		});
+		open(carried.flatMap((option) => optionSpots(option, optionFields)));
 	return true;
 }
 

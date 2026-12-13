@@ -902,3 +902,80 @@ test("nothing to compare returns no comparison", () => {
 		undefined,
 	);
 });
+
+test("a clause name wrapped across lines is still found on the page", () => {
+	const use = (page: string) =>
+		compareContract(
+			facts({
+				offer: {
+					round: 1,
+					terms: {},
+					other_terms: "Permitted use is dental offices.",
+				},
+				file: file("complete", [page]),
+			}),
+		);
+	assert.equal(use("Permitted\nuse is dental offices."), undefined);
+	assert.deepEqual(use("Permitted\nuse is retail only.")?.findings, [
+		{
+			clause: "use",
+			kind: "change",
+			impact: "medium",
+			summary: "Permitted use differs from accepted offer round 1.",
+			page: 1,
+			agreed_citation:
+				'Accepted offer round 1: "Permitted use is dental offices."',
+			draft_citation:
+				'Example lease redline version 2, page 1: "Permitted use is retail only."',
+		},
+	]);
+});
+
+test("conflicting or rejected option readings keep an option promise open beside every page", () => {
+	const pages = [
+		"Prior terms\nTenant has one renewal option.",
+		"Amended rights\nExpansion only.",
+	];
+	const at = (page: number, word: string) => {
+		const start = (pages[page] ?? "").indexOf(word);
+		return { page, start, end: start + word.length };
+	};
+	const reading = (page: number, word: string) => ({
+		field: "option_kind" as const,
+		value: word,
+		option_number: 1,
+		method: "structured_extraction" as const,
+		...at(page, word),
+	});
+	const conflicting = groundLeaseReadings(pages, [
+		reading(0, "renewal"),
+		reading(1, "Expansion"),
+	]);
+	const review = (evidence: DraftFile["evidence"]) =>
+		compareContract(
+			facts({
+				offer: {
+					round: 1,
+					terms: {},
+					other_terms: "Tenant has one renewal option.",
+				},
+				file: file("complete", pages, evidence),
+			}),
+		);
+	const open = review([conflicting]);
+	const both =
+		"Example lease redline version 2, page 1: renewal; Example lease redline version 2, page 2: expansion";
+	assert.deepEqual(open?.findings, []);
+	assert.deepEqual(open?.questions, [
+		`Options: Accepted offer round 1: "Tenant has one renewal option." Draft: ${both}. Does the draft carry this?`,
+	]);
+	assert.ok(open?.transmittal.body.includes(both));
+
+	const rejected = groundLeaseReadings(pages, [
+		{ ...reading(0, "renewal"), start: 0, end: 5 },
+	]);
+	assert.deepEqual(rejected.problems, ["option_kind_invalid"]);
+	assert.deepEqual(review([rejected])?.questions, [
+		'Options: Accepted offer round 1: "Tenant has one renewal option." Draft: Example lease redline version 2: an option reading could not be used. Does the draft carry this?',
+	]);
+});
