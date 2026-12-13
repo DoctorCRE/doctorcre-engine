@@ -33,10 +33,7 @@ type AuthorLabel = (by: string | null) => string;
 type StepOriginLabel = (step: ReturnType<typeof parseStep>) => string;
 type ProspectActions = {
   addDeal: (client: { id: string; name: string }) => void;
-  turnIntoDeal: (
-    prospect: Pick<ReturnType<typeof parseProspect>, "party_id" | "name" | "latest_note" | "owner">,
-    completed: () => void,
-  ) => void;
+  turnIntoDeal: (prospect: Detail, completed: () => void) => void;
   backToReview: (() => void) | null;
 };
 type Filters = { owner: string; attention: boolean; actor: Partner | null; canSave: boolean };
@@ -194,6 +191,36 @@ function useProspectRead<T>(
   return state;
 }
 
+function conversionReview(value: unknown, row: ReturnType<typeof parseProspect>) {
+  if (value === undefined) return;
+  if (!record(value)) return invalid();
+  const { client, inquiry, practice, city, estimated_lease_on: lease, lease_estimate_source: source } = value;
+  if (
+    client !== null &&
+    (!record(client) || typeof client.id !== "string" || !uuid.test(client.id) || typeof client.name !== "string")
+  )
+    return invalid();
+  const linked =
+    record(client) && typeof client.id === "string" && typeof client.name === "string"
+      ? { id: client.id, name: client.name }
+      : undefined;
+  const details = [`Lead source · ${howFound[row.how_found ?? ""] ?? "Unknown"}`];
+  const office = [practice, city].filter((field) => typeof field === "string").join(" · ");
+  if (office) details.push(`Lead record · ${office}`);
+  if (typeof lease === "string" && typeof source === "string")
+    details.push(`Estimated lease date · ${lease} · ${source}`);
+  if (record(inquiry)) {
+    const timing = typeof inquiry.timing === "string" ? inquiry.timing.replaceAll("_", " ") : null;
+    const request = [inquiry.offer, inquiry.practice, inquiry.city, timing]
+      .filter((field) => typeof field === "string")
+      .join(" · ");
+    if (request) details.push(`Latest inquiry · ${request}`);
+  }
+  for (const step of row.follow_ups)
+    details.push(`Follow-up · ${partners[step.owner]} · ${step.title} · ${step.due_on ?? "No date"}`);
+  return { changeId: row.change_id, client: linked, details };
+}
+
 function parseDetail(value: Record<string, unknown>) {
   if (!Array.isArray(value.notes)) return invalid();
   const notes = value.notes.map((note: unknown) => {
@@ -203,7 +230,8 @@ function parseDetail(value: Record<string, unknown>) {
   const dropped = value.state === "dropped" ? parseDrop(value.dropped) : null;
   const completed = value.completed_follow_up == null ? null : parseStep(value.completed_follow_up);
   const stage = typeof value.stage === "string" ? value.stage : null;
-  return { ...parseProspect(value), notes, dropped, completed, stage };
+  const row = parseProspect(value);
+  return { ...row, notes, dropped, completed, stage, review: conversionReview(value.conversion, row) };
 }
 
 function parseDrop(value: unknown) {

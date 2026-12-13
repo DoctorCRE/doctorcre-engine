@@ -400,6 +400,7 @@ export type DealCreateRequest = DealOpeningRequest & {
 };
 export type ConvertDealProspectRequest = DealOpeningRequest & {
 	prospect_id: string;
+	seen_prospect_change_id?: number;
 } & (
 		| { client_id: string }
 		| {

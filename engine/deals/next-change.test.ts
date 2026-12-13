@@ -1213,3 +1213,127 @@ test("a request missing or misnaming its arguments, or naming no known deal or o
 		[400, "unknown_owner", undefined],
 	);
 });
+test("a qualified conversion keeps attribution, ends queued outreach and cannot be repeated", async () => {
+	const id = randomUUID(),
+		enrollment = randomUUID();
+	await db.query(`begin; set local engine.job='old_system';
+
+	insert into party (id,kind,name,how_found) values ('${id}','person','Example Qualified','referral');
+	insert into party_role (party_id,role,stage,owner_user_id,estimated_lease_on,lease_estimate_source)
+	values ('${id}','lead','new','${BLAIR}','2029-06-01','Partner note');
+	with sequence as (insert into lead_sequence (slug,name,play_category) values ('qualified-example','Example','startup') returning id)
+	insert into lead_sequence_enrollment (id,sequence_id,party_id,owner_user_id,recipient_email,batch_id,status,approved_at,approved_by_user_id)
+	select '${enrollment}',id,'${id}','${BLAIR}','intake@example.invalid',gen_random_uuid(),'active',now(),'${BLAIR}' from sequence;
+	insert into lead_outreach_send(enrollment_id,step_order,owner_user_id,recipient_email,subject,body,body_sha256,scheduled_for)
+	values ('${enrollment}',1,'${BLAIR}','intake@example.invalid','Example','Follow up',repeat('1',64),now());
+	commit;`);
+	const args = {
+		...conversion("Example Qualified Deal"),
+		prospect_id: id,
+		client_id: id,
+	};
+	assert.equal((await saveAt(partner, "deals", args))[0], 409);
+	await db.query(
+		`begin; set local engine.user_id='${ALEX}'; update party_role set stage='qualified' where party_id='${id}'; commit;`,
+	);
+	const [reviewStatus, review] = await saveAt(
+		partner,
+		`prospects/${id}?convert=1`,
+		{},
+		"GET",
+	);
+	assert.equal(reviewStatus, 200);
+	assert.partialDeepStrictEqual(review, {
+		owner: "partner_b",
+		how_found: "referral",
+		stage: "qualified",
+		conversion: {
+			estimated_lease_on: "2029-06-01",
+			lease_estimate_source: "Partner note",
+		},
+	});
+	const [stale, refusal] = await saveAt(partner, "deals", {
+		...args,
+		idempotency_key: randomUUID(),
+		seen_prospect_change_id: 0,
+	});
+	assert.deepEqual([stale, refusal.error], [409, "version_conflict"]);
+	const reviewed = { ...args, seen_prospect_change_id: review.change_id };
+	const [status, created] = await saveAt(partner, "deals", reviewed);
+	assert.equal(status, 201, JSON.stringify(created));
+	assert.deepEqual(await saveAt(partner, "deals", reviewed), [
+		200,
+		{ ...created, replayed: true },
+	]);
+	assert.equal(
+		(
+			await saveAt(partner, "deals", {
+				...reviewed,
+				idempotency_key: randomUUID(),
+			})
+		)[0],
+		409,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select p.how_found, r.estimated_lease_on::text, d.owner_user_id,
+		e.status, s.status as delivery from party p join party_role r on r.party_id=p.id and r.role='lead'
+		join deal_party dp on dp.party_id=p.id join deal d on d.id=dp.deal_id
+		join lead_sequence_enrollment e on e.party_id=p.id join lead_outreach_send s on s.enrollment_id=e.id
+		where p.id=$1`,
+				[id],
+			)
+		).rows,
+		[
+			{
+				how_found: "referral",
+				estimated_lease_on: "2029-06-01",
+				owner_user_id: BLAIR,
+				status: "stopped_manual",
+				delivery: "cancelled",
+			},
+		],
+	);
+});
+
+test("a repeated client engagement needs a distinct matter without duplicating the client", async () => {
+	const prospect = await addProspect("Example New Office Contact");
+	assert.equal(
+		(await saveAt(partner, "deals", conversion("Example Original Office")))[0],
+		201,
+	);
+	const args = {
+		...conversion("  EXAMPLE original office "),
+		client_id: CLIENT,
+		prospect_id: prospect.party_id,
+	};
+	const [duplicate, sameName] = await saveAt(partner, "deals", {
+		...conversion("Example Duplicate Party"),
+		client_id: undefined,
+		client: { kind: "company", name: "Example Clinic", how_found: "referral" },
+		prospect_id: prospect.party_id,
+	});
+	assert.deepEqual([duplicate, sameName.error], [409, "party_exists"]);
+	const [status, refusal] = await saveAt(partner, "deals", args);
+	assert.deepEqual([status, refusal.error], [409, "deal_name_exists"]);
+	await db.query(
+		`begin; set local engine.job='old_system'; insert into deal_reason values ('additional_office','Additional office') on conflict do nothing; commit;`,
+	);
+	const [ok, deal] = await saveAt(partner, "deals", {
+		...args,
+		name: "Example North Office",
+		reason: "additional_office",
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(ok, 201);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select party_id from deal_party where deal_id=$1 and role='client'",
+				[deal.deal_id],
+			)
+		).rows,
+		[{ party_id: CLIENT }],
+	);
+});

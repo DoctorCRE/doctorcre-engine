@@ -36,6 +36,10 @@ Show the exact lead, recent evidence, any step and the decision available now. S
 
 The action bar holds **Reach out**, **Claim** while the lead is unclaimed, **Convert to deal** and **Not a fit**. Reach out stays neutral until leads carry a ready draft. **Convert to deal** shows for an Opportunity or qualified lead and opens the Prospects Add deal flow with name, newest note and claimed owner filled in. Saving converts the lead; Cancel leaves it unchanged. **Not a fit** asks Doc to archive the lead with a reason.
 
+### Convert a qualified prospect
+
+An eligible profile opens the conversion review. Check the linked client, practice, timing and submitted inquiry against the current record. A changed role or matching client name can require a fresh selection. Conversion stops related active outreach and cancels pending sends. A retry after a note failure keeps the new deal.
+
 ## Leads from email
 
 A recognized notice can establish a likely lead source. A contact mentioned in an email may instead need identity research. Keep the exact evidence, avoid counting multiple captures of the same source as new prospects and let the partner decide ambiguous identity or conversion. [Leads and clients](../new-database.md#leads-and-clients)

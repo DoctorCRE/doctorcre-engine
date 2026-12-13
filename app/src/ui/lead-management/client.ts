@@ -158,6 +158,7 @@ const leadProfileFields = z.strictObject({
 
 const leadProfileV2Schema: z.ZodType<LeadProfileV2> = leadProfileFields.extend({
   schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
+  can_convert: z.boolean().default(false),
   enrolled_by: enrolledBy.nullable().default(null),
 });
 const leadProfileV1Schema = leadProfileFields
@@ -430,7 +431,11 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
         body: JSON.stringify(query),
       }),
     profile: (id: string, signal: AbortSignal) =>
-      read(`/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}`, leadProfileSchema, signal),
+      read(
+        `/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}&conversion=1`,
+        leadProfileSchema,
+        signal,
+      ),
     sops: (signal: AbortSignal) => read("/sops", leadSopsSchema, signal),
     sources: (signal: AbortSignal) => read("/sources", sourceHealth, signal),
     scorecard: (signal: AbortSignal) => read("/campaigns/scorecard", campaignScorecard, signal),

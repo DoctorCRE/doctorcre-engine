@@ -112,6 +112,7 @@ test("the Leads conversion read prefills a Qualified lead without opening it to 
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		stage: "qualified",
+		conversion: { client: null, practice: null, inquiry: null },
 		party_id: qualified,
 		name: "Example Person",
 		owner: "dell",

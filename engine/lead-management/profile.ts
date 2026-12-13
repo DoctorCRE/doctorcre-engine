@@ -14,6 +14,7 @@ import {
 	type ProspectBlock,
 	prospectBlock,
 } from "../prospect-eligibility.ts";
+import { conversionStages } from "../prospects/membership.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -37,11 +38,13 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 		lease_estimate_source: string | null;
 		segment: string | null;
 		how_found: string | null;
+		can_convert: boolean;
 		created_at: string;
 	}>`
 		select p.id, p.name, p.city, p.npi, p.how_found, p.created_at,
 			r.estimated_lease_on::text, r.lease_estimate_source, r.segment,
-			practice.name as practice_name, specialty.label as specialty
+			practice.name as practice_name, specialty.label as specialty,
+			(r.stage in (${sql.join(conversionStages)}) and not exists(select from deal_party dp where dp.party_id = p.id)) as can_convert
 		from party p join party_role r on r.party_id = p.id and r.role = 'lead'
 		left join ${currentLeadPractice} practice on practice.person_id = p.id
 		left join ${leadSpecialty} specialty on specialty.person_id = p.id
@@ -321,10 +324,30 @@ function buildProvenance(
 	};
 }
 
+async function profileWithEnrollment(
+	tx: Transaction<DB>,
+	profile: LeadProfile,
+	canConvert: boolean | undefined,
+) {
+	const {
+		rows: [enrolled_by],
+	} = await heldEnrollment(sql`
+		e.candidate_id = ${profile.candidate_id} or e.party_id = ${profile.party_id}
+		or e.recipient_email = any(${profile.emails.map(({ email }) => email)}::text[])
+	`).execute(tx);
+	return leadProfileV2Schema.parse({
+		...profile,
+		schema_version: LEAD_PROFILE_V2_VERSION,
+		enrolled_by: enrolled_by ?? null,
+		...(canConvert !== undefined && { can_convert: canConvert }),
+	});
+}
+
 export async function leadProfile(
 	tx: Transaction<DB>,
 	id: string,
 	contract?: string,
+	conversion = false,
 ) {
 	const resolved = await resolveProfileRecords(tx, id);
 	if (!resolved) return null;
@@ -385,15 +408,9 @@ export async function leadProfile(
 		timeline: evidence.timeline,
 	});
 	if (contract !== LEAD_PROFILE_V2_VERSION) return profile;
-	const {
-		rows: [enrolled_by],
-	} = await heldEnrollment(sql`
-		e.candidate_id = ${candidateId} or e.party_id = ${partyId}
-		or e.recipient_email = any(${profile.emails.map(({ email }) => email)}::text[])
-	`).execute(tx);
-	return leadProfileV2Schema.parse({
-		...profile,
-		schema_version: LEAD_PROFILE_V2_VERSION,
-		enrolled_by: enrolled_by ?? null,
-	});
+	return profileWithEnrollment(
+		tx,
+		profile,
+		conversion ? party?.can_convert === true : undefined,
+	);
 }
