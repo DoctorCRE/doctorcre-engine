@@ -512,6 +512,7 @@ export async function readPracticeFeasibility(
 				select distinct on (f.field) f.field, f.value
 				from client_research r join client_research_fact f on f.research_id = r.id
 				where r.party_id = traits.client_party_id and r.kind = 'practice_profile' and r.found
+					and r.role = 'client'
 					and (r.expires_on is null or r.expires_on > knowledge_business_day())
 					and f.field = any(${factFields}::text[])
 				order by f.field, r.observed_at desc, r.id
