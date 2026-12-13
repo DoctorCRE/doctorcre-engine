@@ -1484,14 +1484,27 @@ for (const [width, height] of [
       tabBox.x >= stripBox.x - 1 && tabBox.x + tabBox.width <= stripBox.x + stripBox.width + 1,
       `the open tab shows whole without scrolling the strip: ${JSON.stringify({ tabBox, stripBox })}`,
     );
-    const cue = (end: boolean) =>
-      strip.evaluate(async (node, end) => {
+    for (const end of [false, true]) {
+      await strip.evaluate((node, end) => {
         node.scrollLeft = end ? node.scrollWidth : 0;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return getComputedStyle(node, "::after").display;
       }, end);
-    assert.equal(await cue(false), "grid", "the cue points to more tabs");
-    assert.equal(await cue(true), "none", "the cue leaves when the strip reaches the end");
+      const cue = () =>
+        strip.evaluate((node, end) => {
+          const max = node.scrollWidth - node.clientWidth;
+          return {
+            selected: node.querySelector('[aria-selected="true"]')?.id,
+            overflows: max > 0,
+            atEndpoint: node.scrollLeft === (end ? max : 0),
+            display: getComputedStyle(node, "::after").display,
+          };
+        }, end);
+      await expect.poll(cue).toEqual({
+        selected: "tab-client-portal",
+        overflows: true,
+        atEndpoint: true,
+        display: end ? "none" : "grid",
+      });
+    }
   });
 
 // A touch phone, upright or turned, wraps the deal facts into short lines; a long client name wraps inside its fact.
