@@ -1100,7 +1100,7 @@ function PlanScreen(props: Inputs) {
     <span className="deal-plan-legend">
       <span>Recorded</span>
       <span data-key="expected">{board && <i aria-hidden="true" />}Expected</span>
-      {board && <span data-key="milestone">Milestone</span>}
+      <span data-key="milestone">Milestone</span>
       <span data-key="soon">Due within 7 days</span>
       <span data-key="late">At risk</span>
       {board && (
@@ -1213,9 +1213,6 @@ function PlanScreen(props: Inputs) {
               <>
                 <span className="deal-plan-corner-head">
                   <span>{groups.length ? count : "No matching items"}</span>
-                  <span className="deal-plan-legend deal-plan-legend--top">
-                    <span data-key="milestone">Milestone</span>
-                  </span>
                 </span>
                 {legend}
               </>

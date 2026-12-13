@@ -255,7 +255,7 @@
 .offer-term-row[data-term-changed="true"] {
   padding-inline: var(--space-2);
   border-radius: var(--radius-2);
-  background: color-mix(in srgb, var(--info) 12%, var(--bg-sheet));
+  background-color: color-mix(in srgb, var(--info) 12%, var(--bg-sheet));
   box-shadow: inset 0 0 0 1px var(--info);
 }
 

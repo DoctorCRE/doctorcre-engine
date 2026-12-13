@@ -181,10 +181,11 @@
   #workspace-plan .timeline { --row: 46px; }
   #workspace-plan .timeline .timeline-label { padding-inline: 18px var(--space-2); gap: 6px; }
   #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: var(--space-2); }
+  #workspace-plan .timeline .timeline-group .timeline-group-meta { margin-inline-start: auto; justify-content: flex-end; }
   #workspace-plan .timeline .timeline-row[data-parent] .timeline-label { padding-inline-start: 34px; }
   #workspace-plan .timeline .timeline-row[data-parent] .timeline-label::before { inset-inline-start: 19px; }
-  #workspace-plan .timeline-bar { top: calc((var(--row) - 22px) / 2); min-inline-size: 22px; }
-  #workspace-plan .timeline-step { top: calc((var(--row) - 18px) / 2); min-inline-size: 22px; }
+  #workspace-plan .timeline-bar { top: calc((var(--row) - 18px) / 2); height: 18px; min-inline-size: 24px; }
+  #workspace-plan .timeline-step { top: calc((var(--row) - 16px) / 2); height: 16px; min-inline-size: 24px; }
   #workspace-plan .timeline-phase-bar { top: calc((var(--row) - 4px) / 2); }
   #workspace-plan .timeline-grip { top: calc((var(--row) - 24px) / 2); }
   #workspace-plan .timeline-row:not(.timeline-group) .timeline-name {
@@ -501,9 +502,10 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 /* The corner names what the chart holds and keys its two bar styles. */
 #workspace-plan .deal-plan-count { display: grid; gap: 2px; padding-inline: 0 var(--space-2); }
 #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: 0; }
-#workspace-plan .timeline-group-meta:not(:has(.timeline-glyph-check)) { padding-inline-end: 20px; }
+#workspace-plan .timeline-group-meta:not(:has(.timeline-glyph-check)) { padding-inline-end: 18px; }
 #workspace-plan .deal-plan-corner-head { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
-#workspace-plan .deal-plan-legend { display: flex; gap: var(--space-2); white-space: nowrap; }
+#workspace-plan .deal-plan-legend { display: flex; flex-wrap: wrap; gap: 2px var(--space-2); white-space: nowrap; }
+#workspace-plan .deal-plan-chart .timeline { --head: 56px; }
 #workspace-plan .deal-plan-legend > span::before { width: 14px; margin-right: 4px; }
 #workspace-plan .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 5px; border-radius: 0; }
 #workspace-plan .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }

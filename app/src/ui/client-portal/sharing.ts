@@ -164,7 +164,10 @@ function itemRow(
   item: SharingState["shareable"][number],
   release: SharingState["releases"][number] | undefined,
 ) {
-  const label = `${kindLabels[item.kind] ?? "Item"}: ${item.label}${item.due ? ` · ${item.due}` : ""}`;
+  const baseLabel = `${kindLabels[item.kind] ?? "Item"}: ${item.label}`;
+  const labelNodes = item.due
+    ? [baseLabel, " ", el("span", { class: "deal-client-portal-date-suffix" }, `· ${item.due}`)]
+    : [baseLabel];
   const href = sharedFileHref(deal, item.kind, item.subject);
   if (release)
     return el(
@@ -173,7 +176,11 @@ function itemRow(
       el(
         "span",
         { class: "deal-client-portal-item" },
-        el("span", { class: "deal-client-portal-item-label" }, href ? el("a", { href }, label) : label),
+        el(
+          "span",
+          { class: "deal-client-portal-item-label" },
+          ...(href ? [el("a", { href }, ...labelNodes)] : labelNodes),
+        ),
         el("span", { class: "deal-client-portal-vis-sep" }, " · "),
         el("span", { class: "deal-client-portal-vis", "data-vis": "shared" }, "Shared"),
       ),
@@ -193,7 +200,7 @@ function itemRow(
     el(
       "span",
       { class: "deal-client-portal-item" },
-      el("span", { class: "deal-client-portal-item-label" }, label),
+      el("span", { class: "deal-client-portal-item-label" }, ...labelNodes),
       el("span", { class: "deal-client-portal-vis-sep" }, " · "),
       el("span", { class: "deal-client-portal-vis", "data-vis": "private" }, "Private"),
     ),

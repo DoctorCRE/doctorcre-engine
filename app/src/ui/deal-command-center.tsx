@@ -854,7 +854,9 @@ function AskDocBox({ prompt, askDoc }: { prompt: string; askDoc: CommandCenterPo
   };
   return (
     <form className="dcc-ask" onSubmit={ask}>
-      <label htmlFor={field}>Ask Doc about this deal</label>
+      <label htmlFor={field} className="dcc-ask-heading">
+        <span className="dcc-ask-title">Ask Doc</span> <span className="dcc-caption">about this deal</span>
+      </label>
       <div className="dcc-ask-row">
         <textarea
           id={field}
