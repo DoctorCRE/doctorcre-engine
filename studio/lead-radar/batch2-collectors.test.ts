@@ -326,6 +326,8 @@ const filings = [
 	corp("TST000000004", "EXAMPLE CLINIC", "FL", "32801"),
 	corp("TST000000005", "EXAMPLE EYE CARE", "FL", "32502", "I"),
 	corp("TST000000006", "EXAMPLE URGENT CARE", "AL", "32502"),
+	corp("TST000000007", "SAMPLE DENTAL PLLC", "  ", "32550"),
+	corp("TST000000008", "SAMPLE DDS PLLC", "GA", "32540"),
 ].join("\r\n");
 
 test("Sunbiz reads completed filing days, skips missing files and emits only active Panhandle healthcare entities", async () => {
@@ -368,6 +370,8 @@ test("Sunbiz reads completed filing days, skips missing files and emits only act
 			item.source_row.kind,
 			item.signals[0]?.signal_date,
 			item.signals[0]?.source_url,
+			item.source_row.state,
+			item.source_row.zip,
 		]),
 		[
 			[
@@ -377,6 +381,8 @@ test("Sunbiz reads completed filing days, skips missing files and emits only act
 				"company",
 				"2026-12-04",
 				null,
+				"FL",
+				"32502",
 			],
 			[
 				"sunbiz:TST000000002",
@@ -385,6 +391,18 @@ test("Sunbiz reads completed filing days, skips missing files and emits only act
 				"company",
 				"2026-12-04",
 				null,
+				"FL",
+				"32541",
+			],
+			[
+				"sunbiz:TST000000007",
+				"dental",
+				"startup",
+				"company",
+				"2026-12-04",
+				null,
+				"FL",
+				"32550",
 			],
 		],
 	);

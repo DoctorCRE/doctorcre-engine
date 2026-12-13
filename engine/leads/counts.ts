@@ -5,6 +5,7 @@ import {
 	type LeadCounts,
 	type LeadGroup,
 } from "../../shared/leads.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
 import { chicagoDay } from "./follow-up-reads.ts";
 import { DEFAULT_CADENCE, dueQuietSubjects } from "./quiet-follow-ups.ts";
@@ -17,7 +18,7 @@ const countableLead = sql`r.role = 'lead' and r.stage = any(${BOARD_STAGES}::tex
 	and not exists (select from client c where c.party_id = r.party_id)
 	and not exists (select from deal_party d where d.party_id = r.party_id
 		and d.role in ('client', 'client_contact'))
-	and not exists (select from active_do_not_contact dnc where dnc.party_id = r.party_id)`;
+	and not exists (select from (${heldParties}) dnc where dnc.party_id = r.party_id)`;
 
 function leadGroups(hotLeadDays = HOT_LEAD_DAYS) {
 	const since = sql`now() - make_interval(hours => ${hotLeadDays * 24})`;

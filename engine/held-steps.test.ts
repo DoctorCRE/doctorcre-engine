@@ -842,3 +842,56 @@ test("completing a held ordinary step keeps its deal date beside a newer call fo
 	assert.deepEqual(rows, [{ keeps_deal_date: true }]);
 	assert.equal(await dealDate(source.deal_id), "2001-02-01");
 });
+
+test("a later partial message cannot reopen or re-complete a finished step", async () => {
+	const source = await fixture("note");
+	assert.equal((await end(source.next_step_id))[0], 200);
+	const finished = async () =>
+		(
+			await db.query(
+				"select status, done_at::text from next_step where id = $1",
+				[source.next_step_id],
+			)
+		).rows;
+	const before = await finished();
+	const version = await stepChange(source.next_step_id);
+	const later = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into activity (id, kind, happened_at, summary) values
+			('${later}', 'note', '2001-02-05T15:00:00Z', 'Part of the survey arrived.');
+		insert into activity_about (activity_id, deal_id) values ('${later}', '${source.deal_id}');
+		commit;`);
+	const [status, refusal] = await hold({ ...source, activity_id: later });
+	assert.deepEqual([status, refusal.rule], [422, "proposal_step_overdue"]);
+	assert.deepEqual(await finished(), before);
+	assert.equal(await stepChange(source.next_step_id), version);
+});
+
+test("Undo of a repeating completion keeps its anchor and leaves one successor", async () => {
+	const { next_step_id } = await repeatingFixture();
+	const anchor = async () =>
+		(
+			await db.query(
+				"select repeat_anchor_on::text from next_step where id = $1",
+				[next_step_id],
+			)
+		).rows;
+	const anchored = await anchor();
+	const successors = async () =>
+		(
+			await db.query(
+				`select repeat_anchor_on::text, status from next_step
+				where repeat_predecessor_id = $1 order by status`,
+				[next_step_id],
+			)
+		).rows;
+	const [, first] = await end(next_step_id);
+	assert.equal((await undo(next_step_id, first.change_id))[0], 200);
+	assert.deepEqual(await anchor(), anchored);
+	const [again] = await end(next_step_id);
+	assert.equal(again, 200);
+	assert.deepEqual(await successors(), [
+		{ ...anchored[0], status: "expired" },
+		{ ...anchored[0], status: "open" },
+	]);
+});
