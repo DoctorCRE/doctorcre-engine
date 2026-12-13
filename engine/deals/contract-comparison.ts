@@ -621,7 +621,7 @@ function optionDoubts({ read, saved }: Draft): Spot[] {
 		: conflicts;
 }
 
-// Once a promise names a kind the reader extracts and the draft has option readings, no page recital settles it: doubtful readings stay open, a promised kind they lack is a change, and any detail beyond the kinds stays open beside the drafted options unless their terms state it.
+// Doubtful option readings always stay open. A promise naming no kind the reader extracts is still compared by its wording. Once a promise names such a kind and the draft has option readings, no page recital settles it: a promised kind they lack is a change, and any detail beyond the kinds stays open beside the drafted options unless their terms state it.
 function compareOptionKinds(
 	draft: Draft,
 	agreed: Agreed,
@@ -638,8 +638,6 @@ function compareOptionKinds(
 		({ seen }) => seen.kind !== null,
 	);
 	const doubts = optionDoubts(draft);
-	if (!kinds.size || (!known.length && !doubts.length)) return false;
-	const carried = known.filter(({ seen }) => kinds.has(seen.kind ?? ""));
 	const open = (spots: Spot[]) =>
 		findings.gaps.push({
 			noun: "options",
@@ -651,7 +649,10 @@ function compareOptionKinds(
 			...doubts,
 			...known.flatMap((option) => optionSpots(option, optionFields)),
 		]);
-	else if (
+	if (!kinds.size || (!known.length && !doubts.length)) return false;
+	if (doubts.length) return true;
+	const carried = known.filter(({ seen }) => kinds.has(seen.kind ?? ""));
+	if (
 		[...kinds].some((kind) => !carried.some(({ seen }) => seen.kind === kind))
 	)
 		findings.change(

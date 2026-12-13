@@ -1045,3 +1045,77 @@ test("a conflicting option value cites every page it appears on", () => {
 	]);
 	assert.ok(review?.transmittal.body.includes(all));
 });
+
+test("conflicting option readings stay open beside the wording check for a right the reader never extracts", () => {
+	const notice = (pages: string[], dates: [number, string][]) =>
+		groundLeaseReadings(
+			pages,
+			dates.map(([page, date]) => {
+				const start = (pages[page] ?? "").indexOf(date);
+				return {
+					field: "option_notice_on" as const,
+					value: date,
+					option_number: 1,
+					method: "structured_extraction" as const,
+					page,
+					start,
+					end: start + date.length,
+				};
+			}),
+		);
+	const review = (
+		other_terms: string,
+		pages: string[],
+		dates: [number, string][],
+	) =>
+		compareContract(
+			facts({
+				offer: { round: 1, terms: {}, other_terms },
+				file: file("complete", pages, [notice(pages, dates)]),
+			}),
+		);
+
+	const purchase = "Tenant has a purchase option with notice by 2031-06-30.";
+	const conflict =
+		"Example lease redline version 2, page 1: notice by 2031-06-30; Example lease redline version 2, page 2: notice by 2031-03-31";
+	const matched = review(
+		purchase,
+		[purchase, "Amended purchase right\nNotice by 2031-03-31."],
+		[
+			[0, "2031-06-30"],
+			[1, "2031-03-31"],
+		],
+	);
+	assert.deepEqual(matched?.findings, []);
+	assert.deepEqual(matched?.questions, [
+		`Options: Accepted offer round 1: "${purchase}" Draft: ${conflict}. Does the draft carry this?`,
+	]);
+	assert.ok(matched?.transmittal.body.includes(conflict));
+
+	const both = review(
+		"Tenant has a right of first refusal for ten days.",
+		[
+			"Tenant has a right of first refusal for five days.",
+			"Notice by 2031-06-30.",
+			"Notice by 2031-03-31.",
+		],
+		[
+			[1, "2031-06-30"],
+			[2, "2031-03-31"],
+		],
+	);
+	assert.partialDeepStrictEqual(both?.findings, [
+		{
+			clause: "options",
+			kind: "change",
+			page: 1,
+			draft_citation:
+				'Example lease redline version 2, page 1: "Tenant has a right of first refusal for five days."',
+		},
+	]);
+	assert.ok(
+		both?.questions.includes(
+			'Options: Accepted offer round 1: "Tenant has a right of first refusal for ten days." Draft: Example lease redline version 2, page 2: notice by 2031-06-30; Example lease redline version 2, page 3: notice by 2031-03-31. Does the draft carry this?',
+		),
+	);
+});
