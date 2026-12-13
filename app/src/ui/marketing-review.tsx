@@ -1,16 +1,8 @@
 import { Fragment, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { centralInstant } from "./central-time.ts";
 import { words } from "./knowledge-values.tsx";
-import {
-  type Api,
-  centralDay,
-  centralTime,
-  glyph,
-  type MarketingQueue,
-  platformLabels,
-  type QueuePost,
-  useMedia,
-} from "./marketing.tsx";
+import type { Api, MarketingQueue, QueuePost } from "./marketing.tsx";
+import { platformLabels } from "./marketing-ads-model.ts";
 import { Annotator, VisualComparison } from "./marketing-annotator.tsx";
 import {
   captionDiff,
@@ -19,6 +11,7 @@ import {
   scheduleInput,
   schedulePresets,
 } from "./marketing-calendar-model.ts";
+import { centralDay, centralTime, glyph, useMedia } from "./marketing-display.tsx";
 import { feedFold, hasFeedFold } from "./marketing-view.ts";
 import { toast } from "./primitives/index.ts";
 

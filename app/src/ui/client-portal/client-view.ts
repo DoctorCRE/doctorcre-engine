@@ -1,7 +1,7 @@
-import { documentThumb, documentView, documentViewToggle, websiteCard } from "../deal-client-portal.ts";
+import { documentThumb, documentView, documentViewToggle, websiteCard } from "./document-view.ts";
 import { directionsLinks, sharedFileHref, uploadHref } from "./links.ts";
 import { portalElement as el, requestStatus } from "./requests.ts";
-import { defineSection, fields, list, portalRequest, readSharing, type SharingState, text } from "./sharing.ts";
+import { fields, list, portalRequest, readSharing, type SharingState, text } from "./sharing.ts";
 
 /** Everything the client's portal holds for this deal, read through the partners' portal reads. */
 type ClientViewState = {
@@ -240,7 +240,7 @@ async function readClientView(deal: string, url: string): Promise<ClientViewStat
   return clientViewState(deal, url, [settled(reads[0]), settled(reads[1]), settled(reads[2]), settled(reads[3])]);
 }
 
-function mountClientView(host: HTMLElement, deal: string) {
+export function mountClientView(host: HTMLElement, deal: string) {
   host.replaceChildren(el("p", { role: "status" }, "Loading shared items…"));
   void readClientView(deal, host.dataset.url ?? "").then((view) => {
     host.replaceChildren(...clientViewNodes(view));
@@ -249,5 +249,3 @@ function mountClientView(host: HTMLElement, deal: string) {
       host.dispatchEvent(new CustomEvent("deal-client-portal-changed", { bubbles: true, detail: view.sharing }));
   });
 }
-
-defineSection("deal-client-portal-client-view", mountClientView);

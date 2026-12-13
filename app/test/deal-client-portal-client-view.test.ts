@@ -6,7 +6,30 @@ const { window } = new JSDOM();
 Object.defineProperty(globalThis, "document", { configurable: true, value: window.document });
 // The Grid and List toggle listens on the page and checks what was clicked.
 Object.defineProperty(globalThis, "Element", { configurable: true, value: window.Element });
+Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: window.HTMLElement });
+const registered: string[] = [];
+const registry = window.customElements;
+Object.defineProperty(globalThis, "customElements", {
+  configurable: true,
+  value: {
+    get: (name: string) => registry.get(name),
+    define: (name: string, element: CustomElementConstructor) => {
+      registered.push(name);
+      registry.define(name, element);
+    },
+  },
+});
+const fetched: unknown[] = [];
+const nodeFetch = globalThis.fetch;
+globalThis.fetch = (...request: unknown[]) => {
+  fetched.push(request);
+  return new Promise<never>(() => {});
+};
 const { clientViewNodes, clientViewState } = await import("../src/ui/client-portal/client-view.ts");
+const registeredByView = [...registered];
+globalThis.fetch = nodeFetch;
+const SUMMARY = "deal-client-portal-client-view";
+const composeTab = () => import("../src/ui/deal-client-portal.ts");
 type ClientViewState = Parameters<typeof clientViewNodes>[0];
 
 const deal = "00000000-0000-4000-8000-0000000000d1";
@@ -61,6 +84,23 @@ const full: ClientViewState = {
   ],
   messages: [{ author: "Demo Partner", broker: true, body: "Here is the plan." }],
 };
+
+test("Loading the summary view registers neither it nor the tab's own elements and fetches nothing", () => {
+  for (const name of [SUMMARY, "deal-client-portal-slot", "deal-client-portal-access"])
+    assert.ok(!registeredByView.includes(name), name);
+  assert.deepEqual(fetched, []);
+});
+
+test("The Client portal tab registers the summary once and a connected summary starts loading", async () => {
+  await composeTab();
+  await composeTab();
+  assert.equal(registered.filter((name) => name === SUMMARY).length, 1);
+  const summary = window.document.createElement(SUMMARY);
+  summary.dataset.deal = deal;
+  window.document.body.append(summary);
+  assert.equal(summary.querySelector('[role="status"]')?.textContent, "Loading shared items…");
+  summary.remove();
+});
 
 test("The summary shows only shared material and names enrolled contacts", () => {
   const host = render(full);
@@ -187,7 +227,8 @@ test("The summary offers the client copy and each request's upload for download,
   );
 });
 
-test("The summary shows shared files as picture cards by default, with a List choice, and other items as rows", () => {
+test("The summary shows shared files as picture cards by default, with a List choice, and other items as rows", async () => {
+  await composeTab();
   const host = render(full);
   const files = host.querySelector<HTMLElement>('[data-document-list="portal-shared"]');
   assert.equal(files?.dataset.documentView, "grid");

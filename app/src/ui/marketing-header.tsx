@@ -1,17 +1,8 @@
 import { words } from "./knowledge-values.tsx";
-import {
-  centralTime,
-  centralWeekday,
-  dateLabel,
-  type MarketingPartner,
-  type MarketingQueue,
-  percent,
-  platformLabels,
-  type Read,
-  type Sync,
-  type Week,
-} from "./marketing.tsx";
+import type { MarketingPartner, MarketingQueue, Read, Sync, Week } from "./marketing.tsx";
+import { platformLabels } from "./marketing-ads-model.ts";
 import { postFocus, type QueueFocus } from "./marketing-calendar-model.ts";
+import { centralTime, centralWeekday, dateLabel, percent } from "./marketing-display.tsx";
 import { type Badge, BadgeView } from "./marketing-review.tsx";
 import {
   mineStatus,
