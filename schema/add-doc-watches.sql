@@ -19,7 +19,7 @@ create table if not exists doc_watch (
 	checked_at timestamptz,
 	history jsonb not null default '[]'::jsonb
 		check (jsonb_typeof(history) = 'array' and jsonb_array_length(history) <= 12),
-	constraint doc_watch_target check (settings ->> 'key' = target),
+	constraint doc_watch_target check ((settings -> 'key') is not distinct from to_jsonb(target)),
 	constraint doc_watch_note check ((note is null) = (note_revision is null)),
 	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
 );

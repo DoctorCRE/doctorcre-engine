@@ -46,7 +46,7 @@
 | doc_watch_revision_check                        | CHECK       | CHECK ((revision ~ '^[0-9a-f]{64}$'::text))                                                 |
 | doc_watch_settings_check                        | CHECK       | CHECK ((jsonb_typeof(settings) = 'object'::text))                                           |
 | doc_watch_settings_not_null                     | n           | NOT NULL settings                                                                           |
-| doc_watch_target                                | CHECK       | CHECK (((settings ->> 'key'::text) = target))                                               |
+| doc_watch_target                                | CHECK       | CHECK ((NOT ((settings -> 'key'::text) IS DISTINCT FROM to_jsonb(target))))                 |
 | doc_watch_target_check                          | CHECK       | CHECK (((char_length(target) >= 1) AND (char_length(target) <= 200)))                       |
 | doc_watch_target_not_null                       | n           | NOT NULL target                                                                             |
 | doc_watch_version_check                         | CHECK       | CHECK ((version > 0))                                                                       |

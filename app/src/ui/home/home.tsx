@@ -80,7 +80,7 @@ import {
 import { LeadBoardSnapshot } from "./lead-snapshot.tsx";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
-import { MoveFocus } from "./move-focus.tsx";
+import { MoveFocus, watchScope } from "./move-focus.tsx";
 import {
   type HomeMove,
   type MoveFilter,
@@ -2499,21 +2499,7 @@ function Inbox({
               </fieldset>
             </header>
             <div className="home-move-list">
-              {docLinkRequest && (
-                <DocWatches
-                  request={docLinkRequest}
-                  home
-                  scope={
-                    chosenMove?.kind === "prep"
-                      ? chosenMove.prep.meeting_id
-                      : chosenMove?.kind === "item"
-                        ? (chosenMove.item.deal_id ?? undefined)
-                        : chosenMove?.kind === "date"
-                          ? (chosenMove.date.dealId ?? undefined)
-                          : undefined
-                  }
-                />
-              )}
+              {docLinkRequest && <DocWatches request={docLinkRequest} home scope={watchScope(chosenMove)} />}
               {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
                 <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                   Inquiries awaiting a response ({query.data.inquiry_count})

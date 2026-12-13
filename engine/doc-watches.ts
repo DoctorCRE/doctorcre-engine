@@ -312,6 +312,8 @@ async function leases(
 	const { rows } = await sql<{
 		id: string;
 		party_id: string;
+		deal_id: string | null;
+		renewals: string[];
 		address: string;
 		version: number;
 		number: number;
@@ -320,11 +322,10 @@ async function leases(
 		terms: string;
 		previous: string | null;
 		prior_kind: string | null;
-		renewal: boolean;
 	}>`
- select v.lease_id id,v.party_id,p.address,v.version,o.number,o.kind,o.notice_on::text notice,o.terms,
+ select v.lease_id id,v.party_id,v.deal_id,p.address,v.version,o.number,o.kind,o.notice_on::text notice,o.terms,
  prior.notice_on::text as previous,prior.kind as prior_kind,
- exists(select from deal where renews_lease_id=v.lease_id) as renewal
+ array(select d.id from deal d where d.renews_lease_id=v.lease_id order by d.id) as renewals
  from current_lease v join property p on p.id=v.property_id join lease_option o on o.lease_version_id=v.id
  left join lease_version old on old.lease_id=v.lease_id and old.version=v.version-1
  left join lease_option prior on prior.lease_version_id=old.id and prior.number=o.number
@@ -338,7 +339,12 @@ async function leases(
 			key: `lease:${r.id}:${r.number}:${r.kind}`,
 			title: r.address,
 			source: `Version ${r.version} · ${r.kind.replace("_", " ")} option ${r.number}`,
-			scope: [r.party_id, r.id],
+			scope: [
+				r.party_id,
+				r.id,
+				...(r.deal_id ? [r.deal_id] : []),
+				...r.renewals,
+			],
 			href: "/clients?record=" + r.party_id,
 		},
 		stamp: r,
@@ -347,7 +353,7 @@ async function leases(
 				r.previous && r.prior_kind === r.kind && r.previous !== r.notice
 					? " Previous version · " + r.previous + "."
 					: "";
-			const caution = r.renewal
+			const caution = r.renewals.length
 				? " A renewal deal exists. Check its status."
 				: r.version > 1 && !r.previous
 					? " Check the option against earlier versions."

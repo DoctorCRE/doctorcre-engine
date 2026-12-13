@@ -1,12 +1,36 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { type WatchChoice, type WatchItem, watchChoice, watchItem } from "../../../shared/doc-watches.ts";
+import { type WatchChoice, type WatchItem, watchKinds, watchStates } from "../../../shared/doc-watches.ts";
 import { openDoc } from "./doc-companion.ts";
 import type { DocLinkRequest } from "./doc-link.ts";
 
 // Zod probes dynamic code support when compiling object schemas unless jitless is set.
 z.config({ jitless: true });
+
+const watchChoice = z.object({
+  kind: z.enum(watchKinds),
+  key: z.string(),
+  title: z.string(),
+  source: z.string(),
+  scope: z.array(z.string()),
+  href: z.string().regex(/^\/(?:deals|clients|doc-chats|calendar)\?/),
+}) satisfies z.ZodType<WatchChoice>;
+const watchState = z.enum(watchStates);
+const watchItem = z.object({
+  id: z.guid(),
+  version: z.number(),
+  state: watchState,
+  choice: watchChoice.nullable(),
+  summary: z.string(),
+  draft: z.string().nullable(),
+  note: z.string().nullable(),
+  stale: z.boolean(),
+  checked: z.string().nullable(),
+  snoozed: z.string().nullable(),
+  docOnly: z.boolean(),
+  history: z.array(z.object({ at: z.string(), state: watchState })),
+}) satisfies z.ZodType<WatchItem>;
 
 const path = "/api/engine/doc/watches";
 const report = z.object({ items: z.array(watchItem), choices: z.array(watchChoice) });
@@ -493,7 +517,14 @@ export function DocWatches({
                   <Choose choices={choices} submit={submit} busy={busy || isError} />
                 </details>
                 {ordered.map((item) => (
-                  <Review key={item.id} item={item} busy={busy || isError} submit={submit} close={close} />
+                  // Remounting when the source is lost drops private wording held in the editor.
+                  <Review
+                    key={item.state === "unavailable" ? item.id + ":unavailable" : item.id}
+                    item={item}
+                    busy={busy || isError}
+                    submit={submit}
+                    close={close}
+                  />
                 ))}
               </>
             )}

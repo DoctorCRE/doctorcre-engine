@@ -158,10 +158,26 @@ test("watch rows stay private to their owner outside the Engine reads", async ()
 	assert.equal(await count(keeper, true), 0);
 });
 
+test("a watch's settings key must be the target as a JSON string", async () => {
+	for (const settings of [
+		"{}",
+		'{"key":null}',
+		'{"key":123}',
+		'{"key":"lease:other"}',
+	])
+		await assert.rejects(
+			db.query(
+				`insert into next.doc_watch (owner_user_id, target, settings) values ('${keeper}', 'lease:bad', '${settings}')`,
+			),
+			{ constraint: "doc_watch_target" },
+		);
+});
+
 test("meeting rounds are property bound and amended lease notices require verification", async () => {
 	const client = randomUUID(),
 		landlord = randomUUID(),
 		deal = randomUUID(),
+		renewal = randomUUID(),
 		property = randomUUID(),
 		lease = randomUUID(),
 		doc = randomUUID(),
@@ -170,6 +186,7 @@ test("meeting rounds are property bound and amended lease notices require verifi
 	await db.query(`begin; set local engine.job='old_system';
  insert into role(slug,label) values ('client','Client'),('landlord','Landlord');
  insert into phase(slug,label) values ('touring','Touring');
+ insert into deal_reason values ('renewal','Renewal');
  insert into how_found(slug,label) values ('referral','Referral');
  insert into party(id,kind,name,how_found) values ('${client}','person','Demo Tenant','referral'),('${landlord}','person','Demo Landlord',null);
  insert into party_email(party_id,address,label) values ('${client}','tenant@example.test','work');
@@ -180,7 +197,8 @@ test("meeting rounds are property bound and amended lease notices require verifi
  insert into property(id,address) values ('${property}','Example Plaza');
  insert into deal_property(deal_id,property_id) values ('${deal}','${property}');
  insert into offer(deal_id,property_id,round,from_party_id,from_role,offered_at,ti_per_sf) values ('${deal}','${property}',1,'${landlord}','landlord','2026-12-12',45);
- insert into lease(id,party_id,property_id) values ('${lease}','${client}','${property}');
+ insert into lease(id,party_id,property_id,deal_id) values ('${lease}','${client}','${property}','${deal}');
+ insert into deal(id,name,owner_user_id,reason,renews_lease_id) values ('${renewal}','Example Renewal','${owner}','renewal','${lease}');
  insert into document(id,name,r2_key,r2_bucket,content_type) values ('${doc}','Example lease','example-lease','deal_documents','application/pdf');
  insert into lease_version(id,lease_id,version,document_id,expiration_on) values ('${v1}','${lease}',1,'${doc}','2028-01-01');
  insert into lease_option(lease_version_id,number,kind,notice_on,terms) values ('${v1}',1,'renewal','2027-03-31','Original clause');
@@ -211,6 +229,7 @@ test("meeting rounds are property bound and amended lease notices require verifi
 	const meeting = choices.find((c) => c.kind === "meeting"),
 		option = choices.find((c) => c.kind === "lease");
 	assert.ok(meeting && option);
+	assert.ok(option.scope.includes(deal) && option.scope.includes(renewal));
 	assert.ok(
 		await change({
 			action: "create",
