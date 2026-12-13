@@ -4189,7 +4189,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
     assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s Cancel label meets its card edge: ${delta}px`);
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await rows.nth(4).getByRole("button", { name: "Details" }).click();
+  await rows.nth(4).getByRole("button", { name: "View details" }).click();
   const queuedJob = queue.getByRole("region", { name: "Job #5" });
   await expect(queuedJob.getByText("Review this lead")).toBeInViewport();
   await queuedJob.getByRole("button", { name: "Close job" }).click();

@@ -30,7 +30,7 @@ Typing or pasting outside a field goes into the composer, and `/` focuses it. In
 
 One column: the chats open as a drawer from the top bar, and the composer sits above the bottom menu. The heading shows the topic first and the shared client or deal name below it, and the drawer shows every chat's whole name. Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
-Each lead job keeps its actions on one row: **Answer**, **View result** or **Details**, then **Open lead** and **Cancel**. Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
+Each lead job keeps its actions on one row: **Answer**, **View result** or **View details**, then **Open lead** and **Cancel**. Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
 
 ## A new chat
 

@@ -5325,12 +5325,16 @@ function LeadJobs({
               <p>{job.prompt.replace(/\.\s*$/, "")}</p>
               <div className="doc-chat__job-actions">
                 <button
-                  className="v2-btn v2-btn--secondary doc-chat__job-main"
+                  className={
+                    job.question
+                      ? "v2-btn v2-btn--primary doc-chat__job-main"
+                      : "v2-btn v2-btn--secondary doc-chat__job-main"
+                  }
                   type="button"
                   aria-expanded={opened === job}
                   onClick={() => setSelected(opened === job ? undefined : job.id)}
                 >
-                  {job.question ? "Answer" : job.result ? "View result" : "Details"}
+                  {job.question ? "Answer" : job.result ? "View result" : "View details"}
                 </button>
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button
