@@ -55,7 +55,9 @@ function outboundNetwork(network: Network) {
   const [offer] = network.edges;
   if (!offer) throw Error("Missing introduction fixture");
   const won = network.nodes.find((entry) => entry.id === "deal:demo-won");
-  if (won) (won as { outcome?: string }).outcome = "won";
+  if (!won) throw Error("Missing won deal fixture");
+  // relationship-network-fixture.js omits outcome, which shared/relationships.ts carries on deal nodes.
+  (won as { outcome?: string }).outcome = "won";
   network.edges = [
     offer,
     { ...offer, id: "demo-to-deal", from: centre, to: "deal:demo-won", kind: "referred" },
