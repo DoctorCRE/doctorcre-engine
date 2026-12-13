@@ -232,7 +232,11 @@ for (const [width, theme] of [
       await newRow.getByRole("link", { name: submission.email }).getAttribute("href"),
       `mailto:${submission.email}`,
     );
-    assert.equal(await newRow.getByRole("link", { name: submission.phone }).count(), 0, "plan without call keeps phone text");
+    assert.equal(
+      await newRow.getByRole("link", { name: submission.phone }).count(),
+      0,
+      "plan without call keeps phone text",
+    );
     await newRow.getByText("Practice type: Medical / Physician", { exact: true }).waitFor();
     await newRow.getByText(`How they found us: ${newLead.heard_about}`, { exact: true }).waitFor();
     await newRow.getByText(`Text messages: Opted in · ${submission.phone}`, { exact: true }).waitFor();
