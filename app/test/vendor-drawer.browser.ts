@@ -225,7 +225,7 @@ test("a vendor link opens the exact conversation entry", async (t) => {
 });
 
 const filedEmail = "00000000-0000-4000-8000-000000000099";
-const filedSummary = "Equipment quote sent";
+const filedSummary = "Fwd: Equipment quote sent";
 const filedBody = "Synthetic vendor email with the requested equipment quote.";
 const filedWhen = "2026-09-30T16:30:00Z";
 const earlierBody = "Synthetic vendor email requesting the equipment quote.";
@@ -338,13 +338,14 @@ for (const scenario of ["recent", "older", "other partner", "missing", "expired 
       if (scenario === "missing") return route.fulfill({ status: 404, json: { error: filedBody } });
       return route.fulfill({
         json: {
+          subject: "Re: Equipment quote",
           thread:
             scenario === "other partner"
               ? []
               : [
                   {
                     activity_id: "00000000-0000-4000-8000-000000000098",
-                    sender_name: "Demo Vendor",
+                    sender_name: "Demo Vendor Person",
                     happened_at: "2026-09-29T16:30:00Z",
                     body: earlierBody,
                     folded: null,
@@ -388,6 +389,9 @@ for (const scenario of ["recent", "older", "other partner", "missing", "expired 
       assert.equal(await page.getByText(filedBody, { exact: true }).count(), 0);
       assert.equal(await page.getByText(earlierBody, { exact: true }).count(), 0);
     } else {
+      assert.equal(await entry.getByText("Re: Equipment quote", { exact: true }).isVisible(), true);
+      assert.match((await entry.textContent()) ?? "", /From Demo Vendor Person/);
+      assert.doesNotMatch((await entry.locator(":scope > summary").textContent()) ?? "", /Fwd:/);
       assert.equal(await entry.getByText(earlierBody, { exact: true }).isVisible(), true);
     }
     assert.deepEqual(requests, [path]);

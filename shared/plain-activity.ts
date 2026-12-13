@@ -121,3 +121,39 @@ export function emailTopic(
 		);
 	return known ? rest : clean;
 }
+
+export function emailActivity({
+	summary,
+	subject = null,
+	contacts = [],
+	properties = [],
+}: {
+	summary: Text;
+	subject?: Text;
+	contacts?: readonly ActivityContact[];
+	properties?: readonly { name: Text; address: string }[];
+}) {
+	const text = emailTopic(summary, properties);
+	const header = /^Email (from|to) ([^:\n]+):\s*(.*)$/is.exec(text);
+	const [, direction = "", label = "", rest = ""] = header ?? [];
+	const topic =
+		(header ? emailTopic(rest, properties) : text) ||
+		emailTopic(subject, properties);
+	const what =
+		!topic || /^(?:\(no subject\)|email(?: in| out)?)$/i.test(topic)
+			? "Email without a subject"
+			: topic;
+	if (!header) return what;
+	const address = /<?([^\s<>@]+@[^\s<>@]+)>?$/.exec(label);
+	const name = label.slice(0, address?.index).trim();
+	const sender =
+		direction.toLowerCase() === "from"
+			? activitySender(
+					{ sender: address?.[1] ?? null, sender_name: name },
+					contacts,
+				)
+			: name;
+	return sender && !sender.includes("@")
+		? `${what} ${direction.toLowerCase()} ${sender}`
+		: what;
+}
