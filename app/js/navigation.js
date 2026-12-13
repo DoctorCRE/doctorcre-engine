@@ -51,7 +51,7 @@ export function activeDestination(pathname, search = "") {
 const destinationIcons = {
   ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
-  "/calendar": "M2.25 3.75h19.5v18H2.25zM6.75 1.5v3.75m10.5-3.75v3.75M2.25 8.25h19.5",
+  "/calendar": "M2.25 3.75h19.5v18H2.25zM6.75 1.5v2.25m10.5-2.25v2.25M2.25 6.75h19.5",
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
@@ -64,14 +64,14 @@ const destinationIcons = {
 
 function calendarDigitPaths(w) {
   return [
-    `m0 0h${w}v6h-${w}z`, `m${w / 2} 0v6`, `m0 0h${w}v3h-${w}v3h${w}`,
-    `m0 0h${w}v6h-${w}m0-3h${w}`, `m0 0v3h${w}m0-3v6`, `m${w} 0h-${w}v3h${w}v3h-${w}`,
-    `m${w} 0h-${w}v6h${w}v-3h-${w}`, `m0 0h${w}v6`, `m0 0h${w}v6h-${w}z m0 3h${w}`,
-    `m${w} 3h-${w}v-3h${w}v6h-${w}`,
+    `m0 0h${w}v9h-${w}z`, `m${w / 2} 0v9`, `m0 0h${w}v4.5h-${w}v4.5h${w}`,
+    `m0 0h${w}v9h-${w}m0-4.5h${w}`, `m0 0v4.5h${w}m0-4.5v9`, `m${w} 0h-${w}v4.5h${w}v4.5h-${w}`,
+    `m${w} 0h-${w}v9h${w}v-4.5h-${w}`, `m0 0h${w}v9`, `m0 0h${w}v9h-${w}z m0 4.5h${w}`,
+    `m${w} 4.5h-${w}v-4.5h${w}v9h-${w}`,
   ];
 }
-const calendarSingleDigits = calendarDigitPaths(4.5);
-const calendarDoubleDigits = calendarDigitPaths(3);
+const calendarSingleDigits = calendarDigitPaths(7.5);
+const calendarDoubleDigits = calendarDigitPaths(4.5);
 
 function icon(svg, path, content = null) {
   return svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
@@ -155,7 +155,7 @@ function appShell(api, pathname, search, items) {
           "aria-label": "Account and settings", "aria-expanded": "false", "aria-controls": "accountMenu" },
         el("span", { class: "v2-avatar", id: "selfAvatarInitial", "aria-hidden": "true", "data-initial": "…" }),
         el("span", { class: "app-shell-account-name", id: "selfAvatarName" }, "Account"),
-        icon(svg, "m6 9 6 6 6-6")))),
+        icon(svg, "m6 15 6-6 6 6")))),
     el("nav", { class: "app-phone-navigation", "aria-label": "Phone navigation" },
       phoneOrder.map(href => items.find(item => item.href === href)).filter(Boolean)
         .map(item => link(api, item, current, "phone")),
@@ -227,8 +227,8 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
   }
   const today = String(new Date().getDate());
   const digits = today.length === 1
-    ? `M9.75 11.25${calendarSingleDigits[Number(today)]}`
-    : [...today].map((digit, index) => `M${6.75 + index * 7.5} 11.25${calendarDoubleDigits[Number(digit)]}`).join(" ");
+    ? `M8.25 9.75${calendarSingleDigits[Number(today)]}`
+    : [...today].map((digit, index) => `M${5.25 + index * 9} 9.75${calendarDoubleDigits[Number(digit)]}`).join(" ");
   host.querySelectorAll("[data-calendar-day]").forEach(day => {
     day.setAttribute("data-calendar-day", today);
     day.setAttribute("d", digits);

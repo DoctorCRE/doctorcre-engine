@@ -112,7 +112,7 @@
 .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 88%, var(--ring-on-state)), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 10%, transparent); }
 .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-1) 45%, var(--ring-on-state)), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 21%, transparent); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px var(--ring); }
-:root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
+:root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 9.5%, transparent); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-1) 45%, var(--ring-on-state)), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 16%, transparent); }
 .home-focus-host .v2-pane-actions:not(:has(button, a)) { display: none; }
 
@@ -139,18 +139,18 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-outreach label { display: grid; gap: var(--space-1); color: var(--fg-2); }
 .home-outreach textarea { resize: vertical; padding-block: var(--space-2); }
 .home-outreach-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 5.2%, var(--bg-sheet)); }
-:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 4.5%, var(--bg-sheet)); }
-.home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 82%, var(--bg-sheet)); }
-:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 82%, var(--bg-sheet)); }
-.home-move-list .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 82%, var(--bg-sheet)); color: var(--fg-1); }
-:root:not([data-theme="light"]) .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 11%, var(--bg-sheet)); box-shadow: none; }
+.home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 7%, var(--bg-sheet)); }
+:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 6.2%, var(--bg-sheet)); }
+.home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 10.5%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 48%, var(--bg-sheet)); }
+:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 10.5%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 52%, var(--bg-sheet)); }
+.home-move-list .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 84%, var(--bg-sheet)); color: var(--fg-1); }
+:root:not([data-theme="light"]) .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 12.5%, var(--bg-sheet)); box-shadow: none; }
 :root:not([data-theme="light"]) .home-move-list .home-move-row[aria-pressed="true"] .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 14%, var(--bg-sheet)); box-shadow: none; }
-:root:not([data-theme="light"]) .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 19%, var(--bg-sheet)); box-shadow: none; }
-:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] { background-color: color-mix(in srgb, var(--fg-1) 7%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 82%, var(--bg-sheet)); }
-:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 9.5%, var(--bg-sheet)); box-shadow: none; }
-:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 12%, var(--bg-sheet)); box-shadow: none; }
-:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 19%, var(--bg-sheet)); box-shadow: none; }
+:root:not([data-theme="light"]) .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 17%, var(--bg-sheet)); box-shadow: none; }
+:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] { background-color: color-mix(in srgb, var(--fg-1) 8.2%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px var(--ring); }
+:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 11.5%, var(--bg-sheet)); box-shadow: none; }
+:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 14%, var(--bg-sheet)); box-shadow: none; }
+:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: color-mix(in srgb, var(--fg-1) 16.5%, var(--bg-sheet)); box-shadow: none; }
 .home-move-row .v2-row-title {
   line-height: var(--leading-body);
   text-wrap: pretty;
@@ -247,6 +247,9 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-today-row[data-ended] > summary { color: var(--fg-3); }
 .home-today-row[data-ended] > summary .v2-row-title { font-weight: var(--font-weight-regular); }
 .home-today-row[data-ended] > summary .home-today-time { color: var(--fg-3); }
+.home-today-row[data-ended] > summary > .home-today-chevron { color: color-mix(in srgb, var(--fg-3) 55%, var(--bg-sheet)); }
+.home-today-row[data-ended]:is([open]) > summary > .home-today-chevron,
+.home-today-row[data-ended] > summary:is(:hover, :focus-visible) > .home-today-chevron { color: var(--fg-2); }
 .home-today-row > :is(p, a) { margin: var(--space-1) var(--space-1) var(--space-2); }
 .home-now-line {
   display: flex;
