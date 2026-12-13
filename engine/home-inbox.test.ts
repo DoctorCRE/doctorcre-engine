@@ -189,6 +189,13 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			('${lead}', 'client', null);
 		insert into deal (id, name, owner_user_id) values ('${dashboardDeal}', 'Example Dashboard Deal', '${viewer}');
 		insert into deal_party (deal_id, party_id, role) values ('${dashboardDeal}', '${lead}', 'client');
+		insert into phase (slug, label) values ('touring', 'Touring');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dashboardDeal}', '2026-01-02', 'touring');
+		insert into commission (deal_id, expected) values ('${dashboardDeal}', 18500.25), ('${deal}', 42000);
+		insert into space_need (id, deal_id, name, created_at, min_sf, max_sf) values
+			('00000000-0000-4000-8000-000000000001', '${dashboardDeal}', 'Earlier tie', '2026-01-01', 1500, 2500),
+			('00000000-0000-4000-8000-000000000002', '${dashboardDeal}', 'Selected range', '2026-01-01', 2000.5, null),
+			('00000000-0000-4000-8000-000000000003', '${dashboardDeal}', 'Unspecified size', '2026-01-02', null, null);
 		with day as (select (now() at time zone 'America/Chicago')::date as today)
 		insert into next_step (id, owner_party_id, deal_id, party_id, what, due_on, hold_until, item_title, source_ref, resolution, done_at)
 		select v.id::uuid, '${viewer}', v.deal_id::uuid, v.party_id::uuid,
@@ -319,7 +326,28 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 		new Set([open, dueToday, vendorStep, buildingTask, checklist]),
 	);
 	assert.deepEqual(new Set(split.inbox?.keys()), new Set([review, feedback]));
+	const stakes = {
+		deal_phase: "Touring",
+		estimated_fee: 18500.25,
+		target_size_min_sf: 2000.5,
+		target_size_max_sf: null,
+	};
+	assert.partialDeepStrictEqual(split.reminders.get(open), stakes);
+	assert.partialDeepStrictEqual(split.reminders.get(checklist), {
+		estimated_fee: 42000,
+	});
+	assert.partialDeepStrictEqual(split.waiting.get(held), {
+		deal_phase: null,
+		estimated_fee: null,
+		target_size_min_sf: null,
+		target_size_max_sf: null,
+	});
+	assert.equal(
+		Object.hasOwn(split.reminders.get(vendorStep) ?? {}, "estimated_fee"),
+		false,
+	);
 	assert.partialDeepStrictEqual(split.inbox?.get(review), {
+		...stakes,
 		item_id: `next_action:${reviewedStep}`,
 		kind_label: "Task",
 		tile: "inbox",
@@ -327,7 +355,10 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 	assert.ok(
 		[...split.reminders.values()].every((card) => card.tile === "reminders"),
 	);
-	assert.deepEqual([...split.waiting.values()], [...waiting.values()]);
+	assert.deepEqual(
+		[...split.waiting.values()],
+		[{ ...waiting.get(held), task_category: "Deals", contact: null }],
+	);
 	const merged = await read();
 	assert.equal(
 		merged.reminders.size,
@@ -349,6 +380,36 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 	assert.partialDeepStrictEqual(snoozed.waiting.get(reviewedStep), {
 		waiting_reason: "Snoozed",
 		tile: "inbox",
+	});
+});
+
+test("a call step names the matching relationship role only in its caption", async (t) => {
+	const { db, request } = await homeFixture(t);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party_role (party_id, role) values ('${contact}', 'vendor'); commit;`);
+	const response = await request(
+		user,
+		`${path}?view=dashboard&contract=home-inbox.v6`,
+		{ method: "GET" },
+		reader,
+	);
+	const result: unknown = await response.json();
+	assert.ok(
+		isArguments(result) &&
+			isArguments(result.reminders) &&
+			Array.isArray(result.reminders.items),
+	);
+	const card = result.reminders.items
+		.filter(isArguments)
+		.find((item) => item.source_id === followUp);
+	assert.match(String(card?.why), /Call with Vendor yesterday\./);
+	assert.partialDeepStrictEqual(card?.source_activity, {
+		contact: "Dr. Example",
+		quote: "Please send the floor plan.",
 	});
 });
 
@@ -430,6 +491,7 @@ test("v6 Home lists the partner's ten most overdue quiet leads and vendors with 
 	assert.partialDeepStrictEqual(quiet.slice(0, 2), [
 		{
 			subject_type: "vendor",
+			contact: { kind: "company", name: "Example Quiet Vendor" },
 			party_id: vendor,
 			name: "Example Quiet Vendor",
 			owner: user.user,
@@ -459,7 +521,11 @@ test("v6 Home lists the partner's ten most overdue quiet leads and vendors with 
 	);
 });
 
-test("dashboard shows each copy of a follow-up once and keeps distinct steps apart", async () => {
+test("dashboard shows each copy of a follow-up once and keeps distinct steps apart", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	const viewer = randomUUID();
 	const [maya, sam, lee, pat, otherPat, kim, ana, gus] = Array.from(
 		{ length: 8 },
@@ -562,7 +628,7 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 		});
 	assert.partialDeepStrictEqual(cards.get(visitLead), {
 		title: "Follow up on the Nov 3 meeting",
-		why: "Send the site plan. From meeting. Asked for the site plan.",
+		why: "Send the site plan. Asked for the site plan. Meeting on Nov 3.",
 	});
 	assert.deepEqual(
 		new Set(covers(visitLead)),
@@ -583,6 +649,10 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 });
 
 test("copies share a card only in one Home state and on one record whatever their origin", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	const { db, request } = await homeFixture(t);
 	const viewer = randomUUID();
 	const dee = randomUUID();
@@ -690,7 +760,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 	const [lunchLead] = [deeStep, eveStep].toSorted();
 	assert.partialDeepStrictEqual(card(lunchLead), {
 		title: "Follow up on the Nov 5 meeting",
-		why: "Lunch. From meeting. Raised in the meeting.",
+		why: "Lunch. Raised in the meeting. Meeting on Nov 5.",
 	});
 	assert.deepEqual(covers(lunchLead), new Set([deeStep, eveStep]));
 	for (const single of [fayStep, gilStep, halStep, ivyStep, plainStep])
@@ -819,14 +889,18 @@ test("A long lease reminder keeps both the event and the saved instruction", asy
 	});
 });
 
-test("a call follow-up appears once with its call, deal and evidence", async () => {
+test("a call follow-up appears once with its call, deal and evidence", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	const item = (await inbox()).get(followUp);
 	assert.ok(item);
 	assert.equal(Object.hasOwn(item, "source_ref"), false);
 	assert.partialDeepStrictEqual(item, {
 		item_id: `capture_post_call_action:${followUp}`,
 		title: "Call about suite",
-		why: "Call Dr. Example about the second-floor suite. Call — Dr. Example, Nov 17, 2026. Please send the floor plan.",
+		why: "Call Dr. Example about the second-floor suite. Please send the floor plan. Call with Dr. Example yesterday.",
 		primary_action: "Mark done",
 		kind_label: "Call follow-up",
 		section: "inbox",
@@ -845,10 +919,14 @@ test("a call follow-up appears once with its call, deal and evidence", async () 
 	});
 });
 
-test("a step created by a suggestion keeps the meeting source", async () => {
+test("a step created by a suggestion keeps the meeting source", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
 	assert.partialDeepStrictEqual((await inbox()).get(proposal), {
 		title: "Check renewal dates on Thursday, Nov 5, 2026",
-		why: "From meeting. The meeting started at Nov 5, 2026, 7:00 PM.",
+		why: "The meeting started at Nov 5, 2026, 7:00 PM. Meeting yesterday.",
 		source_activity: { kind: "meeting", id: meeting },
 	});
 });
@@ -1230,6 +1308,7 @@ test("covered Home names the other partner and exposes only exact ordinary share
 			('${firstDeal}', 'Example First Deal', '${partnerB}'),
 			('${secondDeal}', 'Example Second Deal', '${partnerB}'),
 			('${thirdDeal}', 'Example Third Deal', '${partnerB}');
+		insert into commission (deal_id, expected) values ('${firstDeal}', 24000);
 		insert into activity (id, kind, happened_at) values
 			('${meeting}', 'meeting', '2026-01-02T12:00Z'),
 			('${call}', 'call', '2026-01-02T12:00Z'),
@@ -1350,6 +1429,10 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	assert.partialDeepStrictEqual(await exactResult.json(), {
 		action_id: ordinary,
 		covers: [exact],
+		deal_phase: null,
+		estimated_fee: 24000,
+		target_size_min_sf: null,
+		target_size_max_sf: null,
 	});
 	for (const route of [
 		`home/cards/capture_post_call_action:${followUp}?cover=other`,
@@ -1644,13 +1727,15 @@ test("v6 Home includes a warm reply until that partner logs follow-up", async (t
 	assert.partialDeepStrictEqual(await read(), [
 		{
 			enrollment_id: enrollment,
+			contact: { kind: "person", name: "Dr. Example" },
 			party_id: contact,
 			open_url: `/leads/${contact}`,
 		},
 	]);
 	await db.query(`
 		begin;
-		set local engine.job = 'lead_outreach';
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
 		with contact as (
 			insert into activity (kind, happened_at, from_party_id, summary)
 			values ('note', now(), '${owner}', 'Followed up') returning id
@@ -1660,4 +1745,80 @@ test("v6 Home includes a warm reply until that partner logs follow-up", async (t
 		commit;
 	`);
 	assert.deepEqual(await read(), []);
+});
+
+test("Your Moves keeps ordinary vendor steps visible without assuming outreach", async (t) => {
+	const { db, request } = await homeFixture(t);
+	const person = randomUUID();
+	const company = randomUUID();
+	const hunt = randomUUID();
+	const lunch = randomUUID();
+	const dealHunt = randomUUID();
+	const action = formerlyHidden;
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${person}', 'person', 'Alex Rivera'), ('${company}', 'company', 'Example Advisors');
+		insert into party_company (person_id, company_id) values
+			('${person}', '${company}'), ('${contact}', '${company}');
+		update party set how_found = 'referral' where id in ('${company}', '${contact}');
+		insert into party_role (party_id, role) values
+			('${company}', 'vendor'), ('${company}', 'client'), ('${contact}', 'client');
+		update next_step set what = 'Review lead paint', hold_until = null where id = '${held}';
+		insert into next_step (id, party_id, owner_party_id, what) values
+			('${hunt}', '${person}', '${owner}', 'First contact with a vendor. Do not start vendor hunt.'),
+			('${lunch}', '${company}', '${owner}', 'Do not schedule lunch');
+		update next_step set what = 'Check the lease. Confirm the revised term with the team.' where id = '${action}';
+		update next_step set call_contact_party_id = '${person}', item_title = null,
+			what = 'Send parking study to landlord. Confirm receipt tomorrow.' where id = '${followUp}';
+		insert into next_step (id, deal_id, owner_party_id, what, item_title, source_ref, call_activity_id, call_evidence_quote)
+			values ('${dealHunt}', '${deal}', '${owner}', 'Do not start vendor hunt', 'Find a surveyor', 'vendor_hunt_2',
+				'${call}', 'Check the survey requirements.');
+		commit;`);
+	const response = await request(
+		user,
+		`${path}?view=dashboard&contract=home-inbox.v6`,
+		{ method: "GET" },
+		reader,
+	);
+	assert.equal(response.status, 200);
+	const result: unknown = await response.json();
+	assert.ok(
+		isArguments(result) &&
+			isArguments(result.reminders) &&
+			Array.isArray(result.reminders.items),
+	);
+	const cards = result.reminders.items.filter(isArguments);
+	const card = (id: string) => cards.find((row) => row.action_id === id);
+	assert.equal(cards.filter((row) => row.action_id === hunt).length, 1);
+	assert.partialDeepStrictEqual(card(hunt), {
+		task_category: "Task",
+		title: "First contact with a vendor",
+		contact: null,
+	});
+	assert.match(String(card(hunt)?.why), /Do not start vendor hunt/);
+	assert.partialDeepStrictEqual(card(lunch), {
+		task_category: "Task",
+		title: "Do not schedule lunch",
+		contact: null,
+	});
+	assert.partialDeepStrictEqual(card(held), {
+		task_category: "Clients",
+		title: "Review lead paint",
+		contact: null,
+	});
+	assert.equal(card(action)?.task_category, "Deals");
+	assert.equal(card(action)?.title, "Check the lease");
+	assert.match(String(card(action)?.why), /Confirm the revised term/);
+	assert.partialDeepStrictEqual(card(followUp), {
+		task_category: "Deals",
+		title: "Send parking study to landlord",
+		context_label: "Example Dental, Springfield",
+		contact: null,
+	});
+	assert.match(String(card(followUp)?.why), /Confirm receipt tomorrow/);
+	assert.partialDeepStrictEqual(card(dealHunt), {
+		task_category: "Deals",
+		contact: null,
+	});
 });

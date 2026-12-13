@@ -158,6 +158,18 @@ const STEP_CHANGED = [
 	"repeat_cadence",
 ] as const;
 
+const needsStrictVersion = (body: JsonObject) =>
+	body.require_open === true || body.undo_move === true;
+
+function isStepChange(
+	request: Fitted<typeof STEP_CHANGES>,
+): request is StepChangeRequest {
+	return (
+		(!needsStrictVersion(request) || request.strict_version === true) &&
+		!(request.step_items && request.item_bullets)
+	);
+}
+
 const isResolution: Check<"done" | "cancelled"> = (
 	value,
 ): value is "done" | "cancelled" => value === "done" || value === "cancelled";
@@ -559,12 +571,6 @@ async function changeStep(
 		step_items,
 		...fields
 	} = request;
-	if (step_items && item_bullets)
-		throw new SaveRefusal(
-			new Refusal(400, "invalid_field_value", {
-				fields: ["step_items", "item_bullets"],
-			}),
-		);
 	if (step_items && !stamp.user)
 		throw new SaveRefusal(new Refusal(403, "user_decides"));
 	const step = await lockStepForLifecycle(tx, next_step_id);
@@ -1264,13 +1270,17 @@ export const nextSteps = new Hono<NextSaveEnv>()
 				const request = fit(
 					body,
 					STEP_CHANGES,
-					body.require_open === true || body.undo_move === true
+					needsStrictVersion(body)
 						? ["idempotency_key", "seen_change_id", "strict_version"]
 						: ["idempotency_key", "seen_change_id"],
 					STEP_CHANGED,
 				);
-				if (request instanceof Refusal || request.step_items === undefined)
-					return request;
+				if (request instanceof Refusal) return request;
+				if (!isStepChange(request))
+					return new Refusal(400, "invalid_field_value", {
+						fields: ["step_items", "item_bullets"],
+					});
+				if (!request.step_items) return request;
 				return {
 					...request,
 					step_items: request.step_items.map((item) =>

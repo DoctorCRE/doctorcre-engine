@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { HeldInvoiceSelection, HeldInvoices } from "../../../shared/invoices.ts";
 import { mountDateInput } from "./date-input.ts";
-import { docQuestionDraft } from "./device-text.ts";
 import { type Child as DomChild, dom } from "./dom.ts";
 import { refreshWhileVisible } from "./visible-refresh.ts";
 
@@ -491,7 +490,7 @@ const skillDate = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago"
 /** The client portal skill on the Client portal and Tours tabs; the Command Center types the deal's other asks. */
 export function mountDealSkills(
   website: HTMLElement[],
-  { dealId, actor }: { dealId: string; actor: () => string | null | undefined },
+  dealId: string,
   hasWebsite: () => boolean,
   request: (path: string, init: RequestInit) => Promise<Response>,
 ) {
@@ -499,8 +498,9 @@ export function mountDealSkills(
   const { signal } = lifetime;
   const live = new URLSearchParams(location.search).get("mode") === "live";
   const chatHref = (chat: string) => `/doc-chats?chat=${chat}${live ? "&mode=live" : ""}`;
+  const prompt = new URLSearchParams({ question: WEBSITE_PROMPT });
   const askHref = (skill: string) =>
-    `/doc-chats?deal=${encodeURIComponent(dealId)}&skill=${skill}${live ? "&mode=live" : ""}`;
+    `/doc-chats?deal=${encodeURIComponent(dealId)}&skill=${skill}${live ? "&mode=live" : ""}#${prompt}`;
   const skills = (["client_website"] as const).map((skill) => {
     const path = `/api/engine/doc/skill-sessions/deal/${dealId}/${skill}`;
     const rows = website.map((host) => {
@@ -529,7 +529,7 @@ export function mountDealSkills(
       // An open chat continues where it stopped; otherwise the request waits typed in a new chat.
       const next = chat
         ? el("a", { class: "btn", href: chatHref(chat) }, status ? [action, " · ", status] : action)
-        : el("a", { class: "btn", href: askHref(skill), "data-prefill-skill": skill }, action);
+        : el("a", { class: "btn", href: askHref(skill) }, action);
       const fragment = document.createDocumentFragment();
       fragment.append(next);
       if (fragment.isEqualNode(rendered ?? null)) return;
@@ -564,17 +564,6 @@ export function mountDealSkills(
       render();
     }
 
-    for (const row of rows)
-      row.addEventListener(
-        "click",
-        (event) => {
-          // Ask Doc keeps a new chat's typed question under its linked record, so the request waits for Enter.
-          const partner = actor();
-          if (partner && event.target instanceof Element && event.target.closest("[data-prefill-skill]"))
-            docQuestionDraft(partner, dealId).write(WEBSITE_PROMPT);
-        },
-        { signal },
-      );
     render();
     return { refresh, working: () => session?.state === "working" };
   });

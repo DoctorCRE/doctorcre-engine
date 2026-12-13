@@ -316,6 +316,36 @@ test("Doc skill turns preserve document chips on retry and keep later turns chip
 	assert.deepEqual((await claim(mac)).turn.context, skill);
 });
 
+test("Doc skill turns carry the partner's playbook choice and reject anything else", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Playbook Choice Deal");
+	const skill = { ...deal.ref, skill: "compare_lois" };
+	const { conversation_id } = await send(
+		`/skill-sessions/deal/${deal.ref.id}/compare_lois`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	const choice = { item_id: randomUUID(), version: 2 };
+	const ask = (context: unknown) => ({
+		...question,
+		idempotency_key: randomUUID(),
+		conversation_id,
+		context,
+	});
+	const { turn } = await send(
+		"/turns",
+		202,
+		ask({ ...skill, playbook_choice: choice }),
+	);
+	assert.deepEqual(turn.context, { ...skill, playbook_choice: choice });
+	for (const playbook_choice of [
+		{ ...choice, title: "Example title" },
+		{ ...choice, version: 0 },
+		{ ...choice, item_id: "not-a-uuid" },
+	])
+		await send("/turns", 400, ask({ ...skill, playbook_choice }));
+});
+
 test("Catch me up saves a private sourced tour, binds each ask, and offers Rewrite on new deal activity", async (t) => {
 	const deal = await sharedDeal("Example Call Prep Clinic");
 	const differentDeal = await sharedDeal();
@@ -1363,6 +1393,7 @@ for (const captureFirst of [true, false]) {
 				...docEmailValues,
 			}),
 		);
+		const playbook_choice = { item_id: randomUUID(), version: 1 };
 		await send("/turns", 202, {
 			idempotency_key: randomUUID(),
 			conversation_id,
@@ -1370,6 +1401,7 @@ for (const captureFirst of [true, false]) {
 			context: {
 				...deal.ref,
 				skill: "requirement_email",
+				playbook_choice,
 				email_revision: {
 					draft_id: id,
 					version: edited.version,
@@ -1379,6 +1411,7 @@ for (const captureFirst of [true, false]) {
 		});
 		const revision = await claim(credential);
 		assert.partialDeepStrictEqual(revision.turn.context, {
+			playbook_choice,
 			email_revision: { ...docEmailValues },
 		});
 		const revisedSubject = "Revised subject";

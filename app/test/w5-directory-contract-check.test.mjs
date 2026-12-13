@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chosenRelationships, clientTile, clientTiles, echoesQuery, filterChips, holdsWholeList, isPracticeTile, listRequestUrl, practiceTileAnswer, practiceTileTypes, practiceTypeTile, relationshipCounts, relationshipValid, sameQuery, showsClientTiles, showsVendorTiles, tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, parseViewState, vendorTiles, viewHref } from '../js/workspace-business-model.js';
+import { chosenRelationships, clientTile, clientTiles, echoesQuery, filterChips, holdsWholeList, isPracticeTile, listRequestUrl, practiceTileAnswer, practiceTileTypes, practiceTypeTile, relationshipCounts, relationshipValid, sameQuery, showsClientTiles, showsVendorTiles, splitClientTiles, tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, parseViewState, vendorsInSeveralCategories, vendorTileMix, vendorTiles, viewHref } from '../js/workspace-business-model.js';
 import { clientTileGroupOf } from '../../shared/directory.ts';
 import { directoryFixture } from './fixtures/vendor-directory.synthetic.mjs';
 
@@ -86,7 +86,8 @@ test('Quiet vendors is a filter on the same vendor list that a second press remo
 import { readFileSync } from 'node:fs';
 import { openDom } from './jsdom-harness.mjs';
 import * as model from '../js/workspace-business-model.js';
-import { activityCopy } from '../js/record-activity-model.js';
+import { isEmailActivity, recentDay } from '../src/ui/plain-activity.ts';
+import { activityCopy, vendorActivity } from '../js/record-activity-model.js';
 import { BUSINESS_TIME_ZONE } from '../js/business-date.js';
 import { relationshipMark } from '../src/ui/relationship-shapes.ts';
 import { phoneLabel, withoutRecordCodes } from '../js/visual-system.js';
@@ -122,7 +123,7 @@ const page = readFileSync(new URL('../business.html', import.meta.url), 'utf8');
 function setup(dataset, locale = 'en-US') {
   const dom = openDom(page, { url: `https://example.test/${dataset}`, runScripts: 'outside-only' });
   const { window } = dom;
-  Object.assign(window, model, { activityCopy, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, relationshipMark, createDom, sameChildren, phoneLabel, withoutRecordCodes, linkedRecordNodes, privateSession, TOUCH_LAYOUT, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
+  Object.assign(window, model, { activityCopy, vendorActivity, isEmailActivity, recentDay, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, relationshipMark, createDom, sameChildren, phoneLabel, withoutRecordCodes, linkedRecordNodes, privateSession, TOUCH_LAYOUT, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
   // The icon helper draws into the global document, which here is the page's.
   window.icon = (name) => { globalThis.document = window.document; try { return icon(name); } finally { delete globalThis.document; } };
   window.matchMedia = () => Object.assign(new window.EventTarget(), { matches: false });
@@ -214,11 +215,11 @@ for (const dataset of ['clients', 'vendors']) {
       app.view.record = { status: 'ready', payload };
       app.view.activity = { id: payload.record.id, result: { state: 'ready', rows: [{ what: 'Synthetic conversation', when: row.updated_at, kind: 'activity' }] } };
       app.renderRecordPanel();
-      assert.match(document.querySelector('.activity-when').textContent, /\b(?:AM|PM)\b/);
+      assert.match(document.querySelector('#recordActivity time').title, /\b(?:AM|PM)\b/);
       if (dataset === 'vendors') {
-        assert.match([...document.querySelectorAll('.relationship-metric strong')].at(-1).textContent, /\b(?:AM|PM)\b/);
+        assert.match(document.querySelector('.relationship-metric time').title, /\b(?:AM|PM)\b/);
         // Conversations is the card's first list, ahead of the introductions' dates.
-        assert.match(document.querySelector('.network-list time').textContent, /\b(?:AM|PM)\b/);
+        assert.match(document.querySelector('.network-list time').title, /\b(?:AM|PM)\b/);
       }
       assert.equal(app.formatMoment('invalid'), 'an unknown time');
     });
@@ -246,7 +247,8 @@ test('Vendors show recorded facts and keep names, phones and notes readable', ()
   assert.doesNotMatch(document.querySelector('#recordBody').textContent, /CARR|Relationship level|Proven/);
 });
 
-test('Vendor contact dates keep their calendar day while timestamps use Central', () => {
+test('Vendor contact dates keep their calendar day while timestamps use Central', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T18:00:00Z') });
   const { document, app, row, payload } = setup('vendors');
   row.relationship.last_contacted_at = payload.record.relationship.last_contacted_at = '2026-03-08';
   document.querySelector('#recordList').replaceChildren(app.rowHtml('vendors', row, row.id));
@@ -254,7 +256,7 @@ test('Vendor contact dates keep their calendar day while timestamps use Central'
   app.view.recordId = payload.record.id;
   app.view.record = { status: 'ready', payload };
   app.renderRecordPanel();
-  assert.equal(document.querySelector('.relationship-metric:last-child strong').textContent, 'Mar 8, 2026');
+  assert.equal(document.querySelector('.relationship-metric:last-child strong').textContent, 'yesterday');
   assert.match(app.formatMoment('2026-03-08T00:00:00Z'), /^Mar 7, 2026.*6:00 PM$/);
   const originalZone = process.env.TZ;
   try {
@@ -351,7 +353,8 @@ test('Vendor conversations hide import provenance and retain partner words', () 
 });
 
 
-test('A provenance-only conversation shows its date alone', () => {
+test('A provenance-only conversation shows its date alone', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T18:00:00Z') });
   const { document, app, payload } = setup('vendors');
   payload.record.relationship.introductions = [];
   payload.record.relationship.recent_entries = [{id:'empty', summary:'(recovered from the 2026-07-25 mailbox sweep)', detail:'(recovered from the 2026-07-25 mailbox sweep)', when:'2026-03-02T12:00:00Z'}];
@@ -361,7 +364,7 @@ test('A provenance-only conversation shows its date alone', () => {
   const entry = document.querySelector('.network-list li');
   assert.equal(entry.querySelector('.note-summary'), null);
   assert.equal(entry.querySelector('details'), null);
-  assert.match(entry.textContent, /Mar 2, 2026/);
+  assert.equal(entry.textContent, 'on Mar 2');
 });
 
 test('A vendor category answers whole, in relationship order, and its relationship filter stays in the browser', () => {
@@ -528,6 +531,27 @@ test("The tiles lead with All vendors, list categories with vendors by name and 
   assert.equal(vendorTiles({ ...summary, no_category: counts(0) }).at(-1)?.key, "lender", "no empty No category tile");
 });
 
+test("Vendor tiles keep all four stages in place and show only held counts above zero", () => {
+  assert.deepEqual(vendorTileMix({ avoid: 1, prospective: 3, parked: 0, core: 2, building: 0, not_rated: 5 }), {
+    pipeline: [
+      { key: "core", n: 2 },
+      { key: "established", n: 0 },
+      { key: "building", n: 0 },
+      { key: "prospective", n: 3 },
+    ],
+    held: [{ key: "not_rated", n: 5 }, { key: "avoid", n: 1 }],
+  });
+  assert.deepEqual(vendorTileMix({ parked: 2 }).held, [{ key: "parked", n: 2 }]);
+});
+
+test("Vendor categories overlap only when memberships plus uncategorized vendors exceed All vendors", () => {
+  const summary = { all: { count: 49 }, no_category: { count: 0 }, categories: [{ count: 24 }, { count: 27 }] };
+  assert.equal(vendorsInSeveralCategories(summary), true);
+  summary.categories[1].count = 25;
+  assert.equal(vendorsInSeveralCategories(summary), false);
+  assert.equal(vendorsInSeveralCategories({ ...summary, no_category: { count: 1 } }), true);
+});
+
 const clients = (search) => parseViewState("/clients", search)?.query ?? assert.fail("a clients address");
 const mix = (total, open_deal = 0, past_client = 0) => ({ total, open_deal, past_client, no_deal_yet: total - open_deal - past_client });
 
@@ -558,6 +582,7 @@ test("National accounts reads every account location, and the engine never hears
   assert.equal(filterChips(national).length, 0, "the scope bar names the tile, so no chip repeats it");
   const [counted, locations] = tilesRequestUrls(clients("?owner=dell")).map((url) => new URL(url, "http://demo.example").searchParams);
   assert.equal(counted.get("tiles"), "true");
+  assert.equal(counted.get("sort"), "recent");
   assert.equal(counted.get("owner"), "dell");
   assert.equal(counted.has("national_account"), false);
   assert.equal(locations.get("national_account"), "any", "the second read counts national account locations by practice type");
@@ -610,7 +635,7 @@ test("Client tiles lead with All, give each kind of practice less its national a
   assert.deepEqual(
     clientTiles(counts).map(({ key, label, count, mix, place }) => [key, label, count, mix, place]),
     [
-      ["all", "All", 40, { open_deal: 6, past_client: 10, no_deal_yet: 24 }, { all: "true" }],
+      ["all", "All clients", 40, { open_deal: 6, past_client: 10, no_deal_yet: 24 }, { all: "true" }],
       ["chiropractic", "Chiropractic", 0, { open_deal: 0, past_client: 0, no_deal_yet: 0 }, { tile: "chiropractic" }],
       ["dental", "Dental", 11, { open_deal: 2, past_client: 4, no_deal_yet: 5 }, { tile: "dental" }],
       ["medical", "Medical", 9, { open_deal: 1, past_client: 3, no_deal_yet: 5 }, { tile: "medical" }],
@@ -622,6 +647,47 @@ test("Client tiles lead with All, give each kind of practice less its national a
   );
   assert.deepEqual(practiceTileTypes(counts, "dental"), ["Dental", "Orthodontics"]);
   assert.deepEqual(practiceTileTypes(counts, "wellness"), []);
+});
+
+test("Client tiles split populated categories before empty ones while keeping All first", () => {
+  const counts = {
+    all: mix(40, 6, 10),
+    national_accounts: { accounts: 2, ...mix(7, 2, 1) },
+    practice_types: [
+      { practice_type: "Dental", ...mix(14, 3, 4) },
+      { practice_type: "Orthodontics", ...mix(2, 0, 1) },
+      { practice_type: "Dermatology", ...mix(5, 1, 1) },
+      { practice_type: "Primary care", ...mix(6, 1, 2) },
+      { practice_type: "Veterinary", ...mix(4, 1, 0) },
+      { practice_type: "Other", ...mix(3) },
+    ],
+    not_set: mix(6),
+    national: {
+      all: mix(7, 2, 1),
+      national_accounts: { accounts: 2, ...mix(7, 2, 1) },
+      practice_types: [{ practice_type: "Dental", ...mix(5, 1, 1) }, { practice_type: "Primary care", ...mix(2, 1, 0) }],
+      not_set: mix(0),
+    },
+  };
+  const split = splitClientTiles(clientTiles(counts));
+  assert.deepEqual(split.populated.map(({ key }) => key), ["all", "dental", "medical", "veterinary", "national"]);
+  assert.deepEqual(split.empty.map(({ key }) => key), ["chiropractic", "wellness", "optometry"]);
+
+  const zero = {
+    all: mix(0),
+    national_accounts: { accounts: 0, ...mix(0) },
+    practice_types: [],
+    not_set: mix(0),
+    national: {
+      all: mix(0),
+      national_accounts: { accounts: 0, ...mix(0) },
+      practice_types: [],
+      not_set: mix(0),
+    },
+  };
+  const allZero = splitClientTiles(clientTiles(zero));
+  assert.deepEqual(allZero.populated.map(({ key }) => key), ["all"]);
+  assert.deepEqual(allZero.empty.map(({ key }) => key), ["chiropractic", "dental", "medical", "wellness", "veterinary", "optometry", "national"]);
 });
 
 test("A practice tile answers whole: its clients only, by name, as one list", () => {

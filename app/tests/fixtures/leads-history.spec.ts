@@ -57,6 +57,7 @@ async function openLead(page: Page) {
 }
 
 test("refresh keeps the older rows when new correspondence shifts the pages", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-10-20T17:00:00Z"));
   const board = { ...workspace(), leads: [lead(1)] };
   let notes = "Synthetic initial lead plans";
   let from = 1;
@@ -91,7 +92,13 @@ test("refresh keeps the older rows when new correspondence shifts the pages", as
 
   await expect(drawer.getByText(notes, { exact: true })).toBeVisible();
   await expect(page.locator("#leadBoard")).toHaveAttribute("aria-busy", "false");
-  await expect(drawer.locator(".correspondence > li > p")).toHaveText(correspondence.map((entry) => entry.summary));
+  await expect(drawer.locator(".correspondence > li > p")).toHaveText([
+    "Synthetic correspondence 0 on Oct 6",
+    "Synthetic correspondence 1 on Oct 5",
+    "Synthetic correspondence 2 on Oct 4",
+    "Synthetic correspondence 3 on Oct 3",
+    "Synthetic correspondence 4 on Oct 2",
+  ]);
   await expect(drawer.getByText("Showing 5 of 5 captured entries.")).toBeVisible();
   await expect(more).toHaveCount(0);
 });

@@ -1,4 +1,6 @@
 import { type RawBuilder, sql } from "kysely";
+import type { QuietFollowUp } from "../../shared/leads.ts";
+import { emailTopic } from "../plain-activity.ts";
 
 export const openPartySteps = (partyId?: RawBuilder<unknown>) =>
 	sql`select n.id, n.party_id, n.due_on from next_step n
@@ -27,6 +29,17 @@ export const lastContactSummary = (partyId: RawBuilder<unknown>) =>
 	where link.party_id = ${partyId} and a.kind in ('email', 'call', 'meeting')
 	order by a.happened_at desc, a.id desc
 	limit 1`;
+
+export function contactSummary(
+	row: Pick<
+		Required<QuietFollowUp>,
+		"last_contact_kind" | "last_contact_summary"
+	>,
+) {
+	return row.last_contact_kind === "email"
+		? emailTopic(row.last_contact_summary, []) || null
+		: row.last_contact_summary;
+}
 
 export const chicagoDay = (at: RawBuilder<unknown>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;

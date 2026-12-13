@@ -6,6 +6,8 @@ import {
   leaseAttempt,
   leaseCommand,
   leaseDraft,
+  reviewEligible,
+  saveRefusal,
 } from "../src/ui/deal-lease-review-data.ts";
 
 const documentId = "00000000-0000-4000-8000-000000000001";
@@ -82,4 +84,53 @@ test("a retry reuses the lease command key until the terms or predecessor change
   const next = JSON.parse(leaseAttempt(rebased.command, attempt).body);
   assert.notEqual(next.idempotency_key, JSON.parse(attempt.body).idempotency_key);
   assert.equal(next.base_version, 1);
+});
+
+const extractionId = "00000000-0000-4000-8000-000000000004";
+
+test("a saved lease prefills its own values, keeps the file's evidence apart and pins the reviewed file", () => {
+  const observed = candidate({ status: "resolved", property_id: propertyId, suite_ids: [suiteId] });
+  const saved = candidateResponse.parse({
+    ...observed,
+    candidate: {
+      ...observed.candidate,
+      terms: {
+        ...observed.candidate.terms,
+        rent_per_sf_yr: { status: "found", value: "26.50", citations: [] },
+        rent_days_after_delivery: missing,
+      },
+      options: [],
+    },
+    observed: observed.candidate,
+    target: { status: "resolved", property_id: propertyId, suite_ids: [] },
+    base_version: 3,
+    extraction_id: extractionId,
+    coverage: "complete",
+  });
+  const draft = leaseDraft(saved);
+  assert.equal(draft.terms.rent_per_sf_yr, "26.50");
+  assert.equal(draft.terms.rent_days_after_delivery, "");
+  assert.deepEqual(draft.suiteIds, []);
+  assert.deepEqual(draft.options, []);
+  assert.equal(saved.observed?.terms.rent_per_sf_yr.status, "contradictory");
+  assert.equal(saved.observed?.options[0]?.number, 2);
+  const result = leaseCommand(draft, saved.base_version ?? null, documentId, saved.extraction_id);
+  assert.ok(result.command);
+  assert.equal(result.command.base_version, 3);
+  assert.equal(result.command.extraction_id, extractionId);
+  assert.ok(reviewEligible(saved));
+  assert.deepEqual(saveRefusal.parse({ error: "target_changed", hint: "Example" }), { error: "target_changed" });
+});
+
+test("incomplete text blocks the save and an older Engine response still reviews without a pinned file", () => {
+  const older = candidate({ status: "resolved", property_id: propertyId, suite_ids: [suiteId] });
+  assert.equal(older.observed, undefined);
+  assert.equal(older.base_version, undefined);
+  assert.ok(reviewEligible(older));
+  const command = leaseCommand(leaseDraft(older), null, documentId, older.extraction_id);
+  assert.ok(command.command);
+  assert.equal("extraction_id" in command.command, false);
+  for (const coverage of ["partial", "no_text", "unavailable"] as const)
+    assert.equal(reviewEligible({ ...older, coverage }), false, coverage);
+  assert.ok(reviewEligible({ ...older, coverage: "unknown" }));
 });

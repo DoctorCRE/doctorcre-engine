@@ -139,10 +139,11 @@ export function fixtureProbe(options: Options = {}) {
     rejectReady(error ?? Error("acquisition closed"));
     rejectStarted(error ?? Error("acquisition closed"));
     kill("SIGTERM");
+    // The server's own five-second stop timer starts after SIGTERM. Allow time to reap it and report exit.
     cleanupTimer = setTimeout(() => {
       kill("SIGKILL");
       failure = Error(`cleanup watchdog expired: ${failure?.message ?? "close"}`);
-    }, 5000);
+    }, 10000);
     return closed;
   }
   const parentAbort = () => {

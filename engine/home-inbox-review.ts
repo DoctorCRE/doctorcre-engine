@@ -35,7 +35,8 @@ import {
 	savedEmailTitle,
 } from "./home-email-title.ts";
 import {
-	homeDate,
+	type HomeActivity,
+	homeContactLabel,
 	homeDisplayText,
 	homeStepText,
 	homeWhy,
@@ -43,7 +44,8 @@ import {
 import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
 import { callSuggestionCurrentStep } from "./open-step.ts";
-import { replacedDraftReason } from "./reply-drafts.ts";
+import { activityDay, activityWhen, emailTopic } from "./plain-activity.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 
 type ReviewRow = {
 	id: string;
@@ -780,9 +782,10 @@ function reviewCard(
 function conversationReviewText(
 	suggestion: Suggestion,
 	kind: "Call" | "Meeting",
+	activity: HomeActivity,
 ) {
-	const contact = homeDisplayText(suggestion.contact_name);
-	const date = suggestion.source_at ? homeDate(suggestion.source_at) : null;
+	const contact = homeContactLabel(suggestion.contact_name, activity);
+	const when = activityWhen(suggestion.source_at, activity.today);
 	const proposed = homeDisplayText(suggestion.suggestion_title);
 	const evidence =
 		homeDisplayText(suggestion.evidence) ||
@@ -795,8 +798,8 @@ function conversationReviewText(
 			homeDisplayText(suggestion.decision_label),
 		),
 		why: homeWhy(
-			date ? `${kind}${contact ? ` with ${contact}` : ""} on ${date}` : null,
 			evidence || proposed || "Source details unavailable",
+			when ? `${kind}${contact ? ` with ${contact}` : ""} ${when}` : null,
 			proposed &&
 				evidence &&
 				evidence.replace(/\.$/, "") !== proposed.replace(/\.$/, "")
@@ -842,17 +845,26 @@ function shortEmailExcerpt(evidence: string | null) {
 }
 
 function emailRequest(email: EmailContext) {
-	const summary = homeDisplayText(email.email_summary);
-	return {
-		summary,
-		quote: summary ? "" : shortEmailExcerpt(email.email_quote),
-	};
+	return (
+		homeDisplayText(emailTopic(email.email_summary, [])) ||
+		shortEmailExcerpt(email.email_quote)
+	);
 }
 
-function receivedEmail(source: string, receivedAt: string | null) {
-	return receivedAt && Number.isFinite(Date.parse(receivedAt))
-		? `${source} received on ${homeDate(receivedAt)}`
-		: source;
+function receivedEmail(
+	email: EmailContext,
+	request: string,
+	activity: HomeActivity,
+) {
+	const sender = homeContactLabel(email.email_sender, activity);
+	const from =
+		sender && !request.startsWith(`${sender} `) ? ` from ${sender}` : "";
+	const at = email.email_at;
+	const when =
+		at && Number.isFinite(Date.parse(at))
+			? activityWhen(at, activity.today)
+			: "";
+	return [`Email${from}`, when].filter(Boolean).join(" ");
 }
 
 const emailActions = {
@@ -866,17 +878,21 @@ const emailActions = {
 	log_call: "Review call note",
 } as const;
 
-function emailSuggestionText(suggestion: Suggestion & ReviewMark) {
-	const sender = homeDisplayText(suggestion.email_sender);
+function emailSuggestionText(
+	suggestion: Suggestion & ReviewMark,
+	activity: HomeActivity,
+) {
 	const target = homeDisplayText(suggestion.context_label);
 	const destination = homeDisplayText(suggestion.decision_label);
 	const proposed = homeStepText(suggestion.suggestion_title ?? "");
-	const evidence = suggestion.email_quote
-		? ""
-		: homeDisplayText(suggestion.evidence);
-	const { summary, quote } = emailRequest(suggestion);
-	const request = summary || quote;
-	const source = sender ? `Email from ${sender}` : "Email";
+	const evidence =
+		suggestion.email_quote || suggestion.kind === "next_step"
+			? ""
+			: homeDisplayText(emailTopic(suggestion.evidence, []));
+	const request =
+		emailRequest(suggestion) ||
+		evidence ||
+		homeDisplayText(emailTopic(suggestion.email_subject, []));
 	const choices = filingChoices(suggestion.filing_scope);
 	const action =
 		choices.length > 1
@@ -897,8 +913,9 @@ function emailSuggestionText(suggestion: Suggestion & ReviewMark) {
 	return {
 		title: filingReview ? filingReviewTitle : emailSuggestionTitle(suggestion),
 		why: homeWhy(
-			request || receivedEmail(source, suggestion.email_at),
-			suggestion.kind !== "next_step" && evidence !== request ? evidence : null,
+			request,
+			receivedEmail(suggestion, request, activity),
+			evidence !== request ? evidence : null,
 			details || (request ? null : action),
 			count > 1 ? `${count} decisions to review` : null,
 		),
@@ -951,19 +968,22 @@ function deliveryWhy(reason: string | null) {
 	}
 }
 
-function draftReviewText(draft: Draft & ReviewMark, dashboard: boolean) {
+function draftReviewText(
+	draft: Draft & ReviewMark,
+	dashboard: boolean,
+	activity: HomeActivity,
+) {
 	const status =
 		draft.status === "sent" && !draft.sent_confirmed
 			? "approved"
 			: draft.status;
 	const sender = homeDisplayText(draft.email_sender);
 	const target = draft.deal_id ? homeDisplayText(draft.context_label) : "";
-	const source = sender ? `Email from ${sender}` : "Email";
-	const { summary, quote } = emailRequest(draft);
-	const request = summary || quote;
+	const request = emailRequest(draft);
 	const decisions = dashboard ? (draft.suggestions?.length ?? 0) : 0;
 	const why = homeWhy(
-		request || receivedEmail(source, draft.email_at),
+		request,
+		receivedEmail(draft, request, activity),
 		!request && draft.status === "pending" ? "Review the drafted reply" : null,
 		decisions > 1 ? `${decisions} decisions to review` : null,
 	);
@@ -998,6 +1018,10 @@ export async function readHomeReviewCards(
 	at?: string,
 	released?: readonly ReleasedAttentionItem[],
 	requireMailbox = false,
+	activity: HomeActivity = {
+		today: activityDay(at ?? new Date().toISOString()),
+		contacts: [],
+	},
 ) {
 	const emailActivityIds =
 		scope?.kind === "email_sources" ? scope.activityIds : undefined;
@@ -1075,7 +1099,7 @@ export async function readHomeReviewCards(
 							: "needs_attention",
 				draft.sent_confirmed ? draft.sent_at : null,
 			),
-			...draftReviewText(draft, dashboard),
+			...draftReviewText(draft, dashboard, activity),
 			late_target:
 				draft.late_target &&
 				!!draft.suggestions &&
@@ -1128,8 +1152,12 @@ export async function readHomeReviewCards(
 						`${suggestion.activity_kind}:${suggestion.activity_id ?? suggestion.id}`,
 				}),
 				...(call || meeting
-					? conversationReviewText(suggestion, call ? "Call" : "Meeting")
-					: emailSuggestionText(suggestion)),
+					? conversationReviewText(
+							suggestion,
+							call ? "Call" : "Meeting",
+							activity,
+						)
+					: emailSuggestionText(suggestion, activity)),
 				kind_label: call ? "Call" : "Suggestion",
 				deal_id: null,
 				due_on: suggestion.due_on,

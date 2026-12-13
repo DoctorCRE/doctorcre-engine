@@ -22,8 +22,8 @@ import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
 import { asText, type Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
-import { readCalendarDateWarnings } from "./date-warnings.ts";
-import { selectOpenDeals } from "./next-read.ts";
+import { currentDateSource } from "./date-review.ts";
+import { readCalendarDateWarnings, selectDateDeals } from "./date-warnings.ts";
 
 const labels = new Map([
 	["loi_expiry", "LOI expiry"],
@@ -87,8 +87,11 @@ export async function readNextCalendarDates(
 		.executeTakeFirst();
 	if (!viewer?.is_account_partner)
 		return new Refusal(403, "AUTHORIZATION_REFUSED");
-	// The open-deal view estimates one row, so joining it per date loops once per deal.
+	// Collect eligible IDs once. Joining deal_state directly loops over dates once per deal.
 	const rows = await db
+		.with("date_deals", () =>
+			selectDateDeals(db).select(["d.id", "state.cohort"]),
+		)
 		.selectFrom("critical_date as cd")
 		.innerJoin("deal as d", "d.id", "cd.deal_id")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
@@ -99,11 +102,6 @@ export async function readNextCalendarDates(
 			"owner.slug as owner",
 			"cd.kind",
 		])
-		.where(
-			"cd.deal_id",
-			"=",
-			sql<string>`any(array(${selectOpenDeals(db, { activeOnly: true }).select("d.id")}))`,
-		)
 		.select((eb) => [
 			eb.lit(false).as("movable"),
 			asText(eb.ref("cd.due_on")).as("due_on"),
@@ -116,6 +114,15 @@ export async function readNextCalendarDates(
 				.as("status"),
 		])
 		.where("cd.status", "in", ["open", "proposed"])
+		.where(
+			"cd.deal_id",
+			"=",
+			sql<string>`any(case when cd.status = 'open'
+				then array(select id from date_deals)
+				else array(select id from date_deals where cohort = 'open')
+			end)`,
+		)
+		.where(sql<boolean>`(cd.status = 'open' or ${currentDateSource})`)
 		.distinct()
 		.orderBy("due_on")
 		.orderBy("cd.id")
@@ -127,6 +134,11 @@ export async function readNextCalendarDates(
 	};
 }
 
+const hasClientRole = sql<boolean>`exists (
+	select from party_role r where r.party_id = s.party_id and r.role = 'client'
+)`;
+const clientUrl = (partyId: string) => `/clients?record=${partyId}`;
+
 type CalendarStep = Parameters<typeof stepRecordUrl>[0] &
 	HomeStepTarget & {
 		what: string;
@@ -135,6 +147,7 @@ type CalendarStep = Parameters<typeof stepRecordUrl>[0] &
 		owner: string;
 		record_id: string;
 		change_id: string;
+		has_client_role: boolean;
 		has_lead_role: boolean;
 		due_on: string;
 		display_on: string;
@@ -144,7 +157,8 @@ type CalendarStep = Parameters<typeof stepRecordUrl>[0] &
 function recordKind(step: CalendarStep) {
 	if (step.deal_id) return "deal";
 	if (step.property_id) return "building";
-	return step.has_vendor_role ? "vendor" : "lead";
+	if (step.has_vendor_role) return "vendor";
+	return step.has_client_role ? "client" : "lead";
 }
 
 async function readCalendarSteps(db: Transaction<DB>, now: string) {
@@ -155,6 +169,7 @@ async function readCalendarSteps(db: Transaction<DB>, now: string) {
 		with step_rows as materialized (
 			select s.id, s.what, s.item_title, u.slug as owner, s.deal_id, s.party_id, s.property_id,
 				coalesce(s.deal_id, s.party_id, s.property_id) as record_id,
+				${hasClientRole} as has_client_role,
 				exists (select from party_role r where r.party_id = s.party_id and r.role = 'lead') as has_lead_role,
 				${stepTargetFields(db, today)}, s.due_on::text as due_on,
 				greatest(s.due_on, ${today})::text as display_on,
@@ -196,9 +211,11 @@ async function readCalendarSteps(db: Transaction<DB>, now: string) {
 			display_on: step.display_on,
 			days_late: step.days_late,
 			open_url:
-				record_kind === "lead" && !step.prospect
-					? `/leads?lead=${step.record_id}`
-					: stepRecordUrl(step),
+				record_kind === "client"
+					? clientUrl(step.record_id)
+					: record_kind === "lead" && !step.prospect
+						? `/leads?lead=${step.record_id}`
+						: stepRecordUrl(step),
 		};
 	});
 }
@@ -324,11 +341,13 @@ async function readListRows(
 	{ owner, group, limit, cursor, source }: ListInput,
 	today: string,
 ) {
-	const criticalDates = selectOpenDeals(db, { activeOnly: true })
+	const criticalDates = selectDateDeals(db)
 		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.where("cd.status", "=", "open")
-		.where(sql<boolean>`isfinite(cd.due_on) and cd.due_on >= ${today}::date`)
+		.where(
+			sql<boolean>`isfinite(cd.due_on) and (state.cohort = 'closed_won' or cd.due_on >= ${today}::date)`,
+		)
 		.select([
 			sql<string>`'critical_date'`.as("source_kind"),
 			"cd.id",
@@ -358,8 +377,8 @@ async function readListRows(
 				case when s.deal_id is not null then 'deal'
 					when s.property_id is not null then 'building'
 					when exists (select from party_role r where r.party_id = s.party_id and r.role = 'vendor') then 'vendor'
+					when ${hasClientRole} then 'client'
 					when exists (select from party_role r where r.party_id = s.party_id and r.role = 'lead') then 'lead'
-					when exists (select from client c where c.party_id = s.party_id) then 'client'
 					else 'party' end as record_kind
 			from next_step s
 			left join app_user u on u.id = s.owner_party_id
@@ -394,7 +413,7 @@ function listDestination(
 				? dealStepUrl(record_id, id)
 				: `/deals?deal=${record_id}`,
 		lead: `/leads?lead=${record_id}`,
-		client: `/clients?record=${record_id}`,
+		client: clientUrl(record_id),
 		vendor: `/vendors?record=${record_id}`,
 		party: `/relationships?node=party:${record_id}&step=${id}`,
 		building: null,

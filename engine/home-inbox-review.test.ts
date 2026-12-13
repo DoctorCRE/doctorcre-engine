@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, type TestContext, test } from "node:test";
 import { senderLabel } from "./home-email-thread.ts";
 import { emailSuggestionTitle } from "./home-email-title.ts";
 import { nextPartnerRead } from "./next-connection.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
@@ -99,7 +100,7 @@ beforeEach(async () => {
 			('${call}', 'call', '2026-01-03T02:00Z', '${knownContact}'), ('${meeting}', 'meeting', '2026-01-03T12:00Z', null);
 		insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');
 		update reply_draft set status = 'dismissed', dismiss_reason = 'I already replied' where id = '${id(23)}';
-	update reply_draft set status = 'dismissed', dismiss_reason = 'Replaced by a newer reply draft in this conversation' where id = '${id(20)}';
+		update reply_draft set status = 'dismissed', dismiss_reason = '${replacedDraftReason}' where id = '${id(20)}';
 		update reply_draft set status = 'approved', to_address = 'pat@example.test', cc_address = 'copy@example.test'
 			where id in ('${id(24)}', '${id(25)}', '${id(26)}');
 		select set_config('engine.job', 'old_system', true);
@@ -139,6 +140,13 @@ after(async () => {
 	await db.query("rollback");
 	await cleanup();
 });
+
+function reviewDay(t: TestContext) {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-01-08T18:00:00Z"),
+	});
+}
 
 async function inbox(user = "partner_a") {
 	const response = await request(
@@ -244,11 +252,7 @@ test("the v6 dashboard answers every reply draft, suggestion and call review in 
 
 test("linked reviews show only the recorded disposition once finished", async () => {
 	for (const [item_id, state, reason] of [
-		[
-			`reply_draft:${id(20)}`,
-			"replaced",
-			"Replaced by a newer reply draft in this conversation",
-		],
+		[`reply_draft:${id(20)}`, "replaced", replacedDraftReason],
 		[`reply_draft:${id(23)}`, "dropped", "I already replied"],
 		[`suggestion:${id(35)}`, "dropped"],
 		[`suggestion:${id(36)}`, "done"],
@@ -501,7 +505,8 @@ test("only a reply to the draft's recipient replaces it, and hides the conversat
 	assert.ok(answered[0] && !("fallback_reply_draft" in answered[0]));
 });
 
-test("Home shows only its partner's active drafts and one per known conversation", async () => {
+test("Home shows only its partner's active drafts and one per known conversation", async (t) => {
+	reviewDay(t);
 	const drafts = (await inbox()).filter(
 		(card) => card.kind_label === "Reply draft" && card.source_state !== "done",
 	);
@@ -517,7 +522,7 @@ test("Home shows only its partner's active drafts and one per known conversation
 			item_id: `reply_draft:${id(21)}`,
 			source_version: "1",
 			title: "Reply to Pat Example about Example Dental",
-			why: "Pat Example asked for tour times at Cedar Suite.",
+			why: "Pat Example asked for tour times at Cedar Suite. Email on Friday.",
 			primary_action: "Review reply",
 			open_url: `/deals?deal=${deal}`,
 			section: "inbox",
@@ -739,7 +744,8 @@ test("A new suggestion keeps the conversation snoozed and unsnooze returns it to
 	assert.equal(stale, 409);
 });
 
-test("Home groups pending suggestions from each email conversation or call and keeps their targets", async () => {
+test("Home groups pending suggestions from each email conversation or call and keeps their targets", async (t) => {
+	reviewDay(t);
 	const suggestions = (await inbox()).filter((card) =>
 		Array.isArray(card.suggestions),
 	);
@@ -763,7 +769,7 @@ test("Home groups pending suggestions from each email conversation or call and k
 			source_type: "capture_session",
 			kind_label: "Call",
 			title: "Follow-up — Example Dental",
-			why: "Call with Known Contact on Jan 2, 2026. Send a budget. 2 decisions to review.",
+			why: "Send a budget. Call with Known Contact on Friday. 2 decisions to review.",
 			primary_action: "Review suggestions",
 			merged_source_ids: [id(34), id(33)],
 			open_url: `/calls?session=${call}`,
@@ -794,7 +800,8 @@ test("Home groups pending suggestions from each email conversation or call and k
 	);
 });
 
-test("Home names the deal and proposed phase even when the meeting proposal has no action text", async () => {
+test("Home names the deal and proposed phase even when the meeting proposal has no action text", async (t) => {
+	reviewDay(t);
 	const proposal = randomUUID();
 	await db.query(`begin; select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${other}', true);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, to_phase)
@@ -804,7 +811,7 @@ test("Home names the deal and proposed phase even when the meeting proposal has 
 		(await inbox("partner_a")).find((card) => card.proposal_id === proposal),
 		{
 			title: "Move Example Dental to Negotiating",
-			why: "Meeting on Jan 3, 2026. We received the LOI. Proposed: Move Example Dental to Negotiating.",
+			why: "We received the LOI. Meeting on Saturday. Proposed: Move Example Dental to Negotiating.",
 			primary_action: "Review suggestions",
 			open_url: `/deals?deal=${deal}`,
 			source_activity: {
@@ -971,7 +978,8 @@ for (const match of [
 	"other_mailbox",
 	"mismatch",
 ]) {
-	test(`Home groups a new sender's filing and lead suggestions by verified mail identity (${match})`, async () => {
+	test(`Home groups a new sender's filing and lead suggestions by verified mail identity (${match})`, async (t) => {
+		reviewDay(t);
 		const user = { user: "partner_a" };
 		const job = { job: "mail_capture", for_user: user.user };
 		const otherMailbox = { ...job, for_user: "partner_b" };
@@ -1147,7 +1155,7 @@ for (const match of [
 					{
 						proposal_id: lead.proposal_id,
 						title: "Add lead — New Sender",
-						why: "Email from New Sender received on Jan 8, 2026. Asked about leasing a suite. Review the possible lead.",
+						why: "Asked about leasing a suite. Email from New Sender today. Review the possible lead.",
 						source_activity: null,
 					},
 				]);
@@ -1579,7 +1587,8 @@ test("A copied email lead suggestion keeps its mailbox and intake reading on Hom
 	});
 });
 
-test("Home shows one pending call log with the proposal to decide", async () => {
+test("Home shows one pending call log with the proposal to decide", async (t) => {
+	reviewDay(t);
 	const user = { user: "partner_b" };
 	const reviewer = other;
 	const callId = id(8);
@@ -1607,7 +1616,7 @@ test("Home shows one pending call log with the proposal to decide", async () => 
 		{
 			item_id: `suggestion:${proposal.proposal_id}`,
 			title: "Call note — Example Dental",
-			why: "Call on Jan 6, 2026. Let's review the example plan. Proposed: Agreed to review the example plan.",
+			why: "Let's review the example plan. Call on Tuesday. Proposed: Agreed to review the example plan.",
 			primary_action: "Review suggestions",
 			proposal_id: proposal.proposal_id,
 			suggestions: [
@@ -1702,13 +1711,14 @@ test("Home uses the copied call log's reviewer when the call has no partner stam
 	}
 });
 
-test("Home uses recorded sender names and matches an unambiguous address", async () => {
+test("Home uses recorded sender names and matches an unambiguous address", async (t) => {
+	reviewDay(t);
 	const filing = (await inbox("partner_b")).find(
 		(card) => card.proposal_id === otherFiling,
 	);
 	assert.partialDeepStrictEqual(filing, {
 		title: "File Pat Example's email",
-		why: "Pat Example asked for tour times at Cedar Suite. Please file this. Suggested deal is Example Second Orthodontics.",
+		why: "Pat Example asked for tour times at Cedar Suite. Email on Friday. Please file this. Suggested deal is Example Second Orthodontics.",
 		primary_action: "Choose deal",
 	});
 });
@@ -1771,7 +1781,8 @@ test("email filing titles use the verified partner sender's first name", async (
 	}
 });
 
-test("Home reads the action title and summary from the exact leading message", async () => {
+test("Home reads the action title and summary from the exact leading message", async (t) => {
+	reviewDay(t);
 	const leading = id(11);
 	await db.query(`insert into email_summary
 		(activity_id, source_activity_id, source_hash, generator_version, status, text, provenance, recorded_at)
@@ -1786,7 +1797,7 @@ test("Home reads the action title and summary from the exact leading message", a
 			),
 			{
 				title: "Confirm the Friday tour with Pat",
-				why: "Pat asked for a Friday tour. 3 decisions to review.",
+				why: "Pat asked for a Friday tour. Email from Pat Example on Friday. 3 decisions to review.",
 				primary_action: "Review reply",
 			},
 		);
@@ -1796,7 +1807,7 @@ test("Home reads the action title and summary from the exact leading message", a
 			),
 			{
 				title: "Confirm the Friday tour with Pat",
-				why: "Pat asked for a Friday tour. Please file this. Suggested deal is Example Second Orthodontics.",
+				why: "Pat asked for a Friday tour. Email from Pat Example on Friday. Please file this. Suggested deal is Example Second Orthodontics.",
 				primary_action: "Choose deal",
 			},
 		);
@@ -1807,13 +1818,14 @@ test("Home reads the action title and summary from the exact leading message", a
 	}
 });
 
-test("Home uses the shortest saved request before signatures and quoted headers", async () => {
+test("Home uses the shortest saved request before signatures and quoted headers", async (t) => {
+	reviewDay(t);
 	const draft = (await inbox("partner_b")).find(
 		(card) => card.reply_draft_id === id(22),
 	);
 	assert.partialDeepStrictEqual(draft, {
 		title: "Reply to Known Contact",
-		why: "Please send the plan.",
+		why: "Please send the plan. Email from Known Contact on Saturday.",
 		primary_action: "Review reply",
 	});
 });
@@ -1823,6 +1835,63 @@ test("Home omits callback numbers from titles built from saved proposal evidence
 		(card) => card.proposal_id === filingWithPhone,
 	);
 	assert.equal(card?.title, "File Pat Example's email");
+});
+
+test("Home uses a unique relationship role on review captions and keeps the original sender in evidence", async (t) => {
+	reviewDay(t);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor');
+		insert into party_role (party_id, role) values ('${knownContact}', 'vendor');
+		insert into next_step (party_id, owner_party_id, what) values
+			('${knownContact}', '${partner}', 'Check availability'),
+			('${knownContact}', '${other}', 'Confirm the timeline');
+		commit;`);
+	const { inbox: cards } = await dashboard("partner_a", "home-inbox.v6");
+	assert.equal(
+		cards?.find((c) => c.proposal_id === id(34))?.why,
+		"Send a budget. Call with Vendor on Friday. 2 decisions to review.",
+	);
+	assert.equal(
+		cards?.find((c) => c.proposal_id === id(32))?.why,
+		"Floor plan. Email from Vendor on Saturday. Proposed follow-up: Check the drawing.",
+	);
+	const { inbox: drafts } = await dashboard("partner_b", "home-inbox.v6");
+	assert.equal(
+		drafts?.find((c) => c.reply_draft_id === id(22))?.why,
+		"Please send the plan. Email from Vendor on Saturday.",
+	);
+	const opened = await request({ user: "partner_a" }, `proposals/${id(32)}`, {
+		method: "GET",
+	});
+	assert.partialDeepStrictEqual(await opened.json(), {
+		source_activity: { sender_name: "Known Contact", body: quotedRequest },
+	});
+});
+
+test("a suggestion shortens a reply subject but opens the original message", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-01-04T06:00Z"),
+	});
+	const subject = "Re: Fwd: LOI timing";
+	await db.query(`begin; set local engine.job = 'old_system';
+		update email set subject = '${subject}' where activity_id = '${id(12)}'; commit;`);
+	const step = (await inbox()).find((card) => card.proposal_id === id(32));
+	assert.equal(
+		step?.why,
+		"LOI timing. Email from Known Contact yesterday. Proposed follow-up: Check the drawing.",
+	);
+	const opened = await request({ user: "partner_a" }, `proposals/${id(32)}`, {
+		method: "GET",
+	});
+	assert.partialDeepStrictEqual(await opened.json(), {
+		source_activity: {
+			subject,
+			body: quotedRequest,
+			sender_name: "Known Contact",
+			happened_at: "2026-01-04T00:00:00.000Z",
+		},
+	});
 });
 
 test("Home supplies the exact sender and subject for unfiled deal choices", async () => {
@@ -1844,26 +1913,29 @@ test("Home supplies the exact sender and subject for unfiled deal choices", asyn
 	});
 });
 
-test("Home keeps a confirmed tour date from the saved excerpt without a summary", async () => {
+test("Home keeps a confirmed tour date from the saved excerpt without a summary", async (t) => {
+	reviewDay(t);
 	const card = (await inbox("evidence-reviewer")).find(
 		(card) => card.reply_draft_id === tourReply,
 	);
 	assert.partialDeepStrictEqual(card, {
 		title: "Reply to Known Contact",
-		why: "November 8 works for the tour.",
+		why: "November 8 works for the tour. Email from Known Contact on Saturday.",
 	});
 });
 
-test("Home explains a proposed follow-up when the email summary is unavailable", async () => {
+test("Home explains a proposed follow-up when the email summary is unavailable", async (t) => {
+	reviewDay(t);
 	const step = (await inbox()).find((card) => card.proposal_id === id(32));
 	assert.partialDeepStrictEqual(step, {
 		title: "Follow-up — Example Dental",
-		why: "Email from Known Contact received on Jan 3, 2026. Proposed follow-up: Check the drawing.",
+		why: "Floor plan. Email from Known Contact on Saturday. Proposed follow-up: Check the drawing.",
 		primary_action: "Review follow-up",
 	});
 });
 
-test("a proposed follow-up keeps copied sender wording in the evidence", async () => {
+test("a proposed follow-up keeps copied sender wording in the evidence", async (t) => {
+	reviewDay(t);
 	const proposal = id(32);
 	async function setWording(what: string) {
 		await db.query(
@@ -1883,7 +1955,7 @@ test("a proposed follow-up keeps copied sender wording in the evidence", async (
 			);
 			assert.partialDeepStrictEqual(step, {
 				title: "Follow-up — Example Dental",
-				why: `Email from Known Contact received on Jan 3, 2026. Proposed follow-up: ${wording}.`,
+				why: `Floor plan. Email from Known Contact on Saturday. Proposed follow-up: ${wording}.`,
 			});
 		}
 	} finally {
@@ -1891,7 +1963,8 @@ test("a proposed follow-up keeps copied sender wording in the evidence", async (
 	}
 });
 
-test("Home names the proposed phase, lead and lead stage for email decisions", async () => {
+test("Home names the proposed phase, lead and lead stage for email decisions", async (t) => {
+	reviewDay(t);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${other}', true);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, to_phase)
@@ -1906,7 +1979,7 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 			cards.find((card) => card.proposal_id === id(63)),
 			{
 				title: "Move Example Dental to Negotiating",
-				why: "Email from Pat Example received on Jan 4, 2026. The LOI arrived. Proposed phase is Negotiating. 2 decisions to review.",
+				why: "The LOI arrived. Email from Pat Example on Sunday. Proposed phase is Negotiating. 2 decisions to review.",
 				primary_action: "Review phase change",
 			},
 		);
@@ -1921,7 +1994,7 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 			cards.find((card) => card.proposal_id === id(65)),
 			{
 				title: "Move Example Partner to Qualified",
-				why: "Email from Pat Example received on Jan 6, 2026. Confirmed their plans. Proposed lead stage is Qualified.",
+				why: "Confirmed their plans. Email from Pat Example on Tuesday. Proposed lead stage is Qualified.",
 				primary_action: "Review lead stage",
 			},
 		);
@@ -2278,7 +2351,8 @@ test("Mail priorities ranks inbound work once per Outlook conversation and opens
 	);
 });
 
-test("Home falls back to suggestions and keeps delivery feedback on their card", async () => {
+test("Home falls back to suggestions and keeps delivery feedback on their card", async (t) => {
+	reviewDay(t);
 	const user = { user: "partner_b" };
 	const reviewer = other;
 	const draft = id(58);
@@ -2327,13 +2401,13 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 	assert.ok(typeof beforeCard?.card_id === "string");
 	assert.partialDeepStrictEqual(await unkeyed(), {
 		item_id: `reply_draft:${declinedDraft}`,
-		why: "Email from Pat Example received on Jan 4, 2026. Review the drafted reply.",
+		why: "Email from Pat Example on Sunday. Review the drafted reply.",
 		suggestions: [{ id: id(62) }],
 	});
 	assert.partialDeepStrictEqual(await thread(), {
 		item_id: `reply_draft:${draft}`,
 		title: "Reply to Pat Example about Example Dental",
-		why: "Pat Example asked for tour times at Cedar Suite.",
+		why: "Pat Example asked for tour times at Cedar Suite. Email on Friday.",
 		primary_action: "Review reply",
 		due_on: "2026-01-09",
 		suggestions: [{ id: id(60) }, { id: id(61) }, { id: otherFiling }],
@@ -2369,7 +2443,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 	assert.partialDeepStrictEqual(await thread(), {
 		item_id: `suggestion:${id(60)}`,
 		title: "Follow-up — Example Dental",
-		why: "Sam Example requested the floor plan before the tour. Proposed follow-up: Send the plan. 3 decisions to review.",
+		why: "Sam Example requested the floor plan before the tour. Email on Jan 1. Proposed follow-up: Send the plan. 3 decisions to review.",
 		primary_action: "Review follow-up",
 		due_on: "2026-01-09",
 		source_activity: {
@@ -2422,7 +2496,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 	);
 	assert.partialDeepStrictEqual(filing, {
 		title: "File Pat Example's email",
-		why: "Pat Example asked for tour times at Cedar Suite. Review the suite. 2 decisions to review.",
+		why: "Pat Example asked for tour times at Cedar Suite. Email on Friday. Review the suite. 2 decisions to review.",
 		primary_action: "Choose deal",
 	});
 });

@@ -19,10 +19,12 @@ flowchart LR
   center --- n1
   n2["Deals (area)"]
   center --- n2
-  n3["Tour stop"]
+  n3["Offers (area)"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Tour stop"]
   center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
 ```
 
 ### Tour stop
@@ -48,6 +50,7 @@ flowchart LR
 
 | From table and columns                                                              | To table and columns                                                |
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| [deal_mail_change](next.deal_mail_change.md) (`tour_plan_id`)                       | [tour_plan](next.tour_plan.md) (`id`)                               |
 | [portal_tour_revision](next.portal_tour_revision.md) (`tour_plan_id`)               | [tour_plan](next.tour_plan.md) (`id`)                               |
 | [tour_plan](next.tour_plan.md) (`completed_activity_id`, `completed_activity_kind`) | [activity](next.activity.md) (`id`, `kind`)                         |
 | [tour_plan](next.tour_plan.md) (`completed_activity_id`, `deal_id`)                 | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`) |
@@ -65,7 +68,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Client portal](viewpoint-client-portal.md) (1) · [Deals](viewpoint-deals.md) (1) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6)
+[Activity](viewpoint-activity.md) (2) · [Client portal](viewpoint-client-portal.md) (1) · [Deals](viewpoint-deals.md) (1) · [Offers](viewpoint-offers.md) (1) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6)
 
 ## Tables
 

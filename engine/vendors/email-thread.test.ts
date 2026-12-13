@@ -70,6 +70,7 @@ test("both ways of filing open a vendor's full mailbox thread beyond the latest 
 		const response = await request(joe, path(vendor, email), {});
 		assert.equal(response.status, 200);
 		assert.deepEqual(await response.json(), {
+			subject: email === inbound ? "Survey" : "Re: Survey",
 			thread: [
 				{
 					activity_id: inbound,
@@ -100,6 +101,7 @@ test("a partner with the source in their mailbox sees only their copies", async 
 	const response = await request(dell, path(vendor, inbound), {});
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), {
+		subject: "Survey",
 		thread: [
 			{
 				activity_id: inbound,

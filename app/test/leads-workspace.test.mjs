@@ -155,7 +155,7 @@ test('a remounted workspace reveals territory without starting the disposed work
 });
 test('board renders five bounded lanes, no duplicate ranking, names and owners; filter-only archive',async()=>{
  const s=await setup();try{assert.equal(s.d.querySelectorAll('[data-stage]').length,5);assert.equal(s.d.querySelectorAll('.hot-row').length,0);assert.equal(s.d.querySelectorAll('.lead-card').length,9);
- assert.match(s.d.getElementById('searchUpdated').textContent,/Oct 1/);assert.equal(s.d.querySelector('.lead-card [data-claim]').textContent,'Claim');assert.equal(s.d.querySelector('[data-stage="qualified"] .lead-card .v2-tag').textContent,'Unclaimed');assert.equal(s.d.querySelector('.lead-card .party-id'),null);assert.match(s.d.querySelector('.stage-column[data-stage="opportunity"]').textContent,/Opportunity/);assert.equal(s.d.querySelector('.lead-card .auto-move'),null);
+ assert.match(s.d.getElementById('searchUpdated').textContent,/Oct 1/);assert.equal(s.d.querySelector('.lead-card [data-claim]').textContent,'Claim');assert.equal(s.d.querySelector('[data-stage="qualified"] .lead-card [data-claim]').textContent,'Claim');assert.equal(s.d.querySelector('.lead-card .party-id'),null);assert.match(s.d.querySelector('.stage-column[data-stage="opportunity"]').textContent,/Opportunity/);assert.equal(s.d.querySelector('.lead-card .auto-move'),null);
  const select=s.d.getElementById('stageFilter');select.value='archived';select.dispatchEvent(new s.w.Event('change'));assert.equal(s.d.querySelectorAll('.lead-card').length,0,'one stage reads as a list');assert.equal(s.d.querySelectorAll('.lead-row').length,1);
  }finally{s.close()}
 });
@@ -1028,7 +1028,8 @@ test('Chicago timestamps retain the business day and date-only move evidence nev
   s.client.getLeadDetail=async row=>({detail:detail(row)});
   await s.app.readDetail(id(1));assert.match(s.d.querySelector('.auto-move').textContent,/Oct 24/);
   s.client.getLeadDetail=async()=>({detail:{...detail(s.board.leads[0]),correspondence:[{id:'demo-evening',kind:'email_in',occurred_at:'2026-01-24T01:00:00Z',summary:'Demo winter correspondence'}]}});
-  await s.app.readDetail(id(1));assert.match(s.d.querySelector('.correspondence time').textContent,/Jan 23, 7:00 PM/);
+  await s.app.readDetail(id(1));assert.equal(s.d.querySelector('.correspondence time').textContent,'on Jan 23');
+  assert.match(s.d.querySelector('.correspondence details time').textContent,/Jan 23, 7:00 PM/);
  }finally{s.close();}
 });
 
@@ -1223,6 +1224,7 @@ test('Doc results and exact job links appear only in their own lead drawer', asy
  t.after(s.close);
  for (const [index, lead] of [first, second].entries()) {
   await s.app.readDetail(lead.id);
+  assert.equal(s.d.querySelector('#leadPaneDoc > a').getAttribute('href'), `/doc-chats?lead=${lead.party_id}`);
   const results = s.d.querySelector('[aria-label="Doc results"]');
   assert.ok(results);
   assert.match(results.textContent, new RegExp(saved[index].text));
@@ -1232,6 +1234,29 @@ test('Doc results and exact job links appear only in their own lead drawer', asy
  }
  await s.app.readDetail(neighbor.id);
  assert.equal(s.d.querySelector('[aria-label="Doc results"]'), null);
+});
+
+test('card source splits specialty and place while inquiry offers stay whole', async t => {
+  const board = workspace();
+  board.leads[0].specialty = 'Dental';
+  board.leads[0].city = 'Pensacola';
+  board.leads[0].state = 'FL';
+  board.leads[1].inquiry = { offer_label: 'Lease review guide', paid: true };
+  const s = await setup({ getWorkspace: async () => structuredClone(board) });
+  t.after(s.close);
+  const marketSource = s.d.querySelector(`[data-lead-id="${id(1)}"] .lead-source[id]`);
+  assert.ok(marketSource);
+  assert.deepEqual(
+    [...marketSource.children].map(node => node.className),
+    ['lead-specialty', 'lead-place'],
+  );
+  assert.equal(marketSource.querySelector('.lead-specialty').textContent, 'Dental');
+  assert.equal(marketSource.querySelector('.lead-place').textContent, 'Pensacola, FL');
+  assert.equal(marketSource.textContent, 'Dental Pensacola, FL');
+  const inquirySource = s.d.querySelector(`[data-lead-id="${id(2)}"] .lead-source[id]`);
+  assert.ok(inquirySource);
+  assert.equal(inquirySource.querySelector('.lead-place'), null);
+  assert.equal(inquirySource.textContent, 'Lease review guide · Paid');
 });
 
 for (const width of [390, 1440])
@@ -1254,3 +1279,22 @@ for (const width of [390, 1440])
    await row(id(130)).getByText("Confirmed sent", { exact: true }).waitFor({ timeout: 3000 });
    assert.equal(await row(id(133)).getByText("Confirmed sent", { exact: true }).count(), 0);
   });
+
+test('lead correspondence leads with the topic and keeps the original in Details', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.setFixedTime(new Date('2026-10-03T14:00:00Z'));
+  const entry = { id: id(610), kind: 'email', occurred_at: '2026-10-02T04:59:00Z',
+    summary: 'Email from Casey Example: Re: Fwd: TI allowance', detail: 'Can we discuss the TI allowance?' };
+  await routeLeads(page, { getDetail: row => ({ ...detail(row), correspondence: [entry] }) });
+  await page.goto(`http://localhost/leads?lead=${id(1)}`);
+  const item = page.locator(`.correspondence li:has(details[data-entry-key="${entry.id}"])`);
+  assert.equal(await item.locator(':scope > p').textContent(), 'TI allowance from Casey Example on Thursday');
+  assert.doesNotMatch(await item.innerText(), /Re:|Fwd:/);
+  const details = item.locator('details');
+  await details.locator('summary').click();
+  assert.ok((await details.innerText()).includes(entry.summary));
+  assert.equal(await details.locator('time').getAttribute('datetime'), entry.occurred_at);
+  assert.equal(await details.locator('.original-entry').textContent(), entry.detail);
+});

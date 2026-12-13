@@ -31,6 +31,88 @@
 .deal-tour-plans p { margin: 0; }
 .deal-tour-plans .tour-empty { color: var(--fg-2); }
 
+/* Embedded deal tours library list */
+#workspace-tours .deal-tours:not(.deal-tour-plans) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: start; gap: var(--space-2) var(--space-3); min-width: 0; }
+#workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { grid-column: 1; display: flex; align-items: center; min-block-size: var(--touch); margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+#workspace-tours .deal-tours:not(.deal-tour-plans) > p { grid-column: 1 / -1; margin: 0; color: var(--fg-2); }
+#workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding-inline-end: calc(var(--touch) + var(--space-3)); }
+#workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions > .btn-quiet { padding-inline: var(--space-2); border: 1px solid var(--line-2); color: var(--fg-2); }
+#workspace-tours .deal-tours:not(.deal-tour-plans) > [aria-live] { grid-column: 1 / -1; min-width: 0; }
+#workspace-tours .deal-tour-list { display: grid; margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--line-1); }
+#workspace-tours .deal-tour-list > li {
+  display: flex;
+  align-items: center;
+  margin-block: 0;
+  padding-block: var(--space-1);
+  border-block-end: 1px solid var(--line-1);
+}
+#workspace-tours .deal-tour-list > li > .deal-tour-open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-1);
+  border-radius: var(--radius-2);
+  color: var(--fg-1);
+  font-weight: var(--font-weight-strong);
+  text-align: start;
+}
+#workspace-tours .deal-tour-main { display: grid; gap: 4px; min-width: 0; flex: 1 1 auto; }
+#workspace-tours .deal-tour-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-2); min-width: 0; }
+#workspace-tours .deal-tour-name { min-width: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); overflow-wrap: anywhere; }
+#workspace-tours .deal-tour-meta { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
+#workspace-tours .deal-tour-date {
+  flex: none;
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+#workspace-tours .deal-tour-summary {
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-small);
+}
+#workspace-tours .deal-tour-stop {
+  display: inline-block;
+  max-inline-size: 100%;
+}
+#workspace-tours .deal-tour-status {
+  flex: none;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-round);
+  background: var(--fill);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+#workspace-tours .deal-tour-status[data-status="scheduled"] {
+  border-color: color-mix(in srgb, var(--info) 44%, var(--line-2));
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  color: var(--info-ink);
+}
+#workspace-tours .deal-tour-status[data-status="completed"] {
+  border-color: color-mix(in srgb, var(--ok) 44%, var(--line-2));
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok-ink);
+}
+#workspace-tours .deal-tour-chevron {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--fg-3);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-regular);
+  line-height: 1;
+}
+@media (hover: hover) {
+  #workspace-tours .deal-tour-list > li > .deal-tour-open:hover { background: var(--bg-raised); }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open:hover .deal-tour-chevron { color: var(--fg-1); }
+}
+
 /* A planned tour is one row; an opened one is marked at its start and shows its stops, notes and actions under it. */
 .tour-plan-list .tour-plan { border-block-end: 1px solid var(--line-1); }
 .tour-plan > summary {
@@ -68,6 +150,14 @@
 .deal-past-tours > ul > li:last-child { border-block-end: 0; }
 .deal-past-tours h4 { margin: 0 0 var(--space-1); font-size: var(--font-size-body); }
 .deal-past-tours ol { margin: 0; padding-inline-start: var(--space-4); color: var(--fg-2); }
+
+.tour-debrief { margin-block-start: var(--space-2); overflow-wrap: anywhere; }
+.tour-debrief > div { display: grid; justify-items: start; gap: var(--space-2); }
+.tour-debrief ol { width: 100%; }
+.tour-debrief li { padding-block: var(--space-2); border-block-start: 1px solid var(--line-1); }
+.tour-debrief li > * { margin-block-start: var(--space-1); }
+.tour-debrief strong { color: var(--fg-1); }
+.tour-debrief [role="status"]:empty { display: none; }
 
 /* The tour being planned: numbered stops, each with its move and remove buttons on the same line. */
 #workspace-tours .tour-editor .tour-fields { max-inline-size: none; }
@@ -113,15 +203,21 @@
   #workspace-tours { --tours-ground: var(--bg-sheet); }
   .app-layout-main:has(#workspace-tours:not([hidden]) > #dealToursContent) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-tours:not([hidden]) > #dealToursContent) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: calc(var(--space-2) + 1px); inset-inline-end: var(--space-2); block-size: 48px; }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: var(--space-2); inset-inline-end: 0; inline-size: auto; block-size: 48px; gap: 0; color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button { min-inline-size: 24px; inline-size: 24px; color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button:is(:hover, :focus-visible) { color: var(--fg-1); }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) { row-gap: 0; }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { box-sizing: border-box; block-size: 47px; min-block-size: 47px; }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child time { position: static; order: 1; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions { padding-inline-end: 10.5rem; }
   #panelBody > #workspace-tours:not([hidden]):has(> #dealToursContent) {
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
     margin: 0;
-    border: 1px solid var(--line-1);
-    border-radius: var(--radius-3);
+    border: 0;
+    border-radius: 0;
     background: var(--bg-sheet);
     overflow: clip;
   }
@@ -130,13 +226,25 @@
   #workspace-tours > #dealToursContent {
     flex: 1;
     min-height: 0;
-    padding: var(--space-2) var(--space-3);
+    padding: 0 0 var(--space-2);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > [aria-live] { border-block-start: 1px solid var(--line-1); }
+  #workspace-tours .deal-tour-list { max-inline-size: 52rem; padding-block-start: var(--space-1); border-block-start: 0; }
+  #workspace-tours .deal-tour-list > li { padding-block: 4px; }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-3); row-gap: 4px; padding: var(--space-2) 0; }
+  #workspace-tours .deal-tour-main,
+  #workspace-tours .deal-tour-heading { display: contents; }
+  #workspace-tours .deal-tour-name { grid-column: 1; grid-row: 1; }
+  #workspace-tours .deal-tour-summary { grid-column: 1; grid-row: 2; }
+  #workspace-tours .deal-tour-meta { grid-column: 2; grid-row: 1 / -1; align-self: center; }
+  #workspace-tours .deal-tour-date { min-inline-size: 3.25rem; text-align: end; }
+  #workspace-tours .deal-tour-status { min-inline-size: 5.5rem; text-align: center; }
+  #workspace-tours .deal-tour-chevron { grid-column: 3; grid-row: 1 / -1; align-self: center; margin-inline-start: 0; }
   #workspace-tours > #dealToursContent:has(> .deal-tour-plans) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
   .deal-tour-plans { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-  #workspace-tours .deal-tour-plans > .deal-tours-bar { flex: none; flex-wrap: nowrap; min-height: 48px; padding-block: var(--space-1); padding-inline-start: var(--space-3); border-block-end: 1px solid var(--line-1); }
+  #workspace-tours .deal-tour-plans > .deal-tours-bar { flex: none; flex-wrap: nowrap; min-height: 48px; padding-block: var(--space-1); padding-inline-start: 0; border-block-end: 1px solid var(--line-1); }
   .deal-tour-plans > .deal-tours-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .deal-tour-plans:is([data-view="loading"], [data-view="unavailable"]) > .deal-tours-body { flex-direction: row; flex-wrap: wrap; align-content: start; align-items: center; gap: var(--space-2); padding: var(--space-3); }
   .deal-tour-plans[data-view="list"] > .deal-tours-body {
@@ -224,6 +332,14 @@
 
 /* Phone and small touch screen: the page scrolls, the bar keeps Plan tour beside the heading, and Save docks at the bottom. */
 @media (width < 1024px) {
+  #appLayout > #appSheet:has(#workspace-tours:not([hidden])) { min-block-size: calc(100dvh - var(--layout-bottom, 0px)); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { min-block-size: var(--touch); }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 44px; font-size: var(--font-size-title); }
+  #workspace-tours .deal-tour-list > li { padding-block: 2px; }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); padding: var(--space-2) 0; }
+  #workspace-tours .deal-tour-main { grid-column: 1; grid-row: 1; gap: 4px; }
+  #workspace-tours .deal-tour-name { flex-basis: 100%; font-weight: var(--font-weight-medium); }
+  #workspace-tours .deal-tour-chevron { grid-column: 2; grid-row: 1; align-self: center; justify-self: end; inline-size: 12px; margin-inline-start: 0; text-align: end; }
   .deal-tour-plans > .deal-tours-bar { min-height: var(--touch); margin-block-end: var(--space-2); }
   .deal-tour-plans .tour-plan > summary { padding-inline: var(--space-1); }
   .deal-tour-plans .tour-plan > div { padding-inline: var(--space-1); }

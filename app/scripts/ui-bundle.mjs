@@ -25,6 +25,7 @@ const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 export const FORM_ENTRY = `${UI_SOURCE}/deal-room-forms.tsx`;
 export const UI_ENTRIES = {
   'ui-dom': 'dom',
+  'ui-plain-activity': 'plain-activity',
   'ui-primitives': 'primitives/index',
   'ui-record-contracts': 'record-contracts',
   'ui-lead-reachability': 'lead-reachability',
@@ -86,6 +87,7 @@ export const UI_ENTRIES = {
   'ui-deal-prospects': 'deal-prospects',
   'ui-deal-documents': 'deal-documents',
   'ui-doc-chat': 'doc-chat',
+  'ui-doc-companion': 'doc-companion',
   'ui-knowledge': 'knowledge',
   'ui-marketing': 'marketing',
   'ui-workflow-todo': 'workflow-todo',

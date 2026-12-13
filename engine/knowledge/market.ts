@@ -125,7 +125,7 @@ async function locationOf(
 	return result.rows[0]?.location ?? null;
 }
 
-type Observation = SourcedRevision & {
+export type Observation = SourcedRevision & {
 	market_city: string | null;
 	practice_type: string | null;
 	historical: boolean;
@@ -346,6 +346,17 @@ async function comparableRentsOf(
 		select to_jsonb(c) as comparable from comparable c order by recorded_on desc nulls last, id, kind
 	`.execute(db);
 	return rows.map(({ comparable }) => comparable);
+}
+
+export async function dealMarketObservations(
+	db: Transaction<DB>,
+	market_id: string,
+	deal_id: string,
+) {
+	const location = await locationOf(db, { market_id, deal_id });
+	return location
+		? { location, observations: await observationsOf(db, location) }
+		: null;
 }
 
 export async function everythingAboutMarket(

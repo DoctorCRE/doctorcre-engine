@@ -14,7 +14,18 @@ export type HomeInbox<Card> = HomeInboxCapabilities & {
 	working_collapsed: true;
 };
 
-export type HomeDashboardCard = { card_id: string; item_id: string };
+export type DealStakeAmounts = {
+	estimated_fee: number | null;
+	target_size_min_sf: number | null;
+	target_size_max_sf: number | null;
+};
+
+export type HomeDealStakes = DealStakeAmounts & { deal_phase: string | null };
+
+export type HomeDashboardCard = Partial<HomeDealStakes> & {
+	card_id: string;
+	item_id: string;
+};
 
 export type HomeCardGroup<Card> = { count: number; items: Card[] };
 
@@ -32,11 +43,41 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 					attention_sweep?: HomeAttentionSweep | null;
 					meeting_preps?: MeetingPrepBrief[];
 					quiet_follow_ups?: HomeQuietFollowUp[];
+					inquiry_count?: number;
 					warm_replies?: HomeWarmReply[];
 			  }
 		);
 
+export type HomeTaskCategory =
+	| "Task"
+	| "Vendor Hunt"
+	| "Vendor Nurture"
+	| "Deals"
+	| "Leads"
+	| "Clients"
+	| "Marketing"
+	| "Knowledge";
+
+export type HomeContact = {
+	name: string;
+	kind: "person" | "company";
+	company: string | null;
+	vertical: string | null;
+	location: string | null;
+	email: string | null;
+};
+
+export function homeOutreachContact(
+	category: HomeTaskCategory | undefined,
+	contact?: HomeContact | null,
+) {
+	return category === "Vendor Hunt" || category === "Vendor Nurture"
+		? (contact ?? null)
+		: null;
+}
+
 export type HomeWarmReply = {
+	contact?: HomeContact | null;
 	enrollment_id: string;
 	party_id: string;
 	name: string;
@@ -55,6 +96,7 @@ type HomeAttentionSweep = {
 };
 
 export type HomeQuietFollowUp = {
+	contact?: HomeContact | null;
 	subject_type: "lead" | "vendor";
 	subject_id: string;
 	party_id: string;
@@ -69,7 +111,7 @@ export type HomeQuietFollowUp = {
 };
 
 // One upcoming meeting on one open deal, with what the partner should know walking in.
-export type MeetingPrepBrief = {
+export type MeetingPrepBrief = Partial<DealStakeAmounts> & {
 	meeting_id: string;
 	subject: string;
 	start_at: string;
@@ -101,6 +143,9 @@ export type MeetingPrepBrief = {
 	}[];
 	properties: { property_id: string; address: string; name: string | null }[];
 	talking_points: { step_id: string; what: string; due_on: string }[];
+	meeting_outcomes?: { activity_id: string; at: string; text: string }[];
+	deadlines?: { id: string; label: string; due_on: string }[];
+	checks?: string[];
 };
 
 // The upcoming meeting whose prep brief carries this step as a talking point.

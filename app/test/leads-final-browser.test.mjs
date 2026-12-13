@@ -45,20 +45,20 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
   const bounds = await claim.boundingBox();
   assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, `Claim is on the first screen: ${JSON.stringify(bounds)}`);
   assert.equal(await page.locator('.lead-card').nth(1).getByRole('button', { name: 'Claim', exact: true }).count(), 0, 'owned leads cannot be claimed');
-  assert.equal(await page.locator('[data-stage="qualified"] [data-claim]').count(), 0, 'Claim waits only in the first lane');
-  assert.equal(await page.locator('[data-stage="qualified"] .v2-tag').filter({ hasText: 'Unclaimed' }).count(), 2);
+  assert.equal(await page.locator('[data-stage="qualified"] [data-claim]').count(), 2, 'Claim is offered on unclaimed leads across active stages');
+  assert.equal(await page.locator('[data-stage="qualified"] .lead-unclaimed').count(), 0);
   const owned = page.locator('.lead-card').nth(1);
   await owned.getByText('Follow-up late').waitFor();
   assert.deepEqual(await owned.locator('[data-lead-name], .lead-owner .sr-only, .v2-tag').allTextContents(), [
-    'Dr. Example 2', 'Example-partner', 'Follow-up late',
+    'Follow-up late', 'Dr. Example 2', 'Example-partner',
   ]);
   assert.equal(await page.locator('.lead-card .v2-tag[data-status="danger"]').count(), 1);
   const unclaimed = page.locator('.lead-card').first();
   assert.equal(await unclaimed.locator('[data-lead-name]').textContent(), 'Dr. Example 1');
   assert.equal(await unclaimed.getByRole('button', { name: 'Claim', exact: true }).count(), 1);
-  await expect(owned.locator('.lead-open')).toHaveAccessibleDescription('Example-partner Follow-up late Dental · Pensacola, FL');
-  await expect(unclaimed.locator('.lead-open')).toHaveAccessibleDescription('Dental · Pensacola, FL');
-  await expect(page.locator('[data-stage="qualified"] .lead-open').first()).toHaveAccessibleDescription(/^Unclaimed\b/);
+  await expect(owned.locator('.lead-open')).toHaveAccessibleDescription('Follow-up late Example-partner Dental Pensacola, FL');
+  await expect(unclaimed.locator('.lead-open')).toHaveAccessibleDescription('Dental Pensacola, FL');
+  await expect(page.locator('[data-stage="qualified"] .lead-open').first()).toHaveAccessibleDescription('Dental Pensacola, FL');
   assert.equal(await unclaimed.locator('.lead-open').evaluate(button =>
     (button.getAttribute('aria-describedby') ?? '').split(' ').some(id => document.getElementById(id)?.matches('[data-claim]'))), false, 'Claim is never read as a fact');
   for (const card of [owned, unclaimed])
@@ -102,7 +102,7 @@ test('A mixed board keeps unversioned leads readable and only the versioned lead
   await page.goto('http://localhost/leads');
   await page.locator('#leadBoard[aria-busy="false"]').waitFor();
   assert.deepEqual(await page.locator('#leadBoard .lead-open').allTextContents(), [
-    'Dr. Example 1', 'Dr. Example 2', 'Dr. Example 3', 'Dr. Example 4', 'Dr. Example 5',
+    'Dr. Example 2', 'Dr. Example 3', 'Dr. Example 4', 'Dr. Example 5', 'Dr. Example 1',
   ]);
   assert.equal(await page.locator('#leadBoardError').textContent(), "1 lead couldn't be shown");
   const drawer = page.locator('#leadDetail');
@@ -312,7 +312,7 @@ test('Quiet leads, Owner and Market narrow the same board and count', async t =>
     getBoard: () => board,
     getDetail: row => ({ ...detail(row), notes: 'Interested in a second location.' }),
     getQuiet: () => ({ ...emptyQuietFollowUps(), proposals: [
-      { ...quiet(1, 16), ref: null }, { ...quiet(2, 0), subject_id: id(202), basis: 'last_contact' }, { ...quiet(3, 16), subject_type: 'vendor' },
+      { ...quiet(1, 16), ref: null }, { ...quiet(2, 0), subject_id: id(202), basis: 'last_contact', due_on: '2026-10-01' }, { ...quiet(3, 16), subject_type: 'vendor' },
     ] }),
   });
   await page.goto('http://localhost/leads');
@@ -325,9 +325,10 @@ test('Quiet leads, Owner and Market narrow the same board and count', async t =>
   await filter.click();
   assert.equal(await page.locator('#leadCount').innerText(), '2 leads');
   assert.equal(await page.locator('#leadBoard [data-lead-id] .v2-tag[data-status="danger"]').count(), 1);
+  await expect(page.locator('#leadBoard .lead-badge').filter({ hasText: 'Follow-up due today' })).toHaveCount(1);
   await page.getByRole('button', { name: 'Dr. Example 2', exact: true }).click();
   await page.locator('#detailStage').waitFor();
-  assert.equal(await page.getByText('Last contact Aug 1. Follow-up due Sep 15.', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('Last contact Aug 1. Follow-up due Oct 1.', { exact: true }).count(), 1);
   assert.equal(await page.getByText('Interested in a second location.', { exact: true }).count(), 1);
   await page.locator('#closeDetail').click();
   await page.getByRole('button', { name: 'Dr. Example 1', exact: true }).click();
@@ -393,9 +394,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     });
     await page.goto('http://localhost/leads');
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    // A computer folds a long lane; a phone's list shows every lead.
-    if (width > 760) await page.getByRole('button', { name: 'Show all 223 New leads', exact: true }).click();
-    else await page.locator('#leadBoard .lead-row').first().waitFor();
+    // A computer's lane and a phone's stage both fold past five leads.
+    await page.getByRole('button', { name: 'Show all 223 New leads', exact: true }).click();
     assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 223);
     const filter = page.getByRole('button', { name: 'Needs attention, 2', exact: true });
     const before = reads.length;
@@ -438,7 +438,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
       details: detailsText.includes('Needs two treatment rooms.'),
       anchor: /No contact recorded\. Added Aug 1, 2020\. Follow-up due Sep 15, 2020\./.test(unclaimedText),
     }, {
-      quietStatus: 'Showing 2 quiet leads', claim: 1, owner: true, link: `Link to client ${name}`,
+      quietStatus: 'Showing 2 leads needing attention', claim: 1, owner: true, link: `Link to client ${name}`,
       phone: '(850) 555-0100 x123', dialing: 'tel:+18505550100 x123', lease: true,
       contradictsLease: false, boilerplate: false, sourceGuidance: true, rawTag: false, details: true, anchor: true,
     });
@@ -449,7 +449,12 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await drawer.getByRole('heading', { name: 'Sourced research' }).waitFor();
     assert.match(await drawer.innerText(), /Owner\s+Dell\n/);
     assert.match(await drawer.innerText(), /Last contact Jul 31, 2020\. Follow-up due Sep 15, 2020\./);
-    assert.match(await drawer.locator('.correspondence time').innerText(), /2020/);
+    const correspondence = drawer.locator('.correspondence');
+    await expect(correspondence.getByText('on Jul 31, 2020', { exact: true })).toBeVisible();
+    const entryDetails = correspondence.locator('details');
+    await entryDetails.locator('summary').click();
+    await expect(entryDetails.locator('time')).toBeVisible();
+    await expect(entryDetails.locator('time')).toHaveText('Jul 31, 2020, 7:00 AM');
     assert.equal(await drawer.getByRole('button', { name: 'Claim', exact: true }).count(), 0);
     await page.locator('#closeDetail').click();
 
@@ -498,6 +503,7 @@ test('Opening a lead shows its exact source and clears the badge for both partne
   await Promise.all([joe.goto('http://localhost/leads'), dell.goto('http://localhost/leads')]);
   const badge = page => page.locator('#leadBoard').getByText('New from email', { exact: true });
   await Promise.all([badge(joe).waitFor({ timeout: 4000 }), badge(dell).waitFor({ timeout: 4000 })]);
+  await joe.getByRole('button', { name: 'Needs attention, 1', exact: true }).click();
 
   await joe.getByRole('button', { name: 'Dr. Example 1', exact: true }).click();
   await joe.locator('#detailBody').getByText('Updating…', { exact: true }).waitFor();
@@ -509,6 +515,8 @@ test('Opening a lead shows its exact source and clears the badge for both partne
   await drawer.locator('details[data-entry-key=source-email] summary').click();
   assert.equal(await drawer.getByText('Please help me find a new clinic.', { exact: true }).isVisible(), true);
   await badge(joe).waitFor({ state: 'hidden' });
+  await expect(joe.locator('#quietFilter')).toHaveAccessibleName('Needs attention, 0');
+  await expect(drawer.getByRole('heading', { name: 'Source email' })).toBeVisible();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].action, 'acknowledge_email');
   assert.equal(writes[0].lead_id, emailLead.id);
@@ -517,6 +525,7 @@ test('Opening a lead shows its exact source and clears the badge for both partne
   await dell.locator('#refreshBoard').click();
   await badge(dell).waitFor({ state: 'hidden' });
   await joe.locator('#closeDetail').click();
+  await joe.getByRole('button', { name: 'Needs attention, 0', exact: true }).click();
   for (const page of [joe, dell]) {
     await chooseFilter(page, 'owner', 'unclaimed');
     assert.equal(await page.locator('#leadCount').innerText(), '2 leads');

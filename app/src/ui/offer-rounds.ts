@@ -357,7 +357,7 @@ function formatMoneyPerSf(value: number, suffix: string): string {
 
 function formatCurrency(value: number): string {
   const rounded = Math.round(value);
-  const sign = rounded < 0 ? "-" : "";
+  const sign = rounded < 0 ? "−" : "";
   return `${sign}$${Math.abs(rounded).toLocaleString("en-US")}`;
 }
 
@@ -365,7 +365,7 @@ export function formatSignedDelta(
   delta: number,
   unit: "rate_sf_yr" | "per_sf" | "months" | "pct" | "days" | "currency",
 ): string {
-  const sign = delta > 0 ? "+" : delta < 0 ? "-" : "";
+  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
   const abs = Math.abs(delta);
   switch (unit) {
     case "rate_sf_yr":

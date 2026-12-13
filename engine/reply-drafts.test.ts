@@ -68,7 +68,7 @@ before(async () => {
 	await setup();
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into party (id, kind, name) values ('${id(1)}', 'person', 'Alex Example'), ('${id(2)}', 'person', 'Blair Example');
- insert into app_user (id, slug) values ('${id(1)}', 'alex'), ('${id(2)}', 'blair');
+ insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'alex', true), ('${id(2)}', 'blair', true);
  insert into party_email (party_id, address, label, is_primary) values ('${id(2)}', 'blair@example.com', 'work', true);
  insert into activity (id, kind, happened_at) select v, 'email', '2026-01-02T12:00:00Z' from unnest(array[${Array.from({ length: 27 }, (_, i) => `'${id(i + 10)}'`).join(",")}]::uuid[]) v;
  update activity set happened_at = '2026-01-01T12:00:00Z' where id in ('${id(25)}', '${id(34)}', '${id(35)}');
@@ -80,6 +80,7 @@ before(async () => {
  update email set conversation_id = 'BackfilledThread' where activity_id between '${id(32)}' and '${id(34)}';
  update email set conversation_id = 'RollbackThread' where activity_id in ('${id(35)}', '${id(36)}');
  insert into activity_about (activity_id, party_id) select id, '${id(1)}' from activity;
+ insert into email_mailbox (activity_id, user_id) select e.activity_id, u.id from email e cross join app_user u;
  commit;`);
 });
 after(cleanup);
@@ -466,13 +467,20 @@ test("the owner can read, edit and decline a pending reply at its current revisi
 	const [status, detail] = await get();
 	assert.equal(status, 200);
 	assert.deepEqual(detail, {
+		managed_sender: { state: "ready", sender: "reply@example.test" },
 		draft_id: d,
 		version: 1,
 		status: "pending",
 		failure_reason: null,
 		...mail,
 		attachments: [],
-		thread: [],
+		thread: [35, 36].map((n, i) => ({
+			activity_id: id(n),
+			sender_name: null,
+			happened_at: `2026-01-0${i + 1}T12:00:00.000Z`,
+			body: "Please reply",
+			folded: null,
+		})),
 		source_activity: {
 			id: id(36),
 			kind: "email",
@@ -868,6 +876,117 @@ commit;`);
 		post(`reply-drafts/${draftId}/${action}`, args, managedJob);
 
 	const { scheduled_for } = sendLater;
+
+	test("unavailable Outlook profiles cannot schedule, approve, or reroute a reply", async () => {
+		const draftId = await managedDraft(9904);
+		const path = `reply-drafts/${draftId}`;
+		const profile = {
+			mailbox_user_id: fixture.attempts.confirmed.mailbox_user_id,
+			sender: "private@example.test",
+			saved_item_verified: true,
+			sent_copy_verified: true,
+			checked_at: new Date().toISOString(),
+			valid_until: new Date(Date.now() + 60_000).toISOString(),
+		};
+		const read = (path: string, source?: unknown) =>
+			request(
+				managedOwner,
+				path,
+				{ method: "GET" },
+				{ OUTLOOK_REPLY_SENDER: source },
+			);
+		for (const [state, source] of [
+			["unavailable", undefined],
+			["unavailable", { profiles: async () => [] }],
+			[
+				"unavailable",
+				{
+					profiles: async () => {
+						throw Error("private");
+					},
+				},
+			],
+			[
+				"unavailable",
+				{ profiles: async () => [{ ...profile, mailbox_user_id: id(3) }] },
+			],
+			[
+				"unavailable",
+				{ profiles: async () => [{ ...profile, sent_copy_verified: false }] },
+			],
+			[
+				"stale",
+				{
+					profiles: async () => [
+						{ ...profile, valid_until: new Date(0).toISOString() },
+					],
+				},
+			],
+			["ambiguous", { profiles: async () => [profile, profile] }],
+		] as const) {
+			const sender = await read("reply-drafts/sender", source);
+			assert.equal(sender.status, 200);
+			assert.deepEqual(await sender.json(), { state });
+			assert.partialDeepStrictEqual(await (await read(path, source)).json(), {
+				managed_sender: { state },
+				status: "pending",
+				version: 1,
+				body: mail.body,
+			});
+			assert.equal(
+				(await read(`${path}/schedule-preview?choice=monday`, source)).status,
+				422,
+			);
+			for (const time of [{ scheduled_for }, {}]) {
+				const refused = await request(
+					managedOwner,
+					`${path}/submission`,
+					{
+						method: "POST",
+						body: JSON.stringify({
+							idempotency_key: randomUUID(),
+							version: 1,
+							...mail,
+							document_ids: [],
+							...managed,
+							...time,
+						}),
+					},
+					{ OUTLOOK_REPLY_SENDER: source },
+				);
+				assert.equal(refused.status, 422);
+				assert.partialDeepStrictEqual(await refused.json(), {
+					error: "managed_transport_unavailable",
+					reason: state,
+				});
+			}
+		}
+		assert.equal(
+			(
+				await db.query(
+					"select 1 from reply_draft_release where draft_id = $1",
+					[draftId],
+				)
+			).rowCount,
+			0,
+		);
+		await managedRelease(draftId, { scheduled_for });
+		const action = (verb: string) =>
+			request(
+				managedOwner,
+				`${path}/${verb}`,
+				{
+					method: "POST",
+					body: JSON.stringify({ idempotency_key: randomUUID(), version: 2 }),
+				},
+				{ OUTLOOK_REPLY_SENDER: undefined },
+			);
+		assert.equal((await action("send-now")).status, 422);
+		assert.partialDeepStrictEqual(await (await action("cancel")).json(), {
+			status: "pending",
+			state: "cancelled",
+		});
+	});
 
 	test("send later previews both presets in the saved zone and refuses ambiguous, missing and past picks", async (t) => {
 		const d = await managedDraft(300);

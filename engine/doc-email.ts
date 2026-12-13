@@ -7,43 +7,32 @@ import {
 	checkedAttachments,
 	type ReplyAttachment,
 } from "./attachments.ts";
+import { heldEmails } from "./contact-holds.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
 	isClauseCommentsUnavailable,
 	projectClauseEmailDraftComments,
 } from "./deals/document-comments.ts";
+import {
+	createDocEmailDraft,
+	docEmailValues,
+	targetRef,
+	uuid,
+} from "./doc-email-draft.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
+import { currentProposalGuidance } from "./doc-task-guidance.ts";
 import { findUnfilledTemplateSlots } from "./email-templates/template.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
-import { isStoredText } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
-import { isUuid } from "./uuid.ts";
+import { isArguments } from "./save-door.ts";
 import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
 
-const uuid = z
-	.string()
-	.refine(isUuid)
-	.transform((value) => value.toLowerCase());
+export { createDocEmailDraft, docEmailValues };
+
 const version = z.int().positive().max(2147483647);
-const address = z
-	.string()
-	.regex(
-		/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z]$/,
-	);
-const text = z
-	.string()
-	.refine((value) => isStoredText(value) && value.isWellFormed());
-export const docEmailValues = z.strictObject({
-	recipients: z
-		.array(address)
-		.min(1)
-		.max(50)
-		.refine((list) => new Set(list).size === list.length),
-	subject: text.refine((value) => [...value].length <= 998),
-	body: text,
-});
 const edits = docEmailValues
 	.partial()
 	.refine((value) => Object.keys(value).length > 0);
@@ -76,7 +65,7 @@ const docEmailSkill = z.discriminatedUnion("kind", [
 	}),
 ]);
 export const docEmailContext = docEmailSkill.and(
-	z.object({ email_revision: docEmailRevision }),
+	z.object({ email_revision: docEmailRevision, ...playbookChoiceField }),
 );
 
 export const documentIds = z
@@ -90,10 +79,6 @@ const newEmail = docEmailValues.extend({
 	document_ids: documentIds.optional(),
 });
 const reviseEmail = edits.safeExtend({ kind: z.literal("new_email_revision") });
-const targetRef = z.object({
-	kind: z.enum(["deal", "lead", "vendor"]),
-	id: uuid,
-});
 const storedNewEmail = newEmail.omit({ source: true, target: true }).extend({
 	target: z.object({ ref: targetRef, label: z.string(), href: z.string() }),
 });
@@ -111,8 +96,9 @@ export function validateDocEmail(
 	context: unknown,
 	source: (key: unknown) => { ref: { kind: string } } | undefined,
 ) {
-	const update = reviseEmail.safeParse(payload).data;
-	if (update) {
+	const proposalKind = isArguments(payload) ? payload.kind : undefined;
+	if (proposalKind === "new_email_revision") {
+		const update = reviseEmail.parse(payload);
 		const revision = docEmailContext.safeParse(context).data?.email_revision;
 		const { kind, ...changes } = update;
 		if (
@@ -123,13 +109,13 @@ export function validateDocEmail(
 			)
 		)
 			return { kind, ...changes };
-	} else {
-		const proposal = newEmail.safeParse(payload).data;
+	} else if (proposalKind === "new_email") {
+		const proposal = newEmail.parse(payload);
 		const skill = docEmailSkill.safeParse(context).data;
 		const allowed = skill
 			? !docEmailContext.safeParse(context).success
 			: chatContext(context);
-		if (proposal && allowed) {
+		if (allowed) {
 			const { source: key, target: candidate, ...content } = proposal;
 			const target = storedNewEmail.shape.target.safeParse(
 				source(key ?? candidate),
@@ -242,29 +228,6 @@ export async function saveDocEmailResult(
 		...fields
 	} = proposal;
 	await createDocEmailDraft(tx, turn, ref, fields);
-}
-
-export async function createDocEmailDraft(
-	tx: Transaction<DB>,
-	turn: { id: string; conversation_id: string },
-	target: z.infer<typeof targetRef>,
-	fields: z.infer<typeof docEmailValues> & {
-		document_ids?: string[] | undefined;
-	},
-	planLineKey?: string,
-) {
-	await tx
-		.insertInto("doc_email_draft")
-		.values({
-			id: turn.id,
-			owner_user_id: ACTING_USER,
-			conversation_id: turn.conversation_id,
-			target_kind: target.kind,
-			target_id: target.id,
-			...fields,
-			...(planLineKey && { plan_line_key: planLineKey }),
-		})
-		.execute();
 }
 
 export async function applyDocEmailRevision(
@@ -385,15 +348,18 @@ export async function checkDocEmailDestination(
 		with parties as (
 			select party_id from party_email where address = any(${recipients}::text[])
 			union select ${draft.target_id}::uuid where ${draft.target_kind} <> 'deal'
+		), direct_hold as (
+			select case when visible.id is not null then h.reason end as reason
+			from active_do_not_contact h
+			left join party visible on visible.id = h.party_id
+			where h.party_id in (
+				select party_id from parties
+				union select company_id from party_company link join parties p on p.party_id = link.person_id
+				where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)
+			) order by h.party_id limit 1
 		)
-		select case when visible.id is not null then h.reason end as reason
-		from active_do_not_contact h
-		left join party visible on visible.id = h.party_id
-		where h.party_id in (
-			select party_id from parties
-			union select company_id from party_company link join parties p on p.party_id = link.person_id
-			where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)
-		) order by h.party_id limit 1
+		select (select reason from direct_hold) as reason
+		where exists (select from direct_hold) or exists (${heldEmails(recipients)})
 	`.execute(tx);
 	return held
 		? { reason: "recipient_blocked", hold_reason: held.reason }
@@ -503,6 +469,41 @@ export function changeDocEmail(action: "edit" | "approve") {
 						content.recipients ?? draft.recipients,
 					);
 					if (refusal) fail(409, "draft_changed", { ...refusal, version });
+					const turns = await tx
+						.selectFrom("doc_turn")
+						.select([
+							"id",
+							"context",
+							sql<string | null>`answer->>'guidance_digest'`.as("digest"),
+						])
+						.where("conversation_id", "=", draft.conversation_id)
+						.where("owner_user_id", "=", ACTING_USER)
+						.where("state", "=", "answered")
+						.where(sql<boolean>`id = ${draft.id} or (
+							context #>> '{email_revision,draft_id}' = ${draft.id}
+							and answer #>> '{proposal,kind}' = 'new_email_revision'
+						)`)
+						.orderBy("position")
+						.execute();
+					if (!turns.some(({ id }) => id === draft.id))
+						fail(409, "guidance_changed");
+					for (const origin of turns) {
+						if (
+							!(await currentProposalGuidance(
+								tx,
+								origin.id,
+								origin.context,
+								{
+									kind: "new_email",
+									target: {
+										ref: { kind: draft.target_kind, id: draft.target_id },
+									},
+								},
+								origin.digest,
+							))
+						)
+							fail(409, "guidance_changed");
+					}
 					requireFilledEmail(content, version);
 				} else if (draft.target_kind === "deal") {
 					const comments = await projectClauseEmailDraftComments(tx, draft.id);

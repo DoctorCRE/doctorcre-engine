@@ -94,11 +94,20 @@ const jpeg = {
 } satisfies Awaited<
 	ReturnType<Parameters<typeof runVisualRevisions>[2]["renderVisual"]>
 >["file"];
+const guidance = {
+	item_id: id(501),
+	version: 2,
+	title: "Keep the chart legible",
+	notes: "Label the scale",
+	topic: "marketing_visuals",
+	status: "approved",
+};
 const clean = { clearance: 25, overflow: false, min_contrast: 4.5 };
 
 function engine(
 	byWeek: Record<string, ReturnType<typeof post>[]>,
 	refusals: Record<string, [number, string]> = {},
+	entries: object[] = [guidance],
 ) {
 	const queried: string[] = [];
 	const uploads: { name: string | null; body: unknown }[] = [];
@@ -115,6 +124,14 @@ function engine(
 		},
 		async (input, request) => {
 			const url = new URL(String(input));
+			if (url.pathname === "/intake/marketing-guidance") {
+				assert.ok(url.searchParams.get("post_id"));
+				return Response.json({
+					hash: "f".repeat(64),
+					shared: false,
+					entries,
+				});
+			}
 			if (url.pathname === "/intake/posts") {
 				assert.equal(request?.method ?? "GET", "GET");
 				const week = url.searchParams.get("week");
@@ -149,7 +166,8 @@ function engine(
 				"application/json",
 			);
 			assert.equal(typeof request.body, "string");
-			const body = JSON.parse(String(request.body));
+			const { guidance_hash, ...body } = JSON.parse(String(request.body));
+			assert.equal(guidance_hash, "f".repeat(64));
 			assert.deepEqual(Object.keys(body).sort(), ["document_id", "position"]);
 			attachments.push({ post_id: postId, ...body });
 			const refusal = refusals[postId];
@@ -236,6 +254,7 @@ test("passes measured prepared JPEGs through the critic and attaches just the re
 		{
 			async revise(input) {
 				assert.deepEqual(input.revision, revision(2, 2));
+				assert.deepEqual(input.knowledge, [guidance]);
 				assert.equal(input.brandMarkAvailable, false);
 				return jpeg;
 			},
@@ -957,4 +976,100 @@ if (mode === "doc") {
 	assert.equal(doc.data.position, revision(1).position);
 	assert.equal("original_image" in doc.data, false);
 	assert.equal(readFileSync(failures, "utf8"), "{}\n");
+});
+
+const instagramOnly = {
+	item_id: id(502),
+	version: 1,
+	title: "Open with a swipe hook",
+	notes: "Tease the next slide",
+	topic: "marketing_playbook",
+	status: "approved",
+};
+const linkedinSlot = (n: number) => ({
+	id: id(n),
+	social_account_id: id(90),
+	scheduled_at,
+	platform: "linkedin",
+	format: "photo",
+});
+
+async function redrawKnowledge(plan: object) {
+	using temp = mkdtempDisposableSync(
+		join(tmpdir(), "marketing-revisions-test-"),
+	);
+	const runner = join(temp.path, "fixture-command");
+	const capture = join(temp.path, "capture.jsonl");
+	const { intake, attachments } = engine({ "2026-10-26": [post(1)] }, {}, [
+		guidance,
+		instagramOnly,
+	]);
+	writeFileSync(
+		runner,
+		`#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const mode = process.argv.slice(2).includes("--system-prompt") ? "doc" : path.basename(process.argv[2]);
+const answer = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+if (mode === "doc") {
+	fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify(data) + "\\n");
+	answer({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(${JSON.stringify(visual)}) });
+} else if (mode === "render.py") {
+	fs.writeFileSync(path.join(data.output, "slide-001.jpg"), Buffer.from(${JSON.stringify([...jpeg.bytes])}));
+	answer([${JSON.stringify(clean)}]);
+} else {
+	answer({ provider: "fixture", findings: [] });
+}
+`,
+		{ mode: 0o700 },
+	);
+	const result = await runRevisionsPlan(
+		intake,
+		{
+			week: "auto",
+			python: runner,
+			model_directory: "fixture-model",
+			chromium: "fixture-browser",
+			doc: { provider: "claude", binary: runner },
+			external_signals: [runner, "signals"],
+			visual_critic: [runner, "critic"],
+			...plan,
+		},
+		undefined,
+		new Date("2026-11-02T05:30:00Z"),
+	);
+	assert.equal(result.replaced, 1);
+	assert.equal(attachments.length, 1);
+	const [doc] = readFileSync(capture, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	return doc.knowledge;
+}
+
+test("a redraw leaves out guidance the plan narrows to another platform and keeps the drafted hash", async () => {
+	for (const slot of [linkedinSlot(1), linkedinSlot(3)])
+		assert.deepEqual(
+			await redrawKnowledge({
+				owner: "partner_a",
+				slots: [slot],
+				knowledge: [{ ...instagramOnly, platforms: ["instagram"] }],
+			}),
+			[guidance],
+		);
+});
+
+test("a redraw on a shared account narrows with the plan that drafted that post, whatever the roster order", async () => {
+	const drafter = {
+		owner: "partner_a",
+		slots: [linkedinSlot(1)],
+		knowledge: [{ ...instagramOnly, platforms: ["instagram"] }],
+	};
+	const other = { owner: "partner_b", slots: [linkedinSlot(2)], knowledge: [] };
+	for (const partners of [
+		[drafter, other],
+		[other, drafter],
+	])
+		assert.deepEqual(await redrawKnowledge({ partners }), [guidance]);
 });

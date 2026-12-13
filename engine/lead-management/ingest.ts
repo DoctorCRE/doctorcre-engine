@@ -6,6 +6,7 @@ import {
 	type LeadRadarIngest,
 } from "../../shared/lead-management.ts";
 import type { DB } from "../next-database.d.ts";
+import { prospectBlock } from "../prospect-eligibility.ts";
 import {
 	candidateFields,
 	classifyCandidate,
@@ -226,17 +227,12 @@ export async function ingestLeadRadar(
 		with facts as (
 			select i.*, match.match_reason as reason, dup.existing_id, dup.same_source
 			from ${inputRows(rows)}
-			cross join lateral (
-				with matched as (
-					select party_id from party_email where address = i.email
-					union select party_id from party_phone where number = i.phone
-					union select id from party where npi = case when pg_input_is_valid(i.npi, 'npi') then i.npi::npi end
-				)
-				select case
-					when exists (select from matched join active_do_not_contact d on d.party_id = matched.party_id) then 'do_not_contact'
-					when exists (select from matched) then 'existing_party'
-				end as match_reason
-			) match
+			cross join lateral (select ${prospectBlock({
+				party: sql`null`,
+				email: sql.ref("i.email"),
+				phone: sql.ref("i.phone"),
+				npi: sql.ref("i.npi"),
+			})} as match_reason) match
 			left join lateral (${candidateMatch(batch.source_id)}) dup on true
 		), inserted as (
 			insert into candidate (source, source_key, source_row, name, qualification,

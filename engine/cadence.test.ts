@@ -13,14 +13,15 @@ before(async () => {
 	await db
 		.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into role (slug,label) values ('client','Client'), ('lead','Lead'), ('vendor','Vendor');
-		insert into stage (role,slug,label) values ('lead','new','New');
+		insert into stage (role,slug,label) values ('lead','new','New'), ('lead','archived','Archived');
 		insert into job values ('cadence', 'Example cadence');
 		insert into party (id, kind, name) values
 		('${id(1)}', 'person', 'Alex Example'), ('${id(2)}', 'company', 'Example Clinic'),
 		('${id(3)}', 'person', 'Example Lead'), ('${id(4)}', 'company', 'Example Vendor'),
-		('${id(5)}', 'company', 'Example Paused Clinic'), ('${id(6)}', 'company', 'Example Converted Clinic');
+		('${id(5)}', 'company', 'Example Paused Clinic'), ('${id(6)}', 'company', 'Example Converted Clinic'),
+		('${id(7)}', 'person', 'Example Held Lead'), ('${id(8)}', 'person', 'Example Archived Lead');
 		insert into how_found (slug, label) values ('referral', 'Referral');
-		update party set how_found = 'referral' where id in ('${id(2)}', '${id(3)}', '${id(5)}', '${id(6)}');
+		update party set how_found = 'referral' where id in ('${id(2)}', '${id(3)}', '${id(5)}', '${id(6)}', '${id(7)}', '${id(8)}');
 		insert into app_user (id, slug) values ('${id(1)}', 'alex');
 		insert into party_role (party_id, role) values
 		('${id(2)}', 'client'), ('${id(5)}', 'client'), ('${id(6)}', 'client'), ('${id(6)}', 'vendor');
@@ -28,7 +29,9 @@ before(async () => {
 		insert into party_role (party_id, role, stage, owner_user_id, estimated_lease_on, lease_estimate_source) values
 		('${id(2)}', 'lead', 'new', null, '2027-06-01', 'Example lease estimate'),
 		('${id(3)}', 'lead', 'new', '${id(1)}', '2027-06-01', 'Example lease estimate'),
-		('${id(6)}', 'lead', 'new', '${id(1)}', '2027-06-01', 'Example lease estimate');
+		('${id(6)}', 'lead', 'new', '${id(1)}', '2027-06-01', 'Example lease estimate'),
+		('${id(7)}', 'lead', 'new', '${id(1)}', '2027-06-01', 'Example lease estimate');
+		insert into do_not_contact (party_id, reason) values ('${id(7)}', 'Example request');
 		insert into client (party_id, status, owner_user_id) values
 		('${id(2)}', 'cold', '${id(1)}'), ('${id(5)}', 'paused', null), ('${id(6)}', 'engaged', '${id(1)}');
 		insert into deal (id, name, owner_user_id) values
@@ -47,8 +50,14 @@ before(async () => {
 		('${id(22)}', 'Example completed step', null, '${id(6)}', null, '${id(1)}', null, 'done', '2026-01-02T12:00:00Z'),
 		('${id(23)}', 'Example undated completion', null, '${id(2)}', null, null, null, 'done', null),
 		('${id(24)}', 'Example expired step', null, '${id(2)}', null, null, null, 'expired', null),
-		('${id(25)}', 'Example property step', null, null, '${id(12)}', null, null, null, null);
-		commit;`)
+		('${id(25)}', 'Example property step', null, null, '${id(12)}', null, null, null, null),
+		('${id(26)}', 'Example manual step', null, '${id(7)}', null, '${id(1)}', null, null, null);
+		commit;
+		begin; select set_config('engine.job', 'old_system', true);
+		alter table party_role disable trigger lead_stage_needs_evidence;
+		insert into party_role (party_id, role, stage, owner_user_id) values ('${id(8)}', 'lead', 'archived', '${id(1)}');
+		commit;
+		alter table party_role enable trigger lead_stage_needs_evidence;`)
 		.catch(async (error: unknown) => {
 			await db.query("rollback");
 			throw error;
@@ -77,7 +86,7 @@ test("a stored cold client with an open deal answers cold", async () => {
 	]);
 });
 
-test("converted parties appear in clients and leads with the same governing status", async () => {
+test("prospect cadence leaves out converted clients, held and archived leads", async () => {
 	const first = await items("collection=clients&limit=1");
 	assert.equal(first.next_cursor, id(2));
 	assert.deepEqual(
@@ -109,16 +118,6 @@ test("converted parties appear in clients and leads with the same governing stat
 	assert.deepEqual(await items("collection=leads"), {
 		items: [
 			{
-				id: id(2),
-				name: "Example Clinic",
-				ref: "L-EX-1",
-				client_status: "cold",
-				owner: null,
-				owner_party_id: null,
-				old_ids: [{ value: id(102) }, { value: id(103) }],
-				estimated_lease_on: "2027-06-01",
-			},
-			{
 				id: id(3),
 				name: "Example Lead",
 				ref: null,
@@ -126,16 +125,6 @@ test("converted parties appear in clients and leads with the same governing stat
 				owner: "alex",
 				owner_party_id: id(1),
 				old_ids: [{ value: id(104) }],
-				estimated_lease_on: "2027-06-01",
-			},
-			{
-				id: id(6),
-				name: "Example Converted Clinic",
-				ref: null,
-				client_status: "active_deal",
-				owner: "alex",
-				owner_party_id: id(1),
-				old_ids: [],
 				estimated_lease_on: "2027-06-01",
 			},
 		],
@@ -171,7 +160,10 @@ test("vendor cadence answers the relationship partner and leaves an unassigned v
 
 test("only party steps are returned, with holds and completion dates preserved", async () => {
 	assert.deepEqual(await items("collection=next_steps&status=open"), {
-		items: [{ id: id(20), party_id: id(2), owner_party_id: id(1) }],
+		items: [
+			{ id: id(20), party_id: id(2), owner_party_id: id(1) },
+			{ id: id(26), party_id: id(7), owner_party_id: id(1) },
+		],
 		next_cursor: null,
 	});
 	assert.deepEqual(await items("collection=next_steps&status=done&limit=1"), {

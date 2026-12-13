@@ -133,25 +133,40 @@ for (const [state, query, opens] of computerStates)
           const thumbs = document.querySelector(".marketing-thumbs");
           const slide = document.querySelector(".marketing-slide img");
           const caption = document.querySelector(".marketing-caption");
-          const annotate = document.querySelector(".marketing-preview > .v2-btn--quiet");
+          const annotate = [...document.querySelectorAll(".marketing-preview > button")].find(
+            (button) => button.textContent?.trim() === "Annotate image",
+          );
           if (!thumbs || !slide || !caption || !annotate) throw Error("Missing the preview controls");
           const box = thumbs.getBoundingClientRect();
-          const end = box.top + thumbs.clientHeight;
+          const end = box.left + thumbs.clientWidth;
           const partial = [...thumbs.querySelectorAll("button")].some((button) => {
             const rect = button.getBoundingClientRect();
-            return (rect.top < end && rect.bottom > end) || (rect.top < box.top && rect.bottom > box.top);
+            return (rect.left < end && rect.right > end) || (rect.left < box.left && rect.right > box.left);
           });
           return {
             partial,
-            overlap: slide.getBoundingClientRect().right - box.left,
+            overlap: box.top - slide.getBoundingClientRect().bottom,
             labelOffset:
               annotate.getBoundingClientRect().left +
               parseFloat(getComputedStyle(annotate).paddingInlineStart) -
               caption.getBoundingClientRect().left,
           };
         });
+        await expect(browser.locator('[data-post-card][aria-current="true"] .marketing-tile-words')).toHaveText(
+          "Second office",
+        );
+        const artwork = await browser.evaluate(() => {
+          const slide = document.querySelector(".marketing-slide img")?.getBoundingClientRect();
+          const quality = document.querySelector(".marketing-quality > summary")?.getBoundingClientRect();
+          const actions = document.querySelector(".marketing-detail .v2-pane-actions")?.getBoundingClientRect();
+          if (!slide || !quality || !actions) throw Error("Missing artwork or review controls");
+          return { height: slide.height, gap: actions.top - quality.bottom, clear: quality.top >= slide.bottom };
+        });
+        expect(artwork.height).toBeGreaterThanOrEqual(200);
+        expect(artwork.gap).toBeGreaterThanOrEqual(0);
+        expect(artwork.clear).toBe(true);
         expect(preview.partial, JSON.stringify(preview)).toBe(false);
-        expect(preview.overlap).toBeLessThanOrEqual(0);
+        expect(preview.overlap).toBeGreaterThanOrEqual(0);
         expect(Math.abs(preview.labelOffset)).toBeLessThanOrEqual(1);
       }
       await browser.keyboard.press("Escape");
@@ -190,8 +205,8 @@ test("Marketing keeps the LinkedIn sign-in warning whole in the compact band", s
   expect(divider.gap).toBeGreaterThanOrEqual(8);
   expect(band, JSON.stringify(band)).toEqual({
     glyph: false,
-    label: "LinkedIn sync needs sign-in",
-    title: "LinkedIn sync needs sign-in",
+    label: "Sign in to LinkedIn",
+    title: "Sign in to LinkedIn",
     sideways: 0,
   });
 });
@@ -276,7 +291,7 @@ test("Marketing Scorecard sections never overlap or spill into each other", spat
       };
     });
     const report = `Scorecard ${viewport.width}x${viewport.height}: ${JSON.stringify(layout)}`;
-    expect(layout.sections.slice(0, 2), report).toEqual(["Last week", "Channel rankings"]);
+    expect(layout.sections.slice(0, 2), report).toEqual(["Results", "Channel rankings"]);
     expect(layout.overlaps, report).toEqual([]);
     expect(layout.spills, report).toEqual([]);
     expect(layout.sideways, report).toBeLessThanOrEqual(0);
@@ -638,9 +653,9 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
             const tabs = document.querySelector(".marketing-tabs");
             const strip = document.querySelector(".marketing-strip");
             if (!tabs || !strip) throw Error("Missing Marketing's phone controls");
-            return { tabs: tabs.scrollWidth - tabs.clientWidth, tools: strip.scrollWidth - strip.clientWidth };
+            return { tabs: getComputedStyle(tabs).overflowX, tools: strip.scrollWidth - strip.clientWidth };
           });
-          expect(fit, report).toEqual({ tabs: 0, tools: 0 });
+          expect(fit, report).toEqual({ tabs: "auto", tools: 0 });
         }
       }
       // Week and view, one strip of review and Filter, and a warning only when a sync broke;

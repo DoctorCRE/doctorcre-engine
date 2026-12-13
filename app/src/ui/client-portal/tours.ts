@@ -72,8 +72,28 @@ function responses(rows: z.infer<typeof response>[], stops: { address: string | 
 
 type Tours = z.infer<typeof tours>;
 
+const TOUR_TIME_ZONES: readonly (readonly [string, string])[] = [
+  ["America/New_York", "Eastern Time (ET)"],
+  ["America/Chicago", "Central Time (CT)"],
+  ["America/Denver", "Mountain Time (MT)"],
+  ["America/Los_Angeles", "Pacific Time (PT)"],
+  ["America/Phoenix", "Arizona Time (MST)"],
+  ["America/Anchorage", "Alaska Time (AKT)"],
+  ["Pacific/Honolulu", "Hawaii Time (HST)"],
+];
+
 function planForm(tour: Tours["tours"][number], latest: z.infer<typeof revision> | undefined) {
   const timeZone = latest?.itinerary.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zoneOptions = TOUR_TIME_ZONES.some(([id]) => id === timeZone)
+    ? TOUR_TIME_ZONES
+    : [...TOUR_TIME_ZONES, [timeZone, timeZone] as const];
+  const zoneSelect = el(
+    "select",
+    { name: "zone", required: "" },
+    ...zoneOptions.map(([id, label]) =>
+      el("option", id === timeZone ? { value: id, selected: "" } : { value: id }, label),
+    ),
+  );
   const stops = tour.stops.map((stop, index) => {
     const prior = latest?.itinerary.stops[index];
     const same = prior?.property_id === stop.property_id ? prior : undefined;
@@ -97,11 +117,11 @@ function planForm(tour: Tours["tours"][number], latest: z.infer<typeof revision>
     "form",
     { "data-plan": tour.id },
     "\n                ",
-    el("p", {}, el("label", {}, "Tour time zone ", el("input", { name: "zone", required: "", value: timeZone }))),
+    el("p", {}, el("label", {}, "Tour time zone ", zoneSelect)),
     "\n                ",
     el("ol", {}, ...stops),
     "\n                ",
-    el("button", { class: "btn btn-primary", type: "submit" }, "Publish tour"),
+    el("button", { class: "btn", type: "submit" }, "Publish tour"),
     "\n              ",
   );
 }
@@ -113,12 +133,17 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
   );
   const published = current
     ? [
-        el("h4", {}, `Published revision ${current.plan_revision}`),
+        el("h4", {}, `Published tour · revision ${current.plan_revision}`),
         el(
           "ol",
           { class: "deal-client-portal-stops" },
           ...current.itinerary.stops.map(({ address, suite }) =>
-            el("li", {}, [address, suite].filter(Boolean).join(" · "), address ? directionsLinks(address) : ""),
+            el(
+              "li",
+              {},
+              [address, suite].filter(Boolean).join(" · "),
+              ...(address ? [" · ", directionsLinks(address)] : []),
+            ),
           ),
         ),
         el(
@@ -149,7 +174,7 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
   return el(
     "article",
     {},
-    el("h3", {}, tour.planned_on),
+    el("h3", {}, formatTourHeadingDate(tour.planned_on)),
     "\n              ",
     planForm(tour, tour.revisions[0]),
     "\n              ",
@@ -158,6 +183,19 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
     ...earlier,
     "\n            ",
   );
+}
+
+function formatTourHeadingDate(day: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.trim());
+  if (!match) return day;
+  const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+  if (Number.isNaN(parsed.getTime())) return day;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(parsed);
 }
 
 function reactionList(reactions: Tours["reactions"]) {

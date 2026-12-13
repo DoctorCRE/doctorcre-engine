@@ -139,19 +139,23 @@ test("the client portal button opens Ask Doc on the deal with the request typed,
   };
   try {
     const overview = window.document.body.appendChild(window.document.createElement("div"));
-    const skills = mountDealSkills([overview], { dealId: deal, actor: () => "joe" }, () => false, request);
+    const skills = mountDealSkills([overview], deal, () => false, request);
     await skills.refresh();
     const links = [...overview.querySelectorAll("a")];
     assert.deepEqual(
       links.map((link) => [link.textContent, link.getAttribute("href")]),
-      [["Build client portal", `/doc-chats?deal=${deal}&skill=client_website`]],
+      [
+        [
+          "Build client portal",
+          `/doc-chats?deal=${deal}&skill=client_website#question=Build+the+client+portal+website+for+this+deal.`,
+        ],
+      ],
     );
     window.document.addEventListener("click", (event) => event.preventDefault());
+    const key = `doctorcre:doc-question:v1:${JSON.stringify(["joe", deal])}`;
+    window.localStorage.setItem(key, "My unsent draft");
     links[0]?.click();
-    assert.equal(
-      window.localStorage.getItem(`doctorcre:doc-question:v1:${JSON.stringify(["joe", deal])}`),
-      "Build the client portal website for this deal.",
-    );
+    assert.equal(window.localStorage.getItem(key), "My unsent draft");
     assert.equal(requests.length, 1);
     assert.ok(
       requests.every(({ method }) => method === "GET"),

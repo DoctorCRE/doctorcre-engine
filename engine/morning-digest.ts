@@ -17,10 +17,10 @@ import {
 	pushSettlement,
 	reconcilePush,
 	retryPushClaim,
+	selectDateDeals,
 	transitionPushState,
 	warningKindLabel,
 } from "./deals/date-warnings.ts";
-import { openDealExists } from "./deals/next-read.ts";
 import { readHomeInbox } from "./home-inbox.ts";
 import { readHomeToday } from "./home-today.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
@@ -227,7 +227,7 @@ async function readTodayContractWarnings(
 			and cd.due_on = w.applicable_due_on
 			and d.owner_user_id = w.owner_id
 			and owner.is_account_partner
-			and ${openDealExists(db, sql.ref("d.id"), { activeOnly: true })}
+			and d.id in (${selectDateDeals(db).select("d.id")})
 			and not exists (
 				select from home_update u
 				where u.user_id = w.owner_id

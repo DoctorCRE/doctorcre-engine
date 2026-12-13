@@ -104,6 +104,7 @@ export const tasks = [
 
 export async function runTaskScenario({ page, context, origin, task }) {
   const reads = [], bodies = [], resources = [], errors = [];
+  const visitBodies = new WeakMap();
   page.on('pageerror', error => errors.push(error.message));
   const onRequest = request => {
     const url = new URL(request.url());
@@ -119,7 +120,8 @@ export async function runTaskScenario({ page, context, origin, task }) {
       }
       return;
     }
-    bodies.push(response.body().then(body => {
+    const payload = visitBodies.get(response.request()) ?? response.body();
+    bodies.push(Promise.resolve(payload).then(body => {
       resources.push({ path: new URL(response.url()).pathname, bytes: body.length,
         serviceWorker: response.request().serviceWorker() !== null });
       return body.length;
@@ -178,7 +180,10 @@ export async function runTaskScenario({ page, context, origin, task }) {
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith('/session')) return route.fulfill({ json: { actor: { slug: 'example-partner' }, csrf_token: 'synthetic-performance-session' } });
-      return route.fulfill({ json: { items: [], counts: {} } });
+      const body = Buffer.from(JSON.stringify({ items: [], counts: {} }));
+      // Hiding the tab can abort a visits read after headers and discard Chromium's copy.
+      if (url.pathname.endsWith('/visits')) visitBodies.set(route.request(), body);
+      return route.fulfill({ contentType: 'application/json', body });
     });
     await page.route('**/auth/session', route => route.fulfill({
       headers: { 'x-doctorcre-partner-sign-in': 'engine' },

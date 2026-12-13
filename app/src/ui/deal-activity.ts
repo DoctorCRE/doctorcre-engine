@@ -182,6 +182,11 @@ function propertyLine(
   return address ? [name ? `${name}, ${address}` : address] : [];
 }
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+/** A note's row leads with its whole opening sentence; the row's width decides where it ends. */
+function noteTopic(note: string): string {
+  const line = oneLine(note);
+  return line.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? line;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -264,7 +269,7 @@ function sameDocument(event: WireFields<NextDealChangeEvent>, ids: Set<string>, 
 }
 
 function push(items: ActivityItem[], row: ItemFacts, now: Date, ports: ActivityPorts, undated = false): void {
-  const title = oneLine(row.title);
+  const title = row.filter === "notes" ? noteTopic(row.title) : oneLine(row.title);
   if (!title) return;
   const stamp = stamped(row.when, now, ports) ?? (undated ? { when: "", day: "", caption: "Date not recorded" } : null);
   if (!stamp) return;
@@ -281,8 +286,8 @@ function collapseRepeats(items: ActivityItem[], digests: unknown): ActivityItem[
     const [newest, ...older] = members;
     const label = text(digest.text);
     if (!newest || !older.length || !label) continue;
-    const title = newest.title.toLowerCase();
-    if (older.some((item) => item.title.toLowerCase() !== title)) continue;
+    const body = oneLine(newest.text).toLowerCase();
+    if (older.some((item) => oneLine(item.text).toLowerCase() !== body)) continue;
     newest.title = label;
     for (const item of older) dropped.add(item);
   }
@@ -744,13 +749,15 @@ export function renderDealActivity(document: Document, detail: unknown, options:
       el(
         "div",
         { class: "chip-bar", role: "group", "aria-label": "Activity filter" },
-        FILTERS.map(([id, label]) =>
-          el(
+        FILTERS.map(([id, label]) => {
+          const count = items.filter((item) => item.filter === id).length;
+          return el(
             "button",
             { type: "button", class: "chip", "data-activity-filter": id, "aria-pressed": selected === id },
             label,
-          ),
-        ),
+            count ? el("span", { class: "v2-count", "aria-hidden": "true" }, String(count)) : null,
+          );
+        }),
       ),
       known
         ? null
@@ -823,7 +830,7 @@ function openActivityItem(
   const { el } = dom(document);
   const meta = [item.who, item.caption].filter(Boolean).join(" · ");
   const doc = (question?: string) =>
-    `/doc-chats?${new URLSearchParams({ email: item.email ?? "" })}${question ? `#${new URLSearchParams({ question })}` : ""}`;
+    `/doc-chats?${new URLSearchParams({ email: item.email ?? "", ...(question && { workflow: "email_reply" }) })}${question ? `#${new URLSearchParams({ question })}` : ""}`;
   const actions = item.email
     ? [
         el("a", { class: "btn", href: doc("Draft a reply to this email.") }, "Reply"),

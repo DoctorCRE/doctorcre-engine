@@ -1,6 +1,8 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
+export { leadAttention } from "./lead-attention.ts";
+
 type Strategy = {
   basis: string | null;
   objective: string | null;

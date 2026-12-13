@@ -42,6 +42,8 @@
 
 **Contact holds and external IDs belong to the party.** The same person or firm retains contact authority and external identity across lead, client and vendor contexts. A provider identifier can support a match without establishing a franchise relationship.
 
+**A signature adds a channel, and only a partner changes the primary (2026-12-12, #2915).** Mail adds an evidenced channel beside the verified ones. A partner names the person, label and primary before a primary changes. A work number can serve several people without merging them. A personal address or number belongs to one. A merged-away ID reads as the party it merged into.
+
 **Territories describe service coverage.** Compose territories from geographic pieces the partners can review. A vendor can serve several markets without having a property or practice located in each. A territory expresses the offer of service, a market names a place for brokerage work, and a transaction supplies evidence about a specific property. Do not derive one from the name of another. [Markets and territories](new-database.md#markets-and-territories)
 
 **A confirmed duplicate merge leaves one identity.** Move the relationships and remove the duplicate when they can be made coherent. If two histories conflict, let the partner settle identity before choosing what survives.
@@ -52,7 +54,9 @@
 
 **Owners may remove retained personal wording when the underlying record is removed.** Preserve audit meaning where possible while honoring the authorized removal of sensitive content.
 
-**Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct.
+**Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct. The ladder ranks each currently closed deal from the start of its current closure. [Commission rules](new-database.md#commissions)
+
+**Count won Invoiced imports from their recorded closing day.** Use midnight Central for the ladder. Applying or undoing an installment keeps that place until the deal reopens or is lost. [Commission rules](new-database.md#commissions)
 
 **Use the full deal name on its board card.** The name identifies the actual deal the partner is choosing. Keep a separate compact label only where the specific surface has an approved need.
 
@@ -66,9 +70,13 @@
 
 **Synthesize and connect dots; do not itemize.** On deal cards, status briefs and touchpoints, connect related emails, notes, offers and calls into one 2-to-3-line status. It says what happened and where the deal stands. Raw notes and emails stay in the activity or evidence drawer instead of separate entries a partner must piece together.
 
+**Activity summaries lead with the recorded outcome (2026-12-12, #2945).** Use plain English across partner views. Omit redundant property addresses and `Re:` or `Fwd:` prefixes without changing names or acronyms. Use the sender's deal or relationship role only when the record identifies both uniquely. Otherwise keep the recorded sender label. Use Central time for "today", "yesterday" and weekdays through six days ago, then give the month and day with the year if different. A plan or confirmation of availability never proves attendance. Activity, Evidence and Contacts retain verbatim subjects, bodies, timestamps and full names. [Design principles](design-principles.md#10-labels-and-wording-name-the-thing-and-skip-the-explanation)
+
 **210. Deal and vendor calls are shared business.** Both partners can see business calls and meetings. The recorder keeps the call follow-up. Mailbox ownership continues to govern mail bodies and sending. [Call read policy migration](../schema/remove-call-privacy.sql)
 
 **165. An automatic phase move needs its source and receipt.** Use the exact triggering activity to explain the move and keep the previous phase for Undo. A partner accepting a suggestion owns that decision. Undo depends on the exact move still being current. An invoice date is separate evidence and can make a historical closing require a different correction.
+
+**Keep the recorded close day through later installments.** Applying or undoing another installment on an imported Invoiced deal keeps the recorded close day. A deal that reopens and closes again gets the new close day. [Shared deal state](deal-capture-plan-linking/flows.md#dc-1-one-shared-deal-state)
 
 <a name="L330"></a>
 
@@ -114,6 +122,8 @@
 
 **Doc reads approved playbooks and guidance from the database.** Keep shared approved revisions and their sources available to the partners and their assistants. A private chat impression does not become company guidance.
 
+**Doc distinguishes a search match from a detail read.** A search match can identify a candidate. For a selected deal update, comparison or one-off outreach, require the current details of each subject. Validate the exact proposed targets against the cited records before showing the partner a change. A correction has the original claim's permissions and budget. [Doc evidence and corrections](doc-harness/tools.md#evidence-and-corrections)
+
 **One ontology links brokerage concepts to evidence.** Use common definitions for Doc, screens and jobs. Keep exact source citations and approval attached to the revision from which an assertion is made. [Ontology drawing](ontology/model.md)
 
 ### Doc model choice (#1507)
@@ -138,6 +148,8 @@
 
 **Say what matters in the fewest possible words (2026-12-10, #2687).** Every task, next step, note, touchpoint summary, status line, and UI label uses the fewest words possible while keeping concrete facts (object, numbers, deadline, why). Drop implied filler grammar; verbatim emails and full notes stay intact in Activity and evidence. [Design principles](design-principles.md#10-labels-and-wording-name-the-thing-and-skip-the-explanation)
 
+**Review conflicting mail on a deal (#2779).** The same calendar day can contain several counteroffers or tour routes. Preserve the source for each report and hold changes and reported acceptances for a partner to verify. Recording a report grants no authority to negotiate or send. [Deals](screens/deals.md#overview)
+
 ### Lead management Batch 2
 
 **Verify enrolled mailboxes before first outreach.** Use the paid mailbox check for enrolled recipients and local checks for the broader reservoir. [Batch 2 decisions](lead-management-batch2/decisions.md)
@@ -145,3 +157,5 @@
 **Start with one sending mailbox.** Keep Joe's Studio outbox active for the first week. Both partners can prepare batches and hold recipients. Dell can enable his own Studio outbox after the first week. [Batch 2 decisions](lead-management-batch2/decisions.md)
 
 **Check Florida formations each business morning.** Run Sunbiz capture at 7 a.m. Central from Monday through Saturday alongside practice website enrichment and enrolled mailbox checks. [Batch 2 decisions](lead-management-batch2/decisions.md)
+
+**Interpret evidence once, where it enters the system.** Use explicit records and exact calculations whenever they answer the question. Interpret free text in an authorized background job and keep the source revision and supporting passage. A missing match never proves absence, completion, consent or a change. Reads show current permitted results and keep unresolved work visible. A partner's correction governs the same decision across reprocessing. New evidence can raise a new question without overwriting the prior decision. Keep private replay cases outside the public repository and test the failure with invented examples.

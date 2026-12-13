@@ -21,6 +21,7 @@ const shortcuts: Shortcut[] = [
   ...destinations.map(({ key, label }) => ({ keys: ["g", key], sequence: true, description: `Go to ${label}` })),
   { keys: ["/"], description: "Search this page, or open the quick switcher" },
   { keys: ["N"], description: "Quick add" },
+  { keys: ["Alt", "J"], description: "Ask Doc about this page" },
   { keys: ["?"], description: "Show keyboard shortcuts" },
   { keys: ["⌘/Ctrl", "K"], description: "Open search" },
   // Reopen last record uses Cmd+Shift+T (or Ctrl+Shift+T off Mac) outside editors and modals.
@@ -186,7 +187,7 @@ export function mountSingleKeySetting(root: Document) {
   const hint = root.createElement("span");
   hint.className = "setting-hint";
   hint.id = "singleKeySettingHint";
-  hint.textContent = "Letters such as J and K act alone · Applies on this device";
+  hint.textContent = "Use J or K alone on this device";
   text.append(name, hint);
   const control = root.createElement("input");
   control.type = "checkbox";

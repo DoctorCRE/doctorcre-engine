@@ -277,7 +277,7 @@ test("Home meetings and stepTargetFields avoid full board scans and preserve par
 	assert.equal(stepRun.result[0]?.building_deal_id, openDeal);
 });
 
-test("Calendar dates and list avoid full board scans and return only active open critical dates", async () => {
+test("Calendar dates and list avoid full board scans and include confirmed dates on active and won deals", async () => {
 	const datesRun = await readWithPlans(
 		readerUrl,
 		joe,
@@ -288,7 +288,7 @@ test("Calendar dates and list avoid full board scans and return only active open
 	assert.ok("critical_dates" in datesRun.result);
 	assert.deepEqual(
 		datesRun.result.critical_dates.map((d) => d.id),
-		[openCriticalDate],
+		[openCriticalDate, closedCriticalDate],
 	);
 
 	const listRun = await readWithPlans(
@@ -309,7 +309,7 @@ test("Calendar dates and list avoid full board scans and return only active open
 		listRun.result.items
 			.filter((item) => item.source_kind === "critical_date")
 			.map((item) => item.id),
-		[openCriticalDate],
+		[openCriticalDate, closedCriticalDate],
 	);
 });
 

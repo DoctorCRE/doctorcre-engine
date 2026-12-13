@@ -223,6 +223,7 @@ async function openHome(
     }
     if (name === "read-engine-home-draft" && args.id === replyId && remote.draft)
       result = {
+        managed_sender: { state: "ready", sender: "reply@example.test" },
         draft_id: replyId,
         status: "pending",
         to: "sam@example.test",
@@ -497,9 +498,9 @@ for (const viewport of [
     assert.equal(await reply.getByRole("region", { name: "Deal progress", exact: true }).count(), 1);
     const evidence = reply.getByRole("region", { name: "Email thread" });
     const messages = evidence.getByRole("article");
-    assert.deepEqual(await messages.locator("h5").allTextContents(), ["From Maya · Nov 25", "From Sam · Nov 25"]);
+    assert.deepEqual(await messages.locator("h5").allTextContents(), ["From Sam · Nov 25"]);
     assert.equal(await evidence.getByText("Earlier tour details.", { exact: true }).isVisible(), false);
-    await messages.nth(1).getByRole("button", { name: "Show earlier text" }).click();
+    await messages.first().getByRole("button", { name: "Show earlier text" }).click();
     assert.equal(await evidence.getByText("Earlier tour details.", { exact: true }).isVisible(), true);
 
     await reply.getByRole("button", { name: "Edit", exact: true }).click();
@@ -641,6 +642,7 @@ for (const width of [390, 1440])
       const messages = evidence.getByRole("article");
       await evidence.getByText(outgoing.body, { exact: true }).waitFor();
 
+      await evidence.getByRole("button", { name: /Show earlier emails/ }).click();
       const confirmed = messages.filter({ hasText: outgoing.body });
       const unmarked = messages.filter({ hasText: neighbor.body });
       assert.equal(await messages.count(), 2);

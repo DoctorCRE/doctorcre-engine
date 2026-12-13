@@ -86,7 +86,7 @@ async function checkCompletionReview(callFollowUp: boolean) {
 	assert.partialDeepStrictEqual(card, {
 		item_id,
 		title: `Step done? ${dealName}`,
-		why: "I received the survey. Send the survey.",
+		why: "I received the survey. Call on Feb 4, 2001. Send the survey.",
 		primary_action: "Review completion",
 		context_label: dealName,
 		due_on: "2001-02-01",
@@ -96,6 +96,8 @@ async function checkCompletionReview(callFollowUp: boolean) {
 			kind: "call",
 			id: call,
 			quote: "I received the survey.",
+			summary: "The client received the survey.",
+			happened_at: "2001-02-04T15:00:00.000Z",
 		},
 		completion_review: {
 			next_step_id: step,
@@ -170,7 +172,7 @@ async function checkCompletionReview(callFollowUp: boolean) {
 	if (callFollowUp) {
 		assert.partialDeepStrictEqual(dismissed, {
 			title: "Send the survey",
-			why: "Call, Feb 4, 2001.",
+			why: "Call on Feb 4, 2001.",
 			open_url: `/calls?session=${call}`,
 		});
 	}
