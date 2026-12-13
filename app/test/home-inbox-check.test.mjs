@@ -216,6 +216,47 @@ test('engine Home returns previously hidden work and wakes a snooze through unsn
   assert.deepEqual(calls, ['unsnooze']);
 });
 
+const marks = await build({ entryPoints: ['src/ui/home/engine-marks.ts'], bundle: true, write: false, platform: 'node', format: 'esm' });
+const { restoreMark } = await import(`data:text/javascript;base64,${Buffer.from(marks.outputFiles[0].contents).toString('base64')}`);
+const future = '2099-01-01T00:00:00Z';
+const expired = '2001-01-01T00:00:00Z';
+for (const [disposition, snoozed_until, expected] of [
+  ['snoozed', null, null],
+  [null, future, null],
+  ['settled', future, null],
+  ['snoozed', 'invalid', null],
+  ['snoozed', expired, { action: 'unsnooze' }],
+  ['snoozed', future, { action: 'snooze', until: future }],
+  ['settled', null, { action: 'unsnooze' }],
+  [null, null, { action: 'unsnooze' }],
+]) test(`engine Undo for previous ${disposition} with deadline ${snoozed_until}`, async () => {
+  const { command } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+  const target = item('next_action:example', { engine_marks: true, waiting_version: 0, waiting_on: null });
+  const saved = { ...target, base_version: 'opaque:2' };
+  const calls = [];
+  const client = createInboxClient(async (name, args) => {
+    calls.push({ name, args });
+    if (name === 'read-home-inbox-v5') return { ...snapshot([saved]), schema_version: 'home-inbox.v5', engine_marks: true };
+    return { ok: true, item_id: target.item_id, base_version: saved.base_version, previous: { disposition, snoozed_until } };
+  });
+  const request = command('snooze', [target], future);
+  if (!expected) {
+    await assert.rejects(client.run(request), /Home change could not be confirmed/);
+    assert.deepEqual(calls.map(call => call.name), ['save-engine-home-mark']);
+    return;
+  }
+  const [result] = await client.run(request);
+  assert.equal(result.ok, true);
+  const change = restoreMark(result.undo);
+  assert.deepEqual(change, expected);
+  const undo = command(change.action, [result.item], change.until);
+  await client.run(undo);
+  assert.notEqual(undo.args.idempotency_key, request.args.idempotency_key);
+  assert.deepEqual(calls[2], { name: 'save-engine-home-mark', args: {
+    item_id: target.item_id, base_version: saved.base_version, idempotency_key: undo.args.idempotency_key, ...expected,
+  } });
+});
+
 test('engine card Drop selects the reason-bearing door and confirms no Undo receipt', async () => {
   const { dropCommand, dropTarget } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
   const id = '00000000-0000-0000-0000-000000000001';
