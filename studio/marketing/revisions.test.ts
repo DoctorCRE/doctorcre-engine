@@ -978,20 +978,28 @@ if (mode === "doc") {
 	assert.equal(readFileSync(failures, "utf8"), "{}\n");
 });
 
-test("a redraw leaves out guidance the plan narrows to another platform and keeps the drafted hash", async () => {
+const instagramOnly = {
+	item_id: id(502),
+	version: 1,
+	title: "Open with a swipe hook",
+	notes: "Tease the next slide",
+	topic: "marketing_playbook",
+	status: "approved",
+};
+const linkedinSlot = (n: number) => ({
+	id: id(n),
+	social_account_id: id(90),
+	scheduled_at,
+	platform: "linkedin",
+	format: "photo",
+});
+
+async function redrawKnowledge(plan: object) {
 	using temp = mkdtempDisposableSync(
 		join(tmpdir(), "marketing-revisions-test-"),
 	);
 	const runner = join(temp.path, "fixture-command");
 	const capture = join(temp.path, "capture.jsonl");
-	const instagramOnly = {
-		item_id: id(502),
-		version: 1,
-		title: "Open with a swipe hook",
-		notes: "Tease the next slide",
-		topic: "marketing_playbook",
-		status: "approved",
-	};
 	const { intake, attachments } = engine({ "2026-10-26": [post(1)] }, {}, [
 		guidance,
 		instagramOnly,
@@ -1026,17 +1034,7 @@ if (mode === "doc") {
 			doc: { provider: "claude", binary: runner },
 			external_signals: [runner, "signals"],
 			visual_critic: [runner, "critic"],
-			owner: "partner_a",
-			slots: [
-				{
-					id: id(1),
-					social_account_id: id(90),
-					scheduled_at,
-					platform: "linkedin",
-					format: "photo",
-				},
-			],
-			knowledge: [{ ...instagramOnly, platforms: ["instagram"] }],
+			...plan,
 		},
 		undefined,
 		new Date("2026-11-02T05:30:00Z"),
@@ -1047,5 +1045,31 @@ if (mode === "doc") {
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line));
-	assert.deepEqual(doc.knowledge, [guidance]);
+	return doc.knowledge;
+}
+
+test("a redraw leaves out guidance the plan narrows to another platform and keeps the drafted hash", async () => {
+	for (const slot of [linkedinSlot(1), linkedinSlot(3)])
+		assert.deepEqual(
+			await redrawKnowledge({
+				owner: "partner_a",
+				slots: [slot],
+				knowledge: [{ ...instagramOnly, platforms: ["instagram"] }],
+			}),
+			[guidance],
+		);
+});
+
+test("a redraw on a shared account narrows with the plan that drafted that post, whatever the roster order", async () => {
+	const drafter = {
+		owner: "partner_a",
+		slots: [linkedinSlot(1)],
+		knowledge: [{ ...instagramOnly, platforms: ["instagram"] }],
+	};
+	const other = { owner: "partner_b", slots: [linkedinSlot(2)], knowledge: [] };
+	for (const partners of [
+		[drafter, other],
+		[other, drafter],
+	])
+		assert.deepEqual(await redrawKnowledge({ partners }), [guidance]);
 });

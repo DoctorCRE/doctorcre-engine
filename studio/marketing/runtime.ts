@@ -101,18 +101,23 @@ function partnerKnowledge(
 	);
 }
 
-// A redraw narrows guidance with the plan that drafted the account's slots.
-function accountPlans(plan: z.infer<typeof revisionsPlan>) {
+// A drafted post keeps its slot's id, so a redraw narrows guidance with the
+// plan that drafted it; a post no slot names falls back to its account's plan.
+function draftingPlans(plan: z.infer<typeof revisionsPlan>) {
 	if (!("knowledge" in plan)) return undefined;
 	const [partners, shared] =
 		"partners" in plan ? [plan.partners, plan.knowledge] : [[plan], []];
 	return new Map(
-		partners.flatMap((partner) =>
-			partner.slots.map(({ social_account_id }) => [
-				social_account_id,
-				{ owner: partner.owner, knowledge: partnerKnowledge(partner, shared) },
-			]),
-		),
+		partners.flatMap((partner) => {
+			const drafter = {
+				owner: partner.owner,
+				knowledge: partnerKnowledge(partner, shared),
+			};
+			return partner.slots.flatMap(({ id, social_account_id }) => [
+				[id, drafter] as const,
+				[social_account_id, drafter] as const,
+			]);
+		}),
 	);
 }
 
@@ -480,7 +485,7 @@ export async function runRevisionsPlan(
 	downloadMedia?: ReturnType<typeof intakeMediaReader>,
 ) {
 	const plan = revisionsPlan.parse(input);
-	const plans = accountPlans(plan);
+	const plans = draftingPlans(plan);
 	return runVisualRevisions(
 		intake,
 		{

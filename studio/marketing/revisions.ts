@@ -425,7 +425,8 @@ async function replaceSlide(
 			findings: [errorFinding(error)],
 		};
 	}
-	const plan = options.plans?.get(post.social_account_id);
+	const plan =
+		options.plans?.get(post.id) ?? options.plans?.get(post.social_account_id);
 	const knowledge = plan
 		? planKnowledge(guidance.entries, plan.knowledge, plan.owner, post)
 		: guidance.entries;
