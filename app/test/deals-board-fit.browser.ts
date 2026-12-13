@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -353,18 +354,19 @@ test("the phone phase strip scrolls seven phases and keeps the selected tab in v
       await tabs.first().waitFor({ state: "visible" });
       await page.evaluate(() => document.fonts.ready);
       const strip = page.locator(".deals-phase-jump");
-      const layout = await strip.evaluate((el) => {
-        const boxes = [...el.querySelectorAll("[data-jump-phase]:not([hidden])")].map((tab) =>
-          tab.getBoundingClientRect(),
-        );
-        return {
-          rows: new Set(boxes.map((box) => Math.round(box.top))).size,
-          scrolls: el.scrollWidth > el.clientWidth,
-          fullSize: boxes.every((box) => box.width >= 44 && box.height >= 44),
-          count: boxes.length,
-        };
-      });
-      assert.deepEqual(layout, { rows: 1, scrolls: true, fullSize: true, count: 7 });
+      const layout = () =>
+        strip.evaluate((el) => {
+          const boxes = [...el.querySelectorAll("[data-jump-phase]:not([hidden])")].map((tab) =>
+            tab.getBoundingClientRect(),
+          );
+          return {
+            rows: new Set(boxes.map((box) => Math.round(box.top))).size,
+            scrolls: el.scrollWidth > el.clientWidth,
+            fullSize: boxes.every((box) => box.width >= 44 && box.height >= 44),
+            count: boxes.length,
+          };
+        });
+      await expect.poll(layout).toEqual({ rows: 1, scrolls: true, fullSize: true, count: 7 });
       assert.equal(await strip.locator(".deals-phase-jump-more").getAttribute("aria-hidden"), "true");
       const closing = strip.locator('[data-jump-phase="closing"]');
       await closing.tap();
