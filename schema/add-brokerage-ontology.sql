@@ -131,12 +131,13 @@ begin
 		));
 	end if;
 
+	-- The original selector constraints were unnamed.
 	for existing_name in
 		select conname from pg_constraint
 		where conrelid = 'knowledge_scope'::regclass
 			and contype = 'c'
-			and conname <> 'knowledge_scope_has_selector'
-			and pg_get_constraintdef(oid) like '%num_nonnulls(%'
+			and pg_get_constraintdef(oid) = 'CHECK ((num_nonnulls(deal_kind, practice_type, practice_stage, '
+				|| 'market_id, client_party_id, deal_id, workflow_id, todo_key) > 0))'
 	loop
 		execute format('alter table knowledge_scope drop constraint %I', existing_name);
 	end loop;
@@ -154,7 +155,8 @@ begin
 		select conname from pg_constraint
 		where conrelid = 'knowledge_scope'::regclass
 			and contype = 'u'
-			and conname <> 'knowledge_scope_unique_selectors'
+			and pg_get_constraintdef(oid) = 'UNIQUE NULLS NOT DISTINCT (item_id, version, deal_kind, '
+				|| 'practice_type, practice_stage, market_id, market_city, client_party_id, deal_id, workflow_id, todo_key)'
 	loop
 		execute format('alter table knowledge_scope drop constraint %I', existing_name);
 	end loop;

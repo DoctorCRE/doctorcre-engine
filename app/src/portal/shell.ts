@@ -1,5 +1,14 @@
 import { documentsSection } from "./documents.ts";
-import { homeSection, portalNavigation } from "./home.ts";
+import {
+  esc as escapeHtml,
+  fields,
+  homeSection,
+  portalNavigation,
+  portalPath,
+  sectionLabels,
+  text,
+  viewerSchema,
+} from "./home.ts";
 import { messageForm, messageSendFailed, messagesSection } from "./messages.ts";
 import { propertiesSection } from "./properties.ts";
 import { toursSection } from "./tours.ts";
@@ -30,6 +39,9 @@ const headers = [
 ];
 const assets = new Set([
   "/css/tokens.css",
+  "/css/fonts/InterVariable.woff2",
+  "/public-shell/icons/dealroom.svg",
+  "/portal/clinic.svg",
   "/css/portal.css",
   "/css/scroll-motion.css",
   "/js/theme-boot.js",
@@ -77,15 +89,6 @@ function allowRoute({ pathname: path, searchParams }: URL, method: string) {
   );
 }
 
-const escapeHtml = (value: unknown) =>
-  typeof value === "string"
-    ? value.replace(
-        /[&<>"']/g,
-        (character) =>
-          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character,
-      )
-    : "";
-
 function secure(response: Response, path: string, head: boolean) {
   const result = new Response(head ? null : response.body, response);
   result.headers.set("Cache-Control", linkLanding.test(path) ? "no-store" : "private, no-store");
@@ -126,12 +129,13 @@ async function template(
   return new Response(html, { status: response.status, headers: pageHeaders });
 }
 
-function fields(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
-}
-
 async function renderPortal(request: Request, env: PortalAppEnv, response: Response, path: string) {
   if (response.status >= 300 && response.status < 400) return response;
+  if (path === "/preview/exchange" && !response.ok)
+    return template(request, env, response, "/portal/confirm", {
+      title: response.status === 410 ? "This preview link expired" : "Couldn’t open this preview",
+      controls: "<p>Open a new preview from the deal in DoctorCRE.</p>",
+    });
   if (path === "/sign-in" && request.method === "GET" && response.ok) {
     const data = fields(await response.json());
     return template(request, env, response, "/portal/sign-in", {
@@ -171,14 +175,37 @@ async function renderPortal(request: Request, env: PortalAppEnv, response: Respo
 		<button type="submit">${preview ? "Exit preview" : "Sign out"}</button>
 	</form>`
     : "";
+  const home = preview ? "/preview" : "/";
+  const page = fields(data);
+  const viewer = response.ok ? viewerSchema.safeParse(page.viewer).data : undefined;
+  if (!viewer || viewer.preview !== preview || !isSection(section)) {
+    const error = response.ok ? new Response(null, { status: 503, headers: response.headers }) : response;
+    const message = response.ok ? "" : text(page.message);
+    const ended = preview && message === "This preview ended";
+    return template(request, env, error, "/portal/deal", {
+      title: "Page unavailable",
+      signout: signOut,
+      home,
+      content: `<h1>${escapeHtml(message) || "This page isn’t available"}</h1>
+      ${ended ? "<p>Open a new preview from the deal in DoctorCRE.</p>" : `<a class="portal-primary" href="${home}">Portal home</a>`}`,
+    });
+  }
+  const id = resource.split("/")[2] ?? text(fields(page.deal).id);
+  const current = viewer.deals.find((deal) => deal.id === id);
+  const context =
+    current && section !== "home" && section !== "website"
+      ? `<a class="portal-back" href="${escapeHtml(portalPath(viewer, `/deals/${current.id}`))}">${escapeHtml(current.name)}</a>`
+      : "";
   return template(request, env, response, "/portal/deal", {
+    title: sectionLabels[section],
     signout: signOut,
-    home: preview ? "/preview" : "/",
-    navigation: response.ok ? portalNavigation(data, resource.split("/")[2]) : "",
+    home,
+    identity: viewer.name ? `<span class="portal-name">${escapeHtml(viewer.name)}</span>` : "",
+    context,
+    navigation: portalNavigation(viewer, id, section),
     content:
-      response.ok && isSection(section)
-        ? sections[section](data)
-        : `<h1>${escapeHtml(fields(data).message) || "This page isn’t available"}</h1><a class="portal-primary" href="/">Portal home</a>`,
+      sections[section](data, viewer) ||
+      `<h1>This page isn’t available</h1><a class="portal-primary" href="${home}">Portal home</a>`,
   });
 }
 

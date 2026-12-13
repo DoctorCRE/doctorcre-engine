@@ -15,7 +15,6 @@ import {
 	documentClauseContext,
 	projectDocumentClauseContext,
 } from "./deals/document-comments.ts";
-import { docContinuityPrefix, recentDocTurns } from "./doc.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
 import {
@@ -42,6 +41,7 @@ import {
 	newDocEmailResult,
 	saveDocEmailResult,
 } from "./doc-email.ts";
+import { docContinuityPrefix, recentDocTurns } from "./doc-history.ts";
 import {
 	addressedToOthers,
 	type judgmentClaimSchema,
@@ -75,7 +75,7 @@ import {
 	proposeDocPreference,
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
-import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import { docHistoryLimit, docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	boundTourAskContext,
 	catchUpContext,
@@ -189,7 +189,6 @@ type ClaimTurn = {
 };
 type TurnRunner = { mac: boolean; continuity: boolean; boundary: string };
 
-const historyLimit = 12;
 const continuityStorage = sql<{ installed: boolean }>`
 	select to_regclass('next.doc_provider_thread') is not null as installed
 `;
@@ -303,7 +302,7 @@ async function planDocContinuity(
 	const { owner_user_id: owner, conversation_id } = turn;
 	const prefix = opinion ? null : await docContinuityPrefix(tx, owner, turn);
 	const { turns = [], parent_id, complete } = prefix ?? {};
-	const window = turns.slice(-historyLimit);
+	const window = turns.slice(-docHistoryLimit);
 	const pairs = (items: typeof turns) =>
 		items.map(({ question, answer }) => ({ question, answer }));
 	const history = pairs(window);
@@ -361,7 +360,12 @@ async function planDocContinuity(
 	const standing = z
 		.object({ standing_job: z.literal(true) })
 		.safeParse(turn.context).success;
-	const isolated = opinion || standing || turn.has_question_files;
+	// A previous Link can still use fresh history and current read checks without resuming a cached prompt.
+	const isolated =
+		opinion ||
+		standing ||
+		turn.has_question_files ||
+		runner.boundary !== docLinkPromptBoundary;
 	const fresh = {
 		dispatch: {
 			...claim,
@@ -425,7 +429,7 @@ async function planDocContinuity(
 	if (
 		invalid ||
 		(own &&
-			(cursor < 0 || !complete || turns.length - cursor - 1 > historyLimit))
+			(cursor < 0 || !complete || turns.length - cursor - 1 > docHistoryLimit))
 	) {
 		await deleteProviderThread(tx, owner, candidateChat, provider);
 		return fresh;
@@ -497,6 +501,10 @@ async function claimDocTurn(
 			"owner_user_id",
 			"question",
 			"context",
+			sql<{ asked_on: string; today: string }>`json_build_object(
+				'asked_on', (created_at at time zone 'America/Chicago')::date,
+				'today', (now() at time zone 'America/Chicago')::date
+			)`.as("calendar"),
 			claimUntilText,
 		])
 		.executeTakeFirst();
@@ -506,6 +514,7 @@ async function claimDocTurn(
 		claim_until,
 		has_question_files,
 		owner_user_id,
+		calendar,
 		...turn
 	} = claimed;
 	const attachments =
@@ -631,7 +640,7 @@ async function claimDocTurn(
 		const { turns } = await docContinuityPrefix(tx, owner_user_id, claimed);
 		dispatch = {
 			history: turns
-				.slice(-historyLimit)
+				.slice(-docHistoryLimit)
 				.map(({ question, answer }) => ({ question, answer })),
 		};
 	} else {
@@ -659,6 +668,8 @@ async function claimDocTurn(
 	recordDocClaim(tx, "turn", turn.id, claim_until);
 	return {
 		kind: "turn" as const,
+		...(opinionContext && { read_only: true as const }),
+		calendar,
 		claim_id,
 		claim_until,
 		conversation_id,
@@ -1088,6 +1099,7 @@ export async function claimMacDocWork(
 	owner: string,
 	asked: ReadonlySet<string>,
 	readiness: DocWorkReadiness,
+	boundary: string | undefined,
 	reader?: string,
 	routing?: WorkRouting,
 ) {
@@ -1095,9 +1107,7 @@ export async function claimMacDocWork(
 		readiness,
 		routing,
 		acceptsQuestionFiles: asked.has("question_files"),
-		continuity: asked.has("continuity")
-			? { boundary: docLinkPromptBoundary }
-			: undefined,
+		continuity: boundary && asked.has("continuity") ? { boundary } : undefined,
 	});
 	if (!("retryAfter" in ordinary)) return { work: ordinary };
 	if (!reader || !asked.has("lead_children") || readiness.chat !== "ready")
@@ -1481,6 +1491,7 @@ export async function finishDocTurn(
 	tx: Transaction<DB>,
 	owner: string,
 	result: DocResult,
+	boundary = docLinkPromptBoundary,
 ) {
 	const { kind, claim_id } = result;
 	await lockDocQueue(tx, owner);
@@ -1517,6 +1528,7 @@ export async function finishDocTurn(
 	if (kind === "answered" && reportedId !== undefined) {
 		if (
 			!native ||
+			native.prompt_boundary !== boundary ||
 			result.answered_by === "backup" ||
 			!nativeSessionId.safeParse(reportedId).success ||
 			turn.claim_state.prompt_released !== true ||

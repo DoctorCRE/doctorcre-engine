@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { Refusal } from "../answer.ts";
+import { readAgreement } from "../deals/representation.ts";
 import { sqlState } from "../failure.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
@@ -100,9 +101,14 @@ export async function writeAutoTodoResult(
 		completed_on,
 	}: AutomaticTodoResult,
 ) {
-	const completedAt = completed
-		? sql`coalesce(${completed_on ?? null}::timestamp at time zone 'America/Chicago', now())`
-		: sql`null::timestamptz`;
+	// Mail can show that an agreement was sent; only a signed file settles representation.
+	const signed =
+		todo_key !== "representation" ||
+		(await readAgreement(tx, deal_id)).status === "executed";
+	const completedAt =
+		completed && signed
+			? sql`coalesce(${completed_on ?? null}::timestamp at time zone 'America/Chicago', now())`
+			: sql`null::timestamptz`;
 	const {
 		rows: [saved],
 	} = await sql<

@@ -10,11 +10,12 @@ CREATE VIEW deal_next_date AS (
  SELECT DISTINCT ON (deal_id) deal_id,
     due_on
    FROM next_partner.next_step s
-  WHERE ((deal_id IS NOT NULL) AND (item_title IS NULL) AND ((status = 'open'::text) OR (EXISTS ( SELECT
+  WHERE ((deal_id IS NOT NULL) AND (item_title IS NULL) AND ((status = 'open'::text) OR (((id, done_at) IN ( SELECT p.next_step_id,
+            p.decided_at
            FROM next_partner.proposal p
-          WHERE ((p.next_step_id = s.id) AND p.keeps_deal_date AND (p.decided_at = s.done_at) AND (NOT (EXISTS ( SELECT
-                   FROM next_partner.next_step newer
-                  WHERE ((newer.deal_id = s.deal_id) AND (newer.item_title IS NULL) AND (newer.created_at > p.decided_at) AND ((newer.call_activity_id IS NOT NULL) = (s.call_activity_id IS NOT NULL)))))))))))
+          WHERE p.keeps_deal_date)) AND (NOT (EXISTS ( SELECT
+           FROM next_partner.next_step newer
+          WHERE ((newer.deal_id = s.deal_id) AND (newer.item_title IS NULL) AND (newer.created_at > s.done_at) AND ((newer.call_activity_id IS NOT NULL) = (s.call_activity_id IS NOT NULL)))))))))
   ORDER BY deal_id, (call_activity_id IS NOT NULL), created_at DESC, id DESC
 )
 ```

@@ -6,6 +6,7 @@ from html import unescape
 import io
 from itertools import islice
 import json
+from os.path import splitext
 import re
 import subprocess
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -23,6 +24,7 @@ LEAD_LABELS = {"name": "Name", "email": "Email", "phone": "Phone",
 KEEP = 30 * 86400
 MAIL_BATCH_SIZE = 20
 MAIL_WORKERS = 4
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 PAYMENT_RECEIPT_LABEL = re.compile(
     r"(?<!\S)(client|deal|(?:total\s+)?amount\s+paid|(?:net|gross)\s+amount|split\s+type|paid\s+status|date|property|"
     r"(?:invoice|check|reference)(?:\s+(?:number|no\.?))?)\s*:", re.I,
@@ -31,6 +33,14 @@ PAYMENT_RECEIPT_LABEL = re.compile(
 
 def message_id(mail):
     return (mail.get("message_id") or "").strip().strip("<>")
+
+
+def attachment_display_name(filename: str) -> str:
+    original = filename.strip()
+    stem, extension = splitext(original)
+    stem = re.sub(r"\s+-\s*|-\s+", " - ", stem.replace("_", " "))
+    stem = " ".join(re.sub(r"\.{2,}", ".", stem).split())
+    return stem + extension if stem else original
 
 
 def full_text(mail):
@@ -493,7 +503,7 @@ class Intake:
             self.files[ident] = {"sent": mail["sent_unix"], "content_type": "application/pdf" if is_pdf else None,
                                  "request": {
                                      "idempotency_key": self.identity("attachment", mid, attachment_key, digest),
-                                     "sha256": digest, "name": attachment["name"], "kind": "other",
+                                     "sha256": digest, "name": attachment_display_name(attachment["name"]), "kind": "other",
                                      "message_id": mid, "attachment_key": attachment_key, "bytes": len(data),
                                  }}
             self.save()
@@ -513,13 +523,19 @@ class Intake:
                 if email and "outcome" not in email:
                     continue
                 reply = self.door("POST", "/jobs/attachments", request)
-                if reply.status == 202 and reply.body.get("status") == "waiting_for_link":
+                status = reply.body.get("status")
+                if reply.status == 202 and status == "waiting_for_link":
                     continue
-                if reply.error == "file_not_uploaded":
+                if reply.ok:
+                    filed = {name: reply.body.get(name) for name in ("deal_id", "document_id")}
+                    if (reply.status == 201 and status == "filed"
+                            and all(isinstance(value, str) and UUID.fullmatch(value) for value in filed.values())):
+                        row["filed"] = filed
+                    else:
+                        self.failed = True
+                elif reply.error == "file_not_uploaded":
                     del self.files[ident]
                     self.failed = True
-                elif reply.ok and reply.body.get("status") == "filed":
-                    row["filed"] = {name: reply.body[name] for name in ("deal_id", "document_id")}
                 else:
                     self.answer(row, reply)
                 self.save()

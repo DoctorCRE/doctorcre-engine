@@ -37,6 +37,7 @@ async function fixture(t: TestContext) {
 	const former = randomUUID();
 	const unrelated = randomUUID();
 	const directlyLinked = randomUUID();
+	const rival = randomUUID();
 	const deal = randomUUID();
 	const activity_id = randomUUID();
 	await db.query(`
@@ -45,8 +46,9 @@ async function fixture(t: TestContext) {
 			('${owner}', 'person', 'Example Partner'), ('${party}', 'person', 'Example Contact'),
 			('${company}', 'company', 'Example Company'), ('${colleague}', 'person', 'Example Colleague'),
 			('${former}', 'person', 'Example Former Colleague'), ('${unrelated}', 'person', 'Example Unrelated'),
-			('${directlyLinked}', 'person', 'Example Direct Contact');
-		insert into app_user (id, slug) values ('${owner}', 'example');
+			('${directlyLinked}', 'person', 'Example Direct Contact'), ('${rival}', 'person', 'Example Other Partner');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'example', true), ('${rival}', 'rival', true);
 		insert into party_email (party_id, address, label) values ('${owner}', 'owner@example.test', 'work');
 		insert into party_phone (party_id, number, label) values ('${owner}', '+12025550109', 'work');
 		insert into role (slug, label) values ('attorney', 'Attorney');
@@ -66,6 +68,7 @@ async function fixture(t: TestContext) {
 			('${activity_id}', 0, '${recipient}', 'to');
 		insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${deal}');
 		insert into activity_about (activity_id, party_id) values ('${activity_id}', '${directlyLinked}');
+		insert into email_mailbox (activity_id, user_id) values ('${activity_id}', '${owner}');
 	`);
 	const path = (id: string) => `/jobs/parties/${id}/contact-enrichment`;
 	const enrich = (contact: object, id = party) =>
@@ -89,6 +92,7 @@ async function fixture(t: TestContext) {
 			)
 		).rows;
 	return {
+		db,
 		activity_id,
 		party,
 		colleague,
@@ -257,4 +261,306 @@ test("concurrent saves for one party choose only one primary of each contact kin
 		assert.equal(rows.length, 2);
 		assert.equal(rows.filter((row) => row.is_primary).length, 1);
 	}
+});
+
+const partner = { user: "example" };
+
+test("review sets each candidate beside the current channels with its evidence and holder", async (t) => {
+	const { db, party, colleague, activity_id, save } = await fixture(t);
+	await db.query(`set engine.job = 'old_system';
+		insert into party_email (party_id, address, label, is_primary) values
+			('${party}', 'old@example.net', 'work', true), ('${party}', 'a-first@example.net', 'personal', false);
+		insert into party_phone (party_id, number, label, is_primary) values
+			('${colleague}', '+12025550102', 'work', true);`);
+	const query = new URLSearchParams({
+		activity_id,
+		email: "body@example.net",
+		phone: "(202) 555-0102",
+	});
+	const [status, review] = await save(
+		partner,
+		`parties/${party}/contact-review?${query}`,
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(review));
+	assert.deepEqual(review, {
+		party_id: party,
+		current: {
+			emails: [
+				{ address: "old@example.net", label: "work", is_primary: true },
+				{
+					address: "a-first@example.net",
+					label: "personal",
+					is_primary: false,
+				},
+			],
+			phones: [],
+		},
+		candidates: [
+			{
+				channel: "email",
+				value: "body@example.net",
+				extension: null,
+				evidence: "body",
+				status: "new",
+				held_by: [],
+			},
+			{
+				channel: "phone",
+				value: "+12025550102",
+				extension: null,
+				evidence: "body",
+				status: "held_by_other_party",
+				held_by: [{ party_id: colleague, name: "Example Colleague" }],
+			},
+		],
+	});
+});
+
+test("review refuses a person the email is not about and a missing email or channel", async (t) => {
+	const { unrelated, party, activity_id, save } = await fixture(t);
+	const review = (id: string, query: Record<string, string>) =>
+		save(
+			partner,
+			`parties/${id}/contact-review?${new URLSearchParams(query)}`,
+			{},
+			"GET",
+		);
+	const email = { email: sender };
+	for (const [id, query, status, error] of [
+		[unrelated, { activity_id, ...email }, 422, "party_not_on_activity"],
+		[party, { activity_id: randomUUID(), ...email }, 404, "not_found"],
+		[randomUUID(), { activity_id, ...email }, 404, "not_found"],
+		[party, { activity_id }, 400, "missing_required"],
+		[party, { activity_id, phone: "123" }, 400, "invalid_field_value"],
+		[party, { activity_id: "x", ...email }, 400, "invalid_field_value"],
+	] as const) {
+		const [actual, body] = await review(id, query);
+		assert.equal(actual, status, JSON.stringify({ query, body }));
+		assert.equal(body.error, error);
+	}
+});
+
+test("a new signature never replaces a verified primary until a partner confirms person, label and primary", async (t) => {
+	const { db, party, activity_id, save, enrich, emails } = await fixture(t);
+	await db.query(`set engine.job = 'old_system';
+		insert into party_email (party_id, address, label, is_primary) values ('${party}', 'old@example.net', 'work', true)`);
+	const [captured] = await enrich({ email: sender });
+	assert.equal(captured, 200);
+	assert.deepEqual(await emails(), [
+		{ address: "old@example.net", label: "work", is_primary: true },
+		{ address: sender, label: "work", is_primary: false },
+	]);
+	const path = `parties/${party}/contact-channels`;
+	const confirm = (fields: object) =>
+		save(partner, path, {
+			idempotency_key: randomUUID(),
+			activity_id,
+			person_id: party,
+			email: sender,
+			label: "work",
+			make_primary: true,
+			replaces: "old@example.net",
+			...fields,
+		});
+	for (const [fields, status, error] of [
+		[{ label: undefined }, 400, "missing_required"],
+		[{ make_primary: undefined }, 400, "missing_required"],
+		[{ person_id: randomUUID() }, 400, "invalid_field_value"],
+		[{ replaces: null }, 409, "primary_changed"],
+		[{ replaces: "other@example.net" }, 409, "primary_changed"],
+	] as const) {
+		const [actual, body] = await confirm(fields);
+		assert.equal(actual, status, JSON.stringify({ fields, body }));
+		assert.equal(body.error, error);
+	}
+	assert.deepEqual(await emails(), [
+		{ address: "old@example.net", label: "work", is_primary: true },
+		{ address: sender, label: "work", is_primary: false },
+	]);
+	const [status, saved] = await confirm({});
+	assert.equal(status, 200, JSON.stringify(saved));
+	assert.partialDeepStrictEqual(saved, {
+		status: "updated",
+		is_primary: true,
+		value: sender,
+	});
+	assert.deepEqual(await emails(), [
+		{ address: "old@example.net", label: "work", is_primary: false },
+		{ address: sender, label: "work", is_primary: true },
+	]);
+});
+
+test("a shared office number reaches a second person only on confirmation and never merges them", async (t) => {
+	const { db, party, colleague, activity_id, save, enrich, phones } =
+		await fixture(t);
+	await db.query(`set engine.job = 'old_system';
+		insert into party_phone (party_id, number, label, is_primary) values ('${colleague}', '+12025550102', 'work', true)`);
+	const [conflict, refusal] = await enrich({ phone: "2025550102" });
+	assert.equal(conflict, 409, JSON.stringify(refusal));
+	const path = `parties/${party}/contact-channels`;
+	const confirm = (label: string) =>
+		save(partner, path, {
+			idempotency_key: randomUUID(),
+			activity_id,
+			person_id: party,
+			phone: "2025550102",
+			label,
+			make_primary: false,
+			replaces: null,
+		});
+	for (const label of ["mobile", "home"]) {
+		const [status, body] = await confirm(label);
+		assert.equal(status, 409, JSON.stringify(body));
+		assert.equal(body.error, "contact_belongs_to_other_party");
+	}
+	assert.deepEqual(await phones(), []);
+	const [status, saved] = await confirm("work");
+	assert.equal(status, 200, JSON.stringify(saved));
+	assert.deepEqual(await phones(), [
+		{
+			number: "+12025550102",
+			extension: null,
+			label: "work",
+			is_primary: false,
+		},
+	]);
+	assert.deepEqual(await phones(colleague), [
+		{
+			number: "+12025550102",
+			extension: null,
+			label: "work",
+			is_primary: true,
+		},
+	]);
+	const { rows } = await db.query(
+		`select (select count(*)::int from merged_party) as merges,
+			(select count(*)::int from party where id in ($1, $2)) as people`,
+		[party, colleague],
+	);
+	assert.deepEqual(rows, [{ merges: 0, people: 2 }]);
+});
+
+test("confirming a channel the person already holds relabels or promotes it, even when an office line is shared", async (t) => {
+	const { db, party, colleague, activity_id, save, phones } = await fixture(t);
+	await db.query(`set engine.job = 'old_system';
+		insert into party_phone (party_id, number, label, is_primary) values
+			('${colleague}', '+12025550102', 'work', true), ('${party}', '+12025550102', 'work', false),
+			('${party}', '+12025550101', 'mobile', true)`);
+	const confirm = (fields: object) =>
+		save(partner, `parties/${party}/contact-channels`, {
+			idempotency_key: randomUUID(),
+			activity_id,
+			person_id: party,
+			phone: "2025550102",
+			label: "work",
+			make_primary: false,
+			replaces: null,
+			...fields,
+		});
+	const [same, unchanged] = await confirm({});
+	assert.equal(same, 200, JSON.stringify(unchanged));
+	assert.equal(unchanged.status, "unchanged");
+	const [stale, refusal] = await confirm({ make_primary: true });
+	assert.equal(stale, 409, JSON.stringify(refusal));
+	assert.equal(refusal.current, "+12025550101");
+	const [promoted, saved] = await confirm({
+		make_primary: true,
+		replaces: "+12025550101",
+		label: "work",
+	});
+	assert.equal(promoted, 200, JSON.stringify(saved));
+	assert.equal(saved.status, "updated");
+	assert.deepEqual(await phones(), [
+		{
+			number: "+12025550101",
+			extension: null,
+			label: "mobile",
+			is_primary: false,
+		},
+		{
+			number: "+12025550102",
+			extension: null,
+			label: "work",
+			is_primary: true,
+		},
+	]);
+	assert.deepEqual(await phones(colleague), [
+		{
+			number: "+12025550102",
+			extension: null,
+			label: "work",
+			is_primary: true,
+		},
+	]);
+	assert.equal(
+		(
+			await save(
+				mailCapture,
+				`/api/engine/parties/${party}/contact-channels`,
+				{},
+			)
+		)[0],
+		401,
+	);
+});
+
+test("a partner reviews and confirms contacts only from mail in their own mailbox", async (t) => {
+	const { db, party, activity_id, save, emails } = await fixture(t);
+	const other = { user: "rival" };
+	const query = new URLSearchParams({ activity_id, email: sender });
+	const path = `parties/${party}/contact-channels`;
+	const confirm = (caller: { user: string }) =>
+		save(caller, path, {
+			idempotency_key: randomUUID(),
+			activity_id,
+			person_id: party,
+			email: sender,
+			label: "work",
+			make_primary: false,
+			replaces: null,
+		});
+	for (const [status] of [
+		await save(other, `parties/${party}/contact-review?${query}`, {}, "GET"),
+		await confirm(other),
+	])
+		assert.equal(status, 404);
+	assert.deepEqual(await emails(), []);
+	await db.query(
+		"insert into email_mailbox (activity_id, user_id) select $1, id from app_user where slug = 'rival'",
+		[activity_id],
+	);
+	assert.equal(
+		(
+			await save(other, `parties/${party}/contact-review?${query}`, {}, "GET")
+		)[0],
+		200,
+	);
+	assert.equal((await confirm(other))[0], 200);
+});
+
+test("another person's mobile or home number is never shared as a work line", async (t) => {
+	const { db, party, colleague, activity_id, save, phones } = await fixture(t);
+	for (const label of ["mobile", "home"]) {
+		await db.query(`set engine.job = 'old_system';
+			delete from party_phone where party_id = '${colleague}';
+			insert into party_phone (party_id, number, label, is_primary) values ('${colleague}', '+12025550102', '${label}', true)`);
+		const [status, body] = await save(
+			partner,
+			`parties/${party}/contact-channels`,
+			{
+				idempotency_key: randomUUID(),
+				activity_id,
+				person_id: party,
+				phone: "2025550102",
+				label: "work",
+				make_primary: false,
+				replaces: null,
+			},
+		);
+		assert.equal(status, 409, JSON.stringify({ label, body }));
+		assert.equal(body.error, "contact_belongs_to_other_party");
+	}
+	assert.deepEqual(await phones(), []);
 });

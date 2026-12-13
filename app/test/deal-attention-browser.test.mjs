@@ -46,13 +46,18 @@ test('Deals cards show urgent pills and Needs attention keeps every reason', asy
     assert.equal(await card(id).count(), 1);
     const badges = card(id).locator('.deal-board-badge');
     assert.deepEqual(await badges.allTextContents(), pill ? [pill.label] : [], id);
-    if (pill) assert.equal(await badges.getAttribute('title'), pill.reason);
+    if (pill) {
+      assert.equal(await badges.getAttribute('title'), pill.reason);
+      assert.equal(await badges.locator('svg.v2-icon').count(), 1, `${id} has an icon`);
+      assert.equal(await badges.locator('.v2-status-glyph').count(), 0, `${id} has no generic status mark`);
+    }
   }
   assert.equal(await card('parked').count(), 0, 'the Parked lane starts hidden');
   await page.getByRole('button', { name: 'Display options' }).click();
   await page.getByRole('checkbox', { name: /^Parked/ }).click();
   await page.keyboard.press('Escape');
   assert.equal(await card('parked').locator('.deal-board-badge').textContent(), 'Client paused');
+  assert.equal(await card('parked').locator('.deal-board-badge svg').count(), 0);
 
   const attention = page.getByRole('button', { name: `Needs attention, ${cases.length}` });
   await attention.click();

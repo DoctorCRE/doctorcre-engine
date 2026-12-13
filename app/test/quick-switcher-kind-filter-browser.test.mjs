@@ -43,7 +43,7 @@ test('partial retry, removal, close, recents and late session disposal', async (
     await input.press('ArrowDown');
     await page.evaluate(() => window.payload = { board: null, network: null });
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
-    await page.getByText('No matches. Try a deal, contact or page name.').waitFor();
+    await page.getByRole('status').filter({ hasText: 'Deals unavailable.' }).waitFor();
     assert.equal(await input.getAttribute('aria-activedescendant'), null);
     assert.equal(await input.inputValue(), ' Fixture ');
     await page.evaluate(fixture => window.payload = fixture, fixture);
@@ -78,7 +78,7 @@ for (const mode of ['empty', 'contacts only', 'reject']) test(`${mode} keeps loc
     if (mode === 'contacts only') {
       await page.getByRole('option', { name: 'Fixture Contact Contact' }).waitFor();
       await page.getByText('1 result', { exact: true }).waitFor();
-    } else await page.getByText('No matches. Try a deal, contact or page name.').waitFor();
+    } else await page.getByRole('status').filter({ hasText: mode === 'reject' ? 'Contacts unavailable.' : 'No matches.' }).waitFor();
     await page.getByRole('combobox').press('Escape');
   } finally { await browser.close(); }
 });

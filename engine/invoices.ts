@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { InvoiceTracker } from "../shared/invoices.ts";
 import { answer, answerNextRead, checkFields, refuse } from "./answer.ts";
+import { readBillingReview } from "./billing-review.ts";
 import { trackerInvoiceStatus } from "./deals/invoice.ts";
 import { selectNextDeals } from "./deals/next-board.ts";
 import { invoiceFactsOf } from "./deals/next-read.ts";
@@ -135,6 +136,7 @@ async function readNextInvoiceTracker(
 	return {
 		...trackerAnswer(partner, entries),
 		invoice_status_by_deal: Object.fromEntries(statuses),
+		billing_review: await readBillingReview(db, entries),
 	};
 }
 
