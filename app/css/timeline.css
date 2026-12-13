@@ -4,14 +4,14 @@
 :where(.timeline button, .deal-plan-tools button, #boardTimelineTools button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 :is(.timeline, .deal-plan-tools, .deal-plan-item) svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; }
 
-:is(.timeline, .deal-plan-mobile) [data-phase="pending"] { --tone: var(--phase-pending); }
-:is(.timeline, .deal-plan-mobile) [data-phase="research"] { --tone: var(--phase-research); }
-:is(.timeline, .deal-plan-mobile) [data-phase="site_selection"] { --tone: var(--phase-site-selection); }
-:is(.timeline, .deal-plan-mobile) [data-phase="negotiation"] { --tone: var(--phase-negotiation); }
-:is(.timeline, .deal-plan-mobile) [data-phase="legal"] { --tone: var(--phase-legal); }
-:is(.timeline, .deal-plan-mobile) [data-phase="due_diligence"] { --tone: var(--phase-due-diligence); }
-:is(.timeline, .deal-plan-mobile) [data-phase="closing"] { --tone: var(--phase-closing); }
-:is(.timeline, .deal-plan-mobile) [data-phase="closed"] { --tone: var(--phase-closed); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="pending"] { --tone: var(--phase-pending); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="research"] { --tone: var(--phase-research); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="site_selection"] { --tone: var(--phase-site-selection); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="negotiation"] { --tone: var(--phase-negotiation); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="legal"] { --tone: var(--phase-legal); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="due_diligence"] { --tone: var(--phase-due-diligence); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="closing"] { --tone: var(--phase-closing); }
+:is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="closed"] { --tone: var(--phase-closed); }
 
 .timeline-tools { height: 44px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: 0 var(--space-2); }
 .timeline-zoom { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -193,7 +193,7 @@
 #workspace-plan .deal-plan-mobile .timeline-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1) var(--space-5); }
 .deal-plan-mobile .timeline-filters > * { flex: none; scroll-snap-align: start; }
 .deal-plan-mobile .timeline-filters fieldset { flex-wrap: nowrap; }
-.deal-plan-mobile .timeline-search { inline-size: 11.25rem; }
+.deal-plan-mobile .timeline-search { inline-size: 9rem; }
 #workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); }
 #workspace-plan .timeline-zoom { flex: none; }
 .timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
@@ -206,7 +206,7 @@
 .deal-plan-list button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deal-plan-list small { color: var(--fg-3); white-space: nowrap; }
 .deal-plan-list span > small { display: block; overflow: hidden; text-overflow: ellipsis; }
-.deal-plan-list button i { width: 8px; height: 8px; flex: none; transform: rotate(45deg); border-radius: 0; background: var(--phase-closing); }
+.deal-plan-list button i { width: 8px; height: 8px; flex: none; transform: rotate(45deg); border-radius: 0; background: var(--tone, var(--phase-closing)); }
 .deal-plan[data-board] .deal-plan-list button { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: var(--space-2); align-items: baseline; }
 .deal-plan[data-board] .deal-plan-list button > i { grid-area: 1 / 1; align-self: start; margin-block-start: 6px; }
 .deal-plan[data-board] .deal-plan-list button i:not([data-tone="soon"], [data-tone="late"]) { background: var(--fg-1); }

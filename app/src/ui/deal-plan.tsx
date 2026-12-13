@@ -1045,7 +1045,7 @@ function PlanScreen(props: Inputs) {
                   onClick={() => setReveal({ ...item, ...(board ? {} : { fit: "milestone" }) })}
                   aria-pressed={reveal?.group === item.group && reveal.row === item.row && reveal.day === item.day}
                 >
-                  <i data-tone={item.tone} aria-hidden="true" />
+                  <i data-phase={item.group} data-tone={item.tone} aria-hidden="true" />
                   <span>
                     {item.label}
                     {item.deal && <small>{item.deal}</small>}

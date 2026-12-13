@@ -243,9 +243,11 @@ export function mountDealTours(
                     Start a tour
                   </button>
                 )}
-                <button type="button" className="btn btn-quiet" data-refresh-tours onClick={() => void refresh()}>
-                  Refresh tours
-                </button>
+                {library.kind === "unavailable" && (
+                  <button type="button" className="btn btn-quiet" data-refresh-tours onClick={() => void refresh()}>
+                    Refresh tours
+                  </button>
+                )}
               </div>
               <div aria-live="polite">
                 {library.kind === "loading" && <p>Loading tours…</p>}

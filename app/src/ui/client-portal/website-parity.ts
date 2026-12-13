@@ -73,26 +73,27 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
       hasWebsite ? "Confirm match and publish" : "Publish imported website",
     );
     const status = el("p", { role: "status" });
+    const summary = hasWebsite
+      ? `Compare revision ${draft.revision} with the legacy website above, then confirm it matches to publish in the client portal.`
+      : draft.properties.length
+        ? `No published website yet. Review imported revision ${draft.revision} before publishing it in the client portal.`
+        : `Revision ${draft.revision} has no listed properties. Review it before publishing.`;
     const body = draft.properties.length
       ? reviewProperty(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`)
-      : el(
-          "p",
-          { class: "deal-client-portal-none" },
-          `Imported revision ${draft.revision} has no listed properties yet.`,
-        );
+      : hasWebsite
+        ? el(
+            "p",
+            { class: "deal-client-portal-none" },
+            `Imported revision ${draft.revision} has no listed properties yet.`,
+          )
+        : "";
     const section = el(
       "section",
       { class: "deal-client-portal", "aria-labelledby": "website-parity-heading" },
       "\n      ",
       el("h3", { id: "website-parity-heading" }, "Review imported website"),
       "\n      ",
-      el(
-        "p",
-        {},
-        hasWebsite
-          ? `Compare revision ${draft.revision} with the legacy website above, then confirm it matches to publish in the client portal.`
-          : `No published website yet. Review imported revision ${draft.revision} before publishing it in the client portal.`,
-      ),
+      el("p", {}, summary),
       "\n      ",
       body,
       "\n    ",
