@@ -829,7 +829,7 @@ function phaseJumpHtml(columns) {
         el("span", { "class": "v2-count" }, column.deals.length)))),
     el("span", { "class": "deals-phase-jump-more", "aria-hidden": "true" },
       svg("svg", { "class": "v2-icon", viewBox: "0 0 16 16", width: 14, height: 14, "aria-hidden": "true" },
-        [4, 8, 12].map(cx => svg("circle", { cx, cy: 8, r: 1.15, fill: "currentColor" })))));
+        svg("path", { d: "M6 3.5L10.5 8L6 12.5", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }))));
 }
 
 function boardControlsState() {
