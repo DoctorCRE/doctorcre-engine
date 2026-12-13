@@ -1353,16 +1353,6 @@ create table national_account_owner (
 	exclude using gist (account_id with =, daterange(started_on, ended_on) with &&)
 );
 
-create view client_status as
-select c.party_id, case
-	when exists (select from deal_party dp where dp.party_id = c.party_id and dp.role = 'client'
-		and coalesce((select phase from deal_phase_change p where p.deal_id = dp.deal_id
-			order by happened_at desc limit 1), '') not in ('closed', 'dead')) then 'active_deal'
-	when exists (select from deal_party dp join deal_phase_change p using (deal_id)
-		where dp.party_id = c.party_id and dp.role = 'client' and p.phase = 'closed') then 'past_client'
-	else c.status end as status
-from client c;
-
 create table activity (
 	id uuid primary key default gen_random_uuid(),
 	kind text not null check (kind in ('email', 'call', 'meeting', 'note')),
@@ -4958,6 +4948,75 @@ begin atomic
 	where d.id = wanted;
 end;
 
+create view deal_state as
+with history as (
+	select pc as event, pc.deal_id, pc.phase, pc.happened_at,
+		pc.source_event_id is not null or pc.changed_by_job is not distinct from 'old_system' as imported,
+		lead(pc.phase) over (partition by pc.deal_id order by pc.happened_at desc) as prior_phase
+	from deal_phase_change pc
+), phases as (
+	select deal_id, array_agg(event order by happened_at desc) as events,
+		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
+		max(happened_at) filter (where phase not in ('closed', 'invoiced')) as last_open_or_lost_at,
+		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
+		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
+		count(*) = 1 as only_event
+	from history group by deal_id
+)
+select d.id as deal_id, state.phase, state.outcome, state.closed_on, invoice.invoiced_on,
+	case when state.outcome = 'lost' then 'lost'
+		when state.outcome is null and state.closed_on is null and invoice.invoiced_on is null
+			and (state.phase is null or state.phase not in ('closed', 'invoiced', 'dead')) then 'open'
+		else 'closed_won' end as cohort,
+	d.parking_reason is not null as parked,
+	case when basis.overlay or latest.source_event_id is not null or latest.changed_by_job = 'old_system'
+		then 'imported' else 'native' end as phase_source,
+	case when not basis.seeded then (case when basis.overlay then imported.phase_at else p.entered_at end
+		at time zone 'America/Chicago')::date end as phase_entered_on,
+	case when basis.seeded then 'seeded_unknown'
+		when basis.overlay or p.entered_at = p.imported_entry_at then 'imported_history'
+		else 'recorded_move' end as phase_entry_basis,
+	p.events as phase_events
+from deal d
+left join phases p on p.deal_id = d.id
+left join deal_invoiced invoice on invoice.deal_id = d.id
+left join imported_deal_board imported on imported.deal_id = d.id
+cross join lateral (
+	select (p.events[1]).phase as phase, (p.events[1]).happened_at as happened_at,
+		(p.events[1]).changed_at as changed_at, (p.events[1]).changed_by_job as changed_by_job,
+		(p.events[1]).source_event_id as source_event_id
+) latest
+cross join lateral (
+	select imported.phase is not null and imported.phase_at is not distinct from latest.happened_at as overlay,
+		latest.happened_at is null or (p.only_event and latest.changed_by_job is not distinct from 'old_system'
+			and latest.happened_at = latest.changed_at and latest.source_event_id is null) as seeded
+) basis
+cross join lateral (
+	select case when basis.overlay then imported.phase else latest.phase end as phase,
+		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
+			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
+		case when basis.overlay then imported.closed_on
+			when latest.phase = 'closed' and imported.phase = 'closed'
+				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
+				then imported.closed_on
+			when latest.phase in ('closed', 'invoiced') and imported.phase = 'invoiced'
+				and imported.closed_on is not null and imported.outcome is distinct from 'lost'
+				and coalesce(p.last_open_or_lost_at, '-infinity') <= imported.phase_at
+				then imported.closed_on
+			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
+			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
+		end as closed_on
+) state;
+
+create view client_status as
+select c.party_id, case
+	when exists (select from deal_party dp join deal_state ds using (deal_id)
+		where dp.party_id = c.party_id and dp.role = 'client' and ds.cohort = 'open' and not ds.parked) then 'active_deal'
+	when exists (select from deal_party dp join deal_state ds using (deal_id)
+		where dp.party_id = c.party_id and dp.role = 'client' and ds.cohort = 'closed_won') then 'past_client'
+	else c.status end as status
+from client c;
+
 create function everything_about_party(wanted uuid) returns jsonb
 language sql stable
 begin atomic
@@ -5141,7 +5200,7 @@ revoke insert on app_user, job from engine;
 revoke insert on lead_source_sender from engine;
 -- Only a merge leaves a pointer.
 revoke insert on merged_party from engine;
-revoke insert on deal_open_name, deal_invoice from engine;
+revoke insert on deal_open_name, deal_invoice, deal_state from engine;
 revoke insert on deal_plan_date from engine;
 -- Only a change to a row writes history, so the engine never adds, rewrites or removes it.
 revoke insert on change, imported_change, imported_deal_history from engine;
@@ -7944,68 +8003,6 @@ begin atomic
 	select exists (select from pg_constraint where conrelid = 'proposal'::regclass
 		and conname = 'workflow_proposal_requires_key' and convalidated);
 end;
-
-create view deal_state as
-with history as (
-	select pc as event, pc.deal_id, pc.phase, pc.happened_at,
-		pc.source_event_id is not null or pc.changed_by_job is not distinct from 'old_system' as imported,
-		lead(pc.phase) over (partition by pc.deal_id order by pc.happened_at desc) as prior_phase
-	from deal_phase_change pc
-), phases as (
-	select deal_id, array_agg(event order by happened_at desc) as events,
-		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
-		max(happened_at) filter (where phase not in ('closed', 'invoiced')) as last_open_or_lost_at,
-		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
-		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
-		count(*) = 1 as only_event
-	from history group by deal_id
-)
-select d.id as deal_id, state.phase, state.outcome, state.closed_on, invoice.invoiced_on,
-	case when state.outcome = 'lost' then 'lost'
-		when state.outcome is null and state.closed_on is null and invoice.invoiced_on is null
-			and (state.phase is null or state.phase not in ('closed', 'invoiced', 'dead')) then 'open'
-		else 'closed_won' end as cohort,
-	d.parking_reason is not null as parked,
-	case when basis.overlay or latest.source_event_id is not null or latest.changed_by_job = 'old_system'
-		then 'imported' else 'native' end as phase_source,
-	case when not basis.seeded then (case when basis.overlay then imported.phase_at else p.entered_at end
-		at time zone 'America/Chicago')::date end as phase_entered_on,
-	case when basis.seeded then 'seeded_unknown'
-		when basis.overlay or p.entered_at = p.imported_entry_at then 'imported_history'
-		else 'recorded_move' end as phase_entry_basis,
-	p.events as phase_events
-from deal d
-left join phases p on p.deal_id = d.id
-left join deal_invoiced invoice on invoice.deal_id = d.id
-left join imported_deal_board imported on imported.deal_id = d.id
-cross join lateral (
-	select (p.events[1]).phase as phase, (p.events[1]).happened_at as happened_at,
-		(p.events[1]).changed_at as changed_at, (p.events[1]).changed_by_job as changed_by_job,
-		(p.events[1]).source_event_id as source_event_id
-) latest
-cross join lateral (
-	select imported.phase is not null and imported.phase_at is not distinct from latest.happened_at as overlay,
-		latest.happened_at is null or (p.only_event and latest.changed_by_job is not distinct from 'old_system'
-			and latest.happened_at = latest.changed_at and latest.source_event_id is null) as seeded
-) basis
-cross join lateral (
-	select case when basis.overlay then imported.phase else latest.phase end as phase,
-		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
-			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
-		case when basis.overlay then imported.closed_on
-			when latest.phase = 'closed' and imported.phase = 'closed'
-				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
-				then imported.closed_on
-			when latest.phase in ('closed', 'invoiced') and imported.phase = 'invoiced'
-				and imported.closed_on is not null and imported.outcome is distinct from 'lost'
-				and coalesce(p.last_open_or_lost_at, '-infinity') <= imported.phase_at
-				then imported.closed_on
-			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
-			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
-		end as closed_on
-) state;
-
-grant select on deal_state to engine, engine_reader;
 
 create function deal_step_evidence(wanted_deal uuid)
 returns table (todo_key text, source_kind text, source_id text, occurred_on date, detail text)

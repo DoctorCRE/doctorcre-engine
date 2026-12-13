@@ -9,7 +9,7 @@ import {
 	dropTestDatabase,
 	testDatabaseName,
 } from "../scripts/test-database.ts";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { copyTest, RAW_PHASE_CLIENT_STATUS, readSchema } from "./test-copy.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -7473,7 +7473,7 @@ test("clients derive active and past status from deals, keeping the manual statu
 		assert.equal(await status(), "past_client");
 		await db.query(`insert into deal_phase_change values ('${id(710)}', '2026-05-01', 'dead', 'Example');
 		update client set status = 'paused', client_type = 'independent' where party_id = '${NEXT_BRAND}'`);
-		assert.equal(await status(), "past_client");
+		assert.equal(await status(), "paused");
 		await db.query(
 			`insert into deal_phase_change values ('${id(710)}', '2026-06-01', 'legal', null)`,
 		);
@@ -7482,6 +7482,69 @@ test("clients derive active and past status from deals, keeping the manual statu
 			`delete from deal_party where deal_id = '${id(710)}' and role = 'client'`,
 		);
 		assert.equal(await status(), "paused");
+	});
+});
+
+test("client status ignores parked and lost deals and counts a deal the imported board closed", async () => {
+	await rolledBack(async () => {
+		const clients = {
+			parkedOnly: id(9200),
+			parkedAndOpen: id(9201),
+			invoicedPhase: id(9202),
+			importedWon: id(9203),
+			lostOnly: id(9204),
+		};
+		const deal = (n: number) => id(9210 + n);
+		const ids = Object.values(clients);
+		await db.query(`${asUser(USER)};
+		insert into phase values ('closed', 'Closed'), ('invoiced', 'Invoiced');
+		insert into party (id, kind, name, how_found)
+		select client, 'company', 'Example Status Clinic ' || n, 'referral' from (values ${ids
+			.map((client, n) => `('${client}'::uuid, ${n})`)
+			.join(", ")}) as c (client, n);
+		insert into party_role (party_id, role) values ${ids.map((client) => `('${client}', 'client')`).join(", ")};
+		insert into client (party_id, status) values ${ids.map((client) => `('${client}', 'engaged')`).join(", ")};
+		update client set status = 'roster' where party_id = '${clients.parkedOnly}';
+		insert into deal (id, name, owner_user_id, parking_reason) values
+			('${deal(0)}', 'Example Parked Deal', '${USER}', 'other'),
+			('${deal(1)}', 'Example Second Parked Deal', '${USER}', 'client_paused'),
+			('${deal(2)}', 'Example Working Deal', '${USER}', null),
+			('${deal(3)}', 'Example Invoiced Deal', '${USER}', null),
+			('${deal(4)}', 'Example Imported Won Deal', '${USER}', null),
+			('${deal(5)}', 'Example Parked Beside Won Deal', '${USER}', 'other'),
+			('${deal(6)}', 'Example Lost Deal', '${USER}', null);
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal(0)}', '${clients.parkedOnly}', 'client'),
+			('${deal(1)}', '${clients.parkedAndOpen}', 'client'),
+			('${deal(2)}', '${clients.parkedAndOpen}', 'client'),
+			('${deal(3)}', '${clients.invoicedPhase}', 'client'),
+			('${deal(4)}', '${clients.importedWon}', 'client'),
+			('${deal(5)}', '${clients.importedWon}', 'client'),
+			('${deal(6)}', '${clients.lostOnly}', 'client');
+		insert into deal_phase_change values
+			('${deal(0)}', '2026-03-01', 'negotiation', null),
+			('${deal(1)}', '2026-03-01', 'negotiation', null),
+			('${deal(2)}', '2026-03-01', 'legal', null),
+			('${deal(3)}', '2026-03-01', 'invoiced', null),
+			('${deal(5)}', '2026-03-01', 'legal', null),
+			('${deal(6)}', '2026-03-01', 'dead', 'Example fell through');
+		set local role none;
+		${asJob("old_system")};
+		insert into deal_phase_change values ('${deal(4)}', '2026-03-02', 'legal', null);
+		insert into imported_deal_board (deal_id, phase, outcome, closed_on, phase_at)
+		values ('${deal(4)}', 'invoiced', 'won', '2026-03-01', '2026-03-02');
+		set local role engine`);
+		const { rows } = await db.query(
+			"select party_id, status from client_status where party_id = any($1) order by party_id",
+			[ids],
+		);
+		assert.deepEqual(rows, [
+			{ party_id: clients.parkedOnly, status: "roster" },
+			{ party_id: clients.parkedAndOpen, status: "active_deal" },
+			{ party_id: clients.invoicedPhase, status: "past_client" },
+			{ party_id: clients.importedWon, status: "past_client" },
+			{ party_id: clients.lostOnly, status: "engaged" },
+		]);
 	});
 });
 
@@ -10322,6 +10385,30 @@ test("the mail change migration matches the fresh schema and keeps held changes 
 		).rows,
 		[{ decision: "pending" }],
 	);
+});
+
+test("the client status migration replaces the raw phase view, keeps its grants and replays", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const view = async () => {
+		await legacy.db.query("set search_path = pg_catalog");
+		const catalog = (await readOntologyCatalog(legacy.db)).filter(
+			({ object }) => object === "next.client_status",
+		);
+		const { rows } =
+			await legacy.db.query(`select pg_get_viewdef(oid) as definition, relacl::text as acl
+			from pg_class where oid = 'next.client_status'::regclass`);
+		return { catalog, rows };
+	};
+	const fresh = await view();
+	await legacy.db.query(RAW_PHASE_CLIENT_STATUS);
+	assert.notDeepEqual((await view()).rows, fresh.rows);
+	const migration = await readSchema("fix-client-status-view.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(await view(), fresh, `migration run ${run}`);
+	}
 });
 
 test("a trusted invoice closes its deal, dates one payment once, and a user undoes it", async () => {

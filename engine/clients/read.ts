@@ -529,6 +529,7 @@ const clientStatusOf = (
 	hasClosedDeal: Column,
 	manualStatus: Column,
 ) => sql<string>`case
+		when ${manualStatus} in ('cold', 'paused') then ${manualStatus}
 		when open_deals.client_id is not null then 'active_deal'
 		when ${hasClosedDeal} then 'past_client'
 		else ${manualStatus}
@@ -537,9 +538,9 @@ const clientStatusOf = (
 const closedDealClients = (db: Transaction<NextDB>) =>
 	db
 		.selectFrom("deal_party as dp")
-		.innerJoin("deal_phase_change as pc", "pc.deal_id", "dp.deal_id")
+		.innerJoin("deal_state as ds", "ds.deal_id", "dp.deal_id")
 		.where("dp.role", "=", "client")
-		.where("pc.phase", "=", "closed");
+		.where("ds.cohort", "=", "closed_won");
 
 const nextClientStatus = (db: Transaction<NextDB>) =>
 	clientStatusOf(

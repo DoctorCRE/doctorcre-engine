@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { promisify } from "node:util";
 import type pg from "pg";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { copyTest, RAW_PHASE_CLIENT_STATUS, readSchema } from "./test-copy.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -234,6 +234,7 @@ test("backfills both versions of copied phase reasons atomically and preserves d
 	t.after(cleanup);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
+		${RAW_PHASE_CLIENT_STATUS};
 		drop view next_partner.deal_phase_change, deal_state;
 		alter table deal_phase_change drop column if exists source_event_id;
 		insert into public.actor (id, slug, kind, display_name) values ('${id(1)}', 'example-importer', 'system', 'Example Importer');

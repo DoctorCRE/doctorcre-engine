@@ -9,6 +9,17 @@ import {
 } from "../scripts/test-database.ts";
 import { closeTestPools } from "./test-pool.ts";
 
+// Client status before it read the canonical deal state; tests rewinding deal_state restore it first.
+export const RAW_PHASE_CLIENT_STATUS = `create or replace view next.client_status as
+select c.party_id, case
+	when exists (select from next.deal_party dp where dp.party_id = c.party_id and dp.role = 'client'
+		and coalesce((select phase from next.deal_phase_change p where p.deal_id = dp.deal_id
+			order by happened_at desc limit 1), '') not in ('closed', 'dead')) then 'active_deal'
+	when exists (select from next.deal_party dp join next.deal_phase_change p using (deal_id)
+		where dp.party_id = c.party_id and dp.role = 'client' and p.phase = 'closed') then 'past_client'
+	else c.status end as status
+from next.client c`;
+
 export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }

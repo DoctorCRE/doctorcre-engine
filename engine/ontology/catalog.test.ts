@@ -5,7 +5,7 @@ import {
 	readOntologyCatalog,
 } from "../../scripts/ontology-catalog.ts";
 import { loadNextSection } from "../../scripts/test-database.ts";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { copyTest, RAW_PHASE_CLIENT_STATUS, readSchema } from "../test-copy.ts";
 
 const template = process.env.TEST_SNAPSHOT;
 assert.ok(template, "Run npm run check");
@@ -58,6 +58,7 @@ before(async () => {
 		alter table next.doc_turn drop column answered_at;
 		alter table next.doc_conversation drop column archived_at, drop column pinned_at,
 			drop column seen_at, drop column title;
+		${RAW_PHASE_CLIENT_STATUS};
 		drop view next.deal_state;
 		drop function next.deal_step_evidence(uuid);
 		drop table next.call_purpose, next.calendar_occurrence;

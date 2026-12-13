@@ -10,16 +10,13 @@ CREATE VIEW client_status AS (
  SELECT party_id,
         CASE
             WHEN (EXISTS ( SELECT
-               FROM deal_party dp
-              WHERE ((dp.party_id = c.party_id) AND (dp.role = 'client'::text) AND (COALESCE(( SELECT p.phase
-                       FROM deal_phase_change p
-                      WHERE (p.deal_id = dp.deal_id)
-                      ORDER BY p.happened_at DESC
-                     LIMIT 1), ''::text) <> ALL (ARRAY['closed'::text, 'dead'::text]))))) THEN 'active_deal'::text
+               FROM (deal_party dp
+                 JOIN deal_state ds USING (deal_id))
+              WHERE ((dp.party_id = c.party_id) AND (dp.role = 'client'::text) AND (ds.cohort = 'open'::text) AND (NOT ds.parked)))) THEN 'active_deal'::text
             WHEN (EXISTS ( SELECT
                FROM (deal_party dp
-                 JOIN deal_phase_change p USING (deal_id))
-              WHERE ((dp.party_id = c.party_id) AND (dp.role = 'client'::text) AND (p.phase = 'closed'::text)))) THEN 'past_client'::text
+                 JOIN deal_state ds USING (deal_id))
+              WHERE ((dp.party_id = c.party_id) AND (dp.role = 'client'::text) AND (ds.cohort = 'closed_won'::text)))) THEN 'past_client'::text
             ELSE status
         END AS status
    FROM client c
@@ -37,11 +34,11 @@ CREATE VIEW client_status AS (
 
 ## Referenced Tables
 
-| Name                                                | Columns | Comment | Type       |
-| --------------------------------------------------- | ------- | ------- | ---------- |
-| [next.deal_party](next.deal_party.md)               | 9       |         | BASE TABLE |
-| [next.deal_phase_change](next.deal_phase_change.md) | 12      |         | BASE TABLE |
-| [next.client](next.client.md)                       | 10      |         | BASE TABLE |
+| Name                                  | Columns | Comment | Type       |
+| ------------------------------------- | ------- | ------- | ---------- |
+| [next.deal_party](next.deal_party.md) | 9       |         | BASE TABLE |
+| [next.deal_state](next.deal_state.md) | 11      |         | VIEW       |
+| [next.client](next.client.md)         | 10      |         | BASE TABLE |
 
 ---
 
