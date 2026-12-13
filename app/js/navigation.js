@@ -51,7 +51,7 @@ export function activeDestination(pathname, search = "") {
 const destinationIcons = {
   ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
-  "/calendar": "M3 5h18v16H3zM8 2.5v4.5m8-4.5v4.5M3 9h18",
+  "/calendar": "M2.25 3.75h19.5v18H2.25zM6.75 1.5v3.75m10.5-3.75v3.75M2.25 8.25h19.5",
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
@@ -62,12 +62,16 @@ const destinationIcons = {
   "/territory-radar": "M12 12l7-7M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5h.01",
 };
 
-const calendarDigits = [
-  "m0 0h4v6.5h-4z", "m0 1.2 2-1.2v6.5m-2 0h4", "m0 0h4v3.25h-4v3.25h4",
-  "m0 0h4v6.5h-4m0-3.25h4", "m0 0v3.25h4m0-3.25v6.5", "m4 0h-4v3.25h4v3.25h-4",
-  "m4 0h-4v6.5h4v-3.25h-4", "m0 0h4l-2.5 6.5", "m0 0h4v6.5h-4z m0 3.25h4",
-  "m4 3.25h-4v-3.25h4v6.5h-4",
-];
+function calendarDigitPaths(w) {
+  return [
+    `m0 0h${w}v6h-${w}z`, `m${w / 2} 0v6`, `m0 0h${w}v3h-${w}v3h${w}`,
+    `m0 0h${w}v6h-${w}m0-3h${w}`, `m0 0v3h${w}m0-3v6`, `m${w} 0h-${w}v3h${w}v3h-${w}`,
+    `m${w} 0h-${w}v6h${w}v-3h-${w}`, `m0 0h${w}v6`, `m0 0h${w}v6h-${w}z m0 3h${w}`,
+    `m${w} 3h-${w}v-3h${w}v6h-${w}`,
+  ];
+}
+const calendarSingleDigits = calendarDigitPaths(4.5);
+const calendarDoubleDigits = calendarDigitPaths(3);
 
 function icon(svg, path, content = null) {
   return svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
@@ -222,7 +226,9 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
     host.replaceChildren(...appShell(domElements(root), pathname, win.location.search, navigationItems));
   }
   const today = String(new Date().getDate());
-  const digits = [...today].map((digit, index) => `M${today.length === 1 ? 10 : 6.75 + index * 6.5} 11.75${calendarDigits[Number(digit)]}`).join(" ");
+  const digits = today.length === 1
+    ? `M9.75 11.25${calendarSingleDigits[Number(today)]}`
+    : [...today].map((digit, index) => `M${6.75 + index * 7.5} 11.25${calendarDoubleDigits[Number(digit)]}`).join(" ");
   host.querySelectorAll("[data-calendar-day]").forEach(day => {
     day.setAttribute("data-calendar-day", today);
     day.setAttribute("d", digits);

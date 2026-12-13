@@ -93,7 +93,8 @@
 .home-focus-host .v2-pane-eyebrow { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-2); }
 .home-focus-host .v2-pane-title { margin-block-start: var(--space-2); }
 .home-focus-host > .v2-pane .v2-pane-title { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
-.home-focus-host > .v2-pane .v2-pane-facts { grid-template-columns: minmax(72px, auto) minmax(0, 1fr); align-items: baseline; }
+.home-focus-host .v2-pane-facts { align-items: baseline; align-items: first baseline; }
+.home-focus-host > .v2-pane .v2-pane-facts { grid-template-columns: minmax(72px, auto) minmax(0, 1fr); }
 .home-focus-host .v2-pane-body { padding-block-start: var(--space-3); overscroll-behavior: contain; overflow-wrap: anywhere; }
 @keyframes home-focus-in { from { opacity: .8; transform: translateY(3px); } }
 @keyframes home-focus-fade { from { opacity: .8; } }
@@ -107,9 +108,9 @@
 :root[data-motion="reduced"] .home-focus-host .v2-pane-band[data-entering] > .home-focus-context { animation: none; }
 .home-focus-host .v2-pane-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 76%, var(--line-2)); }
-.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 9%, transparent); }
-.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 16%, transparent); }
-:root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 84%, var(--line-2)); }
+.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 13%, transparent); }
+.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-1) 45%, var(--ring-on-state)), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 21%, transparent); }
+:root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 74%, var(--line-2)); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 16%, transparent); }
 .home-focus-host .v2-pane-actions:not(:has(button, a)) { display: none; }
@@ -140,10 +141,10 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 8%, var(--bg-sheet)); }
 :root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 7.5%, var(--bg-sheet)); }
 .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 14%, var(--bg-sheet)); }
-:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 12%, var(--bg-sheet)); }
+:root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 14%, var(--bg-sheet)); }
 .home-move-list .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 82%, var(--bg-sheet)); color: var(--fg-1); }
 :root:not([data-theme="light"]) .home-move-list .home-move-row:is([aria-pressed="true"], :hover, :active, [data-preview-state="hover"], [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: var(--bg-app); box-shadow: none; }
-:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] { background-color: color-mix(in srgb, var(--fg-1) 9%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px var(--ring); }
+:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] { background-color: color-mix(in srgb, var(--fg-1) 6.5%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 82%, var(--bg-sheet)); }
 :root[data-theme="light"] .home-move-list .home-move-row:is([aria-pressed="true"], :hover, :active, [data-preview-state="hover"], [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: var(--bg-raised); box-shadow: none; }
 .home-move-row .v2-row-title {
   line-height: var(--leading-body);
@@ -298,7 +299,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-ask-doc { display: grid; gap: var(--space-2); }
 .home-ask-doc > .v2-btn { justify-self: start; }
 .home-ask-doc-suggestion { justify-content: flex-start; min-block-size: var(--touch); max-inline-size: 100%; border: 1px solid color-mix(in srgb, var(--ring) 76%, var(--line-2)); border-radius: var(--radius-2); background-color: var(--fill); box-shadow: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); padding-inline: var(--space-2); margin-inline-start: 0; text-align: start; }
-:root[data-theme="light"] .home-ask-doc-suggestion { border-color: color-mix(in srgb, var(--ring) 84%, var(--line-2)); }
+:root[data-theme="light"] .home-ask-doc-suggestion { border-color: color-mix(in srgb, var(--ring) 74%, var(--line-2)); }
 .home-ask-doc-prompt-icon { color: var(--fg-2); }
 .home-ask-doc-suggestion:is(:hover, :active, :focus-visible) .home-ask-doc-prompt-icon { color: var(--fg-1); }
 @media (hover: hover) { .home-ask-doc-suggestion:hover { background-color: color-mix(in srgb, var(--fg-1) 10%, transparent); color: var(--fg-1); } }
@@ -313,9 +314,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-focus-host > .v2-pane .home-ask-doc-box { min-block-size: 32px; padding: 3px var(--space-1) 3px 10px; }
 .home-focus-host > .v2-pane .home-ask-doc-box input { min-block-size: 24px; padding: 0; }
 .home-focus-host > .v2-pane .home-ask-doc-box > .v2-btn { min-block-size: 24px; padding-inline: var(--space-2); }
-/* An empty question's Send stays quiet, borderless, and regular weight until text is entered, identically on desktop and mobile. */
-.home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { background-color: transparent; box-shadow: none; color: var(--fg-2); font-weight: var(--font-weight-regular); opacity: .72; }
-:root[data-theme="light"] .home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { opacity: .88; }
+/* An empty question's Send uses a quiet borderless inset fill and subordinate ink until text is entered, identically on desktop and mobile. */
+.home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { background-color: var(--fill); box-shadow: none; color: var(--fg-2); font-weight: var(--font-weight-regular); opacity: .72; }
 .home-ask-doc p { margin: 0; color: var(--danger-ink); }
 /* A notice floats above the focus pane's action bar, so Mark done, Snooze and Drop stay reachable while it shows. */
 .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) {

@@ -527,16 +527,15 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-brand .app-shell-flow { fill: none; }
 .app-shell-icon { flex: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 #appShellCollapse .app-shell-icon { stroke-width: 1.9; }
-.app-shell-calendar-day { stroke-width: 1.1; }
+.app-shell-calendar-day { stroke-width: 1.5; }
+.app-shell-nav-row[href="/calendar"] .app-shell-icon { stroke-width: 1.5; stroke-linecap: square; stroke-linejoin: miter; shape-rendering: crispEdges; }
 .app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; gap: var(--space-2); padding-inline: 10px var(--space-3); }
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger { inline-size: var(--touch); block-size: var(--touch); color: color-mix(in srgb, var(--fg-1) 82%, var(--fg-2)); }
 .app-shell-tools .quick-add-trigger > svg { inline-size: 18px; block-size: 18px; }
 .app-shell-tools .quick-add-trigger:is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 11%, transparent); color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger:is(:focus-visible, [data-preview-state="focus"]) { color: var(--fg-1); }
-.app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 20%, transparent); color: var(--fg-1); transform: scale(0.94); }
-@media (prefers-reduced-motion: reduce) { .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; } }
-:root[data-motion="reduced"] .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; }
+.app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 20%, transparent); color: var(--fg-1); }
 .app-shell-search kbd { margin-inline-start: auto; display: flex; align-items: center; gap: 2px; font: inherit; font-size: var(--font-size-small); color: var(--fg-3); }
 .app-shell-search > .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #selfAvatarInitial::before { content: attr(data-initial); }
@@ -644,13 +643,13 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-brand { order: 0; block-size: var(--topbar-height); min-block-size: var(--topbar-height); }
   #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: 0 auto 2px; }
   .app-shell-tools { position: relative; order: 2; flex-direction: column; margin-block-end: 6px; padding-block-end: 7px; }
-  .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-1); pointer-events: none; }
+  .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-navigation { order: 3; }
   .app-shell-account { position: relative; order: 4; padding-block-start: 6px; }
-  .app-shell-account::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 24px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
+  .app-shell-account::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-nav-group { gap: 1px; margin-block-end: 4px; }
   .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: 5px; }
-  .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-1); pointer-events: none; }
+  .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
   .app-shell-nav-row { position: relative; inline-size: var(--touch); block-size: var(--touch); margin-inline: auto; }
