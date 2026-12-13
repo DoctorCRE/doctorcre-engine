@@ -519,7 +519,7 @@ export function DocWatches({
                 {ordered.map((item) => (
                   // Remounting when the source is lost drops private wording held in the editor.
                   <Review
-                    key={item.state === "unavailable" ? item.id + ":unavailable" : item.id}
+                    key={item.choice ? item.id : item.id + ":no-source"}
                     item={item}
                     busy={busy || isError}
                     submit={submit}

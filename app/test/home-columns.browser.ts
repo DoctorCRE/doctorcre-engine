@@ -983,11 +983,27 @@ for (const width of [390, 1440])
     await expect(dialog.getByText("New reply")).toBeVisible();
     await expect(dialog.getByLabel("Private draft")).toHaveValue("Keep my edits");
     await expect(dialog.getByRole("button", { name: "Save private draft" })).toBeDisabled();
-    Object.assign(item, { choice: null, draft: null, note: null, version: 3, state: "unavailable", summary: "Gone" });
-    await dialog.getByRole("button", { name: "Refresh" }).click();
-    await expect(dialog.getByText("Gone")).toBeVisible();
-    await expect(dialog.getByLabel("Private draft")).toHaveCount(0);
-    await expect(dialog).not.toContainText(/Keep my edits|Saved private wording/);
+    for (const [n, state] of (["paused", "ended", "unavailable"] as const).entries()) {
+      if (n) {
+        Object.assign(item, { choice, draft: "Please send the fit.", note: "Saved private wording" });
+        Object.assign(item, { version: 2 * n + 2, state: "ready", summary: "No new message" });
+        await dialog.getByRole("button", { name: "Refresh" }).click();
+        await dialog.getByRole("button", { name: "Review draft" }).click();
+        await dialog.getByLabel("Private draft").fill("Keep my edits");
+      }
+      Object.assign(item, {
+        choice: null,
+        draft: null,
+        note: null,
+        version: 2 * n + 3,
+        state,
+        summary: "Gone " + state,
+      });
+      await dialog.getByRole("button", { name: "Refresh" }).click();
+      await expect(dialog.getByText("Gone " + state)).toBeVisible();
+      await expect(dialog.getByLabel("Private draft")).toHaveCount(0);
+      await expect(dialog).not.toContainText(/Keep my edits|Saved private wording/);
+    }
     assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await page.keyboard.press("Escape");
     await expect(panel).toBeVisible();
