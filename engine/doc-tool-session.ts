@@ -6,7 +6,7 @@ import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import type { DocTurnClaimState } from "./doc-queue.ts";
 import { comparisonContext } from "./doc-reads.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
-import { registerDocTools } from "./doc-tools.ts";
+import { isDocSecondOpinion, registerDocTools } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
@@ -22,8 +22,11 @@ export async function withDocTools<T>(
 	run: (
 		server: McpServer,
 		timeout: number,
-		hasQuestionFiles: boolean,
-		markToolCall?: () => void,
+		turn: {
+			hasQuestionFiles: boolean;
+			readOnly: boolean;
+			markToolCall: (() => void) | undefined;
+		},
 	) => Promise<T>,
 	skillBindings?: DocSkillBindings,
 	templateBindings?: Pick<DocSkillBindings, "DEAL_DOCUMENTS">,
@@ -109,12 +112,11 @@ export async function withDocTools<T>(
 						turn.state.mcp_used = true;
 					}
 				: undefined;
-		const result = await run(
-			server,
-			turn.timeout,
-			turn.has_question_files,
+		const result = await run(server, turn.timeout, {
+			hasQuestionFiles: turn.has_question_files,
+			readOnly: isDocSecondOpinion(turn.context),
 			markToolCall,
-		);
+		});
 		if (sortedHash(turn.state) !== beforeHash) {
 			const saved = await tx
 				.updateTable("doc_turn")

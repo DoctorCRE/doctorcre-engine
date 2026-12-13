@@ -109,16 +109,27 @@ test('startup failure is cleaned and its registered cleanup can repeat', async (
   await cleanup(); await cleanup();
 });
 
-test('expired holds fail cleanup and release a requested response', async () => {
+test('expired holds fail cleanup and release a requested response', async t => {
+  const timeout = 1000;
   const s = await scenario({ after() {} }, options);
+  t.after(async () => {
+    t.mock.timers.reset();
+    await assert.rejects(s.teardown(), error => {
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(error.errors.map(e => e.message), [`Scenario hold exceeded ${timeout} ms`]);
+      return true;
+    });
+    assert.equal(s.page.isClosed(), true);
+  });
   await document(s);
   await s.page.route('**/record', route => route.fulfill({ body: 'released' }));
-  const gate = await s.hold('**/record', { timeout: 1000 });
-  const response = s.page.evaluate(() => fetch('/record').then(r => r.text()));
-  await gate.requested;
-  assert.equal(await response, 'released');
-  await assert.rejects(s.teardown(), AggregateError);
-  assert.equal(s.page.isClosed(), true);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const gate = await s.hold('**/record', { timeout });
+  const [response] = await Promise.all([
+    s.page.evaluate(() => fetch('/record').then(r => r.text())),
+    gate.requested.then(() => t.mock.timers.tick(timeout)),
+  ]);
+  assert.equal(response, 'released');
 });
 
 test('browser launch does not mutate the parent temporary environment', async () => {

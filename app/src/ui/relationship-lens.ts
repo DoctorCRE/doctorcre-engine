@@ -27,6 +27,7 @@ export type LensCard = {
   node: LensNode;
   links: LensLink[];
   wire: "referred" | "can_introduce" | "connection";
+  directed: boolean;
   offered: boolean;
 };
 export type Lens = { centre: LensNode; inbound: LensCard[]; outbound: LensCard[]; offers: number | null };
@@ -130,9 +131,17 @@ export function egoLens(network: LensNetwork, focus: string | null): Lens | null
   const cards = new Map<string, LensCard & { inbound: boolean }>();
   function add(node: LensNode | undefined, inbound: boolean, link: LensLink) {
     if (!node || node.id === centre?.id) return;
-    const card = cards.get(node.id) ?? { node, links: [], wire: "connection", offered: offered.has(node.id), inbound };
+    const card = cards.get(node.id) ?? {
+      node,
+      links: [],
+      wire: "connection",
+      directed: false,
+      offered: offered.has(node.id),
+      inbound,
+    };
     card.links.push(link);
     card.inbound ||= inbound;
+    card.directed ||= directional.has(link.kind);
     if (link.kind === "referred" || link.kind === "referral") card.wire = "referred";
     else if (link.kind === "can_introduce" && card.wire === "connection") card.wire = "can_introduce";
     cards.set(node.id, card);
@@ -374,9 +383,29 @@ export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: st
   return [referrerCamp, ownerCamp, clientCamp].filter(({ head, seats }) => head || seats.length);
 }
 
+export function wirePath(from: Point, to: Point): string {
+  const middle = (from.x + to.x) / 2;
+  return `M ${from.x} ${from.y} C ${middle} ${from.y}, ${middle} ${to.y}, ${to.x} ${to.y}`;
+}
+
 export function fanPaths(anchor: Point, ends: Point[]): string[] {
-  return ends.map(({ x, y }) => {
-    const middle = (anchor.x + x) / 2;
-    return `M ${anchor.x} ${anchor.y} C ${middle} ${anchor.y}, ${middle} ${y}, ${x} ${y}`;
-  });
+  return ends.map((end) => wirePath(anchor, end));
+}
+
+/** Spreads wire starts down one card edge, at most 8px apart, so curves leave from separate points. */
+export function fanAnchors({ x, top, bottom }: { x: number; top: number; bottom: number }, count: number): Point[] {
+  const middle = (top + bottom) / 2;
+  const step = count > 1 ? Math.min(8, Math.max(0, bottom - top - 16) / (count - 1)) : 0;
+  return Array.from({ length: count }, (_, i) => ({ x, y: middle + (i - (count - 1) / 2) * step }));
+}
+
+export function edgeEnd({ x, y }: Point, directed: boolean): string {
+  return directed
+    ? `M ${x} ${y} L ${x - 7} ${y - 3.5} L ${x - 7} ${y + 3.5} Z`
+    : `M ${x - 2.5} ${y} a 2.5 2.5 0 1 0 5 0 a 2.5 2.5 0 1 0 -5 0`;
+}
+
+export function pathTag(path: WarmPath): string {
+  if (path.offered) return "Introduction on offer";
+  return path.shape === "fork" ? `${path.hops} hops · ${path.routes} routes` : `${path.hops} hops`;
 }

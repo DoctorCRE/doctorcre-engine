@@ -9,10 +9,17 @@ test("a board card names its due day plainly and marks today and late", () => {
   assert.deepEqual(cardDueLabel("2027-01-05", "2026-11-23"), { text: "Due Jan 5, 2027", tone: "" });
 });
 
-test("a board card pill keeps the engine's wording and tones only a passed date as danger", () => {
+test("a board card pill keeps the engine's wording, distinguishes dates from replies, and marks a passed date as danger", () => {
   const reason = "Critical date due 2026-11-20.";
-  assert.deepEqual(cardPill({ label: "Date overdue", reason }), { label: "Date overdue", reason, status: "danger" });
-  for (const label of ["Date today", "Date in 3d", "Reply due"])
-    assert.equal(cardPill({ label, reason })?.status, "warn");
+  assert.deepEqual(cardPill({ label: "Date overdue", reason }), {
+    label: "Date overdue",
+    reason,
+    status: "danger",
+    icon: "clock",
+  });
+  for (const label of ["Date today", "Date in 3d"])
+    assert.deepEqual(cardPill({ label, reason }), { label, reason, status: "warn", icon: "clock" });
+  const reply = { label: "Reply due", reason: "An email is unanswered." };
+  assert.deepEqual(cardPill(reply), { ...reply, status: "warn", icon: "mail" });
   assert.equal(cardPill(null), null);
 });

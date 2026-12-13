@@ -1,15 +1,9 @@
 import { useState } from "react";
 import { words } from "./knowledge-values.tsx";
-import {
-  type Api,
-  dateLabel,
-  type MarketingPartner,
-  platformLabels,
-  type Read,
-  type SocialAccount,
-  type Sync,
-} from "./marketing.tsx";
+import type { Api, MarketingPartner, Read, SocialAccount, Sync } from "./marketing.tsx";
 import { centralDate, connectionBadge, publisherLine } from "./marketing-accounts-model.ts";
+import { platformLabels } from "./marketing-ads-model.ts";
+import { dateLabel } from "./marketing-display.tsx";
 import { syncBadge } from "./marketing-header.tsx";
 import { BadgeView } from "./marketing-review.tsx";
 import { type PartnerView, syncFor } from "./marketing-view.ts";

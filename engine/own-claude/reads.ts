@@ -4,7 +4,12 @@ import { readFiledActivity } from "../activity/next-read.ts";
 import { nextBoardQuery, selectNextDeals } from "../deals/next-board.ts";
 import { selectDealParties } from "../deals/next-detail.ts";
 import { criticalDatesOf, stepsOf } from "../deals/plan-read.ts";
-import { knowledgeItemsInput, knowledgeSearchInput } from "../doc-knowledge.ts";
+import {
+	knowledgeFilters,
+	knowledgeItemsInput,
+	knowledgeSearchInput,
+	searchDocKnowledge,
+} from "../doc-knowledge.ts";
 import { primaryPartyContact } from "../doc-reads.ts";
 import { readUnpaidDealPayments } from "../invoices.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -14,6 +19,7 @@ import { searchRecordsQuery } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
 import {
 	dealPlaybookInput,
+	dealSaveGuidance,
 	quickPartsInput,
 	readItems,
 	readPlaybook,
@@ -42,7 +48,10 @@ const boardInput = z
 			args.account_client_id === undefined ||
 			args.workspace === "national_account",
 	);
-const detailInput = z.strictObject({ deal_id: uuid });
+const detailInput = z.strictObject({
+	deal_id: uuid,
+	topic: knowledgeFilters.shape.topic,
+});
 const activityInput = z
 	.strictObject({
 		query: text.optional(),
@@ -206,10 +215,12 @@ export const claudeDealSteps = (
 
 async function getDeal(
 	{ db, origin, userId }: Viewer,
-	{ deal_id }: z.infer<typeof detailInput>,
+	{ deal_id, topic }: z.infer<typeof detailInput>,
 ) {
 	const deal = await claudeDeal(db, deal_id);
 	if (!deal) return notFound;
+	const requirements = await dealSaveGuidance(db, userId, deal.id, origin);
+	if (!requirements) return error("unavailable");
 	const id = sql.val(deal.id);
 	const parties = await selectDealParties(db, id)
 		.select((eb) => [
@@ -244,6 +255,14 @@ async function getDeal(
 	const payments = page(await readUnpaidDealPayments(db, deal.id, 21), 20);
 	return ok({
 		deal: dealRow(origin, deal),
+		...requirements,
+		...(topic && {
+			guidance: await searchDocKnowledge(db, {
+				deal_id: deal.id,
+				topic,
+				include_lessons: false,
+			}),
+		}),
 		client: client ? { id: client.id, name: client.name } : null,
 		participants: parties.filter(({ role }) => role !== "client"),
 		current_step: current ? action(current) : null,
@@ -395,7 +414,7 @@ const reads = new Map([
 		"get_deal",
 		tool(
 			detailInput,
-			"Read a deal, your current actions, dates, and unpaid payments.",
+			"Read a deal, actions, dates, unpaid payments and required rules for saving. Follow save_requirements and pass requirements_hash to propose_save when present. Supply a Knowledge topic for applicable guidance cards. Read selected cards with read_knowledge_items before citing.",
 			getDeal,
 		),
 	],

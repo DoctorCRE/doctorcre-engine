@@ -526,12 +526,14 @@ for (const [width, height] of laptops)
       const past = page.getByRole("region", { name: "Past tours" });
       await past.getByRole("heading", { name: "November 20, 2026", exact: true }).waitFor();
       await page.screenshot({ path: `${shots}/tours-${plans.length}-planned-${width}.png` });
-      assert.deepEqual(await past.getByRole("listitem").allTextContents(), [
-        "November 20, 2026Example Plaza, 100 Example Way200 Sample Road",
+      assert.deepEqual(await past.locator("ol").getByRole("listitem").allTextContents(), [
         "Example Plaza, 100 Example Way",
         "200 Sample Road",
       ]);
-      assert.equal(await past.getByRole("button").count(), 0, "past tours are read-only");
+      const buttons = past.getByRole("button");
+      const debrief = /^Tour debrief$/;
+      assert.equal(await buttons.filter({ hasText: debrief }).count(), 1);
+      assert.equal(await buttons.filter({ hasNotText: debrief }).count(), 0, "past tours are read-only");
       // The planned pane names its own emptiness beside the past tours.
       assert.equal(await page.getByText("No planned tours.").count(), plans.length ? 0 : 1);
       const plan = await box(page.getByRole("button", { name: "Plan tour" }));
@@ -739,8 +741,8 @@ for (const [width, height] of laptops)
     const touches = overview.getByRole("region", { name: "Touchpoints" }).locator(".dcc-touch-text");
     assert.deepEqual(
       await touches.allTextContents(),
-      ["Example suite floor plan", "Example note 9", "Example note 8"],
-      "the newest three, newest first",
+      ["Example suite floor plan", "Example note 8", "Example note 7"],
+      "the newest three entries after the note shown in Where we stand",
     );
     const people = overview.getByRole("region", { name: "Contacts" });
     assert.deepEqual(await people.locator(".dcc-who").filter({ visible: true }).allInnerTexts(), [
@@ -1484,14 +1486,27 @@ for (const [width, height] of [
       tabBox.x >= stripBox.x - 1 && tabBox.x + tabBox.width <= stripBox.x + stripBox.width + 1,
       `the open tab shows whole without scrolling the strip: ${JSON.stringify({ tabBox, stripBox })}`,
     );
-    const cue = (end: boolean) =>
-      strip.evaluate(async (node, end) => {
+    for (const end of [false, true]) {
+      await strip.evaluate((node, end) => {
         node.scrollLeft = end ? node.scrollWidth : 0;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return getComputedStyle(node, "::after").display;
       }, end);
-    assert.equal(await cue(false), "grid", "the cue points to more tabs");
-    assert.equal(await cue(true), "none", "the cue leaves when the strip reaches the end");
+      const cue = () =>
+        strip.evaluate((node, end) => {
+          const max = node.scrollWidth - node.clientWidth;
+          return {
+            selected: node.querySelector('[aria-selected="true"]')?.id,
+            overflows: max > 0,
+            atEndpoint: node.scrollLeft === (end ? max : 0),
+            display: getComputedStyle(node, "::after").display,
+          };
+        }, end);
+      await expect.poll(cue).toEqual({
+        selected: "tab-client-portal",
+        overflows: true,
+        atEndpoint: true,
+        display: end ? "none" : "grid",
+      });
+    }
   });
 
 // A touch phone, upright or turned, wraps the deal facts into short lines; a long client name wraps inside its fact.

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
@@ -21,6 +22,7 @@ import { blocksShortcut } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
+import type { RecordDetail } from "../primitives/pane.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
@@ -36,6 +38,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
+import type { DealGlance } from "./deal-tiles.ts";
 import { DealBoardSnapshot, useHomeDeals } from "./deals-tile";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
@@ -84,6 +87,7 @@ import {
   queueMoves,
   type WarmReplyMove,
 } from "./move-queue.ts";
+import { OutreachDraft } from "./outreach-draft.tsx";
 import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
@@ -497,6 +501,10 @@ function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>
     ? [cardDate.format(new Date(quiet.last_contact_on)), kind].filter(Boolean).join(" · ")
     : "None on record";
   const facts = [
+    {
+      label: "Why reach out",
+      value: "The usual check-in date has passed. Ask what has changed since the last update.",
+    },
     { label: "Last contact", value: last },
     { label: "Summary", value: quiet.last_contact_summary },
     { label: "Due", value: due, late: group === "Overdue" },
@@ -529,7 +537,11 @@ function prepRecord(prep: Extract<HomeMove, { kind: "prep" }>["prep"], headerRec
   };
 }
 
-function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: string, headerRecord: string | null) {
+function moveFacts(
+  move: Exclude<HomeMove, { kind: "quiet" | "prep" }>,
+  today: string,
+  headerRecord: string | null,
+): RecordDetail["facts"][number][] {
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
   const when = dates ? moveDay(dates, today) : null;
@@ -540,7 +552,9 @@ function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: s
     (snoozeLabel(item) || holdLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
   const dealFact = item?.deal_id || move.kind === "date";
   return [
-    { label: "Why now", value: why === move.title ? null : why },
+    { label: move.contact ? "Why reach out" : "Why now", value: item?.taskWhy ?? (why === move.title ? null : why) },
+    { label: "Next step", value: move.contact && item?.title !== move.title ? item?.title : null },
+    { label: "Waiting", value: move.group === "Waiting" && item?.taskWhy && why !== item.taskWhy ? why : null },
     { label: dealFact ? "Deal" : "Record", value: dealFact && move.record === headerRecord ? null : move.record },
     {
       label: move.kind === "date" ? "Date" : "Due",
@@ -550,21 +564,48 @@ function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: s
   ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
 }
 
-function moveRecord(move: HomeMove, today: string, headerRecord: string | null) {
+function moveDealId(move: HomeMove) {
+  return move.kind === "date" ? move.date.dealId : move.kind === "item" ? move.item.deal_id : null;
+}
+
+function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
   if (move.kind === "quiet") return quietRecord(move);
   if (move.kind === "prep") return prepRecord(move.prep, headerRecord);
   const item = move.kind === "item" ? move.item : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
-  const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
+  const dealId = moveDealId(move);
   const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
+  const facts = moveFacts(move, today, headerRecord);
+  if (glance) {
+    const { stage, next, last } = glance;
+    facts.push({ label: "Stage", value: stage });
+    if (next && next.text.trim().toLowerCase() !== (item?.title ?? move.title).trim().toLowerCase()) {
+      const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
+      facts.push({ label: "Next step", value });
+    }
+    if (last) {
+      const value = [last.day && moveDay(last.day, today), last.text].filter(Boolean).join(" · ");
+      facts.push({ label: "Last contact", value, clamp: true });
+    }
+  }
   return {
-    facts: moveFacts(move, today, headerRecord),
+    facts,
     ...(openHref && { openHref }),
     ...(dealId && { docScope: { kind: "deal" as const, id: dealId } }),
   };
 }
 
-function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: boolean; close: () => void }) {
+function WarmReplyFocus({
+  move,
+  actor,
+  phone,
+  close,
+}: {
+  move: WarmReplyMove;
+  actor: InboxProps["actor"];
+  phone: boolean;
+  close: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     if (phone) dialog.current?.showModal();
@@ -594,6 +635,7 @@ function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: bo
             </div>
           ))}
         </dl>
+        <OutreachDraft move={move} actor={actor} />
       </div>
       <footer className="v2-pane-actions">
         <a className="v2-btn v2-btn--primary" href={move.openHref}>
@@ -1103,7 +1145,8 @@ function Inbox({
         .map((id) => links.find((node) => node.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow === id))
         .find(Boolean) ||
       links[0] ||
-      root.current?.querySelector<HTMLElement>(".home-queue h2, .home-slice h2, .inbox-header button") ||
+      root.current?.querySelector<HTMLElement>(".home-queue h2, .home-slice h2") ||
+      document.querySelector<HTMLElement>("#inboxCommands button") ||
       root.current;
     target?.focus();
     target?.scrollIntoView({ block: "center" });
@@ -1515,6 +1558,7 @@ function Inbox({
     const namedAction = presentation?.primaryAction;
     const feedbackReview = namedAction === "Review feedback";
     const open = reviewing?.item_id === item.item_id;
+    const decisionClass = `inbox-primary v2-btn ${item_id === item.item_id || selected.has(item.item_id) ? "v2-btn--primary" : "v2-btn--secondary"}`;
     const checklist = item.checklist && (
       <StepChecklist
         checklist={item.checklist}
@@ -1578,12 +1622,12 @@ function Inbox({
         : item.disposition === "settled"
           ? "Hidden from inbox by you"
           : item.source_state === "working"
-            ? "Dr. CRE is working."
+            ? (home || item.section !== "working") && "Dr. CRE is working."
             : item.source_state === "done"
               ? completionLabel(item)
               : item.source_state === "failed"
                 ? home && !presentation && !legacyFailedReply && "Open the card to review the failed action."
-                : !item.engine_marks && "Ready for your attention");
+                : home && !item.engine_marks && "Ready for your attention");
     const waitingOn =
       item.waiting_reason ??
       (item.waiting_on &&
@@ -1598,6 +1642,18 @@ function Inbox({
         ? `Returns ${snoozeDate.format(new Date(item.returns_at))}`
         : null;
     const hold = holdLabel(item);
+    const statusMark =
+      deliveryMark ||
+      (!item.engine_marks && item.source_state === "failed" && <span className="inbox-failed">Failed</span>);
+    const statusDetail = [
+      delivery?.failure_reason,
+      waitingOn,
+      detail,
+      returns,
+      hold || (item.section === "held" && "On hold"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const propertyFeedback =
       feedbackReview &&
       source &&
@@ -1631,10 +1687,12 @@ function Inbox({
           if (!openingLocked && !directUrl) openCard(item, event.currentTarget);
         }}
       >
-        {keepWordsWhole(item.title)}
+        {home ? keepWordsWhole(item.title) : item.title}
       </Link>
-    ) : (
+    ) : home ? (
       keepWordsWhole(item.title)
+    ) : (
+      item.title
     );
     const snoozeButton = snoozable && (
       <button
@@ -1993,35 +2051,20 @@ function Inbox({
               />
             </label>
             <div className="inbox-copy">
-              <p className="inbox-meta">
-                <span>{item.kind_label}</span>
-                {!item.engine_marks && (
-                  <span className={`inbox-badge inbox-${item.source_state}`}>
-                    {item.source_state.replaceAll("_", " ")}
-                  </span>
-                )}
-              </p>
-              <h3
-                className={presentation || open || item_id === item.item_id ? "inbox-title-expanded" : undefined}
-                tabIndex={canOpen ? undefined : -1}
-              >
-                {titleLink}
-              </h3>
+              <h3 tabIndex={canOpen ? undefined : -1}>{titleLink}</h3>
               {covered && <p className="inbox-detail">{covered}</p>}
-              {presentation && <p className="inbox-why">{presentation.why}</p>}
-              {(item.context_label || due || item.covers) && (
-                <p className="inbox-context">
-                  {item.context_label}
-                  {due && (
-                    <>
-                      {" "}
-                      {item.context_label && "· "}
-                      {dueCaption}
-                    </>
-                  )}
-                  {item.covers && ` · Covers ${item.covers.length} reminders`}
-                </p>
-              )}
+              <p className="inbox-context">
+                {item.kind_label}
+                {item.context_label && item.context_label !== item.title && ` · ${item.context_label}`}
+                {dueCaption && (
+                  <>
+                    {" "}
+                    · <span className={daysLate ? "inbox-failed" : undefined}>{dueCaption}</span>
+                  </>
+                )}
+                {item.covers && ` · Covers ${item.covers.length} reminders`}
+              </p>
+              {presentation && presentation.why !== item.title && <p className="inbox-why">{presentation.why}</p>}
               {callAt && !presentation && (
                 <p className="inbox-detail">
                   From your call{callContact && ` with ${callContact}`} on{" "}
@@ -2033,18 +2076,11 @@ function Inbox({
                   Received <time dateTime={emailAt}>{snoozeDate.format(new Date(emailAt))}</time>
                 </p>
               )}
-              {(delivery || detail || hold || waitingOn || returns || item.section === "held") && (
+              {(statusMark || statusDetail) && (
                 <p className="inbox-detail">
-                  {deliveryMark}
-                  {[
-                    delivery?.failure_reason,
-                    waitingOn,
-                    detail,
-                    returns,
-                    hold || (item.section === "held" && "On hold"),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  {statusMark}
+                  {statusMark && statusDetail && " · "}
+                  {statusDetail}
                 </p>
               )}
               {deepLinked}
@@ -2054,7 +2090,7 @@ function Inbox({
                 {!waitingCard && presentation && !(open && namedAction === "Mark done") && (
                   <button
                     type="button"
-                    className={open ? undefined : "inbox-primary"}
+                    className={open ? undefined : decisionClass}
                     aria-expanded={directUrl || namedAction === "Mark done" ? undefined : open}
                     disabled={namedAction === "Mark done" ? busy || !completable : openingLocked}
                     onClick={(event) => {
@@ -2068,7 +2104,7 @@ function Inbox({
                 {!presentation && !waitingCard && canOpen && (
                   <button
                     type="button"
-                    className={completable || tourDone || reviewLabel ? undefined : "inbox-primary"}
+                    className={completable || tourDone || reviewLabel ? undefined : decisionClass}
                     aria-expanded={directUrl ? undefined : open}
                     disabled={openingLocked}
                     onClick={(event) => openDetails(event.currentTarget)}
@@ -2079,7 +2115,7 @@ function Inbox({
                 {!presentation && reviewLabel && (
                   <button
                     type="button"
-                    className={open ? undefined : "inbox-primary"}
+                    className={open ? undefined : decisionClass}
                     aria-expanded={open}
                     disabled={openingLocked}
                     onClick={(event) => openCard(item, event.currentTarget)}
@@ -2099,7 +2135,7 @@ function Inbox({
                 {!presentation && (completable || tourDone) && !open && (
                   <button
                     type="button"
-                    className="inbox-primary"
+                    className={decisionClass}
                     disabled={busy || open}
                     onClick={() => finish(item, tourDone ? "done" : "complete")}
                   >
@@ -2112,8 +2148,14 @@ function Inbox({
                   </p>
                 )}
                 {wakeable && !open && (
-                  <button type="button" disabled={busy} onClick={() => act(markAction, [item])}>
-                    {primary}
+                  <button type="button" aria-label={primary} disabled={busy} onClick={() => act(markAction, [item])}>
+                    {primary === "Hide from inbox" ? (
+                      <>
+                        Hide<span className="inbox-hide-suffix"> from inbox</span>
+                      </>
+                    ) : (
+                      primary
+                    )}
                   </button>
                 )}
                 {!open && snoozeButton}
@@ -2195,7 +2237,6 @@ function Inbox({
       }
     }
   }
-  const stepsOnly = filteredMoves.every((move) => move.category === "Step");
   function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     return (
@@ -2208,25 +2249,27 @@ function Inbox({
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
-          <span className="v2-row-title">{keepWordsWhole(move.title)}</span>
           <span className="v2-row-meta">
-            {!(stepsOnly && move.category === "Step") && (
-              <span className="v2-tag" data-status={move.status}>
-                {move.category}
-              </span>
+            <span className="v2-tag" data-status={move.status}>
+              {move.category}
+            </span>
+            {move.kind === "item" && move.filter === "tasks" && move.item.source_state === "failed" && (
+              <span>Didn't go through</span>
             )}
             {move.record && <span className="home-move-record">{move.record}</span>}
             {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
+          <span className="v2-row-title">{move.title}</span>
         </button>
       </div>
     );
   }
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
-      return <WarmReplyFocus key={move.id} move={move} phone={phone} close={closeSheet} />;
+      return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
-    const record = moveRecord(move, today, move.record);
+    const dealId = moveDealId(move);
+    const record = moveRecord(move, today, move.record, dealId ? deals.data?.context[dealId] : undefined);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus
@@ -2246,6 +2289,7 @@ function Inbox({
           </p>
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true })}
+        <OutreachDraft move={move} actor={actor} />
         {move.kind === "meeting" && <MeetingReview data={meetings.data} review={move.meeting} finish={finishMeeting} />}
         {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
         {move.kind === "date" && (
@@ -2258,6 +2302,8 @@ function Inbox({
       </MoveFocus>
     );
   }
+  const commandsSlot = !home && document.getElementById("inboxCommands");
+  const freshnessSlot = !home && document.getElementById("inboxFreshness");
   return (
     <section
       aria-label="Inbox cards"
@@ -2304,31 +2350,40 @@ function Inbox({
         </div>
       )}
       {home && !redesigned && <h1 className="sr-only">Home</h1>}
-      {!home && (
-        <header className="inbox-header">
-          <div>
-            <h1>Inbox</h1>
-          </div>
-          <button
-            type="button"
-            disabled={query.isFetching || busy || !!pending || !online}
-            onClick={() => void query.refetch()}
-          >
-            Refresh inbox
-          </button>
-        </header>
-      )}
+      {commandsSlot &&
+        createPortal(
+          <>
+            <h2>Needs your attention{query.data && <span> {placed.inbox.length}</span>}</h2>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              disabled={query.isFetching || busy || !!pending || !online}
+              onClick={() => void query.refetch()}
+            >
+              Refresh inbox
+            </button>
+          </>,
+          commandsSlot,
+        )}
+      {freshnessSlot &&
+        query.dataUpdatedAt > 0 &&
+        createPortal(
+          <time dateTime={new Date(query.dataUpdatedAt).toISOString()}>
+            Updated {formatClock(new Date(query.dataUpdatedAt))}
+          </time>,
+          freshnessSlot,
+        )}
       {!home && (
         <div className="inbox-health" role="status">
           {!online
             ? "Offline · Inbox changes unavailable. Nothing will replay automatically."
-            : query.isFetching
+            : query.isFetching && query.data
               ? "Updating inbox…"
-              : query.isError
+              : query.isError && query.data
                 ? "Update unavailable"
-                : query.isStale
+                : query.isStale && query.data
                   ? "Snapshot may be stale · Refresh before acting."
-                  : "Up to date"}
+                  : null}
         </div>
       )}
       {!home && query.data && !query.data.engine_marks && !query.data.auto_settle_enabled && (
@@ -2362,18 +2417,7 @@ function Inbox({
           {!home && (
             <>
               <section className="inbox-section" aria-label="Inbox">
-                <div className="inbox-section-title">
-                  <h2>
-                    Needs your attention <span>{placed.inbox.length}</span>
-                  </h2>
-                </div>
-                {placed.inbox.length ? (
-                  placed.inbox.map(row)
-                ) : (
-                  <div className="inbox-empty">
-                    <h3>You’re all caught up.</h3>
-                  </div>
-                )}
+                {placed.inbox.length ? placed.inbox.map(row) : <p className="inbox-empty">You’re all caught up.</p>}
               </section>
               {visibleShelves.map((shelf) => (
                 <details className="inbox-shelf" key={shelf} open={placed.current?.section === shelf || undefined}>
@@ -2422,25 +2466,29 @@ function Inbox({
                     ["email", "Email"],
                     ["tasks", "Tasks"],
                   ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="v2-segment"
-                    aria-pressed={filter === value}
-                    aria-disabled={openingLocked || undefined}
-                    data-shortcut-filter={value === filter ? "" : undefined}
-                    onClick={() => {
-                      if (openingLocked || value === filter) return;
-                      setFilter(value);
-                      setMoveId(null);
-                      setSheetOpen(false);
-                      setReviewing(null);
-                    }}
-                  >
-                    {label} <span className="v2-count">{moves.filter((move) => moveMatches(move, value)).length}</span>
-                  </button>
-                ))}
+                ).map(([value, label]) => {
+                  const count = moves.filter((move) => moveMatches(move, value)).length;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      className="v2-segment"
+                      aria-pressed={filter === value}
+                      aria-disabled={openingLocked || undefined}
+                      data-empty={count === 0 || undefined}
+                      data-shortcut-filter={value === filter ? "" : undefined}
+                      onClick={() => {
+                        if (openingLocked || value === filter) return;
+                        setFilter(value);
+                        setMoveId(null);
+                        setSheetOpen(false);
+                        setReviewing(null);
+                      }}
+                    >
+                      {label} <span className="v2-count">{count}</span>
+                    </button>
+                  );
+                })}
               </fieldset>
             </header>
             <div className="home-move-list">

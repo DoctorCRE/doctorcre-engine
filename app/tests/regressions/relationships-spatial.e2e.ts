@@ -464,12 +464,14 @@ function relationshipContrast(browser: Browser) {
           ),
         ],
       ),
-      ...pick("svg:not([data-focused]) .rel-edge, .rel-legend .rel-line").map((node): Mark => {
-        const style = getComputedStyle(node);
-        const color = channels(style.stroke);
-        color[3] = (color[3] ?? 0) * Number(style.opacity);
-        return ["link", node, ratio(color, backdrop(node))];
-      }),
+      ...pick("svg:not([data-focused]) .rel-edge, svg:not([data-focused]) .rel-edge-end, .rel-legend .rel-line").map(
+        (node): Mark => {
+          const style = getComputedStyle(node);
+          const color = channels(node.matches(".rel-edge-end") ? style.fill : style.stroke);
+          color[3] = (color[3] ?? 0) * Number(style.opacity);
+          return ["link", node, ratio(color, backdrop(node))];
+        },
+      ),
       ...focusRings(),
     ];
     return {

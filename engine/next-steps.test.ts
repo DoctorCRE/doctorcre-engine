@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { StepChangeRequest } from "../shared/deals.ts";
 import { PARTNERS } from "./clients/read.ts";
+import { nextSteps } from "./next-steps.ts";
 import { isArguments } from "./save-door.ts";
 import { readSchema } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
@@ -768,6 +770,36 @@ test("undo changes a step date only from the version its save wrote", async () =
 	});
 	assert.equal(restored, 200);
 	assert.equal((await stepNow(step)).due_on, "2026-04-01");
+});
+
+test("refuse conflicting checklists and missing strict versions before a save", async () => {
+	const edit = {
+		idempotency_key: randomUUID(),
+		seen_change_id: 0,
+		what: "Call",
+	};
+	const both = { ...edit, item_bullets: [], step_items: [] };
+	// @ts-expect-error A checklist edit uses only one list.
+	both satisfies StepChangeRequest;
+	// @ts-expect-error Requiring an open step needs a strict version.
+	({ ...edit, require_open: true }) satisfies StepChangeRequest;
+	// @ts-expect-error Undoing a move needs a strict version.
+	({ ...edit, undo_move: true }) satisfies StepChangeRequest;
+	({ ...edit, undo_move: false }) satisfies StepChangeRequest;
+
+	for (const [body, error, fields] of [
+		[both, "invalid_field_value", ["step_items", "item_bullets"]],
+		[{ ...edit, require_open: true }, "missing_required", ["strict_version"]],
+		[{ ...edit, undo_move: true }, "missing_required", ["strict_version"]],
+	] as const) {
+		const response = await nextSteps.request(
+			`/next-steps/${randomUUID()}/changes`,
+			{ method: "POST", body: JSON.stringify(body) },
+			{},
+		);
+		assert.equal(response.status, 400);
+		assert.partialDeepStrictEqual(await response.json(), { error, fields });
+	}
 });
 
 test("List changes accept version zero and replay the original save", async () => {

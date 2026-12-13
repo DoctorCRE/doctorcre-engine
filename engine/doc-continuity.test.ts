@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { docContinuityPrefix } from "./doc.ts";
 import {
 	type DocPendingDecision,
 	type DocVerifiedRef,
@@ -9,7 +8,9 @@ import {
 	fitDocWorkingState,
 	visibleDocSources,
 } from "./doc-continuity.ts";
+import { docContinuityPrefix } from "./doc-history.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import {
 	claimOpinion,
 	client,
@@ -228,9 +229,13 @@ test("a follow-up retains a Radar-cited turn only while the item exists and the 
 		question: "When was that detected?",
 	});
 	const prefix = () =>
-		docLinkOwnerTransaction(connectionString, owner, (tx) =>
-			docContinuityPrefix(tx, owner, { conversation_id, id: followUp.id }),
-		);
+		nextTransaction(connectionString, "job", async (tx) => {
+			await setNextReadViewer(tx, owner);
+			return docContinuityPrefix(tx, owner, {
+				conversation_id,
+				id: followUp.id,
+			});
+		});
 	assert.partialDeepStrictEqual(await prefix(), {
 		complete: true,
 		turns: [{ id: prior.id, question, answer: { text, sources: [{ ref }] } }],

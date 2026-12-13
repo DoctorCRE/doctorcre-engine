@@ -17,6 +17,7 @@ import type { DocTurnClaim } from "./doc-queue.ts";
 import {
 	approveContinuityKnowledge,
 	chatPath,
+	claim,
 	client,
 	complete,
 	connectionString,
@@ -29,14 +30,59 @@ import {
 	opinionTool,
 	owner,
 	question,
+	refusal,
 	sharedDeal,
 } from "./test-doc.ts";
 import {
 	claude,
 	codex,
+	link,
 	managedSettingsIn,
 	signedInFixture,
+	status,
 } from "./test-doc-link.ts";
+
+for (const mode of ["legacy", "fresh"]) {
+	test(`The Mac receives the latest 12 permitted turns in order on a ${mode} claim`, async () => {
+		const credential = await issue(owner);
+		const chat = randomUUID();
+		await db.query(
+			"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
+			[chat, owner],
+		);
+		await db.query(
+			`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+				request_hash, question, state, answer, share_sources, continuity_sources_complete)
+			select $1, $2, n, gen_random_uuid(), 'sample', 'Question ' || n,
+				'answered', $3, '[]', true from generate_series(1, 13) n`,
+			[chat, owner, refusal],
+		);
+		await client()("/turns", 202, { ...followUp(chat), question: "Inspect" });
+		const work =
+			mode === "legacy"
+				? await claim(credential)
+				: await continuityClaim(credential);
+		if (mode === "legacy") assert.ok(!Object.hasOwn(work, "mode"));
+		else assert.partialDeepStrictEqual(work, { mode: "fresh" });
+		const expected = Array.from({ length: 12 }, (_, i) => ({
+			question: `Question ${i + 2}`,
+			answer: refusal,
+		}));
+		assert.deepEqual(work.history, expected);
+		const [, result] = await link(
+			Response.json(work),
+			status(204),
+			status(401),
+		);
+		const { answer } = z
+			.object({
+				kind: z.literal("answered"),
+				answer: z.object({ text: z.string() }),
+			})
+			.parse(result?.body);
+		assert.deepEqual(JSON.parse(answer.text).input.history, expected);
+	});
+}
 
 test("Doc continuity sends real Link claims through Claude and Codex CLI stubs", async (t) => {
 	const credential = await issue(owner);
@@ -49,6 +95,11 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 		question: "What synthetic deal and guidance are on file?",
 		context: ref,
 	});
+
+	await db.query(
+		"update doc_turn set created_at = '2026-03-09T04:30Z' where conversation_id = $1",
+		[conversation_id],
+	);
 
 	await using temp = await mkdtempDisposable(join(process.cwd(), ".scratch."));
 	const codexHome = join(temp.path, "codex");
@@ -321,6 +372,11 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 				["answered", 204],
 			]);
 			assert.equal(first.claim.mode, "fresh");
+			assert.equal(first.events[1]?.input.calendar?.asked_on, "2026-03-08");
+			assert.match(
+				first.events[1]?.input.calendar?.today,
+				/^\d{4}-\d{2}-\d{2}$/,
+			);
 			assert.deepEqual(first.events[1]?.input.history, []);
 			assert.equal(first.events[1]?.input.working_state, null);
 			const [claudePointer] = await nativeRows(conversation_id);
@@ -353,6 +409,10 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 				`deal:${ref.id}`,
 				`knowledge:${itemId}`,
 			]);
+			assert.deepEqual(
+				second.events[1]?.input.stale_refs,
+				second.claim.stale_refs,
+			);
 			assert.deepEqual(second.events[1]?.input.delta_turns, []);
 			assert.equal(
 				Object.hasOwn(second.events[1]?.input ?? {}, "fallback_history"),
