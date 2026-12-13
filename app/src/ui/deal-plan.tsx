@@ -1097,7 +1097,12 @@ function PlanScreen(props: Inputs) {
               )
             ) : (
               <>
-                <span>{groups.length ? count : "No matching items"}</span>
+                <span className="deal-plan-corner-head">
+                  <span>{groups.length ? count : "No matching items"}</span>
+                  <span className="deal-plan-legend deal-plan-legend--top">
+                    <span data-key="milestone">Milestone</span>
+                  </span>
+                </span>
                 {legend}
               </>
             )

@@ -42,6 +42,8 @@
 #workspace-tours .deal-tour-list > li {
   display: flex;
   align-items: center;
+  margin-block: 0;
+  padding-block: var(--space-1);
   border-block-end: 1px solid var(--line-1);
 }
 #workspace-tours .deal-tour-list > li > .deal-tour-open {
@@ -171,9 +173,9 @@
   #workspace-tours { --tours-ground: var(--bg-sheet); }
   .app-layout-main:has(#workspace-tours:not([hidden]) > #dealToursContent) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-tours:not([hidden]) > #dealToursContent) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: calc(var(--space-2) + var(--space-2)); inset-inline-end: var(--space-3); inline-size: auto; block-size: 40px; gap: var(--space-1); color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: calc(var(--space-2) + var(--space-2)); inset-inline-end: var(--space-3); inline-size: auto; block-size: 40px; gap: 6px; color: var(--fg-3); }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 40px; }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child time { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child time { position: static; order: 1; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions { padding-inline-end: 10.5rem; }
   #panelBody > #workspace-tours:not([hidden]):has(> #dealToursContent) {
     display: flex;
