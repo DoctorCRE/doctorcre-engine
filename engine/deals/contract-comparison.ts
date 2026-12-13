@@ -432,20 +432,35 @@ const quote = (passages: string[]) => `"${passages.join(" ")}"`;
 const cited = (spots: Spot[]) =>
 	spots.map(({ source, value }) => `${source}: ${value}`).join("; ");
 
-// The text says the sentence word for word, ignoring case, spacing and its closing punctuation, and the sentence ends there.
-function states(text: string, sentence: string) {
-	const haystack = folded(text);
-	const wanted = bare(sentence);
-	for (
-		let at = haystack.indexOf(wanted);
-		wanted && at >= 0;
-		at = haystack.indexOf(wanted, at + 1)
-	) {
-		const before = haystack[at - 1] ?? " ";
-		const after = haystack[at + wanted.length] ?? ".";
-		if (!/[\p{L}\p{N}]/u.test(before) && /[.;!?"”')]/.test(after)) return true;
-	}
-	return false;
+const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Word for word, ignoring case, spacing and closing punctuation, from the start of a sentence or line to the end of a sentence.
+const sentenceIn = (sentence: string) =>
+	new RegExp(
+		String.raw`(?<=(?:^|\n|[.!?;]["”')]?\s)\s*["“(]?)${bare(sentence)
+			.split(" ")
+			.map(escaped)
+			.join(String.raw`\s+`)}(?=[.;!?"”')]|\s*$)`,
+		"gi",
+	);
+const states = (text: string, sentence: string) =>
+	sentenceIn(sentence).test(text);
+
+// The draft agrees only when it states every promised sentence and no passage mentions the clause beyond them.
+function settles(passages: string[], promised: string[], pattern: RegExp) {
+	return (
+		promised.every((sentence) =>
+			passages.some((passage) => states(passage, sentence)),
+		) &&
+		passages.every(
+			(passage) =>
+				!pattern.test(
+					promised.reduce(
+						(rest, sentence) => rest.replace(sentenceIn(sentence), " "),
+						passage,
+					),
+				),
+		)
+	);
 }
 
 // The draft's pages carry its own wording, quoted by whole blank-line paragraph; a saved version's notes stand in when no page has the clause.
@@ -453,22 +468,21 @@ function draftWording({ read, saved }: Draft, pattern: RegExp) {
 	const pages = (read?.pages ?? []).flatMap((text, index) => {
 		const paragraphs = text
 			.split(/\n\s*\n/)
-			.map(spaced)
 			.filter((paragraph) => pattern.test(paragraph));
 		return paragraphs.length ? [{ paragraphs, page: index + 1 }] : [];
 	});
 	if (read && pages.length)
 		return {
-			text: read.pages.join("\n"),
+			passages: pages.flatMap(({ paragraphs }) => paragraphs),
 			spots: pages.map(({ paragraphs, page }) => ({
-				value: quote(paragraphs),
+				value: quote(paragraphs.map(spaced)),
 				source: `${read.label}, page ${page}`,
 				page,
 			})),
 		};
 	const written = saved ? sentencesOf(saved.other_terms, pattern) : [];
 	return {
-		text: saved?.other_terms ?? "",
+		passages: saved?.other_terms && written.length ? [saved.other_terms] : [],
 		spots:
 			saved && written.length
 				? [{ value: quote(written), source: versionLabel(saved), page: null }]
@@ -570,7 +584,7 @@ const namesOnlyKinds = (sentence: string) =>
 		.split(/[^\p{L}\p{N}$%]+/u)
 		.every((word) => !word || kindWords.has(word));
 
-// A promised kind the draft lacks is a change; any detail beyond the kinds stays open beside every drafted option of those kinds.
+// Drafted options settle a promise before any page recital: a kind they lack is a change, and any detail beyond the kinds stays open beside every drafted option of those kinds unless their terms state it.
 function compareOptionKinds(
 	draft: Draft,
 	agreed: Agreed,
@@ -621,14 +635,14 @@ function compareText(draft: Draft, agreed: Agreed, findings: Findings) {
 	for (const [clause, noun, pattern] of textClauses) {
 		const promised = sentencesOf(agreed.text, pattern);
 		if (!promised.length) continue;
-		const { text, spots } = draftWording(draft, pattern);
-		if (promised.every((sentence) => states(text, sentence))) continue;
 		const citation = `${agreed.label}: ${quote(promised)}`;
 		if (
 			clause === "options" &&
 			compareOptionKinds(draft, agreed, promised, citation, findings)
 		)
 			continue;
+		const { passages, spots } = draftWording(draft, pattern);
+		if (settles(passages, promised, pattern)) continue;
 		if (spots.length) findings.change(clause, noun, agreed, citation, spots);
 		else
 			findings.missing(

@@ -744,10 +744,84 @@ test("option details beyond a matching kind stay open beside every drafted optio
 	);
 	assert.equal(
 		promise(rated, [
-			`Option 1 kind: renewal\nOption 1 notice date: 2031-06-30\n\n${rated}`,
+			`Option 1 kind: renewal\nOption 1 notice date: 2031-06-30\nOption 1 terms: ${rated}`,
 		]),
 		undefined,
-		"a promise the draft states word for word matches",
+		"a promise the drafted option's terms state word for word matches",
+	);
+	assert.partialDeepStrictEqual(
+		promise("Tenant has one renewal option.", [
+			"Prior terms: Tenant has one renewal option.",
+			"Option 1 kind: expansion",
+		])?.findings,
+		[
+			{
+				clause: "options",
+				kind: "change",
+				page: 2,
+				draft_citation: "Example lease redline version 2, page 2: expansion",
+			},
+		],
+		"a recital on the page never hides a kind the drafted options lack",
+	);
+});
+
+test("a word-for-word sentence settles a clause only from a sentence start and with no other mention of it", () => {
+	const review = (other_terms: string, pages: string[]) =>
+		compareContract(
+			facts({
+				offer: { round: 1, terms: {}, other_terms },
+				file: file("complete", pages),
+			}),
+		);
+	assert.partialDeepStrictEqual(
+		review("Tenant may assign to an affiliate.", [
+			"Subject to Landlord's prior written consent, Tenant may assign to an affiliate.",
+		])?.findings,
+		[
+			{
+				clause: "assignment",
+				kind: "change",
+				draft_citation:
+					'Example lease redline version 2, page 1: "Subject to Landlord\'s prior written consent, Tenant may assign to an affiliate."',
+			},
+		],
+		"a condition before the agreed wording is part of the draft's sentence",
+	);
+	assert.ok(
+		review("Tenant may assign to an affiliate.", [
+			"Prior terms: Tenant may assign to an affiliate.",
+		]),
+		"a labeled recital is not the draft's own sentence",
+	);
+	const guaranty = "Personal guaranty capped at 12 months of base rent.";
+	const exception = "The guaranty cap shall not apply following default.";
+	const quoted = `Example lease redline version 2, page 2: "${exception}"`;
+	const later = review(guaranty, [guaranty, exception]);
+	assert.partialDeepStrictEqual(later?.findings, [
+		{
+			clause: "guaranty",
+			kind: "change",
+			page: 1,
+			draft_citation: `Example lease redline version 2, page 1: "${guaranty}"; ${quoted}`,
+		},
+	]);
+	assert.ok(later?.transmittal.body.includes(quoted));
+	assert.partialDeepStrictEqual(
+		review(guaranty, [`${guaranty}\n\n${exception}`])?.findings,
+		[
+			{
+				clause: "guaranty",
+				kind: "change",
+				draft_citation: `Example lease redline version 2, page 1: "${guaranty} ${exception}"`,
+			},
+		],
+		"a qualifying paragraph on the same page keeps the clause open",
+	);
+	assert.partialDeepStrictEqual(
+		review(guaranty, [`${guaranty} ${exception}`])?.findings,
+		[{ clause: "guaranty", kind: "change" }],
+		"a qualifying sentence in the same paragraph keeps the clause open",
 	);
 });
 
