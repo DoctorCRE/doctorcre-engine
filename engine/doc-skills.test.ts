@@ -1393,6 +1393,7 @@ for (const captureFirst of [true, false]) {
 				...docEmailValues,
 			}),
 		);
+		const playbook_choice = { item_id: randomUUID(), version: 1 };
 		await send("/turns", 202, {
 			idempotency_key: randomUUID(),
 			conversation_id,
@@ -1400,6 +1401,7 @@ for (const captureFirst of [true, false]) {
 			context: {
 				...deal.ref,
 				skill: "requirement_email",
+				playbook_choice,
 				email_revision: {
 					draft_id: id,
 					version: edited.version,
@@ -1409,6 +1411,7 @@ for (const captureFirst of [true, false]) {
 		});
 		const revision = await claim(credential);
 		assert.partialDeepStrictEqual(revision.turn.context, {
+			playbook_choice,
 			email_revision: { ...docEmailValues },
 		});
 		const revisedSubject = "Revised subject";

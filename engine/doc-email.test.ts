@@ -2,15 +2,23 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { validateDocEmail } from "./doc-email.ts";
+import { saveKnowledgeDraftConfirmation } from "./doc-knowledge-draft.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { normalizeDocSavePlan } from "./doc-record-save.ts";
 import {
 	approveContinuityKnowledge,
+	claim,
+	client,
+	complete,
 	connectionString,
 	db,
 	docClientRequest,
 	docEmailJobResponse,
 	exampleLead,
 	fixtureReplyReview,
+	issue,
+	opinionMailRead,
+	opinionTool,
 	owner,
 	replyEmail,
 	sharedDeal,
@@ -270,6 +278,187 @@ test("unavailable clause comments still block both deal draft edits and approval
 		version: 1,
 		approval_id: null,
 	});
+});
+
+async function filedEmail(deals: string[]) {
+	const id = await replyEmail();
+	await fixtureReplyReview(id);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into knowledge_topic values ('email_reply','Email reply') on conflict do nothing;
+		commit;`);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into activity_about (activity_id, deal_id) select $1, unnest($2::uuid[]) from stamp`,
+		[id, deals],
+	);
+	return { kind: "email", id, workflow: "email_reply" };
+}
+
+function replyPlaybook(deals: string[], title: string) {
+	return docLinkOwnerTransaction(connectionString, owner, (tx) =>
+		saveKnowledgeDraftConfirmation(
+			tx,
+			{
+				kind: "knowledge_draft",
+				knowledge_kind: "playbook",
+				revision: { title, notes: "Confirm the date." },
+				topics: ["email_reply"],
+				scopes: deals.map((deal_id) => ({ deal_id })),
+				sources: [{ locator: "Example handbook", observed_on: "2025-09-14" }],
+			},
+			"approve_live",
+			undefined,
+		),
+	);
+}
+
+async function proposeReply(
+	mac: string,
+	claim_id: string,
+	mail: Awaited<ReturnType<typeof opinionMailRead>>,
+) {
+	assert.ok(mail);
+	const response = await complete(mac, {
+		claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "Review the reply.",
+			sources: [mail.source],
+			proposal: {
+				kind: "reply_draft",
+				source: mail.source,
+				subject: "Re: Plan",
+				body: "Thursday works.",
+				basis: { reason: "The email asks for a time.", evidence: [mail.ref] },
+			},
+		},
+	});
+	assert.equal(response.status, 204, await response.text());
+}
+
+test("a reply filed to two deals confirms until guidance on either deal changes", async () => {
+	const deals = [
+		(await sharedDeal()).ref.id,
+		(await sharedDeal()).ref.id,
+	].sort();
+	const second = deals[1];
+	assert.ok(second);
+	const context = await filedEmail(deals);
+	const mac = await issue(owner);
+	const send = client();
+	const draft = async () => {
+		const { turn } = await send("/turns", 202, {
+			idempotency_key: randomUUID(),
+			question: "Draft a reply.",
+			context,
+		});
+		const { claim_id } = await claim(mac);
+		await proposeReply(
+			mac,
+			claim_id,
+			await opinionMailRead(mac, claim_id, context.id),
+		);
+		return `/turns/${turn.id}/confirmation` as const;
+	};
+	const stale = await draft();
+	await replyPlaybook([second], "Example second deal");
+	const refused = await send(stale, 409, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	assert.equal(refused.error, "guidance_changed");
+	await send(await draft(), 200, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+});
+
+test("a partner can resolve a tied reply playbook in chat and confirm the draft", async () => {
+	const deal_id = (await sharedDeal()).ref.id;
+	const deals = [deal_id, (await sharedDeal()).ref.id];
+	const context = await filedEmail(deals);
+	const first = await replyPlaybook(deals, "Example intake");
+	const second = await replyPlaybook(deals, "Example tours");
+	const send = client();
+	const mac = await issue(owner);
+	const read = async (claim_id: string) => {
+		const { content } = await opinionTool(mac, claim_id, "read_playbook", {
+			topic: "email_reply",
+			deal_id,
+			playbook_id: second.item_id,
+		});
+		return content[0]?.text ?? "";
+	};
+	const ask = () =>
+		send("/turns", 202, {
+			idempotency_key: randomUUID(),
+			question: "Draft a reply.",
+			context,
+		});
+	const unresolved = await ask();
+	const { claim_id } = await claim(mac);
+	const source = await opinionMailRead(mac, claim_id, context.id);
+	assert.match(await read(claim_id), /Example tours/);
+	await proposeReply(mac, claim_id, source);
+	const refused = await send(`/turns/${unresolved.turn.id}/confirmation`, 409, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	assert.equal(refused.error, "guidance_changed");
+
+	const { conversation_id } = await ask();
+	const clarification = await complete(mac, {
+		claim_id: (await claim(mac)).claim_id,
+		kind: "answered",
+		answer: {
+			kind: "clarification",
+			text: "Which playbook should I use?",
+			sources: [],
+			proposal: null,
+		},
+	});
+	assert.equal(clarification.status, 204, await clarification.text());
+	const chat = await send(`/conversations/${conversation_id}`, 200);
+	const playbook_choice = { item_id: second.item_id, version: second.version };
+	assert.partialDeepStrictEqual(chat.turns[0], {
+		playbook_choices: [
+			{
+				item_id: first.item_id,
+				version: first.version,
+				title: "Example intake",
+			},
+			{ ...playbook_choice, title: "Example tours" },
+		],
+	});
+	const { turn } = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Confirm the tour time.",
+		conversation_id,
+		context: { ...context, playbook_choice },
+	});
+	const next = await claim(mac);
+	assert.deepEqual(next.turn.context, { ...context, playbook_choice });
+	assert.match(await read(next.claim_id), /unavailable/);
+	const mail = await opinionMailRead(mac, next.claim_id, context.id);
+	assert.match(await read(next.claim_id), /Example tours/);
+	await proposeReply(mac, next.claim_id, mail);
+	const { result: draft } = await send(`/turns/${turn.id}/confirmation`, 200, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	assert.ok(draft && typeof draft === "object" && "id" in draft);
+	await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Revise the reply.",
+		context: { kind: "reply_draft", id: draft.id, version: 1, playbook_choice },
+	});
+	const revision = await claim(mac);
+	assert.partialDeepStrictEqual(revision.turn.context, { playbook_choice });
+	await opinionTool(mac, revision.claim_id, "read", {
+		source: `reply_draft:${draft.id}`,
+	});
+	assert.match(await read(revision.claim_id), /Example tours/);
 });
 
 test("confirming a reply and a revision preserves the exact template markers", async () => {

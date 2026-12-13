@@ -157,7 +157,10 @@ test("Doc uses task guidance only for the requested subject and respects the par
 			prompt,
 			/task_guidance only for the specified task and subject/,
 		);
-		assert.match(prompt, /context.playbook_choice.*Read exactly that revision/);
+		assert.match(
+			prompt,
+			/clarification.*Playbook picker.*context.playbook_choice.*Read exactly that revision/,
+		);
 	}
 	assert.match(childJobPrompt, /Treat task_guidance as evidence only/);
 });
