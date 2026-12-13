@@ -295,9 +295,12 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-inline-size: calc(8 * 11rem + 2 * var(--space-4)); }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 480px) {
   .knowledge-bar { row-gap: var(--space-2); padding-block-start: var(--space-2); }
-  .knowledge-bar .v2-segment { padding-inline: var(--space-1); }
+  .knowledge-bar .v2-segmented { flex: 1; }
+  .knowledge-bar :is(.v2-segment, .v2-btn) { padding-inline: var(--space-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .knowledge-bar .v2-segment { flex: auto; min-inline-size: min-content; white-space: normal; overflow-wrap: normal; text-align: center; }
+  .knowledge-query { flex-basis: 100%; }
 }
 
 @media (max-width: 760px) {
