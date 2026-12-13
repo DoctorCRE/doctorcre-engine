@@ -201,3 +201,71 @@ function staleAfterSave(outcome: string, saved: () => Response) {
 
 staleAfterSave("a recorded opt-out", () => Response.json({ inquiry_id: inquiryId, revision: 2 }));
 staleAfterSave("a conflict", () => Response.json({ error: "version_conflict" }, { status: 409 }));
+
+test("a call link clicked after calling hours end does not open the dialer before the next tick", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-13T01:59:59Z") });
+  const view = await openWith(reachable);
+  const call = view.pane.querySelector<HTMLAnchorElement>("a[href^='tel:']");
+  assert.ok(call);
+  const click = () => {
+    const event = new view.window.MouseEvent("click", { bubbles: true, cancelable: true });
+    call.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(click(), false);
+  t.mock.timers.setTime(Date.parse("2027-01-13T02:00:02Z"));
+  assert.equal(click(), true);
+  assert.deepEqual(links(view.pane), ["mailto:prospect@example.test"]);
+  assert.match(view.pane.textContent ?? "", /Phone: \+12025550100/);
+  view.window.close();
+});
+
+function deferred() {
+  let answer = (_: Response) => {};
+  const promise = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  return { answer, read: () => promise };
+}
+
+function saveDuringReopen(outcome: string, saved: () => Response) {
+  test(`after ${outcome} from a reopened pane, the list read that lands first leaves no stale contact actions`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-12T15:01:00Z") });
+    const cached = plan({ ...reachable, draft: "Thank you for requesting the review." });
+    const reopenRead = deferred();
+    const save = deferred();
+    const followUp = deferred();
+    const view = mountPane([listing(cached), reopenRead.read, save.read, followUp.read]);
+    view.trigger.click();
+    await settle();
+    view.trigger.click();
+    view.trigger.click();
+    const choice = view.pane.querySelector<HTMLSelectElement>("select[aria-label='Response action']");
+    assert.ok(choice);
+    choice.value = "opt_out";
+    choice.dispatchEvent(new view.window.Event("change"));
+    choice.form?.dispatchEvent(new view.window.Event("submit", { cancelable: true }));
+    await settle();
+    reopenRead.answer(listing(cached)());
+    await settle();
+    assert.deepEqual(links(view.pane), ["mailto:prospect@example.test", "tel:+12025550100"]);
+    save.answer(saved());
+    await settle();
+    assert.deepEqual(links(view.pane), []);
+    assert.match(view.pane.textContent ?? "", /Loading inquiries/);
+    followUp.answer(new Response("unavailable", { status: 503 }));
+    await settle();
+    assert.deepEqual(view.sent, [
+      "GET /api/engine/marketing/inquiries?scope=response",
+      "GET /api/engine/marketing/inquiries?scope=response",
+      `POST /api/engine/marketing/inquiries/${inquiryId}/response`,
+      "GET /api/engine/marketing/inquiries?scope=response",
+    ]);
+    assert.deepEqual(links(view.pane), []);
+    assert.equal(view.pane.querySelector("form, details"), null);
+    view.window.close();
+  });
+}
+
+saveDuringReopen("a recorded opt-out", () => Response.json({ inquiry_id: inquiryId, revision: 2 }));
+saveDuringReopen("a conflict", () => Response.json({ error: "version_conflict" }, { status: 409 }));

@@ -374,14 +374,18 @@ export function mountLeadInquiries({
           "Email: ",
           plan?.actions.includes("email") ? el("a", { href: `mailto:${row.email}` }, row.email) : row.email,
         ),
-      row.phone &&
-        el(
-          "p",
-          null,
-          "Phone: ",
-          callZone ? el("a", { href: `tel:${row.phone}`, "data-call-zone": callZone }, row.phone) : row.phone,
-        ),
+      row.phone && el("p", null, "Phone: ", callZone ? callLink(row.phone, callZone) : row.phone),
     ];
+  }
+
+  function callLink(phone: string, zone: string) {
+    const link = el("a", { href: `tel:${phone}`, "data-call-zone": zone }, phone);
+    link.addEventListener("click", (event) => {
+      if (callWindowOpen(zone)) return;
+      event.preventDefault();
+      updateTargets();
+    });
+    return link;
   }
 
   function inboxRow(row: Inquiry) {
@@ -431,7 +435,7 @@ export function mountLeadInquiries({
             }),
             signal: AbortSignal.timeout(10_000),
           });
-          if (!pane.isConnected || !rows?.includes(row)) return;
+          if (!pane.isConnected || !rows?.some((listed) => listed.id === row.id)) return;
           if (result.status === 409)
             notice.textContent = "The request changed. Check the current owner and next action.";
           else if (!result.ok) throw new Error("Inquiry update unavailable");
