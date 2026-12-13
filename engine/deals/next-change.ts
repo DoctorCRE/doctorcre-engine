@@ -20,6 +20,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave, userId } from "../next-save.ts";
 import {
+	conversionStages,
 	isActiveProspect,
 	lockLead,
 	requireProspect,
@@ -257,7 +258,7 @@ async function convertProspect(
 	const { prospect_id } = request;
 	const existingClient = "client_id" in request ? request.client_id : undefined;
 	const lead = await lockLead(tx, prospect_id, existingClient);
-	await requireProspect(tx, prospect_id, lead?.stage);
+	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
 
 	const client_id =
 		"client" in request
