@@ -19,7 +19,7 @@ export type DocProposal = {
 export interface RecordDetail {
   eyebrow: string;
   title: string;
-  facts: readonly { label: string; value: string; tone?: "danger" }[];
+  facts: readonly { label: string; value: string; tone?: "danger"; clamp?: true }[];
   quote?: string;
   openHref?: string;
   renderDetails?: (body: HTMLElement) => void;
@@ -83,9 +83,10 @@ export function decisionCard(proposal: DocProposal): HTMLElement {
 
 export function paneFacts(entries: RecordDetail["facts"]): HTMLElement {
   const facts = el("dl", { class: "v2-pane-facts" });
-  for (const { label, value, tone } of entries) {
+  for (const { label, value, tone, clamp } of entries) {
     const definition = el("dd", { class: "" }, value);
     if (tone) definition.dataset.tone = tone;
+    if (clamp) definition.dataset.clamp = "";
     facts.append(el("dt", { class: "" }, label), definition);
   }
   return facts;

@@ -731,6 +731,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
   const draftUrl = path(draft.item_id);
   await open(suggestionUrl);
   const thread = page.getByRole('region', { name: 'Email thread' });
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
   await thread.getByText(mailThread[0].body, { exact: true }).waitFor();
   await page.getByRole('region', { name: 'Deal progress', exact: true }).getByRole('button', { name: 'Accept' }).waitFor();
   assert.equal(await thread.getByText(mailThread[0].body, { exact: true }).count(), 1);
@@ -742,6 +743,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
   await page.getByText('First draft.', { exact: true }).waitFor();
   const filing = page.getByRole('region', { name: 'File this email', exact: true });
   await filing.getByText('The sender named the suite.', { exact: true }).waitFor();
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
   assert.equal(await thread.getByText(mailThread[0].body, { exact: true }).count(), 1);
   await filing.getByRole('button', { name: 'Accept' }).click();
   await page.getByText('Suggestion accepted.', { exact: true }).waitFor();
@@ -858,6 +860,7 @@ for (const width of [390, 1440]) {
     state.linkedDisposition = leading;
     await open(path);
     await filing.getByRole('button', { name: 'Choose vendor', exact: true }).waitFor();
+    await page.getByRole('button', { name: /Show earlier emails/ }).click();
     await page.getByRole('region', { name: 'Email thread' }).getByText(mailThread[0].body, { exact: true }).waitFor();
     await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
     await filing.getByRole('combobox', { name: 'Selected deal', exact: true }).selectOption({ label: 'Sample clinic' });

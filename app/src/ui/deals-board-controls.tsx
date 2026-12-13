@@ -169,6 +169,7 @@ function DealsBoardControls({
         pressed={state.attention}
         onPressedChange={handlers.onAttentionToggle}
       >
+        <Icon name="alert" />
         Needs attention <span className="v2-count">{state.attentionCount}</span>
       </Toggle>
 

@@ -154,10 +154,8 @@ export function DealBoardSnapshot({
     };
   }, [controller, loaded, panelRef, partner, readItem]);
 
-  // The board's active, non-parked Local Deals from Research onward; Active is the other three's sum.
   const counts: SnapshotCount[] = data
     ? [
-        ["Active", data.stages.active, "/deals?group=active"],
         ["Negotiating", data.stages.negotiating, "/deals?group=negotiating&column=negotiation"],
         ["Site Selection", data.stages.siteSelection, "/deals?group=site-selection&column=research"],
         ["Closing Soon", data.stages.closingSoon, "/deals?group=closing-soon&column=legal"],
@@ -172,6 +170,7 @@ export function DealBoardSnapshot({
         status={data ? null : unavailable ? "Deals unavailable." : isPending ? "Loading deals…" : null}
         note={data && unavailable ? "Counts may be out of date." : null}
         counts={counts}
+        total={data?.stages.active}
         sectionRef={section}
         headingRef={heading}
       >

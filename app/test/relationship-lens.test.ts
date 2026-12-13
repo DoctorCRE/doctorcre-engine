@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dealCamps, egoLens, fanPaths, nextTrail, warmPaths } from "../src/ui/relationship-lens.ts";
+import {
+  dealCamps,
+  edgeEnd,
+  egoLens,
+  fanAnchors,
+  fanPaths,
+  nextTrail,
+  pathTag,
+  warmPaths,
+  wirePath,
+} from "../src/ui/relationship-lens.ts";
 
 const person = (key: string, name = `Demo ${key}`) => ({ id: `party:demo-${key}`, name, kind: "vendor" });
 const edge = (from: string, to: string, kind = "knows", via: string | null = null, when: string | null = null) => ({
@@ -45,6 +55,10 @@ test("the lens splits directions and groups a record with inbound and outbound l
   );
   assert.equal(lens.inbound[0]?.links[0]?.via?.id, beta.id);
   assert.equal(lens.inbound[0]?.wire, "referred");
+  assert.equal(lens.inbound[0]?.directed, true);
+  assert.equal(lens.inbound[1]?.directed, true);
+  assert.equal(lens.outbound[0]?.directed, false);
+  assert.equal(lens.outbound[1]?.directed, true);
   assert.equal(lens.inbound[1]?.links[0]?.route?.node.id, target.id);
   assert.equal(lens.outbound[2]?.links[0]?.route?.node.id, delta.id);
 });
@@ -177,7 +191,7 @@ test("deal camps group seats by provenance, show roles and count work shared acr
   );
 });
 
-test("a fan preserves the order of its curves up to their shared point", () => {
+test("a fan preserves the order of its curves up to their shared point and from fanned anchors", () => {
   let seed = 37;
   const next = () => {
     seed = (seed * 48271) % 2147483647;
@@ -185,17 +199,93 @@ test("a fan preserves the order of its curves up to their shared point", () => {
   };
   for (let round = 0; round < 20; round++) {
     const ends = Array.from({ length: 10 }, () => ({ x: round % 2 ? 20 : 60, y: next() })).sort((a, b) => a.y - b.y);
-    const curves = fanPaths({ x: 40, y: next() }, ends).map((path) =>
-      [...path.matchAll(/-?[\d.]+(?:e[+-]?\d+)?/g)].map(([coordinate]) => Number(coordinate)),
-    );
-    for (let i = 1; i <= 50; i++) {
-      const t = i / 51;
-      const s = 1 - t;
-      const y = curves.map(([, y0, , y1, , y2, , y3]) => {
-        assert.ok(y0 !== undefined && y1 !== undefined && y2 !== undefined && y3 !== undefined);
-        return s ** 3 * y0 + 3 * s * s * t * y1 + 3 * s * t * t * y2 + t ** 3 * y3;
-      });
-      assert.ok(y.every((value, index) => !index || value > (y[index - 1] ?? Infinity)));
+    const shared = fanPaths({ x: 40, y: next() }, ends);
+    const anchors = fanAnchors({ x: 40, top: 100, bottom: 260 }, ends.length);
+    const fanned = ends.map((end, index) => {
+      const anchor = anchors[index];
+      assert.ok(anchor);
+      return wirePath(anchor, end);
+    });
+    for (const paths of [shared, fanned]) {
+      const curves = paths.map((path) =>
+        [...path.matchAll(/-?[\d.]+(?:e[+-]?\d+)?/g)].map(([coordinate]) => Number(coordinate)),
+      );
+      for (let i = 1; i <= 50; i++) {
+        const t = i / 51;
+        const s = 1 - t;
+        const y = curves.map(([, y0, , y1, , y2, , y3]) => {
+          assert.ok(y0 !== undefined && y1 !== undefined && y2 !== undefined && y3 !== undefined);
+          return s ** 3 * y0 + 3 * s * s * t * y1 + 3 * s * t * t * y2 + t ** 3 * y3;
+        });
+        assert.ok(y.every((value, index) => !index || value > (y[index - 1] ?? Infinity)));
+      }
     }
   }
+});
+
+test("fanAnchors spreads wire starts within the inset card edge", () => {
+  assert.deepEqual(fanAnchors({ x: 100, top: 20, bottom: 80 }, 1), [{ x: 100, y: 50 }]);
+  assert.deepEqual(fanAnchors({ x: 100, top: 20, bottom: 80 }, 3), [
+    { x: 100, y: 42 },
+    { x: 100, y: 50 },
+    { x: 100, y: 58 },
+  ]);
+  assert.deepEqual(fanAnchors({ x: 100, top: 20, bottom: 40 }, 3), [
+    { x: 100, y: 28 },
+    { x: 100, y: 30 },
+    { x: 100, y: 32 },
+  ]);
+  for (const [top, bottom] of [
+    [10, 26],
+    [10, 42],
+    [10, 120],
+  ] as const) {
+    for (const count of [1, 2, 4, 8]) {
+      const points = fanAnchors({ x: 50, top, bottom }, count);
+      assert.equal(points.length, count);
+      assert.ok(points.every((point) => point.x === 50 && point.y >= top + 8 && point.y <= bottom - 8));
+    }
+  }
+});
+
+test("edgeEnd draws a +x arrowhead for directed links and a centred dot otherwise", () => {
+  const arrow = edgeEnd({ x: 80, y: 40 }, true);
+  assert.equal(arrow, "M 80 40 L 73 36.5 L 73 43.5 Z");
+  const dot = edgeEnd({ x: 80, y: 40 }, false);
+  assert.equal(dot, "M 77.5 40 a 2.5 2.5 0 1 0 5 0 a 2.5 2.5 0 1 0 -5 0");
+});
+
+test("egoLens marks directed and symmetric cards and pathTag formats line, fork and offered paths", () => {
+  const lens = egoLens(
+    {
+      nodes: [focus, alpha, beta],
+      suggestions: [],
+      edges: [edge(focus.id, alpha.id, "introduced"), edge(focus.id, beta.id, "knows")],
+    },
+    focus.id,
+  );
+  assert.ok(lens);
+  const byId = new Map(lens.outbound.map((card) => [card.node.id, card]));
+  assert.equal(byId.get(alpha.id)?.directed, true);
+  assert.equal(byId.get(beta.id)?.directed, false);
+  assert.equal(
+    pathTag({ target, shape: "line", hops: 2, routes: 1, chain: [alpha, target], offered: false }),
+    "2 hops",
+  );
+  assert.equal(
+    pathTag({
+      target,
+      shape: "fork",
+      hops: 2,
+      routes: 3,
+      middles: [alpha, beta],
+      moreMiddles: 1,
+      offered: false,
+    }),
+    "2 hops · 3 routes",
+  );
+  assert.equal(
+    pathTag({ target, shape: "line", hops: 3, routes: 1, chain: [alpha, beta, target], offered: true }),
+    "Introduction on offer",
+  );
 });

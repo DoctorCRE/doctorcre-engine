@@ -12,7 +12,7 @@ import { sourceInMailbox } from "./home-email-thread.ts";
 import { copiedLeadIdentity } from "./leads/follow-up-reads.ts";
 import type { DB } from "./next-database.d.ts";
 import type { DatabaseEnv } from "./reader.ts";
-import { replacedDraftReason } from "./reply-drafts.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 
 const legacyId =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

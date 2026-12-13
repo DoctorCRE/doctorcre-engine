@@ -222,6 +222,7 @@ function adapters(
 						"Use slot_ticket for the vertical, awareness stage, hook archetype, presentation, seasonal cue, and offer rung. An offer_rung of none calls for useful, non-sales copy. Use exemplars as style references.",
 						"Use primary_signal_id to identify the lead in fresh_signals. Use corridor_summary for counts across fresh territory records. Treat reported or rumor signals as unconfirmed and preserve those qualifications in any copy.",
 						"Use recent_edits and visual_revision_notes to apply the partner’s prior feedback.",
+						"When inquiry_results is present, use the prior week's submission counts as background when wording an offer called for by slot_ticket. Preserve the slot ticket and approved voice. Keep counts out of the post. Submission counts alone cannot establish qualified conversations or campaign success.",
 						"Use spike keys and approved knowledge item IDs for the idea sources.",
 						"Return only one JSON object with idea, caption, slides, links, and optional visual.",
 						"Idea fields are id (a fresh UUID on the first attempt), angle, hook, pillar, is_exploration, scope, sources, and, for a follow-up, builds_on_idea_id and what_changed.",

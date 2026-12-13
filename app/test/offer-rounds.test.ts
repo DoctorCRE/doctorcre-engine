@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { compareOptions } from "../../shared/option-comparison.ts";
 import {
   buildCounterofferEmail,
   buildCounterofferNote,
@@ -279,6 +280,59 @@ test("formatTermValue distinguishes zero from unknown on every typed field", () 
   assert.equal(formatTermValue("escalation_pct", r1), "0%/yr");
   assert.equal(formatTermValue("commencement", r3), "0 days after delivery");
   assert.equal(formatTermValue("commencement", r1), "2026-07-01");
+});
+
+test("offer estimates agree with the shared option comparison on free rent and net base rent", () => {
+  const estimates = computeOfferEstimates({
+    rent_per_sf_yr: 24,
+    nnn_per_sf_yr: 6,
+    term_months: 36,
+    ti_per_sf: 0,
+    free_rent_months: 3,
+    escalation_pct: 3,
+    square_feet: 3000,
+    commission_rate_pct: null,
+  });
+  const [option] = compareOptions(
+    [
+      {
+        id: "offer",
+        label: "Example offer",
+        kind: "lease",
+        relocates: false,
+        filed: {
+          rentableSf: 3000,
+          rentBasis: "nnn",
+          baseRentPerSfYr: 24,
+          nnnPerSfYr: 6,
+          escalationPct: 3,
+          freeRentMonths: 3,
+          tiPerSf: 0,
+          termMonths: 36,
+          occupancyStart: null,
+          purchasePrice: null,
+        },
+        assumptions: {
+          approved: true,
+          relocationCost: null,
+          financing: null,
+          closingCostPct: null,
+          ownerOpexPerSfYr: null,
+          exitAppreciationPctYr: null,
+          sellingCostPct: null,
+        },
+      },
+    ],
+    36,
+  );
+  const sum = (key: string) => option?.lines.find((line) => line.key === key)?.cents?.reduce((a, b) => a + b, 0);
+  assert.equal(estimates.freeRentValue.value, 18000);
+  assert.equal(-(sum("freeRentAbatement") ?? 0) / 100, estimates.freeRentValue.value);
+  assert.equal(
+    ((sum("scheduledBaseRent") ?? 0) + (sum("freeRentAbatement") ?? 0)) / 100,
+    estimates.netBaseRentTotal.value,
+  );
+  assert.equal((sum("opex") ?? 0) / 100, estimates.nnnTotal.value);
 });
 
 test("offer estimates retain exact decimal totals, partial terms and commission", () => {

@@ -291,6 +291,12 @@ async function exerciseDocLink(
 						protocol: { installed, expected },
 					});
 				}
+				assert.ok(expected > 7);
+				assert.equal((await report([claude], "7", "6")).status, 204);
+				assert.partialDeepStrictEqual(await presence(first), {
+					status: "ready",
+					protocol: { installed: 7, expected },
+				});
 				assert.equal(
 					(await report([claude, codex], String(expected))).status,
 					204,

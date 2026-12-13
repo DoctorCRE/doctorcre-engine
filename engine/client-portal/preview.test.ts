@@ -18,7 +18,13 @@ import { cookieNames, randomToken, tokenDigest } from "./session.ts";
 const appOrigin = "https://app.example.test";
 const partnerSessionRef = "fixture-preview-partner-session";
 
-type Page = { viewer: PortalViewer; composer?: unknown; message?: string };
+type Page = {
+	viewer: PortalViewer;
+	composer?: unknown;
+	message?: string;
+	unread: number;
+	overview?: { requested: number };
+};
 const read = async (response: Response) => (await response.json()) as Page;
 
 test("the staging Engine issues portal URLs for the staging host", () => {
@@ -72,6 +78,8 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 		insert into portal_contact (party_id, email_id) values ('${contactA}', '${emailA}'), ('${contactB}', '${emailB}');
 		insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
 			select deal_id, party_id, role, '${owner}' from deal_party;
+		insert into portal_document_request (deal_id, party_id, label, requested_by)
+			values ('${deal}', '${contactA}', 'Example request for A', '${owner}');
 		insert into activity (id, kind, happened_at, summary) values ('${randomUUID()}', 'note', now(), 'Example internal note');
 		commit;
 		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
@@ -222,6 +230,14 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 		async () => {
 			const response = await exchange(await minted());
 			preview = previewCookie(response).split(";", 1)[0] ?? "";
+			const activity = randomUUID();
+			await db.query(`
+				begin; set local engine.job = 'old_system';
+				insert into activity (id, kind, happened_at, summary) values ('${activity}', 'note', now(), 'Shared reply');
+				insert into portal_message (deal_id, author_user_id, body, activity_id)
+					values ('${deal}', '${owner}', 'Example reply', '${activity}');
+				commit;
+			`);
 			const before = await sideEffects();
 			for (const path of [
 				`/preview`,
@@ -235,7 +251,9 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 			const page = await check(`/preview/deals/${deal}/messages`, {
 				headers: { cookie: preview },
 			});
-			assert.equal((await read(page)).composer, null);
+			const thread = await read(page);
+			assert.equal(thread.composer, null);
+			assert.equal(thread.unread, 1);
 			const write = await check(`/preview/deals/${deal}/messages`, {
 				method: "POST",
 				headers: { cookie: preview, origin, "sec-fetch-site": "same-origin" },
@@ -291,6 +309,8 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 			);
 			assert.equal(client.viewer.name, "Example Contact B");
 			assert.equal(client.viewer.preview, false);
+			assert.equal(client.overview?.requested, 0);
+			assert.equal(viewed.overview?.requested, 1);
 			assert.equal(viewed.viewer.name, "Example Contact A");
 		},
 	);

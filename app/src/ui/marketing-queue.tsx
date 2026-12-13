@@ -1,14 +1,7 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { words } from "./knowledge-values.tsx";
-import {
-  type Api,
-  centralDay,
-  centralTime,
-  type MarketingQueue,
-  platformLabels,
-  type Read,
-  useMedia,
-} from "./marketing.tsx";
+import type { Api, MarketingQueue, Read } from "./marketing.tsx";
+import { platformLabels } from "./marketing-ads-model.ts";
 import { Calendar } from "./marketing-calendar.tsx";
 import {
   byScheduledTime,
@@ -18,9 +11,11 @@ import {
   type QueueView,
   queueShortcut,
 } from "./marketing-calendar-model.ts";
+import { centralDay, centralTime, useMedia } from "./marketing-display.tsx";
 import {
   announce,
   BadgeView,
+  captionOf,
   type Draft,
   type Outcome,
   Review,
@@ -248,16 +243,16 @@ export function Queue({
                           aria-current={post.id === postId}
                           onClick={() => open(post.id)}
                         >
-                          <Thumbnail post={post} />
+                          <span className="v2-row-meta">
+                            <BadgeView badge={statusBadge(post)} />
+                          </span>
                           <span className="v2-row-title">
                             {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
                             {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
                           </span>
-                          <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
-                          <span className="v2-row-meta">
-                            <BadgeView badge={statusBadge(post)} />
-                            {reason && <span>{reason}</span>}
-                          </span>
+                          <span className="marketing-row-text">{captionOf(post)}</span>
+                          {reason && <span className="v2-row-meta">{reason}</span>}
+                          <Thumbnail post={post} />
                         </button>
                       </li>
                     );
