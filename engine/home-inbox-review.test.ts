@@ -2926,3 +2926,78 @@ test("A review about a known vendor with no deal leads with the vendor's domain"
 	assert.equal(Object.hasOwn(card, "display_deal"), false);
 	assert.equal(card.task_category, "Vendor Nurture");
 });
+
+test("A reply draft takes deal context only from its own email, and doubt there stops the search", async () => {
+	const [older, newer, mixed, clientMail, vendorMail] = [
+		id(160),
+		id(161),
+		id(162),
+		id(163),
+		id(164),
+	];
+	const [second, third, clientDeal] = [id(165), id(166), id(167)];
+	const [client, vendor] = [id(168), id(169)];
+	const drafts = [id(170), id(171), id(172), id(173)];
+	const mail = (activity: string, message: string, thread: string | null) =>
+		`('${activity}', '<${message}@example.test>', ${thread ? `'${thread}'` : "null"}, 'pat@example.test', 'Pat Example', 'Suite ${message}', 'About the suite.')`;
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${client}', 'company', 'Example Draft Client', 'inbound'), ('${vendor}', 'company', 'Example Draft Vendor', null);
+		insert into party_role (party_id, role, relationship_level) values ('${client}', 'client', null), ('${vendor}', 'vendor', 2);
+		insert into deal (id, name, owner_user_id) values
+			('${second}', 'Example Second Lease', '${partner}'), ('${third}', 'Example Third Lease', '${partner}'),
+			('${clientDeal}', 'Example Client Lease', '${partner}');
+		insert into deal_party (deal_id, party_id, role) values ('${clientDeal}', '${client}', 'client');
+		insert into activity (id, kind, happened_at) values
+			('${older}', 'email', '2026-01-08'), ('${newer}', 'email', '2026-01-09'), ('${mixed}', 'email', '2026-01-09'),
+			('${clientMail}', 'email', '2026-01-09'), ('${vendorMail}', 'email', '2026-01-09');
+		insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body) values
+			${mail(older, "draft-older", "Draft thread")}, ${mail(newer, "draft-newer", "Draft thread")},
+			${mail(mixed, "draft-mixed", null)}, ${mail(clientMail, "draft-client", null)}, ${mail(vendorMail, "draft-vendor", null)};
+		insert into email_mailbox (activity_id, user_id)
+			select unnest(array['${older}', '${newer}', '${mixed}', '${clientMail}', '${vendorMail}']::uuid[]), '${partner}';
+		insert into activity_about (activity_id, party_id) values
+			('${older}', '${knownContact}'), ('${newer}', '${knownContact}'), ('${mixed}', '${knownContact}'),
+			('${clientMail}', '${client}'), ('${vendorMail}', '${vendor}');
+		insert into activity_about (activity_id, deal_id) values ('${newer}', '${second}'), ('${mixed}', '${clientDeal}');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, party_id, what, owner_party_id) values
+			('${id(174)}', 'next_step', '${older}', 'email', 'About the suite.', 'old_system', '${deal}', null, 'Tour the older suite', '${partner}'),
+			('${id(175)}', 'next_step', '${mixed}', 'email', 'About the suite.', 'old_system', '${deal}', null, 'Tour the first suite', '${partner}'),
+			('${id(176)}', 'next_step', '${mixed}', 'email', 'About the suite.', 'old_system', '${third}', null, 'Tour the second suite', '${partner}'),
+			('${id(177)}', 'next_step', '${clientMail}', 'email', 'About the suite.', 'old_system', null, '${client}', 'Send the client the plan', '${partner}'),
+			('${id(178)}', 'next_step', '${vendorMail}', 'email', 'About the suite.', 'old_system', null, '${vendor}', 'Compare the vendor quote', '${partner}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence) values
+			('${drafts[0]}', '${newer}', '${partner}', 'old_system', 'Re: Suite', 'Thanks.', 'About the suite.'),
+			('${drafts[1]}', '${mixed}', '${partner}', 'old_system', 'Re: Suite', 'Thanks.', 'About the suite.'),
+			('${drafts[2]}', '${clientMail}', '${partner}', 'old_system', 'Re: Suite', 'Thanks.', 'About the suite.'),
+			('${drafts[3]}', '${vendorMail}', '${partner}', 'old_system', 'Re: Suite', 'Thanks.', 'About the suite.');
+		commit;`);
+	const cards = await inbox();
+	const draft = (draftId: string | undefined) => {
+		const card = cards.find((item) => item.reply_draft_id === draftId);
+		assert.ok(card);
+		assert.equal(card.item_id, `reply_draft:${draftId}`);
+		assert.equal(card.deal_id, null);
+		return card;
+	};
+	assert.deepEqual(
+		draft(drafts[0]).display_deal,
+		{ id: second, name: "Example Second Lease" },
+		"an older email's suggestion does not override the newer email's own filing",
+	);
+	const doubtful = draft(drafts[1]);
+	assert.equal(
+		Object.hasOwn(doubtful, "display_deal"),
+		false,
+		"two named deals stop the search instead of falling through to the filing",
+	);
+	assert.deepEqual(draft(drafts[2]).display_deal, {
+		id: clientDeal,
+		name: "Example Client Lease",
+	});
+	const vendorDraft = draft(drafts[3]);
+	assert.equal(Object.hasOwn(vendorDraft, "display_deal"), false);
+	assert.equal(vendorDraft.task_category, "Vendor Nurture");
+});

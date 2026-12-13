@@ -67,6 +67,8 @@ type DraftStatus = "pending" | "approved" | "failed" | "sent";
 
 type EmailContext = {
 	display_deal: HomeDisplayDeal | null;
+	reference_party_id: string | null;
+	party_facts: PartyFacts | null;
 	email_sender: string | null;
 	email_at: string | null;
 	email_summary: string | null;
@@ -155,8 +157,6 @@ type Suggestion = ReviewRow &
 		} | null;
 		suggestions: SuggestionReference[];
 		member_ids: string[];
-		reference_party_id: string | null;
-		party_facts: PartyFacts | null;
 	};
 
 type PartyFacts = {
@@ -666,20 +666,29 @@ const suggestionOrder = sql`activity_at desc, id`;
 const cardDeal = (reference: string) => (field: string) =>
 	sql<string | null>`(${sql.ref(reference)}->>${field})::uuid`;
 
-// The one deal the email's own suggestions name, so a reply beside them reads as that deal's work.
-const suggestedDeal = sql<string | null>`(
-	select min(ref->>'deal_id')::uuid from jsonb_array_elements(coalesce(card.suggestions, '[]')) ref
-	where ref->>'deal_id' is not null
-	having count(distinct ref->>'deal_id') = 1
+// What the draft's own email's suggestions name. A suggestion on another email in the thread is not evidence,
+// and an open filing question is the doubt itself rather than an answer. Two distinct values already mean doubt.
+const draftEvidence = (field: string) => sql`
+	select distinct (ref->>${field})::uuid from jsonb_array_elements(coalesce(card.suggestions, '[]')) ref
+	where (ref->>'activity_id')::uuid = card.email_activity_id and ref->>${field} is not null
+		and ref->>'kind' not in ('file_to_deal', 'possible_new_deal')
+	limit 2`;
+
+const draftParty = sql<string | null>`(
+	select min(party::text)::uuid from (${draftEvidence("party_id")}) evidence(party) having count(distinct party) = 1
 )`;
 
 function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
 	return sql<Draft>`
 		select card.*, ${summaryFields},
 			${homeDisplayDeal({
-				explicit: suggestedDeal,
+				explicit: draftEvidence("deal_id"),
+				building: draftEvidence("property_id"),
 				source: sql.ref("card.email_activity_id"),
-			})} as display_deal
+				party: draftEvidence("party_id"),
+			})} as display_deal,
+			${draftParty} as reference_party_id,
+			${reviewPartyFacts(draftParty)} as party_facts
 		from draft_cards card
 		${cardSummary("card.email_activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
@@ -707,10 +716,15 @@ function suggestionCards(limit: number | null, filter?: RawBuilder<boolean>) {
 }
 
 // A review about a known contact with no deal leads with that contact's domain; its action stays the subtag.
-function reviewPartyCategory(suggestion: Suggestion) {
-	const party_id = suggestion.reference_party_id;
-	const facts = suggestion.party_facts;
-	if (!party_id || !facts || suggestion.display_deal) return {};
+function reviewPartyCategory(
+	card: Pick<
+		EmailContext,
+		"display_deal" | "reference_party_id" | "party_facts"
+	>,
+) {
+	const party_id = card.reference_party_id;
+	const facts = card.party_facts;
+	if (!party_id || !facts || card.display_deal) return {};
 	const task_category = homeTaskCategory({
 		deal_id: null,
 		building_deal_id: null,
@@ -1211,6 +1225,7 @@ export async function readHomeReviewCards(
 			kind_label: "Reply draft",
 			deal_id: null,
 			...(draft.display_deal && { display_deal: draft.display_deal }),
+			...reviewPartyCategory(draft),
 			due_on: dashboard && !draft.suggestions ? null : draft.due_on,
 			merged_source_ids: [
 				draft.id,

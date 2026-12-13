@@ -248,3 +248,47 @@ test("a review about a known contact keeps that contact's domain through the das
   assert.equal(move.item.title, review.title, "the review keeps its own wording");
   assert.equal(move.contact, null);
 });
+
+test("a reply draft keeps its email's deal or contact domain through the dashboard read", async (t) => {
+  const draft = (n: number, fields: object) => {
+    const draftId = `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;
+    return {
+      ...homeReminder,
+      item_id: `reply_draft:${draftId}`,
+      card_id: `email:draft-${n}`,
+      source_type: "email_proposal",
+      source_id: draftId,
+      kind_label: "Reply draft",
+      action_id: null,
+      action_version: null,
+      deal_id: null,
+      open_url: null,
+      due_on: null,
+      reply_draft_id: draftId,
+      reply_draft_status: "pending",
+      primary_action: "Review reply",
+      merged_source_ids: [draftId],
+      tile: "inbox",
+      ...fields,
+    };
+  };
+  const items = [
+    draft(1, { display_deal: { id: "22222222-2222-4222-8222-222222222222", name: "Example Client Lease" } }),
+    draft(2, { task_category: "Vendor Nurture" }),
+  ];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path === "/api/engine/home/held-steps") return Response.json({ automatic_resolutions: [] });
+    return Response.json({ ...homeReminderDashboard, inbox: { count: items.length, items } });
+  });
+  const dashboard = await readDashboard(new AbortController().signal);
+  const inbox = dashboard.items.filter((item) => item.dashboard_tile === "inbox");
+  const moves = queueMoves({ reminders: [], inbox, waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+  assert.deepEqual(
+    moves.map((move) => move.category),
+    ["Deal · Draft ready", "Vendor Nurture · Draft ready"],
+  );
+  for (const move of moves) {
+    assert.ok(move.kind === "item");
+    assert.equal(move.item.deal_id, null, "the reply still saves against its own draft");
+  }
+});

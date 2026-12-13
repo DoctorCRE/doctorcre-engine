@@ -1,11 +1,12 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
 import type { HomeDisplayDeal } from "../shared/home.ts";
 
+// Explicit deals, buildings and parties may each be one value or a set; several distinct ones are doubt.
 type Evidence = {
-	explicit?: Expression<string | null>;
-	building?: Expression<string | null>;
+	explicit?: Expression<unknown>;
+	building?: Expression<unknown>;
 	source?: Expression<string | null>;
-	party?: Expression<string | null>;
+	party?: Expression<unknown>;
 };
 
 const none = sql<string | null>`null::uuid`;
@@ -52,10 +53,10 @@ export function homeDisplayDeal({
 	party = none,
 }: Evidence) {
 	return sql<HomeDisplayDeal | null>`nullif(coalesce(
-		${decide(sql`deal d`, sql`d.id = ${explicit}`)},
+		${decide(sql`deal d`, sql`d.id in (${explicit})`)},
 		${decide(
 			sql`deal_property dp join deal d on d.id = dp.deal_id`,
-			sql`dp.property_id = ${building} and state.cohort = 'open'`,
+			sql`dp.property_id in (${building}) and state.cohort = 'open'`,
 		)},
 		${decide(
 			sql`activity_about about join deal d on d.id = about.deal_id`,
@@ -63,7 +64,7 @@ export function homeDisplayDeal({
 		)},
 		${decide(
 			sql`deal_party dp join deal d on d.id = dp.deal_id`,
-			sql`dp.party_id = ${party} and dp.role = 'client' and state.cohort = 'open'`,
+			sql`dp.party_id in (${party}) and dp.role = 'client' and state.cohort = 'open'`,
 			sql`not ${sourceUnlinked(source)}`,
 		)}
 	)->'deal', 'null'::jsonb)`;
