@@ -840,6 +840,85 @@ test("an opted-in MX preview can wait for an enrolled paid check and never relea
 	assert.equal((await due()).length, 1);
 });
 
+async function approvedCampaign(t: Parameters<typeof setup>[0]) {
+	const context = await setup(t);
+	await context.db.query(`insert into candidate_email_check (email, status, provider, checked_at)
+		values ('worked@example.test', 'verified', 'millionverifier', now())`);
+	const batch = await expectJson<{ batch_id: string }>(
+		await context.partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			party_ids: [lead],
+			allow_mx_only: false,
+		}),
+	);
+	await expectJson(
+		await context.partner("/campaigns/approve-batch", {
+			batch_id: batch.batch_id,
+			allow_mx_only: false,
+		}),
+	);
+	await context.db.query(`update lead_outreach_send
+		set scheduled_for = timestamptz '2025-03-03T15:00:00Z' + (step_order - 1) * interval '7 days'`);
+	const due = async () =>
+		leadOutreachDueSchema.parse(
+			await expectJson(
+				await context.job("/lead-outreach/due?owner=example_partner"),
+			),
+		).sends;
+	return { ...context, due };
+}
+
+test("a touch never goes to an address the recipient no longer uses", async (t) => {
+	const { db, due } = await approvedCampaign(t);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-04T15:00:00Z"),
+	});
+	assert.equal((await due()).length, 1);
+	await db.query(
+		`update party_email set address = 'moved@example.test' where party_id = '${lead}'`,
+	);
+	assert.deepEqual(await due(), []);
+});
+
+test("a late first touch keeps the reviewed wait before the next touch", async (t) => {
+	const { db, due, job } = await approvedCampaign(t);
+	const {
+		rows: [first],
+	} = await db.query<{ id: string; body_sha256: string }>(
+		"select id, body_sha256 from lead_outreach_send where step_order = 1",
+	);
+	await db.query("update candidate_email_check set status = 'mx_ok'");
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-10T15:30:00Z"),
+	});
+	assert.deepEqual(await due(), []);
+	await db.query("update candidate_email_check set status = 'verified'");
+	t.mock.timers.setTime(Date.parse("2025-03-11T14:00:00Z"));
+	assert.deepEqual(
+		(await due()).map(({ step_order }) => step_order),
+		[1],
+	);
+	await expectJson(
+		await job(`/lead-outreach/sends/${first?.id}/receipt`, {
+			status: "sent",
+			body_sha256: first?.body_sha256,
+			sent_item_id: "example-first",
+			sent_at: "2025-03-11T14:00:00Z",
+		}),
+	);
+	for (const at of ["2025-03-11T14:23:00Z", "2025-03-18T13:59:00Z"]) {
+		t.mock.timers.setTime(Date.parse(at));
+		assert.deepEqual(await due(), [], at);
+	}
+	t.mock.timers.setTime(Date.parse("2025-03-18T14:00:00Z"));
+	assert.deepEqual(
+		(await due()).map(({ step_order }) => step_order),
+		[2],
+	);
+});
+
 test("partner holds, profile contracts and paid verifier upgrade share the enrollment", async (t) => {
 	const { partner, job, db } = await setup(t);
 	const {
