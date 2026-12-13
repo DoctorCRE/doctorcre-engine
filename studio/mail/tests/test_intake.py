@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 from studio.mail import intake
-from studio.mail.engine import JobError, Reply
+from studio.mail.engine import JobError, Reply, decode
 from studio.mail.intake import Intake, LEAD_LABELS, capture
 from studio.mail.state import key, read, save
 
@@ -109,6 +109,50 @@ class MailBatchTests(unittest.TestCase):
             for ident in range(1, 6)
         ])
         self.assertEqual([attachment["name"] for attachment in attachments], [original for original, _ in examples])
+        self.assertFalse(worker.failed)
+        self.assertTrue(all("outcome" not in row for row in worker.files.values()))
+
+    def test_incomplete_attachment_receipt_keeps_request_and_files_sibling(self):
+        data = pdf("LEASE AGREEMENT")
+        mail = message("attachments")
+        copied = snapshot(mail, attachments=[
+            {"id": n, "message_id": mail["id"], "name": f"lease-{n}.pdf", "size": len(data),
+             "name_verified": True, "path": f"attachment-{n}"} for n in (1, 2)
+        ])
+        filed = {"status": "filed", "deal_id": DEAL, "document_id": DRAFT, "existing": False}
+        extraction = f"/jobs/deals/{DEAL}/documents/{DRAFT}/extractions"
+        for receipt in (
+            Reply(202, {}), Reply(201, decode(b"[]")), Reply(201, {"status": "unknown"}),
+            Reply(201, {"status": "filed", "deal_id": DEAL}),
+            Reply(201, {"status": "filed", "document_id": DRAFT}),
+            Reply(201, dict(filed, deal_id=" ")), Reply(201, dict(filed, document_id="")),
+            Reply(201, dict(filed, document_id=[])), Reply(201, dict(filed, deal_id="invalid")),
+            Reply(200, filed),
+            Reply(201, {"status": "waiting_for_link"}), Reply(202, {"error": "file_not_uploaded"}),
+        ):
+            with self.subTest(receipt=receipt):
+                replies = iter([receipt, Reply(201, filed), Reply(201, dict(filed, existing=True))])
+                door = Engine(**{f"/jobs/files/{sha256(data).hexdigest()}": {}, extraction: {},
+                                 "/jobs/attachments": lambda _: next(replies)})
+                worker = self.intake({}, door)
+                worker.attachments(copied, lambda _: data)
+                saved = read(self.path)
+                files = saved["engine_mail"]["files"]
+                pending = files["attachments@example.test/1"]
+                self.assertNotIn("outcome", pending)
+                self.assertNotIn("filed", pending)
+                self.assertTrue(worker.failed)
+                self.assertEqual(files["attachments@example.test/2"]["outcome"], "filed")
+                self.assertEqual([path for method, path, _ in door.calls if method == "POST"],
+                                 ["/jobs/attachments", "/jobs/attachments", extraction])
+
+                retry = self.intake(saved, door)
+                retry.attachments(snapshot(), self.fail)
+                self.assertFalse(retry.failed)
+                requests = [body for _, path, body in door.calls if path == "/jobs/attachments"]
+                self.assertEqual([body["attachment_key"] for body in requests], ["1", "2", "1"])
+                self.assertEqual(requests[0], requests[2])
+                self.assertEqual(pending["outcome"], "filed")
 
     def test_twenty_emails_overlap_and_flush_once(self):
         joined = Barrier(4, timeout=3)
@@ -251,7 +295,8 @@ class MailBatchTests(unittest.TestCase):
         door = Engine(**{
             "/jobs/leads/sources": {"senders": []}, "/jobs/activities": {"status": "stored"},
             "/jobs/invoice-emails/senders": invoice_senders, "/jobs/invoice-emails": {},
-            file_path: {}, "/jobs/attachments": {"status": "filed", "deal_id": DEAL, "document_id": DRAFT},
+            file_path: {}, "/jobs/attachments": lambda _: Reply(201, {
+                "status": "filed", "deal_id": DEAL, "document_id": DRAFT, "existing": False}),
             extraction_path: {}, links_path: {"emails": [{"activity_id": DRAFT, "deal_ids": [DEAL],
                 "happened_at": NOW.isoformat(), "body": "See https://loopnet.com/example"}], "next_cursor": "next"},
             "/jobs/calendar/agenda": {},
