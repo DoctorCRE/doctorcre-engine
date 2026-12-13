@@ -509,16 +509,46 @@ test("two mailboxes can suggest the same sender, but only one acceptance creates
 			decision: "accept",
 		}),
 	]);
-	assert.deepEqual(results.map(([code]) => code).sort(), [200, 422]);
+	assert.deepEqual(results.map(([code]) => code).sort(), [200, 409]);
 	assert.equal(
-		results.find(([code]) => code === 422)?.[1].rule,
+		results.find(([code]) => code === 409)?.[1].rule,
 		"email_lead_sender_known",
 	);
 	assert.equal((await contact(address)).rowCount, 1);
 });
 
+for (const owners of [[CLIENT], [CLIENT, IMPORTED]]) {
+	test(`a stale email lead can be dismissed after its sender gains ${owners.length} address owner(s)`, async () => {
+		const address = `late-owner-${owners.length}@example.test`;
+		const [stored, p] = await suggestSender(emailLead(address));
+		assert.equal(stored, 201);
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into party_email (party_id, address, label)
+			select owner, $1, 'work' from stamp, unnest($2::uuid[]) owner`,
+			[address, owners],
+		);
+		const [status, refusal] = await decide(p.proposal_id, {});
+		assert.equal(status, 409);
+		assert.partialDeepStrictEqual(refusal, {
+			error: "version_conflict",
+			rule: "email_lead_sender_known",
+		});
+		const [dismissed, answer] = await decide(p.proposal_id, {
+			decision: "dismiss",
+		});
+		assert.equal(dismissed, 200);
+		assert.equal(answer.status, "dismissed");
+		assert.deepEqual(answer.created, {});
+		assert.deepEqual(
+			(await contact(address)).rows.map(({ id }) => id).sort(),
+			owners,
+		);
+	});
+}
+
 test("a known sender gets no new suggestion", async () => {
-	assert.deepEqual(await suggestSender(emailLead("clinic@example.test")), [
+	assert.deepEqual(await suggestSender(emailLead(" Clinic@Example.TEST ")), [
 		200,
 		{ status: "known_party" },
 	]);

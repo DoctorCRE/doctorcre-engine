@@ -1,8 +1,4 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
-import {
-	askedProposalCurrent,
-	pendingFilingReviewEligible,
-} from "./activity/filing-evidence.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { repliedFromOutlook, sourceInMailbox } from "./home-email-thread.ts";
 import {
@@ -11,6 +7,10 @@ import {
 } from "./home-inbox-reviews-updates.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
+import {
+	askedProposalCurrent,
+	pendingProposalReviewEligible,
+} from "./proposal-review-eligibility.ts";
 import { searchableLead } from "./search/records.ts";
 
 export const defaultSweepTimes = ["08:00", "12:30", "16:30"];
@@ -253,7 +253,7 @@ export function releasedAttentionRows(
 				and (a.release_at is null or a.release_at <= ${at}::timestamptz)
 				and (a.source_id is not null or pr.kind <> 'workflow_step')
 				and ${attentionMarkAllows(sql.ref("r.ball_user_id"), sql`'proposal'`, sql.ref("pr.id"), sql`${at}::timestamptz`)}
-				and ${pendingFilingReviewEligible("pr")}
+				and ${pendingProposalReviewEligible("pr")}
 				and (pr.deal_id is null or ${openDealExists(tx, sql.ref("pr.deal_id"), { activeOnly: true })})
 				and not exists (
 				select from partner_ask ask where ask.proposal_id = pr.id and ask.recipient_id = r.ball_user_id

@@ -11,6 +11,7 @@ import { activityDoor } from "../activity/next-record.ts";
 import { leadEmailIntake, leadOutreachMail } from "../leads/email-intake.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
+import { blockedBy } from "../test-lock.ts";
 import { partnerApi } from "../worker.ts";
 import { leadManagementJobs } from "./jobs.ts";
 import { leadManagement } from "./routes.ts";
@@ -2630,3 +2631,62 @@ test("overlapping claims of two prospects with one new email create one party", 
 		1,
 	);
 });
+
+for (const owners of [1, 2]) {
+	test(`a prospect claim waits for an email edit that leaves ${owners} owner(s)`, async (t) => {
+		const { db, partner } = await setup(t);
+		const address = "claim-edit@example.test";
+		const source = {
+			email: " Claim-Edit@Example.TEST ",
+			evidence: "Example intake",
+		};
+		const {
+			rows: [candidate],
+		} = await db.query<{ id: string }>(
+			`insert into candidate (source, source_key, source_row, name, qualification)
+			values ('nppes-weekly', 'claim-edit', $1, 'Example Prospect', 'Example evidence')
+			returning id`,
+			[source],
+		);
+		assert.ok(candidate);
+		await db.query("begin");
+		let claim: Promise<Response>;
+		let waited: number | undefined;
+		try {
+			await db.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+				address,
+			]);
+			await db.query(
+				`with contacts as (
+					insert into party (kind, name) select 'person', 'Example Contact ' || n
+					from generate_series(1, $2::int) n returning id
+				)
+				insert into party_email (party_id, address, label)
+				select id, $1, 'work' from contacts`,
+				[address, owners],
+			);
+			claim = partner(`/candidates/${candidate.id}/promote`, {});
+			waited = await blockedBy(db, claim);
+		} finally {
+			await db.query("commit");
+		}
+		assert.deepEqual(await expectJson(await claim, 409), {
+			error: "existing_party",
+		});
+		assert.ok(waited, "claim takes the same address lock as the edit");
+		assert.deepEqual(
+			(
+				await db.query(
+					"select status, promoted_party_id, source_row from candidate where id = $1",
+					[candidate.id],
+				)
+			).rows,
+			[{ status: "unreviewed", promoted_party_id: null, source_row: source }],
+		);
+		assert.equal(
+			(await db.query("select from party_email where address = $1", [address]))
+				.rowCount,
+			owners,
+		);
+	});
+}

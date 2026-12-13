@@ -13,7 +13,6 @@ import {
 	filingReviewEvidence,
 	filingReviewTitle,
 	filingScope,
-	pendingFilingReviewEligible,
 } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import {
@@ -51,6 +50,7 @@ import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
 import { callSuggestionCurrentStep } from "./open-step.ts";
 import { activityDay, activityWhen, emailTopic } from "./plain-activity.ts";
+import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
 
 type ReviewRow = {
@@ -266,13 +266,7 @@ export const visibleSuggestion = (
 ) => sql<boolean>`
 	case
 		when p.kind = 'workflow_step' then false
-		when p.status = 'pending' and not ${pendingFilingReviewEligible("p")} then false
-		when p.kind = 'email_lead' and p.status = 'pending' and exists (
-			select from candidate c join party_email pe on pe.address = c.source_row->>'address'
-			left join app_user u on u.id = pe.party_id where c.id = p.candidate_id
-			having count(*) = 1 and bool_or(u.is_account_partner)
-		) then false
-		when p.status = 'pending' then ${isHolder}
+		when p.status = 'pending' then ${pendingProposalReviewEligible("p")} and ${isHolder}
 		when p.decided_by_user_id = ${userId}::uuid then true
 		when p.kind = 'next_step' and p.owner_party_id is not null then p.owner_party_id = ${userId}::uuid
 		when p.kind = 'email_lead' then p.changed_for_user_id = ${userId}::uuid

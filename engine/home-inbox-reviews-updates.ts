@@ -1,5 +1,4 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
-import { askedProposalCurrent } from "./activity/filing-evidence.ts";
 import { Refusal } from "./answer.ts";
 import {
 	contractDateCalendarUrl,
@@ -27,6 +26,7 @@ import { mailReviewId, reviewEmail, reviewStep } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { activityWhen, capitalize } from "./plain-activity.ts";
+import { askedProposalCurrent } from "./proposal-review-eligibility.ts";
 import { type Fitted, fitting, isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 

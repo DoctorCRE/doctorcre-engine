@@ -283,15 +283,15 @@ export async function setCandidateStatus(
 	`.execute(tx);
 }
 
-// Overlapping claims of prospects that share an identity take turns, so the
-// second sees the party the first created.
+// Email edits and promotions take the same bare address lock.
 async function promotionBlock(tx: Transaction<DB>, id: string) {
 	const identity = candidateIdentity(sql.ref("c.source_row"));
 	await sql`
-		select pg_advisory_xact_lock(hashtextextended('prospect identity ' || key, 0))
+		select pg_advisory_xact_lock(hashtextextended(key, 0))
 		from (
 			select distinct key from candidate c
-			cross join lateral (values ('email ' || ${identity.email}), ('phone ' || ${identity.phone}), ('npi ' || ${identity.npi})) k(key)
+			cross join lateral (values (${identity.email}), ('prospect identity phone ' || ${identity.phone}),
+				('prospect identity npi ' || ${identity.npi})) k(key)
 			where c.id = ${id} and key is not null order by key
 		) keys
 	`.execute(tx);

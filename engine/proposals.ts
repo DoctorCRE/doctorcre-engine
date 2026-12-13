@@ -40,6 +40,8 @@ import {
 	resolveStepOwner,
 } from "./next-steps.ts";
 import { saveOpenStep } from "./open-step.ts";
+import { lockAddress } from "./parties/contact.ts";
+import { emailLeadSender } from "./proposal-review-eligibility.ts";
 import {
 	clearable,
 	type Fitted,
@@ -473,6 +475,26 @@ async function filedSinceShown(tx: Transaction<DB>, id: string) {
 	return rows.length > 0;
 }
 
+async function emailLeadSenderKnown(
+	tx: Transaction<DB>,
+	candidateId: string | null,
+) {
+	const candidate = await tx
+		.selectFrom("candidate")
+		.select(emailLeadSender(sql.ref("source_row")).as("address"))
+		.where(sql<boolean>`id = ${candidateId}::uuid`)
+		.forUpdate()
+		.executeTakeFirst();
+	if (!candidate?.address) return false;
+	await lockAddress(tx, candidate.address);
+	return !!(await tx
+		.selectFrom("party_email")
+		.select("id")
+		.where("address", "=", candidate.address)
+		.limit(1)
+		.executeTakeFirst());
+}
+
 export const proposalHandoffs = new Hono<NextSaveEnv>().post(
 	"/home/handoff",
 	async (c): Promise<Response> => {
@@ -656,6 +678,14 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						return fail(409, "version_conflict");
 				}
 				const accepts = r.decision === "accept";
+				if (
+					accepts &&
+					p.kind === "email_lead" &&
+					(await emailLeadSenderKnown(tx, p.candidate_id))
+				)
+					return fail(409, "version_conflict", {
+						rule: "email_lead_sender_known",
+					});
 				if (
 					accepts &&
 					p.kind === "next_step" &&

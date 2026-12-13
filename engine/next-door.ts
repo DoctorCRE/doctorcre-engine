@@ -16,6 +16,10 @@ export type NextSaveEnv = WriterEnv & { Variables: { stamp: Stamp } };
 const constraintRefusals = new Map([
 	["deal_open_name_unique", new Refusal(409, "deal_name_exists")],
 	[
+		"email_lead_sender_known",
+		new Refusal(409, "version_conflict", { rule: "email_lead_sender_known" }),
+	],
+	[
 		"knowledge_shared_evidence",
 		new Refusal(422, "knowledge_source_unavailable"),
 	],
