@@ -649,7 +649,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
     content: "·" / ""; margin-inline-end: var(--facts-gap); color: var(--fg-3);
   }
   html:not([data-deal-doc-panel]) .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) .workspace-facts::before {
-    content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 16px; margin-inline: var(--space-2); background-color: var(--line-1);
+    content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 16px; background-color: var(--line-1);
   }
   /* Keep the signing date whole and leave room to identify a separate client. */
   #workspaceStatus { flex-shrink: 0; margin-inline-start: auto; }
@@ -791,7 +791,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-open .app-layout-topbar:has(#previewDealPortal:not([hidden])) .deal-crumb { gap: 0; }
   .workspace-open .app-layout-topbar:has(#previewDealPortal:not([hidden])) #panelClose { margin-inline-end: -14px; }
   .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-title); line-height: 1.2; white-space: normal; max-block-size: 48px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-  .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-body); line-height: 1.25; max-block-size: 3lh; -webkit-line-clamp: 3; line-clamp: 3; letter-spacing: var(--tracking-title); }
+  .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-small); max-block-size: 3lh; -webkit-line-clamp: 3; line-clamp: 3; letter-spacing: var(--tracking-title); }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }
   .tour-editor [data-tour-layout].field-grid { grid-template-columns: minmax(0, 1fr); }
   .tour-editor [data-tour-layout].field-grid > [data-linked-properties] { order: 0; }

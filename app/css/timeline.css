@@ -266,8 +266,8 @@
   outline: 1px dashed var(--fg-2); outline-offset: -1px;
 }
 .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 7px; background: var(--fg-1); transform: rotate(45deg); }
-#workspace-plan .deal-plan-legend > [data-key="milestone"]::before { background: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--fg-1); }
-#workspace-plan :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond):not([data-tone="soon"], [data-tone="late"]) { background: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--tone, var(--fg-1)); }
+#workspace-plan .deal-plan-legend > [data-key="milestone"]::before { background: var(--fg-1); }
+#workspace-plan :is(.deal-plan-list button i, .timeline-glyph-diamond):not([data-tone="soon"], [data-tone="late"]) { background: var(--tone, var(--fg-1)); }
 .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
 :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond)[data-tone="soon"],
 .deal-plan-legend > [data-key="soon"]::before {
@@ -508,7 +508,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .deal-plan-legend > span { display: inline-flex; align-items: center; order: 3; white-space: nowrap; }
 #workspace-plan .deal-plan-legend > [data-key="soon"] { order: 1; }
 #workspace-plan .deal-plan-legend > [data-key="late"] { order: 2; margin-inline-end: 64px; }
-#workspace-plan .deal-plan-chart .timeline { --head: 52px; }
+#workspace-plan .deal-plan-chart .timeline { --head: 40px; }
 #workspace-plan .deal-plan-legend > span::before { width: 14px; margin-right: 4px; }
 #workspace-plan .deal-plan-legend > span:first-child::before { background: color-mix(in oklab, var(--fg-2) 28%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--fg-2); }
 #workspace-plan .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 5px; border-radius: 0; }
@@ -530,8 +530,11 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 }
 #workspace-plan .deal-plan-details > button:first-child { display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); padding: 0; }
 #workspace-plan .deal-plan-details > h3 { margin-block-start: 0; }
-/* Names stay wide enough at 1280px for two-line overdue steps without ellipsis while remaining within the 384px cap. */
-#workspace-plan .timeline { --list: 380px; border-radius: 0; }
+/* Names get a quarter of the screen at 1024px so phase bars fit, expanding to 380px on 1280px+ displays. */
+#workspace-plan .timeline { --list: clamp(256px, 25vw, 380px); border-radius: 0; }
+@media (min-width: 1280px) {
+  #workspace-plan .timeline { --list: 380px; }
+}
 #workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; gap: var(--space-1); padding-inline: 0; border-block-start: 1px solid var(--line-1); }
 /* The filters keep one line and slide sideways when the screen is narrow; zoom and Today stay put. */
 #workspace-plan .timeline-filters { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow: auto hidden; scrollbar-width: none; }

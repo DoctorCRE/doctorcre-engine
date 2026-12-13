@@ -12,7 +12,7 @@
 @media (hover: hover) { :is(.dcc-link, .dcc-back, .dcc-more, .dcc-disclose):hover { color: var(--fg-1); } }
 
 
-.dcc-body { --dcc-rail: calc((100% - var(--space-6)) * 0.35); display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--dcc-rail); gap: var(--space-6); min-height: 0; }
+.dcc-body { --dcc-rail: calc((100% - var(--space-5)) * 0.35); display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--dcc-rail); gap: var(--space-5); min-height: 0; }
 /* A laptop shorter than the design scrolls a column inside itself rather than cutting off its last panel. */
 .dcc-col { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding-block-end: var(--space-2); overflow: hidden auto; scroll-padding-block: var(--space-2); scrollbar-width: thin; }
 .dcc-col > * { flex: none; }
@@ -23,10 +23,10 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 /* Anchor the seam to the body because a sticky seam in the plan grid would stay in its last row. */
 @media (min-width: 901px) {
   .dcc-body { position: relative; }
-  .dcc-body::before { content: ""; position: absolute; inset-block: calc(-1 * var(--space-2)) 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-6) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
+  .dcc-body::before { content: ""; position: absolute; inset-block: calc(-1 * var(--space-2)) 0; inset-inline-end: calc(var(--dcc-rail) + var(--space-5) / 2); inline-size: 1px; background: var(--line-1); pointer-events: none; }
   .dcc-col { container-type: scroll-state; scrollbar-color: var(--line-2) transparent; }
   .dcc-col::after { content: ""; position: absolute; bottom: 0; z-index: 1; display: none; border-block-start: 1px solid var(--fg-3); pointer-events: none; }
-  .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-6)); }
+  .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-5)); }
   .dcc-col:not(.dcc-plan)::after { inset-inline: calc(100% - var(--dcc-rail)) 0; }
   @container scroll-state(scrollable: bottom) {
     .dcc-col::after { display: block; }
@@ -390,8 +390,8 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
   .dcc-phase-sep { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dcc-date { padding: 4px var(--space-2); }
   .dcc-stand, .dcc-playbook { padding-block: 0; }
-  .dcc-plan { gap: var(--space-3); }
   .dcc-col { gap: var(--space-3); }
+  .dcc-col.dcc-plan { gap: 10px; }
   .dcc-track { gap: 6px; }
   .dcc-phase { padding-block: 5px; }
   .dcc-stand-head { row-gap: 2px; margin-block-end: 2px; }

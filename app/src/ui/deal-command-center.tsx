@@ -408,10 +408,15 @@ function Due({ step }: { step: StepView }) {
       data-overdue={step.overdue || undefined}
     >
       {step.dueSoon && !step.overdue && <span className="sr-only">Due soon, </span>}
-      {step.overdue && "Overdue · "}
       {text}
       {text && step.repeat && " · "}
       {step.repeat && <span>{step.repeat}</span>}
+      {step.overdue && (
+        <>
+          {" "}
+          <span>Overdue</span>
+        </>
+      )}
     </span>
   ) : (
     <span />

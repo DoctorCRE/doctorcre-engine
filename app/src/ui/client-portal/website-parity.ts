@@ -91,13 +91,15 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
             `Imported revision ${draft.revision} has no listed properties yet.`,
           )
         : "";
+    const summaryLine = el("p", {}, summary);
+    if (!hasWebsite && !draft.properties.length) summaryLine.classList.add("deal-client-portal-empty-warning");
     const section = el(
       "section",
       { class: "deal-client-portal", "aria-labelledby": "website-parity-heading" },
       "\n      ",
       el("h3", { id: "website-parity-heading" }, "Review imported website"),
       "\n      ",
-      el("p", !hasWebsite && !draft.properties.length ? { class: "deal-client-portal-empty-warning" } : {}, summary),
+      summaryLine,
       "\n      ",
       body,
       "\n    ",

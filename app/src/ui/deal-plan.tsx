@@ -103,14 +103,7 @@ function subscribeListPlan(change: () => void) {
 
 function mobileDateRange(row: TimelineRow, start: string | null, day: string | null, today: string) {
   if (start && day && start !== day && (row.kind === "todo" || row.kind === "step") && row.state === "done") {
-    const startText = dayText(start, today);
-    const endText = dayText(day, today);
-    const [sm, sd] = startText.split(" ");
-    const [em, ed] = endText.split(" ");
-    if (sm && sd && sm === em && ed && !startText.includes(",") && !endText.includes(",")) {
-      return `${sm} ${sd}–${ed}`;
-    }
-    return `${startText}–${endText}`;
+    return `${dayText(start, today)}–${dayText(day, today)}`;
   }
   const prefix = start && start !== day ? `From ${dayText(start, today)} · ` : "";
   return `${prefix}${row.when ?? (start ? "No end date recorded" : "No date recorded")}`;
