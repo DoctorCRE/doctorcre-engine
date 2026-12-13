@@ -7,7 +7,7 @@ import { Field, FieldLabel, FieldLegend, FieldSet } from "@ui-sdk/react/field";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 import { Separator } from "@ui-sdk/react/separator";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { type IconName, icon } from "./primitives/icons.ts";
 
@@ -91,7 +91,7 @@ function CheckField({
   onChange,
   className = "",
 }: {
-  readonly label: string;
+  readonly label: ReactNode;
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly className?: string;
@@ -255,11 +255,16 @@ function DealsBoardControls({
           <PopoverTitle className="sr-only">Display options</PopoverTitle>
           {state.lanes && (
             <FieldSet>
-              <FieldLegend>Lanes</FieldLegend>
+              <FieldLegend>Show lanes</FieldLegend>
               {LANES.map((lane) => (
                 <CheckField
                   key={lane}
-                  label={`${LANE_LABELS[lane]} · ${state.lanes?.[lane].count ?? 0}`}
+                  label={
+                    <>
+                      <span>{LANE_LABELS[lane]}</span>
+                      <span className="v2-count"> · {state.lanes?.[lane].count ?? 0}</span>
+                    </>
+                  }
                   checked={Boolean(state.lanes?.[lane].shown)}
                   onChange={(shown) => handlers.onLaneToggle(lane, shown)}
                 />
@@ -312,9 +317,6 @@ function DealsBoardControls({
                 handlers.onViewChange(state.view === view ? "board" : view);
               }}
             >
-              <span className="deals-menu-lead" aria-hidden="true">
-                <Icon name={view === "closed" ? "check" : "close"} />
-              </span>
               <span>{view === "closed" ? "Closed deals" : "Lost deals"}</span>
               <span className="deals-menu-chevron" aria-hidden="true">
                 <Icon name="right" />
