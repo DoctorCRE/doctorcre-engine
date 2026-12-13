@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
@@ -24,6 +24,7 @@ const wonDeal = randomUUID();
 const search = "parties/search?query=EXAMPLE&role=client";
 const leases = (client: string) => `clients/${client}/leases`;
 const endingLeases = "leases-ending";
+const decisions = "lease-decisions";
 
 before(async () => {
 	await setup();
@@ -254,6 +255,14 @@ test("Timeline lease endings use Central bounds, current notices and the exact o
 		200,
 		[upper, { lease_id: justAfter, expiration_on: "2030-03-01" }],
 	]);
+	assert.deepEqual(
+		await save(user, `${decisions}?lease_id=${superseded}`, {}, "GET"),
+		[200, []],
+	);
+	assert.partialDeepStrictEqual(
+		await save(user, `${decisions}?lease_id=${endsWindow}`, {}, "GET"),
+		[200, [{ notice_on: null, renewed_by: { deal_id: upperWon } }]],
+	);
 	const renewal = {
 		idempotency_key: randomUUID(),
 		client_id: person,
@@ -294,7 +303,7 @@ test("Timeline lease endings use Central bounds, current notices and the exact o
 });
 
 test("requires sign-in and checks lookup arguments", async () => {
-	for (const path of [search, leases(person), endingLeases]) {
+	for (const path of [search, leases(person), endingLeases, decisions]) {
 		const response = await request(user, path, {
 			method: "GET",
 			headers: { Cookie: "" },
@@ -306,6 +315,7 @@ test("requires sign-in and checks lookup arguments", async () => {
 		`${search}&role=client`,
 		`${leases(person)}?lease_id=${unrelatedLease}`,
 		`${endingLeases}?as_of=2028-02-29`,
+		`${decisions}?lease_id=wrong`,
 	]) {
 		assert.equal((await request(user, path, { method: "GET" })).status, 400);
 	}
@@ -313,4 +323,218 @@ test("requires sign-in and checks lookup arguments", async () => {
 		(await request(user, leases("wrong"), { method: "GET" })).status,
 		404,
 	);
+});
+
+test("renewal decisions follow the current notice, enforce review and leave dates proposed", async (t) => {
+	const lease = randomUUID();
+	const original = randomUUID();
+	const amended = randomUUID();
+	const path = `${decisions}?lease_id=${lease}`;
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-01T12:00:00Z"),
+	});
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug,label) values ('lease','Lease') on conflict do nothing;
+		insert into lease (id,party_id,property_id) values ('${lease}','${company}','${property}');
+		insert into lease_version (id,lease_id,version,document_id,expiration_on)
+		values ('${original}','${lease}',1,'${document}','2029-07-01');
+		insert into lease_option (lease_version_id, number, kind, notice_on, terms) values
+			('${original}',1,'renewal','2026-12-31','Expired notice'),
+			('${original}',2,'expansion','2027-01-09','Other option'),
+			('${original}',3,'renewal','2027-04-10','Later option'),
+			('${original}',4,'renewal','2027-03-02','Next renewal');
+		commit;`);
+	const [status, rows] = await save(user, path, {}, "GET");
+	assert.equal(status, 200);
+	assert.deepEqual(rows, [
+		{
+			lease_id: lease,
+			lease_version_id: original,
+			tenant_party_id: company,
+			tenant_name: "Example Birch Clinic",
+			address: "10 Example Road",
+			expiration_on: "2029-07-01",
+			notice_on: "2027-03-02",
+			days_left: 60,
+			renewed_by: null,
+		},
+	]);
+	const review = {
+		idempotency_key: randomUUID(),
+		client_id: company,
+		kind: "lease",
+		reason: "renewal",
+		owner: user.user,
+		phase: "research",
+		name: "Example reviewed renewal",
+		renews_lease_id: lease,
+		seen_lease_version_id: original,
+	};
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into lease_version (id,lease_id,version,document_id,expiration_on)
+			values ('${amended}','${lease}',2,'${document}','2028-01-01');
+		commit;`);
+	assert.equal((await save(user, "deals", review))[0], 409);
+	assert.partialDeepStrictEqual(await save(user, path, {}, "GET"), [
+		200,
+		[{ notice_on: null, lease_version_id: amended }],
+	]);
+	const current = {
+		...review,
+		seen_lease_version_id: amended,
+		idempotency_key: randomUUID(),
+	};
+	assert.equal(
+		(await save(user, "deals", { ...current, client_id: person }))[0],
+		409,
+	);
+	const [created, answer] = await save(user, "deals", current);
+	assert.equal(created, 201, JSON.stringify(answer));
+	assert.partialDeepStrictEqual(await save(user, "deals", current), [
+		200,
+		{ deal_id: answer.deal_id },
+	]);
+	assert.partialDeepStrictEqual(await save(user, path, {}, "GET"), [
+		200,
+		[{ renewed_by: { deal_id: answer.deal_id } }],
+	]);
+	assert.equal(
+		(
+			await save(user, "deals", { ...current, idempotency_key: randomUUID() })
+		)[0],
+		409,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select kind, status from critical_date where deal_id=$1",
+				[answer.deal_id],
+			)
+		).rows,
+		[{ kind: "lease_end", status: "proposed" }],
+	);
+});
+
+async function endingLease(t: TestContext, version: string) {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-01T12:00:00Z"),
+	});
+	const lease = randomUUID();
+	const source = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug,label) values ('lease','Lease') on conflict do nothing;
+		insert into deal (id,name,owner_user_id) values ('${source}','Example source ${source}','${partner}');
+		insert into deal_party (deal_id,party_id,role) values ('${source}','${company}','client');
+		insert into deal_property (deal_id,property_id) values ('${source}','${property}');
+		insert into lease (id,party_id,property_id,deal_id) values ('${lease}','${company}','${property}','${source}');
+		insert into lease_version (id,lease_id,version,document_id,expiration_on)
+		values ('${version}','${lease}',1,'${document}','2028-06-01');
+		commit;`);
+	return { lease, source };
+}
+
+const renewalRequest = (lease: string, seen?: string) => {
+	const idempotency_key = randomUUID();
+	return {
+		idempotency_key,
+		client_id: company,
+		kind: "lease",
+		reason: "renewal",
+		owner: user.user,
+		phase: "research",
+		name: `Example racing renewal ${idempotency_key}`,
+		renews_lease_id: lease,
+		...(seen && { seen_lease_version_id: seen }),
+	};
+};
+
+// Returns once `count` sessions in this database wait on a lock, or false if a save finished first.
+async function lockWaiters(count: number, saves: Promise<unknown>[]) {
+	let settled = false;
+	for (const pending of saves)
+		void pending.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+	while (!settled) {
+		// Activity rows are otherwise cached for the rest of the open transaction.
+		await db.query("select pg_stat_clear_snapshot()");
+		const { rows } = await db.query<{ waiting: number }>(
+			`select count(*)::int as waiting from pg_stat_activity
+			where datname = current_database() and wait_event_type = 'Lock'`,
+		);
+		if ((rows[0]?.waiting ?? 0) >= count) return true;
+	}
+	return false;
+}
+
+async function renewalsOf(lease: string) {
+	const { rows } = await db.query<{ due_on: string }>(
+		`select to_char(c.due_on, 'YYYY-MM-DD') as due_on from deal d
+		left join critical_date c on c.deal_id = d.id and c.kind = 'lease_end'
+		where d.renews_lease_id = $1 order by d.created_at`,
+		[lease],
+	);
+	return rows.map(({ due_on }) => due_on);
+}
+
+test("a reviewed renewal refuses an ordinary renewal saved while it waited", async (t) => {
+	const version = randomUUID();
+	const { lease } = await endingLease(t, version);
+	await db.query("begin");
+	const pending: ReturnType<typeof save>[] = [];
+	try {
+		await db.query("select from party where id = $1 for update", [company]);
+		const ordinary = save(user, "deals", renewalRequest(lease));
+		pending.push(ordinary);
+		assert.ok(await lockWaiters(1, pending), "The ordinary save did not wait");
+		pending.push(save(user, "deals", renewalRequest(lease, version)));
+		assert.ok(await lockWaiters(2, pending), "The reviewed save did not wait");
+	} finally {
+		await db.query("rollback");
+	}
+	const answers = await Promise.all(pending);
+	assert.deepEqual(
+		answers.map(([status, body]) => [status, body.error]),
+		[
+			[201, undefined],
+			[409, "version_conflict"],
+		],
+	);
+	assert.deepEqual(await renewalsOf(lease), ["2028-06-01"]);
+});
+
+test("a reviewed renewal refuses a lease amendment saved while it waited", async (t) => {
+	const version = randomUUID();
+	const { lease, source } = await endingLease(t, version);
+	// Lease intake locks the source deal, then adds the version.
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		select from deal where id = '${source}' for no key update;
+		insert into lease_version (lease_id,version,document_id,expiration_on)
+		values ('${lease}',2,'${document}','2027-10-01');`);
+	const reviewed = save(user, "deals", renewalRequest(lease, version));
+	try {
+		assert.ok(
+			await lockWaiters(1, [reviewed]),
+			"The reviewed save did not wait",
+		);
+		await db.query("commit");
+	} finally {
+		await db.query("rollback");
+	}
+	assert.partialDeepStrictEqual(await reviewed, [
+		409,
+		{ error: "version_conflict" },
+	]);
+	assert.deepEqual(await renewalsOf(lease), []);
 });

@@ -118,8 +118,8 @@ export function parseViewState(pathname, search) {
     query.not_set = params.get("not_set") === "true" && !query.practice_type ? "true" : "";
     const account = params.get("national_account") || "";
     query.national_account = account === "any" || UUID.test(account) ? account.toLowerCase() : "";
-    // Closing anniversaries is a tab of its own; it reads no list.
-    query.tab = params.get("tab") === "anniversaries" ? "anniversaries" : "";
+    // The two date tabs read their own tables.
+    query.tab = ["anniversaries", "renewals"].includes(params.get("tab")) ? params.get("tab") : "";
     query.tile = Object.hasOwn(CLIENT_TILE_LABEL, params.get("tile") ?? "") ? params.get("tile") : "";
   } else {
     query.category = readSlug(params, "category");
