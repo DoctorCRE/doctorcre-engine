@@ -702,13 +702,6 @@ def still_applicable(path, request, config, mail, deals, steps, filing, plan, bi
         return any(path == f"/jobs/deals/{deal}/workflow/todos/{t['todo_key']}/result"
                    and not t.get("partner_edited") and not t.get("skipped")
                    for t in deals.get(deal, {}).get("workflow_todos", []))
-    if path.endswith("/auto-offers"):
-        day = central_offer_day(request.get("offered_at", mail["happened_at"]))
-        return not any(o["property_id"] == request["property_id"] and o["from_party_id"] == request["from_party_id"]
-                       and central_offer_day(o["offered_at"]) == day for o in deals.get(deal, {}).get("offers", []))
-    if path.endswith("/auto-tour-plans"):
-        return not any(t["planned_on"] == request["planned_on"] and not t.get("cancelled_at")
-                       for t in deals.get(deal, {}).get("tour_plans", []))
     return True
 
 

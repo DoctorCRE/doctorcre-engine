@@ -573,6 +573,28 @@ class OfferTourTests(unittest.TestCase):
                     self.assertEqual([path for _, path, _ in door.calls], [queue, *expected, queue, OFFER_PATH, TOUR_PATH])
 
 
+    def test_revised_same_day_offer_or_itinerary_reaches_the_engine_after_an_outage(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        self.deals[DEAL].update(
+            offers=[{"property_id": FIRST_PROPERTY, "from_party_id": CLIENT, "offered_at": "2026-12-01T20:00:00Z"}],
+            tour_plans=[{"planned_on": TOUR_ROW["planned_on"], "cancelled_at": None, "completed": False}])
+        mail = {**self.mail, "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+        model = lambda *_: {"proposals": [], "offers": [OFFER_ROW], "tour_plans": [TOUR_ROW]}
+        for outage, first, retried in ((OFFER_PATH, [OFFER_PATH], [OFFER_PATH, TOUR_PATH]),
+                                       (TOUR_PATH, [OFFER_PATH, TOUR_PATH], [TOUR_PATH])):
+            with self.subTest(outage=outage):
+                door = Engine(**{queue: {"emails": [mail], "open_deals": list(self.deals.values())},
+                                 OFFER_PATH: {}, TOUR_PATH: {}, outage: lambda _: Reply(503)})
+                state = {}
+                self.assertFalse(route(CONFIG, state, lambda: None, door, model, NOW))
+                lost = door.calls[-1]
+                door.routes[outage] = {}
+                self.assertTrue(route(CONFIG, state, lambda: None, door,
+                                      lambda *_: self.fail("The saved extractions were already classified"), NOW))
+                self.assertEqual([path for _, path, _ in door.calls], [queue, *first, queue, *retried])
+                self.assertEqual(door.calls[len(first) + 2], lost)
+                self.assertNotIn(DRAFT, state.get("routing_review", {}))
+
 class ReconciliationTests(unittest.TestCase):
     def route_with_steps(self, mail, steps, output, open_deals=()):
         door = Engine(**{"/jobs/router-queue?days=3&limit=200": {

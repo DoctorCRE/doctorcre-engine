@@ -458,6 +458,63 @@ test("a changed counter is held once for the mailbox partner, then appends witho
 	]);
 	assert.equal((await postOffer(counter))[1].status, "already_present");
 });
+test("a same-day counter back to an earlier round's terms is reviewed against the latest round", async (t) => {
+	const { db, deal, owner, postOffer, pending, decide } = await fixture(t);
+	const [latest, returned] = [randomUUID(), randomUUID()];
+	await db.query(`
+		insert into activity (id, kind, happened_at) values
+			('${latest}', 'email', '2026-09-03T03:00:00Z'), ('${returned}', 'email', '2026-09-03T04:00:00Z');
+		insert into email (activity_id, sender, subject, body, message_id) values
+			('${latest}', 'sender@example.test', 'Example counter', '${evidence}', '<example-latest@example.test>'),
+			('${returned}', 'sender@example.test', 'Example counter', '${evidence}', '<example-returned@example.test>');
+		insert into email_mailbox (activity_id, user_id) values ('${latest}', '${owner}'), ('${returned}', '${owner}');
+		insert into activity_about (activity_id, deal_id) values ('${latest}', '${deal}'), ('${returned}', '${deal}');
+	`);
+	assert.equal((await postOffer({ rent_per_sf_yr: 30 }))[1].status, "saved");
+	assert.equal(
+		(await postOffer({ activity_id: latest, rent_per_sf_yr: 28 }))[1].status,
+		"pending",
+	);
+	const [counter] = await pending();
+	assert.ok(counter);
+	assert.equal((await decide(counter, "round"))[0], 200);
+	const back = { activity_id: returned, rent_per_sf_yr: 30 };
+	assert.equal((await postOffer(back))[1].status, "pending");
+	const [change] = await pending();
+	assert.ok(change);
+	assert.ok(
+		change.differences.some((d) => d.before === "28" && d.after === "30"),
+		JSON.stringify(change.differences),
+	);
+	const [status, answer] = await decide(change, "round");
+	assert.equal(status, 200, JSON.stringify(answer));
+	assert.equal(answer.round, 3);
+	assert.deepEqual((await postOffer(back))[1], {
+		...answer,
+		status: "already_present",
+	});
+	assert.deepEqual(
+		(
+			await db.query(
+				"select round, rent_per_sf_yr::int as rent from offer order by round",
+			)
+		).rows,
+		[
+			{ round: 1, rent: 30 },
+			{ round: 2, rent: 28 },
+			{ round: 3, rent: 30 },
+		],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select decision from deal_mail_change where activity_id = $1",
+				[returned],
+			)
+		).rows,
+		[{ decision: "round" }],
+	);
+});
 test("reordered stops require review and edits invalidate a pending choice", async (t) => {
 	const { db, first, second, postTour, pending, decide } = await fixture(t);
 	const stops = [{ property_id: first }, { property_id: second }];

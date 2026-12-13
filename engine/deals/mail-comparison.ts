@@ -34,6 +34,8 @@ export async function offerRounds(db: Db, ref: OfferRef, happenedAt: string) {
 			and (o.offered_at at time zone 'America/Chicago')::date =
 				(${ref.offered_at ?? happenedAt}::timestamptz at time zone 'America/Chicago')::date
 		order by o.round desc
+		-- Earlier rounds are history: terms that return to one are a new counter.
+		limit 1
 	`.execute(db);
 	return rows;
 }
