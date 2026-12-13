@@ -726,7 +726,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts [data-fact-tag] dd { padding-block: 1px; line-height: var(--line-height-small); }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
-  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); scroll-padding-inline: var(--space-5); scroll-snap-type: x proximity; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
+  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); padding-block-end: 4px; scroll-padding-inline: var(--space-5); scroll-snap-type: x proximity; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
   .workspace-facts > div:not([data-fact-tag], .workspace-client) + div:not([data-fact-tag], .workspace-client)::before {
     content: "·" / ""; position: absolute; inset-block: 0; inset-inline-end: 100%; display: grid; place-items: center;
     inline-size: var(--facts-gap); color: var(--fg-3);

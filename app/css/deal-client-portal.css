@@ -209,7 +209,6 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 #workspace-client-portal form[data-enroll] > span { flex: 1 1 100%; }
 #workspace-client-portal form[data-enroll] > label:has(> select) { flex: 1 1 100%; }
 #workspace-client-portal form[data-enroll] > label:has(> select) > select { inline-size: 100%; }
-#workspace-client-portal .deal-client-portal-list > li > form[data-plan] { flex: 1 1 100%; inline-size: 100%; }
 #workspace-client-portal form[data-plan] > ol { display: grid; gap: var(--space-3); inline-size: 100%; margin: 0; padding: 0; list-style: none; }
 #workspace-client-portal form[data-plan] > ol > li { min-width: 0; padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
 #workspace-client-portal fieldset[data-stop] { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); align-items: end; gap: var(--space-1) var(--space-3); inline-size: 100%; }
@@ -379,11 +378,10 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #workspace-client-portal form[data-plan] > label:has(> select[name="zone"]) { max-inline-size: 20rem; }
   #workspace-client-portal partner-portal-requests { min-block-size: 16rem; }
   #workspace-client-portal partner-portal-tours { min-block-size: 11rem; }
-  #workspace-client-portal .deal-client-portal-item { flex-wrap: nowrap; }
-  #workspace-client-portal .deal-client-portal-item-label { display: flex; align-items: baseline; gap: 0.25em; min-width: 0; }
-  #workspace-client-portal .deal-client-portal-item-label > a { display: inline-flex; align-items: baseline; gap: 0.25em; max-inline-size: 100%; min-width: 0; }
-  #workspace-client-portal .deal-client-portal-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #workspace-client-portal .deal-client-portal-date-suffix { flex: none; }
+  #workspace-client-portal .deal-client-portal-item { flex-wrap: nowrap; align-items: center; }
+  #workspace-client-portal .deal-client-portal-item-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; }
+  #workspace-client-portal .deal-client-portal-item-name { display: inline; }
+  #workspace-client-portal .deal-client-portal-date-suffix { white-space: nowrap; }
   #workspace-client-portal .deal-client-portal-list > li > button:is([data-stop], [data-share-kind]) { min-inline-size: 10rem; padding-inline: var(--space-2); justify-content: center; }
   #workspace-client-portal .deal-client-portal-pane:first-of-type { grid-area: 2 / 1; padding-inline-end: var(--space-4); }
   #workspace-client-portal .deal-client-portal-pane:nth-of-type(2) { grid-area: 2 / 2; padding-inline-start: var(--space-4); border-inline-start: 1px solid var(--line-1); }
