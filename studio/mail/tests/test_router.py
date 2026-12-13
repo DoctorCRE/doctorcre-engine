@@ -820,5 +820,80 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, ABOUT_PATH, RESULT_PATH, self.queue])
 
 
+    def test_a_filing_held_for_review_after_an_outage_is_never_replayed(self):
+        self.mail["about"] = []
+        self.door.routes.update({ABOUT_PATH: lambda _: Reply(503), "/jobs/reply-drafts": {}})
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door,
+                               lambda *_: {"proposals": [FILE_ROW, REPLY_ROW]}, NOW))
+        self.mail["filing_review"] = True
+        self.door.routes[ABOUT_PATH] = {"about": [{"deal_id": DEAL}]}
+        self.assertTrue(self.resume())
+        self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, ABOUT_PATH, self.queue])
+        self.assertEqual(self.state["routing_review"][DRAFT], "stale_target")
+
+    def test_restart_after_a_refused_or_proposed_filing_never_posts_an_unfiled_draft(self):
+        def stop_after_filing():
+            self.save()
+            pending = self.state["studio_pending"].get(DRAFT, {"remaining": []})
+            if [path for path, _ in pending["remaining"]] == ["/jobs/reply-drafts"]:
+                raise SystemExit("power loss")
+        for confidence, filing in ((.85, {ABOUT_PATH: lambda _: Reply(409)}), (.7, {})):
+            with self.subTest(confidence=confidence):
+                self.setUp()
+                self.mail["about"] = []
+                self.door.routes.update({**filing, "/jobs/reply-drafts": {}})
+                with self.assertRaises(SystemExit):
+                    route(CONFIG, self.state, stop_after_filing, self.door,
+                          lambda *_: {"proposals": [{**FILE_ROW, "confidence": confidence}, REPLY_ROW]}, NOW)
+                self.assertTrue(self.resume())
+                self.assertNotIn("/jobs/reply-drafts", [path for _, path, _ in self.door.calls])
+                self.assertEqual(self.state["studio_pending"], {})
+
+    def thread_mail(self, deal=DEAL):
+        prior = {**email(), "activity_id": OTHER_STEP, "deal_id": deal, "conversation_id": "example-thread",
+                 "happened_at": "2026-12-01T15:00:00+00:00"}
+        self.mail.update(about=[], conversation_id="example-thread", thread=[prior])
+        self.page["open_deals"] = [*owned().values(), *owned(deal=STEP).values()]
+
+    def thread_filings(self):
+        return [(body["about"], body["idempotency_key"]) for _, path, body in self.door.calls if path == ABOUT_PATH]
+
+    def test_an_unanswered_thread_filing_keeps_retrying_with_its_original_key(self):
+        self.thread_mail()
+        self.door.routes[ABOUT_PATH] = lambda _: Reply(503)
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
+        for _ in range(3):
+            self.assertFalse(self.resume())
+        self.door.routes[ABOUT_PATH] = {"about": [{"deal_id": DEAL}]}
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": []}, NOW))
+        [first, *rest] = self.thread_filings()
+        self.assertEqual(rest, [first] * 4)
+        self.assertNotIn(DRAFT, self.state["routing_review"])
+        self.assertIn(DRAFT, self.state["routed"])
+
+    def test_a_reassigned_thread_predecessor_files_the_new_deal_under_its_own_key(self):
+        self.thread_mail()
+        self.door.routes[ABOUT_PATH] = lambda _: Reply(503)
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
+        self.thread_mail(deal=STEP)
+        self.door.routes[ABOUT_PATH] = {"about": [{"deal_id": STEP}]}
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": []}, NOW))
+        [(first, first_key), (second, second_key)] = self.thread_filings()
+        self.assertEqual((first, second), ([{"deal_id": DEAL}], [{"deal_id": STEP}]))
+        self.assertNotEqual(first_key, second_key)
+        self.assertIn(DRAFT, self.state["routed"])
+
+
+    def test_a_lost_thread_filing_receipt_keeps_the_inherited_limits(self):
+        self.thread_mail()
+        self.door.routes[ABOUT_PATH] = lambda _: Reply(503)
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
+        self.mail["about"] = [{"deal_id": DEAL}]
+        phase = {"kind": "phase_move", "evidence": BODY, "confidence": .9}
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": [phase]}, NOW))
+        self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, ABOUT_PATH, self.queue])
+        self.assertIn(DRAFT, self.state["routed"])
+
+
 if __name__ == "__main__":
     unittest.main()

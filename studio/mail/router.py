@@ -661,8 +661,9 @@ def pending_plan(config, mail, deals, filing, writes, now, bindings):
             target = request["about"][0]["deal_id"]
         elif request.get("kind") == "file_to_deal":
             target = request["deal_id"]
+    requested = any(endpoint == filing or request.get("kind") == "file_to_deal" for endpoint, request in writes)
     return {"scope": routing_scope(config, mail, deals, target), "target": target,
-            "filed": mail["deal_id"], "remaining": writes, "started_at": now.timestamp(),
+            "filed": mail["deal_id"], "filing_requested": requested, "remaining": writes, "started_at": now.timestamp(),
             "steps": {path: bindings[path] for path, _ in writes if path in bindings}}
 
 
@@ -686,7 +687,8 @@ def can_resume(plan, config, mail, deals, filing):
 def still_applicable(path, request, config, mail, deals, steps, filing, plan, bindings):
     deal = mail["deal_id"]
     if path == filing:
-        return not deal and not has_competing_open_deal(mail, deals, request["about"][0]["deal_id"])
+        return (not deal and not filing_review(mail)
+                and not has_competing_open_deal(mail, deals, request["about"][0]["deal_id"]))
     if path.startswith("/jobs/next-steps/"):
         return path in bindings and plan.get("steps", {}).get(path) == bindings[path]
     if request.get("kind") == "next_step":
@@ -768,17 +770,21 @@ def route(config, state, save, door, model, now, clock=monotonic):
             linked = deal_links([*(mail.get("deals") or []), *(mail.get("about") or [])])
             deal = next(iter(linked)) if len(linked) == 1 else None
             filing = f"/jobs/activities/{ident}/about"
-            inherited = False
+            # An unanswered thread filing saves only its deal. The next run
+            # rechecks the thread before it files, and a lost receipt counts.
+            thread_target = plans.pop(ident)["thread"] if "thread" in plans.get(ident, ()) else None
+            inherited = linked == {thread_target}
             try:
                 if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans
                                        or filing_review(mail)):
                     prior = thread_predecessor(mail, deals)
                     if prior:
                         target = prior["deal_id"]
-                        args = {"activity_id": ident, "thread_activity_id": prior["activity_id"]}
+                        args = {"activity_id": ident, "thread_activity_id": prior["activity_id"], "deal_id": target}
                         digest = sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
                         reply = door("POST", filing, {"idempotency_key": key(digest), "about": [{"deal_id": target}]})
                         if reply.retry:
+                            plans[ident] = {"thread": target}
                             raise JobError("thread_write_unanswered")
                         inherited = reply.ok and deal_links(reply.body.get("about", [])) == {target}
                         if not inherited:
@@ -814,10 +820,8 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         continue
                     if endpoint.startswith("/jobs/parties/") and not deal:
                         continue
-                    if endpoint == filing or request.get("kind") == "file_to_deal":
-                        context["filing_requested"] = True
                     if endpoint == "/jobs/reply-drafts" or request.get("kind") == "next_step":
-                        if (context["several_deals"] or not deal and context.get("filing_requested")
+                        if (context["several_deals"] or not deal and plans[ident].get("filing_requested")
                                 or request.get("activity_id") != ident
                                 or not request.get("evidence") or request["evidence"] not in (mail.get("body") or "")
                                 or request.get("deal_id") and request["deal_id"] != deal):
