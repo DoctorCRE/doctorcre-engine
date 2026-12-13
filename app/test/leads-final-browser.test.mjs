@@ -449,7 +449,12 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await drawer.getByRole('heading', { name: 'Sourced research' }).waitFor();
     assert.match(await drawer.innerText(), /Owner\s+Dell\n/);
     assert.match(await drawer.innerText(), /Last contact Jul 31, 2020\. Follow-up due Sep 15, 2020\./);
-    assert.match(await drawer.locator('.correspondence time').innerText(), /2020/);
+    const correspondence = drawer.locator('.correspondence');
+    await expect(correspondence.getByText('on Jul 31, 2020', { exact: true })).toBeVisible();
+    const entryDetails = correspondence.locator('details');
+    await entryDetails.locator('summary').click();
+    await expect(entryDetails.locator('time')).toBeVisible();
+    await expect(entryDetails.locator('time')).toHaveText('Jul 31, 2020, 7:00 AM');
     assert.equal(await drawer.getByRole('button', { name: 'Claim', exact: true }).count(), 0);
     await page.locator('#closeDetail').click();
 

@@ -83,7 +83,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await selector.selectOption(kinds[0]);
     const before = await panel.innerText();
     await page.locator('#load-correspondence').click();
-    await page.getByText('Older', { exact: true }).first().waitFor();
+    await page.locator('.correspondence').getByText(/^Older on Sep 1(?:, 2026)?$/).waitFor();
     assert.equal(await panel.innerText(), before, 'history repaint preserves dates and selected kind');
     assert.equal(await selector.inputValue(), kinds[0]);
     await page.locator('#closeDetail').click();
