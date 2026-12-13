@@ -5,7 +5,7 @@ import { appShellMarkup } from '../js/navigation.js';
 import { isEngineDealDetail } from '../js/local-deals-model.js';
 import { addDealDate, dealParty, decideDealDate, leadSaveBody, phaseUndo, readActionLinkTarget, readEngineBoard } from './engine-wire.ts';
 import {
-  claudeCookieHeader, claudeRoute, hasClaudeWriteProof, hasRequestBody, isClaudeBrowserRequest, isConsentPage, isSameOriginRedirect,
+  claudeCookieHeader, claudePolicy, claudeRoute, hasRequestBody, isSameOriginRedirect,
 } from './own-claude.ts';
 
 const APP_ROUTES = new Map(Object.entries(routeContract.routes));
@@ -157,7 +157,8 @@ function claudeReviewRefusalPage(request) {
   });
 }
 
-async function claudeFetch(request, env, route) {
+async function claudeFetch(request, env, policy) {
+  const { route } = policy;
   const headers = new Headers();
   for (const key of [...PARTNER_HEADERS, ...route.headers]) {
     const value = request.headers.get(key);
@@ -165,7 +166,7 @@ async function claudeFetch(request, env, route) {
   }
   const cookie = claudeCookieHeader(request.headers.get('cookie'), route.cookies);
   if (cookie) headers.set('cookie', cookie);
-  if (route.noBody) {
+  if (policy.kind === 'disconnect') {
     if (await hasRequestBody(request)) return json({ error: 'invalid_request' }, 400);
     headers.delete('content-length');
     headers.delete('content-type');
@@ -183,25 +184,26 @@ function cancelUnusedStream(stream) {
 }
 
 async function claudeResponse(request, env, route) {
-  if (route.methods && !route.methods.includes(request.method)) {
+  const requestUrl = new URL(request.url);
+  const policy = claudePolicy(route, request, requestUrl);
+  if (policy.kind === 'method-not-allowed') {
     const response = json({ error: 'method_not_allowed' }, 405);
-    response.headers.set('allow', route.methods.join(', '));
+    response.headers.set('allow', policy.allow);
     return response;
   }
-  const requestUrl = new URL(request.url);
-  if (route.review) {
+  if (policy.kind === 'review') {
     if (requestUrl.search) return claudeReviewRefusalPage(request);
     const gate = await pageGate(request, env, request);
     if (gate.status !== 200) return gate;
     return gatedResponse(gate, await assetResponse(request, env, '/claude-review.html'));
   }
-  if (route.writeProof && !hasClaudeWriteProof(request, requestUrl)) {
+  if (policy.kind === 'forbidden') {
     return json({ error: 'forbidden' }, 403);
   }
-  if (isConsentPage(route, request)) return noStore(await assetResponse(request, env, '/claude-consent.html'));
-  const browserRequest = isClaudeBrowserRequest(route, request);
+  if (policy.kind === 'consent-page') return noStore(await assetResponse(request, env, '/claude-consent.html'));
+  const browserRequest = policy.kind === 'browser';
   try {
-    const response = await claudeFetch(request, env, route);
+    const response = await claudeFetch(request, env, policy);
     if (browserRequest) {
       if (response.status === 400 || response.status === 401) {
         cancelUnusedStream(response.body);
