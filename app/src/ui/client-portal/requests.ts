@@ -99,12 +99,16 @@ function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
     "\n          ",
     formats,
     "\n          ",
-    el("button", { class: "btn btn-primary", type: "submit" }, "Request file"),
+    el("button", { class: "btn", type: "submit" }, "Request file"),
     "\n        ",
   );
 }
 
-function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][number]["uploads"][number]) {
+function uploadRow(
+  base: string,
+  upload: z.infer<typeof requests>["requests"][number]["uploads"][number],
+  requestNote: string | null,
+) {
   const review =
     upload.state === "in_review"
       ? el(
@@ -119,6 +123,8 @@ function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][nu
           "\n            ",
         )
       : "";
+  const distinctNote =
+    upload.review_note && upload.review_note.trim() !== (requestNote ?? "").trim() ? upload.review_note : null;
   return el(
     "div",
     {},
@@ -127,7 +133,7 @@ function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][nu
     "\n            ",
     el("span", {}, requestStatus(upload.state)),
     "\n            ",
-    upload.review_note ? el("p", {}, upload.review_note) : "",
+    distinctNote ? el("p", {}, distinctNote) : "",
     "\n            ",
     review,
     "\n          ",
@@ -145,7 +151,7 @@ function requestRow(base: string, request: z.infer<typeof requests>["requests"][
     "\n          ",
     review_note ? el("p", {}, review_note) : "",
     "\n          ",
-    ...uploads.map((upload) => uploadRow(base, upload)),
+    ...uploads.map((upload) => uploadRow(base, upload, review_note)),
     "\n        ",
   );
 }
@@ -242,6 +248,7 @@ export function requestStatus(state: string) {
       ["requested", "Requested"],
       ["in_review", "In review"],
       ["accepted", "Accepted"],
+      ["approved", "Approved"],
       ["needs_reupload", "Needs re-upload"],
     ]).get(state) ?? state
   );

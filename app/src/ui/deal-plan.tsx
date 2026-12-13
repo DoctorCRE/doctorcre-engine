@@ -1006,7 +1006,7 @@ function PlanScreen(props: Inputs) {
       {planStatus}
       <aside className="deal-plan-list">
         {review}
-        <h3>Milestones</h3>
+        <h2>Milestones</h2>
         <ul>
           {milestones
             .sort((a, b) => a.day.localeCompare(b.day))
@@ -1032,7 +1032,7 @@ function PlanScreen(props: Inputs) {
             ))}
         </ul>
         {!milestones.length && <p>No upcoming milestones</p>}
-        {board && <h3>Saved views</h3>}
+        {board && <h2>Saved views</h2>}
         {board && savedViews}
       </aside>
       {!board && <div className="deal-plan-tools" ref={setToolsHost} />}

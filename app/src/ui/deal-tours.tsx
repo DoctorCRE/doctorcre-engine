@@ -27,11 +27,13 @@ function parseTour(value: unknown): Tour {
     (value.deal_id != null && (typeof value.deal_id !== "string" || !uuid.test(value.deal_id)))
   )
     throw Error("Invalid tour");
+  const rawStatus = typeof value.status === "string" ? value.status.replaceAll("_", " ").trim() : "draft";
+  const status = rawStatus ? rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1) : "Draft";
   return {
     id: value.id,
     deal_id: typeof value.deal_id === "string" ? value.deal_id : null,
     name: typeof value.name === "string" && value.name ? value.name : "Untitled tour",
-    status: typeof value.status === "string" ? value.status.replaceAll("_", " ") : "draft",
+    status,
   };
 }
 

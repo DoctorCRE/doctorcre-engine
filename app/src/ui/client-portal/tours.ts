@@ -101,7 +101,7 @@ function planForm(tour: Tours["tours"][number], latest: z.infer<typeof revision>
     "\n                ",
     el("ol", {}, ...stops),
     "\n                ",
-    el("button", { class: "btn btn-primary", type: "submit" }, "Publish tour"),
+    el("button", { class: "btn", type: "submit" }, "Publish tour"),
     "\n              ",
   );
 }
@@ -118,7 +118,7 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
           "ol",
           { class: "deal-client-portal-stops" },
           ...current.itinerary.stops.map(({ address, suite }) =>
-            el("li", {}, [address, suite].filter(Boolean).join(" · "), address ? directionsLinks(address) : ""),
+            el("li", {}, [address, suite].filter(Boolean).join(" · "), ...(address ? [" · ", directionsLinks(address)] : [])),
           ),
         ),
         el(

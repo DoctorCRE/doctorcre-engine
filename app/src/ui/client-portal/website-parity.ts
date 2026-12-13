@@ -66,7 +66,7 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
     if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) return;
     const endpoint = `websites/${revision}`;
     const draft = draftSchema.parse(await portalRequest(deal, endpoint));
-    const button = el("button", { class: "btn btn-primary", type: "button", "data-website-matches": "" }, "Matches");
+    const button = el("button", { class: "btn", type: "button", "data-website-matches": "" }, "Matches");
     const status = el("p", { role: "status" });
     const section = el(
       "section",

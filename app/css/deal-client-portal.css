@@ -211,9 +211,9 @@ deal-client-portal-website-parity .btn { justify-self: start; }
  */
 @media (min-width: 1024px) {
   #workspace-client-portal { --portal-ground: var(--bg-sheet); --portal-bar: 40px; }
-  .app-layout-main:has(#workspace-client-portal:not([hidden]) .deal-client-portal-pane) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
-  #recordPanel:has(#workspace-client-portal:not([hidden]) .deal-client-portal-pane) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody:has(> #workspace-client-portal:not([hidden]) .deal-client-portal-pane) > .deal-freshness:first-child {
+  .app-layout-main:has(#workspace-client-portal:not([hidden])) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
+  #recordPanel:has(#workspace-client-portal:not([hidden])) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
+  #panelBody:has(> #workspace-client-portal:not([hidden])) > .deal-freshness:first-child {
     /* The update time sits outside the tab, so it takes the bar's height here. */
     --portal-bar: 40px;
     inset-block-start: calc(var(--space-2) + 1px);
@@ -223,14 +223,14 @@ deal-client-portal-website-parity .btn { justify-self: start; }
     block-size: var(--portal-bar);
     margin: 0;
   }
-  #panelBody > #workspace-client-portal:not([hidden]):has(.deal-client-portal-pane) {
+  #panelBody > #workspace-client-portal:not([hidden]) {
     display: grid;
     flex: 1;
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
     min-height: 0;
     margin: 0;
-    border: 1px solid var(--line-1);
-    border-radius: var(--radius-3);
+    border: 0;
+    border-radius: 0;
     background: var(--bg-sheet);
     overflow: clip;
   }
@@ -322,6 +322,6 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #recordPanel:has(#workspace-client-portal:not([hidden])) > .workspace-header { position: static; }
 }
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {
-  :root #recordPanel #workspace-client-portal :is(button, select, input:not([type="hidden"]), textarea, summary, label:has(> input[type="checkbox"])) { min-width: 44px; min-height: 44px; }
+  :root #recordPanel #workspace-client-portal :is(button, select, input:not([type="hidden"], [type="checkbox"], [type="radio"]), textarea, summary, label:has(> input[type="checkbox"])) { min-width: 44px; min-height: 44px; }
   #workspace-client-portal a:not(.btn) { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
 }
