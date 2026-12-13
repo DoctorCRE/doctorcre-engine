@@ -470,7 +470,7 @@ test("the Doc speaker row never draws a hairline at 1280×640", async (t) => {
   assert.equal(band.backgroundImage, "none");
 });
 
-test("desktop chat row menus show only on the selected or focused row", async (t) => {
+test("desktop chat row menus stay visible in quiet ink and brighten on hover or focus", async (t) => {
   const otherTitle = "Summarize the example lease.";
   const { page } = await docPage(t, {
     viewport: { width: 1440, height: 900 },
@@ -478,14 +478,33 @@ test("desktop chat row menus show only on the selected or focused row", async (t
   });
   const selectedRow = page.locator(".doc-chat__chat-row").filter({ has: page.locator("[aria-current=page]") });
   const unselectedRow = page.locator(".doc-chat__chat-row").filter({ hasText: otherTitle });
-  const visible = (row: typeof selectedRow) =>
-    row.locator(".doc-chat__row-menu").evaluate((node) => node.checkVisibility());
-  assert.equal(await visible(selectedRow), true);
-  assert.equal(await visible(unselectedRow), false);
+  const state = (row: typeof selectedRow) =>
+    row.locator(".doc-chat__row-menu").evaluate((node) => ({
+      visible: node.checkVisibility(),
+      color: getComputedStyle(node).color,
+    }));
+  const fg1 = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--fg-1)";
+    document.body.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  });
+  const selectedRest = await state(selectedRow);
+  const unselectedRest = await state(unselectedRow);
+  assert.equal(selectedRest.visible, true);
+  assert.equal(unselectedRest.visible, true);
+  assert.notEqual(unselectedRest.color, selectedRest.color);
   await unselectedRow.hover();
-  assert.equal(await visible(unselectedRow), false);
+  const menu = unselectedRow.locator(".doc-chat__row-menu");
+  await expect(menu).toHaveCSS("color", fg1);
+  assert.equal((await state(unselectedRow)).visible, true);
+  await page.mouse.move(0, 0);
+  await expect(menu).toHaveCSS("color", unselectedRest.color);
   await unselectedRow.getByRole("link").first().focus();
-  assert.equal(await visible(unselectedRow), true);
+  await expect(menu).toHaveCSS("color", fg1);
+  assert.equal((await state(unselectedRow)).visible, true);
   await page.keyboard.press("Tab");
   const actionsButton = unselectedRow.getByRole("button", { name: "Chat actions" });
   await expect(actionsButton).toBeFocused();
