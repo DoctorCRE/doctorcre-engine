@@ -92,6 +92,30 @@ const revisionSettings = runtimeSettings.pick({
 });
 const revisionsPlan = z.union([revisionSettings, planShape]);
 
+function partnerKnowledge(
+	partner: z.infer<typeof partnerPlan>,
+	shared: z.infer<typeof knowledge> = [],
+) {
+	return [...shared, ...partner.knowledge].filter(
+		({ owner }) => !owner || owner === partner.owner,
+	);
+}
+
+// A redraw narrows guidance with the plan that drafted the account's slots.
+function accountPlans(plan: z.infer<typeof revisionsPlan>) {
+	if (!("knowledge" in plan)) return undefined;
+	const [partners, shared] =
+		"partners" in plan ? [plan.partners, plan.knowledge] : [[plan], []];
+	return new Map(
+		partners.flatMap((partner) =>
+			partner.slots.map(({ social_account_id }) => [
+				social_account_id,
+				{ owner: partner.owner, knowledge: partnerKnowledge(partner, shared) },
+			]),
+		),
+	);
+}
+
 async function invoke(
 	[binary, ...args]: z.infer<typeof command>,
 	input: unknown,
@@ -371,17 +395,14 @@ export async function runWeeklyPlan(
 	const run = async (
 		partner: z.infer<typeof partnerPlan>,
 		shared: z.infer<typeof knowledge> = [],
-	) => {
-		const entries = [...shared, ...partner.knowledge].filter(
-			({ owner }) => !owner || owner === partner.owner,
-		);
-		return weeklyContent(
+	) =>
+		weeklyContent(
 			intake,
 			{
 				owner: partner.owner,
 				week,
 				slots: partner.slots,
-				knowledge: entries,
+				knowledge: partnerKnowledge(partner, shared),
 				voice: [],
 				exemplars: config.exemplars,
 				threshold: config.detector_threshold,
@@ -390,7 +411,6 @@ export async function runWeeklyPlan(
 			makeAdapters(config, partner.slots),
 			now,
 		);
-	};
 	if (!("partners" in config)) {
 		await run(config);
 		return;
@@ -460,10 +480,12 @@ export async function runRevisionsPlan(
 	downloadMedia?: ReturnType<typeof intakeMediaReader>,
 ) {
 	const plan = revisionsPlan.parse(input);
+	const plans = accountPlans(plan);
 	return runVisualRevisions(
 		intake,
 		{
 			...(weeks && { weeks }),
+			...(plans && { plans }),
 			now,
 			brandMarkAvailable: Boolean(plan.brand_mark),
 			brandTerms: plan.brand_terms,

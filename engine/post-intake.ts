@@ -530,7 +530,7 @@ async function savePostMedia(
 
 async function saveIntakePost(
 	tx: Transaction<DB>,
-	post: z.infer<typeof postInput>,
+	post: z.infer<typeof postInput> & { guidance_hash: string },
 	account: Parameters<typeof publisherFor>[0] & {
 		platform: string;
 		scheduled_at: string;
@@ -545,7 +545,7 @@ async function saveIntakePost(
 		.insertInto("post")
 		.values({
 			id: post.id,
-			guidance_hash: post.guidance_hash ?? null,
+			guidance_hash: post.guidance_hash,
 			social_account_id: post.social_account_id,
 			platform,
 			format: post.format,
@@ -661,7 +661,7 @@ intake.post("/posts", async (c) => {
 			(tx) =>
 				saveIntakePost(
 					tx,
-					post,
+					{ ...post, guidance_hash: guidance.hash },
 					account,
 					new URL(c.req.url).host,
 					c.env.MARKETING_INQUIRY_ORIGIN,

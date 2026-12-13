@@ -13,6 +13,7 @@ import {
 	layoutFindings,
 	xVisualCopyFindings,
 } from "./quality.ts";
+import { type ApprovedKnowledge, planKnowledge } from "./weekly.ts";
 
 const uuid = z.string().refine(isUuid);
 const instant = z.iso.datetime({ offset: true });
@@ -147,6 +148,10 @@ type Options = {
 		write(counts: FailureCounts): Promise<void>;
 	};
 	maxConsecutiveFailures?: number;
+	plans?: ReadonlyMap<
+		string,
+		{ owner: string; knowledge: ApprovedKnowledge[] }
+	>;
 };
 type Failure = {
 	post_id: string;
@@ -420,8 +425,12 @@ async function replaceSlide(
 			findings: [errorFinding(error)],
 		};
 	}
+	const plan = options.plans?.get(post.social_account_id);
+	const knowledge = plan
+		? planKnowledge(guidance.entries, plan.knowledge, plan.owner, post)
+		: guidance.entries;
 	const result = await withReference(task, adapters, (reference) =>
-		reviseSlide(task, options, adapters, guidance.entries, reference),
+		reviseSlide(task, options, adapters, knowledge, reference),
 	);
 	const details = {
 		post_id: post.id,

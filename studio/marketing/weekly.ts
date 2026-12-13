@@ -236,7 +236,7 @@ function parsedEntries<T>(entries: readonly unknown[], schema: z.ZodType<T>) {
 
 type Draft = z.infer<typeof draft>;
 type Slot = z.infer<typeof slot>;
-type ApprovedKnowledge = z.infer<typeof knowledgeEntry>;
+export type ApprovedKnowledge = z.infer<typeof knowledgeEntry>;
 type HistoricalPost = z.infer<typeof historicalPost>;
 type Signals = z.infer<typeof externalSignals>;
 type SubmissionCounts = Partial<
@@ -782,8 +782,8 @@ function weeklyHistory(
 // A local plan can narrow a live revision's channels and supply its lint patterns.
 // Only the Engine supplies the text, current version and personal account access.
 function slotKnowledge(
-	live: ApprovedKnowledge[],
-	configured: ApprovedKnowledge[],
+	live: readonly ApprovedKnowledge[],
+	configured: readonly ApprovedKnowledge[],
 	owner: string,
 ) {
 	return live.flatMap((entry) => {
@@ -806,6 +806,19 @@ function slotKnowledge(
 					entry.notes === constraints.notes && { voice }),
 			},
 		];
+	});
+}
+
+export function planKnowledge(
+	live: readonly ApprovedKnowledge[],
+	configured: readonly ApprovedKnowledge[],
+	owner: string,
+	{ platform, format }: Pick<Slot, "platform" | "format">,
+) {
+	return scopeKnowledgeForSlot(slotKnowledge(live, configured, owner), {
+		platform,
+		job: "organic",
+		hasMedia: format !== "text",
 	});
 }
 
@@ -838,11 +851,6 @@ async function slotGuidance(
 	weekly: Context["brief"],
 	lessons: ApprovedKnowledge[],
 ) {
-	const scope = {
-		platform: planned.platform,
-		job: "organic" as const,
-		hasMedia: planned.format !== "text",
-	};
 	const target = new URLSearchParams({
 		owner: plan.owner,
 		account: planned.social_account_id,
@@ -853,9 +861,11 @@ async function slotGuidance(
 		`/intake/marketing-guidance?${target}`,
 		marketingGuidance,
 	);
-	const scopedKnowledge = scopeKnowledgeForSlot(
-		slotKnowledge(guidance.entries, plan.knowledge, plan.owner),
-		scope,
+	const scopedKnowledge = planKnowledge(
+		guidance.entries,
+		plan.knowledge,
+		plan.owner,
+		planned,
 	);
 	return {
 		hash: guidance.hash,
