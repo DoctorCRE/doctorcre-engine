@@ -1,6 +1,9 @@
 import { useEffect, useReducer, useRef } from "react";
 import { z } from "zod";
 
+// Zod probes dynamic code support when compiling object schemas unless jitless is set.
+z.config({ jitless: true });
+
 const labels = {
   round: "Record new round",
   replace: "Replace itinerary",

@@ -10274,6 +10274,44 @@ test("the payment receipt migration installs the schema and preserves evidence a
 	);
 });
 
+test("the mail change migration matches the fresh schema and keeps held changes on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const changes = async () => {
+		await legacy.db.query("set search_path = pg_catalog");
+		const catalog = (await readOntologyCatalog(legacy.db)).filter(
+			({ object }) => object.startsWith("next.deal_mail_change"),
+		);
+		const { rows: indexes } = await legacy.db.query(
+			"select indexdef from pg_indexes where schemaname = 'next' and tablename = 'deal_mail_change' order by indexname",
+		);
+		return { catalog, indexes };
+	};
+	const fresh = await changes();
+	await legacy.db.query("drop table next.deal_mail_change");
+	const migration = await readSchema("add-deal-mail-change.sql");
+	await legacy.db.query(migration);
+	assert.deepEqual(await changes(), fresh);
+	await legacy.db.query(
+		`set search_path = next, pg_catalog; set engine.user_id = '${USER}'; ${USERS}`,
+	);
+	await legacy.db.query(`set role engine; ${SEED}; reset role;
+		insert into deal_mail_change (deal_id, activity_id, kind, evidence, report, report_hash, decision)
+		values ('${DEAL}', '${EMAIL}', 'offer', 'Rent is now $28.', '{}', '${"a".repeat(64)}', 'pending')`);
+	await legacy.db.query(migration);
+	assert.deepEqual(await changes(), fresh);
+	assert.deepEqual(
+		(
+			await legacy.db.query(
+				"select decision from next.deal_mail_change where activity_id = $1",
+				[EMAIL],
+			)
+		).rows,
+		[{ decision: "pending" }],
+	);
+});
+
 test("a trusted invoice closes its deal, dates one payment once, and a user undoes it", async () => {
 	await rolledBack(async () => {
 		await db.query(
