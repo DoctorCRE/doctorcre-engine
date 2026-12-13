@@ -529,6 +529,7 @@ const clientStatusOf = (
 	hasClosedDeal: Column,
 	manualStatus: Column,
 ) => sql<string>`case
+		when ${manualStatus} in ('cold', 'paused') then ${manualStatus}
 		when open_deals.client_id is not null then 'active_deal'
 		when ${hasClosedDeal} then 'past_client'
 		else ${manualStatus}
