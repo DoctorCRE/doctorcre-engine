@@ -24,6 +24,7 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat__separator { color: var(--fg-3); }
 .doc-chat__title { color: var(--fg-2); font-weight: var(--font-weight-regular); }
 .doc-chat__title-edit { padding: 0; border: 0; border-radius: var(--radius-2); background: none; color: inherit; font: inherit; cursor: text; }
+.doc-chat__title-edit:focus-visible, #docBand .doc-chat__toolbar > .doc-chat__band-action:focus-visible { outline-offset: -2px; }
 .doc-chat__title .doc-chat__rename { inline-size: min(28rem, 60vw); }
 #appToolsSlot #docBand, #appToolsSlot #docBand > .doc-chat__toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; }
 #docBand { flex: 1; }
@@ -91,7 +92,7 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 .doc-chat__chat-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
 .doc-chat__chat-row > .v2-row { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-inline-size: 0; padding-inline-end: calc(var(--touch) + var(--space-1)); color: var(--fg-2); }
 .doc-chat__chat-row > .v2-row:not(.is-selected):is(:hover, :focus-visible, [data-preview-state="hover"]) { color: var(--fg-1); }
-.doc-chat__chat-row > .v2-row:not(.is-selected):is(:active, [data-preview-state="active"]) { background-color: var(--pressed); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-1); }
+.doc-chat__chat-row > .v2-row:not(.is-selected):is(:active, [data-preview-state="active"]) { background-color: var(--pressed); color: var(--fg-1); }
 .doc-chat__chat-row > .v2-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* Owner ruling 2026-12-12: the open chat reads as a quiet fill and heavier name, not a ring; focus keeps its outline. */
 .doc-chat__chat-row > .v2-row.is-selected { box-shadow: none; color: var(--fg-1); }
@@ -223,7 +224,7 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
   .doc-chat__answer { gap: var(--space-3); }
   .doc-chat__answer > :is(ol, ul) > li + li { margin-block-start: var(--space-1); }
   .doc-chat__answer > :is(h1, h2, h3) { margin-block-start: var(--space-3); }
-  .doc-chat__context > .v2-pane-band, .doc-chat__context .v2-pane-body { padding-inline: var(--space-4); }
+  .doc-chat__context > .v2-pane-band, .doc-chat__context .v2-pane-body { padding-inline: var(--space-5); }
   .doc-chat__context .v2-pane-body { padding-block-start: var(--space-3); }
   .doc-chat__context > .v2-pane-band > .doc-chat__context-close { margin-inline-end: -9px; }
   .doc-chat__context-title { font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
@@ -392,7 +393,7 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 .doc-chat__tools small { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .doc-chat__tools small[data-over] { color: var(--danger-ink); }
 .doc-chat__pick { margin-inline-end: auto; }
-.doc-chat__tools > .doc-chat__icon:first-child { margin-inline-start: calc(var(--space-1) - (var(--touch) - 16px) / 2); }
+.doc-chat__tools > .doc-chat__icon:first-child { margin-inline-start: max(calc(-1 * var(--space-2) + 2px), calc(var(--space-1) - (var(--touch) - 16px) / 2)); }
 /* The model rides beside Send, so the choice is made where the question goes; a long name ellipses before it wraps. */
 .doc-chat__tools .doc-chat__model-trigger { flex: 0 1 auto; justify-content: flex-start; min-inline-size: 0; max-inline-size: 13rem; padding-inline: var(--space-2) var(--space-1); color: var(--fg-1); }
 .doc-chat__model-trigger > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
