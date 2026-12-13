@@ -480,7 +480,7 @@ const CheckIcon = ({ size, className }: { size: number; className?: string }) =>
 );
 
 // A row's mark for its kind and state; a list without owner columns marks a step by its state alone.
-export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: boolean }) {
+export function RowGlyph({ row, owner = true, tone }: { row: TimelineRow; owner?: boolean; tone?: Tone | undefined }) {
   if (row.kind === "step" && owner) {
     return (
       <span className="timeline-owner" role="img" aria-label={row.owner}>
@@ -490,7 +490,12 @@ export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: bool
   }
   const inner =
     row.kind === "date" ? (
-      <i className="timeline-glyph-diamond" data-phase={row.phase} data-state={row.state} />
+      <i
+        className="timeline-glyph-diamond"
+        data-phase={row.phase}
+        data-state={row.state}
+        data-tone={tone ? optTone(tone) : undefined}
+      />
     ) : row.state === "done" || row.state === "checked" ? (
       <CheckIcon size={14} className="timeline-glyph-check" />
     ) : (
@@ -1624,7 +1629,7 @@ export function Timeline({
                           data-quiet={quiet ? "" : undefined}
                         >
                           <div className="timeline-label">
-                            <RowGlyph row={row} />
+                            <RowGlyph row={row} tone={tone} />
                             {onOpen ? (
                               <button
                                 type="button"

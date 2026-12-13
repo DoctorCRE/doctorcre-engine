@@ -118,7 +118,12 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
           "ol",
           { class: "deal-client-portal-stops" },
           ...current.itinerary.stops.map(({ address, suite }) =>
-            el("li", {}, [address, suite].filter(Boolean).join(" · "), ...(address ? [" · ", directionsLinks(address)] : [])),
+            el(
+              "li",
+              {},
+              [address, suite].filter(Boolean).join(" · "),
+              ...(address ? [" · ", directionsLinks(address)] : []),
+            ),
           ),
         ),
         el(

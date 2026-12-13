@@ -339,6 +339,8 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   .deal-client-portal-actions { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
   .deal-client-portal-actions > .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .deal-client-portal-line [data-copy-client-link] { min-width: calc(14ch + 2 * var(--space-4)); }
+  #workspace-client-portal form[data-enroll] > label:has(> select) { flex: 1 1 100%; }
+  #workspace-client-portal form[data-enroll] > label:has(> select) > select { inline-size: 100%; }
 }
 /* A turned phone is too short for a pinned deal header; it scrolls away so the controls stay in reach. */
 @media (width < 1024px) and (height <= 500px) {

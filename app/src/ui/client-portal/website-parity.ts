@@ -70,9 +70,16 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
     const button = el(
       "button",
       { class: "btn", type: "button", "data-website-matches": "" },
-      "Confirm match and publish",
+      hasWebsite ? "Confirm match and publish" : "Publish imported website",
     );
     const status = el("p", { role: "status" });
+    const body = draft.properties.length
+      ? reviewProperty(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`)
+      : el(
+          "p",
+          { class: "deal-client-portal-none" },
+          `Imported revision ${draft.revision} has no listed properties yet.`,
+        );
     const section = el(
       "section",
       { class: "deal-client-portal", "aria-labelledby": "website-parity-heading" },
@@ -83,11 +90,11 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
         "p",
         {},
         hasWebsite
-          ? "Compare this revision with the legacy website above, then confirm it matches to publish in the client portal."
-          : "Review this imported revision before publishing it in the client portal.",
+          ? `Compare revision ${draft.revision} with the legacy website above, then confirm it matches to publish in the client portal.`
+          : `No published website yet. Review imported revision ${draft.revision} before publishing it in the client portal.`,
       ),
       "\n      ",
-      reviewProperty(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`),
+      body,
       "\n    ",
       button,
       "\n      ",

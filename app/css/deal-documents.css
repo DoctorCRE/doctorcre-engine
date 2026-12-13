@@ -663,6 +663,20 @@
     margin: 0;
   }
 
+  #workspace-documents .deal-freshness {
+    gap: var(--space-1);
+    color: var(--fg-3);
+  }
+
+  #workspace-documents .deal-freshness time {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    color: var(--fg-3);
+  }
+
   #workspace-documents > #detailReadStatus:not(:empty) {
     padding: var(--space-2) var(--space-3);
     border-block-end: 1px solid var(--line-1);

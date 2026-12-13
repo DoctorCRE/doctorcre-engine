@@ -101,6 +101,21 @@ function subscribeListPlan(change: () => void) {
   return () => media.removeEventListener("change", change);
 }
 
+function mobileDateRange(row: TimelineRow, start: string | null, day: string | null, today: string) {
+  if (start && day && start !== day && (row.kind === "todo" || row.kind === "step") && row.state === "done") {
+    const startText = dayText(start, today);
+    const endText = dayText(day, today);
+    const [sm, sd] = startText.split(" ");
+    const [em, ed] = endText.split(" ");
+    if (sm && sd && sm === em && ed && !startText.includes(",") && !endText.includes(",")) {
+      return `${sm} ${sd}–${ed}`;
+    }
+    return `${startText}–${endText}`;
+  }
+  const prefix = start && start !== day ? `From ${dayText(start, today)} · ` : "";
+  return `${prefix}${row.when ?? (start ? "No end date recorded" : "No date recorded")}`;
+}
+
 function PlanDateList({
   groups,
   today,
@@ -124,7 +139,7 @@ function PlanDateList({
       {items.map(({ row, start, day }) => (
         <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
           <button type="button" data-plan-item={row.id} aria-expanded={opened === row.id} onClick={() => open(row.id)}>
-            <RowGlyph row={row} owner={false} />
+            <RowGlyph row={row} owner={false} tone={row.kind === "date" ? dateTone(row, dayOf(today)) : undefined} />
             {row.name}
           </button>
           <div className="deal-plan-item-meta">
@@ -133,8 +148,7 @@ function PlanDateList({
               {row.kind === "step" && ` · ${row.owner}`}
             </span>
             <span data-tone={row.kind === "todo" && row.proofConflict ? "soon" : undefined}>
-              {start && start !== day && `From ${dayText(start, today)} · `}
-              {row.when ?? (start ? "No end date recorded" : "No date recorded")}
+              {mobileDateRange(row, start, day, today)}
             </span>
           </div>
           {opened === row.id && detail}
@@ -323,7 +337,20 @@ function PlanScreen(props: Inputs) {
           row.on >= today &&
           rows.some((item) => item.id === row.id)
         ) {
-          milestones.push({ group: span.phase, row: row.id, day: row.on, label: row.label });
+          milestones.push({
+            group: span.phase,
+            row: row.id,
+            day: row.on,
+            label: row.label,
+            tone: dateTone(
+              {
+                atRisk: row.at_risk,
+                day: row.on,
+                state: row.status === "proposed" ? "proposed" : "confirmed",
+              },
+              dayOf(today),
+            ),
+          });
         }
     }
     links.push(...forwardLinks(chartLinks(plan.arrows, plan.rows), rowsById));
