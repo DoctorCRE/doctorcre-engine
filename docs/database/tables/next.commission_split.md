@@ -9,18 +9,22 @@
 CREATE VIEW commission_split AS (
  WITH closed AS (
          SELECT d.id AS deal_id,
-            row_number() OVER (PARTITION BY d.owner_user_id ORDER BY closure.happened_at, d.id) AS number
-           FROM ((deal d
+            row_number() OVER (PARTITION BY d.owner_user_id ORDER BY COALESCE(((imported.closed_on)::timestamp without time zone AT TIME ZONE 'America/Chicago'::text), closure.happened_at), d.id) AS number
+           FROM (((deal d
+             LEFT JOIN imported_deal_board imported ON (((imported.deal_id = d.id) AND (imported.phase = 'invoiced'::text) AND (imported.outcome = 'won'::text) AND (imported.closed_on IS NOT NULL) AND (NOT (EXISTS ( SELECT
+                   FROM deal_phase_change
+                  WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase <> ALL (ARRAY['closed'::text, 'invoiced'::text])) AND (deal_phase_change.happened_at > COALESCE(imported.phase_at, '-infinity'::timestamp with time zone)))))))))
              LEFT JOIN LATERAL ( SELECT deal_phase_change.happened_at
                    FROM deal_phase_change
                   WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase <> 'closed'::text))
                   ORDER BY deal_phase_change.happened_at DESC
                  LIMIT 1) last_nonclosed ON (true))
-             CROSS JOIN LATERAL ( SELECT deal_phase_change.happened_at
+             LEFT JOIN LATERAL ( SELECT deal_phase_change.happened_at
                    FROM deal_phase_change
                   WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase = 'closed'::text) AND ((last_nonclosed.happened_at IS NULL) OR (deal_phase_change.happened_at > last_nonclosed.happened_at)))
                   ORDER BY deal_phase_change.happened_at
-                 LIMIT 1) closure)
+                 LIMIT 1) closure ON (true))
+          WHERE ((imported.closed_on IS NOT NULL) OR (closure.happened_at IS NOT NULL))
         ), users AS (
          SELECT m_1.deal_id,
             d.owner_user_id,
@@ -91,16 +95,17 @@ CREATE VIEW commission_split AS (
 
 ## Referenced Tables
 
-| Name                                                | Columns | Comment | Type       |
-| --------------------------------------------------- | ------- | ------- | ---------- |
-| [next.deal](next.deal.md)                           | 20      |         | BASE TABLE |
-| [LATERAL](LATERAL.md)                               | 0       |         |            |
-| [next.deal_phase_change](next.deal_phase_change.md) | 12      |         | BASE TABLE |
-| [next.commission_tier](next.commission_tier.md)     | 8       |         | BASE TABLE |
-| [next.commission_share](next.commission_share.md)   | 10      |         | BASE TABLE |
-| [next.commission](next.commission.md)               | 9       |         | BASE TABLE |
-| [users](users.md)                                   | 0       |         |            |
-| [parts](parts.md)                                   | 0       |         |            |
+| Name                                                    | Columns | Comment | Type       |
+| ------------------------------------------------------- | ------- | ------- | ---------- |
+| [next.deal](next.deal.md)                               | 20      |         | BASE TABLE |
+| [LATERAL](LATERAL.md)                                   | 0       |         |            |
+| [next.imported_deal_board](next.imported_deal_board.md) | 7       |         | BASE TABLE |
+| [next.deal_phase_change](next.deal_phase_change.md)     | 12      |         | BASE TABLE |
+| [next.commission_tier](next.commission_tier.md)         | 8       |         | BASE TABLE |
+| [next.commission_share](next.commission_share.md)       | 10      |         | BASE TABLE |
+| [next.commission](next.commission.md)                   | 9       |         | BASE TABLE |
+| [users](users.md)                                       | 0       |         |            |
+| [parts](parts.md)                                       | 0       |         |            |
 
 ---
 
