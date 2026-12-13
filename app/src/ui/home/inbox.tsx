@@ -29,7 +29,7 @@ import {
   type Suggestion,
   saveEngineReview,
 } from "./engine-review.ts";
-import { object } from "./record.ts";
+import { isRecord } from "./record.ts";
 import type { ScheduleState } from "./reply-schedule.ts";
 import {
   type ReviewRequest as LegacyReviewRequest,
@@ -39,7 +39,9 @@ import {
 } from "./review.ts";
 import { completeAction, type TaskReceipt as LegacyReceipt, parseActionReceipt } from "./task-done.ts";
 
-export { object };
+export function object(value: unknown): value is Record<string, unknown> {
+  return isRecord(value);
+}
 
 type WaitingIdentity = Readonly<
   {

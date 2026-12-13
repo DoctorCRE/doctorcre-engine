@@ -1,5 +1,5 @@
 import { type SendOutcome, sendOutcome } from "../send-outcome.ts";
-import { object } from "./record.ts";
+import { isRecord } from "./record.ts";
 
 const string = (value: unknown) => (typeof value === "string" ? value : null);
 
@@ -20,7 +20,7 @@ export type EmailThread = {
 export function emailThread(value: Record<string, unknown>): EmailThread {
   const messages = Array.isArray(value.thread)
     ? value.thread.flatMap((message: unknown) => {
-        if (!object(message)) return [];
+        if (!isRecord(message)) return [];
         const { activity_id: id, happened_at: occurredAt, body, sender_name } = message;
         if (
           typeof id !== "string" ||
@@ -45,6 +45,6 @@ export function emailThread(value: Record<string, unknown>): EmailThread {
     : [];
   return {
     messages,
-    subject: messages.length && object(value.source_activity) ? string(value.source_activity.subject) : null,
+    subject: messages.length && isRecord(value.source_activity) ? string(value.source_activity.subject) : null,
   };
 }
