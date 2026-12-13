@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import { transformSync } from "esbuild";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { HomeContact, HomeQuietFollowUp } from "../../../../shared/home.ts";
+import { homeReminder } from "../../../test/fixtures/home-reminder.ts";
+
+const uiSource = new URL("../", import.meta.url).href;
+const hook = registerHooks({
+  load(url, context, next) {
+    if (!url.startsWith(uiSource) || !url.endsWith(".tsx")) return next(url, context);
+    return {
+      format: "module",
+      source: transformSync(readFileSync(new URL(url), "utf8"), { loader: "tsx", jsx: "automatic" }).code,
+      shortCircuit: true,
+    };
+  },
+});
+const { parseEngineDashboardCard } = await import("./inbox.tsx");
+const { moveGroups, paneHeader, queueMoves } = await import("./move-queue.ts");
+const { dashboardCards } = await import("./sections.tsx");
+const { OutreachDraft } = await import("./outreach-draft.tsx");
+test.after(() => hook.deregister());
+
+const today = "2026-12-13";
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const deal = { id: uuid(90), name: "Example Dental Lease" };
+const card = (fields: Record<string, unknown>) => parseEngineDashboardCard({ ...homeReminder, ...fields }, {});
+const step = (n: number, fields: Record<string, unknown> = {}) =>
+  card({
+    item_id: `next_action:${uuid(n)}`,
+    card_id: `next_action:${uuid(n)}`,
+    source_id: uuid(n),
+    action_id: uuid(n),
+    merged_source_ids: [uuid(n)],
+    due_on: today,
+    ...fields,
+  });
+const review = (n: number, fields: Record<string, unknown>) =>
+  card({
+    item_id: `suggestion:${uuid(n)}`,
+    card_id: `email:${n}`,
+    source_type: "email_proposal",
+    source_id: uuid(n),
+    kind_label: "Suggestion",
+    action_id: null,
+    action_version: null,
+    deal_id: null,
+    due_on: null,
+    open_url: null,
+    merged_source_ids: [uuid(n)],
+    primary_action: "Choose deal",
+    why: "Pat Example sent the lease.",
+    suggestions: [{ id: uuid(n), kind: "possible_new_deal" }],
+    ...fields,
+  });
+const quiet = (fields: Partial<HomeQuietFollowUp>): HomeQuietFollowUp => ({
+  subject_type: "vendor",
+  subject_id: "sample-vendor",
+  party_id: uuid(80),
+  name: "Example Surveyors",
+  owner: "joe",
+  last_contact_on: null,
+  last_contact_kind: null,
+  last_contact_summary: null,
+  days_overdue: 4,
+  due_on: "2026-12-09",
+  open_url: "/relationships?node=party:sample",
+  ...fields,
+});
+const moves = (
+  tiles: Partial<Record<"reminders" | "inbox" | "waiting", ReturnType<typeof card>[]>>,
+  quiets: HomeQuietFollowUp[] = [],
+) =>
+  queueMoves(
+    { reminders: tiles.reminders ?? [], inbox: tiles.inbox ?? [], waiting: tiles.waiting ?? [] },
+    [],
+    [],
+    quiets,
+    today,
+    "Dell",
+  );
+
+test("Home is one feed: snoozed and held work stays off it, while work in motion and nudges join it", () => {
+  const snoozed = step(2, { section: "snoozed", disposition: "snoozed", snoozed_until: "2026-12-20T15:00:00Z" });
+  const held = step(3, { section: "held", hold_until: "2026-12-20T15:00:00Z" });
+  const sending = step(4, { section: "working" });
+  const feed = moves({ reminders: [step(1)], waiting: [snoozed, held, sending] }, [
+    quiet({}),
+    quiet({ subject_type: "lead", subject_id: "sample-lead", name: "Example Lead" }),
+  ]);
+  assert.deepEqual(moveGroups, ["Overdue", "Today", "This week"]);
+  assert.deepEqual(
+    feed.map(({ id, group }) => [id, group]),
+    [
+      [`next_action:${uuid(1)}`, "Today"],
+      [`next_action:${uuid(4)}`, "Today"],
+      ["quiet:vendor:sample-vendor", "Today"],
+      ["quiet:lead:sample-lead", "Today"],
+    ],
+  );
+  assert.equal(feed[1]?.status, "hold");
+
+  // A snooze that has come due returns once, wherever the card was read.
+  const returned = step(2);
+  const once = moves({ reminders: [returned], waiting: [] });
+  assert.equal(once.filter(({ id }) => id === `next_action:${uuid(2)}`).length, 1);
+  const rebuilt = dashboardCards([snoozed], today);
+  assert.deepEqual(moves(rebuilt), [], "a reconstructed feed keeps the snooze off Home too");
+});
+
+test("Each move leads with its domain and adds the waiting action", () => {
+  const vendorDraft = card({
+    item_id: `reply_draft:${uuid(10)}`,
+    card_id: "email:10",
+    source_type: "email_proposal",
+    source_id: uuid(10),
+    kind_label: "Reply draft",
+    action_id: null,
+    action_version: null,
+    deal_id: null,
+    open_url: null,
+    reply_draft_id: uuid(10),
+    reply_draft_status: "pending",
+    primary_action: "Review reply",
+    merged_source_ids: [uuid(10)],
+    display_deal: deal,
+  });
+  const filedFiling = review(11, {
+    display_deal: deal,
+    fallback_reply_draft: { id: uuid(12), version: "2", status: "failed", failure_reason: "attachment_missing" },
+  });
+  const unresolvedFiling = review(13, {});
+  const lead = review(14, { suggestions: [{ id: uuid(14), kind: "email_lead" }], primary_action: "Review lead" });
+  const callFollowUp = step(15, { source_type: "capture_post_call_action", kind_label: "Call follow-up" });
+  const partyTask = step(16, { deal_id: null, display_deal: deal, context_label: "Example Practice" });
+  const feed = moves(
+    { reminders: [callFollowUp, partyTask], inbox: [vendorDraft, filedFiling, unresolvedFiling, lead] },
+    [
+      quiet({ subject_id: "cold" }),
+      quiet({ subject_id: "touched", last_contact_on: "2026-08-01" }),
+      quiet({ subject_id: "established", established: true }),
+    ],
+  );
+  const byId = new Map(feed.map((move) => [move.id, move]));
+  assert.deepEqual(
+    feed.map(({ id, category }) => [id, category]),
+    [
+      [`next_action:${uuid(15)}`, "Deal · Call follow-up"],
+      [`next_action:${uuid(16)}`, "Deal"],
+      ["email:10", "Deal · Draft ready"],
+      ["email:11", "Deal · File email"],
+      ["email:13", "Email · File email"],
+      ["email:14", "Lead · Review"],
+      ["quiet:vendor:cold", "Vendor Outreach"],
+      ["quiet:vendor:touched", "Vendor Nurture"],
+      ["quiet:vendor:established", "Vendor Nurture"],
+    ],
+  );
+  const draft = byId.get("email:10");
+  assert.ok(draft?.kind === "item");
+  assert.equal(draft.item.deal_id, null, "the reply still saves against the original draft");
+  assert.equal("reply_draft_id" in draft.item && draft.item.reply_draft_id, uuid(10));
+  assert.equal(byId.get("email:11")?.status, "danger", "the failed reply stays visible on its filing card");
+});
+
+test("Overdue confirmed dates join Overdue with their days late", () => {
+  const feed = queueMoves(
+    { reminders: [], inbox: [], waiting: [] },
+    [
+      { id: "late", dealId: deal.id, dealName: deal.name, kind: "Option notice", day: "2026-12-10" },
+      { id: "soon", dealId: deal.id, dealName: deal.name, kind: "Lease end", day: "2026-12-15" },
+    ],
+    [],
+    [],
+    today,
+    "Dell",
+  );
+  assert.deepEqual(
+    feed.map(({ id, group, due, status }) => [id, group, due, status]),
+    [
+      ["date:late", "Overdue", "3 days late", "danger"],
+      ["date:soon", "This week", "Tue", "warn"],
+    ],
+  );
+});
+
+test("A contact pane's header names the record the row title describes", () => {
+  const contact: HomeContact = {
+    name: "Pat Example",
+    kind: "person",
+    company: "Example Surveyors",
+    vertical: null,
+    location: "Tampa, FL",
+    email: null,
+  };
+  const [nudge] = moves({}, [quiet({ contact })]);
+  assert.ok(nudge);
+  assert.equal(nudge.record, null);
+  assert.equal(nudge.title, "Pat Example · Example Surveyors · Tampa, FL");
+  assert.equal(paneHeader(nudge), "Example Surveyors");
+});
+
+test("An outreach draft says what a contact does without calling a job title a field of work", () => {
+  const person: HomeContact = {
+    name: "Pat Example",
+    kind: "person",
+    company: "Example Dental",
+    title: "Office Manager",
+    vertical: null,
+    location: null,
+    email: null,
+  };
+  const message = (contact: HomeContact) => {
+    const [move] = moves({}, [quiet({ contact, last_contact_on: "2026-08-01" })]);
+    assert.ok(move);
+    return renderToStaticMarkup(createElement(OutreachDraft, { move, actor: "joe" }));
+  };
+  assert.match(message(person), /your work as Office Manager at Example Dental\./);
+  assert.match(message({ ...person, company: null }), /your work as Office Manager\./);
+  assert.match(message({ ...person, title: null }), /your work at Example Dental\./);
+  assert.match(message({ ...person, vertical: "Orthodontics" }), /your work in Orthodontics at Example Dental\./);
+  for (const contact of [person, { ...person, company: null }])
+    assert.doesNotMatch(message(contact), /your work in Office Manager/);
+});

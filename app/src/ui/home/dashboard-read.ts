@@ -107,13 +107,15 @@ function homeContact(value: unknown): HomeContact | null {
     !textOrNull(value.company) ||
     !textOrNull(value.vertical) ||
     !textOrNull(value.location) ||
-    !textOrNull(value.email)
+    !textOrNull(value.email) ||
+    !(value.title === undefined || textOrNull(value.title))
   )
     return null;
   return {
     name: value.name,
     kind: value.kind,
     company: value.company,
+    ...(value.title !== undefined && { title: value.title }),
     vertical: value.vertical,
     location: value.location,
     email: value.email,
@@ -126,6 +128,7 @@ const categories: readonly HomeTaskCategory[] = [
   "Deals",
   "Leads",
   "Clients",
+  "Buildings",
   "Marketing",
   "Knowledge",
 ];
@@ -156,6 +159,7 @@ function quietFollowUp(row: unknown): HomeQuietFollowUp | null {
     name: row.name,
     ...(row.contact !== undefined && { contact: homeContact(row.contact) }),
     owner: row.owner,
+    ...(row.established === true && { established: true }),
     last_contact_on: row.last_contact_on,
     last_contact_kind: contactKinds.find((kind) => kind === row.last_contact_kind) ?? null,
     last_contact_summary: row.last_contact_summary,

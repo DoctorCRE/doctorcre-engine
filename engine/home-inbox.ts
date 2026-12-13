@@ -24,6 +24,7 @@ import {
 	releasedAttentionRows,
 } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
+import { homeDisplayDeal } from "./home-deal-context.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
@@ -80,6 +81,7 @@ const QUIET_LIMIT = 10;
 
 interface Step extends HomeStep, HomeStepTarget {
 	party_role?: string | null;
+	vendor_warm?: boolean;
 	id: string;
 	party_id: string | null;
 	prospect: boolean;
@@ -150,7 +152,21 @@ function stepSelect(
 	return sql`
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
-			${view === "home-inbox.v6" ? sql`target.party_role,` : sql``}
+			case when s.party_id is not null then ${homeDisplayDeal({
+				source: sql`coalesce(s.call_activity_id, accepted.activity_id)`,
+				party: sql.ref("s.party_id"),
+			})} end as display_deal,
+			${
+				view === "home-inbox.v6"
+					? sql`target.party_role,
+			coalesce(s.party_id in (
+				select link.party_id from activity_about link join activity a on a.id = link.activity_id
+				where a.kind in ('email', 'call', 'meeting')
+				union all
+				select r.party_id from party_role r where r.role = 'vendor' and r.relationship_level >= 2
+			), false) as vendor_warm,`
+					: sql``
+			}
 			s.due_on, s.repeat_cadence, items.step_items, s.created_at,
 			case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
 				and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
@@ -181,6 +197,7 @@ function stepSelect(
 				? sql`left join (
 			select party_id, min(role) as party_role from party_role
 			where party_id in (select party_id from visible_steps)
+				and role in (select slug from role where category_of is null)
 			group by party_id having count(*) = 1
 		) target on target.party_id = s.party_id`
 				: sql``
@@ -347,6 +364,7 @@ function stepCard(
 		base_version,
 		...copy,
 		...(task_category && { task_category, contact: null }),
+		...(step.display_deal && { display_deal: step.display_deal }),
 		primary_action: done ? "Open" : "Mark done",
 		activity_at: iso(step.activity_at),
 		completed_at,

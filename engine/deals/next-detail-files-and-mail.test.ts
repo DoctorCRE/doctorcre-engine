@@ -852,7 +852,7 @@ test("an unsummarized filing uses the sender address in the Home and deal titles
 		(item) =>
 			isArguments(item.source_activity) && item.source_activity.id === id(62),
 	);
-	assert.equal(card?.title, "File pat@example.test's email");
+	assert.equal(card?.title, "File pat@example.test's email — Suite question");
 	const page = await detail(alex, otherDealId);
 	assert.ok("email_follow_ups" in page && Array.isArray(page.email_follow_ups));
 	assert.deepEqual(

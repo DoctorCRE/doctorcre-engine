@@ -5,6 +5,7 @@ import {
 	type Transaction,
 } from "kysely";
 import { jsonObjectFrom } from "kysely/helpers/postgres";
+import type { HomeDisplayDeal } from "../shared/home.ts";
 import { callFollowUpFor } from "./activity/call-recorder.ts";
 import {
 	filingChoices,
@@ -18,6 +19,7 @@ import {
 	attentionReleaseAllows,
 	type ReleasedAttentionItem,
 } from "./attention-sweeps.ts";
+import { homeDisplayDeal } from "./home-deal-context.ts";
 import {
 	decisionPosition,
 	decisionSource,
@@ -31,6 +33,7 @@ import {
 import {
 	currentEmailSummary,
 	emailSuggestionTitle,
+	filingEmailTitle,
 	savedEmailAction,
 	savedEmailTitle,
 } from "./home-email-title.ts";
@@ -60,6 +63,7 @@ type ReviewRow = {
 type DraftStatus = "pending" | "approved" | "failed" | "sent";
 
 type EmailContext = {
+	display_deal: HomeDisplayDeal | null;
 	email_sender: string | null;
 	email_at: string | null;
 	email_summary: string | null;
@@ -628,9 +632,14 @@ const cardSummary = (activityId: string) =>
 const draftOrder = sql`sent_confirmed, activity_at desc, id`;
 const suggestionOrder = sql`activity_at desc, id`;
 
+const cardDeal = (reference: string) => (field: string) =>
+	sql<string | null>`(${sql.ref(reference)}->>${field})::uuid`;
+
 function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
 	return sql<Draft>`
-		select card.*, ${summaryFields} from draft_cards card
+		select card.*, ${summaryFields},
+			${homeDisplayDeal({ source: sql.ref("card.email_activity_id") })} as display_deal
+		from draft_cards card
 		${cardSummary("card.email_activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
 		order by ${draftOrder} limit ${limit}
@@ -638,8 +647,16 @@ function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
 }
 
 function suggestionCards(limit: number | null, filter?: RawBuilder<boolean>) {
+	const target = cardDeal("card.reference");
 	return sql<Suggestion>`
-		select card.*, ${summaryFields} from suggestion_cards card
+		select card.*, ${summaryFields},
+			${homeDisplayDeal({
+				explicit: target("deal_id"),
+				building: target("property_id"),
+				source: sql.ref("card.activity_id"),
+				party: target("party_id"),
+			})} as display_deal
+		from suggestion_cards card
 		${cardSummary("card.activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
 		order by ${suggestionOrder} limit ${limit}
@@ -878,6 +895,19 @@ const emailActions = {
 	log_call: "Review call note",
 } as const;
 
+function suggestionCardTitle(
+	suggestion: Suggestion & ReviewMark,
+	filingReview: boolean,
+) {
+	if (filingReview) return filingEmailTitle({ ...suggestion, review: true });
+	const saved = savedEmailTitle(suggestion.email_action_title);
+	if (saved) return saved;
+	return suggestion.kind === "file_to_deal" ||
+		suggestion.kind === "possible_new_deal"
+		? filingEmailTitle({ ...suggestion, review: false })
+		: emailSuggestionTitle(suggestion);
+}
+
 function emailSuggestionText(
 	suggestion: Suggestion & ReviewMark,
 	activity: HomeActivity,
@@ -911,7 +941,7 @@ function emailSuggestionText(
 	const count = suggestion.suggestions.length;
 	const filingReview = choices.length > 0;
 	return {
-		title: filingReview ? filingReviewTitle : emailSuggestionTitle(suggestion),
+		title: suggestionCardTitle(suggestion, filingReview),
 		why: homeWhy(
 			request,
 			receivedEmail(suggestion, request, activity),
@@ -1110,6 +1140,7 @@ export async function readHomeReviewCards(
 			}),
 			kind_label: "Reply draft",
 			deal_id: null,
+			...(draft.display_deal && { display_deal: draft.display_deal }),
 			due_on: dashboard && !draft.suggestions ? null : draft.due_on,
 			merged_source_ids: [
 				draft.id,
@@ -1160,6 +1191,9 @@ export async function readHomeReviewCards(
 					: emailSuggestionText(suggestion, activity)),
 				kind_label: call ? "Call" : "Suggestion",
 				deal_id: null,
+				...(suggestion.display_deal && {
+					display_deal: suggestion.display_deal,
+				}),
 				due_on: suggestion.due_on,
 				proposal_id: suggestion.id,
 				ball_user_id: suggestion.ball_user_id,

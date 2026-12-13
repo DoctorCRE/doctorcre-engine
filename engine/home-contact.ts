@@ -9,12 +9,12 @@ export function homeContact(
 		select jsonb_build_object(
 			'name', btrim(person.name), 'kind', person.kind, 'email', email.address,
 			'company', nullif(btrim(firm.name), ''),
+			'title', nullif(btrim(firm.title), ''),
 			'vertical', coalesce(
 				(select v.vertical from vendor_vertical v where v.party_id in (person.id, firm.id)
 					order by (v.party_id = person.id) desc, v.vertical limit 1),
 				(select min(s.label) from party_specialty ps join specialty s on s.slug = ps.specialty
-					where ps.person_id = person.id),
-				nullif(btrim(firm.title), '')),
+					where ps.person_id = person.id)),
 			'location', nullif(concat_ws(', ', coalesce(person.city, firm.city), county.state), '')
 		)
 		from party person

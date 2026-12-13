@@ -16,6 +16,8 @@ export interface BentoInboxItem {
   readonly fallback_reply_draft?: unknown;
   readonly send_outcome?: unknown;
   readonly filingEmail?: true;
+  readonly suggestions?: unknown;
+  readonly filing_choices?: unknown;
 }
 
 const fullCentralDate = new Intl.DateTimeFormat("en-US", {
@@ -57,33 +59,39 @@ function hasFailedOutcome(item: BentoInboxItem): boolean {
   return isRecord(fallback.send_outcome) && fallback.send_outcome.outcome === "failed";
 }
 
+/** A card is a reply only when it carries its own draft; an older draft beside a suggestion reports delivery, not the action. */
 export function isReplyQueueItem(item: BentoInboxItem): boolean {
   if (item.partnerAsk) return false;
   if (item.kind_label === "Reply draft") return true;
-  if (typeof item.reply_draft_id === "string" && item.reply_draft_id.trim() !== "" && item.source_version !== "") {
-    return true;
-  }
-  return fallbackReplyDraft(item) !== null;
+  return typeof item.reply_draft_id === "string" && item.reply_draft_id.trim() !== "" && item.source_version !== "";
+}
+
+/** The kind of the decision a review card leads with. */
+export function leadSuggestionKind(item: object): string | null {
+  const suggestions = "suggestions" in item ? item.suggestions : null;
+  const [first]: unknown[] = Array.isArray(suggestions) ? suggestions : [];
+  return isRecord(first) && typeof first.kind === "string" ? first.kind : null;
 }
 
 export function queueTagForItem(item: BentoInboxItem, partner: string): QueueTag {
   if (item.partnerAsk) {
     return { label: `From ${partner}`, tone: "partner" };
   }
+  const failed = item.source_state === "failed" || hasFailedOutcome(item);
   if (isReplyQueueItem(item)) {
-    if (item.source_state === "failed" || hasFailedOutcome(item)) {
-      return { label: "Reply", tone: "danger" };
-    }
-    return { label: "Draft ready", tone: "reply" };
+    return failed ? { label: "Reply", tone: "danger" } : { label: "Draft ready", tone: "reply" };
   }
   if (isFilingItem(item)) {
-    return { label: "File email", tone: "file" };
+    return { label: "File email", tone: failed ? "danger" : "file" };
   }
-  return { label: "Doc", tone: "doc" };
+  return { label: "Review", tone: failed ? "danger" : "doc" };
 }
 
+const filingKinds: readonly (string | null)[] = ["file_to_deal", "possible_new_deal"];
 const isFilingItem = (item: BentoInboxItem) =>
-  Boolean(item.filingEmail) || /\bfile\b|confirm deal|choose the deal|choose vendor/i.test(item.title);
+  Boolean(item.filingEmail) ||
+  (Array.isArray(item.filing_choices) && item.filing_choices.length > 0) ||
+  filingKinds.includes(leadSuggestionKind(item));
 
 /** Home's first column holds replies, emails to file and Doc's proposals from an email; every other item belongs to the second. */
 export function isEmailItem(item: BentoInboxItem): boolean {

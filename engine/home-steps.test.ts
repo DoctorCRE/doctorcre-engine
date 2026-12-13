@@ -456,6 +456,7 @@ test("Home reminders reload saved progress for the exact legacy step and bullet"
 const untyped = {
 	deal_id: null,
 	building_deal_id: null,
+	property_id: null,
 	party_id: null,
 	has_vendor_role: false,
 	prospect: false,
@@ -465,7 +466,14 @@ const untyped = {
 
 test("Home keeps deal actions in Deals regardless of wording and references", () => {
 	const deal = randomUUID();
-	for (const target of [{ deal_id: deal }, { building_deal_id: deal }]) {
+	for (const target of [
+		{ deal_id: deal },
+		{ building_deal_id: deal },
+		{
+			party_id: randomUUID(),
+			display_deal: { id: deal, name: "Example Deal" },
+		},
+	]) {
 		for (const what of ["Do not start vendor hunt", "Send the parking study"]) {
 			const step = { ...untyped, ...target, what };
 			assert.equal(homeTaskCategory(step), "Deals", what);
@@ -500,10 +508,24 @@ test("Party roles distinguish leads and clients without guessing from prose", ()
 			homeTaskCategory({ ...step, party_role: "client" }),
 			"Clients",
 		);
-		assert.equal(homeTaskCategory({ ...step, has_vendor_role: true }), "Task");
+		assert.equal(
+			homeTaskCategory({ ...step, has_vendor_role: true }),
+			"Vendor Hunt",
+		);
 		assert.equal(
 			homeTaskCategory({ ...step, has_vendor_role: true, prospect: true }),
-			"Task",
+			"Vendor Hunt",
+		);
+		assert.equal(
+			homeTaskCategory({ ...step, has_vendor_role: true, vendor_warm: true }),
+			"Vendor Nurture",
 		);
 	}
+});
+
+test("A building step without one open deal reads as building work", () => {
+	assert.equal(
+		homeTaskCategory({ ...untyped, property_id: randomUUID() }),
+		"Buildings",
+	);
 });

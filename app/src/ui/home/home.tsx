@@ -86,6 +86,7 @@ import {
   type MoveFilter,
   moveGroups,
   moveMatches,
+  paneHeader,
   type QueueMove,
   queueMoves,
   type WarmReplyMove,
@@ -555,22 +556,37 @@ function moveFacts(
   const why =
     item &&
     (snoozeLabel(item) || holdLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
-  const dealFact = item?.deal_id || move.kind === "date";
-  return [
+  const facts: { label: string; value: string | null | undefined; late?: boolean }[] = [
     { label: move.contact ? "Why reach out" : "Why now", value: item?.taskWhy ?? (why === move.title ? null : why) },
     { label: "Next step", value: move.contact && item?.title !== move.title ? item?.title : null },
-    { label: "Waiting", value: move.group === "Waiting" && item?.taskWhy && why !== item.taskWhy ? why : null },
-    { label: dealFact ? "Deal" : "Record", value: dealFact && move.record === headerRecord ? null : move.record },
+    { label: "Waiting", value: move.status === "hold" && item?.taskWhy && why !== item.taskWhy ? why : null },
+    ...recordFacts(move, headerRecord),
     {
       label: move.kind === "date" ? "Date" : "Due",
       value: [when, relative].filter(Boolean).join(" · "),
       late: move.group === "Overdue",
     },
-  ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
+  ];
+  return facts.flatMap(({ label, value, late }) =>
+    value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : [],
+  );
+}
+
+/** A move's record, read as its deal when it has one, and the resolved deal beside a contact's record. */
+function recordFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, headerRecord: string | null) {
+  const item = move.kind === "item" ? move.item : null;
+  if (item?.deal_id || move.kind === "date")
+    return [{ label: "Deal", value: move.record === headerRecord ? null : move.record }];
+  const deal = item?.display_deal?.name;
+  return [
+    { label: "Record", value: move.record },
+    { label: "Deal", value: deal === headerRecord ? null : deal },
+  ];
 }
 
 function moveDealId(move: HomeMove) {
-  return move.kind === "date" ? move.date.dealId : move.kind === "item" ? move.item.deal_id : null;
+  if (move.kind === "date") return move.date.dealId;
+  return move.kind === "item" ? (move.item.deal_id ?? move.item.display_deal?.id ?? null) : null;
 }
 
 function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
@@ -618,7 +634,7 @@ function WarmReplyFocus({
   const content = (
     <>
       <header className="v2-pane-band v2-pane-band--controls">
-        {move.record && <span className="home-focus-context">{move.record}</span>}
+        <span className="home-focus-context">{paneHeader(move)}</span>
         {phone && (
           <button className="v2-btn v2-btn--quiet" type="button" onClick={close} aria-label="Close">
             Close
@@ -706,7 +722,6 @@ function Inbox({
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const sheetOpener = useRef<HTMLElement | null>(null);
   const focusDetails = useRef(false);
-  const [waitingOpen, setWaitingOpen] = useState(false);
   useEffect(() => {
     const layout = matchMedia(TOUCH_LAYOUT);
     const update = () => {
@@ -866,7 +881,7 @@ function Inbox({
         partner,
         snapshotPreps(snapshot),
         snapshotWarmReplies(snapshot),
-      ).filter((move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"));
+      ).filter((move) => moveMatches(move, filter));
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
       );
@@ -1432,14 +1447,8 @@ function Inbox({
     snapshotWarmReplies(query.data),
   );
   const filteredMoves = moves.filter((move) => moveMatches(move, filter));
-  const visibleMoves = filteredMoves.filter((move) => waitingOpen || move.group !== "Waiting");
-  const emptyText = filteredMoves.length
-    ? "Open Waiting to review deferred moves."
-    : filter === "email"
-      ? "No open email moves"
-      : filter === "tasks"
-        ? "No open tasks"
-        : "No open moves";
+  const visibleMoves = filteredMoves;
+  const emptyText = filter === "email" ? "No open email moves" : filter === "tasks" ? "No open tasks" : "No open moves";
   const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
   const queue = redesigned
     ? visibleMoves.flatMap((move) => (move.kind === "item" ? [move.item] : []))
@@ -1499,7 +1508,6 @@ function Inbox({
     (item: InboxItem, opener: HTMLElement | null) => {
       if (redesigned) {
         setMoveId(cardKey(item));
-        if (tileOf(item) === "waiting") setWaitingOpen(true);
         if (phone) {
           sheetOpener.current = opener;
           setSheetOpen(true);
@@ -1853,7 +1861,6 @@ function Inbox({
           }
           if (keepOpen) {
             setReviewing((open) => (open && cardKey(open) === cardKey(current) ? current : open));
-            if (redesigned && tileOf(current) === "waiting") setWaitingOpen(true);
           }
           if (receipt)
             confirmSave(savedMessage(SAVED.complete, [current]), { action: "reopen", items: [current], receipt });
@@ -2513,16 +2520,7 @@ function Inbox({
                     {group} <span className="v2-count">{rows.length}</span>
                   </>
                 );
-                return group === "Waiting" ? (
-                  <details
-                    key={group}
-                    open={waitingOpen}
-                    onToggle={(event) => setWaitingOpen(event.currentTarget.open)}
-                  >
-                    <summary className="home-group-heading">{heading}</summary>
-                    {rows.map(renderMove)}
-                  </details>
-                ) : (
+                return (
                   <section key={group} className="home-move-group">
                     <h3 className="home-group-heading">{heading}</h3>
                     {rows.map(renderMove)}
