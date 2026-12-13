@@ -827,7 +827,9 @@ function phaseJumpHtml(columns) {
       el("span", { "class": "deals-jump-pill" },
         el("span", null, column.slug === 'pending' ? 'Prospects' : column.label),
         el("span", { "class": "v2-count" }, column.deals.length)))),
-    el("span", { "class": "deals-phase-jump-more", "aria-hidden": "true" }, icon("right")));
+    el("span", { "class": "deals-phase-jump-more", "aria-hidden": "true" },
+      svg("svg", { "class": "v2-icon", viewBox: "0 0 16 16", width: 14, height: 14, "aria-hidden": "true" },
+        svg("path", { d: "M6 3.5L10.5 8L6 12.5", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }))));
 }
 
 function boardControlsState() {
