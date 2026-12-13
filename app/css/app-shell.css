@@ -529,9 +529,10 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-calendar-day { stroke-width: 1.3; }
 .app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; gap: var(--space-2); padding-inline: 10px var(--space-2); }
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
+.app-shell-tools .quick-add-trigger { inline-size: var(--touch); block-size: var(--touch); }
 .app-shell-tools .quick-add-trigger > svg { inline-size: 18px; block-size: 18px; }
-.app-shell-tools .quick-add-trigger:is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 9%, transparent); color: var(--fg-1); }
-.app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: var(--pressed); color: var(--fg-1); transform: scale(var(--press-scale)); }
+.app-shell-tools .quick-add-trigger:is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); color: var(--fg-1); }
+.app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 18%, transparent); color: var(--fg-1); transform: scale(0.94); }
 @media (prefers-reduced-motion: reduce) { .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; } }
 :root[data-motion="reduced"] .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; }
 .app-shell-search kbd { margin-inline-start: auto; display: flex; align-items: center; gap: 2px; font: inherit; font-size: var(--font-size-small); color: var(--fg-3); }
@@ -567,7 +568,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-avatar[aria-expanded="true"] > svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .app-shell-avatar > svg { transition: none; } }
 :root[data-motion="reduced"] .app-shell-avatar > svg { transition: none; }
-@keyframes app-shell-menu-rise { from { transform: translateY(var(--menu-rise)); } }
+@keyframes app-shell-menu-rise { from { transform: translateY(var(--menu-rise)) scale(.98); } }
 /* Anchored above the account row, inside the sidebar edge. */
 .app-shell-account-menu {
   --menu-rise: 4px;
@@ -579,7 +580,8 @@ body.has-app-layout, html[data-first-paint] body {
   max-inline-size: calc(100vw - var(--space-4));
   gap: 2px;
   box-sizing: border-box;
-  animation: app-shell-menu-rise var(--duration-menu) var(--ease-out), v2-fade var(--duration-fade) linear;
+  transform-origin: bottom left;
+  animation: app-shell-menu-rise var(--duration-menu) var(--ease-out), v2-fade 30ms ease-out;
 }
 :root:not([data-theme="light"]) .app-shell-account-menu { --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); box-shadow: var(--shadow), 0 0 0 1px var(--line-2); }
 .app-shell-account-menu[hidden], .app-shell-account-menu [hidden] { display: none; }
@@ -594,13 +596,13 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-account-menu :is(.app-shell-call-availability, .app-shell-workspace-group, #accountSignOut)::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
 .app-shell-call-availability .v2-menu-item { white-space: nowrap; }
 #callModeButton > span[aria-hidden="true"] { flex: none; inline-size: 16px; text-align: center; }
-.app-shell-recorder-status { margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); }
+.app-shell-recorder-status { margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); }
 /* Items without an icon start their label on the same line as the labels after an icon. */
 .app-shell-account-menu .v2-menu-item:not(:has(> svg, > [aria-hidden="true"])) { padding-inline-start: calc(var(--space-2) + 22px); }
 .app-shell-workspace-group:not(:has(button, a)) { display: none; }
 .app-shell-account-menu [aria-pressed="true"]:not([data-pref="theme"]) { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
 /* Each preference names its current value at the trailing edge; screen readers already hear it in the button's name. */
-.app-shell-account-menu .app-shell-control::after { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-3); font-size: var(--font-size-small); }
+.app-shell-account-menu .app-shell-control::after { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); }
 .app-shell-account-menu [data-pref="theme"]::after { content: "Light" / ""; }
 .app-shell-account-menu [data-pref="theme"][aria-pressed="true"]::after { content: "Dark" / ""; }
 .app-shell-account-menu #colorAssistButton::after { content: "Off" / ""; }
@@ -757,7 +759,10 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
 #appFreshnessSlot { gap: 0; }
 #appStatusLine :is(.app-status-refresh, #appSyncRefresh):focus-visible { outline-offset: -2px; }
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
-  #appStatusLine :is(.app-status-refresh, #appSyncRefresh):not([hidden]) { margin-inline-start: -6px; }
+  #appStatusLine :is(.app-status-refresh, #appSyncRefresh):not([hidden]) {
+    margin-inline-start: -6px;
+    justify-content: center;
+  }
 }
 .has-app-layout .skip { z-index: var(--z-popover); }
 
@@ -794,6 +799,9 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   :root:not([data-sidebar-mode="rail"]) .app-shell-account-menu { inline-size: calc(var(--layout-rail) - 2 * var(--space-2)); }
 }
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
+  .app-shell-header { padding-block-end: 6px; }
+  .app-shell-avatar { min-block-size: var(--touch); }
+  .app-shell-account-menu { inset-block-end: calc(6px + var(--touch) + var(--space-1)); }
   :root[data-sidebar-mode="expanded"] .app-shell-account-menu { inline-size: calc(var(--layout-rail) - 2 * var(--space-2)); }
   html:has(> body.has-app-layout) { overflow: hidden; }
   body.has-app-layout { block-size: 100dvh; min-block-size: 0; overflow: hidden; }
@@ -822,7 +830,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     padding: 0;
   }
   .app-shell-header :is(.app-shell-search-label, kbd, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
-  .app-shell-account-menu { --menu-rise: -4px; inset: var(--mobile-topbar-height) var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
+  .app-shell-account-menu { --menu-rise: -4px; transform-origin: top right; inset: var(--mobile-topbar-height) var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
   .app-phone-navigation {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -837,7 +845,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     display: grid;
     justify-items: center;
     align-content: center;
-    gap: 2px;
+    gap: 4px;
     min-block-size: 56px;
     padding: 0 2px;
     white-space: nowrap;
@@ -861,7 +869,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     place-items: center end;
   }
   /* A fixed stadium on links and the More button alike; a percentage width collapses inside a button's grid. */
-  .app-phone-tab .app-shell-nav-mark { inline-size: 56px; max-inline-size: 100%; block-size: 28px; border-radius: var(--radius-round); }
+  .app-phone-tab .app-shell-nav-mark { inline-size: 56px; max-inline-size: 100%; block-size: 26px; border-radius: var(--radius-round); }
   .app-phone-tab .app-shell-nav-label { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
   .app-phone-tab[aria-current="page"] { color: var(--fg-1); }
   .app-phone-tab[aria-current="page"] .app-shell-nav-mark { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }

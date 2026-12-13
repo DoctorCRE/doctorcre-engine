@@ -368,7 +368,7 @@ async function expectBoardColumns(rail: Locator) {
   assert.ok(
     cells.every(
       ({ stacked, numberSize, labelLines, labelFits }) =>
-        stacked && numberSize === "24px" && labelLines === 1 && labelFits,
+        stacked && numberSize === "20px" && labelLines === 1 && labelFits,
     ),
     JSON.stringify(cells),
   );
@@ -507,7 +507,7 @@ test("Ask Doc sits under a move's details with a suggestion that fills the quest
   const details = await focus.locator(".v2-pane-body").boundingBox();
   const box = await ask.boundingBox();
   assert.ok(details && box && box.y >= details.y + details.height - 1, "Ask Doc sits under the details");
-  const suggestion = ask.getByRole("button", { name: "Insert suggested question" });
+  const suggestion = ask.getByRole("button", { name: "Insert follow-up question" });
   await suggestion.click();
   const question = ask.getByRole("textbox", { name: "Ask Doc" });
   await expect(question).toHaveValue("Gather the details and draft the follow-up.");
