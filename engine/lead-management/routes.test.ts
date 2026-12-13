@@ -840,14 +840,26 @@ test("an opted-in MX preview can wait for an enrolled paid check and never relea
 	assert.equal((await due()).length, 1);
 });
 
-async function approvedCampaign(t: Parameters<typeof setup>[0]) {
+async function approvedCampaign(
+	t: Parameters<typeof setup>[0],
+	candidates: Record<string, unknown>[] = [],
+) {
 	const context = await setup(t);
+	const { rows } = await context.db.query<{ id: string }>(
+		`insert into candidate (source, source_key, source_row, name, qualification)
+		select 'nppes-weekly', ordinality, source_row, 'Example Candidate', 'Example'
+		from jsonb_array_elements($1::jsonb) with ordinality as rows(source_row, ordinality) returning id`,
+		[JSON.stringify(candidates)],
+	);
 	await context.db.query(`insert into candidate_email_check (email, status, provider, checked_at)
-		values ('worked@example.test', 'verified', 'millionverifier', now())`);
+		select email, 'verified', 'millionverifier', now()
+		from unnest(array['worked@example.test', 'nested@example.test', 'padded@example.test']) email`);
 	const batch = await expectJson<{ batch_id: string }>(
 		await context.partner("/campaigns/enroll", {
 			sequence_id: sequence,
-			party_ids: [lead],
+			...(rows.length
+				? { candidate_ids: rows.map(({ id }) => id) }
+				: { party_ids: [lead] }),
 			allow_mx_only: false,
 		}),
 	);
@@ -879,6 +891,21 @@ test("a touch never goes to an address the recipient no longer uses", async (t) 
 		`update party_email set address = 'moved@example.test' where party_id = '${lead}'`,
 	);
 	assert.deepEqual(await due(), []);
+});
+
+test("a candidate's touch goes to the address its preview read from the source row", async (t) => {
+	const { due } = await approvedCampaign(t, [
+		{ row: { email_address: "Nested@Example.test" } },
+		{ email: " padded@example.test " },
+	]);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-04T15:00:00Z"),
+	});
+	assert.deepEqual(
+		(await due()).map(({ recipient_email }) => recipient_email).sort(),
+		["nested@example.test", "padded@example.test"],
+	);
 });
 
 test("a late first touch keeps the reviewed wait before the next touch", async (t) => {
