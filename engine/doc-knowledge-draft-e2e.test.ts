@@ -8,7 +8,7 @@ import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { sortedHash } from "./save.ts";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, copyTest, readSchema } from "./test-copy.ts";
 import { seedDocTestPartners } from "./test-doc-mcp.ts";
 import worker, { partnerApp } from "./worker.ts";
 
@@ -1408,7 +1408,9 @@ for (const control of [
 				);
 				break;
 			case "inaccessible":
-				await r.seedVersion(item, { parent: r.predecessor, activity: r.bMail });
+				await approveOnSharedMail(r.db, r.bMail, () =>
+					r.seedVersion(item, { parent: r.predecessor, activity: r.bMail }),
+				);
 				assert.deepEqual(await r.access(r.bMail, null), [
 					{ a: false, b: true },
 				]);
@@ -1780,7 +1782,7 @@ async function hosted(
 	t: TestContext,
 	opened: Chat,
 	payload: object,
-	read?: string,
+	{ read, correction }: { read?: string; correction?: object } = {},
 ) {
 	await r.db.query(
 		"update doc_turn set requeued_at = statement_timestamp() - interval '3 minutes' where id = $1",
@@ -1805,6 +1807,11 @@ async function hosted(
 				JSON.parse(input.messages[0].content).turn.id,
 				opened.turn.id,
 			);
+			if (correction && fetch.mock.callCount() > 0)
+				assert.deepEqual(JSON.parse(input.messages[0].content).correction, {
+					...correction,
+					answer: payload,
+				});
 			if (read && input.messages.length === 1)
 				return message(
 					[
@@ -1829,7 +1836,7 @@ async function hosted(
 			DOC_BACKUP_API_KEY: "fixture-key",
 			DOC_BACKUP_MODEL: "fixture-model",
 		});
-		assert.equal(fetch.mock.callCount(), read ? 2 : 1);
+		assert.equal(fetch.mock.callCount(), read || correction ? 2 : 1);
 	} finally {
 		fetch.mock.restore();
 	}
@@ -1848,14 +1855,18 @@ test("R02 and R53 use shared Mac and hosted answer validation and enforce the sk
 	const invalid = { ...r.rule, sources: [] };
 	const macInvalid = await r.ask("a", "Capture a shareable rule.");
 	const claimed = await r.claim("a", macInvalid.turn);
-	assert.equal(
-		await (await status(r.finish("a", claimed, answer(invalid)), 422)).text(),
-		"",
+	const correction = {
+		error: "invalid_answer_shape",
+		fields: ["proposal.sources"],
+	};
+	assert.deepEqual(
+		await (await status(r.finish("a", claimed, answer(invalid)), 422)).json(),
+		{ status: 422, ...correction },
 	);
 	assert.equal((await r.inspect(macInvalid)).answer, null);
 	await status(r.finish("a", claimed, answer(r.rule)), 204);
 	const hostedInvalid = await r.ask("a", "Capture a shareable rule.");
-	await hosted(r, t, hostedInvalid, answer(invalid));
+	await hosted(r, t, hostedInvalid, answer(invalid), { correction });
 	assert.partialDeepStrictEqual(await r.inspect(hostedInvalid), {
 		state: "failed",
 		answer: null,
@@ -1885,7 +1896,7 @@ test("R02 and R53 use shared Mac and hosted answer validation and enforce the sk
 		Object.hasOwn((await r.inspect(optedInSkill)).context, "knowledge_draft"),
 		false,
 	);
-	await hosted(r, t, optedInSkill, skillAnswer, source);
+	await hosted(r, t, optedInSkill, skillAnswer, { read: source });
 	assert.partialDeepStrictEqual(await r.inspect(optedInSkill), {
 		state: "failed",
 		answer: null,

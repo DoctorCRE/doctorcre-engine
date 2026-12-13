@@ -37,7 +37,7 @@ const topics = {
   specialty: ["search", "leads"],
   outside_id: ["search", "leads"],
   client: ["clients", "deal", "search", "calendar", "pipeline", "relationships", ...leadViews],
-  do_not_contact: leadViews,
+  do_not_contact: [...leadViews, "home-inbox", "relationships"],
   client_brand: ["home-deals", "search"],
   national_account: ["home-deals", "search"],
   activity: [

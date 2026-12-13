@@ -3,8 +3,11 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, test } from "node:test";
 import { URL } from "node:url";
+import { nextTransaction } from "../next-connection.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
+import { readDocPublication } from "./connections.ts";
 
 let fixture: ReturnType<typeof doorTest>;
 let db: ReturnType<typeof doorTest>["db"];
@@ -372,6 +375,169 @@ test("a changed active relationship never replaces the exact original release", 
 			}
 		}
 	});
+});
+
+test("retiring a relationship preserves history but prevents live reuse through older dates", async () => {
+	await editCatalog(async () => {
+		await releaseWith("backdated");
+		await addRelationship(ownerLink, 2, "draft");
+		await db.query(`
+			update ontology_revision set effective_on = '2026-11-29' where key = '${ownerLink}' and version = 2;
+			update ontology_revision set status = 'proposed' where key = '${ownerLink}' and version = 2;
+			update ontology_revision set status = 'retired' where key = '${ownerLink}' and version = 2;
+		`);
+	});
+	for (const release of [original, "backdated"])
+		await assert.rejects(activate(release), { code: "23514" });
+	const [partner] = partners;
+	assert.equal((await fixture.save(partner, door, {}, "GET"))[0], 503);
+	assertRows(
+		(await inventory(partner, original)).relationships,
+		await expectedRelationships(original),
+	);
+});
+
+test("a retired rule disables the dependent Doc path while its published condition remains in history", async () => {
+	const rule = "required:next.deal:owner_user_id";
+	const release = "example-owner-rule";
+	await editCatalog(async () => {
+		await addRelationship("deal_owner", 1, "draft");
+		await db.query(`
+			update ontology_relationship set read_key = 'read', selector = '{"field":"owner_user_id"}',
+				rule_key = '${rule}' where key = 'deal_owner';
+			insert into ontology_source (kind,key,version,source_kind,reference)
+				values ('relationship','deal_owner',1,'read','read');
+			update ontology_revision set status = 'proposed' where key = 'deal_owner';
+			update ontology_revision set status = 'approved' where key = 'deal_owner';
+		`);
+		await releaseWith(release, [], ["deal_owner"]);
+	});
+	await activate(release);
+	const publication = () =>
+		nextTransaction(fixture.writerUrl, "job", readDocPublication);
+	assert.deepEqual(
+		(await publication())?.paths.map(({ key }) => key),
+		["deal_owner"],
+	);
+	await editCatalog(async () => {
+		await db.query(`
+			insert into ontology_revision (kind,key,version,label,definition,effective_on,reason)
+				select kind,key,2,label,definition,effective_on,'Example retired condition'
+				from ontology_revision where key = '${rule}';
+			insert into ontology_rule (key,version,owning_object,enforcement_object,binding)
+				select key,2,owning_object,enforcement_object,binding from ontology_rule where key = '${rule}';
+			insert into ontology_source (kind,key,version,source_kind,reference)
+				select kind,key,2,source_kind,reference from ontology_source where key = '${rule}';
+			update ontology_revision set status = 'proposed' where key = '${rule}' and version = 2;
+			update ontology_revision set status = 'retired' where key = '${rule}' and version = 2;
+		`);
+	});
+	const current = await publication();
+	assert.deepEqual(current?.paths, []);
+	assert.equal(current?.metric?.key, "open_deals");
+	assert.equal((await fixture.save(partners[0], door, {}, "GET"))[0], 503);
+	assertRows(
+		(await inventory(partners[0], release)).relationships,
+		await expectedRelationships(release),
+	);
+});
+
+test("Doc and the board reject an incompatible metric and Doc drops only paths with changed mappings", async () => {
+	await db.query(await readSchema("propose-doc-ontology.sql"));
+	await db.query("select set_config('engine.user_id', $1, false)", [partnerId]);
+	await db.query(await readSchema("approve-doc-ontology.sql"));
+	const publication = () =>
+		nextTransaction(fixture.writerUrl, "job", readDocPublication);
+	const first = await publication();
+	assert.equal(first?.paths.length, 9);
+	assert.equal(first?.metric?.version, 1);
+	assert.match(
+		first?.metric?.scope_definitions.home ?? "",
+		/without a board column/,
+	);
+	assert.deepEqual(
+		first?.paths
+			.filter(
+				({ key }) => key === "deal_client" || key === "deal_listing_agents",
+			)
+			.map(({ minimum, maximum }) => [minimum, maximum]),
+		[
+			[0, 1],
+			[0, null],
+		],
+	);
+	await editCatalog(async () => {
+		await db.query(`
+			insert into ontology_revision (kind,key,version,label,definition,effective_on,reason)
+				select kind,key,2,label,definition,effective_on,'Example incompatible mapping'
+				from ontology_revision where key in ('listing_agent','open_deals') and version = 1;
+			insert into ontology_source (kind,key,version,source_kind,reference)
+				select kind,key,2,source_kind,reference from ontology_source
+				where key in ('listing_agent','open_deals') and version = 1;
+			insert into ontology_concept (key,version,visibility) values ('listing_agent',2,'partner');
+			insert into ontology_storage (key,version,storage_object,storage_kind,identity_columns,role_filter)
+				select key,2,storage_object,storage_kind,identity_columns,'{"role":"client"}'
+				from ontology_storage where key = 'listing_agent' and version = 1;
+			insert into ontology_metric (key,version,read_key,grain_key,scope_inputs,time_inputs,date_basis,unit,empty_result,scope_definitions)
+				select key,2,read_key,'party',scope_inputs,time_inputs,date_basis,unit,empty_result,scope_definitions
+				from ontology_metric where key = 'open_deals' and version = 1;
+			update ontology_revision set status = 'proposed' where key in ('listing_agent','open_deals') and version = 2;
+			update ontology_revision set status = 'approved' where key in ('listing_agent','open_deals') and version = 2;
+			insert into ontology_release (key,effective_on) select 'incompatible',effective_on from ontology_release where active;
+			insert into ontology_release_revision (release_key,kind,key,version)
+				select 'incompatible',kind,key,case when key in ('listing_agent','open_deals') then 2 else version end
+				from ontology_release_revision where release_key = 'doc-reasoning-1';
+		`);
+	});
+	await activate("incompatible");
+	const current = await publication();
+	assert.deepEqual(
+		current?.paths.map(({ key }) => key),
+		first?.paths
+			.map(({ key }) => key)
+			.filter((key) => key !== "deal_listing_agents"),
+	);
+	assert.equal(current?.metric, undefined);
+	for (const path of [
+		"ontology/definitions/open_deals",
+		"ontology/metrics/open_deals?surface=home",
+	])
+		assert.equal((await fixture.save(partners[0], path, {}, "GET"))[0], 503);
+});
+
+test("a changed deal identity makes even the original count unavailable to every reader", async () => {
+	await editCatalog(async () => {
+		await db.query(`
+			insert into ontology_revision (kind, key, version, label, definition, effective_on, reason)
+				select kind, key, 2, label, definition, effective_on, 'Example identity change'
+				from ontology_revision where kind = 'concept' and key = 'deal' and version = 1;
+			insert into ontology_concept (key, version, visibility) values ('deal', 2, 'partner');
+			insert into ontology_storage (key, version, storage_object, storage_kind, identity_columns)
+				values ('deal', 2, 'next.deal', 'table', '{owner_user_id}');
+			insert into ontology_source (kind, key, version, source_kind, reference)
+				values ('concept', 'deal', 2, 'schema', 'next.deal');
+			update ontology_revision set status = 'proposed' where kind = 'concept' and key = 'deal' and version = 2;
+			update ontology_revision set status = 'approved' where kind = 'concept' and key = 'deal' and version = 2;
+		`);
+		await releaseWith("changed-grain");
+		await db.query(
+			"update ontology_release_revision set version = 2 where release_key = 'changed-grain' and kind = 'concept' and key = 'deal'",
+		);
+	});
+	await activate("changed-grain");
+	const publication = await nextTransaction(
+		fixture.writerUrl,
+		"job",
+		readDocPublication,
+	);
+	assert.equal(publication?.metric, undefined);
+	const [status] = await fixture.save(
+		partners[0],
+		"ontology/definitions/open_deals",
+		{},
+		"GET",
+	);
+	assert.equal(status, 503);
 });
 
 test("only published exact releases open and missing releases never select current", async () => {

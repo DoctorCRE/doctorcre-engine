@@ -3,12 +3,14 @@ import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import {
 	LEAD_CHANGE_ACTIONS,
+	LEAD_STAGE_ORDER,
 	type LeadChangeReceipt,
 	type LeadChangeRequest,
 	type LeadSelectionReceipt,
 } from "../../shared/leads.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { PARTNERS } from "../clients/read.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { NoticeInput } from "../live/core.ts";
 import { type LivePublishEnv, publishLiveNotices } from "../live/publish.ts";
@@ -34,7 +36,6 @@ import {
 	optional,
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
-import { STAGE_ORDER } from "./board.ts";
 import { leadVersions } from "./versions.ts";
 
 const SHAPE = {
@@ -78,7 +79,7 @@ function parseLeadChange(
 		return { ...base, action, client_id };
 	}
 	const target = stage === "nurture_drip" ? "nurture" : stage;
-	if (!target || !STAGE_ORDER.includes(target))
+	if (!target || !LEAD_STAGE_ORDER.includes(target))
 		return new Refusal(400, "unknown_stage");
 	if (target === "archived" && !reason)
 		return new Refusal(400, "missing_required", { fields: ["reason"] });
@@ -112,7 +113,7 @@ async function leadExcluded(tx: Transaction<DB>, partyId: string) {
 	const {
 		rows: [eligibility],
 	} = await sql<{ excluded: boolean }>`
-		select exists (select from active_do_not_contact where party_id = ${partyId})
+		select exists (select from (${heldParties}) dnc where party_id = ${partyId})
 			or exists (select from party_role where party_id = ${partyId} and role = 'client')
 			or exists (select from deal_party where party_id = ${partyId}
 				and role in ('client', 'client_contact')) as excluded`.execute(tx);

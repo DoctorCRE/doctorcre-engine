@@ -37,5 +37,5 @@ export function websiteSection(data: unknown): string {
     })
     .join("");
   const title = viewer.deals.find((deal) => deal.id === deal_id)?.name ?? "Deal website";
-  return `<h1>${esc(title)}</h1><ol aria-label="Properties">${cards}</ol>`;
+  return `<h1>${esc(title)}</h1><ol class="site-properties" aria-label="Properties">${cards}</ol>`;
 }
