@@ -78,12 +78,14 @@ export function activitySender(
 	const partner = contact?.actor;
 	if (partner === "joe" || partner === "dell") return capitalize(partner);
 	const role = normalized(contact?.role);
+	if (role === "contractor") return "General Contractor";
+	if (role === "landlord_rep") return "Landlord's Broker";
 	return role
 		? role
 				.split(/[_\s]+/)
 				.map(capitalize)
 				.join(" ")
-		: email.sender_name?.trim() || email.sender || "";
+		: email.sender_name?.trim() || contact?.name?.trim() || email.sender || "";
 }
 
 const streetTypes: Record<string, string> = {

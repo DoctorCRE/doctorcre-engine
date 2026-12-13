@@ -93,6 +93,21 @@ test('summary-only activity does not offer a fabricated original',()=>{
  assert.doesNotMatch(html,/unavailable|Read full update/);
 });
 
+test('the Timeline update preview cleans email copy and keeps the recorded update', () => {
+ const summary = 'Email from Avery Example: Re: 100 Example Ave - Revised TI estimate';
+ const when = '2026-10-02T02:30:00Z';
+ const value = prepareDealDetail({
+  properties: [{ name: null, address: '100 Example Avenue, Example City' }],
+  participants: [{ name: 'Avery Example', role: 'contractor' }],
+  activities: [{ id: 'mail', kind: 'email', summary, occurred_at: when }],
+ });
+ const root = new JSDOM(view.renderDealUpdates(value, now)).window.document;
+ assert.equal(root.querySelector('.updates-history > summary').textContent,
+  'Revised TI estimate from General Contractor on Thursday · 1 update');
+ assert.equal(root.querySelector('.deal-note p').textContent, summary);
+ assert.equal(root.querySelector('.deal-note time').dateTime, when);
+});
+
 test('zero notes omit the entire Updates section',()=>{
  assert.equal(renderDealUpdates({thread:[],activities:[]}), '');
 });

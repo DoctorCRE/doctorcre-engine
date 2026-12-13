@@ -373,9 +373,10 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         assert.ok(Math.abs(insets.right - insets.left) <= 1, JSON.stringify(insets));
         await chips.getByRole("button", { name: "Calls and meetings", exact: true }).click();
         const call = activity.getByRole("button", { name: /Called the landlord/ });
-        assert.match((await call.locator("time").textContent()) ?? "", /Nov 15.*9:00 AM/);
+        assert.equal(await call.locator("time").textContent(), "on Sunday");
         await call.click();
         await activity.locator("#activityPaneTitle:focus").waitFor();
+        assert.match((await activity.locator(".activity-pane time").textContent()) ?? "", /Nov 15.*9:00 AM/);
         assert.equal(
           await chips.getByRole("button", { name: "Notes", exact: true }).getAttribute("aria-pressed"),
           "true",
@@ -495,6 +496,8 @@ function opened() {
   const deal = many();
   return {
     ...deal,
+    properties: [{ id: "lot-1", name: "Example Clinic", address: "10 Example Way" }],
+    participants: [{ name: "Example Counsel", role: "attorney" }],
     correspondence: [
       ...deal.correspondence.map((entry) =>
         entry.kind === "meeting"
@@ -533,8 +536,8 @@ function opened() {
       {
         kind: "email",
         activity_id: "mail-2",
-        subject: "Example parking question",
-        sender_name: "Example Broker",
+        subject: "Re: Fwd: 10 Example Way - Example parking question",
+        sender_name: "Example Counsel",
         happened_at: "2026-11-14T21:00:00Z",
       },
     ],
@@ -625,7 +628,8 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
           body: Buffer.from(await reply.arrayBuffer()),
         });
       });
-      await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=mail-1`);
+      const tab = width === 1440 && theme === "light" ? "timeline" : "activity";
+      await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=${tab}&email=mail-1`);
       const activity = page.getByRole("tabpanel", { name: "Activity" }).locator(".deal-activity");
       const shot = async (name: string) => {
         await page.screenshot({ path: `${shots}/di-C2-${name}-${width}-${theme}.png`, animations: "disabled" });
@@ -674,9 +678,15 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       await pane.getByText("On Mon, Nov 2, Rob Example wrote:").waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       const reopenCollapsed = async () => {
-        await activity.getByRole("button", { name: /^Example parking question/ }).click();
-        const other = activity.getByRole("region", { name: "Example parking question" });
+        const row = activity.getByRole("button", { name: /^Example parking question.*Attorney on Saturday/ });
+        assert.equal(await row.locator("time").getAttribute("datetime"), "2026-11-14T21:00:00Z");
+        await row.click();
+        const other = activity.getByRole("region", { name: "Re: Fwd: 10 Example Way - Example parking question" });
         await other.getByText("Here is the plan.", { exact: true }).waitFor();
+        assert.match(
+          (await other.locator(".activity-pane-head + .activity-meta").textContent()) ?? "",
+          /Example Counsel · Nov 14.*3:00 PM/,
+        );
         assert.equal(
           await other.getByRole("button", { name: "Show the full emails" }).getAttribute("aria-expanded"),
           "false",

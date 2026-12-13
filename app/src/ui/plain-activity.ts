@@ -1,15 +1,8 @@
-import { activityDay, activityWhen } from "../../../shared/plain-activity.ts";
 import { emailThread } from "./home/email-thread.ts";
 import { isRecord } from "./home/record.ts";
 import { redactEmailAddresses, sourceExcerptText } from "./home/source-excerpt.ts";
 
-export { emailActivity } from "../../../shared/plain-activity.ts";
-
-export const isEmailActivity = (kind: string) => /^email(?:_in|_out)?$/.test(kind);
-
-export function recentDay(at: string) {
-  return Number.isFinite(Date.parse(at)) ? activityWhen(at, activityDay(new Date().toISOString())) : "";
-}
+export * from "./activity-phrasing.ts";
 
 const vendorMessageText = (text: string) => redactEmailAddresses(sourceExcerptText(text)).trim();
 

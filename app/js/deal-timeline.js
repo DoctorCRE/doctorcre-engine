@@ -8,6 +8,7 @@ import { escapeText, fieldLabel, readableValue } from './change-receipts.mjs';
 import { sourceTime } from './email-source-line.js';
 import { concise, isEngineDealDetail, PARKING_REASONS } from './local-deals-model.js';
 import { ACTOR_LABEL, authorLabel, dealTypeLabel, knownAuthor } from './client.js';
+import { dealActivityContacts, emailActivity, isEmailActivity, recentDay } from './ui-activity-phrasing.generated.js';
 
 const DAY = 86400000;
 const esc = escapeText;
@@ -368,6 +369,26 @@ export function renderDealTimeline(detail, now = Date.now()) {
   const view = dealTimeline(detail,now);
   return `<section class="deal-timeline" data-detail-read="timeline" aria-label="Deal phases and timeline"><h3>Phase timeline</h3><ol class="phase-rail">${view.phases.map(p => `<li${p.current ? ' aria-current="step"' : ''}><span>${esc(p.label)}</span>${p.day ? `<time datetime="${esc(p.day)}">${esc(dateCaption(p.day))}</time>` : ''}</li>`).join('')}</ol></section>`;
 }
+
+function updatePreview(entries, detail, now) {
+  const [entry] = entries;
+  const count = `${entries.length} update${entries.length === 1 ? '' : 's'}`;
+  if (isEmailActivity(entry.kind ?? '')) {
+    const summary = emailActivity({
+      summary: entry.summary,
+      contacts: dealActivityContacts(detail.participants, detail.deal),
+      properties: detail.properties ?? [],
+    });
+    const when = recentDay(entry.when, today(now)) || 'Date not recorded';
+    return `${concise(summary, 72)} ${when} · ${count}`;
+  }
+  const date = new Date(entry.when || NaN);
+  const day = Number.isFinite(date.getTime())
+    ? date.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' })
+    : 'Date not recorded';
+  return `${count} · ${day} · ${concise(entry.summary, 72)}`;
+}
+
 export function renderDealUpdates(detail, now = Date.now(), { engineSignIn = false, noteHtml = esc } = {}) {
   const entries = (detail.entries || []).filter(e => e.source !== 'document' && (e.source !== 'hold' || calendarDay(e.holdUntil) > today(now)))
     .map(e => e.source === 'hold' ? {...e, kind:`Held until ${dateCaption(calendarDay(e.holdUntil))}`} : e);
@@ -376,13 +397,10 @@ export function renderDealUpdates(detail, now = Date.now(), { engineSignIn = fal
   const activityIds = new Set([...(detail.activities || []), ...notes]
     .map(activity => activity.id)
     .filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)));
-  const overview = concise(entries[0]?.summary, 72);
-  const latestDate = new Date(entries[0].when || NaN);
-  const latestDay = Number.isFinite(latestDate.getTime()) ? latestDate.toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}) : 'Date not recorded';
   const attribution = id => activityIds.has(id)
     ? `<button type="button" class="btn" data-attribution-id="${esc(id)}" aria-expanded="false">Show deal attribution</button>`
     : '';
-  return `<section class="deal-updates" data-detail-read="updates" aria-label="Deal updates"><h3>Updates</h3>${entries.length ? `<details class="updates-history"><summary data-detail-focus="update-history"><span>${entries.length} update${entries.length === 1 ? '' : 's'} · ${esc(latestDay)} · ${esc(overview)}</span></summary>${(detail.activities || []).length >= 50 ? '<p class="updates-scope">Includes the latest 50 activities; older activities may be omitted.</p>' : ''}${entries.map(e => `<article class="deal-note" data-id="${esc(e.id)}" data-kind="${esc(e.kind)}"><div class="timeline-entry-top"><b>${esc(authorLabel(e.actor))}</b><time datetime="${esc(e.when || '')}">${esc(sourceTime(e.when, undefined, 'Date not recorded'))}</time></div><small>${esc(e.kind)}</small><p>${noteHtml(e.summary)}</p>${attribution(e.id)}${e.original && e.original !== e.summary ? `<details><summary data-detail-focus="entry-original:${esc(e.id)}">Read full update</summary><p class="note-original">${noteHtml(e.original)}</p></details>` : ''}</article>`).join('')}</details>` : '<p>No updates recorded.</p>'}</section>`;
+  return `<section class="deal-updates" data-detail-read="updates" aria-label="Deal updates"><h3>Updates</h3>${entries.length ? `<details class="updates-history"><summary data-detail-focus="update-history"><span>${esc(updatePreview(entries, detail, now))}</span></summary>${(detail.activities || []).length >= 50 ? '<p class="updates-scope">Includes the latest 50 activities; older activities may be omitted.</p>' : ''}${entries.map(e => `<article class="deal-note" data-id="${esc(e.id)}" data-kind="${esc(e.kind)}"><div class="timeline-entry-top"><b>${esc(authorLabel(e.actor))}</b><time datetime="${esc(e.when || '')}">${esc(sourceTime(e.when, undefined, 'Date not recorded'))}</time></div><small>${esc(e.kind)}</small><p>${noteHtml(e.summary)}</p>${attribution(e.id)}${e.original && e.original !== e.summary ? `<details><summary data-detail-focus="entry-original:${esc(e.id)}">Read full update</summary><p class="note-original">${noteHtml(e.original)}</p></details>` : ''}</article>`).join('')}</details>` : '<p>No updates recorded.</p>'}</section>`;
 }
 export function updateCountdowns(root, now = Date.now()) {
   for (const node of root.querySelectorAll('[data-countdown]')) {
@@ -557,9 +575,6 @@ export function dealUpdateNodes(el, detail, now = Date.now(), { engineSignIn = f
   const activityIds = new Set([...(detail.activities || []), ...notes]
     .map(activity => activity.id)
     .filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)));
-  const overview = concise(entries[0]?.summary, 72);
-  const latestDate = new Date(entries[0].when || NaN);
-  const latestDay = Number.isFinite(latestDate.getTime()) ? latestDate.toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}) : 'Date not recorded';
   const attribution = id => activityIds.has(id)
     ? el("button", { "type": "button", "class": "btn", "data-attribution-id": id, "aria-expanded": "false" }, "Show deal attribution")
     : '';
@@ -567,7 +582,7 @@ export function dealUpdateNodes(el, detail, now = Date.now(), { engineSignIn = f
     el("h3", null, "Updates"),
     entries.length ? el("details", { "class": "updates-history" },
       el("summary", { "data-detail-focus": "update-history" },
-        el("span", null, entries.length, " update", entries.length === 1 ? '' : 's', " · ", latestDay, " · ", overview),
+        el("span", null, updatePreview(entries, detail, now)),
       ),
       (detail.activities || []).length >= 50 ? el("p", { "class": "updates-scope" }, "Includes the latest 50 activities; older activities may be omitted.") : '',
       entries.map(e => el("article", { "class": "deal-note", "data-id": e.id, "data-kind": e.kind },
