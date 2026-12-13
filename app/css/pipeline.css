@@ -95,12 +95,12 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   body.dealroom-page:not(.workspace-open) #appSheet:has(#kanban:not([hidden])) > .app-layout-tabbar { padding-block-end: 3px; }
   :is(.deals-header > .deals-tabs, #dealsBoardControls > .v2-segmented) { padding: 3px; background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); }
   #dealsBoardControls > .v2-segmented .v2-segment { min-block-size: 24px; border-radius: var(--radius-1); }
-  .app-section-tabs .deals-tabs .v2-tab { min-block-size: 24px; }
+  .app-section-tabs .deals-tabs .v2-tab { min-block-size: 26px; }
   body.dealroom-page:not(.workspace-open) :is(.deals-tabs .v2-tab[aria-current="page"], #dealsBoardControls .v2-segment[aria-pressed="true"], #dealView .v2-segment[aria-pressed="true"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 92%, var(--bg-sheet)); }
   :root[data-theme="light"] :is(.deals-header > .deals-tabs, #dealsBoardControls > .v2-segmented) { background-color: color-mix(in srgb, var(--fg-1) 9%, transparent); }
-  :root[data-theme="light"] body.dealroom-page:not(.workspace-open) :is(.deals-tabs .v2-tab[aria-current="page"], #dealsBoardControls .v2-segment[aria-pressed="true"], #dealView .v2-segment[aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--ring); }
-  #addDealOpen { min-block-size: 30px; background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring-on-state) 82%, var(--bg-sheet)); }
-  :root[data-theme="light"] #addDealOpen { box-shadow: inset 0 0 0 1px var(--ring-on-state), 0 1px 2px var(--line-1); }
+  :root[data-theme="light"] body.dealroom-page:not(.workspace-open) :is(.deals-tabs .v2-tab[aria-current="page"], #dealsBoardControls .v2-segment[aria-pressed="true"], #dealView .v2-segment[aria-pressed="true"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 84%, var(--line-2)), 0 1px 2px color-mix(in srgb, var(--fg-1) 7%, transparent); }
+  #addDealOpen { block-size: 32px; min-block-size: 32px; background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring-on-state) 82%, var(--bg-sheet)); }
+  :root[data-theme="light"] #addDealOpen { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring-on-state) 84%, var(--line-2)), 0 1px 2px color-mix(in srgb, var(--fg-1) 8%, transparent); }
   #addDealOpen:is(:hover, [data-preview-state="hover"]) { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
   #addDealOpen:is(:active, [data-preview-state="active"]) { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
   #dealDisplayOpen { margin-inline-start: 4px; margin-inline-end: 0; }
@@ -109,8 +109,8 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   :root:not([data-theme="light"]) .kanban-card.v2-card:is(:hover, [data-preview-state="hover"]):not(:active, [data-preview-state="active"], :focus-visible, [data-preview-state="focus"], .is-selected) { background-color: color-mix(in srgb, var(--fg-1) 8%, var(--bg-raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-1) 24%, var(--bg-raised)); }
   .kanban-card.v2-card:is(:active, [data-preview-state="active"]):not(:focus-visible, [data-preview-state="focus"]) { background-color: color-mix(in srgb, var(--fg-1) 13%, var(--bg-raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 60%, var(--line-2)); }
   :root[data-theme="light"] .kanban-card.v2-card:not(:hover, :active, :focus-visible, [data-preview-state="focus"], .is-selected) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line-2) 76%, var(--ring)); }
-  :root[data-theme="light"] .kanban-card.v2-card:is(:hover, [data-preview-state="hover"]):not(:active, [data-preview-state="active"], :focus-visible, [data-preview-state="focus"], .is-selected) { background-color: color-mix(in srgb, var(--fg-1) 5%, var(--bg-raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 74%, var(--line-2)); }
-  :root[data-theme="light"] .kanban-card.v2-card:is(:active, [data-preview-state="active"]):not(:focus-visible, [data-preview-state="focus"]) { background-color: color-mix(in srgb, var(--fg-1) 9%, var(--bg-raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 88%, var(--line-2)); }
+  :root[data-theme="light"] .kanban-card.v2-card:is(:hover, [data-preview-state="hover"]):not(:active, [data-preview-state="active"], :focus-visible, [data-preview-state="focus"], .is-selected) { background-color: color-mix(in srgb, var(--bg-app) 35%, var(--bg-raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 74%, var(--line-2)), 0 2px 5px -1px color-mix(in srgb, var(--fg-1) 10%, transparent); }
+  :root[data-theme="light"] .kanban-card.v2-card:is(:active, [data-preview-state="active"]):not(:focus-visible, [data-preview-state="focus"]) { background-color: color-mix(in srgb, var(--bg-app) 58%, var(--line-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 96%, var(--fg-1)); }
   .kanban-card .v2-card-title { letter-spacing: -0.01em; }
   body.dealroom-page:not(.workspace-open) :is(.app-layout-topbar, .app-layout-tabbar) { padding-inline: var(--space-5); }
   .kanban-card.v2-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--selected); }
@@ -127,6 +127,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .kanban-card .v2-card-title { -webkit-line-clamp: 3; overflow-wrap: break-word; text-wrap: balance; }
 .kanban-card.v2-card:is(:focus-visible, [data-preview-state="focus"]) { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .kanban-card .v2-card-meta { block-size: 20px; }
+:root[data-theme="light"] .kanban-card .v2-avatar { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-1) 9%, transparent); }
 .kanban-card .v2-avatar[data-owner-tone="1"] { background-color: color-mix(in srgb, var(--data-1) 22%, var(--bg-raised)); }
 .kanban-card .v2-avatar[data-owner-tone="2"] { background-color: color-mix(in srgb, var(--data-3) 22%, var(--bg-raised)); }
 :root:not([data-theme="light"]) .kanban-card .v2-avatar[data-owner-tone="1"] { background-color: color-mix(in srgb, var(--data-1) 32%, var(--bg-raised)); }
@@ -178,7 +179,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .app-layout-tabs > .deals-tabs .v2-tab, #dealsBoardControls > .v2-segmented .v2-segment { position: relative; z-index: 1; min-block-size: 44px; border-radius: var(--radius-2); background: none; box-shadow: none; font-size: var(--font-size-small); }
   .app-layout-tabs > .deals-tabs .v2-tab[aria-current="page"], #dealsBoardControls > .v2-segmented .v2-segment[aria-pressed="true"] { background: none; box-shadow: none; color: var(--fg-1); }
   .app-layout-tabs > .deals-tabs .v2-tab[aria-current="page"]::before, #dealsBoardControls > .v2-segmented .v2-segment[aria-pressed="true"]::before { content: ""; position: absolute; inset: 5px 0; z-index: -1; border-radius: var(--radius-1); background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); pointer-events: none; }
-  :root[data-theme="light"] :is(.app-layout-tabs > .deals-tabs .v2-tab[aria-current="page"], #dealsBoardControls > .v2-segmented .v2-segment[aria-pressed="true"])::before { box-shadow: inset 0 0 0 1px var(--ring); }
+  :root[data-theme="light"] :is(.app-layout-tabs > .deals-tabs .v2-tab[aria-current="page"], #dealsBoardControls > .v2-segmented .v2-segment[aria-pressed="true"])::before { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 84%, var(--line-2)), 0 1px 2px color-mix(in srgb, var(--fg-1) 7%, transparent); }
   #dealView { margin-inline-start: auto; }
   #dealFilterOpen { margin-inline: auto; }
   #dealDisplayOpen { margin-inline-start: 0; }
@@ -202,13 +203,13 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #addDealOpen { min-block-size: 44px; gap: 0; }
   /* The phone header keeps Refresh and Recent changes; the sample-data badge shows on wider screens. */
   #deploymentBadge { display: none; }
-  .deals-phase-jump { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-2); min-block-size: 44px; padding-inline-start: var(--space-4); border-block-end: 1px solid var(--line-1); overflow-x: auto; scrollbar-width: none; scroll-padding-inline-end: 44px; background-color: var(--bg-sheet); }
+  .deals-phase-jump { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1); min-block-size: 44px; padding-inline-start: var(--space-4); border-block-end: 1px solid var(--line-1); overflow-x: auto; scrollbar-width: none; scroll-padding-inline-end: 44px; background-color: var(--bg-sheet); }
   .deals-phase-jump .v2-tab { flex: none; min-inline-size: 44px; min-block-size: 44px; padding-inline: 0; font-size: var(--font-size-small); white-space: nowrap; }
   .deals-phase-jump .v2-tab:focus-visible { outline-offset: -2px; }
-  .deals-jump-pill { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: 32px; padding-inline: 12px; border-radius: var(--radius-2); }
+  .deals-jump-pill { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: 32px; padding-inline: 10px; border-radius: var(--radius-2); }
   .deals-phase-jump .v2-tab[aria-current] > .deals-jump-pill { --fg-3: var(--fg-2); background-color: var(--tab-selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
-  :root[data-theme="light"] .deals-phase-jump .v2-tab[aria-current] > .deals-jump-pill { background-color: color-mix(in srgb, var(--fg-1) 6%, var(--bg-raised)); box-shadow: inset 0 0 0 1px var(--ring); }
-  .deals-phase-jump-more { position: sticky; inset-inline-end: 0; box-sizing: border-box; display: grid; flex: 0 0 44px; place-items: center; align-self: stretch; margin-inline-start: auto; padding-inline-end: 8px; background-color: var(--bg-sheet); color: var(--fg-3); pointer-events: auto; }
+  :root[data-theme="light"] .deals-phase-jump .v2-tab[aria-current] > .deals-jump-pill { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 84%, var(--line-2)), 0 1px 2px color-mix(in srgb, var(--fg-1) 7%, transparent); }
+  .deals-phase-jump-more { position: sticky; inset-inline-end: 0; box-sizing: border-box; display: grid; flex: 0 0 44px; place-items: center; align-self: stretch; margin-inline-start: auto; padding-inline-end: 4px; border-inline-start: 1px solid var(--line-1); background-color: var(--bg-sheet); color: var(--fg-3); pointer-events: auto; }
   .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: var(--topbar-height); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
   .kanban > [data-column] > .v2-lane-heading > button::before { inline-size: 7px; block-size: 7px; }
   .kanban > .kanban-column + .kanban-column > .v2-lane-heading { padding-block-start: 8px; }
