@@ -324,6 +324,25 @@ function buildProvenance(
 	};
 }
 
+async function profileWithEnrollment(
+	tx: Transaction<DB>,
+	profile: LeadProfile,
+	canConvert: boolean | undefined,
+) {
+	const {
+		rows: [enrolled_by],
+	} = await heldEnrollment(sql`
+		e.candidate_id = ${profile.candidate_id} or e.party_id = ${profile.party_id}
+		or e.recipient_email = any(${profile.emails.map(({ email }) => email)}::text[])
+	`).execute(tx);
+	return leadProfileV2Schema.parse({
+		...profile,
+		schema_version: LEAD_PROFILE_V2_VERSION,
+		enrolled_by: enrolled_by ?? null,
+		...(canConvert !== undefined && { can_convert: canConvert }),
+	});
+}
+
 export async function leadProfile(
 	tx: Transaction<DB>,
 	id: string,
@@ -389,16 +408,9 @@ export async function leadProfile(
 		timeline: evidence.timeline,
 	});
 	if (contract !== LEAD_PROFILE_V2_VERSION) return profile;
-	const {
-		rows: [enrolled_by],
-	} = await heldEnrollment(sql`
-		e.candidate_id = ${candidateId} or e.party_id = ${partyId}
-		or e.recipient_email = any(${profile.emails.map(({ email }) => email)}::text[])
-	`).execute(tx);
-	return leadProfileV2Schema.parse({
-		...profile,
-		schema_version: LEAD_PROFILE_V2_VERSION,
-		enrolled_by: enrolled_by ?? null,
-		...(conversion && { can_convert: party?.can_convert === true }),
-	});
+	return profileWithEnrollment(
+		tx,
+		profile,
+		conversion ? party?.can_convert === true : undefined,
+	);
 }
