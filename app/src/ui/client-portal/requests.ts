@@ -157,7 +157,12 @@ function requestRow(base: string, request: z.infer<typeof requests>["requests"][
     {},
     "\n          ",
     el("h3", {}, label),
-    el("p", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""} · ${requestStatus(state)}`),
+    el(
+      "p",
+      {},
+      `${contact}${due_on ? ` · Due ${due_on}` : ""} · `,
+      el("span", { class: "portal-request-status", "data-status": state }, requestStatus(state)),
+    ),
     "\n          ",
     review_note ? el("p", {}, review_note) : "",
     "\n          ",

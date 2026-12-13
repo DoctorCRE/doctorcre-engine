@@ -399,6 +399,10 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   :is(.dcc-link, .dcc-back) { white-space: nowrap; }
   .dcc-step[data-state="active"] { grid-template-columns: 20px minmax(0, 1fr); }
   .dcc-step[data-state="active"] > .dcc-due { grid-column: 2; justify-content: flex-start; text-align: start; }
+  .dcc-playbook .dcc-step[data-state="active"] { row-gap: 2px; }
+  .dcc-playbook .dcc-step[data-state="active"] > .dcc-mark { grid-column: 1; grid-row: 2; }
+  .dcc-playbook .dcc-step[data-state="active"] > .dcc-due { grid-row: 1; }
+  .dcc-playbook .dcc-step[data-state="active"] > div { grid-column: 2; grid-row: 2; }
   .dcc-next { grid-template-columns: minmax(0, 1fr); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }

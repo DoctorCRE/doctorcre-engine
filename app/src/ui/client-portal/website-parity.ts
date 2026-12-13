@@ -93,7 +93,7 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
       "\n      ",
       el("h3", { id: "website-parity-heading" }, "Review imported website"),
       "\n      ",
-      el("p", {}, summary),
+      el("p", !hasWebsite && !draft.properties.length ? { class: "deal-client-portal-empty-warning" } : {}, summary),
       "\n      ",
       body,
       "\n    ",
