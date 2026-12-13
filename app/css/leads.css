@@ -152,7 +152,6 @@
 .directory-select { display: inline-grid; place-items: center; inline-size: 24px; block-size: 24px; cursor: pointer; }
 .directory-select input { margin: 0; inline-size: 16px; block-size: 16px; cursor: inherit; }
 
-/* List: one flat list grouped by stage under quiet headings. */
 .lead-list { flex: 1; min-block-size: 0; padding: var(--space-2) var(--space-3) var(--space-4); overflow: auto; }
 .lead-group + .lead-group { margin-block-start: var(--space-3); }
 .lead-group-heading { display: flex; align-items: center; gap: 6px; min-block-size: 36px; margin: 0; padding-inline: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
@@ -163,6 +162,7 @@
 .lead-row > .lead-badge { grid-area: 1 / 1; justify-self: start; margin: var(--space-2) var(--space-3) var(--space-1); pointer-events: none; z-index: 1; }
 .lead-row .v2-row-title { grid-row: 2; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lead-row .v2-row-meta { grid-area: 3 / 1; margin: var(--space-1) var(--space-3) var(--space-2); flex-wrap: wrap; pointer-events: none; }
+.lead-row-stage { font-weight: var(--font-weight-medium); }
 .lead-row .v2-row-meta > :not(.lead-source) { flex: none; }
 .lead-row .v2-row-meta .lead-source { min-inline-size: 0; margin: 0; }
 .filtered-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-4) var(--space-5); color: var(--fg-2); }
