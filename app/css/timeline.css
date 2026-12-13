@@ -211,7 +211,7 @@
 .deal-plan-mobile .timeline-filters > * { flex: none; scroll-snap-align: start; }
 .deal-plan-mobile .timeline-filters fieldset { flex-wrap: nowrap; }
 .deal-plan-mobile .timeline-filters > fieldset:not(.chip-bar) { order: 1; }
-.deal-plan-mobile .timeline-search { inline-size: 10.5rem; }
+.deal-plan-mobile .timeline-search { inline-size: 9rem; }
 #workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
 #workspace-plan .timeline-tools .timeline-filters > fieldset:not(.chip-bar),
 #workspace-plan .timeline-tools .timeline-zoom { gap: 2px; padding: 2px; border-radius: var(--radius-2); background: var(--fill); }
@@ -561,6 +561,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 }
 @container scroll-state(scrollable: inline-end) {
   #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list)::after { display: grid; }
+  #workspace-plan .deal-plan-mobile .timeline-filters::after { box-shadow: inset 1px 0 0 var(--line-1); }
 }
 #workspace-plan > .deal-plan .timeline-search { inline-size: 8rem; }
 /* A bar's name stays readable beside the list column while the bar runs on under it. */

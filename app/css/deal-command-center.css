@@ -113,7 +113,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 .dcc-vitals dd { margin: 0; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 /* Labelled shorthand lines; each stays on one line so the screen never grows, and the full text shows on hover. */
 @keyframes dccLineReveal {
-  from { opacity: 0.45; transform: translateY(2px); }
+  from { opacity: 0.78; transform: none; }
   to { opacity: 1; transform: none; }
 }
 .dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 2px 0 0; line-height: 1.4; }
@@ -287,7 +287,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: 6px; }
 .dcc-ask-title { color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: 1.2; }
 .dcc-ask-row { display: grid; min-width: 0; }
 .dcc-ask-row > * { grid-area: 1 / 1; }
-.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(1lh + var(--dcc-ask-row) + 10px); max-block-size: calc(4lh + var(--dcc-ask-row) + 10px); padding: 6px 8px calc(var(--dcc-ask-row) + 4px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
+.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(1lh + var(--dcc-ask-row) + 10px); max-block-size: calc(4lh + var(--dcc-ask-row) + 10px); padding: 6px 8px calc(var(--dcc-ask-row) + 4px); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; text-wrap: pretty; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
 .dcc-ask textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .dcc-ask .btn { display: inline-flex; align-items: center; justify-self: end; align-self: end; justify-content: center; gap: 6px; inline-size: var(--dcc-ask-button); height: var(--dcc-ask-row); min-height: 0; margin: 5px; padding-inline: var(--space-3); }
 @container dcc-quick (width < 360px) {

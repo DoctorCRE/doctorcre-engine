@@ -818,6 +818,12 @@
     container-type: inline-size;
   }
 
+  #workspace-documents .deal-document-upload :is(select, .btn) {
+    box-sizing: border-box;
+    block-size: 30px;
+    min-height: 30px;
+  }
+
   #workspace-documents .deal-document-upload {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
     align-items: end;
@@ -1292,8 +1298,8 @@
   #workspace-documents .deal-document-list[data-document-view="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-inline: calc(-1 * var(--space-2)); padding-block-start: var(--space-3); }
 }
 #workspace-documents .deal-document-list[data-document-view="grid"] > li { padding: var(--space-2); border-block-end: 0; }
-#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > h3 { flex: 1 0 auto; }
-#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > button { margin-block-start: var(--space-1); }
+#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] .deal-doc-meta { margin-block-end: var(--space-1); }
+#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > button { margin-block-start: auto; }
 .deal-doc-meta-date,
 .deal-doc-meta-time {
   white-space: nowrap;

@@ -124,7 +124,7 @@ function contactRow(contact: SharingState["contacts"][number]) {
       "\n      ",
       shareButton("Remove from portal", {
         "data-unenroll": contact.party,
-        "aria-label": `Remove ${name} from the portal`,
+        "aria-label": `Remove from portal — ${name}`,
       }),
     );
   }

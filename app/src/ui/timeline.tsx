@@ -1485,7 +1485,7 @@ export function Timeline({
                   ),
               )}
               <span ref={pill} className="timeline-today" style={{ left: x(now) + px / 2 }}>
-                Today
+                {/^\d{4}-\d{2}-(\d{2})$/.test(today) ? `Today ${Number(today.slice(8, 10))}` : "Today"}
               </span>
             </div>
           </div>
