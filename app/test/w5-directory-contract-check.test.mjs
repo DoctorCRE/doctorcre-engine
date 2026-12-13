@@ -86,7 +86,8 @@ test('Quiet vendors is a filter on the same vendor list that a second press remo
 import { readFileSync } from 'node:fs';
 import { openDom } from './jsdom-harness.mjs';
 import * as model from '../js/workspace-business-model.js';
-import { activityCopy } from '../js/record-activity-model.js';
+import { isEmailActivity, recentDay } from '../src/ui/plain-activity.ts';
+import { activityCopy, vendorActivity } from '../js/record-activity-model.js';
 import { BUSINESS_TIME_ZONE } from '../js/business-date.js';
 import { relationshipMark } from '../src/ui/relationship-shapes.ts';
 import { phoneLabel, withoutRecordCodes } from '../js/visual-system.js';
@@ -122,7 +123,7 @@ const page = readFileSync(new URL('../business.html', import.meta.url), 'utf8');
 function setup(dataset, locale = 'en-US') {
   const dom = openDom(page, { url: `https://example.test/${dataset}`, runScripts: 'outside-only' });
   const { window } = dom;
-  Object.assign(window, model, { activityCopy, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, relationshipMark, createDom, sameChildren, phoneLabel, withoutRecordCodes, linkedRecordNodes, privateSession, TOUCH_LAYOUT, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
+  Object.assign(window, model, { activityCopy, vendorActivity, isEmailActivity, recentDay, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, relationshipMark, createDom, sameChildren, phoneLabel, withoutRecordCodes, linkedRecordNodes, privateSession, TOUCH_LAYOUT, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
   // The icon helper draws into the global document, which here is the page's.
   window.icon = (name) => { globalThis.document = window.document; try { return icon(name); } finally { delete globalThis.document; } };
   window.matchMedia = () => Object.assign(new window.EventTarget(), { matches: false });
@@ -214,11 +215,11 @@ for (const dataset of ['clients', 'vendors']) {
       app.view.record = { status: 'ready', payload };
       app.view.activity = { id: payload.record.id, result: { state: 'ready', rows: [{ what: 'Synthetic conversation', when: row.updated_at, kind: 'activity' }] } };
       app.renderRecordPanel();
-      assert.match(document.querySelector('.activity-when').textContent, /\b(?:AM|PM)\b/);
+      assert.match(document.querySelector('#recordActivity time').title, /\b(?:AM|PM)\b/);
       if (dataset === 'vendors') {
-        assert.match([...document.querySelectorAll('.relationship-metric strong')].at(-1).textContent, /\b(?:AM|PM)\b/);
+        assert.match(document.querySelector('.relationship-metric time').title, /\b(?:AM|PM)\b/);
         // Conversations is the card's first list, ahead of the introductions' dates.
-        assert.match(document.querySelector('.network-list time').textContent, /\b(?:AM|PM)\b/);
+        assert.match(document.querySelector('.network-list time').title, /\b(?:AM|PM)\b/);
       }
       assert.equal(app.formatMoment('invalid'), 'an unknown time');
     });
@@ -246,7 +247,8 @@ test('Vendors show recorded facts and keep names, phones and notes readable', ()
   assert.doesNotMatch(document.querySelector('#recordBody').textContent, /CARR|Relationship level|Proven/);
 });
 
-test('Vendor contact dates keep their calendar day while timestamps use Central', () => {
+test('Vendor contact dates keep their calendar day while timestamps use Central', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T18:00:00Z') });
   const { document, app, row, payload } = setup('vendors');
   row.relationship.last_contacted_at = payload.record.relationship.last_contacted_at = '2026-03-08';
   document.querySelector('#recordList').replaceChildren(app.rowHtml('vendors', row, row.id));
@@ -254,7 +256,7 @@ test('Vendor contact dates keep their calendar day while timestamps use Central'
   app.view.recordId = payload.record.id;
   app.view.record = { status: 'ready', payload };
   app.renderRecordPanel();
-  assert.equal(document.querySelector('.relationship-metric:last-child strong').textContent, 'Mar 8, 2026');
+  assert.equal(document.querySelector('.relationship-metric:last-child strong').textContent, 'yesterday');
   assert.match(app.formatMoment('2026-03-08T00:00:00Z'), /^Mar 7, 2026.*6:00 PM$/);
   const originalZone = process.env.TZ;
   try {
@@ -351,7 +353,8 @@ test('Vendor conversations hide import provenance and retain partner words', () 
 });
 
 
-test('A provenance-only conversation shows its date alone', () => {
+test('A provenance-only conversation shows its date alone', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T18:00:00Z') });
   const { document, app, payload } = setup('vendors');
   payload.record.relationship.introductions = [];
   payload.record.relationship.recent_entries = [{id:'empty', summary:'(recovered from the 2026-07-25 mailbox sweep)', detail:'(recovered from the 2026-07-25 mailbox sweep)', when:'2026-03-02T12:00:00Z'}];
@@ -361,7 +364,7 @@ test('A provenance-only conversation shows its date alone', () => {
   const entry = document.querySelector('.network-list li');
   assert.equal(entry.querySelector('.note-summary'), null);
   assert.equal(entry.querySelector('details'), null);
-  assert.match(entry.textContent, /Mar 2, 2026/);
+  assert.equal(entry.textContent, 'on Mar 2');
 });
 
 test('A vendor category answers whole, in relationship order, and its relationship filter stays in the browser', () => {
