@@ -29,6 +29,7 @@ import {
 	partnerFirstName,
 	promoteCandidate,
 	sourceEmail,
+	sourceField,
 } from "./hub.ts";
 import { type emailChecksSchema, LeadManagementError } from "./ingest.ts";
 
@@ -521,6 +522,11 @@ function reviewedEnrollmentId(
 const partyAddress = sql`(select address::text from party_email where party_id = p.id order by is_primary desc, address limit 1)`;
 const candidateAddress = sql`coalesce((select address::text from party_email where party_id = c.promoted_party_id and is_primary),
 	${sourceEmail})`;
+// prospectEmail for an enrollment's candidate c or party p, so approval and release read one address.
+const currentRecipient = sql`(
+	select case when address like '%@%' then address else lower(${sourceField(["email", "email_address", "address"])}) end
+	from (select lower(btrim(case when c.id is not null then ${candidateAddress} else ${partyAddress} end)) as address) latest
+)`;
 
 async function loadProspects(
 	tx: Transaction<DB>,
@@ -837,7 +843,7 @@ export async function approveCampaign(
 			}
 		>`
 		select e.id as enrollment_id, e.sequence_id, e.status as enrollment_status, e.stop_reason, e.recipient_email,
-			case when c.id is not null then ${candidateAddress} else ${partyAddress} end as current_address,
+			${currentRecipient} as current_address,
 			coalesce(c.id, p.id) as id, c.id as candidate_id, coalesce(c.name, p.name) as name,
 			coalesce(c.status, 'promoted') as status, case when c.id is not null then c.city else p.city end as city,
 			coalesce(c.source_row, jsonb_build_object('city', p.city, 'segment', r.segment)) as source_row,
@@ -908,8 +914,7 @@ export async function approveCampaign(
 		draft.some(
 			(row) =>
 				row.sequence_id !== sequence.id ||
-				row.recipient_email !==
-					prospectEmail({ ...row, recipient_email: row.current_address }) ||
+				row.recipient_email !== row.current_address ||
 				row.enrollment_id !==
 					reviewedEnrollmentId(fingerprint, owner, partner, sequence, row),
 		)
@@ -1030,13 +1035,17 @@ export async function dueOutreach(
 		select s.id, s.enrollment_id, s.step_order, s.owner_user_id, s.recipient_email,
 			s.subject, s.body, s.scheduled_for, s.body_sha256
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
+		left join candidate c on c.id = e.candidate_id left join party p on p.id = e.party_id
 		join candidate_email_check ch on ch.email = s.recipient_email
 		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
 			and e.status = 'active' and ch.status = 'verified' and ch.provider = any(${paidProviders}::text[])
-			and not exists (select from candidate c where c.id = e.candidate_id and c.status in ('declined', 'suppressed'))
+			and s.recipient_email = ${currentRecipient}
+			and (c.status is null or c.status not in ('declined', 'suppressed'))
+			-- A late touch still waits the reviewed interval before the next one.
 			and not exists (
-				select from lead_outreach_send p where p.enrollment_id = s.enrollment_id
-				and p.step_order < s.step_order and p.status in ('queued', 'dispatched')
+				select from lead_outreach_send earlier where earlier.enrollment_id = s.enrollment_id
+				and earlier.step_order < s.step_order and (earlier.status in ('queued', 'dispatched')
+					or earlier.sent_at + (s.scheduled_for - earlier.scheduled_for) > ${at})
 			)
 			and not exists (select from (${contactHolds}) h where h.address = s.recipient_email)
 		order by s.scheduled_for, s.id limit (select least(available, ${limit}) from capacity)

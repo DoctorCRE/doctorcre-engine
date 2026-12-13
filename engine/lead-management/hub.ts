@@ -69,7 +69,7 @@ export type CandidateRow = StoredClassification & {
 
 export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
 
-function sourceField(keys: string[]) {
+export function sourceField(keys: string[]) {
 	return sql`(
 		select btrim(facts ->> key)
 		from (values (1, c.source_row), (2, c.source_row->'pool'), (3, c.source_row->'row')) source(priority, facts)
