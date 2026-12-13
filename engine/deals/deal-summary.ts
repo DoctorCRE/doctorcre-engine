@@ -180,8 +180,7 @@ function beat(
 ): Beat | null {
 	const at = stamp(time);
 	if (!time || Number.isNaN(at)) return null;
-	const day = time.slice(0, 10);
-	return { at, text: describe(shortDay(day, today)) };
+	return { at, text: describe(activityWhen(time, today)) };
 }
 
 function latestBy<T>(rows: T[], time: (row: T) => Text) {
@@ -239,7 +238,7 @@ function emailLine(email: EmailEntry, facts: DealSummaryFacts, max: number) {
 		},
 	];
 	const from = `from ${activitySender(email, contacts)} ${activityWhen(email.happened_at, facts.today)}`;
-	const summary = lead(email.summary, CLAUSE_MAX);
+	const summary = lead(emailTopic(email.summary, facts.properties), CLAUSE_MAX);
 	const topic =
 		summary || sentenceCase(emailTopic(email.subject, facts.properties));
 	if (!topic) return clip(`Email ${from}`, max);
@@ -265,7 +264,8 @@ function meetingBeat({ correspondence, today }: DealSummaryFacts) {
 	return beat(
 		meeting.happened_at,
 		today,
-		(on) => `Meeting planned for ${on}${title ? `: ${title}` : ""}`,
+		(when) =>
+			`Meeting planned for ${when.replace(/^on /, "")}${title ? `: ${title}` : ""}`,
 	);
 }
 

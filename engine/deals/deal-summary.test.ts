@@ -216,6 +216,22 @@ test("email dates use Central calendar days through six days back", () => {
 	}
 });
 
+test("a correspondence digest cleans a saved summary that repeats the email prefix", () => {
+	const brief = buildDealSummaryBrief({
+		...budgetDeal,
+		correspondence: [
+			{
+				...budgetEmail,
+				summary: "Fwd: 100 Example Ave - The TI estimate dropped.",
+			},
+		],
+	});
+	assert.match(
+		brief?.narrative ?? "",
+		/^The TI estimate dropped \(email from General Contractor on Thursday\)/,
+	);
+});
+
 test("long email topics leave room for the sender and day", () => {
 	const brief = buildDealSummaryBrief({
 		...budgetDeal,
@@ -504,7 +520,7 @@ test("recent tours, emails, notes, calls and offers read as shorthand, newest fi
 	});
 	assert.equal(
 		brief?.narrative,
-		"The landlord accepted the TI ask (email from Example Landlord yesterday). Dell noted Mar 7: the client prefers the corner suite. Round 2 offer from Example Landlord Mar 6.",
+		"The landlord accepted the TI ask (email from Example Landlord yesterday). Dell noted on Saturday: the client prefers the corner suite. Round 2 offer from Example Landlord on Friday.",
 	);
 	assert.equal(
 		brief?.context_line,
@@ -545,11 +561,11 @@ test("a recent tour names every stop of its day", () => {
 	});
 	assert.equal(
 		brief?.narrative,
-		"Toured Example Plaza and 200 Example Way Mar 2. Call Feb 25 about Example rent review.",
+		"Toured Example Plaza and 200 Example Way on Mar 2. Call on Feb 25 about Example rent review.",
 	);
 	assert.equal(
 		brief?.headline,
-		"Toured Example Plaza and 200 Example Way Mar 2",
+		"Toured Example Plaza and 200 Example Way on Mar 2",
 	);
 });
 
@@ -687,7 +703,7 @@ test("an accepted offer and a titled meeting join the movement while month-old s
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord's offer accepted Mar 4. Meeting planned for Mar 3: the lease draft review.",
+		"Example Landlord's offer accepted on Wednesday. Meeting planned for Mar 3: the lease draft review.",
 	);
 	assert.equal(brief?.last_note, "Example tour planned for Mar 5");
 });
@@ -704,7 +720,7 @@ test("an untoured first property does not hide a later tour", () => {
 			},
 		],
 	});
-	assert.equal(brief?.narrative, "Toured Example Plaza Mar 2.");
+	assert.equal(brief?.narrative, "Toured Example Plaza on Mar 2.");
 });
 
 test("a call-only or tour-only arc is synthesized even without a phase", () => {
@@ -726,7 +742,10 @@ test("a call-only or tour-only arc is synthesized even without a phase", () => {
 	]) {
 		const brief = buildDealSummaryBrief(facts);
 		assert.equal(brief?.source, "synthesized");
-		assert.match(brief?.narrative ?? "", /^(Call Mar 5|Toured Example Plaza)/);
+		assert.match(
+			brief?.narrative ?? "",
+			/^(Call on Thursday|Toured Example Plaza)/,
+		);
 	}
 });
 
@@ -855,7 +874,7 @@ test("movement keeps a note 30 days old alongside an upcoming meeting", () => {
 	});
 	assert.equal(
 		brief?.narrative,
-		"Meeting planned for Mar 12: Site walk. Dell noted Feb 8: Example wants the floor plan.",
+		"Meeting planned for Mar 12: Site walk. Dell noted on Feb 7: Example wants the floor plan.",
 	);
 	assert.equal(brief?.last_note, "Site walk planned for Mar 12");
 });
@@ -870,8 +889,8 @@ test("a Dec 8 note still describes a planned Dec 10 tour on Dec 12", () => {
 	});
 	assert.partialDeepStrictEqual(brief, {
 		last_note: "We will tour Dec 10 (Dec 8)",
-		headline: "Dell noted Dec 8: we will tour Dec 10",
-		narrative: "Dell noted Dec 8: we will tour Dec 10.",
+		headline: "Dell noted on Tuesday: we will tour Dec 10",
+		narrative: "Dell noted on Tuesday: we will tour Dec 10.",
 	});
 });
 
@@ -920,7 +939,7 @@ test("a scheduled meeting stays planned after its date passes", () => {
 		correspondence: [meeting("2026-12-04T15:00:00.000Z")],
 	});
 	assert.equal(past?.last_note, "Site walk planned for Dec 4");
-	assert.equal(past?.narrative, "Meeting planned for Dec 4: Site walk.");
+	assert.equal(past?.narrative, "Meeting planned for Friday: Site walk.");
 	const ahead = buildDealSummaryBrief({
 		...quiet,
 		today: "2026-12-09",

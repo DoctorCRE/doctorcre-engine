@@ -906,11 +906,52 @@ test("touchpoints backfill from older records when Where we stand shows a note",
     }),
   );
   assert.deepEqual(view.touchpoints, [
-    { kind: "activity", text: "Call with the landlord's broker about", source: "Dec 7" },
-    { kind: "email", text: "LOI round two", source: "avery@example.com · Dec 1" },
-    { kind: "meeting", text: "Meeting", source: "Nov 20" },
+    { kind: "activity", text: "Call with the landlord's broker about", source: "today" },
+    { kind: "email", text: "LOI round two", source: "avery@example.com on Tuesday" },
+    { kind: "meeting", text: "Meeting", source: "on Nov 20" },
   ]);
   assert.equal(view.stand.lastNote, "Client needs six operatories · Nov 30", "a newer activity or email is not a note");
+});
+
+test("email touchpoints lead with the topic and show known roles and Central days", () => {
+  const view = dealCommandCenter(
+    input({
+      today: "2026-12-13",
+      properties: [{ id: "example-site", name: null, address: "100 Example Avenue, Example City" }],
+      participants: [{ name: "Avery Example", role: "contractor", email: "avery@example.test" }],
+      activities: [
+        {
+          kind: "email",
+          occurred_at: "2026-12-12T15:00:00Z",
+          summary: "Email from Avery Example: Fwd: 100 Example Ave - Estimate filed",
+        },
+      ],
+      correspondence: [
+        {
+          kind: "email",
+          activity_id: "estimate",
+          happened_at: "2026-12-11T03:30:00Z",
+          subject: "Re: Fwd: 100 Example Ave - Revised TI estimate",
+          sender: "AVERY@example.test",
+          sender_name: "Avery Example",
+        },
+        {
+          kind: "email",
+          activity_id: "terms",
+          happened_at: "2025-12-10T15:00:00Z",
+          subject: "Earlier terms",
+          sender_name: "Robin Example",
+          summary: "The landlord accepted the terms",
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(view.touchpoints, [
+    { kind: "email", text: "Estimate filed from General Contractor", source: "yesterday" },
+    { kind: "email", text: "Revised TI estimate", source: "General Contractor on Thursday" },
+    { kind: "email", text: "The landlord accepted the terms", source: "Robin Example on Dec 10, 2025" },
+  ]);
+  assert.equal(view.contacts.shown.find(({ name }) => name === "Avery Example")?.name, "Avery Example");
 });
 
 test("Communication fills its three places after skipping the top note shown in Where we stand", () => {
