@@ -40,6 +40,7 @@ import {
 import { isKnowledgeReviewKind, readHomeKnowledge } from "./home-knowledge.ts";
 import { noPreps } from "./home-meeting-prep.ts";
 import {
+	type HomeActivity,
 	type HomeStep,
 	type HomeStepTarget,
 	type HomeTile,
@@ -63,11 +64,13 @@ import {
 	formatWarmReply,
 	partnerWarmRepliesSql,
 } from "./lead-management/warm-replies.ts";
+import { contactSummary } from "./leads/follow-up-reads.ts";
 import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
 import { pendingInquiryCount } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
+import type { ActivityContact } from "./plain-activity.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
 
@@ -282,7 +285,25 @@ const stepWrite = (step: Step) => ({
 	base_version: `${step.step_version}:${step.mark_version ?? "0"}:${stepDisposition(step)}`,
 });
 
-function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
+function homeActivity(today: string, steps: Step[]): HomeActivity {
+	const parties = new Map<string, ActivityContact>();
+	for (const { party_id, context_label, party_role } of steps) {
+		if (party_id && party_role !== undefined)
+			parties.set(party_id, {
+				name: context_label,
+				email: null,
+				role: party_role,
+			});
+	}
+	return { today, contacts: [...parties.values()] };
+}
+
+function stepCard(
+	copies: Copies,
+	names: OldRecordNames,
+	tile: HomeTile,
+	activity: HomeActivity,
+) {
 	const [step] = copies;
 	const completed_at = optionalIso(step.completed_at);
 	const done = step.status === "done";
@@ -297,7 +318,14 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 	const heading = meetingHeading(copies);
 	const task_category =
 		step.party_role !== undefined ? homeTaskCategory(step) : undefined;
-	const copy = homeStepCopy(step, step, names, heading, task_category);
+	const copy = homeStepCopy(
+		step,
+		step,
+		names,
+		activity,
+		heading,
+		task_category,
+	);
 	const section = done
 		? "done"
 		: disposition === "inbox" && hold_until
@@ -496,11 +524,12 @@ async function readCoveredBundle(
 		db,
 		steps.map(({ what }) => what),
 	);
+	const activity = homeActivity(bundle.today, steps);
 	const cards = groupCopies(steps, () => false).map((copies) => {
 		const [step] = copies;
 		return dashboardCard(
 			{
-				...stepCard(copies, names, "reminders"),
+				...stepCard(copies, names, "reminders", activity),
 				primary_action: "Take this",
 				late_target: ["deal", "vendor"].includes(homeStepTarget(step)),
 			},
@@ -539,6 +568,7 @@ async function readHomeMailCards(
 	preloadedDeliveries?: ReadonlyMap<string, DraftDelivery>,
 	at?: string,
 	requireMailbox = false,
+	activity?: HomeActivity,
 ) {
 	const cards = await readHomeReviewCards(
 		db,
@@ -549,6 +579,7 @@ async function readHomeMailCards(
 		at,
 		undefined,
 		requireMailbox,
+		activity,
 	);
 	const draftIds = cards.flatMap((card) => {
 		if ("reply_draft_id" in card) return [card.reply_draft_id];
@@ -826,7 +857,7 @@ async function readInboxSnapshot(
 			.filter((review) => openStepIds.has(review.next_step_id))
 			.map((review) => [
 				review.next_step_id,
-				{ ...review, ...completionReviewText(review) },
+				{ ...review, ...completionReviewText(review, today) },
 			]),
 	);
 	const preloadedDeliveries = new Map(
@@ -836,11 +867,17 @@ async function readInboxSnapshot(
 		db,
 		eligibleSteps.map(({ what }) => what),
 	);
+	const activity = homeActivity(today, rows);
 	const steps = groupCopies(eligibleSteps, (step) => reviews.has(step.id)).map(
 		(copies) => {
 			const [step] = copies;
 			const review = reviews.get(step.id);
-			const card = stepCard(copies, names, review ? "inbox" : "reminders");
+			const card = stepCard(
+				copies,
+				names,
+				review ? "inbox" : "reminders",
+				activity,
+			);
 			const waiting = dashboard && (step.hold_until || step.waiting_reason);
 			const [coveredBy] = copies.flatMap(
 				(copy) => preps.covered.get(copy.id) ?? [],
@@ -875,6 +912,7 @@ async function readInboxSnapshot(
 		preloadedDeliveries,
 		view === "home-inbox.v6" ? now : undefined,
 		requireMailbox,
+		activity,
 	);
 	const docAttention =
 		view === "home-inbox.v6" && writer
@@ -962,6 +1000,7 @@ const quietFollowUp = (
 	row: Omit<HomeQuietFollowUp, "open_url">,
 ): HomeQuietFollowUp => ({
 	...row,
+	last_contact_summary: contactSummary(row),
 	open_url:
 		row.subject_type === "lead"
 			? `/leads?lead=${encodeURIComponent(row.subject_id)}`

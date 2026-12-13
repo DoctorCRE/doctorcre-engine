@@ -343,7 +343,7 @@ async function readTodayReminders(
 	const shown = rows.filter(homeStepShown);
 	const viewerSteps = shown.filter((r) => r.is_viewer).map((r) => r.id);
 	const reviews = viewerSteps.length
-		? await readCompletionReviews(db, viewerSteps)
+		? await readCompletionReviews(db, viewerSteps, today)
 		: null;
 	const names = await readOldRecordNames(
 		db,

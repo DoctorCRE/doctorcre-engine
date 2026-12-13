@@ -482,7 +482,9 @@ test("a meeting prep brief connects the tour, calendar, mailbox email, notes, pr
 	assert.ok(sentences.length >= 2 && sentences.length <= 3, prep.summary);
 	for (const fact of [
 		"tomorrow",
-		"toured Example Plaza on Jan 8",
+		"Tour planned for Example Plaza on Thursday",
+		"floor plan (email yesterday)",
+		"last suite (call on Sunday)",
 		"floor plan",
 		"Check in with Pat Contact",
 	])
@@ -636,6 +638,25 @@ test("an inbound invite names the external organizer, not the viewing partner", 
 	}
 });
 
+test("prep shortens only the caption of a known property email", async () => {
+	const subject = "Re: Fwd: 100 Example Way - LOI timing";
+	await asOldStep(`update email set subject = '${subject}' where activity_id = '${id(40)}';
+		update email_summary set status = 'unavailable', text = null where activity_id = '${id(40)}'`);
+	try {
+		const { body } = await inbox(joe, afternoon);
+		const [prep] = body.meeting_preps ?? [];
+		assert.ok(prep);
+		assert.match(prep.summary, /LOI timing \(email yesterday\)/);
+		assert.doesNotMatch(prep.summary, /Re:|Fwd:|100 Example Way/);
+		assert.partialDeepStrictEqual(prep.recent_emails, [
+			{ subject, at: "2026-01-12T15:00:00.000Z" },
+		]);
+	} finally {
+		await asOldStep(`update email set subject = 'Suite questions' where activity_id = '${id(40)}';
+			update email_summary set status = 'available', text = 'Pat Contact asked for the suite floor plan.' where activity_id = '${id(40)}'`);
+	}
+});
+
 test("the prep summary keeps titled names and street abbreviations and never doubles a period", async () => {
 	const summary = (text: string) =>
 		asOldStep(
@@ -653,7 +674,7 @@ test("the prep summary keeps titled names and street abbreviations and never dou
 		assert.ok(prep);
 		assert.ok(
 			prep.summary.includes(
-				"email, Dr. Pat Contact asked for the 100 Main St. Suite 200 plan;",
+				"Dr. Pat Contact asked for the 100 Main St. Suite 200 plan (email yesterday);",
 			),
 			prep.summary,
 		);

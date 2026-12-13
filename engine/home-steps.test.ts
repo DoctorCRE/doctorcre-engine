@@ -105,6 +105,7 @@ test("Home step evidence keeps the source, setter or date, and available call de
 		call_at: null,
 		call_contact: null,
 	};
+	const activity = { today: "2026-11-18", contacts: [] };
 	const evidence = {
 		call_quote: null,
 		call_summary: null,
@@ -112,28 +113,66 @@ test("Home step evidence keeps the source, setter or date, and available call de
 		set_by: null,
 		source_kind: null,
 		source_evidence: null,
+		source_at: null,
 	};
 	assert.deepEqual(
-		homeStepCopy(step, { ...evidence, source_kind: "email" }, noNames),
-		{ title: step.what, why: "From email." },
+		homeStepCopy(
+			step,
+			{
+				...evidence,
+				source_kind: "email",
+				source_at: "2026-11-18T05:30:00Z",
+				source_evidence: "Re: Fwd: LOI timing",
+			},
+			noNames,
+			activity,
+		),
+		{ title: step.what, why: "LOI timing. Email yesterday." },
 	);
 	assert.equal(
-		homeStepCopy(step, { ...evidence, set_by: "Pat Example" }, noNames).why,
+		homeStepCopy(
+			step,
+			{ ...evidence, set_by: "Pat Example" },
+			noNames,
+			activity,
+		).why,
 		"Set by Pat Example.",
 	);
-	assert.equal(homeStepCopy(step, evidence, noNames).why, "Set Nov 17, 2026.");
+	assert.equal(
+		homeStepCopy(step, evidence, noNames, activity).why,
+		"Set Nov 17, 2026.",
+	);
 	const move = homeStepCopy(
 		{ ...step, what: longInstruction },
 		evidence,
 		noNames,
+		activity,
 		undefined,
 		"Deals",
 	);
 	assert.equal(move.title, "Confirm the accessibility requirements");
 	assert.ok(move.why.startsWith(longInstruction));
 	assert.equal(
-		homeStepCopy({ ...step, call_at: "2026-11-17" }, evidence, noNames).why,
-		"Call, Nov 17, 2026. No call details.",
+		homeStepCopy(
+			{ ...step, call_at: "2026-11-17" },
+			evidence,
+			noNames,
+			activity,
+		).why,
+		"Call yesterday. No call details.",
+	);
+	assert.equal(
+		homeStepCopy(
+			{
+				...step,
+				call_at: "2026-11-18T06:00:00Z",
+				call_contact: "Other Example",
+			},
+			{ ...evidence, call_summary: "Budget approved." },
+			noNames,
+			{ ...activity, today: "2026-11-25" },
+		).why,
+		"Budget approved. Call with Other Example on Nov 18.",
 	);
 });
 

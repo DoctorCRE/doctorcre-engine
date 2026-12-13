@@ -10,6 +10,7 @@ import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	chicagoDay,
+	contactSummary,
 	copiedLeadIdentity,
 	lastContactSummary,
 	lastRecordedContacts,
@@ -109,7 +110,7 @@ export async function readQuietFollowUps(
 	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 ) {
-	const { rows } = await sql<QuietFollowUp>`
+	const { rows } = await sql<Required<QuietFollowUp>>`
 	select d.subject_type, d.subject_id, d.party_id, d.ref, d.name, d.owner_id,
 		to_char(d.anchor_on, 'YYYY-MM-DD') as anchor_on,
 		case when d.last_contact_on is null then 'created_at' else 'last_contact' end as basis,
@@ -125,7 +126,10 @@ export async function readQuietFollowUps(
 	return {
 		schema_version: QUIET_FOLLOW_UPS_VERSION,
 		cadence,
-		proposals: rows,
+		proposals: rows.map((row) => ({
+			...row,
+			last_contact_summary: contactSummary(row),
+		})),
 		sent: false,
 		tasks_created: false,
 	} satisfies QuietFollowUps;

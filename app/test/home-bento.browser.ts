@@ -796,7 +796,7 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
     deals: [
       makeDeal(1, "Negotiation", {
         open_actions: [{ description: "  CALL LANDLORD  ", due_on: "2026-12-04" }],
-        last_step: { summary: last, occurred_at: "2026-11-27T15:00:00Z" },
+        last_step: { summary: `Re: Fwd: ${last}`, occurred_at: "2026-11-27T02:00:00Z" },
       }),
     ],
     dates: [
@@ -818,7 +818,7 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toContainText(last);
-  await expect(value("Last contact")).toContainText("Nov 27");
+  await expect(value("Last contact")).toHaveText(`${last} (recorded on Thursday)`);
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
   await expect(value("Last contact")).toHaveCSS("-webkit-line-clamp", "2");
 

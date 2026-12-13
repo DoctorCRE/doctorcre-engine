@@ -4,6 +4,7 @@ import { activitySender, activityWhen, emailTopic } from "./plain-activity.ts";
 
 test("recent days follow Central midnight in winter and summer", () => {
 	for (const [at, today, when] of [
+		["2026-01-01", "2026-01-01", "today"],
 		["2026-01-01T05:59:59Z", "2026-01-01", "yesterday"],
 		["2026-01-01T06:00:00Z", "2026-01-01", "today"],
 		["2026-07-01T04:59:59Z", "2026-07-01", "yesterday"],
