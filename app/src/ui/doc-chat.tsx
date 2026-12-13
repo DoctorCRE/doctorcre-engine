@@ -5072,7 +5072,7 @@ function LeadJobCount({ total, waiting }: { total: number; waiting: number }) {
   return (
     total > 0 && (
       <span className="doc-chat__jobs-count">
-        {total} {total === 1 ? "job" : "jobs"}
+        {total} total
         {waiting > 0 && (
           <>
             {" · "}
