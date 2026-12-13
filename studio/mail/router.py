@@ -205,7 +205,6 @@ def thread_predecessor(mail, open_deals):
     return prior
 
 
-CANCELED_MEETING = re.compile(r"^\s*cancell?ed\s*:\s*(\S.*?)\s*$", re.I)
 REPLY_ACTION = re.compile(r"^\s*(?:reply|respond)\b", re.I)
 DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"))
 
@@ -295,15 +294,9 @@ def relevant_steps(mail, open_deals, open_steps):
             or s.get("party_id") in parties or step_name_matches_mail(s, open_deals, mail_text)]
 
 
-def settlements(mail, steps, open_steps, rows):
+def settlements(mail, steps, rows):
     subject, text = mail.get("subject") or "", mail.get("body") or ""
     chosen = {}
-    title = CANCELED_MEETING.match(subject)
-    meetings = [s for s in open_steps if title and (not mail.get("deal_id") or s.get("deal_id") == mail["deal_id"])
-                and (s.get("what") or "").casefold().endswith(": " + title[1].casefold())]
-    if len(meetings) == 1 and len(subject.strip()) >= 10:
-        chosen[meetings[0]["id"]] = {"resolution": "cancelled", "evidence": subject[:2000],
-                                     "reason": "The meeting was canceled."}
     known = {s["id"] for s in steps}
     for row in rows:
         step, resolution, evidence = row.get("next_step_id"), row.get("resolution"), row.get("evidence")
@@ -544,7 +537,7 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
     result_deal = deal
     partner_sent = outgoing and (sender.get("address") or "").casefold() != config.account
     steps = relevant_steps(mail, open_deals, open_steps)
-    settled = {} if partner_sent else settlements(mail, steps, open_steps, output.get("reconciliations", []))
+    settled = {} if partner_sent else settlements(mail, steps, output.get("reconciliations", []))
     for step, settlement in settled.items():
         yield f"/jobs/next-steps/{step}/reconcile", {
             "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
