@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import { componentDocument, chromium, waitForAsync } from './browser-harness.mjs';
 import {dealHref} from '../js/home-dashboard-model.js';
+import { decideDealDate } from '../src/engine-wire.ts';
 const root=new URL('../',import.meta.url);
 const longDealName='Example active deal with a longer heading and the full additional name';
 // A touch tablet: the iPad Mini portrait profile.
@@ -595,6 +596,26 @@ for (const receipt of ['written','crossed-again','old-engine']) test('a rebased 
    ['2026-10-08',12,undefined],['2026-10-07',14,true],
   ]);
  }
+});
+
+test('confirming Drop sends the proposed status through both date save paths', async t => {
+ const {page}=await open(t);
+ const id='00000000-0000-4000-8000-0000000000d2';
+ const date={id:`critical_date:${id}`,kind:'critical_date',phase:'legal',label:'Example deadline',status:'proposed',on:'2026-10-15'};
+ await providePlan(page,{...plan,rows:[...planRows,date]},{canSave:true});
+ await page.getByRole('button',{name:'Signing expected Oct 17',exact:true}).click();
+ const tab=page.getByRole('tabpanel',{name:'Plan'});
+ await tab.locator('.timeline-scroll').getByRole('button',{name:date.label,exact:true}).first().click();
+ await tab.getByRole('region',{name:date.label}).getByRole('button',{name:'Drop',exact:true}).click();
+ const status=page.locator('#workspacePlanStatus');
+ const reason='Replaced by signed terms';
+ await status.getByRole('textbox',{name:'Reason'}).fill(reason);
+ const path=`/api/engine/critical-dates/${id}/resolve`;
+ const pending=page.waitForRequest('**'+path);
+ await status.getByRole('button',{name:'Drop date',exact:true}).click();
+ const body=(await pending).postDataJSON();
+ assert.partialDeepStrictEqual(body,{resolution:'dropped',reason,expected_status:'proposed'});
+ assert.deepEqual(decideDealDate(id,body.idempotency_key,false,body),{path,body});
 });
 
 for (const {width,height,dismiss} of [

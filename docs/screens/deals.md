@@ -139,3 +139,7 @@ Use the [deal read and save implementation](../../engine/deals/) for the current
 ### Contract review on the plan
 
 Open a current purchase, land or lease plan to see its applicable playbook steps, responsibilities, and sourced dates. Separate stale evidence from date conflicts. Confirm financing before assigning lender work. Compare the current allowance with the accepted offer and keep delivery-relative rent separate from a fixed commencement. No dates, payments or obligations change when opening this review.
+
+### Review changed deadline sources
+
+The timeline identifies the originating offer round or lease version. Compare an overdue proposal with the signed source. A superseded source or conflicting confirmed date blocks confirmation. Review the old date before dropping it. A proposed date that another partner has confirmed needs a fresh decision. Renewals bring forward supported lease dates as proposals.
