@@ -18,6 +18,7 @@ import type {
   KnowledgeRevisionKey as RevisionKey,
 } from "../../../shared/knowledge.ts";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { Coverage } from "./knowledge-coverage.tsx";
 import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
 import { PlaybookResourceItem } from "./playbook-resource.tsx";
 import { type IconName, icon } from "./primitives/icons.ts";
@@ -212,6 +213,7 @@ type TownReviewCard = {
 type Client = {
   listKnowledge: (filters: Record<string, string>) => Promise<unknown>;
   getKnowledge: (itemId: string, version: number) => Promise<unknown>;
+  getKnowledgeCoverage: () => Promise<unknown>;
   getStaleKnowledge: () => Promise<unknown>;
   getTownConfirmation: (id: string) => Promise<TownReviewCard>;
   decideKnowledge: (itemId: string, version: number, args: object) => Promise<unknown>;
@@ -967,7 +969,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const [confirmation, setConfirmation] = useState(params.get("confirmation"));
   const [catalog, setCatalog] = useState<Revision[]>([]);
   const [filters, setFilters] = useState<Record<string, string>>({});
-  const [stale, setStale] = useState(false);
+  const [scope, setScope] = useState<"all" | "review" | "coverage">("all");
+  const stale = scope === "review";
+  const coverage = scope === "coverage";
   const [filtering, setFiltering] = useState(false);
   const [query, setQuery] = useState("");
   const [paneShown, setPaneShown] = useState(true);
@@ -1001,7 +1005,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const openingEditor = editor?.state === "loading" && Boolean(editLabel);
   const opened = Boolean(selected || confirmation);
   // A phone sheet covers the list, so the list is read once the sheet closes.
-  const listShown = !opened || !phone;
+  const listShown = !coverage && (!opened || !phone);
 
   // A phone header holds only the title, so the view tabs move down to the band.
   useEffect(() => {
@@ -1147,9 +1151,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     returning.current = selected && revisionId(selected);
     open(null);
   };
-  const chooseView = (next: boolean) => {
-    setStale(next);
-    if (next) setFiltering(false);
+  const chooseView = (next: typeof scope) => {
+    setScope(next);
+    if (next !== "all") setFiltering(false);
   };
 
   async function submit(operation: () => Promise<void>, conflictMessage?: () => ReactNode) {
@@ -1225,14 +1229,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const bar = (
     <fieldset ref={views} className="knowledge-bar" aria-label="Revision views">
       <fieldset className="v2-segmented" aria-label="Scope">
-        <button className="v2-segment" type="button" aria-pressed={!stale} onClick={() => chooseView(false)}>
+        <button className="v2-segment" type="button" aria-pressed={scope === "all"} onClick={() => chooseView("all")}>
           All revisions
         </button>
-        <button className="v2-segment" type="button" aria-pressed={stale} onClick={() => chooseView(true)}>
+        <button className="v2-segment" type="button" aria-pressed={stale} onClick={() => chooseView("review")}>
           Needs review
         </button>
+        <button className="v2-segment" type="button" aria-pressed={coverage} onClick={() => chooseView("coverage")}>
+          Coverage
+        </button>
       </fieldset>
-      {!stale && (
+      {scope === "all" && (
         <button
           ref={filterButton}
           className="v2-btn v2-btn--quiet"
@@ -1244,27 +1251,37 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           {applied ? `Filter · ${applied}` : "Filter"}
         </button>
       )}
-      <span className="knowledge-query">
-        <span className="knowledge-search">
-          <Glyph name="search" />
-          <input
-            className="v2-field"
-            type="search"
-            aria-label="Search revisions"
-            placeholder="Search"
-            autoComplete="off"
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-          />
+      {!coverage && (
+        <span className="knowledge-query">
+          <span className="knowledge-search">
+            <Glyph name="search" />
+            <input
+              className="v2-field"
+              type="search"
+              aria-label="Search revisions"
+              placeholder="Search"
+              autoComplete="off"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+            />
+          </span>
+          {list.state === "ready" && (
+            <output className="v2-count knowledge-count">
+              {plural(showShelves ? read.length + allTowns.length : listed.length + towns.length, "item")}
+            </output>
+          )}
         </span>
-        {list.state === "ready" && (
-          <output className="v2-count knowledge-count">
-            {plural(showShelves ? read.length + allTowns.length : listed.length + towns.length, "item")}
-          </output>
-        )}
-      </span>
+      )}
     </fieldset>
   );
+  const scopeBar = tabSlot && !phone ? createPortal(bar, tabSlot) : bar;
+  if (coverage)
+    return (
+      <div className="knowledge-review">
+        {scopeBar}
+        <Coverage client={client} />
+      </div>
+    );
   const paneToggle = (
     <button
       className="v2-btn v2-btn--quiet knowledge-pane-toggle"
@@ -1279,7 +1296,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
 
   return (
     <div className="knowledge-review" data-open={showPane ? "" : undefined}>
-      {tabSlot && !phone ? createPortal(bar, tabSlot) : bar}
+      {scopeBar}
       {actionSlot && !phone && opened && createPortal(paneToggle, actionSlot)}
       {!stale && filtering && (
         <form
