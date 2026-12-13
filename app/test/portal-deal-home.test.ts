@@ -59,8 +59,8 @@ test("SH-6 several deals show a named switcher", () => {
   const data = { viewer: viewer(false, deals) };
   const html = homeSection(data);
   assert.ok(html.indexOf("<h1>Your deals</h1>") < html.indexOf("<nav"));
-  assert.equal(portalNavigation(data), "");
-  assert.match(portalNavigation(data, deal), /aria-current="page">New clinic/);
+  assert.equal(portalNavigation(data.viewer), "");
+  assert.match(portalNavigation(data.viewer, deal), /aria-current="page">New clinic/);
   assert.match(html, /<nav class="portal-deal-switcher" aria-label="Your deals">/);
   assert.match(html, /href="\/deals\/[^"]+">New clinic · North market/);
   assert.match(homeSection({ viewer: viewer(false, []) }), /Waiting on your broker/);
@@ -74,7 +74,7 @@ test("PV-4 a preview shows the banner and keeps every link inside the preview", 
     dates: [],
     unread: 0,
   };
-  const html = portalNavigation(page) + homeSection(page);
+  const html = portalNavigation(page.viewer, deal) + homeSection(page);
   assert.match(html, /Broker Preview — Viewing as Example Contact/);
   assert.match(html, /href="https:\/\/app\.example\.test\/deals\?deal=[^"]+&amp;tab=client-portal">Back to the App/);
   assert.match(html, /href="\/preview\/deals\/[^"]+\/messages"/);

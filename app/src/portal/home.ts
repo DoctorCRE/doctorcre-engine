@@ -1,3 +1,6 @@
+import { z } from "zod";
+import type { PortalViewer } from "../../../shared/portal-viewer.ts";
+
 type Fields = Record<string, unknown>;
 
 export const fields = (value: unknown): Fields =>
@@ -45,29 +48,19 @@ const dateLabels: Record<string, string> = {
   other: "Key date",
 };
 
-type Viewer = {
-  name: string;
-  preview: boolean;
-  appOrigin: string;
-  deals: { id: string; name: string; website: boolean }[];
-};
+export const viewerSchema: z.ZodType<PortalViewer> = z.object({
+  name: z.string(),
+  preview: z.boolean(),
+  app_origin: z.string().nullable(),
+  deals: z.array(z.object({ id: z.guid(), name: z.string(), has_website: z.boolean().optional() })),
+});
 
-export function viewerOf(data: unknown): Viewer {
-  const viewer = fields(fields(data).viewer);
-  return {
-    name: text(viewer.name),
-    preview: viewer.preview === true,
-    appOrigin: text(viewer.app_origin),
-    deals: list(viewer.deals).map((deal) => ({
-      id: text(deal.id),
-      name: text(deal.name),
-      website: deal.has_website === true,
-    })),
-  };
+export function viewerOf(data: unknown): PortalViewer {
+  return viewerSchema.parse(fields(data).viewer);
 }
 
 /** Portal paths stay under /preview while a partner previews, so every link keeps the read-only session. */
-export const portalPath = (viewer: Viewer, path: string) => `${viewer.preview ? "/preview" : ""}${path}`;
+export const portalPath = (viewer: PortalViewer, path: string) => `${viewer.preview ? "/preview" : ""}${path}`;
 
 const symbols = {
   home: "M3 10 12 3l9 7v10H15v-7H9v7H3Z",
@@ -104,15 +97,15 @@ const compactLabels: Partial<Record<Section, string>> = {
   messages: "Chat",
 };
 
-function sectionPath(viewer: Viewer, deal: string, section: Section) {
+function sectionPath(viewer: PortalViewer, deal: string, section: Section) {
   return esc(portalPath(viewer, `/deals/${deal}${section === "home" ? "" : `/${section}`}`));
 }
 
 /** PV-4. Shown at the top of every portal screen while a partner views as a client. */
-function previewBanner(viewer: Viewer, deal: string) {
+function previewBanner(viewer: PortalViewer, deal: string) {
   if (!viewer.preview) return "";
-  const back = /^https:\/\/[^/]+$/.test(viewer.appOrigin)
-    ? `<a href="${esc(`${viewer.appOrigin}/deals?${new URLSearchParams(deal ? { deal, tab: "client-portal" } : {})}`)}">Back to the App</a>`
+  const back = /^https:\/\/[^/]+$/.test(viewer.app_origin ?? "")
+    ? `<a href="${esc(`${viewer.app_origin}/deals?${new URLSearchParams(deal ? { deal, tab: "client-portal" } : {})}`)}">Back to the App</a>`
     : "";
   return `<aside class="portal-preview-banner" aria-label="Broker preview">
   <div class="portal-width">${icon("preview")}<strong>Broker Preview — Viewing as ${esc(viewer.name)}</strong>
@@ -120,7 +113,7 @@ function previewBanner(viewer: Viewer, deal: string) {
 </aside>`;
 }
 
-function switcher(viewer: Viewer, current: string) {
+function switcher(viewer: PortalViewer, current: string) {
   if (viewer.deals.length < 2) return "";
   const links = viewer.deals
     .map(
@@ -131,14 +124,13 @@ function switcher(viewer: Viewer, current: string) {
   return `<nav class="portal-deal-switcher" aria-label="Your deals"><ul>${links}</ul></nav>`;
 }
 
-export function portalNavigation(data: unknown, deal = text(fields(fields(data).deal).id), active = "home") {
-  const viewer = viewerOf(data);
+export function portalNavigation(viewer: PortalViewer, deal = "", active = "home") {
   const current = viewer.deals.find(({ id }) => id === deal);
   const banner = previewBanner(viewer, deal);
   const deals = switcher(viewer, deal);
   if (!current) return banner;
   const links = sections
-    .filter((key) => key !== "website" || current.website || active === key)
+    .filter((key) => key !== "website" || current.has_website || active === key)
     .map((key) => {
       const compact = compactLabels[key];
       const label = sectionLabels[key];
@@ -150,7 +142,7 @@ export function portalNavigation(data: unknown, deal = text(fields(fields(data).
   return `${banner}<nav class="portal-sections" aria-label="Deal sections"><div class="portal-width">${links}</div></nav>${deals}`;
 }
 
-function nextStepCard(viewer: Viewer, deal: string, value: unknown) {
+function nextStepCard(viewer: PortalViewer, deal: string, value: unknown) {
   const step = fields(value);
   const due = dayLabel(step.due_on);
   const owner = text(step.owner);
@@ -169,7 +161,7 @@ function nextStepCard(viewer: Viewer, deal: string, value: unknown) {
   </section>`;
 }
 
-function dealLinks(viewer: Viewer, id: string, page: Fields) {
+function dealLinks(viewer: PortalViewer, id: string, page: Fields) {
   const stats = fields(page.overview);
   const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
   const requested = count(stats.requested);
@@ -191,7 +183,7 @@ function dealLinks(viewer: Viewer, id: string, page: Fields) {
       ${link("documents", files ? `${files} shared ${files === 1 ? "file" : "files"}` : "", requested ? `${requested} requested` : "")}
       ${link("properties", properties ? `${properties} ${properties === 1 ? "property" : "properties"}` : "")}
       ${link("tours", next ? `Next tour · ${next}` : tours ? `${tours} ${tours === 1 ? "tour" : "tours"}` : "")}
-      ${viewer.deals.some((deal) => deal.id === id && deal.website) ? link("website", "Property details") : ""}
+      ${viewer.deals.some((deal) => deal.id === id && deal.has_website) ? link("website", "Property details") : ""}
       ${link("messages", "", unread ? `${unread} new` : "")}
     </ul>
   </section>`;

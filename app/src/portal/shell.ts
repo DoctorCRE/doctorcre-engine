@@ -6,7 +6,8 @@ import {
   portalNavigation,
   portalPath,
   sectionLabels,
-  viewerOf,
+  text,
+  viewerSchema,
 } from "./home.ts";
 import { messageForm, messageSendFailed, messagesSection } from "./messages.ts";
 import { propertiesSection } from "./properties.ts";
@@ -174,29 +175,37 @@ async function renderPortal(request: Request, env: PortalAppEnv, response: Respo
 		<button type="submit">${preview ? "Exit preview" : "Sign out"}</button>
 	</form>`
     : "";
-  const viewer = viewerOf(data);
-  const id = resource.split("/")[2];
+  const home = preview ? "/preview" : "/";
+  const page = fields(data);
+  const viewer = response.ok ? viewerSchema.safeParse(page.viewer).data : undefined;
+  if (!viewer || viewer.preview !== preview || !isSection(section)) {
+    const error = response.ok ? new Response(null, { status: 503, headers: response.headers }) : response;
+    const message = response.ok ? "" : text(page.message);
+    const ended = preview && message === "This preview ended";
+    return template(request, env, error, "/portal/deal", {
+      title: "Page unavailable",
+      signout: signOut,
+      home,
+      content: `<h1>${escapeHtml(message) || "This page isn’t available"}</h1>
+      ${ended ? "<p>Open a new preview from the deal in DoctorCRE.</p>" : `<a class="portal-primary" href="${home}">Portal home</a>`}`,
+    });
+  }
+  const id = resource.split("/")[2] ?? text(fields(page.deal).id);
   const current = viewer.deals.find((deal) => deal.id === id);
   const context =
     current && section !== "home" && section !== "website"
       ? `<a class="portal-back" href="${escapeHtml(portalPath(viewer, `/deals/${current.id}`))}">${escapeHtml(current.name)}</a>`
       : "";
-  const home = preview ? "/preview" : "/";
-  const valid = response.ok && isSection(section) && viewer.preview === preview;
-  const content = valid ? sections[section](data) : "";
-  const title = valid ? sectionLabels[section] : "Page unavailable";
-  const ended = preview && fields(data).message === "This preview ended";
   return template(request, env, response, "/portal/deal", {
-    title,
+    title: sectionLabels[section],
     signout: signOut,
     home,
-    identity: valid && viewer.name ? `<span class="portal-name">${escapeHtml(viewer.name)}</span>` : "",
-    context: valid ? context : "",
-    navigation: valid ? portalNavigation(data, id, section) : "",
+    identity: viewer.name ? `<span class="portal-name">${escapeHtml(viewer.name)}</span>` : "",
+    context,
+    navigation: portalNavigation(viewer, id, section),
     content:
-      content ||
-      `<h1>${escapeHtml(fields(data).message) || "This page isn’t available"}</h1>
-      ${ended ? "<p>Open a new preview from the deal in DoctorCRE.</p>" : `<a class="portal-primary" href="${home}">Portal home</a>`}`,
+      sections[section](data) ||
+      `<h1>This page isn’t available</h1><a class="portal-primary" href="${home}">Portal home</a>`,
   });
 }
 
