@@ -158,9 +158,85 @@ Use a private writable artifact directory on a protected volume for the
 temporary decrypted archive. The restore creates and drops a fresh database on
 the supplied loopback port. The assertion file must return one PostgreSQL
 boolean `true` after checking the expected schema objects and row integrity.
-The harness restores without original owners and grants. Validate recovery
-roles, extensions and any other out-of-archive dependencies separately when
-rehearsing the deployment. [PostgreSQL pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html)
+Verification restores without original owners and grants.
+[PostgreSQL pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html)
+
+### Rehearse a scoped Engine restore
+
+By default, verification starts from `template0`. For an archive limited to
+`next` and `doctorcre_auth`, use `--template` to clone a local database with
+trusted, empty prerequisite definitions. Keep the archive's schemas out of
+the template. Verification skips `pg_restore --clean` for a custom template,
+so a conflicting archive object can fail the restore instead of being replaced.
+
+Run from the repository root with PostgreSQL 18 and age on `PATH` and the
+`en_US.UTF-8` locale installed. Set
+`RESTORE_WORKDIR` to a private directory on a protected local volume and
+`DISPOSABLE_PGPORT` to an unused port. Use absolute paths for the approved
+archive, authorized identity, and trusted assertion file. Add any other
+roles named by the archive's policies as local `NOLOGIN` roles.
+Use an isolated host. The temporary server requires a random password on
+loopback. Only the rehearsal uses the [private password file](https://www.postgresql.org/docs/18/libpq-pgpass.html).
+If shutdown fails, keep the working directory private until the server
+has stopped, then remove that directory.
+
+```sh
+env -i PATH="$PATH" LC_ALL=en_US.UTF-8 sh -s -- "$ARTIFACT" "$RESTORE_IDENTITY" "$RESTORE_ASSERTIONS" \
+	"$RESTORE_WORKDIR" "$DISPOSABLE_PGPORT" <<'SH'
+set -eu
+umask 077
+scratch=$(mktemp -d "$4/restore.XXXXXXXX")
+cleanup() {
+	if [ -f "$scratch/pg/postmaster.pid" ]; then
+		pg_ctl -D "$scratch/pg" -m fast -w stop || {
+			echo "Check the server before removing $scratch" >&2
+			exit 1
+		}
+	fi
+	rm -rf "$scratch"
+}
+trap cleanup EXIT
+export PGHOST=127.0.0.1 PGPORT="$5" PGUSER=postgres PGDATABASE=postgres
+export HOME="$scratch"
+python3 -c 'import secrets; print(secrets.token_hex(32))' > "$scratch/password"
+printf '127.0.0.1:%s:*:postgres:%s\n' "$PGPORT" "$(cat "$scratch/password")" > "$HOME/.pgpass"
+initdb -D "$scratch/pg" -U postgres -A scram-sha-256 --pwfile="$scratch/password" \
+	-E UTF8 --locale-provider=libc --locale=en_US.UTF-8 \
+	> "$scratch/init.log" 2>&1
+pg_ctl -D "$scratch/pg" -l "$scratch/postgres.log" \
+	-o "-h 127.0.0.1 -p $PGPORT -k '' -c max_locks_per_transaction=256" -w start
+
+psql -Xqw -v ON_ERROR_STOP=1 <<'SQL'
+CREATE ROLE engine NOLOGIN;
+CREATE ROLE engine_reader NOLOGIN;
+CREATE ROLE client_portal NOLOGIN;
+CREATE ROLE client_portal_preview NOLOGIN;
+CREATE ROLE portal_projection_owner NOLOGIN;
+CREATE DATABASE restore_prereqs TEMPLATE template0;
+SQL
+psql -Xqw -v ON_ERROR_STOP=1 -d restore_prereqs -f schema/business.sql \
+	-c 'CREATE EXTENSION btree_gist WITH SCHEMA public' > "$scratch/prereqs.log" 2>&1
+python3 -B studio/nightly/backup.py verify "$1" --identity "$2" --assertions "$3" \
+	--port "$PGPORT" --user "$PGUSER" --template restore_prereqs
+SH
+```
+
+The assertion file should compare expected counts and values from the archive's
+snapshot and check a cross-schema relationship. This example checks one
+synthetic partner and the linked sign-in row. Use the expected values for your
+archive and keep the assertion file private.
+
+```sql
+SELECT (SELECT array_agg(slug ORDER BY slug) FROM next.app_user) = ARRAY['fixture-partner']
+   AND (SELECT array_agg(u.id ORDER BY u.id)
+        FROM doctorcre_auth."user" u JOIN next.app_user p ON p.id = u.partner_user_id
+        WHERE p.is_account_partner) = ARRAY['fixture-auth'];
+```
+
+Before serving requests, recover and verify the protected `next_partner`
+views, database ownership, role memberships, and grants separately. Check
+access through the intended Engine roles. The rehearsal only checks the
+archive and the prerequisites needed to restore it.
 
 ### Verify the cloud backup before cutover
 
@@ -205,6 +281,6 @@ PYTHONPATH=studio/nightly python3 -B -m unittest discover -s studio/nightly/test
 ```
 
 Set `NIGHTLY_TEST_PGPORT` to the port of a throwaway loopback PostgreSQL server
-with a local `postgres` login to include the age restore round trip. The test
-generates its own disposable identity and fixture, checks a schema constraint
-and row values, and rejects a truncated encrypted artifact.
+with a local `postgres` login to include the age restore tests. They generate
+disposable identities and fixtures, check constraints and row values, reject
+truncated ciphertext, and test cleanup for a scoped archive.
