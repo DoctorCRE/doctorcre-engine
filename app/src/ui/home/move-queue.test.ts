@@ -6,6 +6,7 @@ import { transformSync } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { HomeContact, HomeQuietFollowUp } from "../../../../shared/home.ts";
+import { meetingPrep } from "../../../test/fixtures/home-meeting-prep.ts";
 import { homeReminder } from "../../../test/fixtures/home-reminder.ts";
 
 const uiSource = new URL("../", import.meta.url).href;
@@ -19,7 +20,7 @@ const hook = registerHooks({
     };
   },
 });
-const { parseEngineDashboardCard } = await import("./inbox.tsx");
+const { askResultUrl, parseEngineDashboardCard } = await import("./inbox.tsx");
 const { moveGroups, paneHeader, queueMoves } = await import("./move-queue.ts");
 const { dashboardCards } = await import("./sections.tsx");
 const { OutreachDraft } = await import("./outreach-draft.tsx");
@@ -225,4 +226,71 @@ test("An outreach draft says what a contact does without calling a job title a f
   assert.match(message({ ...person, vertical: "Orthodontics" }), /your work in Orthodontics at Example Dental\./);
   for (const contact of [person, { ...person, company: null }])
     assert.doesNotMatch(message(contact), /your work in Office Manager/);
+});
+
+test("Work tied to an active deal leads with Deal and keeps where it came from as the subtag", () => {
+  const asked = (n: number, target: { kind: "deal" | "lead"; id: string }) => {
+    const source = { kind: "note", activity_id: uuid(n + 1) } as const;
+    const open_url = askResultUrl(target, source);
+    return card({
+      item_id: `partner_ask:${uuid(n)}`,
+      card_id: `partner_ask:${uuid(n)}`,
+      kind: "partner_ask",
+      source_type: "notification",
+      source_id: uuid(n),
+      action_id: null,
+      action_version: null,
+      deal_id: null,
+      kind_label: "Update",
+      open_url,
+      merged_source_ids: [uuid(n)],
+      partner_ask: {
+        id: uuid(n),
+        author_id: uuid(2),
+        recipient_id: uuid(1),
+        target,
+        source,
+        first_read_at: null,
+        resolution: null,
+        destination: { target, activity_id: source.activity_id, open_url },
+      },
+    });
+  };
+  const ask = asked(20, { kind: "deal", id: deal.id });
+  const askWithoutDeal = asked(21, { kind: "lead", id: uuid(81) });
+  const draftBesideStep = card({
+    item_id: `reply_draft:${uuid(22)}`,
+    card_id: "email:22",
+    source_type: "email_proposal",
+    source_id: uuid(22),
+    kind_label: "Reply draft",
+    action_id: null,
+    action_version: null,
+    deal_id: null,
+    open_url: null,
+    reply_draft_id: uuid(22),
+    reply_draft_status: "pending",
+    primary_action: "Review reply",
+    merged_source_ids: [uuid(22), uuid(23)],
+    suggestions: [{ id: uuid(23), kind: "next_step" }],
+    display_deal: deal,
+  });
+  const feed = queueMoves(
+    { reminders: [], inbox: [ask, askWithoutDeal, draftBesideStep], waiting: [] },
+    [{ id: "notice", dealId: deal.id, dealName: deal.name, kind: "Option notice", day: today }],
+    [],
+    [],
+    today,
+    "Dell",
+    [meetingPrep],
+  );
+  const categories = new Map(feed.map((move) => [move.id, move.category]));
+  assert.equal(categories.get(`partner_ask:${uuid(20)}`), "Deal · From Dell");
+  assert.equal(categories.get(`partner_ask:${uuid(21)}`), "From Dell");
+  assert.equal(categories.get("email:22"), "Deal · Draft ready");
+  assert.equal(categories.get("date:notice"), "Deal · Dates");
+  assert.equal(categories.get(`prep:${meetingPrep.meeting_id}:${meetingPrep.deal_id}`), "Deal · Prep");
+  const draft = feed.find((move) => move.id === "email:22");
+  assert.ok(draft?.kind === "item");
+  assert.equal(draft.item.deal_id, null, "the reply still saves against its own draft");
 });

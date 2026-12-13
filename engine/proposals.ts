@@ -461,7 +461,7 @@ async function lockDecision(
 	return members.map((row) => row.id);
 }
 
-// A card opened before the email was filed must not create a second deal from a question the filing answered.
+// A card opened before the email was filed must not move it or create a second deal from a request the filing answered.
 async function filedSinceShown(tx: Transaction<DB>, id: string) {
 	const { rows } = await sql`
 		select from proposal p where p.id = ${id}::uuid and ${filedDealRequest("p")}
@@ -636,11 +636,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						status: p.status,
 						decided_by: p.decided_by_user_id,
 					});
-				if (
-					r.decision === "accept" &&
-					p.kind === "possible_new_deal" &&
-					(await filedSinceShown(tx, p.id))
-				)
+				if (r.decision === "accept" && (await filedSinceShown(tx, p.id)))
 					return fail(409, "version_conflict");
 				if (p.kind === "workflow_step" && p.deal_id && p.todo_key) {
 					await tx

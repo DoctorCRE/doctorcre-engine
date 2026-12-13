@@ -184,7 +184,7 @@ test("Your Moves replaces only covered reminders and prioritizes prep in its Cen
   assert.ok(move?.kind === "prep");
   assert.deepEqual(move.prep, meetingPrep);
   assert.equal(move.record, meetingPrep.deal_name);
-  assert.equal(move.category, "Prep");
+  assert.equal(move.category, "Deal · Prep");
   assert.equal(move.status, "info");
   assert.equal(move.filter, "tasks");
   assert.equal(askDocSuggestion(move), "Help me prepare for this meeting and list key questions.");

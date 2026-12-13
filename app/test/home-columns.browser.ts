@@ -229,7 +229,7 @@ for (const [width, height] of [
       await expect(queue.getByRole("button", { name: /File the confirmation email/ })).toBeVisible();
       await expect(first).toHaveCount(0);
       await queue.getByRole("button", { name: /^Tasks/ }).click();
-      await expect(queue.getByText("Dates", { exact: true }).first()).toBeVisible();
+      await expect(queue.getByText("Deal · Dates", { exact: true }).first()).toBeVisible();
       await expect(
         page.getByRole("region", { name: "Deal Board" }).getByRole("link", { name: /Site Selection/ }),
       ).toBeVisible();
@@ -667,7 +667,7 @@ test("Home keeps Cover in the account menu and opens Reports from the sidebar", 
 
 /** Tasks holds steps, meetings and dates together; a date row carries the Dates label. */
 const dateRows = (moves: Locator) =>
-  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Dates", { exact: true }) });
+  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Deal · Dates", { exact: true }) });
 
 test("Shared critical dates show proposals on Calendar and confirmed dates on Home", async (t) => {
   const proposed = {

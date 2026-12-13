@@ -1,5 +1,8 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
-import { pendingFilingReviewEligible } from "./activity/filing-evidence.ts";
+import {
+	askedProposalCurrent,
+	pendingFilingReviewEligible,
+} from "./activity/filing-evidence.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { repliedFromOutlook, sourceInMailbox } from "./home-email-thread.ts";
 import {
@@ -301,6 +304,7 @@ export function releasedAttentionRows(
 			where a.recipient_id = ${partner}::uuid and a.resolved_at is null
 				and a.created_at <= ${at}::timestamptz
 				and (a.proposal_id is null or ${attentionMarkAllows(sql.ref("a.recipient_id"), sql`'proposal'`, sql.ref("a.proposal_id"), sql`${at}::timestamptz`)})
+				and (a.proposal_id is null or ${askedProposalCurrent(sql.ref("a.proposal_id"))})
 				and (a.step_id is null or (
 					${attentionMarkAllows(sql.ref("a.recipient_id"), sql`'next_step'`, sql.ref("a.step_id"), sql`${at}::timestamptz`)}
 					and ${attentionMarkAllows(sql.ref("a.recipient_id"), sql`'call_follow_up'`, sql.ref("a.step_id"), sql`${at}::timestamptz`)}

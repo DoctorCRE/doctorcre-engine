@@ -216,3 +216,35 @@ test("a warm reply replaces only the same lead's older quiet reminder and replay
     ],
   );
 });
+
+test("a review about a known contact keeps that contact's domain through the dashboard read", async (t) => {
+  const review = {
+    ...homeReminder,
+    item_id: "suggestion:33333333-3333-4333-8333-333333333333",
+    card_id: "email:vendor-review",
+    source_type: "email_proposal",
+    source_id: "33333333-3333-4333-8333-333333333333",
+    kind_label: "Suggestion",
+    action_id: null,
+    action_version: null,
+    deal_id: null,
+    open_url: null,
+    due_on: null,
+    primary_action: "Review follow-up",
+    merged_source_ids: ["33333333-3333-4333-8333-333333333333"],
+    suggestions: [{ id: "33333333-3333-4333-8333-333333333333", kind: "next_step" }],
+    task_category: "Vendor Nurture",
+    tile: "inbox",
+  };
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path === "/api/engine/home/held-steps") return Response.json({ automatic_resolutions: [] });
+    return Response.json({ ...homeReminderDashboard, inbox: { count: 1, items: [review] } });
+  });
+  const dashboard = await readDashboard(new AbortController().signal);
+  const inbox = dashboard.items.filter((item) => item.dashboard_tile === "inbox");
+  const [move] = queueMoves({ reminders: [], inbox, waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+  assert.ok(move?.kind === "item");
+  assert.equal(move.category, "Vendor Nurture · Review");
+  assert.equal(move.item.title, review.title, "the review keeps its own wording");
+  assert.equal(move.contact, null);
+});

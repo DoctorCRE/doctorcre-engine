@@ -1,4 +1,4 @@
-import { type Expression, sql } from "kysely";
+import { type Expression, type RawBuilder, sql } from "kysely";
 import type { HomeDisplayDeal } from "../shared/home.ts";
 
 type Evidence = {
@@ -10,11 +10,27 @@ type Evidence = {
 
 const none = sql<string | null>`null::uuid`;
 
-const dealCandidate = (rank: number, deals: Expression<unknown>) => sql`
-	select ${sql.lit(rank)} as rank, d.id, d.name::text,
-		coalesce(state.cohort = 'open' and not state.parked, false) as active
-	from deal d left join deal_state state on state.deal_id = d.id
-	where d.id in (${deals})`;
+// Two rows are enough to tell one deal from several.
+const candidates = (
+	records: RawBuilder<unknown>,
+	where: RawBuilder<boolean>,
+) => sql`
+	select d.id, d.name::text as name, state.cohort = 'open' and not state.parked as active
+	from ${records} join deal_state state on state.deal_id = d.id
+	where ${where}
+	limit 2`;
+
+// Null when this evidence names no deal, so the next kind is read; otherwise the decision, which is null on doubt.
+const decide = (
+	records: RawBuilder<unknown>,
+	where: RawBuilder<boolean>,
+	sure = sql<boolean>`true`,
+) => sql<unknown>`(
+	select case when count(*) > 0 then jsonb_build_object('deal',
+		case when count(*) = 1 and bool_and(c.active) and ${sure}
+			then jsonb_build_object('id', min(c.id::text), 'name', min(c.name)) end) end
+	from (${candidates(records, where)}) c
+)`;
 
 // A partner took the source off a deal, so the party's other work must not stand in for it.
 const sourceUnlinked = (
@@ -27,38 +43,28 @@ const sourceUnlinked = (
 
 // The strongest evidence decides alone: an explicit deal, then the building's only open deal, then the exact
 // source's filing, then the party's only open client deal. Any doubt at that rank (several deals, a removed
-// link, parked or ended work) shows no deal instead of falling through to a weaker guess.
+// link, parked or ended work) shows no deal instead of falling through to a weaker guess. Coalesce reads a
+// weaker kind only when every stronger kind named no deal.
 export function homeDisplayDeal({
 	explicit = none,
 	building = none,
 	source = none,
 	party = none,
 }: Evidence) {
-	return sql<HomeDisplayDeal | null>`(
-		select case when count(*) = 1 and bool_and(candidate.active)
-				and (candidate.rank < 4 or not ${sourceUnlinked(source)})
-			then jsonb_build_object('id', (array_agg(candidate.id))[1], 'name', (array_agg(candidate.name))[1]) end
-		from (
-			${dealCandidate(1, sql`select ${explicit}`)}
-			union all
-			${dealCandidate(
-				2,
-				sql`select dp.deal_id from deal_property dp
-					join deal_state state on state.deal_id = dp.deal_id and state.cohort = 'open'
-					where dp.property_id = ${building}`,
-			)}
-			union all
-			${dealCandidate(3, sql`select about.deal_id from activity_about about where about.activity_id = ${source}`)}
-			union all
-			${dealCandidate(
-				4,
-				sql`select dp.deal_id from deal_party dp
-					join deal_state state on state.deal_id = dp.deal_id and state.cohort = 'open'
-					where dp.party_id = ${party} and dp.role = 'client'`,
-			)}
-		) candidate
-		group by candidate.rank
-		order by candidate.rank
-		limit 1
-	)`;
+	return sql<HomeDisplayDeal | null>`nullif(coalesce(
+		${decide(sql`deal d`, sql`d.id = ${explicit}`)},
+		${decide(
+			sql`deal_property dp join deal d on d.id = dp.deal_id`,
+			sql`dp.property_id = ${building} and state.cohort = 'open'`,
+		)},
+		${decide(
+			sql`activity_about about join deal d on d.id = about.deal_id`,
+			sql`about.activity_id = ${source}`,
+		)},
+		${decide(
+			sql`deal_party dp join deal d on d.id = dp.deal_id`,
+			sql`dp.party_id = ${party} and dp.role = 'client' and state.cohort = 'open'`,
+			sql`not ${sourceUnlinked(source)}`,
+		)}
+	)->'deal', 'null'::jsonb)`;
 }

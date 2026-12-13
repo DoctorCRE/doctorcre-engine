@@ -106,6 +106,14 @@ export function pendingFilingReviewEligible(alias: string) {
 		else true end`;
 }
 
+// An ask about a filing request the email already answers is as stale as the request itself.
+export function askedProposalCurrent(proposalId: Expression<string | null>) {
+	return sql<boolean>`not exists (
+		select from proposal asked
+		where asked.id = ${proposalId} and asked.status = 'pending' and not ${pendingFilingReviewEligible("asked")}
+	)`;
+}
+
 export async function eligibleMailLinks(
 	tx: Transaction<DB>,
 	activityId: string,

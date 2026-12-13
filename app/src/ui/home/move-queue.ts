@@ -92,8 +92,8 @@ const domains: Record<HomeTaskCategory, string> = {
 const leadKinds: readonly (string | null)[] = ["email_lead", "new_lead", "lead_stage_move"];
 
 function itemDomain(item: InboxItem, partner: string, email: boolean) {
+  if (item.deal_id || item.display_deal || item.partnerAsk?.target?.kind === "deal") return "Deal";
   if (item.partnerAsk) return `From ${partner}`;
-  if (item.deal_id || item.display_deal) return "Deal";
   if (item.taskCategory) return domains[item.taskCategory];
   if (item.knowledgeReviewUrl) return "Knowledge";
   if (leadKinds.includes(leadSuggestionKind(item))) return "Lead";
@@ -103,7 +103,8 @@ function itemDomain(item: InboxItem, partner: string, email: boolean) {
   return item.action_id ? "Follow-up" : item.kind_label;
 }
 
-function itemAction(item: InboxItem, email: string | null) {
+function itemAction(item: InboxItem, email: string | null, partner: string) {
+  if (item.partnerAsk) return `From ${partner}`;
   if (email) return email;
   return item.source_type === "capture_post_call_action" ? "Call follow-up" : null;
 }
@@ -147,7 +148,7 @@ export function queueMoves(
     const contact = item.deal_id || item.display_deal ? null : homeOutreachContact(item.taskCategory, item.contact);
     const group = itemGroup(late, item.due_on, today);
     const domain = itemDomain(item, partner, email);
-    const action = itemAction(item, emailTag?.label ?? null);
+    const action = itemAction(item, emailTag?.label ?? null, partner);
     return {
       kind: "item",
       item,
@@ -177,7 +178,7 @@ export function queueMoves(
       id: `date:${date.id}`,
       title: date.kind,
       record: date.dealName,
-      category: "Dates",
+      category: "Deal · Dates",
       status: late ? "danger" : "warn",
       filter: "tasks",
       group: late ? "Overdue" : date.day === today ? "Today" : "This week",
@@ -206,7 +207,7 @@ export function queueMoves(
       id: `prep:${prep.meeting_id}:${prep.deal_id}`,
       title: /^prep\b/i.test(prep.subject.trimStart()) ? prep.subject : `Prep for ${prep.subject}`,
       record: prep.deal_name,
-      category: "Prep",
+      category: "Deal · Prep",
       status: "info",
       filter: "tasks",
       group: prep.day_label.toLowerCase() === "today" || centralToday(start) <= today ? "Today" : "This week",

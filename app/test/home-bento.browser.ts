@@ -821,7 +821,7 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   await expect(value("Next step")).toHaveCount(0);
   await expect(value("Last contact")).toContainText(last);
 
-  await queue.getByRole("button", { name: /^Dates .*Due diligence ends/ }).click();
+  await queue.getByRole("button", { name: /^Deal · Dates .*Due diligence ends/ }).click();
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");

@@ -305,10 +305,14 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
   const items = dashboardTiles.flatMap((tile) =>
     groups[tile].map((item): InboxItem => {
       const parsed = parseEngineDashboardCard(item, groups);
-      const taskCategory = parsed.action_id && categories.find((category) => category === item.task_category);
+      const category = categories.find((known) => known === item.task_category);
+      const taskCategory = parsed.action_id && category;
+      // A review about a known contact names the contact's domain; it keeps its own wording and actions.
+      const reviewCategory = !parsed.action_id && parsed.source_type === "email_proposal" && category;
       return {
         ...reconcilePrep(parsed, preps),
         dashboard_tile: tile,
+        ...(reviewCategory && { taskCategory: reviewCategory }),
         ...(taskCategory && {
           taskCategory,
           contact: homeContact(item.contact),
