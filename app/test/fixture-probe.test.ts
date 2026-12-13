@@ -144,10 +144,23 @@ test("held readiness cannot expire the exercise budget", { timeout: 60000 }, asy
   await result;
 });
 
-test("cleanup watchdog reports failure and kills an uncooperative probe", { timeout: 60000 }, async () => {
+test("cleanup accepts a graceful exit reported after five seconds", { timeout: 60000 }, async (t) => {
+  const probe = fixtureProbe();
+  const { fixturePid } = await probe.ready;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const closed = probe.close();
+  t.mock.timers.tick(6000);
+  await closed;
+  for (const pid of [probe.pid, fixturePid]) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("cleanup watchdog reports failure and kills an uncooperative probe", { timeout: 60000 }, async (t) => {
   const probe = fixtureProbe({ scenario: "ignore-close" });
   await probe.ready;
-  await assert.rejects(probe.close(), /cleanup watchdog/);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const closed = probe.close();
+  t.mock.timers.tick(10000);
+  await assert.rejects(closed, /cleanup watchdog/);
   assert.throws(() => process.kill(probe.pid, 0), { code: "ESRCH" });
 });
 
