@@ -469,6 +469,7 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   assert.equal(countyTable.querySelector("tbody th")?.textContent, "Escambia");
   const mxOnly = view.document.querySelector<HTMLInputElement>('input[name="allow_mx_only"]');
   assert.ok(mxOnly);
+  assert.equal(mxOnly.labels?.[0]?.textContent?.trim(), "Include local mail-server checked addresses");
   assert.equal(mxOnly.checked, false);
   await act(() => mxOnly.click());
   await view.click("Preview batch");
@@ -582,7 +583,7 @@ test("campaign selection preserves the audience and a stale approval requires a 
   );
   assert.match(view.document.body.textContent, /1 recipient.*2 personalized messages.*0 excluded/);
   assert.match(view.document.body.textContent, /From Example Partner/);
-  assert.match(view.document.body.textContent, /paid verification before sending/);
+  assert.match(view.document.body.textContent, /Includes local mail-server checked addresses/);
   assert.match(view.document.body.textContent, /7 days after Touch 1/);
   await view.click("Refresh campaigns");
   await view.click("Approve Batch");
