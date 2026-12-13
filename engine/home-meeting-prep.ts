@@ -1,5 +1,10 @@
-import { sql, type Transaction } from "kysely";
-import type { CoveredByMeeting, MeetingPrepBrief } from "../shared/home.ts";
+import { type RawBuilder, sql, type Transaction } from "kysely";
+import type {
+	CoveredByMeeting,
+	DealStakeAmounts,
+	HomeDealStakes,
+	MeetingPrepBrief,
+} from "../shared/home.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
 import {
@@ -28,7 +33,7 @@ type Occurrence = {
 	ends_at: string;
 	observed_at: string;
 };
-type Context = {
+type Context = DealStakeAmounts & {
 	deal_id: string;
 	phase: string | null;
 	tours: { at: string; stops: string | null }[];
@@ -45,6 +50,38 @@ type MeetingPreps = {
 };
 
 export const noPreps: MeetingPreps = { briefs: [], covered: new Map() };
+
+const dealStakeFields = sql`
+	fee.expected::float8 as estimated_fee,
+	need.min_sf::float8 as target_size_min_sf,
+	need.max_sf::float8 as target_size_max_sf
+`;
+
+function dealStakeJoins(dealId: RawBuilder<unknown>) {
+	return sql`
+		left join commission fee on fee.deal_id = ${dealId}
+		left join lateral (
+			select n.min_sf, n.max_sf from space_need n
+			where n.deal_id = ${dealId} and num_nonnulls(n.min_sf, n.max_sf) > 0
+			order by n.created_at desc, n.id desc limit 1
+		) need on true
+	`;
+}
+
+export function dealStakesById(deals: string) {
+	const picked = sql.table(deals);
+	return sql<Record<string, HomeDealStakes>>`coalesce((
+		select jsonb_object_agg(stakes.deal_id, to_jsonb(stakes) - 'deal_id')
+		from (
+			select picked.deal_id, ph.label as deal_phase, ${dealStakeFields}
+			from ${picked} picked
+			left join deal_state state on state.deal_id = picked.deal_id
+				and state.deal_id in (select deal_id from ${picked})
+			left join phase ph on ph.slug = state.phase
+			${dealStakeJoins(sql.ref("picked.deal_id"))}
+		) stakes
+	), '{}'::jsonb)`;
+}
 
 const centralTime = new Intl.DateTimeFormat("en-US", {
 	timeZone: "America/Chicago",
@@ -171,7 +208,7 @@ async function readContext(
 				and s.owner_party_id = ${userId}::uuid and s.call_activity_id is null and m.waiting_reason is null
 				and s.deal_id = any(${ids}) and not ${stepOnHeldDeal}
 		)
-		select picked.deal_id, ph.label as phase,
+		select picked.deal_id, ph.label as phase, ${dealStakeFields},
 			coalesce(t.items, '[]') as tours, coalesce(m.items, '[]') as emails,
 			coalesce(n.items, '[]') as notes, coalesce(p.items, '[]') as properties,
 			coalesce(s.items, '[]') as steps,
@@ -197,6 +234,7 @@ async function readContext(
 		from picked
 		left join deal_state state on state.deal_id = picked.deal_id and state.deal_id = any(${ids})
 		left join phase ph on ph.slug = state.phase
+		${dealStakeJoins(sql.ref("picked.deal_id"))}
 		left join (
 			select deal_id, jsonb_agg(jsonb_build_object('at', planned_on::text, 'stops', stops)
 				order by planned_on desc) as items
@@ -446,6 +484,9 @@ export async function readMeetingPreps(
 			deal_id: deal.deal_id,
 			deal_name: deal.deal_name,
 			phase: context.phase,
+			estimated_fee: context.estimated_fee,
+			target_size_min_sf: context.target_size_min_sf,
+			target_size_max_sf: context.target_size_max_sf,
 			client_name: deal.client_name,
 			recent_events,
 			recent_emails: context.emails,

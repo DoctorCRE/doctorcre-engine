@@ -4,6 +4,7 @@ import type {
 	HomeCardGroup,
 	HomeDashboard,
 	HomeDashboardCard,
+	HomeDealStakes,
 	HomeInbox,
 	HomeQuietFollowUp,
 	HomeWarmReply,
@@ -38,7 +39,7 @@ import {
 	readPartnerAsks,
 } from "./home-inbox-reviews-updates.ts";
 import { isKnowledgeReviewKind, readHomeKnowledge } from "./home-knowledge.ts";
-import { noPreps } from "./home-meeting-prep.ts";
+import { dealStakesById, noPreps } from "./home-meeting-prep.ts";
 import {
 	type HomeActivity,
 	type HomeStep,
@@ -486,6 +487,7 @@ async function readCoveredBundle(
 		cover: { user_id: string; name: string } | null;
 		today: string;
 		steps: Step[];
+		deal_stakes: Record<string, HomeDealStakes>;
 	}>`
 		with target as materialized (
 			select u.id as user_id, p.name
@@ -507,10 +509,14 @@ async function readCoveredBundle(
 				${cover.stepId ? sql`and s.id = ${cover.stepId}` : sql``}
 				and s.status = 'open' and not ${stepOnHeldDeal}
 		),
-		${stepHistoryCtes(cover)}
+		${stepHistoryCtes(cover)},
+		move_deals as materialized (
+			select distinct deal_id from visible_steps where deal_id is not null
+		)
 		select
 			(select to_jsonb(target) from target) as cover,
 			${day}::text as today,
+			${dealStakesById("move_deals")} as deal_stakes,
 			coalesce((
 				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
 				from (${stepSelect(db, day, "home-inbox.v5", cover)}) step
@@ -530,6 +536,7 @@ async function readCoveredBundle(
 		return dashboardCard(
 			{
 				...stepCard(copies, names, "reminders", activity),
+				...(step.deal_id && bundle.deal_stakes[step.deal_id]),
 				primary_action: "Take this",
 				late_target: ["deal", "vendor"].includes(homeStepTarget(step)),
 			},
@@ -738,6 +745,7 @@ async function readInboxSnapshot(
 	} = await sql<{
 		today: string;
 		steps: Step[];
+		deal_stakes: Record<string, HomeDealStakes>;
 		completion_reviews: CompletionReview[];
 		draft_deliveries: DraftDelivery[];
 		attention: ReleasedAttentionItem[];
@@ -773,6 +781,13 @@ async function readInboxSnapshot(
 			where p.kind = 'next_step_done'
 				and p.next_step_id in (select id from visible_steps where status = 'open')
 			order by p.next_step_id, p.created_at desc, p.id desc
+		),
+		move_deals as materialized (
+			select deal_id from visible_steps where deal_id is not null
+			union select deal_id from latest_completion_review where status = 'pending' and deal_id is not null
+			union select deal_id from next_partner.home_update where user_id = ${userId}::uuid and deal_id is not null
+			union select deal_id from partner_ask where recipient_id = ${userId}::uuid
+				and resolved_at is null and deal_id is not null
 		)
 		select
 			${day}::text as today,
@@ -797,6 +812,7 @@ async function readInboxSnapshot(
 						${view === "home-inbox.v6" ? sql`and ${attentionReleaseAllows(userId, "proposal", sql.ref("p.id"), now)}` : sql``}
 				) review
 			), '[]'::jsonb) as completion_reviews,
+			${dealStakesById("move_deals")} as deal_stakes,
 			coalesce((
 				select jsonb_agg(to_jsonb(delivery))
 				from (
@@ -833,6 +849,7 @@ async function readInboxSnapshot(
 	const {
 		today = "",
 		steps: rows = [],
+		deal_stakes = {},
 		completion_reviews = [],
 		draft_deliveries = [],
 		attention = [],
@@ -985,7 +1002,10 @@ async function readInboxSnapshot(
 			a.item_id.localeCompare(b.item_id),
 	);
 	return {
-		items,
+		items: items.map((item) => ({
+			...item,
+			...(item.deal_id && deal_stakes[item.deal_id]),
+		})),
 		attention,
 		today,
 		stepRows: rows,

@@ -14,7 +14,18 @@ export type HomeInbox<Card> = HomeInboxCapabilities & {
 	working_collapsed: true;
 };
 
-export type HomeDashboardCard = { card_id: string; item_id: string };
+export type DealStakeAmounts = {
+	estimated_fee: number | null;
+	target_size_min_sf: number | null;
+	target_size_max_sf: number | null;
+};
+
+export type HomeDealStakes = DealStakeAmounts & { deal_phase: string | null };
+
+export type HomeDashboardCard = Partial<HomeDealStakes> & {
+	card_id: string;
+	item_id: string;
+};
 
 export type HomeCardGroup<Card> = { count: number; items: Card[] };
 
@@ -100,7 +111,7 @@ export type HomeQuietFollowUp = {
 };
 
 // One upcoming meeting on one open deal, with what the partner should know walking in.
-export type MeetingPrepBrief = {
+export type MeetingPrepBrief = Partial<DealStakeAmounts> & {
 	meeting_id: string;
 	subject: string;
 	start_at: string;

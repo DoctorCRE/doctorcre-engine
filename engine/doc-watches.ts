@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import type { WatchChoice, WatchItem } from "../shared/doc-watches.ts";
+import type {
+	WatchChoice,
+	WatchComparison,
+	WatchItem,
+} from "../shared/doc-watches.ts";
 import { readAgendaPreps } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
+import { activityDay, daysUntil } from "./plain-activity.ts";
 
 type Tx = Transaction<DB>;
 const text = z
@@ -50,7 +55,9 @@ type Row = {
 	checked: string | null;
 	history: WatchItem["history"];
 };
-type Finding = Pick<WatchItem, "summary" | "draft" | "state">;
+type Finding = Pick<WatchItem, "summary" | "draft" | "state"> & {
+	comparison: WatchComparison | null;
+};
 type Evidence = {
 	choice: WatchChoice;
 	stamp: unknown;
@@ -60,7 +67,18 @@ const finding = (
 	state: Finding["state"],
 	summary: string,
 	draft: string | null = null,
-): Finding => ({ state, summary, draft });
+	comparison: WatchComparison | null = null,
+): Finding => ({ state, summary, draft, comparison });
+function dateComparison(
+	label: Extract<WatchComparison, { kind: "date" }>["label"],
+	previous: string,
+	observed: string,
+): WatchComparison | null {
+	const deltaDays = daysUntil(previous, observed);
+	return deltaDays
+		? { kind: "date", label, previous, observed, deltaDays }
+		: null;
+}
 const usd = new Intl.NumberFormat("en-US", {
 	style: "currency",
 	currency: "USD",
@@ -208,6 +226,14 @@ async function meetings(
 								: "Confirm the allowance and payment schedule.") +
 							"\n" +
 							topic,
+						{
+							kind: "amount",
+							label: "Allowance gap",
+							expectedCents: s.target,
+							observedCents: offer.cents,
+							areaSqft: s.area,
+							deltaCents: gap,
+						},
 					);
 				},
 			});
@@ -295,6 +321,7 @@ async function threads(
 					"Hi,\n\nCould you share an update on " +
 						s.detail +
 						" and let me know when to expect it?\n\nThank you.",
+					dateComparison("Follow-up due", activityDay(s.due), activityDay(now)),
 				);
 			},
 		}));
@@ -349,10 +376,8 @@ async function leases(
 		},
 		stamp: r,
 		prepare: () => {
-			const prior =
-				r.previous && r.prior_kind === r.kind && r.previous !== r.notice
-					? " Previous version · " + r.previous + "."
-					: "";
+			const previous =
+				r.prior_kind === r.kind && r.previous !== r.notice ? r.previous : null;
 			const caution = r.renewals.length
 				? " A renewal deal exists. Check its status."
 				: r.version > 1 && !r.previous
@@ -363,13 +388,14 @@ async function leases(
 				"Possible notice date · " +
 					r.notice +
 					"." +
-					prior +
+					(previous ? " Previous version · " + previous + "." : "") +
 					caution +
 					" Verify the signed clause and amendments. " +
 					r.terms.slice(0, 360),
 				"Please confirm the controlling notice clause for option " +
 					r.number +
 					" and share any amendments.",
+				previous ? dateComparison("Notice date", previous, r.notice) : null,
 			);
 		},
 	}));

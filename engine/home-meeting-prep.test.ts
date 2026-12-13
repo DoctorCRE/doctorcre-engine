@@ -131,6 +131,12 @@ before(async () => {
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${id(3)}', 'client'), ('${quietDeal}', '${id(5)}', 'client'),
 			('${deal}', '${id(6)}', 'vendor'), ('${quietDeal}', '${id(6)}', 'vendor');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-01-02', 'touring');
+		insert into commission (deal_id, expected) values ('${deal}', 25000.5);
+		insert into space_need (id, deal_id, name, created_at, min_sf, max_sf) values
+			('${id(61)}', '${deal}', 'Earlier tie', '2026-01-02', 1200, 2000),
+			('${id(62)}', '${deal}', 'Selected range', '2026-01-02', null, 2750.5),
+			('${id(63)}', '${deal}', 'Unspecified size', '2026-01-03', null, null);
+		insert into party_email (party_id, address, label) values ('${id(5)}', 'quiet@example.test', 'work');
 		insert into property (id, address, name) values ('${id(10)}', '100 Example Way', 'Example Plaza');
 		insert into deal_property (deal_id, property_id) values ('${deal}', '${id(10)}');
 		insert into tour_plan (id, deal_id, planned_on) values ('${id(30)}', '${deal}', '2026-01-08');
@@ -457,6 +463,9 @@ test("a meeting prep brief connects the tour, calendar, mailbox email, notes, pr
 		deal_id: deal,
 		deal_name: "Example Dental, Springfield",
 		phase: "Touring",
+		estimated_fee: 25000.5,
+		target_size_min_sf: null,
+		target_size_max_sf: 2750.5,
 		client_name: "Example Dental",
 		recent_events: [
 			{ kind: "tour", title: "Toured Example Plaza", at: "2026-01-08" },
@@ -533,6 +542,34 @@ test("each partner's prep uses only their own calendar and mailbox", async () =>
 	assert.deepEqual(prep.talking_points, []);
 	const { body: joeHome } = await inbox(joe, afternoon);
 	assert.ok(!JSON.stringify(joeHome.meeting_preps).includes("private budget"));
+});
+
+test("a second deal in meeting prep adds no database calls and shows unset stakes as null", async () => {
+	const { queries } = await inbox(joe, afternoon);
+	const followUp = meeting(
+		"14",
+		"13:00",
+		"14:00",
+		"Quiet deal review",
+		"a000000000000006",
+		[{ name: "Example Contact", email: "quiet@example.test" }],
+	);
+	await storeAgenda(joe, intro, morning, visit, shared, followUp);
+	try {
+		const { body, queries: twoDealQueries } = await inbox(joe, afternoon);
+		assert.equal(twoDealQueries.length, queries.length);
+		assert.partialDeepStrictEqual(
+			body.meeting_preps?.find((prep) => prep.deal_id === quietDeal),
+			{
+				phase: null,
+				estimated_fee: null,
+				target_size_min_sf: null,
+				target_size_max_sf: null,
+			},
+		);
+	} finally {
+		await storeAgenda(joe, intro, morning, visit, shared);
+	}
 });
 
 test("a partner with no upcoming deal meeting pays no extra queries", async () => {

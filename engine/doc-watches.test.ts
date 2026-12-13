@@ -55,7 +55,7 @@ test("only the mailbox owner can watch, a later reply retires wording and preser
 		action: "create",
 		key: target.key,
 		detail: "the accessible test fit",
-		due: now,
+		due: "2026-12-12T05:55:00.000Z",
 	};
 	assert.equal(await change(command, partner), false);
 	assert.equal(await change(command), true);
@@ -63,6 +63,13 @@ test("only the mailbox owner can watch, a later reply retires wording and preser
 	const [w] = await read();
 	assert.ok(w);
 	assert.ok(w?.draft?.includes("accessible test fit"));
+	assert.deepEqual(w.comparison, {
+		kind: "date",
+		label: "Follow-up due",
+		previous: "2026-12-11",
+		observed: "2026-12-14",
+		deltaDays: 3,
+	});
 	assert.deepEqual(await read(partner), []);
 	const save = {
 		action: "save",
@@ -89,6 +96,7 @@ test("only the mailbox owner can watch, a later reply retires wording and preser
 	assert.ok(held);
 	assert.equal(held.state, "withdrawn");
 	assert.equal(held.draft, null);
+	assert.equal(held.comparison, null);
 	assert.equal(held.note, save.text);
 	assert.equal(held.stale, true);
 	assert.equal(
@@ -133,9 +141,11 @@ test("only the mailbox owner can watch, a later reply retires wording and preser
 	assert.equal(unbound?.choice, null);
 	assert.equal(unbound?.note, null);
 	assert.equal(unbound?.draft, null);
+	assert.equal(unbound?.comparison, null);
 	assert.equal(await act("end"), true);
 	const [ended] = await read();
 	assert.equal(ended?.state, "ended");
+	assert.equal(ended?.comparison, null);
 	assert.equal(
 		await change({ action: "resume", id: w.id, version: ended?.version }),
 		false,
@@ -182,7 +192,8 @@ test("meeting rounds are property bound and amended lease notices require verifi
 		lease = randomUUID(),
 		doc = randomUUID(),
 		v1 = randomUUID(),
-		v2 = randomUUID();
+		v2 = randomUUID(),
+		v3 = randomUUID();
 	await db.query(`begin; set local engine.job='old_system';
  insert into role(slug,label) values ('client','Client'),('landlord','Landlord');
  insert into phase(slug,label) values ('touring','Touring');
@@ -244,6 +255,21 @@ test("meeting rounds are property bound and amended lease notices require verifi
 		initial.find((i) => i.choice?.kind === "meeting")?.summary ?? "",
 		/\$32,000/,
 	);
+	assert.deepEqual(
+		initial.find((i) => i.choice?.kind === "meeting")?.comparison,
+		{
+			kind: "amount",
+			label: "Allowance gap",
+			expectedCents: 5500,
+			observedCents: 4500,
+			areaSqft: 3200,
+			deltaCents: 3200000,
+		},
+	);
+	assert.equal(
+		initial.find((i) => i.choice?.kind === "lease")?.comparison,
+		null,
+	);
 	await db.query(`begin; set local engine.job='old_system';
  insert into offer(deal_id,property_id,round,from_party_id,from_role,offered_at,ti_per_sf) values ('${deal}','${property}',2,'${landlord}','landlord','2026-12-13',50);
  insert into lease_version(id,lease_id,version,document_id,expiration_on) values ('${v2}','${lease}',2,'${doc}','2028-01-01');
@@ -258,6 +284,37 @@ test("meeting rounds are property bound and amended lease notices require verifi
 	assert.equal(notice?.state, "verify");
 	assert.match(notice?.summary ?? "", /2027-02-28.*2027-03-31/);
 	assert.equal(notice?.history.length, 2);
+	assert.deepEqual(notice?.comparison, {
+		kind: "date",
+		label: "Notice date",
+		previous: "2027-03-31",
+		observed: "2027-02-28",
+		deltaDays: -31,
+	});
+	await db.query(`begin; set local engine.job='old_system';
+ insert into lease_version(id,lease_id,version,document_id,expiration_on) values ('${v3}','${lease}',3,'${doc}','2028-01-01');
+ insert into lease_option(lease_version_id,number,kind,notice_on,terms) values ('${v3}',1,'renewal','2027-03-14','Amended notice');
+ commit;`);
+	const amended = (await read()).find((i) => i.choice?.kind === "lease");
+	assert.ok(amended);
+	assert.deepEqual(amended.comparison, {
+		kind: "date",
+		label: "Notice date",
+		previous: "2027-02-28",
+		observed: "2027-03-14",
+		deltaDays: 14,
+	});
+	assert.ok(
+		await change({ action: "pause", id: amended.id, version: amended.version }),
+	);
+	assert.partialDeepStrictEqual(
+		(await read()).find((i) => i.id === amended.id),
+		{
+			state: "paused",
+			choice: null,
+			comparison: null,
+		},
+	);
 	const later = "2026-12-14T16:45:00.000Z";
 	const sweep = () =>
 		docLinkOwnerTransaction(connectionString, owner, (tx) =>
@@ -267,6 +324,7 @@ test("meeting rounds are property bound and amended lease notices require verifi
 	assert.ok(recap);
 	assert.equal(recap.state, "outcome");
 	assert.equal(recap.draft, null);
+	assert.equal(recap.comparison, null);
 	assert.equal(
 		(await sweep()).find((i) => i.id === recap.id)?.version,
 		recap.version,
@@ -289,6 +347,7 @@ test("meeting rounds are property bound and amended lease notices require verifi
 		readWatches(tx, later),
 	);
 	assert.equal(saved.find((i) => i.id === recap.id)?.state, "ended");
+	assert.equal(saved.find((i) => i.id === recap.id)?.comparison, null);
 	assert.equal(
 		saved.find((i) => i.id === recap.id)?.note,
 		"We agreed to revisit the plans.",

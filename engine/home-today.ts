@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import type { CoveredByMeeting, HomeToday } from "../shared/home.ts";
+import type {
+	CoveredByMeeting,
+	HomeDealStakes,
+	HomeToday,
+} from "../shared/home.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
@@ -9,6 +13,7 @@ import { openDealExists, selectOpenDeals } from "./deals/next-read.ts";
 import { failureKind } from "./failure.ts";
 import { readCompletionReviews } from "./home-inbox-reviews-updates.ts";
 import {
+	dealStakesById,
 	linkMeetings,
 	meetingId,
 	noPreps,
@@ -344,12 +349,24 @@ async function readTodayReminders(
 			and m.waiting_reason is null and not ${stepOnHeldDeal}
 			${owner === "all" ? sql`` : sql`and u.slug = ${owner}`}
 		`;
-	const { rows } = await sql<StepRow>`
-		select * from (${reminders}) as steps
-		where not call_follow_up or is_viewer or call_id is not null
-		order by due_on::date, not call_follow_up, id
+	const {
+		rows: [batch],
+	} = await sql<{
+		steps: StepRow[];
+		deal_stakes: Record<string, HomeDealStakes>;
+	}>`
+		with steps as materialized (
+			select * from (${reminders}) as reminders
+			where not call_follow_up or is_viewer or call_id is not null
+		), reminder_deals as materialized (
+			select distinct deal_id from steps where deal_id is not null
+		)
+		select coalesce((
+			select jsonb_agg(steps order by due_on::date, not call_follow_up, id) from steps
+		), '[]'::jsonb) as steps, ${dealStakesById("reminder_deals")} as deal_stakes
 	`.execute(db);
-	const shown = rows.filter(homeStepShown);
+	const { steps = [], deal_stakes = {} } = batch ?? {};
+	const shown = steps.filter(homeStepShown);
 	const viewerSteps = shown.filter((r) => r.is_viewer).map((r) => r.id);
 	const reviews = viewerSteps.length
 		? await readCompletionReviews(db, viewerSteps, today)
@@ -373,6 +390,7 @@ async function readTodayReminders(
 			late_label: r.days_late ? lateLabel(r.days_late) : null,
 			owner: r.owner,
 			deal_id: r.deal_id,
+			...(r.deal_id && deal_stakes[r.deal_id]),
 			...(r.deal_ended && { deal_ended: true as const }),
 			...(coveredBy && { covered_by_meeting: coveredBy }),
 			home_item_id: r.is_viewer ? stepItemId(r) : null,
