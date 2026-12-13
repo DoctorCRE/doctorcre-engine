@@ -347,8 +347,8 @@ for (const scenario of ["recent", "older", "other partner", "missing", "expired 
                     activity_id: "00000000-0000-4000-8000-000000000098",
                     sender_name: "Demo Vendor Person",
                     happened_at: "2026-09-29T16:30:00Z",
-                    body: earlierBody,
-                    folded: null,
+                    body: `${earlierBody} Parts &amp; labor.\nDemo broker@example.test`,
+                    folded: "Terms &amp; conditions.\nDemo broker@example.test",
                   },
                   {
                     activity_id: filedEmail,
@@ -392,7 +392,11 @@ for (const scenario of ["recent", "older", "other partner", "missing", "expired 
       assert.equal(await entry.getByText("Re: Equipment quote", { exact: true }).isVisible(), true);
       assert.match((await entry.textContent()) ?? "", /From Demo Vendor Person/);
       assert.doesNotMatch((await entry.locator(":scope > summary").textContent()) ?? "", /Fwd:/);
-      assert.equal(await entry.getByText(earlierBody, { exact: true }).isVisible(), true);
+      const message = entry.getByRole("article").filter({ hasText: earlierBody });
+      assert.equal(await message.getByText("Parts & labor").isVisible(), true);
+      await message.getByText("Earlier text", { exact: true }).click();
+      assert.equal(await message.getByText("Terms & conditions").isVisible(), true);
+      assert.doesNotMatch((await message.textContent()) ?? "", /broker@example\.test/);
     }
     assert.deepEqual(requests, [path]);
   });
