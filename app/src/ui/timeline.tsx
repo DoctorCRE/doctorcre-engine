@@ -206,7 +206,7 @@ const UNDATED_TAIL_DAYS = 4;
 const DEFAULT_ROW_HEIGHT = 34;
 const DIAMOND_HALF = 8.5;
 const BESIDE_CUTOUT_OFFSET = 13;
-const DIAMOND_LABEL_OFFSET = 13;
+const DIAMOND_LABEL_OFFSET = 14;
 const GROUP_LABEL_OFFSET = 9;
 // A folded date's name either covers its bar's end or leaves at least this much bar after it.
 const LABEL_TAIL = 24;
@@ -1656,7 +1656,7 @@ export function Timeline({
                                 className="timeline-when"
                                 data-tone={optTone(row.kind === "todo" && row.proofConflict ? "soon" : tone)}
                               >
-                                {row.kind === "step" && tone === "late" ? `Late · ${when}` : when}
+                                {row.kind === "step" && tone === "late" ? `Overdue · ${when}` : when}
                               </span>
                             )}
                           </div>

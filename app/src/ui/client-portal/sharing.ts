@@ -225,7 +225,11 @@ export function sharingContent(deal: string, state: SharingState) {
       : enrolledContacts.length
         ? [list(enrolledContacts)]
         : unenrolledContacts.length
-          ? [el("h3", { class: "deal-client-portal-subhead" }, "Not in the portal yet"), "\n    ", list(unenrolledContacts)]
+          ? [
+              el("h3", { class: "deal-client-portal-subhead" }, "Not in the portal yet"),
+              "\n    ",
+              list(unenrolledContacts),
+            ]
           : [note("Add a client or client contact to the deal first.")];
   const people = el(
     "section",

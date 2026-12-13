@@ -140,7 +140,7 @@ function PlanDateItems({
       {items.map(({ row, start, day }) => {
         const late = row.kind === "step" && row.state === "open" && row.due < today;
         const dateLabel = late
-          ? `Late · ${row.when ?? dayText(row.due, today)}`
+          ? `Overdue · ${row.when ?? dayText(row.due, today)}`
           : mobileDateRange(row, start, day, today);
         return (
           <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
@@ -615,7 +615,7 @@ function PlanScreen(props: Inputs) {
             onChange={(event) => setFilter(event.currentTarget.value)}
           />
           <fieldset aria-label="Step owner">
-            {["", "dell", "joe"].map((slug) => (
+            {["", "joe", "dell"].map((slug) => (
               <button type="button" key={slug} aria-pressed={owner === slug} onClick={() => setOwner(slug)}>
                 {partner(slug) ?? "Both"}
               </button>
@@ -1198,6 +1198,7 @@ function PlanScreen(props: Inputs) {
               <>
                 {controls}
                 {typical}
+                <span className="timeline-tools-sep" aria-hidden="true" />
               </>
             )
           }

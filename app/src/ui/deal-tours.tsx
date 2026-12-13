@@ -314,12 +314,14 @@ export function mountDealTours(
                             <span className="deal-tour-main">
                               <span className="deal-tour-heading">
                                 <span className="deal-tour-name">{tour.name}</span>
-                                {tour.date && <span className="deal-tour-date">{tour.date}</span>}
+                                <span className="deal-tour-meta">
+                                  {tour.date && <span className="deal-tour-date">{tour.date}</span>}
+                                  <span className="deal-tour-status" data-status={tour.status.toLowerCase()}>
+                                    {tour.status}
+                                  </span>
+                                </span>
                               </span>
                               {tour.summary && <span className="deal-tour-summary">{tour.summary}</span>}
-                            </span>
-                            <span className="deal-tour-status" data-status={tour.status.toLowerCase()}>
-                              {tour.status}
                             </span>
                             <span className="deal-tour-chevron" aria-hidden="true">
                               ›

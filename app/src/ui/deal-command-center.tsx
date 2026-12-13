@@ -180,7 +180,7 @@ function Track({
   );
 }
 
-function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandCenterPorts; phaseKey: TrackPhase }) {
   const { nextSteps, lastNote, context, waitingOn, openIssues, updated, vitals, ballInCourt, suggested } = view.stand;
   const waitingText = waitingOn && [waitingOn.role, waitingOn.reason].filter(Boolean).join(" · ");
   return (
@@ -204,7 +204,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
             </dl>
           )}
         </div>
-        <dl className="dcc-lines">
+        <dl className="dcc-lines" key={phaseKey}>
           {nextSteps !== null && (
             <div>
               <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
@@ -976,7 +976,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
         <section className="dcc-col dcc-plan" aria-label="Deal plan">
           <CriticalDates dates={view.stand.dates} />
           <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
-          <Stand view={view} ports={ports} />
+          <Stand view={view} ports={ports} phaseKey={selected} />
           {ports.mailReview && <MailChanges deal={input.deal.id} port={ports.mailReview} canSave={view.canSave} />}
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}

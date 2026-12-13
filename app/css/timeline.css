@@ -97,7 +97,7 @@
 .timeline-bar-name { position: relative; flex: 1; min-width: 0; padding: 0 var(--space-2); overflow: hidden; color: var(--fg-1); }
 .timeline-bar-meta { position: relative; flex: none; padding-right: var(--space-2); color: var(--fg-2); display: inline-flex; align-items: center; }
 .timeline-bar-meta svg { color: var(--fg-1); stroke-width: 2.4; }
-.timeline-bar[data-label-pos="beside"] .timeline-bar-name { position: absolute; left: 100%; padding-left: var(--space-4); padding-right: 0; overflow: visible; color: var(--fg-2); background-color: var(--bg-sheet); }
+.timeline-bar[data-label-pos="beside"] .timeline-bar-name { position: absolute; left: 100%; padding: 3px 0 3px var(--space-4); overflow: visible; color: var(--fg-2); background-color: var(--bg-sheet); }
 
 .timeline-bar-name[data-covered], .timeline-diamond-label[data-covered], .timeline-signing-date[data-covered], .timeline-group-date-label[data-covered], .timeline-date[data-covered], .timeline-month > span[data-covered] { visibility: hidden; }
 
@@ -112,7 +112,7 @@
 .timeline-step[data-mark="step-undated"] { background: color-mix(in oklab, var(--tone) 18%, var(--bg-sheet)); outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--bg-sheet)); outline-offset: -1px; }
 
 /* Milestone diamonds on critical dates. */
-.timeline-date-mark { position: absolute; top: 0; bottom: 0; margin-left: -9px; padding-left: 3px; display: inline-flex; align-items: center; gap: 7px; z-index: 2; white-space: nowrap; }
+.timeline-date-mark { position: absolute; top: 0; bottom: 0; margin-left: -9px; padding-left: 3px; display: inline-flex; align-items: center; gap: 8px; z-index: 2; white-space: nowrap; }
 .timeline-diamond { position: relative; flex: none; width: 12px; height: 12px; transform: rotate(45deg); border-radius: 0; background: var(--tone); z-index: 2; transition: filter var(--duration-hover); }
 .timeline-diamond[data-state="proposed"]:not([data-tone]) { background: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--tone); }
 .timeline-diamond[data-state="expected"] { background: var(--bg-sheet); outline: 1px dashed var(--tone); outline-offset: -1px; }
@@ -183,8 +183,8 @@
   #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: var(--space-2); }
   #workspace-plan .timeline .timeline-row[data-parent] .timeline-label { padding-inline-start: 34px; }
   #workspace-plan .timeline .timeline-row[data-parent] .timeline-label::before { inset-inline-start: 19px; }
-  #workspace-plan .timeline-bar { top: calc((var(--row) - 22px) / 2); }
-  #workspace-plan .timeline-step { top: calc((var(--row) - 18px) / 2); }
+  #workspace-plan .timeline-bar { top: calc((var(--row) - 22px) / 2); min-inline-size: 22px; }
+  #workspace-plan .timeline-step { top: calc((var(--row) - 18px) / 2); min-inline-size: 22px; }
   #workspace-plan .timeline-phase-bar { top: calc((var(--row) - 4px) / 2); }
   #workspace-plan .timeline-grip { top: calc((var(--row) - 24px) / 2); }
   #workspace-plan .timeline-row:not(.timeline-group) .timeline-name {
@@ -192,7 +192,7 @@
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    line-height: 16px;
+    line-height: 17.5px;
   }
 }
 .deal-plan { display: grid; grid-template-columns: 228px minmax(0, 1fr); gap: 12px; height: 100%; min-height: 0; position: relative; min-width: 0; }
@@ -212,9 +212,19 @@
 .deal-plan-mobile .timeline-filters > fieldset:not(.chip-bar) { order: 1; }
 .deal-plan-mobile .timeline-search { inline-size: 10.5rem; }
 #workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
-#workspace-plan .timeline-tools .timeline-filters button { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
+#workspace-plan .timeline-tools .timeline-filters > fieldset:not(.chip-bar),
+#workspace-plan .timeline-tools .timeline-zoom { gap: 2px; padding: 2px; border-radius: var(--radius-2); background: var(--fill); }
+#workspace-plan .timeline-tools .timeline-filters > fieldset:not(.chip-bar) button,
+#workspace-plan .timeline-tools .timeline-zoom button { height: calc(var(--touch) - 4px); border-radius: var(--radius-1); background: none; box-shadow: none; }
+#workspace-plan .timeline-tools .timeline-filters > fieldset:not(.chip-bar) button:hover,
+#workspace-plan .timeline-tools .timeline-zoom button:hover { background: var(--hover); color: var(--fg-1); }
+#workspace-plan .timeline-tools .timeline-filters > fieldset:not(.chip-bar) button[aria-pressed="true"],
+#workspace-plan .timeline-tools .timeline-zoom button[aria-pressed="true"] { background: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); font-weight: var(--font-weight-strong); }
+#workspace-plan .timeline-tools > .deal-plan-typical { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
+#workspace-plan .timeline-tools > .deal-plan-typical:hover { background: var(--hover); color: var(--fg-1); }
+#workspace-plan .timeline-tools-sep { flex: none; inline-size: 1px; block-size: 16px; margin-inline: var(--space-1); background: var(--line-1); }
 #workspace-plan .timeline-zoom { flex: none; }
-.timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"], #workspace-plan .timeline-tools .timeline-filters button[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+.timeline-filters .chip-bar [aria-pressed="true"], .deal-plan-list [aria-pressed="true"], .deal-plan-mobile .timeline-filters [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deal-plan-list { min-width: 0; display: flex; flex-direction: column; align-items: stretch; overflow: auto; }
 .deal-plan-list :is(h2, h3) { margin: 8px 0; color: var(--fg-3); font-size: var(--font-size-small); }
 .deal-plan-list :is(h2, h3):not(:first-child) { margin-top: 24px; }
@@ -265,6 +275,7 @@
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
   transform: none;
 }
+.timeline-diamond[data-tone="soon"] { width: 10px; height: 9px; margin-inline: 1px; }
 :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond)[data-tone="late"],
 .deal-plan-legend > [data-key="late"]::before {
   background: var(--danger);
@@ -629,9 +640,9 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar[data-partial] > .timeline-bar-fill { inset-block: 0; left: 0; border-radius: var(--radius-2) 0 0 var(--radius-2); box-shadow: inset 0 0 0 1.5px var(--edge); }
 #workspace-plan .timeline-bar:is([data-mark="todo-expected"], [data-mark="step-undated"]) { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
 #workspace-plan .timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--danger-ink); }
-#workspace-plan .timeline-phase-bar { top: calc((var(--row) - 6px) / 2); height: 6px; background: color-mix(in oklab, var(--tone) 12%, var(--bg-sheet)); border: 1px dashed var(--edge); }
-#workspace-plan .timeline-phase-bar[data-recorded="full"] { border: 0; background: var(--edge); }
-#workspace-plan .timeline-phase-spent { inset-block: -1px; left: -1px; border-radius: var(--radius-1) 0 0 var(--radius-1); background: var(--edge); }
+#workspace-plan .timeline-phase-bar { top: calc((var(--row) - 6px) / 2); height: 6px; background: color-mix(in oklab, var(--tone) 12%, var(--bg-sheet)); border: 1px dashed var(--tone); }
+#workspace-plan .timeline-phase-bar[data-recorded="full"] { border: 0; background: var(--tone); }
+#workspace-plan .timeline-phase-spent { inset-block: -1px; left: -1px; border-radius: var(--radius-1) 0 0 var(--radius-1); background: var(--tone); }
 #workspace-plan .timeline-phase-bar[data-recorded="full"] > .timeline-phase-spent { inset: 0; border-radius: var(--radius-1); }
 /* The filter and Typical lengths fields' edges hold 3:1 in every theme; the shell's hairline would not. */
 :root #recordPanel #workspace-plan :is(.timeline-filters, .deal-plan-details) input { border: 1px solid var(--ring); }

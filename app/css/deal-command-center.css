@@ -38,10 +38,11 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 
 .dcc-track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); padding: 6px; border-radius: var(--radius-3); background: var(--bg-sheet); }
 .dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
-.dcc-phase:hover:not([aria-selected="true"]) { background: var(--hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, var(--line-2)); }
+.dcc-phase:hover:where(:not([aria-selected="true"])) { background: var(--hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, var(--line-2)); }
 .dcc .dcc-track > .dcc-phase:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 :is(.dcc-offer, .dcc-phase):is(:hover, :active) { --fg-3: var(--fg-2); }
-.dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.dcc-phase:active { background: var(--bg-app); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+:root[data-theme="light"] .dcc-phase:active { background: var(--pressed); }
 .dcc-phase[aria-selected="true"] { background: var(--bg-raised); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); --fg-3: var(--fg-2); }
 /* The deal's own phase keeps a calm tint when viewing another phase so only the selected tile is boxed. */
 .dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 6%, var(--bg-sheet)); box-shadow: none; --fg-3: var(--fg-2); }
@@ -74,7 +75,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-plan > .dcc-track > .dcc-phase {
     flex: 1 1 0;
     min-width: 0;
-    padding-inline: 10px;
+    padding-inline: var(--space-2);
   }
   .dcc-plan > .dcc-track > .dcc-phase[data-state="active"] {
     min-inline-size: max-content;
@@ -112,9 +113,8 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   from { opacity: 0.45; transform: translateY(2px); }
   to { opacity: 1; transform: none; }
 }
-.dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 2px 0 0; line-height: 1.4; }
+.dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 2px 0 0; line-height: 1.4; animation: dccLineReveal var(--duration-hover) var(--ease-out); }
 .dcc-lines > div { display: contents; }
-.dcc-lines > div > * { animation: dccLineReveal var(--duration-hover) var(--ease-out); }
 .dcc-lines dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: 1.6; white-space: nowrap; }
 .dcc-lines dd { min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-lines ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
@@ -146,9 +146,9 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 /* A note or context line takes a second line before it loses its end. */
 .dcc-lines dd:not(:has(ul)) { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dcc-issues { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
-.dcc-issues li { max-width: 100%; overflow: hidden; padding: 1px var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--warn-ink) 12%, var(--bg-sheet)); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
-.dcc-issues li[data-overdue] { background: color-mix(in srgb, var(--danger) 16%, var(--bg-sheet)); color: var(--danger-ink); }
-.dcc-issues li::before { content: ""; display: inline-block; inline-size: 8px; block-size: 8px; margin-inline-end: 6px; vertical-align: middle; background-color: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.dcc-issues li { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: color-mix(in srgb, var(--warn) 12%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 44%, var(--line-2)); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+.dcc-issues li[data-overdue] { background: color-mix(in srgb, var(--danger) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 48%, var(--line-2)); color: var(--danger-ink); }
+.dcc-issues li::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; background-color: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .dcc-issues li[data-overdue]::before { background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 /* Waiting on, ball in court and suggestions share one line; the waiting reason gives way first. */
 .dcc-stand-meta { display: flex; align-items: center; gap: 6px var(--space-2); min-width: 0; margin-block-start: 6px; }
@@ -190,7 +190,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-mark .dcc-icon { width: 10px; height: 10px; color: var(--bg-sheet); }
 .dcc-step[data-state="done"] .dcc-mark, .dcc-step-summary .dcc-mark { border-color: var(--ok); background: var(--ok); }
 .dcc-step[data-state="done"] .dcc-step-title { color: var(--fg-2); }
-.dcc-step[data-state="active"] { align-items: start; margin: 0; padding-block: var(--space-2); border-block-start: 0; background: var(--bg-raised); }
+.dcc-step[data-state="active"] { align-items: start; margin: 0; padding-block: var(--space-2); border-block-start: 0; background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
 :root[data-theme="light"] .dcc-step[data-state="active"] { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); }
 .dcc-step[data-state="active"] + .dcc-step { border-block-start: 0; }
 .dcc-step[data-state="active"] .dcc-mark { margin-block-start: 2px; border: 2px solid var(--dcc-phase); }
@@ -250,7 +250,8 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-offer:disabled { cursor: default; }
 .dcc-offer[data-tag="active"], .dcc-offer[data-tag="accepted"] { box-shadow: inset 0 0 0 1px var(--line-2); }
 @media (hover: hover) { .dcc-offer:not(:disabled):hover { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover); } }
-.dcc-offer:not(:disabled):active { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
+.dcc-offer:not(:disabled):active { background: var(--bg-app); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+:root[data-theme="light"] .dcc-offer:not(:disabled):active { background: var(--pressed); }
 .dcc-offer-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-2); min-width: 0; }
 .dcc-offer-top > .dcc-strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-offer-top > .dcc-big { grid-column: 2; grid-row: 1; white-space: nowrap; }
@@ -415,6 +416,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-next { grid-template-columns: minmax(0, 1fr); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
+  .dcc-issues li { padding: 5px 10px 5px 8px; border-radius: var(--radius-2); white-space: normal; }
   .dcc-stand-meta { flex-wrap: wrap; }
   .dcc-court { align-items: start; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); line-height: var(--line-height-small); white-space: normal; }
   .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 2px; }
