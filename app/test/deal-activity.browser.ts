@@ -1456,7 +1456,8 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
     const small = () =>
       panel.evaluate((root) =>
         [...root.querySelectorAll("button, a, input, textarea, .chip")]
-          .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 44)
+          // Chromium can round a translated 44px target to 43.999992px.
+          .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 43.99)
           .map(
             (node) =>
               `${node.textContent?.trim() || node.getAttribute("aria-label")} ${node.getBoundingClientRect().height}`,
