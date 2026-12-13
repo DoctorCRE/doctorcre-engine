@@ -177,6 +177,39 @@ test("a crossed save fails and unsnooze clears a lone snooze mark", async () => 
 	assert.deepEqual(await rows(), []);
 });
 
+test("a new snooze preserves the expired deadline in its exact retry receipt", async () => {
+	const { id, item_id } = await fixture("next_action");
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
+		values ('${owner}', '${id}', 'snoozed', '2001-01-01T06:00:00Z');
+		commit;`);
+	const base_version = await cardVersion(item_id);
+	assert.ok(base_version?.endsWith(":inbox"));
+	const snooze = {
+		item_id,
+		base_version,
+		action: "snooze",
+		until,
+		idempotency_key: randomUUID(),
+	};
+	const [status, receipt] = await save(alex, path, snooze);
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(receipt.previous, {
+		disposition: "snoozed",
+		snoozed_until: "2001-01-01T06:00:00+00:00",
+	});
+	assert.equal(receipt.base_version, await cardVersion(item_id));
+	assert.match(String(receipt.base_version), /:snoozed$/);
+	assert.deepEqual(await save(alex, path, snooze), [
+		200,
+		{ ...receipt, replayed: true },
+	]);
+	assert.equal(
+		(await command({ item_id, base_version, until }, "snooze"))[0],
+		409,
+	);
+});
+
 test("refuses settle, unsettle, unknown cards, past snoozes and waiting without a reason", async () => {
 	const { item_id, base_version } = await fixture("notification");
 	const step = await fixture("next_action");
@@ -185,6 +218,8 @@ test("refuses settle, unsettle, unknown cards, past snoozes and waiting without 
 		["unsettle", {}, 400],
 		["unsnooze", { base_version: "1:0:settled" }, 400],
 		["unsnooze", { until }, 400],
+		["snooze", {}, 400],
+		["snooze", { until: null }, 400],
 		["unsnooze", { item_id: `notification:${randomUUID()}` }, 404],
 		["snooze", { until: "2001-01-01T06:00:00Z" }, 422],
 		["set-waiting", { target: waiting.target }, 400],

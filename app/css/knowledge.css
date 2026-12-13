@@ -88,17 +88,25 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 .knowledge-bar { padding: 0; }
 .knowledge-bar fieldset.v2-segmented { padding-block: 0; }
 .knowledge-bar .v2-segment { min-block-size: var(--touch); }
+.knowledge-query { display: flex; align-items: center; flex: 1; min-inline-size: 0; gap: var(--space-2); }
 .knowledge-search { position: relative; display: flex; align-items: center; inline-size: 12rem; min-inline-size: 0; }
 .knowledge-search .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .knowledge-search > .v2-field { inline-size: 100%; padding-inline-start: calc(var(--space-2) + 22px); }
 /* The view tabs follow the title on the left, as on every other screen; the pane toggle keeps the trailing edge. */
 body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
-.knowledge-pane-toggle { margin-inline-start: auto; }
+.knowledge-pane-toggle { margin-inline: auto calc(var(--space-5) - var(--space-4)); }
+#appTabsSlot:has(> .knowledge-bar) { padding-inline-end: 0; }
+#appTabsSlot:has(> .knowledge-bar) + #appToolsSlot:empty { display: none; }
+@media (width < 1100px) {
+  .knowledge-pane-toggle { inline-size: var(--touch); padding-inline: 0; }
+  .knowledge-pane-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 .knowledge-count { margin-inline: auto calc(var(--space-5) - var(--space-4)); color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .knowledge-icon { display: contents; }
 #main.knowledge { display: flex; flex-direction: column; block-size: 100%; color: var(--fg-1); }
 #main.knowledge > #knowledgeReview:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
-.knowledge-review { display: grid; flex: 1; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-block-size: 0; }
+/* The review is the tiles' container, so opening the pane narrows the tiles without changing how many sit in a row. */
+.knowledge-review { container: knowledge-review / inline-size; display: grid; flex: 1; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-block-size: 0; }
 .knowledge-review[data-open] { grid-template-columns: minmax(0, 1fr) 400px; }
 .knowledge-filters {
   grid-column: 1 / -1;
@@ -134,20 +142,73 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   font-weight: var(--font-weight-medium);
 }
 .knowledge-group-heading .v2-count { color: var(--fg-3); font-weight: var(--font-weight-regular); }
-.knowledge-list { margin: 0 0 var(--space-2); padding: 0; list-style: none; }
-.knowledge-list > li + li { border-block-start: 1px solid var(--line-1); }
-.knowledge-list .v2-row { min-block-size: 52px; }
+.knowledge-list { container: knowledge-list / inline-size; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.knowledge-list > li { position: relative; }
+.knowledge-list > li + li::before {
+  content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3);
+  block-size: 1px; background-color: var(--line-1); pointer-events: none;
+}
+.knowledge-list .v2-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; min-block-size: 52px;
+  gap: var(--space-1) var(--space-3); text-align: start;
+}
 /* The shell's app-wide button ring outranks the primitive row ring; rows keep theirs inside the edge. */
 .knowledge-list .v2-row:focus-visible { outline-offset: -2px; }
 .knowledge-list .v2-row-title { display: block; overflow-wrap: anywhere; }
-.knowledge-list .v2-row-meta { flex-wrap: wrap; column-gap: var(--space-3); }
-.v2-tag.knowledge-due { inline-size: fit-content; margin: 0; }
+.knowledge-list .knowledge-town { cursor: auto; }
+.knowledge-list .knowledge-town.v2-row:hover { background-color: transparent; }
+.knowledge-row-chevron { display: flex; grid-area: 1 / 2; color: var(--fg-3); }
+.knowledge-row-context, .knowledge-row-evidence {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--space-1) var(--space-2); overflow-wrap: anywhere; color: var(--fg-2);
+  font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums;
+}
+.v2-tag.knowledge-due { inline-size: fit-content; max-inline-size: 100%; margin: 0; }
+/* An openable revision keeps its version and last check for the opened pane on every screen. */
+.knowledge-list button.v2-row .knowledge-row-evidence { display: none; }
+/* On a narrow row the version and the check date share one line, so a dot keeps them apart. */
+.knowledge-row-version + .knowledge-row-checked::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
+@container knowledge-list (min-width: 48rem) {
+  /* A wide revision row reads title, reason and deadline; version and last check wait in the opened revision. */
+  .knowledge-list .v2-row:not(.knowledge-town) {
+    grid-template-columns: minmax(0, 1fr) 12rem 1rem;
+    grid-template-areas: "title deadline glyph" "reason deadline glyph";
+    align-content: center; row-gap: 0;
+  }
+  /* Town confirmations do not open a detail pane, so their source locator stays visible on wide screens. */
+  .knowledge-list .v2-row.knowledge-town {
+    grid-template-columns: minmax(0, 1fr) 14rem 12rem 1rem;
+    grid-template-areas: "title version deadline glyph" "reason checked deadline glyph";
+    align-content: center; row-gap: 0;
+  }
+  .knowledge-list .v2-row-title { grid-area: title; }
+  .knowledge-row-context { display: contents; }
+  .knowledge-list .knowledge-town .knowledge-row-evidence { display: contents; }
+  .knowledge-list .knowledge-town .knowledge-row-version { grid-area: version; }
+  .knowledge-row-reason { grid-area: reason; }
+  .knowledge-row-context > .knowledge-due { grid-area: deadline; justify-self: end; }
+  .knowledge-row-chevron { grid-area: glyph; }
+}
 .knowledge-group.knowledge-due { padding-block-start: var(--space-2); }
+.knowledge-group.knowledge-due .knowledge-group-heading { font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
 
 /* Shelves: the library opens on tiles, a shelf with several sections opens on theirs, and a trail leads back. */
-.knowledge-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); grid-auto-rows: 1fr; gap: var(--space-2); margin: 0; padding: var(--space-2) 0 var(--space-4); list-style: none; }
+.knowledge-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3) var(--space-4); list-style: none; }
+.knowledge-tiles:has(+ .knowledge-group.knowledge-due) { padding-block-end: 0; }
+@container knowledge-review (min-width: 56rem) { .knowledge-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container knowledge-review (min-width: 74rem) { .knowledge-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 /* A column, so the count sits on every tile's foot whether or not the tile names its sections. */
 .knowledge-tile { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-1); box-sizing: border-box; block-size: 100%; min-block-size: 96px; padding: var(--space-3); text-align: start; }
+/* A tile stands a step above the shelf in either theme; a press sinks it, clearly apart from the hover tint. */
+.knowledge-tile:not(:hover, :active, :focus-visible, .is-selected) { box-shadow: inset 0 0 0 1px var(--card-edge), var(--shadow-raised); }
+/* Hover keeps the tile raised and lifts it a little further instead of flattening it onto the shelf. */
+.knowledge-tile:is(:hover, [data-preview-state="hover"]):not(:active, :focus-visible, .is-selected) {
+  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover), var(--shadow-raised);
+}
+:root[data-theme="light"] .knowledge-tile:is(:hover, [data-preview-state="hover"]):not(:active, :focus-visible, .is-selected) {
+  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover), var(--shadow-raised), 0 2px 6px var(--line-2);
+}
+.knowledge-tile:active { box-shadow: inset 0 0 0 2px var(--ring-on-state), inset 0 0 0 99px var(--pressed); scale: var(--press-scale); }
 .knowledge-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-3); }
 .knowledge-tile-head .v2-card-title { color: var(--fg-1); }
 .knowledge-tile-parts { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
@@ -160,7 +221,12 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-meta { color: var(--fg-2); }
 
 /* The docked reading pane: the revision, its evidence and to-dos; the decision sits in the action bar. */
-.knowledge-review > aside.knowledge-detail { grid-area: 1 / 2 / 3; inline-size: 100%; min-block-size: 0; border-inline-start: 1px solid var(--line-1); }
+.knowledge-review > aside.knowledge-detail { grid-area: 1 / 2 / 3; grid-template-rows: auto minmax(0, 1fr) auto auto; inline-size: 100%; min-block-size: 0; border-inline-start: 1px solid var(--line-1); }
+.knowledge-detail > .knowledge-ask { margin: 0; padding: var(--space-3) var(--space-5); }
+@media (prefers-reduced-motion: no-preference) {
+  .knowledge-review[data-open] > aside.knowledge-detail { animation: revision-open 200ms var(--ease-out); }
+  @keyframes revision-open { from { opacity: 0; translate: var(--space-3) 0; } }
+}
 .knowledge-detail-body { overflow-wrap: anywhere; overscroll-behavior: contain; }
 .knowledge-detail-body > p { white-space: pre-line; }
 .knowledge-detail-body .v2-pane-title:focus { outline: none; }
@@ -170,6 +236,9 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-detail-body :is(ul, ol) { margin-block: 0 var(--space-2); padding-inline-start: var(--space-5); }
 .knowledge-detail-body li + li { margin-block-start: var(--space-1); }
 .knowledge-detail-body .v2-pane-facts { margin-block: var(--space-2); }
+/* The pane repeats the row's deadline badge and reasons; its dates stay in the facts below. */
+.knowledge-pane-due { margin-block: var(--space-2) var(--space-3); }
+.knowledge-pane-due:empty { display: none; }
 .knowledge-detail-body fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .knowledge-detail-body details { margin-block: var(--space-2); }
 .knowledge-detail-body summary { cursor: pointer; font-weight: var(--font-weight-medium); }
@@ -195,7 +264,9 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: calc(var(--space-5) - var(--space-3)); }
   .knowledge-rows > .knowledge-tiles { gap: var(--space-3); padding-block-start: var(--space-4); }
-  .knowledge-tile { padding: var(--space-4); border-radius: var(--radius-3); }
+  .knowledge-tile { min-block-size: 104px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-3); }
+  .knowledge-tile-parts { -webkit-line-clamp: 1; }
+  .knowledge-tile-meta { gap: var(--space-1); }
 }
 
 /* Phone: the grouped list scrolls the page and an opened revision is a full-width bottom sheet. */
@@ -208,14 +279,15 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   .knowledge-filters :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
   /* The sheet reaches the navigation however short the list, so no second tone shows under it. */
   body:has(#main.knowledge) #appLayout > #appSheet { min-block-size: calc(100dvh - var(--layout-bottom)); }
-  /* Search wraps below Scope and Filter when its row has less than 12rem left. */
+  /* Search and its count wrap together below Scope and Filter. */
   .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) var(--space-4) 0; }
   .knowledge-bar .v2-segmented { flex: none; }
   .knowledge-bar .v2-segment { padding-inline: var(--space-2); }
   .knowledge-bar > .v2-btn { flex: none; gap: 4px; padding-inline: var(--space-2); }
-  .knowledge-search { flex: 1 1 12rem; inline-size: auto; }
-  .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: var(--space-3); }
-  .knowledge-count { flex: none; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .knowledge-query { flex-basis: 12rem; }
+  .knowledge-search { flex: 1; inline-size: auto; }
+  .knowledge-rows > .knowledge-crumbs { padding-inline: var(--space-3); }
+  .knowledge-count { flex: none; margin: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .knowledge-tabs .v2-tab { padding-inline: var(--space-2); white-space: nowrap; }
   .knowledge-tabs:has([aria-controls="knowledgeReview"][aria-selected="true"]) .v2-tab { min-block-size: 44px; }
   .knowledge-list .v2-row { min-block-size: 56px; }
@@ -223,19 +295,30 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-inline-size: calc(8 * 11rem + 2 * var(--space-4)); }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 480px) {
   .knowledge-bar { row-gap: var(--space-2); padding-block-start: var(--space-2); }
-  .knowledge-bar .v2-segment { padding-inline: var(--space-1); }
-  .knowledge-search { flex-basis: calc(100% - 5rem); }
+  .knowledge-bar .v2-segmented { flex: 1; }
+  .knowledge-bar :is(.v2-segment, .v2-btn) { padding-inline: var(--space-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .knowledge-bar .v2-segment { flex: auto; min-inline-size: min-content; white-space: normal; overflow-wrap: normal; text-align: center; }
+  .knowledge-query { flex-basis: 100%; }
 }
 
 @media (max-width: 760px) {
   .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; padding-block-end: var(--space-1); }
   .knowledge-tile { min-block-size: 0; padding: var(--space-2); }
-  .knowledge-group.knowledge-due { padding-block-start: 0; }
 }
 
 /* A touch screen gives every link on the page, a step's template among them, a whole fingertip. */
 @media (pointer: coarse) {
   #main.knowledge a { display: inline-flex; align-items: center; min-block-size: var(--touch); min-inline-size: var(--touch); }
+}
+
+.knowledge-coverage-block { padding: var(--space-1) var(--space-3) var(--space-3); font-size: var(--font-size-small); overflow-wrap: anywhere; color: var(--fg-2); }
+.knowledge-coverage-block h3 { margin: var(--space-3) 0 var(--space-1); color: var(--fg-1); font-size: inherit; }
+.knowledge-coverage-block > div { padding-block: var(--space-2); border-block-start: 1px solid var(--line-1); font-variant-numeric: tabular-nums; }
+.knowledge-coverage-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1); }
+.knowledge-coverage-line strong { font-weight: var(--font-weight-medium); color: var(--fg-1); }
+.knowledge-coverage-block summary { cursor: pointer; padding-block: var(--space-1); }
+@media (min-width: 1024px) {
+  .knowledge-coverage-block { display: inline-block; box-sizing: border-box; vertical-align: top; inline-size: 50%; }
 }

@@ -93,7 +93,10 @@ test("discovery, token and revocation reach PartnerApp with only their own proof
   const engineResponse = () =>
     Response.json({ issuer: app }, { headers: { "cache-control": "public", pragma: "no-cache" } });
   const cases = [
-    { path: "/.well-known/oauth-authorization-server", init: { headers: { cookie: `${session}; ${binding}` } } },
+    {
+      path: "/.well-known/oauth-authorization-server",
+      init: { headers: { cookie: `${session}; ${binding}`, authorization: basic } },
+    },
     {
       path: "/auth/oauth2/token",
       init: {
@@ -368,7 +371,7 @@ test("Settings disconnect refuses a non-empty request body with 400 without call
   assert.equal(response.status, 400);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { error: "invalid_request" });
-  assert.deepEqual(calls.partner, []);
+  assert.deepEqual(calls, { partner: [], carr: [], engine: [], assets: [] });
 });
 
 test("Google sign-in and sign-out keep their own proofs and leave Claude connections alone", async () => {

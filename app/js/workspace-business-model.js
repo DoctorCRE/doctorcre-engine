@@ -118,8 +118,8 @@ export function parseViewState(pathname, search) {
     query.not_set = params.get("not_set") === "true" && !query.practice_type ? "true" : "";
     const account = params.get("national_account") || "";
     query.national_account = account === "any" || UUID.test(account) ? account.toLowerCase() : "";
-    // Closing anniversaries is a tab of its own; it reads no list.
-    query.tab = params.get("tab") === "anniversaries" ? "anniversaries" : "";
+    // The two date tabs read their own tables.
+    query.tab = ["anniversaries", "renewals"].includes(params.get("tab")) ? params.get("tab") : "";
     query.tile = Object.hasOwn(CLIENT_TILE_LABEL, params.get("tile") ?? "") ? params.get("tile") : "";
   } else {
     query.category = readSlug(params, "category");
@@ -237,7 +237,7 @@ function validSummary(payload) {
 export function tilesRequestUrls(query) {
   if (query.dataset === "vendors") return [summaryRequestUrl(query.owner)];
   const counted = { ...defaultQuery(query.dataset), owner: query.owner };
-  return [listRequestUrl(counted, { tiles: true }), listRequestUrl({ ...counted, national_account: "any" }, { tiles: true })];
+  return [listRequestUrl({ ...counted, sort: "recent" }, { tiles: true }), listRequestUrl({ ...counted, national_account: "any" }, { tiles: true })];
 }
 
 /** Those counts from the answers, or null when any answer is not one. */
@@ -757,11 +757,17 @@ export function clientTiles(counts) {
     return tile(key, CLIENT_TILE_LABEL[key], Object.fromEntries(Object.keys(all).map((stage) => [stage, Math.max(0, all[stage] - national[stage])])), { tile: key });
   });
   return [
-    tile("all", "All", counts.all, { all: "true" }),
+    tile("all", "All clients", counts.all, { all: "true" }),
     ...practices,
     tile("national", CLIENT_TILE_LABEL.national, counts.national_accounts, { tile: "national" }),
   ];
 }
+
+/** Split client tiles into populated categories (All always first) and empty ones, keeping each group's order. */
+export const splitClientTiles = (tiles) => ({
+  populated: tiles.filter((tile) => tile.key === "all" || tile.count > 0),
+  empty: tiles.filter((tile) => tile.key !== "all" && tile.count === 0),
+});
 
 /** The words under a client tile's strip, in the order its stages are read. */
 export const CLIENT_STAGE_WORDS = { open_deal: "Open deal", past_client: "Past client", no_deal_yet: "No deal yet" };
@@ -793,6 +799,17 @@ export function vendorTiles(summary) {
     ...(summary.no_category.count > 0 ? [{ key: "no_category", label: "No category", count: summary.no_category.count, relationship: summary.no_category.relationship, place: { no_category: "true" } }] : []),
   ];
 }
+
+const PIPELINE = ["core", "established", "building", "prospective"];
+const HELD = ["not_rated", "parked", "avoid"];
+
+export const vendorTileMix = (relationship) => ({
+  pipeline: PIPELINE.map((key) => ({ key, n: relationship[key] ?? 0 })),
+  held: HELD.filter((key) => relationship[key] > 0).map((key) => ({ key, n: relationship[key] })),
+});
+
+export const vendorsInSeveralCategories = (summary) =>
+  summary.no_category.count + summary.categories.reduce((sum, category) => sum + category.count, 0) > summary.all.count;
 
 /** Whether a list answer holds every vendor it counts, as a category answers. */
 export const holdsWholeList = (payload) => payload.page_count === 1 && payload.rows.length === payload.total;

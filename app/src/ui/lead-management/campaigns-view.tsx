@@ -5,15 +5,16 @@ import {
   LEAD_VERTICALS,
   type LeadCampaigns,
   type LeadPlayCategory,
+  type LeadVertical,
   OUTREACH_HARD_CAP,
   OUTREACH_WEEK1_CAP,
 } from "../../../../shared/lead-management-wire.ts";
 import {
   type EnrollmentPreview,
+  type EnrollmentSelection,
   type LeadClient,
   leadPlayCategorySchema,
   leadTime,
-  leadVerticalSchema,
   playLabels,
   useLeadMutation,
   useLeadRead,
@@ -254,6 +255,63 @@ function SequenceEditor({
 }
 
 type Recipient = { kind: "candidate" | "party"; id: string };
+
+function defaultSpecialties(sequence: Sequence): LeadVertical[] {
+  if (sequence.vertical) return [sequence.vertical];
+  if (sequence.slug === "dental-opto-associates") return ["dental", "optometry"];
+  if (sequence.slug === "medical-aprn-associates") return ["medical", "aprn"];
+  return [];
+}
+
+type BatchPreview = {
+  batch: EnrollmentPreview;
+  sequenceName: string;
+  audience: EnrollmentSelection;
+  allowMxOnly: boolean;
+};
+
+function PreviewAudience({ preview, mode }: { preview: BatchPreview; mode: string }) {
+  const { audience, batch } = preview;
+  const ids = "candidate_ids" in audience ? audience.candidate_ids : "party_ids" in audience ? audience.party_ids : [];
+  const recipientCount = new Set(batch.previews.map(({ recipient_email }) => recipient_email)).size;
+  const messageCount = batch.previews.length;
+  return (
+    <>
+      <p>
+        <strong>{preview.sequenceName}</strong>
+        {batch.sender && ` · From ${batch.sender}`}
+        {"play" in audience ? (
+          <>
+            {" · "}
+            {playLabels[audience.play]}
+            {" · "}
+            {audience.verticals.length
+              ? audience.verticals.map((vertical) => verticalLabels[vertical]).join(", ")
+              : "All specialties"}
+            {" · "}
+            {audience.counties.length ? audience.counties.join(", ") : "All counties"}
+          </>
+        ) : (
+          ids.map((id) => (
+            <span key={id}>
+              {" · "}
+              <ProfileLink id={id} mode={mode}>
+                Selected lead
+              </ProfileLink>
+            </span>
+          ))
+        )}
+        {" · "}
+        {preview.allowMxOnly ? "MX-only addresses need paid verification before sending" : "Verified email only"}
+      </p>
+      <p>
+        {recipientCount} {recipientCount === 1 ? "recipient" : "recipients"} · {messageCount} personalized{" "}
+        {messageCount === 1 ? "message" : "messages"} · {batch.excluded.length} excluded
+      </p>
+    </>
+  );
+}
+
 const previewEmailLabels: Record<EmailCheckStatus, string> = {
   verified: "Verified (paid)",
   mx_ok: "Mail server OK",
@@ -297,35 +355,41 @@ function BatchWizard({
   const [selectedId, setSelectedId] = useState("");
   const sequence = active.find((item) => item.id === selectedId) ?? active[0];
   const [play, setPlay] = useState<LeadPlayCategory | null>(null);
-  const [preview, setPreview] = useState<{ batch: EnrollmentPreview; allowMxOnly: boolean }>();
+  const [specialties, setSpecialties] = useState<LeadVertical[] | null>(null);
+  const [counties, setCounties] = useState("");
+  const [allowMxOnly, setAllowMxOnly] = useState(false);
+  const [preview, setPreview] = useState<BatchPreview>();
   const [approval, setApproval] = useState("");
   const { busy, error, run } = useLeadMutation();
   if (!sequence) return <p>No active sequences can enroll prospects.</p>;
   const currentPlay = play ?? sequence.play_category;
+  const currentSpecialties = specialties ?? defaultSpecialties(sequence);
   const mxAvailable = control?.daily_cap === OUTREACH_WEEK1_CAP;
 
-  function enroll(event: FormEvent<HTMLFormElement>, sequenceId: string) {
+  function enroll(event: FormEvent<HTMLFormElement>, selected: Sequence) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const mxOnly = mxAvailable && fields.has("allow_mx_only");
-    const selection = recipient
+    const countyText = String(new FormData(event.currentTarget).get("counties") ?? "");
+    setCounties(countyText);
+    const mxOnly = mxAvailable && allowMxOnly;
+    const audience: EnrollmentSelection = recipient
       ? recipient.kind === "candidate"
         ? { candidate_ids: [recipient.id] }
         : { party_ids: [recipient.id] }
       : {
           play: currentPlay,
-          verticals: fields.getAll("verticals").flatMap((value) => {
-            const result = leadVerticalSchema.safeParse(value);
-            return result.success ? [result.data] : [];
-          }),
-          counties: String(fields.get("counties") ?? "")
+          verticals: currentSpecialties,
+          counties: countyText
             .split(",")
             .map((county) => county.trim())
             .filter(Boolean),
         };
     void run(async () => {
-      if (mxOnly !== (control?.allow_mx_only ?? false)) await client.control({ allow_mx_only: mxOnly });
-      setPreview({ batch: await client.enroll(sequenceId, selection, mxOnly), allowMxOnly: mxOnly });
+      const batch = await client.enroll(selected.id, audience, mxOnly);
+      if ("play" in audience) {
+        setPlay(audience.play);
+        setSpecialties(audience.verticals);
+      }
+      setPreview({ batch, audience, sequenceName: selected.name, allowMxOnly: mxOnly });
     }, refresh);
   }
 
@@ -341,6 +405,9 @@ function BatchWizard({
             onClick={() => {
               setApproval("");
               setPreview(undefined);
+              setCounties("");
+              setSpecialties(null);
+              setAllowMxOnly(false);
             }}
           >
             Start another batch
@@ -348,9 +415,7 @@ function BatchWizard({
         </>
       ) : preview ? (
         <>
-          <p>
-            {preview.batch.previews.length} personalized messages · {preview.batch.excluded.length} excluded
-          </p>
+          <PreviewAudience preview={preview} mode={mode} />
           {preview.batch.excluded.length > 0 && (
             <details>
               <summary>Excluded recipients</summary>
@@ -374,6 +439,11 @@ function BatchWizard({
                   {" · "}
                   <span className="v2-tag">{previewEmailLabels[message.email_status]}</span>
                 </summary>
+                {message.step_order > 1 && (
+                  <p>
+                    {message.delay_days} {message.delay_days === 1 ? "day" : "days"} after Touch 1
+                  </p>
+                )}
                 <p className="lead-management-script">{message.body}</p>
               </details>
             ))}
@@ -385,7 +455,7 @@ function BatchWizard({
               disabled={busy || !preview.batch.previews.length}
               onClick={() => {
                 void run(async () => {
-                  const result = await client.approve(preview.batch.batch_id, preview.allowMxOnly);
+                  const result = await client.approve(preview.batch, preview.allowMxOnly);
                   setApproval(
                     "replayed" in result
                       ? "This batch was already processed."
@@ -407,7 +477,7 @@ function BatchWizard({
           </div>
         </>
       ) : (
-        <form className="lead-management-form" onSubmit={(event) => enroll(event, sequence.id)}>
+        <form className="lead-management-form" onSubmit={(event) => enroll(event, sequence)}>
           {recipient && (
             <p>
               <ProfileLink id={recipient.id} mode={mode}>
@@ -424,6 +494,7 @@ function BatchWizard({
               onChange={(event) => {
                 setSelectedId(event.currentTarget.value);
                 setPlay(null);
+                setSpecialties(null);
               }}
             >
               {active.map((item) => (
@@ -453,15 +524,22 @@ function BatchWizard({
                   ))}
                 </select>
               </label>
-              <fieldset key={sequence.id} className="lead-management-actions" disabled={busy}>
-                <legend>Verticals</legend>
+              <fieldset className="lead-management-actions" disabled={busy}>
+                <legend>Specialties (all if none selected)</legend>
                 {LEAD_VERTICALS.map((vertical) => (
                   <label className="lead-management-check" key={vertical}>
                     <input
                       type="checkbox"
                       name="verticals"
                       value={vertical}
-                      defaultChecked={sequence.vertical === vertical}
+                      checked={currentSpecialties.includes(vertical)}
+                      onChange={(event) =>
+                        setSpecialties(
+                          event.currentTarget.checked
+                            ? LEAD_VERTICALS.filter((item) => item === vertical || currentSpecialties.includes(item))
+                            : currentSpecialties.filter((item) => item !== vertical),
+                        )
+                      }
                     />{" "}
                     {verticalLabels[vertical]}
                   </label>
@@ -473,6 +551,7 @@ function BatchWizard({
                   className="v2-field"
                   name="counties"
                   disabled={busy}
+                  defaultValue={counties}
                   placeholder="Separate counties with commas"
                 />
               </label>
@@ -480,8 +559,14 @@ function BatchWizard({
           )}
           {mxAvailable && (
             <label className="lead-management-check">
-              <input type="checkbox" name="allow_mx_only" defaultChecked disabled={busy} /> Allow MX-only for Week 1 (
-              {OUTREACH_WEEK1_CAP}/day)
+              <input
+                type="checkbox"
+                name="allow_mx_only"
+                checked={allowMxOnly}
+                disabled={busy}
+                onChange={(event) => setAllowMxOnly(event.currentTarget.checked)}
+              />{" "}
+              Include MX-only addresses for paid verification before sending
             </label>
           )}
           <button className="v2-btn v2-btn--primary" type="submit" disabled={busy}>
@@ -565,18 +650,23 @@ export function CampaignsView({
     <>
       <div className="lead-management-section-head">
         <h2>Campaigns</h2>
-        <button
-          className="v2-btn v2-btn--quiet"
-          type="button"
-          onClick={() => {
-            refreshDispatch();
-            sequences.refresh();
-            sources.refresh();
-            scorecard.refresh();
-          }}
-        >
-          Refresh campaigns
-        </button>
+        <div className="lead-management-actions">
+          <a id="campaign-controls" className="v2-btn v2-btn--secondary" href="#campaign-scorecard">
+            View scorecard
+          </a>
+          <button
+            className="v2-btn v2-btn--quiet"
+            type="button"
+            onClick={() => {
+              refreshDispatch();
+              sequences.refresh();
+              sources.refresh();
+              scorecard.refresh();
+            }}
+          >
+            Refresh campaigns
+          </button>
+        </div>
       </div>
       <div className="lead-management-card">
         {sources.state.kind === "ready" && <p>{verifierLabel(sources.state.data.verifier)}</p>}
@@ -613,7 +703,14 @@ export function CampaignsView({
         </div>
       )}
       <section className="lead-management-stack">
-        <h3>Scorecard</h3>
+        <div className="lead-management-section-head">
+          <h3 id="campaign-scorecard" tabIndex={-1}>
+            Scorecard
+          </h3>
+          <a className="v2-btn v2-btn--quiet" href="#campaign-controls">
+            Back to campaign controls
+          </a>
+        </div>
         {scorecard.state.kind === "ready" && <ScorecardView scorecard={scorecard.state.data} />}
         {scorecard.state.kind === "loading" && <p role="status">Loading scorecard…</p>}
         {scorecard.state.kind === "error" && (

@@ -70,13 +70,19 @@ test("new-section reads are typed, read-only UTC snapshots without old-table fal
 	);
 });
 
-test("partner reads disable JIT for the transaction in six driver calls", async (t) => {
+test("partner reads set up the viewer and transaction in five driver calls", async (t) => {
 	const connectionString = login(reader);
 	const client = new pg.Client({ connectionString });
 	await client.connect();
 	t.after(() => client.end());
-	await client.query("set jit = on");
-	assert.deepEqual((await client.query("show jit")).rows, [{ jit: "on" }]);
+	await client.query(`set jit = on; set TimeZone = 'America/Chicago';
+		select set_config('engine.user_id', '00000000-0000-4000-8000-000000000587', false)`);
+	const settings = `current_schema() as schema, current_user as role,
+		current_setting('TimeZone') as zone, current_setting('jit') as jit,
+		current_setting('engine.user_id') as viewer,
+		current_setting('transaction_isolation') as isolation,
+		current_setting('transaction_read_only') as read_only`;
+	const originalSettings = (await client.query(`select ${settings}`)).rows;
 
 	// Retain the same backend and inspect it before the test pool can reset it.
 	t.mock.property(process, "env", {
@@ -89,22 +95,45 @@ test("partner reads disable JIT for the transaction in six driver calls", async 
 	const query = t.mock.method(client, "query");
 	const rollback = new Error("rollback");
 
-	for (const rollsBack of [false, true]) {
+	for (const [slug, id, rollsBack] of [
+		[`user-${person}`, person, false],
+		["unknown-user", undefined, false],
+		[`user-${person}`, person, true],
+	] as const) {
 		query.mock.resetCalls();
-		const read = nextPartnerRead(
-			connectionString,
-			`user-${person}`,
-			async (tx) => {
-				assert.deepEqual((await sql`show jit`.execute(tx)).rows, [
-					{ jit: "off" },
-				]);
-				if (rollsBack) throw rollback;
-			},
-		);
+		const read = nextPartnerRead(connectionString, slug, async (tx, userId) => {
+			assert.equal(userId, id);
+			const {
+				rows: [concurrent],
+			} = await db.query<{ xid: string }>(
+				"select pg_current_xact_id()::text as xid",
+			);
+			assert.ok(concurrent);
+			const { rows } = await sql`
+				select ${sql.raw(settings)},
+					pg_visible_in_snapshot(${concurrent.xid}::xid8, pg_current_snapshot()) as visible
+			`.execute(tx);
+			assert.deepEqual(rows, [
+				{
+					schema: "next_partner",
+					role: "engine_reader",
+					zone: "UTC",
+					jit: "off",
+					viewer: id ?? "",
+					isolation: "repeatable read",
+					read_only: "on",
+					visible: false,
+				},
+			]);
+			if (rollsBack) throw rollback;
+		});
 		if (rollsBack) await assert.rejects(read, (error) => error === rollback);
 		else await read;
-		assert.equal(query.mock.callCount(), 6);
-		assert.deepEqual((await client.query("show jit")).rows, [{ jit: "on" }]);
+		assert.equal(query.mock.callCount(), 5);
+		assert.deepEqual(
+			(await client.query(`select ${settings}`)).rows,
+			originalSettings,
+		);
 	}
 });
 
@@ -242,10 +271,13 @@ test("a partner read refuses a pre-migration schema even when raw activity is re
 	await db.query(`alter schema next_partner rename to before_partner_views;
 		grant select on next.activity to engine_reader`);
 	try {
+		const read = () => assert.fail("the read ran without the protected schema");
 		await assert.rejects(
-			nextTransaction(login(reader), "read", (tx) =>
-				tx.selectFrom("activity").select("summary").execute(),
-			),
+			nextTransaction(login(reader), "read", read),
+			/Protected reader schema is unavailable/,
+		);
+		await assert.rejects(
+			nextPartnerRead(login(reader), `user-${person}`, read),
 			/Protected reader schema is unavailable/,
 		);
 	} finally {

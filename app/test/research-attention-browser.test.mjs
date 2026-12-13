@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
@@ -156,20 +157,43 @@ test('attention fixture replays its real producer with overlapping flags', async
   assert.ok(recording.detail.research.evidence.some(e => e.proposes_correction && e.expired && !e.found));
   validateLeadDetail(recording.detail, recording.detail.id);
 });
-test('attention disposal clears rendered dates and ignores a late detail response', async t => {
+
+async function openLead(t, client) {
   const { JSDOM } = await import('jsdom');
   const { mountLeadsWorkspace } = await import('../js/leads-workspace-app.js');
   const dom = new JSDOM(await readFile(new URL('../leads.html', import.meta.url), 'utf8'), { url: 'https://example.test/leads', pretendToBeVisual: true });
+  const errors = [];
+  dom.virtualConsole.on('jsdomError', error => errors.push(error));
   const w = dom.window;
   w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true; };
   w.HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const cleanup = new DisposableStack();
+  t.after(() => cleanup.dispose());
+  cleanup.defer(() => assert.deepEqual(errors, []));
+  for (const key of ['window', 'document']) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value: w[key] });
+    cleanup.defer(() => {
+      if (prior) Object.defineProperty(globalThis, key, prior);
+      else delete globalThis[key];
+    });
+  }
+  cleanup.defer(() => w.close());
+  const app = mountLeadsWorkspace(w.document, client, { mapFactory: async () => ({ update() {}, dispose() {} }) });
+  cleanup.defer(() => app.dispose());
+  await app.refresh();
+  const selectionChanged = once(w.document, 'selectionchange');
+  await app.readDetail(recording.detail.id);
+  assert.equal(w.document.activeElement.id, 'detailTitle');
+  await selectionChanged;
+  return { app, w };
+}
+
+test('attention disposal clears rendered dates and ignores a late detail response', async t => {
   let resolveLate;
   let late = false;
   const client = { getActor: async () => 'example-partner', getWorkspace: async () => structuredClone(recording), getLeadDetail: async () => late ? new Promise(resolve => { resolveLate = resolve; }) : structuredClone(recording), getQuietFollowUps: async () => ({ schema_version: 'quiet-follow-ups.v1', cadence: { lead_days: 45, vendor_days: 90 }, proposals: [], sent: false, tasks_created: false }) };
-  const app = mountLeadsWorkspace(w.document, client, { mapFactory: async () => ({ update() {}, dispose() {} }) });
-  t.after(() => { app.dispose(); w.close(); });
-  await app.refresh();
-  await app.readDetail(recording.detail.id);
+  const { app, w } = await openLead(t, client);
   assert.ok(w.document.querySelector('#sourcedResearch'));
   late = true;
   const pending = app.readDetail(recording.detail.id, { open: false });
@@ -182,12 +206,6 @@ test('attention disposal clears rendered dates and ignores a late detail respons
 
 for (const boundary of ['lead change', 'authorization retirement', 'disposal', 'disposal after authorization retirement']) {
   test(`attention ${boundary} resets both selectors and rejects a late read`, async t => {
-    const { JSDOM } = await import('jsdom');
-    const { mountLeadsWorkspace } = await import('../js/leads-workspace-app.js');
-    const dom = new JSDOM(await readFile(new URL('../leads.html', import.meta.url), 'utf8'), { url: 'https://example.test/leads', pretendToBeVisual: true });
-    const w = dom.window;
-    w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true; };
-    w.HTMLDialogElement.prototype.close = function () { this.open = false; };
     let resolveLate;
     let delayed = false;
     const client = {
@@ -202,10 +220,7 @@ for (const boundary of ['lead change', 'authorization retirement', 'disposal', '
       },
       getQuietFollowUps: async () => ({ schema_version: 'quiet-follow-ups.v1', cadence: { lead_days: 45, vendor_days: 90 }, proposals: [], sent: false, tasks_created: false }),
     };
-    const app = mountLeadsWorkspace(w.document, client, { mapFactory: async () => ({ update() {}, dispose() {} }) });
-    t.after(() => { app.dispose(); w.close(); });
-    await app.refresh();
-    await app.readDetail(recording.detail.id);
+    const { app, w } = await openLead(t, client);
     const selector = w.document.querySelector('#researchAttention');
     selector.value = 'expired';
     selector.dispatchEvent(new w.Event('change', { bubbles: true }));

@@ -5,8 +5,10 @@ import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } fro
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
-import { askDocHref, askDocSuggestion } from "./ask-doc.ts";
+import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.ts";
 import type { HomeMove } from "./move-queue.ts";
+
+let previousDesktopMoveId: string | null = null;
 
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
@@ -32,6 +34,7 @@ function MoveDoc({
   request: DocLinkRequest | undefined;
 }) {
   const suggestion = askDocSuggestion(move);
+  const suggestionLabel = askDocSuggestionLabel(move);
   // A quiet contact's one obvious next move is a check-in, so its question starts written.
   const [question, setQuestion] = useState(move.kind === "quiet" ? suggestion : "");
   const field = useRef<HTMLInputElement>(null);
@@ -88,7 +91,23 @@ function MoveDoc({
             field.current?.focus();
           }}
         >
-          {suggestion}
+          <svg
+            className="v2-icon home-ask-doc-prompt-icon"
+            viewBox="0 0 24 24"
+            width="15"
+            height="15"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            <path d="M12 7v6" />
+            <path d="M9 10h6" />
+          </svg>
+          {suggestionLabel}
         </button>
       )}
       <div className="v2-field home-ask-doc-box">
@@ -101,11 +120,7 @@ function MoveDoc({
           maxLength={4000}
           onChange={(event) => setQuestion(event.currentTarget.value)}
         />
-        <button
-          className={`v2-btn ${question.trim() ? "v2-btn--primary" : "v2-btn--secondary"}`}
-          type="submit"
-          disabled={!question.trim() || answer.isPending}
-        >
+        <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || answer.isPending}>
           {answer.isPending ? "Sending…" : "Send"}
         </button>
       </div>
@@ -192,6 +207,13 @@ export function MoveFocus({
     anchor.current?.append(surface);
     surfaceRef.current = surface;
     if (surface instanceof HTMLDialogElement) surface.showModal();
+    else if (previousDesktopMoveId !== null && previousDesktopMoveId !== first.move.id) {
+      const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      const band = surface.querySelector<HTMLElement>(".v2-pane-band");
+      if (body) body.dataset.entering = "";
+      if (band) band.dataset.entering = "";
+    }
+    if (!phone) previousDesktopMoveId = first.move.id;
     return () => surface.remove();
   }, [details, doc, footer, phone]);
 
@@ -210,6 +232,7 @@ export function MoveFocus({
     } else context?.remove();
     const key = JSON.stringify([phone, move.title, move.category, move.status, record.facts]);
     if (!surface || !title || key === shown.current) return;
+    const switched = shown.current !== "";
     shown.current = key;
     surface.setAttribute("aria-label", move.title);
     title.textContent = move.title;
@@ -219,6 +242,20 @@ export function MoveFocus({
     if (current && next.childElementCount) current.replaceWith(next);
     else if (current) current.remove();
     else if (next.childElementCount) title.after(next);
+    if (switched && !phone) {
+      const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      const band = surface.querySelector<HTMLElement>(".v2-pane-band");
+      if (body) {
+        delete body.dataset.entering;
+        void body.offsetWidth;
+        body.dataset.entering = "";
+      }
+      if (band) {
+        delete band.dataset.entering;
+        void band.offsetWidth;
+        band.dataset.entering = "";
+      }
+    }
   }, [move.title, move.category, move.record, move.status, record.facts, phone]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);

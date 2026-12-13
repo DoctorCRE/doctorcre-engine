@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	compareOptions,
+	comparisonCellValues,
+	type FiledTerms,
+} from "../shared/option-comparison.ts";
+import {
 	isCompleteWorkbook,
 	openXmlPackage,
 	openXmlPart,
@@ -235,4 +240,59 @@ test("Excel rejects unsafe entry paths", async () => {
 			false,
 			JSON.stringify(name),
 		);
+});
+
+test("Excel comparison values leave protected formulas identical and unknown costs blank", async () => {
+	const terms: FiledTerms = {
+		rentableSf: 2000,
+		rentBasis: "nnn",
+		baseRentPerSfYr: 30,
+		nnnPerSfYr: null,
+		escalationPct: 0,
+		freeRentMonths: 2,
+		tiPerSf: 0,
+		termMonths: 12,
+		occupancyStart: null,
+		purchasePrice: null,
+	};
+	const [result] = compareOptions(
+		[
+			{
+				id: "lease_a",
+				label: "Example lease",
+				kind: "lease",
+				relocates: false,
+				filed: terms,
+				assumptions: {
+					approved: true,
+					relocationCost: null,
+					financing: null,
+					closingCostPct: null,
+					ownerOpexPerSfYr: null,
+					exitAppreciationPctYr: null,
+					sellingCostPct: null,
+				},
+			},
+		],
+		12,
+	);
+	assert.ok(result);
+	const values = comparisonCellValues([result]);
+	assert.equal(values["lease_a.scheduledBaseRent"], 60000);
+	assert.equal(values["lease_a.freeRentAbatement"], -10000);
+	assert.equal(values["lease_a.opex"], null);
+	assert.equal(values["lease_a.total_cost"], null);
+	const populated = await populateWorkbook(workbook(data), values, {
+		"lease_a.scheduledBaseRent": { cell: "B4" },
+		"lease_a.opex": { cell: "B5" },
+		"lease_a.total_cost": { cell: "B6" },
+	});
+	assert.ok("bytes" in populated);
+	const parts = openXmlPackage(populated.bytes);
+	const summary = (await openXmlPart(parts?.get(sheetPart))).toString();
+	assert.ok(summary.includes(formula));
+	assert.ok(summary.includes('<x:c r="B4" s="4"><x:v>60000</x:v></x:c>'));
+	assert.ok(summary.includes('<x:c r="B5"/>'));
+	assert.ok(summary.includes('<x:c r="B6"/>'));
+	assert.doesNotMatch(summary, /r="B[56]"[^>]*><x:v>/);
 });

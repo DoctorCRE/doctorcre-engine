@@ -539,3 +539,27 @@ test("a one-off email refuses unknown recipients, unavailable documents and held
 	});
 	assert.equal((await copies(vendorDraft)).rowCount, 0);
 });
+
+test("a later prospect opt-out stops the exact Doc email approval without exposing the restriction", async () => {
+	const address = "review-before-send@example.test";
+	const target = await dealWithContact(address, "Example review");
+	const fields = {
+		recipients: [address],
+		subject: "Example",
+		body: "Example message",
+	};
+	const draft = await chatDraft(
+		{ target, ...fields },
+		{ kind: "deal", id: target.ref.id },
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into candidate(source,source_key,source_row,name,qualification,status,reason)
+		values ('example', 'late', '{"email":"${address}"}', 'Example', 'Example','suppressed','do_not_contact');
+		commit;`);
+	assert.partialDeepStrictEqual((await approve(draft, fields))[1], {
+		error: "draft_changed",
+		reason: "recipient_blocked",
+		hold_reason: null,
+	});
+	assert.equal((await copies(draft)).rowCount, 0);
+});

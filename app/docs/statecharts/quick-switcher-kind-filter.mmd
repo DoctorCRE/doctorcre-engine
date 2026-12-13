@@ -1,11 +1,13 @@
 stateDiagram-v2
   [*] --> Closed
   Closed --> Loading: Open, reset query and kind
-  Loading --> Ready: Admit independent sections
+  Loading --> Loading: Publish each available source
+  Loading --> Ready: Sources settle
   Loading --> Unavailable: Read rejects
-  Ready --> Ready: Change kind or query, reset active index
+  Ready --> Ready: Change kind or query, reset selection
+  Ready --> Ready: Activating a kind returns focus to search
   Ready --> Ready: Arrow keys select current results
-  Unavailable --> Unavailable: Filter pages or show no matches
+  Unavailable --> Unavailable: Filter available options and disclose the outage
   Unavailable --> Loading: Retry
   Ready --> Loading: Retry partial snapshot, discard records
   Loading --> Loading: Change query or kind

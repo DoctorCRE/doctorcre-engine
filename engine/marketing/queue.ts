@@ -278,6 +278,12 @@ async function readPosts(
 		])
 		.where("p.scheduled_at", ">=", startsAt)
 		.where("p.scheduled_at", "<", endsAt)
+		.where(sql<boolean>`not (
+			p.status = 'cancelled' and latest_text.version is null
+			and not exists (select from post_media m where m.post_id = p.id)
+			and not exists (select from post_review r where r.post_id = p.id)
+			and exists (select from tracked_link l where l.post_id = p.id)
+		)`)
 		.orderBy("p.scheduled_at")
 		.orderBy("p.id")
 		.execute();
