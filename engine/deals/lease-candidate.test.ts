@@ -364,18 +364,24 @@ for (const [field, value, text, quote = text] of [
 	["expiration_on", "2036-12-31", "expires on 12/31/2036."],
 	["rent_per_sf_yr", "32.50", "$32.50 per rentable square foot per annum"],
 	["rent_per_sf_yr", "32.50", "The rate is $32.50/RSF/yr.", "$32.50"],
+	["rent_per_sf_yr", "32.50", "Annual rent: $32.50 per sq ft", "$32.50"],
 	["nnn_per_sf_yr", "4.50", "Expenses are $4.50 PSF annually."],
 	["term_months", "120", "ten (10) years"],
+	["term_months", "120", "ten (10) years", "10"],
+	["term_months", "120", "Term: 10 years", "10"],
+	["term_months", "120", "Initial term (months): 120", "120"],
 	["term_months", "60", "for five years from delivery"],
 	["rent_days_after_delivery", "45", "forty-five days after delivery"],
+	["rent_days_after_delivery", "90", "Rent days after delivery: 90", "90"],
 	[
 		"premises_address",
 		"100 Example Way",
 		"located at 100 EXAMPLE Way, Suite 210",
 	],
 	["suite_label", "210", "The leased space is in suite 210."],
+	["suite_label", "210", "Premises: 100 Example Way, Suite 210", "210"],
 ] as const) {
-	test(`structured ${field} is supported by ${text}`, () => {
+	test(`structured ${field} cites "${quote}" in "${text}"`, () => {
 		const start = text.indexOf(quote);
 		const citation = {
 			page: 0,
@@ -397,16 +403,42 @@ for (const [field, value, text, quote = text] of [
 	});
 }
 
+test("a cited option kind retains its normalized spelling", () => {
+	const text = "Option 1 Kind: early_termination";
+	const candidate = leaseCandidateOf({
+		document_id,
+		sha256,
+		pages: [text],
+		readings: [
+			{
+				field: "option_kind",
+				value: "early_termination",
+				option_number: 1,
+				page: 0,
+				start: text.indexOf("early"),
+				end: text.length,
+				method: "structured_extraction",
+			},
+		],
+	});
+	assert.partialDeepStrictEqual(candidate.options, [
+		{ number: 1, kind: { value: "early_termination" } },
+	]);
+});
+
 test("a citation must support the field, normalized value and units", () => {
 	const rent = "Base rent: $32.50 per square foot per year";
 	for (const [field, value, text, quote = text] of [
 		["term_months", "999", "LEASE"],
 		["term_months", "10", "Term: 10 years"],
+		["term_months", "10", "Term: 10 years", "10"],
 		["term_months", "10", "ten (10) years"],
 		["term_months", "60", "five months"],
 		["term_months", "999", "Parking: 999", "999"],
 		["term_months", "999", "Suite: 999", "999"],
 		["rent_per_sf_yr", "34", rent],
+		["rent_per_sf_yr", "32.50", rent, "2.50"],
+		["rent_per_sf_yr", "2.50", "$32.50/SF/yr", "2.50/SF/yr"],
 		["rent_per_sf_yr", "3200", "$3200 per month"],
 		["rent_per_sf_yr", "3200", "$3200"],
 		["rent_per_sf_yr", "3200", "$3200 per month and $32.50/SF/yr", "$3200"],
@@ -418,10 +450,16 @@ test("a citation must support the field, normalized value and units", () => {
 			"October 15, 2026",
 		],
 		["executed_on", "2026-10-15", "Lease Date: October 16, 2026"],
+		[
+			"executed_on",
+			"2026-10-15",
+			"Effective Date: October 15, 2026 (not signed)",
+		],
 		["suite_label", "21", "Suite 210"],
 		["rent_per_sf_yr", "32.50", rent, "Base rent: $32.50"],
 		["nnn_per_sf_yr", "3200", "NNN: $3200 per month"],
 		["document_type", "lease", "FIRST AMENDMENT TO LEASE", "LEASE"],
+		["document_type", "lease", "AMENDMENT\nLEASE"],
 		["expiration_on", "2026-01-01", "Effective Date: 2026-01-01", "2026-01-01"],
 		["option_kind", "renewal", "Option 1 Kind: Renewal"],
 	] as const) {

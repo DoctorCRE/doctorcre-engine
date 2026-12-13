@@ -158,7 +158,11 @@ const signature =
 const labeled = /^[ \t]*([^:\s][^:\r\n]*):[ \t]*([^\r\n]*?)[ \t]*\r?$/dgim;
 
 function namedSignature(text: string) {
-	const name = text.replace(/^\/s\/[ \t]*/i, "").trim();
+	const parts = text.replace(/^\/s\/[ \t]*/i, "").split(",");
+	return parts.length <= 2 && parts.every((part) => signerPart(part.trim()));
+}
+
+function signerPart(name: string) {
 	if (!/^\p{L}[\p{L}\p{M}.'’ -]+$/u.test(name)) return false;
 	const words = name.toLowerCase().replaceAll(".", "").replace(/ +/g, " ");
 	return !/\b(?:tbd|tba|pending|placeholder|unsigned|none|not signed|not applicable|to be|signature|sign here|print name)\b|^(?:na|name|x+)$/.test(
@@ -267,50 +271,179 @@ function termReading(
 const validOptionNumber = (value: number | undefined): value is number =>
 	value !== undefined && Number.isInteger(value) && value > 0 && value <= 32767;
 
-const structuredLabels = new Map<string, TermField>([
-	["lease end", "expiration_on"],
-	["base annual rent", "rent_per_sf_yr"],
-]);
+const dates =
+	/\b(?:\d{4}-\d\d-\d\d|\d\d\/\d\d\/\d{4}|[a-z]+ \d{1,2},[ \t]+\d{4})\b/gi;
+const rate =
+	/(?<![\d.,])\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:[ \t]*\/[ \t]*|[ \t]+(?:per[ \t]+)?)(?:rentable[ \t]+)?(?:sf|sq\.?[ \t]*ft|square foot|rsf|psf)\b\.?/dgi;
+const yearly =
+	/^(?:[ \t]*\/[ \t]*|[ \t]+(?:per[ \t]+)?)(?:yr|year|annual(?:ly)?|annum)\b/i;
 
-function citedTerm(line: string, offset: number, reading: LeaseReading) {
-	const { field, page, option_number } = reading;
-	const [match] = line.matchAll(labeled);
-	if (!match) {
-		if (line.slice(0, offset).trim()) return;
+function supportsRate(
+	quote: string,
+	line: string,
+	offset: number,
+	value: string,
+) {
+	const exact = /^\$?[\d,]+(?:\.\d{1,2})?$/.test(quote);
+	const end = offset + quote.length;
+	for (const match of line.matchAll(rate)) {
+		const amount = match[1];
+		const span = match.indices?.[1];
+		if (!span || span[0] < offset || span[1] > end) continue;
+		if (!amount || moneyOf(amount.replaceAll(",", "")) !== value) continue;
+		const unitEnd = match.index + match[0].length;
+		if (!exact && unitEnd > end) continue;
+		const after = line.slice(unitEnd, exact ? undefined : end);
+		if (yearly.test(after)) return true;
+		const before = line.slice(exact ? 0 : offset, match.index);
 		if (
-			field === "rent_per_sf_yr" ||
-			field === "nnn_per_sf_yr" ||
-			(field === "term_months" && /(?:months?|years?)$/i.test(line.trim()))
+			/\bannual\b[^$\d\n]*$/i.test(before) &&
+			!/^[ \t/]*(?:per )?(?:mo|month|monthly)\b/i.test(after)
 		)
-			return termReading(field, line.trim(), page, [offset, line.length])
-				?.value;
-		return;
+			return true;
 	}
-	const span = match.indices?.[2];
-	if (!span || span[0] < offset || match[0] !== line || !match[1] || !match[2])
-		return;
-	const label = match[1].trimEnd().toLowerCase();
-	const alternative = structuredLabels.get(label);
-	const source = alternative
-		? termReading(alternative, match[2], page, span)
-		: labeledReading(label, match[2], page, span);
-	if (source?.field === field && source.option_number === option_number)
-		return source.value;
+	return false;
 }
 
-function supportedReading(text: string, quote: string, reading: LeaseReading) {
-	const { field, start, end } = reading;
-	const prefix = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
-	if (!/^[ \t]*(?:\r?\n|$)/.test(text.slice(end))) return;
-	if (field !== "document_type" && field !== "signature")
-		return citedTerm(prefix + quote, prefix.length, reading);
-	if (prefix.trim()) return;
-	const [source] = leaseReadingsOf([quote]);
+const smallNumbers =
+	"zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
+		" ",
+	);
+const tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const duration = new RegExp(
+	String.raw`\b(\d+|(?:${tens.join("|")})(?:[ -](?:${smallNumbers.slice(1, 10).join("|")}))?|${smallNumbers.join("|")})\b(?:\s*\((\d+)\))?(?:[ \t-]+(years?|months?|days?)\b)?`,
+	"dgi",
+);
+
+function numberOf(text: string) {
+	if (/^\d+$/.test(text)) return Number(text);
+	const [first = "", last] = text.toLowerCase().split(/[ -]/);
+	const ten = tens.indexOf(first);
+	return ten < 0
+		? smallNumbers.indexOf(first)
+		: (ten + 2) * 10 + (last ? smallNumbers.indexOf(last) : 0);
+}
+
+function supportsDuration(
+	line: string,
+	offset: number,
+	length: number,
+	field: LeaseField,
+	value: string,
+) {
+	for (const match of line.matchAll(duration)) {
+		const cited = match.indices
+			?.slice(1, 3)
+			.some((span) => span && span[0] >= offset && span[1] <= offset + length);
+		if (!cited) continue;
+		const count = numberOf(match[1] ?? "");
+		if (match[2] && Number(match[2]) !== count) continue;
+		const unit =
+			match[3] ??
+			line
+				.slice(0, match.index)
+				.match(
+					/\b(years?|months?|days?|term)\b(?: after delivery)?[ ):]*$/i,
+				)?.[1];
+		if (!unit || (field === "rent_days_after_delivery") !== /^day/i.test(unit))
+			continue;
+		if (count * (/^year/i.test(unit) ? 12 : 1) === Number(value)) return true;
+	}
+	return false;
+}
+
+function supportedReading(
+	text: string,
+	quote: string,
+	reading: LeaseReading,
+	value: string,
+) {
+	const { field, start, end, option_number } = reading;
+	const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+	const lineEnd = text.indexOf("\n", end);
+	const line = text
+		.slice(lineStart, lineEnd < 0 ? undefined : lineEnd)
+		.trimEnd();
+	const offset = start - lineStart;
+
+	if (field === "signature") {
+		const blockStart = text.lastIndexOf("\n", lineStart - 2) + 1;
+		const block = text.slice(blockStart, lineStart + line.length);
+		return block.matchAll(signature).some((match) => {
+			const span = match.indices?.[3];
+			return (
+				span &&
+				blockStart + span[0] >= start &&
+				blockStart + span[1] <= end &&
+				match[2]?.toLowerCase() === value &&
+				namedSignature(match[3] ?? "")
+			);
+		});
+	}
+	if (field === "document_type" && /[\r\n]/.test(quote)) return false;
+	if (field === "document_type" || reading.method === "pdf_text") {
+		return leaseReadingsOf([line]).some(
+			(source) =>
+				source.field === field &&
+				source.option_number === option_number &&
+				source.value === value &&
+				source.start >= offset &&
+				source.end <= offset + quote.length,
+		);
+	}
+
+	const label = /^([^:\n]+):/.exec(line)?.[1]?.trim().toLowerCase();
+	const known = label && labels.get(label);
 	if (
-		source?.field === field &&
-		source.end - source.start === quote.trim().length
+		known &&
+		known !== field &&
+		!(known === "premises_address" && field === "suite_label") &&
+		!(known === "rent_starts_on" && field === "rent_days_after_delivery")
 	)
-		return source.value;
+		return false;
+	const option = /\boption\s+(\d+)\b/i.exec(line);
+	if (
+		field.startsWith("option_") &&
+		option &&
+		Number(option[1]) !== option_number
+	)
+		return false;
+
+	switch (field) {
+		case "executed_on":
+		case "commencement_on":
+		case "expiration_on":
+		case "rent_starts_on":
+		case "option_notice_on":
+			if (
+				/\beffective date\b/i.test(line) &&
+				!/\b(?:execution date|date of execution|(?:executed|signed) on)\b/i.test(
+					line,
+				)
+			)
+				return false;
+			return quote.matchAll(dates).some(([date]) => dateOf(date) === value);
+		case "rent_per_sf_yr":
+		case "nnn_per_sf_yr":
+			return supportsRate(quote, line, offset, value);
+		case "term_months":
+		case "rent_days_after_delivery":
+			return supportsDuration(line, offset, quote.length, field, value);
+		case "option_kind":
+			return containsTerm(
+				quote.replace(/[_-]/g, " "),
+				value.replaceAll("_", " "),
+			);
+		case "premises_address":
+		case "suite_label":
+		case "option_terms":
+			return containsTerm(quote, value);
+	}
+}
+
+function containsTerm(quote: string, value: string) {
+	const term = normalized(value);
+	return !!term && ` ${normalized(quote)} `.includes(` ${term} `);
 }
 
 const foundValue = (field: FieldValue) =>
@@ -344,7 +477,8 @@ export function leaseCandidateFromSources(
 				const parsed = values[field](value.trim());
 				if (
 					text !== undefined &&
-					parsed === supportedReading(text, quote, reading)
+					parsed &&
+					supportedReading(text, quote, reading, parsed)
 				)
 					return parsed;
 			});
