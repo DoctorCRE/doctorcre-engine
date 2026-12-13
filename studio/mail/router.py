@@ -205,7 +205,6 @@ def thread_predecessor(mail, open_deals):
     return prior
 
 
-CANCELED_MEETING = re.compile(r"^\s*cancell?ed\s*:\s*(\S.*?)\s*$", re.I)
 REPLY_ACTION = re.compile(r"^\s*(?:reply|respond)\b", re.I)
 DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"))
 
@@ -226,17 +225,29 @@ def has_competing_open_deal(mail, open_deals, target_deal):
                for deal_id, deal in open_deals.items())
 
 
+def filing_review(mail):
+    return bool(mail.get("filing_review"))
+
+
+def new_engagement(mail):
+    return next((c for c in mail.get("filing_choices") or [] if c.get("kind") == "new_engagement"), None)
+
+
 def to_addresses(mail):
     return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "to"]
+
+
+def cc_addresses(mail):
+    return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "cc"]
 
 
 def home_refusals(config, mail, open_deals, open_steps, settled):
     to = to_addresses(mail)
     alone = to == [config.account]
     sender = (mail["sender"].get("address") or "").casefold()
-    copied = to and config.account not in to
+    copied = config.account not in to and (to or config.account in cc_addresses(mail))
     partner_led = mail["sender"].get("internal") and sender != config.account and not alone
-    if not mail.get("outgoing") and (copied or partner_led):
+    if mail.get("several_deals") or not mail.get("outgoing") and (copied or partner_led):
         return {"next_step", "reply_draft"}
     deal, parties = mail.get("deal_id"), contact_parties(mail)
     if deal:
@@ -283,15 +294,9 @@ def relevant_steps(mail, open_deals, open_steps):
             or s.get("party_id") in parties or step_name_matches_mail(s, open_deals, mail_text)]
 
 
-def settlements(mail, steps, open_steps, rows):
+def settlements(mail, steps, rows):
     subject, text = mail.get("subject") or "", mail.get("body") or ""
     chosen = {}
-    title = CANCELED_MEETING.match(subject)
-    meetings = [s for s in open_steps if title and (not mail.get("deal_id") or s.get("deal_id") == mail["deal_id"])
-                and (s.get("what") or "").casefold().endswith(": " + title[1].casefold())]
-    if len(meetings) == 1 and len(subject.strip()) >= 10:
-        chosen[meetings[0]["id"]] = {"resolution": "cancelled", "evidence": subject[:2000],
-                                     "reason": "The meeting was canceled."}
     known = {s["id"] for s in steps}
     for row in rows:
         step, resolution, evidence = row.get("next_step_id"), row.get("resolution"), row.get("evidence")
@@ -514,6 +519,17 @@ def tour_plan_writes(mail, deal, open_deals, tour_plans):
         yield f"/jobs/deals/{deal}/auto-tour-plans", extraction_request(mail, deal, "auto-tour-plan", evidence, fields)
 
 
+def new_engagement_write(mail, event, sent, seen):
+    choice = new_engagement(mail)
+    passage = (choice or {}).get("passage")
+    if (not passage or sent or "possible_new_deal" in seen or mail.get("deal_id") or mail.get("several_deals")
+            or mail.get("lead_source") or passage not in f"{mail.get('subject') or ''}\n{mail.get('body') or ''}"):
+        return
+    digest = sha256(passage.encode()).hexdigest()
+    yield "/jobs/proposals", {"activity_id": event, "evidence": passage[:2000], "kind": "possible_new_deal",
+                              "idempotency_key": key("studio-mail-router", event, "new-engagement", digest)}
+
+
 def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), inherited=False, recheck=False):
     event, text, sender = mail["activity_id"], mail.get("body") or "", mail["sender"]
     outgoing = mail.get("outgoing")
@@ -521,13 +537,14 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
     result_deal = deal
     partner_sent = outgoing and (sender.get("address") or "").casefold() != config.account
     steps = relevant_steps(mail, open_deals, open_steps)
-    settled = {} if partner_sent else settlements(mail, steps, open_steps, output.get("reconciliations", []))
+    settled = {} if partner_sent else settlements(mail, steps, output.get("reconciliations", []))
     for step, settlement in settled.items():
         yield f"/jobs/next-steps/{step}/reconcile", {
             "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
     # A kind Home refuses counts as already proposed.
     seen = home_refusals(config, mail, open_deals, open_steps, settled)
-    for item in output["proposals"]:
+    # A requested filing must settle before the Engine can select reply guidance.
+    for item in sorted(output["proposals"], key=lambda row: row.get("kind") != "file_to_deal"):
         kind = item.get("kind")
         evidence, confidence = item.get("evidence"), item.get("confidence")
         filing_match = kind == "file_to_deal"
@@ -587,7 +604,8 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
                 and item.get("deal_id") in open_deals and item["deal_id"] not in mail.get("suppressed_deal_ids", [])):
             target_deal = item["deal_id"]
             high_confidence = confidence >= .85
-            if high_confidence and not has_competing_open_deal(mail, open_deals, target_deal):
+            if (high_confidence and not filing_review(mail)
+                    and not has_competing_open_deal(mail, open_deals, target_deal)):
                 result_deal = target_deal
                 seen.add(kind)
                 yield f"/jobs/activities/{event}/about", {
@@ -604,6 +622,7 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         seen.add(kind)
         request.setdefault("idempotency_key", key("studio-mail-router", event, kind, request.get("deal_id", "")))
         yield endpoint, request
+    yield from new_engagement_write(mail, event, partner_sent or outgoing or recheck, seen)
     if not mail.get("several_deals"):
         yield from workflow_results(mail, result_deal, open_deals, output.get("todo_results", []))
     yield from contact_enrichments(mail, result_deal, open_deals, output.get("contact_updates", []),
@@ -648,7 +667,8 @@ def route(config, state, save, door, model, now, clock=monotonic):
             filing = f"/jobs/activities/{ident}/about"
             inherited = False
             try:
-                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans):
+                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans
+                                       or filing_review(mail)):
                     prior = thread_predecessor(mail, deals)
                     if prior:
                         target = prior["deal_id"]
@@ -672,6 +692,14 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         continue
                     if endpoint.startswith("/jobs/parties/") and not deal:
                         continue
+                    if endpoint == filing or request.get("kind") == "file_to_deal":
+                        context["filing_requested"] = True
+                    if endpoint == "/jobs/reply-drafts" or request.get("kind") == "next_step":
+                        if (context["several_deals"] or not deal and context.get("filing_requested")
+                                or request.get("activity_id") != ident
+                                or not request.get("evidence") or request["evidence"] not in (mail.get("body") or "")
+                                or request.get("deal_id") and request["deal_id"] != deal):
+                            continue
                     if endpoint == filing:
                         target = request["about"][0]["deal_id"]
                         if linked or target in mail.get("suppressed_deal_ids", []):

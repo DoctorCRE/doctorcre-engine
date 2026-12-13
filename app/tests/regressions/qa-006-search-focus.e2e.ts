@@ -2,7 +2,7 @@ import { expect } from "e2e";
 import { openSearch, reproTest } from "./support.mjs";
 
 const test = reproTest();
-test("QA-006 changing Organizations scope retains visible keyboard focus", {
+test("QA-006 changing Companies scope retains visible keyboard focus", {
   tags: ["regression"],
   requires: ["browser"],
   retries: 0,
@@ -15,7 +15,7 @@ test("QA-006 changing Organizations scope retains visible keyboard focus", {
     if ((await chip.textContent()) !== "Leads") await chip.tap();
   }
   await expect(browser.locator("#searchCount")).toHaveText(countLabel(leadCount));
-  const organizations = screen.getByRole("button", /^Organizations \d+$/);
+  const organizations = screen.getByRole("button", /^Companies \d+$/);
   await organizations.focus();
   await organizations.press("Space");
   await expect(browser.locator("#searchCount")).toHaveText(countLabel(leadCount + orgCount));

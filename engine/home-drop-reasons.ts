@@ -5,7 +5,7 @@ import { replacedStepReason } from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
 import { replacedNextStepReason } from "./next-steps.ts";
 import type { DatabaseEnv } from "./reader.ts";
-import { replacedDraftReason } from "./reply-drafts.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 
 // Each category names the stored drops it learns from: dismissed suggestions, cancelled next steps, dropped Home marks, or dismissed reply drafts.
 const dropCategories = {

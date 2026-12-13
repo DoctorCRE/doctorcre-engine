@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import {
+	CRITICAL_DATE_KINDS,
 	CRITICAL_DATE_RESOLUTIONS,
+	CRITICAL_DATE_SAVED_STATUSES,
 	type CriticalDateAddRequest,
 	type CriticalDateReceipt,
 	type CriticalDateResolveRequest,
@@ -12,13 +15,21 @@ import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { clearable, fit, isText, isUuid, optional } from "../request-shape.ts";
+import {
+	clearable,
+	fit,
+	isOneOf,
+	isText,
+	isUuid,
+	optional,
+} from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import { checkDateProposal } from "./date-review.ts";
 
 type Resolution = CriticalDateResolveRequest["resolution"];
-const isResolution = (value: unknown): value is Resolution =>
-	CRITICAL_DATE_RESOLUTIONS.some((resolution) => resolution === value);
+const savedStatus = z.enum(CRITICAL_DATE_SAVED_STATUSES);
+const isResolution = (value: unknown) =>
+	isOneOf(CRITICAL_DATE_RESOLUTIONS, value);
 const isDueDate = (value: unknown): value is string =>
 	isCalendarDate(value) && !value.startsWith("0000-");
 
@@ -31,7 +42,7 @@ function parseDate(
 		body,
 		{
 			idempotency_key: isUuid,
-			kind: isText,
+			kind: (value: unknown) => isOneOf(CRITICAL_DATE_KINDS, value),
 			due_on: isDueDate,
 			source: isText,
 			note: clearable(isText),
@@ -61,7 +72,7 @@ export async function decideDate(
 		)
 		.returning(["id as critical_date_id", "status"])
 		.executeTakeFirst();
-	if (saved) return saved;
+	if (saved) return { ...saved, status: savedStatus.parse(saved.status) };
 	const current = await tx
 		.selectFrom("critical_date")
 		.select("status")

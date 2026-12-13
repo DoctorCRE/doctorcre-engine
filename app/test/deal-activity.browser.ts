@@ -276,7 +276,15 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       const titles = () => activity.locator(".activity-row:not([hidden]) .activity-title").allTextContents();
       const categories = ["Emails", "Notes", "Calls and meetings", "Files", "Changes"];
       const chips = activity.getByRole("group", { name: "Activity filter" });
-      assert.deepEqual(await chips.getByRole("button").allTextContents(), categories);
+      // Each filter names its kind and shows how many items it holds.
+      assert.deepEqual(
+        await chips
+          .getByRole("button")
+          .evaluateAll((nodes) =>
+            nodes.map((node) => [node.firstChild?.textContent, node.querySelector(".v2-count")?.textContent]),
+          ),
+        categories.map((name, index) => [name, ["2", "2", "2", "1", "3"][index]]),
+      );
       const fit = await chips.evaluate((bar, phone) => {
         const edge = bar.getBoundingClientRect();
         const clipped = [...bar.querySelectorAll(phone ? "button[aria-pressed='true']" : "button")]
@@ -298,6 +306,15 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       ] as const) {
         await chips.getByRole("button", { name: category, exact: true }).click();
         assert.deepEqual(await titles(), expected);
+        if (category === "Notes") {
+          const preview = activity.locator(".activity-row:not([hidden]) .activity-title").first();
+          const measure = await preview.evaluate((node) => ({
+            width: node.closest("button")?.getBoundingClientRect().width ?? Infinity,
+            clamp: getComputedStyle(node).webkitLineClamp,
+          }));
+          if (width >= 1024) assert.ok(measure.width <= 832, JSON.stringify(measure));
+          else assert.equal(measure.clamp, "2");
+        }
       }
       await chips.getByRole("button", { name: "Changes", exact: true }).click();
       assert.deepEqual((await titles()).slice(0, 2), [
@@ -648,7 +665,7 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       assert.ok(suggestionTop < firstMessageTop, "the suggestion sits above the conversation");
       assert.equal(
         await pane.getByRole("link", { name: "Reply" }).getAttribute("href"),
-        `/doc-chats?email=mail-1#${new URLSearchParams({ question: "Draft a reply to this email." })}`,
+        `/doc-chats?email=mail-1&workflow=email_reply#${new URLSearchParams({ question: "Draft a reply to this email." })}`,
       );
       assert.equal(await pane.getByRole("link", { name: "Ask Doc" }).getAttribute("href"), "/doc-chats?email=mail-1");
       assert.equal(await pane.getByText("On Mon, Nov 2, Rob Example wrote:").isVisible(), false);

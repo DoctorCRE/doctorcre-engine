@@ -95,7 +95,9 @@ function changedSentences(before: string, after: string): [string, string] {
 	];
 }
 
-const finding = z.union([z.string(), z.object({ pattern: z.string() })]);
+export const qualityFindings = z.array(
+	z.union([z.string(), z.looseObject({ pattern: z.string() })]),
+);
 const weekClock = new Intl.DateTimeFormat("en-CA", {
 	timeZone: "America/Chicago",
 	year: "numeric",
@@ -158,12 +160,8 @@ async function proposeDetectorPatterns(tx: Transaction<DB>, end: string) {
 		Map<string, { owner: string | null; version: number }>
 	>();
 	for (const check of checks) {
-		if (!Array.isArray(check.findings)) continue;
-		for (const raw of check.findings) {
-			const parsed = finding.safeParse(raw);
-			if (!parsed.success) continue;
-			const label =
-				typeof parsed.data === "string" ? parsed.data : parsed.data.pattern;
+		for (const finding of qualityFindings.parse(check.findings)) {
+			const label = typeof finding === "string" ? finding : finding.pattern;
 			const pattern = label.trim().replace(/\s+/g, " ").toLowerCase();
 			if (!pattern) continue;
 			const posts = patterns.get(pattern) ?? new Map();

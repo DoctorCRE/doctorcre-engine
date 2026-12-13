@@ -24,6 +24,11 @@ async function open(t, { refusal = false, width = 1440, theme = 'light', card = 
   if (malformed) delete items[0].action_version;
   const taskReceipts = new Map(); const taskCalls = [];
   const calls = []; let writes = 0; let originalReceipt;
+  const watchRequests = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/engine\/deals\/[^/]+\/watch\/?$/.test(path)) watchRequests.push(path);
+  });
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic-inbox' } }));
   await page.route('**/mcp', async route => {
     const { name, arguments: args } = route.request().postDataJSON().params;
@@ -68,7 +73,7 @@ async function open(t, { refusal = false, width = 1440, theme = 'light', card = 
   });
   if (blocked) await page.route(blocked, route => route.abort());
   await page.goto(`${server.origin}/inbox${card ? `/card/${card}` : ''}?mode=live`);
-  return { page, calls };
+  return { page, calls, watchRequests };
 }
 test('The selected Working card opens in its shelf without an Unseen filter', async t => {
   const { page, calls } = await open(t, { card: 'working' });
@@ -222,13 +227,14 @@ test('opening a card preserves its section, count and keyboard focus', async t =
   const { page } = await open(t);
   const section = page.locator('section[aria-label="Inbox"]');
   const link = section.locator('[data-inbox-row="a"] h3 a');
+  const heading = page.getByRole('heading', { name: /^Needs your attention/ });
   await link.focus();
-  const count = await section.locator('h2 span').textContent();
+  const count = await heading.textContent();
   await page.keyboard.press('Enter');
   const details = section.getByRole('region', { name: 'Details for Synthetic a', exact: true });
   await details.getByRole('button', { name: 'Close', exact: true }).click();
   assert.equal(await section.locator('[data-inbox-row="a"]').count(), 1);
-  assert.equal(await section.locator('h2 span').textContent(), count);
+  assert.equal(await heading.textContent(), count);
   assert.equal(await link.evaluate(node => node === document.activeElement), true);
 });
 
@@ -431,10 +437,10 @@ test('collapsed nonempty shelves do not intercept empty-list Refresh focus', asy
 });
 
 
-test('snoozing or settling a lease update keeps its saved link', async t => {
+test('snoozing or settling a lease update keeps its saved link without requesting watch settings', async t => {
  const lease='a593ce5f-a245-432b-a829-329a7a461a34';
  const notification=row('lease-alert',{source_type:'notification',kind_label:'Update',action_id:null,action_version:null,deal_id:null,open_url:`/leases?lease=${lease}`});
- const {page,calls}=await open(t,{card:'lease-alert',extra:[notification]});
+ const {page,calls,watchRequests}=await open(t,{card:'lease-alert',extra:[notification]});
  const card=page.locator('[data-inbox-row="lease-alert"]');
  assert.equal(await card.locator('.inbox-source').getAttribute('href'),`/leases?lease=${lease}`);
  assert.equal(await card.getByText('Lease watch settings',{exact:true}).count(),0);
@@ -443,7 +449,9 @@ test('snoozing or settling a lease update keeps its saved link', async t => {
  await page.getByRole('button',{name:'Undo',exact:true}).click();
  await card.getByRole('button',{name:'Hide from inbox',exact:true}).click();
  await page.getByRole('button',{name:'Undo',exact:true}).click();
- assert.equal(calls.some(call=>/^(unwatch|pause|resume|replace-subject-watch|watch-subject)/.test(call.name)),false);
+ await page.locator('.toast').getByText('Undone.').waitFor();
+ assert.deepEqual(watchRequests, []);
+ assert.equal(calls.some(call=>/subject-watch|watch-subject/.test(call.name)),false);
  assert.equal(await card.locator('.inbox-source').getAttribute('href'),`/leases?lease=${lease}`);
 });
 

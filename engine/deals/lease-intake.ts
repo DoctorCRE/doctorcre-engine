@@ -15,7 +15,6 @@ import {
 	type DealLeaseProperty,
 	type FieldValue,
 	leaseCandidateFromSources,
-	leaseCandidateOf,
 	leaseReading,
 	leaseReadingsOf,
 	leaseTargetOf,
@@ -275,13 +274,7 @@ async function saveExtraction(tx: Tx, request: Extraction) {
 	if (method === "structured_extraction") {
 		const source = pdfSource(rows, text_format_version);
 		if (!source) fail(409, "pdf_text_missing");
-		if (
-			leaseCandidateOf({
-				...document,
-				pages: source.pages,
-				readings: leaseReadingsOf(source.pages),
-			}).savable
-		)
+		if (storedCandidate(document, [source]).savable)
 			fail(409, "parsing_sufficient");
 		if (
 			rows.some(

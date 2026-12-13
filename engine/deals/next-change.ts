@@ -12,7 +12,6 @@ import type {
 	MarketDealRequest,
 } from "../../shared/deals.ts";
 import { Refusal, refuse } from "../answer.ts";
-import { proposeRenewalDates } from "./date-review.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import { failureKind } from "../failure.ts";
@@ -21,6 +20,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave, userId } from "../next-save.ts";
 import {
+	conversionStages,
 	isActiveProspect,
 	lockLead,
 	requireProspect,
@@ -41,6 +41,7 @@ import {
 import { SaveRefusal } from "../save.ts";
 import { latestChange, seenAnswer, unseenChanges } from "../seen-change.ts";
 import { UUID } from "../uuid.ts";
+import { proposeRenewalDates } from "./date-review.ts";
 import { linkMarketAgent, marketClient } from "./national-market.ts";
 import { automaticPhaseReceipt, withinUndoWindow } from "./phase-receipt.ts";
 import { ENDED_PHASES, isLostDeal } from "./shared.ts";
@@ -258,7 +259,7 @@ async function convertProspect(
 	const { prospect_id } = request;
 	const existingClient = "client_id" in request ? request.client_id : undefined;
 	const lead = await lockLead(tx, prospect_id, existingClient);
-	await requireProspect(tx, prospect_id, lead?.stage);
+	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
 
 	const client_id =
 		"client" in request

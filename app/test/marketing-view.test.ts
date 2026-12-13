@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { build } from "esbuild";
 import {
   feedFold,
   feedFolds,
@@ -205,4 +207,85 @@ test("the Reel safe zones in marketing.css match reelSafeZones", () => {
     { top: side("top"), bottom: side("bottom") },
     { top: reelSafeZones.top, bottom: reelSafeZones.bottom },
   );
+});
+
+type DisplayModule = typeof import("../src/ui/marketing-display.tsx");
+
+/** Evaluates one module the way its importers do and lists every page, root and network touch it makes on load. */
+async function loadWatched(entry: string) {
+  const compiled = await build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    jsx: "automatic",
+    logLevel: "silent",
+  });
+  const output = compiled.outputFiles[0];
+  assert.ok(output);
+  const touches: string[] = [];
+  const nodeRequire = createRequire(import.meta.url);
+  const watchedRequire = (name: string): unknown =>
+    name === "react-dom/client" ? { createRoot: () => touches.push("createRoot") } : nodeRequire(name);
+  const page = new Proxy(
+    {},
+    {
+      get: (_, key) => {
+        touches.push(`document.${String(key)}`);
+        return () => null;
+      },
+    },
+  );
+  const fetchSpy = () => {
+    touches.push("fetch");
+    return new Promise<never>(() => {});
+  };
+  const saved = { document: Object.getOwnPropertyDescriptor(globalThis, "document"), fetch: globalThis.fetch };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: page });
+  globalThis.fetch = fetchSpy;
+  const loaded: { exports: unknown } = { exports: {} };
+  try {
+    new Function("require", "module", "exports", output.text)(watchedRequire, loaded, loaded.exports);
+  } finally {
+    if (saved.document) Object.defineProperty(globalThis, "document", saved.document);
+    else Reflect.deleteProperty(globalThis, "document");
+    globalThis.fetch = saved.fetch;
+  }
+  return { touches, exports: loaded.exports };
+}
+
+const marketingModules = [
+  "marketing-accounts",
+  "marketing-ads",
+  "marketing-brain",
+  "marketing-calendar",
+  "marketing-header",
+  "marketing-linkedin",
+  "marketing-queue",
+  "marketing-review",
+  "marketing-scorecard",
+  "marketing-templates",
+  "marketing-display",
+];
+
+test("Marketing views and display helpers load without starting the page, mounting a root or fetching", async () => {
+  for (const name of marketingModules) {
+    const { touches } = await loadWatched(`src/ui/${name}.tsx`);
+    assert.deepEqual(touches, [], name);
+  }
+});
+
+test("display helpers write Central dates, Today and one-decimal percents", async () => {
+  const { exports } = await loadWatched("src/ui/marketing-display.tsx");
+  // The bundle comes directly from src/ui/marketing-display.tsx in this checkout.
+  const { centralDay, centralMonthDay, centralTime, centralWeekday, dateLabel, percent } = exports as DisplayModule;
+  assert.equal(centralDay("2026-12-12T03:00:00Z"), "Fri, Dec 11");
+  assert.equal(centralTime("2026-12-12T15:30:00Z"), "9:30 AM");
+  assert.equal(centralWeekday("2026-12-14T18:00:00Z"), "Mon");
+  assert.equal(centralMonthDay("2026-12-14T18:00:00Z"), "Dec 14");
+  assert.equal(dateLabel("2026-12-12", "2026-12-12"), "Today");
+  assert.equal(dateLabel("2026-12-11", "2026-12-12"), "Fri, Dec 11");
+  assert.equal(percent(0.1234), "12.3%");
 });
