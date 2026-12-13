@@ -848,6 +848,15 @@ export const documentSearchInput = z.strictObject({
 	limit: z.int().min(1).max(20).default(10),
 });
 
+const extracted = (status: string) =>
+	sql`exists (select from document_extraction e where e.document_id = doc.id and e.status = ${status})`;
+// A scan with no text layer must reach Doc as unread, never as an empty but successful read.
+const textReview = sql<
+	"readable" | "needs_ocr_or_transcription" | "unreadable" | null
+>`case when ${extracted("produced")} then 'readable'
+	when ${extracted("no_text")} then 'needs_ocr_or_transcription'
+	when ${extracted("unavailable")} then 'unreadable' end`;
+
 // Both partners share deal files; an unfiled attachment can be private mail, so it stays out.
 export async function findDocDocuments(
 	db: Transaction<DB>,
@@ -904,6 +913,7 @@ export async function findDocDocuments(
 				.orderBy("text.id", "desc")
 				.limit(1)
 				.as("extraction_id"),
+			textReview.as("text_review"),
 		])
 		.orderBy("doc.created_at", "desc")
 		.orderBy("doc.id", "desc")
