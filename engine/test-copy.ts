@@ -20,6 +20,44 @@ select c.party_id, case
 	else c.status end as status
 from next.client c`;
 
+// Filing settlement before a deal link settled the requests it answers (#3081).
+export const PRE_DIRECT_FILING_SETTLEMENT = `
+drop trigger settle_answered_request on next.proposal;
+drop trigger settle_filed_requests on next.activity_about;
+drop trigger lock_filed_email on next.activity_about;
+drop function next.settle_answered_request(), next.settle_filed_requests(), next.lock_filed_email();
+alter table next.proposal drop constraint proposal_superseded_reason,
+	add constraint proposal_superseded_reason check (
+		superseded_reason is not distinct from case when status = 'superseded' then
+			case when decided_by_user_id is null then 'Moved to Leads' else 'Filing decided' end end);
+create or replace function next.supersede_filing() returns trigger
+language plpgsql as $$
+declare
+	acting_job text := nullif(current_setting('engine.job', true), '');
+	acting_user uuid := nullif(current_setting('engine.user_id', true), '');
+begin
+	if tg_op <> 'UPDATE' or old.status <> 'pending'
+		or new.kind not in ('file_to_deal', 'possible_new_deal') then
+		raise exception 'only a pending filing can be superseded'
+			using errcode = 'check_violation', constraint = 'proposal_final';
+	end if;
+	if acting_job is null and acting_user is not null and exists (
+		select from proposal p where p.activity_id = new.activity_id
+			and p.kind in ('file_to_deal', 'possible_new_deal') and p.status in ('accepted', 'dismissed')
+			and p.decided_by_user_id = acting_user
+	) then
+		new.decided_by_user_id := acting_user;
+		new.superseded_reason := 'Filing decided';
+	elsif acting_job = 'mail_capture' and exists (select from lead_email_source where activity_id = new.activity_id) then
+		new.superseded_reason := 'Moved to Leads';
+	else
+		raise exception 'the email needs a filing decision or a lead link'
+			using errcode = 'check_violation', constraint = 'proposal_filing_supersede';
+	end if;
+	new.decided_at := clock_timestamp();
+	return new;
+end $$`;
+
 export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }

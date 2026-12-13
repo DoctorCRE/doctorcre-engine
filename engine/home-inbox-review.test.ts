@@ -2799,7 +2799,7 @@ test("Home drops deal-filing requests the email already answers and keeps vendor
 	const { rows } = await db.query(
 		`select status from proposal where id = '${defaultRequest}'`,
 	);
-	assert.deepEqual(rows, [{ status: "pending" }]);
+	assert.deepEqual(rows, [{ status: "superseded" }]);
 });
 
 test("A snoozed card stays snoozed after its filing question is answered and returns once", async () => {

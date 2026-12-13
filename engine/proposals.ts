@@ -227,10 +227,14 @@ export async function storeProposal(
 ) {
 	const activity = await tx
 		.selectFrom("activity")
-		.select("kind")
-		.where("id", "=", r.activity_id)
+		.leftJoin("email", "email.activity_id", "activity.id")
+		.select(["activity.kind", "email.message_id"])
+		.where("activity.id", "=", r.activity_id)
 		.executeTakeFirst();
 	if (!activity) return fail(404, "not_found", { activity_id: r.activity_id });
+	// Queues behind a deal link for the same email, so a request it answers is saved settled.
+	if (filingKinds.includes(r.kind) && activity.kind === "email")
+		await lockEmail(tx, activity.message_id ?? r.activity_id.toLowerCase());
 	const stated = r.to !== undefined;
 	if (
 		(stated &&

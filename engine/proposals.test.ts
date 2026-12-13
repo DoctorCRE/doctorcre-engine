@@ -1091,7 +1091,7 @@ test("a filing card opened before the email was filed cannot move it to another 
 			(select status from proposal where id = $2) as status`,
 		[email, proposal],
 	);
-	assert.deepEqual(rows, [{ deals: [DEAL], status: "pending" }]);
+	assert.deepEqual(rows, [{ deals: [DEAL], status: "superseded" }]);
 });
 
 test("filing accepts the suggested deal, requires a correction reason, and never creates a deal", async () => {
