@@ -362,6 +362,14 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			commit;`,
 			);
 			assert.equal((await check(`/deals/${dealB}`)).status, 200);
+			const thread = await check(`/deals/${dealB}/messages`);
+			assert.equal(thread.status, 200);
+			assert.partialDeepStrictEqual(await thread.json(), { composer: null });
+			const seen = await db.query(
+				"select 1 from portal_message_seen where deal_id = $1",
+				[dealB],
+			);
+			assert.deepEqual(seen.rows, []);
 			await db.query(
 				`begin; set local engine.job = 'old_system';
 			update deal_phase_change set happened_at = now() - interval '91 days' where deal_id = '${dealB}';
