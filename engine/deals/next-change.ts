@@ -257,10 +257,19 @@ async function saveNewDeal(
 					fields: ["seen_lease_version_id"],
 				}),
 			);
-		// Different partners can have the same worklist open with different request keys.
-		await sql`select pg_advisory_xact_lock(hashtextextended(${lease}::uuid::text, 0))`.execute(
-			tx,
-		);
+		// Take addDeal's client lock and lease intake's source-deal lock before checking,
+		// so no renewal of this client or amendment of this lease commits in between.
+		await lockLead(tx, request.client_id);
+		await tx
+			.selectFrom("deal")
+			.select("id")
+			.where(
+				"id",
+				"=",
+				tx.selectFrom("lease").select("deal_id").where("id", "=", lease),
+			)
+			.forNoKeyUpdate()
+			.execute();
 		const current = await leaseDecisions(tx)
 			.where("l.lease_id", "=", lease)
 			.where("l.id", "=", request.seen_lease_version_id)
