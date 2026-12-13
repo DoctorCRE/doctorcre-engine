@@ -642,7 +642,8 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-nav-group-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
   .app-shell-brand-row { display: contents; }
   .app-shell-brand { order: 0; block-size: var(--topbar-height); min-block-size: var(--topbar-height); }
-  .app-shell-tools { order: 1; flex-direction: column; margin-block-end: var(--space-2); }
+  .app-shell-tools { position: relative; order: 1; flex-direction: column; margin-block-end: 6px; padding-block-end: 7px; }
+  .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-1); pointer-events: none; }
   .app-shell-navigation { order: 2; }
   #appShellCollapse { position: relative; order: 3; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: 8px auto 0; }
   #appShellCollapse::before { content: ""; position: absolute; inset: -6px auto auto 50%; inline-size: 24px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }

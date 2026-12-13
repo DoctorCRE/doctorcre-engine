@@ -94,12 +94,12 @@ function MoveDoc({
           <svg
             className="v2-icon home-ask-doc-prompt-icon"
             viewBox="0 0 24 24"
-            width="15"
-            height="15"
+            width="14"
+            height="14"
             aria-hidden="true"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.1"
+            strokeWidth="1.75"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
@@ -213,7 +213,9 @@ export function MoveFocus({
     if (surface instanceof HTMLDialogElement) surface.showModal();
     else if (previousDesktopMoveId !== null && previousDesktopMoveId !== first.move.id) {
       const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      const band = surface.querySelector<HTMLElement>(".v2-pane-band");
       if (body) body.dataset.entering = "";
+      if (band) band.dataset.entering = "";
     }
     if (!phone) previousDesktopMoveId = first.move.id;
     return () => surface.remove();
@@ -246,10 +248,16 @@ export function MoveFocus({
     else if (next.childElementCount) title.after(next);
     if (switched && !phone) {
       const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      const band = surface.querySelector<HTMLElement>(".v2-pane-band");
       if (body) {
         delete body.dataset.entering;
         void body.offsetWidth;
         body.dataset.entering = "";
+      }
+      if (band) {
+        delete band.dataset.entering;
+        void band.offsetWidth;
+        band.dataset.entering = "";
       }
     }
   }, [move.title, move.category, move.record, move.status, record.facts, phone]);
