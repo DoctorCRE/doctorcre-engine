@@ -595,19 +595,24 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual([path for path, _ in posts], [f"/jobs/next-steps/{STEP}/reconcile"])
         self.assertEqual(posts[0][1]["evidence"], subject)
 
-    def test_a_canceled_meeting_cancels_its_follow_up_from_the_subject(self):
-        steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Follow up on the Dec 3 meeting: Example tour"},
-                 {"id": OTHER_STEP, "deal_id": None, "party_id": CLIENT, "what": "Send the survey"}]
-        mail = email(deal=DEAL, subject="Canceled: Example Tour", body="The organizer canceled this meeting.")
-        rows = writes(mail, owned(), steps, proposals=())
+    def test_a_canceled_meeting_subject_alone_leaves_the_follow_up_open(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "what": "Follow up on the Dec 3 meeting: Example Tour"}]
+        for deal in (DEAL, None):
+            for subject in ("Canceled: Example Tour", "Cancelled: Example Tour"):
+                with self.subTest(deal=deal, subject=subject):
+                    mail = email(deal=deal, subject=subject, body="")
+                    self.assertEqual(writes(mail, owned(), steps, proposals=()), [])
+
+    def test_a_meeting_cancellation_keeps_the_model_evidence_and_reason(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "what": "Follow up on the Dec 3 meeting: Example Tour"}]
+        body = "The Dec 3 tour is off."
+        mail = email(deal=DEAL, subject="Canceled: Example Tour", body=body)
+        row = {"next_step_id": STEP, "resolution": "cancelled", "evidence": body, "confidence": .8,
+               "reason": "Organizer canceled the Dec 3 tour."}
+        rows = writes(mail, owned(), steps, proposals=(), reconciliations=[row])
         self.assertEqual(rows, [(f"/jobs/next-steps/{STEP}/reconcile", {
-            "idempotency_key": rows[0][1]["idempotency_key"], "activity_id": DRAFT, "resolution": "cancelled",
-            "evidence": "Canceled: Example Tour", "reason": "The meeting was canceled."})])
-        twin = [*steps, {**steps[0], "id": CLIENT, "deal_id": COMPANY}]
-        for other, candidates in (({**mail, "subject": "Canceled: Another tour"}, steps),
-                                  ({**mail, "deal_id": CLIENT}, steps),
-                                  ({**mail, "deal_id": None, "recipients": []}, twin)):
-            self.assertEqual(writes(other, owned(), candidates, proposals=()), [])
+            "idempotency_key": key("studio-mail-router", DRAFT, "reconcile", STEP), "activity_id": DRAFT,
+            "resolution": "cancelled", "evidence": body, "reason": row["reason"]})])
 
     def test_an_outgoing_email_completes_a_proven_step_and_frees_its_record(self):
         steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
