@@ -3,7 +3,8 @@ import { parseCallSuggestionStep } from "../call-suggestion-step.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { sendOutcome } from "../send-outcome.ts";
 import { type EmailThread, emailThread } from "./email-thread.ts";
-import { type CardReview, type InboxItem, object, type ReviewItem, type ReviewRequest } from "./inbox.tsx";
+import type { CardReview, InboxItem, ReviewItem, ReviewRequest } from "./inbox.tsx";
+import { object } from "./record.ts";
 import { deriveScheduleState, parseReplyRelease } from "./reply-schedule.ts";
 
 type Rpc = (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>;

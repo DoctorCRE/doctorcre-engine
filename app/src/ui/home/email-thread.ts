@@ -1,5 +1,5 @@
 import { type SendOutcome, sendOutcome } from "../send-outcome.ts";
-import { object } from "./inbox.tsx";
+import { object } from "./record.ts";
 
 const string = (value: unknown) => (typeof value === "string" ? value : null);
 
