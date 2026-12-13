@@ -49,7 +49,11 @@ function nationalAccountHref(id: string) {
   return `/deals?${params}`;
 }
 
-type PickedClient = { id: string; name: string };
+type PickedClient = {
+  id: string;
+  name: string;
+  renewal?: { lease: string; version: string; address: string; decision: string };
+};
 type LeaseDate = (date: string | null) => string | null;
 type DealFieldLabels = { kind: string; reason: string };
 type DealClientPickerProps = {
@@ -79,6 +83,23 @@ export function DealClientPicker({ prospect, client, request, leaseDate, labels,
     );
     return () => controller.abort();
   }, [name, picked, prospect, request]);
+
+  if (client?.renewal)
+    return (
+      <div className="field">
+        <label htmlFor="prospectDealClient">Client</label>
+        <input id="prospectDealClient" name="client" value={client.name} readOnly />
+        <input type="hidden" name="client_id" value={client.id} />
+        <input type="hidden" name="kind" value="lease" />
+        <input type="hidden" name="reason" value="renewal" />
+        <input type="hidden" name="renews_lease_id" value={client.renewal.lease} />
+        <input type="hidden" name="seen_lease_version_id" value={client.renewal.version} />
+        <strong>Lease renewal · {client.renewal.address}</strong>
+        <small>
+          {client.renewal.decision}. Confirm proposed dates separately after creating the deal. No notice will be sent.
+        </small>
+      </div>
+    );
 
   function select(id: string, name: string) {
     setPicked({ id, name });

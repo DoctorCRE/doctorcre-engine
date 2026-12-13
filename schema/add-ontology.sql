@@ -308,6 +308,14 @@ end $$;
 create or replace trigger ontology_release_membership_guard before insert or update or delete on ontology_release_revision
 	for each row execute function ontology_release_membership_guard();
 
+-- A retirement can take effect after publication, including while a release is active.
+create or replace view ontology_retired_member as
+	select member.release_key, member.kind, member.key
+	from ontology_release_revision member
+	join ontology_revision retired using (kind, key)
+	where retired.status = 'retired' and retired.version > member.version
+		and retired.effective_on <= (now() at time zone 'America/Chicago')::date;
+
 create or replace function ontology_release_guard() returns trigger
 language plpgsql set search_path = next, pg_temp as $$
 begin
@@ -327,12 +335,11 @@ begin
 			raise check_violation using message = 'An ontology release can only be activated on or after its effective date';
 		end if;
 		if not exists (select from ontology_release_revision where release_key = new.key)
+			or exists (select from ontology_retired_member where release_key = new.key)
 			or exists (
 				select from ontology_release_revision member
 				join ontology_revision revision using (kind, key, version)
-				where member.release_key = new.key and (revision.effective_on > new.effective_on
-					or exists (select from ontology_revision retired where (retired.kind, retired.key) = (member.kind, member.key)
-						and retired.version > member.version and retired.status = 'retired' and retired.effective_on <= new.effective_on))
+				where member.release_key = new.key and revision.effective_on > new.effective_on
 			)
 			or exists (
 				select from ontology_release_revision member
@@ -376,7 +383,17 @@ create or replace view next_partner.ontology_metric_definition with (security_ba
 	join ontology_release_revision member on member.release_key = publication.key
 	join ontology_revision r on (r.kind, r.key, r.version) = (member.kind, member.key, member.version)
 	join ontology_metric m on (m.kind, m.key, m.version) = (r.kind, r.key, r.version)
-	where publication.active and publication.effective_on <= (now() at time zone 'America/Chicago')::date;
+	join ontology_release_revision grain on grain.release_key = member.release_key
+		and grain.kind = 'concept' and grain.key = m.grain_key
+	where publication.active and publication.effective_on <= (now() at time zone 'America/Chicago')::date
+		and (m.key <> 'open_deals' or exists (
+			select from ontology_concept c join ontology_storage s using (key, version)
+			where (c.key, c.version) = (grain.key, grain.version) and c.visibility = 'partner'
+			having count(*) = 1 and bool_and(s.storage_kind = 'table' and s.storage_object = 'next.deal'
+				and s.identity_columns = array['id'] and s.role_filter = '{}')
+		))
+		and not exists (select from ontology_retired_member dead where dead.release_key = publication.key
+			and (dead.kind = 'metric' and dead.key = m.key or dead.kind = 'concept' and dead.key = m.grain_key));
 grant select on next_partner.ontology_metric_definition to engine_reader;
 grant select on ontology_item, ontology_concept, ontology_storage, ontology_relationship, ontology_attribute,
 	ontology_synonym, ontology_rule, ontology_release, ontology_release_revision, ontology_revision, ontology_metric, ontology_source

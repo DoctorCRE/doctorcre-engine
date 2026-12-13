@@ -52,6 +52,10 @@ function showPreferenceMessage(text) {
   if (message.textContent !== text) message.textContent = text;
 }
 
+/** The saved values, each part of the summary starting with a capital as its own fact. */
+const savedSummary = model =>
+  `Saved: ${preferenceSummary(model).split(" · ").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" · ")}`;
+
 const preferenceModel = () => source === sources.engine ? view.preference.payload : preferenceView(view.preference.payload);
 
 /**
@@ -70,7 +74,7 @@ function renderPreference() {
   $("prefStateTitle").textContent = state.sentence || "";
   block.hidden = state.state === "ready";
   $("retryPreference").hidden = state.state === "ready" || state.state === "loading";
-  $("prefSummary").textContent = preferenceSummary(model);
+  $("prefSummary").textContent = model ? savedSummary(model) : "";
   $("prefSummary").hidden = !model;
   $("prefClear").hidden = !model?.quietHoursSet;
   const form = $("prefForm");
@@ -373,6 +377,18 @@ async function boot() {
       window.addEventListener("doctorcre-session-invalidated", view.dispose, { once: true });
     }).catch(() => {
       if (!session.revoked && session.engineSignIn) dateReminders.textContent = "Couldn't load date reminder settings.";
+    });
+  }
+  const sourceHealth = $("sourceHealth");
+  if (sourceHealth && session && document.documentElement.dataset.partnerSignIn === "engine") {
+    void session.verify().then(async () => {
+      if (!session.engineSignIn) return;
+      const { mountSourceHealth } = await import("./ui-app-status.generated.js");
+      if (!session.engineSignIn) return;
+      const dispose = mountSourceHealth(sourceHealth, sessionFetch);
+      window.addEventListener("doctorcre-session-invalidated", dispose, { once: true });
+    }).catch(() => {
+      if (session.engineSignIn) sourceHealth.textContent = "Couldn’t check source activity.";
     });
   }
   const signIns = $("signIns");

@@ -25,12 +25,6 @@ const KIND_LABEL = {
   earnout: "Earnout",
 };
 
-/** Fit equally tall chips with 2px padding per chip and 2px between chips. */
-export function chipLines(count, room, line) {
-  const textRoom = room - count * 2 - (count - 1) * 2;
-  return Math.max(1, Math.min(4, Math.floor(textRoom / (count * line))));
-}
-
 /* ---------------------------------------------------------------- day values */
 
 function asUtc(day) {
@@ -230,6 +224,11 @@ export function entriesByDay(entries) {
   return map;
 }
 
+export function upcomingAfter(byDay, day, limit = 3) {
+  return [...byDay.keys()].filter(later => later > day).sort()
+    .flatMap(later => byDay.get(later).slice(0, limit).map(entry => ({ day: later, entry }))).slice(0, limit);
+}
+
 /* ---------------------------------------------------------------- timeline */
 
 const CENTRAL_CLOCK = new Intl.DateTimeFormat("en-US", { timeZone: BUSINESS_TIME_ZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" });
@@ -336,7 +335,7 @@ export async function readCalendar(client, {
       const detail = await getDeal(deal.id);
       if (!Array.isArray(detail?.critical_dates)) throw new Error("critical_dates unreadable");
       const read = criticalDateEntries(deal, {
-        critical_dates: detail.critical_dates.filter(row => row?.status === "open" || row?.status === "proposed"),
+        critical_dates: detail.critical_dates.filter(row => row?.status === "open" || (row?.status === "proposed" && row.review_reason !== "superseded")),
       });
       const asDate = row => ({ ...row, owner: deal.owner, type: "date", records: [dealRecord(deal.id, row.deal_name)] });
       entries.push(...read.entries.map(asDate));
@@ -437,6 +436,7 @@ export async function readMeetings(client, range) {
         meetings.set(key, {
           key, type: "meeting", day: businessDay(start), at: start.toISOString(), all_day: item.all_day === true,
           end: isInstant(item.end) ? new Date(item.end).toISOString() : null,
+          location: isText(item.location) ? item.location.trim().replace(/\s+/g, " ") : null,
           label, owners: [section.partner], records: meetingRecords(item), settled: false,
         });
       }

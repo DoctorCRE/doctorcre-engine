@@ -17,10 +17,14 @@ export function cardDueLabel(day: string, today: string): CardDue {
   return { text: `Due ${format.format(new Date(`${day}T00:00:00Z`))}`, tone: day < today ? "late" : "" };
 }
 
-export type CardPill = { label: string; reason: string; status: Status };
+export type CardPill = { label: string; reason: string; status: Status; icon: "mail" | "clock" };
 
 /** The one pill a board card shows: the engine's own wording, toned so a passed date reads as danger. */
 export function cardPill(attention: { label: string; reason: string } | null | undefined): CardPill | null {
   if (!attention?.label) return null;
-  return { ...attention, status: attention.label === "Date overdue" ? "danger" : "warn" };
+  return {
+    ...attention,
+    status: attention.label === "Date overdue" ? "danger" : "warn",
+    icon: attention.label === "Reply due" ? "mail" : "clock",
+  };
 }

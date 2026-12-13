@@ -21,7 +21,8 @@ before(async () => {
 		insert into phase values ('touring', 'Touring'), ('negotiation', 'Negotiation'), ('closed', 'Closed'), ('dead', 'Dead');
 		insert into how_found values ('referral', 'Referral');
 		insert into role values ('client', 'Client'), ('client_contact', 'Client contact'), ('lead', 'Lead');
-		insert into stage (role, slug, label) values ('lead', 'opportunity', 'Opportunity');
+		insert into stage (role, slug, label) values
+			('lead', 'opportunity', 'Opportunity'), ('lead', 'qualified', 'Qualified'), ('lead', 'new', 'New');
 		insert into party (id, kind, name, how_found) values ('${CLIENT}', 'company', 'Example Clinic', 'referral');
 		insert into party_role (party_id, role) values ('${CLIENT}', 'client');
 		insert into market (id, name) values ('${MARKET}', 'Example Market');
@@ -628,6 +629,72 @@ const conversion = (name: string) => ({
 	...addArgs,
 	idempotency_key: randomUUID(),
 	name,
+});
+
+test("saving a Qualified lead conversion links one deal with the prefilled owner and keeps its note", async () => {
+	const name = "Example Qualified Practice";
+	const note = "Asked for available suites.";
+	const prospect = await addProspect(name, note);
+	await db.query(`begin; set local engine.user_id = '${BLAIR}'`);
+	await db.query(
+		"update party_role set stage = 'qualified', owner_user_id = $2 where party_id = $1 and role = 'lead'",
+		[prospect.party_id, BLAIR],
+	);
+	await db.query("commit");
+
+	const path = `prospects/${prospect.party_id}?convert=1`;
+	const [readStatus, prefill] = await saveAt(partner, path, {}, "GET");
+	assert.equal(readStatus, 200);
+	assert.partialDeepStrictEqual(prefill, {
+		name,
+		owner: "partner_b",
+		latest_note: { summary: note },
+	});
+	const args = {
+		...conversion(name),
+		name: prefill.name,
+		owner: prefill.owner,
+		prospect_id: prospect.party_id,
+		client_id: prospect.party_id,
+	};
+	const [status, answer] = await saveAt(partner, "deals", args);
+	assert.equal(status, 201, JSON.stringify(answer));
+	assert.equal((await dealNow(String(answer.deal_id))).owner, "partner_b");
+	assert.deepEqual(
+		(
+			await db.query(
+				`select link.deal_id, link.role, a.summary from deal_party link
+			join activity_about about on about.party_id = link.party_id
+			join activity a on a.id = about.activity_id where link.party_id = $1`,
+				[prospect.party_id],
+			)
+		).rows,
+		[{ deal_id: answer.deal_id, role: "client", summary: note }],
+	);
+	const [duplicate, refusal] = await saveAt(partner, "deals", {
+		...args,
+		idempotency_key: randomUUID(),
+	});
+	assert.deepEqual([duplicate, refusal.error], [409, "not_a_prospect"]);
+	assert.equal((await saveAt(partner, path, {}, "GET"))[0], 404);
+});
+
+test("a conversion save uses the current lead stage", async () => {
+	const prospect = await addProspect("Example Changed Lead");
+	const path = `prospects/${prospect.party_id}?convert=1`;
+	assert.equal((await request(partner, path, { method: "GET" })).status, 200);
+	await db.query(`begin; set local engine.user_id = '${BLAIR}'`);
+	await db.query(
+		"update party_role set stage = 'new' where party_id = $1 and role = 'lead'",
+		[prospect.party_id],
+	);
+	await db.query("commit");
+	assert.equal((await request(partner, path, { method: "GET" })).status, 404);
+	const [status, refusal] = await saveAt(partner, "deals", {
+		...conversion("Example Changed Lead Deal"),
+		prospect_id: prospect.party_id,
+	});
+	assert.deepEqual([status, refusal.error], [409, "not_a_prospect"]);
 });
 
 test("turning a prospect into its own deal keeps its notes and follow-ups and can be retried", async () => {

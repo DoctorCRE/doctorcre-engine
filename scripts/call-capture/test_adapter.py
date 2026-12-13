@@ -55,11 +55,28 @@ class CaptureTest(unittest.TestCase):
             return {**self.receipt, "source_session_id": path.split("/")[-2]}
         return {}
 
+    def start(self):
+        def recorder(method, path, body, origin):
+            self.assertEqual(body, {"mode": "other_call", "consent_confirmed": True})
+            return {"session": self.session.name, "state": "recording"}
+        Companion(self.session.parent, self.jobs, None, recorder).handle(
+            "POST", "/api/start", {"mode": "other_call", "consent_confirmed": True, "consent": "all_participants"}, None, None)
+
+    def test_missing_consent_never_uploads_a_report_or_starts_a_recording(self):
+        companion = Companion(self.session.parent, self.jobs, None, lambda *_: self.fail("Recorder invoked"))
+        with self.assertRaises(CaptureError):
+            companion.handle("POST", "/api/start", {"consent_confirmed": True}, None, None)
+        with self.assertRaises(CaptureError):
+            self.publish()
+        self.assertEqual(self.calls, [])
+
     def publish(self):
         return self.capture.publish("2026-01-07T15:00:00Z", [self.deal], self.report)
 
     def test_publish_retries_with_same_claim_and_metadata_only(self):
+        self.start()
         view = self.publish()
+        self.assertEqual([body["consent"] for _, _, body in self.calls[1:]], ["all_participants"] * 2)
         original = list(self.calls)
         self.assertEqual([path.rsplit('/', 1)[-1] for path, _, _ in original],
                          [self.session.name, 'candidates', 'report'])
@@ -71,6 +88,7 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(view["engine_call"]["activity_id"], self.receipt["activity_id"])
 
     def test_requires_approval_and_writes_at_most_one_draft(self):
+        self.start()
         self.publish()
         written = []
         create = lambda: self.capture.create_draft(self.report, "example", self.draft["content_hash"], written.append)
@@ -87,6 +105,7 @@ class CaptureTest(unittest.TestCase):
         self.session = self.session.parent / "2026.01.07-1500"
         self.session.mkdir()
         self.capture = Capture(self.session, self.jobs)
+        self.start()
         first = self.publish()["engine_call"]
         self.assertEqual(first["local_session"], self.session.name)
         self.assertEqual(str(UUID(first["source_session_id"])), first["source_session_id"])
@@ -94,6 +113,7 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(self.publish()["engine_call"], first)
 
     def test_lost_outlook_receipt_does_not_repeat_the_creation(self):
+        self.start()
         self.publish()
         self.status = "approved"
         calls = []
@@ -118,6 +138,7 @@ class CaptureTest(unittest.TestCase):
     def test_scope_keeps_a_second_deal_without_an_effect(self):
         second = str(uuid4())
         self.report["deal_updates"] = [{"deal_id": second, "evidence": "Discussed example.", "summary": ""}]
+        self.start()
         self.capture.publish("2026-01-07T15:00:00Z", [self.deal, second], self.report)
         self.assertEqual(self.calls[0][2]["deal_ids"], sorted([self.deal, second]))
         self.assertEqual(len(self.calls[1][2]["candidates"]), 1)
@@ -132,6 +153,7 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_mounted_capture_requires_owner_grant_and_never_uses_a_recorder_bridge(self):
+        self.start()
         replace_private(self.session / "call-context.json", {"started_at": "2026-01-07T15:00:00Z"})
         replace_private(self.session / "post-call.json", {"state": "ready_review"})
         replace_private(self.session / "post-call-report.json", self.report)
@@ -199,7 +221,7 @@ class CaptureTest(unittest.TestCase):
                     self.assertIn("post", response.headers["Access-Control-Allow-Methods"].lower())
                     allowed = {item.strip().lower() for item in response.headers["Access-Control-Allow-Headers"].split(",")}
                     self.assertTrue({"x-carr-call-mode", "content-type"}.issubset(allowed))
-                with urlopen(Request(url + path, data=json.dumps(body).encode(),
+                with urlopen(Request(url + path, data=json.dumps({**body, "consent": "all_participants"} if action == "start" else body).encode(),
                                      headers={"Origin": origin, "Content-Type": "application/json",
                                               "X-CARR-Call-Mode": "deal-room-v1"}), timeout=5) as response:
                     self.assertEqual(response.status, 200)
@@ -207,6 +229,7 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
     def test_ready_recording_retries_a_failed_claim_with_its_saved_scope(self):
+        self.start()
         attempts = []
 
         def jobs(path, claim, body=None):

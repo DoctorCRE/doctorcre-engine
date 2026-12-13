@@ -26,7 +26,7 @@ function notice(element: Element, text: string) {
   heading.textContent = "Phone alerts";
   const title = document.createElement("span");
   title.className = "setting-name";
-  title.textContent = "Browser notifications";
+  title.textContent = "Alerts on this device";
   const line = document.createElement("span");
   line.className = "setting-hint";
   line.textContent = text;
@@ -57,13 +57,15 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
         <div className="setting-row">
           <div className="setting-text">
             <span className="setting-name" id="browserNotificationsName">
-              Browser notifications
+              Alerts on this device
             </span>
             <span className="setting-hint" role="status" aria-live="polite">
               {messages[state.kind]}
             </span>
             {state.kind === "off" && (
-              <span className="setting-hint">Allow browser alerts, then turn on Device push under Notifications</span>
+              <span className="setting-hint">
+                For this phone to receive alerts, turn on Device push in Notifications and save preferences.
+              </span>
             )}
           </div>
           <button

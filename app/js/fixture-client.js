@@ -252,6 +252,23 @@ function fixtureKnowledge(actor) {
       if (!revision) throw Object.assign(new Error('Revision unavailable'), { status: 404 });
       return { revision: structuredClone({ ...revision, latest_version: latest(id) }) };
     },
+    async getKnowledgeCoverage() {
+      const shared = revisions.filter(row => !row.private && row.topics.some(tag => tag.topic === 'deal_workflow'));
+      const workflow = shared.find(row => row.kind === 'workflow' && row.current);
+      const missing = { version: null, steps: 0, gates: 0, no_instructions: [], missing_templates: [] };
+      return {
+        day: businessDay(), documents: 0, email_keys: 0, incomplete_email: [],
+        topics: [{ topic: 'deal_workflow', label: 'Deal workflow', live: shared.filter(row => row.current).length,
+          reference: 0, expired: 0, unreviewed: shared.filter(row => ['draft','proposed'].includes(row.status)).length }],
+        branches: [
+          { ...missing, deal_kind: 'lease', selector: 'standard', version: workflow?.version ?? null,
+            steps: workflow?.steps.length ?? 0, no_instructions: workflow?.steps.map(step => step.label) ?? [] },
+          { ...missing, deal_kind: 'lease', selector: 'renewal' },
+          { ...missing, deal_kind: 'purchase', selector: 'standard' },
+          { ...missing, deal_kind: 'other', selector: 'fallback' },
+        ],
+      };
+    },
     async getStaleKnowledge() {
       return { revisions: structuredClone(revisions.filter((row) => visible(row) && row.current && row.stale_reasons.length)), town_confirmations: [structuredClone(exampleTown.knowledge_review)] };
     },

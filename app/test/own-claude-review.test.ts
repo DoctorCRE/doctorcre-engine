@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CookieJar } from "jsdom";
+import type { ClaudeRoute } from "../src/own-claude.ts";
 import worker from "../src/worker.js";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
@@ -18,6 +19,16 @@ const saveKey = "22222222-2222-4222-8222-222222222222";
 const reviewPagePath = `/claude/review/${proposalId}`;
 const reviewApiPath = `/api/engine/claude/review/${proposalId}`;
 const decisionApiPath = "/api/engine/claude/decision";
+
+type SessionRoute = { path: RegExp; cookies: [typeof sessionName]; headers: [] };
+type InvalidRoute =
+  | (SessionRoute & { kind: "decision" })
+  | (SessionRoute & { kind: "review"; methods: ["POST"] })
+  | (SessionRoute & { kind: "review-api"; methods: ["GET", "HEAD"] })
+  | { path: RegExp; kind: "decision"; methods: ["POST"]; cookies: [typeof sessionName]; headers: ["authorization"] };
+
+type MustBeNever<T extends never> = T;
+export type RejectedClaudeRoutes = MustBeNever<Extract<InvalidRoute, ClaudeRoute>>;
 
 type Engine = (input: Request) => Response | Promise<Response>;
 
@@ -143,6 +154,7 @@ test("review read and decision endpoints enforce exact HTTP methods", async () =
   const cases = [
     { path: reviewPagePath, method: "POST", allow: "GET, HEAD" },
     { path: reviewApiPath, method: "POST", allow: "GET" },
+    { path: reviewApiPath, method: "HEAD", allow: "GET" },
     { path: decisionApiPath, method: "GET", allow: "POST" },
   ];
   for (const { path, method, allow } of cases) {
@@ -151,7 +163,7 @@ test("review read and decision endpoints enforce exact HTTP methods", async () =
     assert.equal(response.headers.get("allow"), allow, `${method} ${path}`);
     assert.equal(response.headers.get("cache-control"), "no-store", `${method} ${path}`);
   }
-  assert.deepEqual(calls.partner, []);
+  assert.deepEqual(calls, { partner: [], carr: [], engine: [], assets: [] });
 });
 
 test("review read forwards only the partner session cookie and allowed headers through PartnerApp with no-store", async () => {
@@ -209,7 +221,7 @@ test("decision POST enforces origin, sec-fetch-site, and CSRF write proofs befor
       assert.equal(response.status, 403);
       assert.equal(response.headers.get("cache-control"), "no-store");
       assert.deepEqual(await response.json(), { error: "forbidden" });
-      assert.deepEqual(calls.partner, []);
+      assert.deepEqual(calls, { partner: [], carr: [], engine: [], assets: [] });
     });
   }
 

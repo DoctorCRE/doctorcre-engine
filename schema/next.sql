@@ -2368,10 +2368,10 @@ create trigger settle_filing_proposals after update of status on proposal
 -- A call's resolution can keep the current date until a new ordinary step takes its place.
 create view deal_next_date with (security_invoker = true) as
 	select distinct on (s.deal_id) s.deal_id, s.due_on from next_step s
-	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
-		select from proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
+	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or (
+		(s.id, s.done_at) in (select p.next_step_id, p.decided_at from proposal p where p.keeps_deal_date)
 		and not exists (select from next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at
+			and newer.item_title is null and newer.created_at > s.done_at
 			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
 	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
@@ -3364,6 +3364,7 @@ create table post_quality_check (
 	findings jsonb not null default '[]',
 	primary key (post_id, text_version, check_kind, attempt),
 	foreign key (post_id, text_version) references post_text,
+	constraint post_quality_check_findings_array check (jsonb_typeof(findings) = 'array'),
 	constraint post_quality_check_result check (
 		(result <> 'not_scored_short' or check_kind = 'ai_writing_detector' and score is null)
 		and (score is null or threshold is not null and (result = 'flagged') = (score > threshold))
@@ -3787,14 +3788,28 @@ create constraint trigger commission_ladder_holds after update of owner_user_id 
 	initially deferred for each row execute function commission_ladder_holds();
 
 -- Everyone's share of each deal's commission and its amount. The users' come from here, never typed.
--- A user's count of closed deals is lifetime, so it never resets.
+-- A user's lifetime count orders currently closed deals by the start of their current closure.
 create view commission_split as
 with closed as (
-	select d.id as deal_id, row_number() over (partition by d.owner_user_id order by last.happened_at, d.id) as number
-	from deal d cross join lateral (
-		select phase, happened_at from deal_phase_change where deal_id = d.id order by happened_at desc limit 1
-	) last
-	where last.phase = 'closed'
+	select d.id as deal_id, row_number() over (partition by d.owner_user_id
+		order by coalesce(imported.closed_on::timestamp at time zone 'America/Chicago', closure.happened_at), d.id) as number
+	from deal d
+	left join imported_deal_board imported on imported.deal_id = d.id
+		and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
+		and not exists (
+			select from deal_phase_change where deal_id = d.id and phase not in ('closed', 'invoiced')
+				and happened_at > coalesce(imported.phase_at, '-infinity')
+		)
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase <> 'closed'
+		order by happened_at desc limit 1
+	) last_nonclosed on true
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase = 'closed'
+			and (last_nonclosed.happened_at is null or happened_at > last_nonclosed.happened_at)
+		order by happened_at limit 1
+	) closure on true
+	where imported.closed_on is not null or closure.happened_at is not null
 ),
 users as (
 	select m.deal_id, d.owner_user_id, ladder.partner_user_id,
@@ -4173,8 +4188,13 @@ begin
 			raise exception 'newer work prevents undo' using errcode = 'check_violation', constraint = 'invoice_email_undo_current';
 		end if;
 		insert into deal_phase_change (deal_id, happened_at, phase, reason)
-		select deal_id, greatest(clock_timestamp(), latest.happened_at + interval '1 microsecond'), phase, 'Invoice close undone'
-		from deal_phase_change where deal_id = old.deal_id and happened_at = old.prior_phase_at;
+		-- A copied Invoiced snapshot can supersede the last recorded phase at that instant.
+		select prior.deal_id, greatest(clock_timestamp(), latest.happened_at + interval '1 microsecond'),
+			coalesce(imported.phase, prior.phase), 'Invoice close undone'
+		from deal_phase_change prior
+		left join imported_deal_board imported on imported.deal_id = prior.deal_id and imported.phase_at = prior.happened_at
+			and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
+		where prior.deal_id = old.deal_id and prior.happened_at = old.prior_phase_at;
 		update commission_payment set invoiced_on = old.prior_invoiced_on where id = old.payment_id;
 	end if;
 	return new;
@@ -6100,10 +6120,10 @@ create view next_partner.deal_imported_history as
 
 create view next_partner.deal_next_date as
 	select distinct on (s.deal_id) s.deal_id, s.due_on from next_partner.next_step s
-	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
-		select from next_partner.proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
+	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or (
+		(s.id, s.done_at) in (select p.next_step_id, p.decided_at from next_partner.proposal p where p.keeps_deal_date)
 		and not exists (select from next_partner.next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at
+			and newer.item_title is null and newer.created_at > s.done_at
 			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
 	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
@@ -6701,6 +6721,38 @@ $$;
 
 revoke execute on function lock_knowledge_draft_sources(jsonb) from public;
 grant execute on function lock_knowledge_draft_sources(jsonb) to engine;
+
+create or replace function knowledge_shared_evidence_missing(wanted_item uuid, wanted_version integer) returns boolean
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	select knowledge_partner() is not null
+		and exists (select from knowledge_item item where item.id = wanted_item and item.private_to_user_id is null)
+		and (
+			not exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version))
+			or exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version) and exists (
+					select from app_user u where u.is_account_partner and not knowledge_source_accessible_to(
+						u.id, source.activity_id, source.document_id, source.deal_id)))
+		);
+$$;
+
+revoke execute on function knowledge_shared_evidence_missing(uuid, integer) from public;
+
+create or replace function require_shared_knowledge_evidence() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if knowledge_shared_evidence_missing(new.item_id, new.version) then
+		raise exception 'Shared knowledge needs evidence both partners can open'
+			using errcode = 'check_violation', constraint = 'knowledge_shared_evidence';
+	end if;
+	return new;
+end $$;
+
+revoke execute on function require_shared_knowledge_evidence() from public;
+
+create or replace trigger require_shared_knowledge_evidence before update on knowledge_revision
+	for each row when (new.status = 'approved' and old.status <> 'approved')
+	execute function require_shared_knowledge_evidence();
 
 create function current_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())
 returns setof knowledge_revision
@@ -7901,7 +7953,8 @@ with history as (
 	from deal_phase_change pc
 ), phases as (
 	select deal_id, array_agg(event order by happened_at desc) as events,
-		max(happened_at) filter (where phase = 'closed') as last_closed_at,
+		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
+		max(happened_at) filter (where phase not in ('closed', 'invoiced')) as last_open_or_lost_at,
 		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
 		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
 		count(*) = 1 as only_event
@@ -7940,6 +7993,13 @@ cross join lateral (
 		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
 			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
 		case when basis.overlay then imported.closed_on
+			when latest.phase = 'closed' and imported.phase = 'closed'
+				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
+				then imported.closed_on
+			when latest.phase in ('closed', 'invoiced') and imported.phase = 'invoiced'
+				and imported.closed_on is not null and imported.outcome is distinct from 'lost'
+				and coalesce(p.last_open_or_lost_at, '-infinity') <= imported.phase_at
+				then imported.closed_on
 			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
 			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
 		end as closed_on
@@ -8370,12 +8430,13 @@ begin
 			using errcode = 'check_violation', constraint = 'proposal_withdrawal_actor';
 	end if;
 	new.decided_at := clock_timestamp();
-	new.withdrawn_reason := 'To-do is no longer eligible for this deal';
+	new.withdrawn_reason := coalesce(new.withdrawn_reason, 'To-do is no longer eligible for this deal');
 	return new;
 end $$;
 
-create trigger withdraw_workflow_suggestion before insert or update of status on proposal
+create trigger withdraw_workflow_suggestion before insert or update of status, withdrawn_reason on proposal
 	for each row when (new.status = 'withdrawn') execute function withdraw_workflow_suggestion();
+grant update (withdrawn_reason) on proposal to engine;
 
 create view workflow_suggestion as
 	select id, deal_id, todo_key, status, what, evidence, due_on, created_at
@@ -13103,6 +13164,28 @@ alter table marketing_inquiry add column practice_type text
 	check (practice_type in ('dental', 'medical', 'veterinary', 'optometry', 'physical_therapy', 'other'));
 alter table marketing_inquiry add column brief_opt_in boolean not null default false;
 
+-- A responder belongs to one request. An additional offer is a separate request.
+create table marketing_inquiry_response (
+	inquiry_id uuid not null references marketing_inquiry,
+	revision integer not null check (revision > 0),
+	responder_id uuid not null references app_user,
+	action text not null check (action in ('claim', 'zone', 'email', 'call', 'text', 'reached', 'replied', 'opt_out', 'prepared', 'reviewed', 'delivered')),
+	recorded_at timestamptz not null default clock_timestamp(),
+	detail text check (detail ~ '\S' and length(detail) <= 300),
+	primary key (inquiry_id, revision),
+	check ((revision = 1) = (action = 'claim')),
+	check ((action in ('zone', 'prepared', 'delivered')) = (detail is not null)),
+	check (action <> 'zone' or detail in ('America/New_York', 'America/Chicago')),
+	unique (inquiry_id, responder_id, revision),
+	first_revision integer generated always as (1) stored,
+	foreign key (inquiry_id, responder_id, first_revision)
+		references marketing_inquiry_response (inquiry_id, responder_id, revision)
+);
+create unique index marketing_inquiry_once on marketing_inquiry_response (inquiry_id, action)
+	where action in ('reached', 'replied', 'opt_out', 'prepared', 'reviewed', 'delivered');
+grant select on marketing_inquiry_response to engine, engine_reader;
+grant insert (inquiry_id, revision, responder_id, action, detail) on marketing_inquiry_response to engine;
+
 create table inquiry_page_view (
 	id uuid primary key default gen_random_uuid(),
 	link_code text references tracked_link (code),
@@ -13307,12 +13390,83 @@ end $$;
 
 revoke execute on function marketing_week(uuid,date) from public;
 grant execute on function marketing_week(uuid,date) to engine, engine_reader;
+-- Older drafts have no recorded guidance. New Studio drafts pin the account and its applicable evidence.
+
+create or replace function marketing_guidance(account uuid) returns jsonb
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	with audience as (
+		select p.id, p.kind = 'company' as shared
+		from social_account a join party p on p.id = a.owner_party_id
+		where a.id = account
+			and (p.kind = 'company' or exists (select from app_user u where u.id = p.id and u.is_account_partner))
+			and (
+				current_setting('engine.job', true) = 'intake'
+				or (knowledge_partner() is not null and (p.kind = 'company' or p.id = knowledge_partner()))
+			)
+	), marketing as (
+		select item_id, version, min(topic) as topic from knowledge_revision_topic
+		where topic in ('marketing_claims','marketing_voice','marketing_playbook','marketing_visuals','marketing_learning')
+		group by item_id, version
+	), candidates as (
+		select item_id from marketing
+		union select s.item_id from knowledge_supersession s join marketing m on m.item_id = s.supersedes_item_id
+	), current_rules as materialized (
+		select i.kind, r.item_id, r.version, r.title, r.notes, r.status, r.gate_on,
+			r.last_checked_on + case when i.kind = 'lender_term' or r.measure in ('asking_rent', 'vacant_area')
+				then 90 else 365 end as review_due
+		from audience a join knowledge_item i on i.private_to_user_id is null or i.private_to_user_id = a.id
+		join candidates c on c.item_id = i.id
+		cross join lateral (
+			select r.* from knowledge_revision r
+			where r.item_id = i.id and r.status in ('approved', 'retired') and r.effective_on <= knowledge_business_day()
+			order by r.version desc limit 1
+		) r
+		where r.status = 'approved' and (r.expires_on is null or r.expires_on > knowledge_business_day())
+			and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version))
+			and not exists (
+				select from knowledge_source s cross join app_user viewer
+				where (s.item_id, s.version) = (r.item_id, r.version)
+					and viewer.is_account_partner and (a.shared or viewer.id = a.id)
+					and not knowledge_source_accessible_to(viewer.id, s.activity_id, s.document_id, s.deal_id)
+			)
+	), applicable as (
+		select r.item_id, r.version, r.status, r.title, r.notes, r.kind, t.topic
+		from current_rules r join marketing t using (item_id, version)
+		where r.review_due > knowledge_business_day()
+			and (r.kind <> 'company_rule' or 'marketing_post' = any(r.gate_on))
+			and not exists (
+				select from knowledge_supersession s join current_rules newer using (item_id, version)
+				where s.supersedes_item_id = r.item_id
+			)
+			-- An organic slot has no trusted deal, practice, market or workflow selectors, so only an unscoped rule
+			-- or one scoped to every deal kind and nothing else applies.
+			and not exists (
+				select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+					and num_nonnulls(s.practice_type, s.practice_stage, s.market_id, s.client_party_id, s.deal_id,
+						s.workflow_id, s.todo_key, s.phase, s.concept) > 0
+			)
+			and (
+				not exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+				or not exists (
+					select from deal_kind k where not exists (
+						select from knowledge_scope s where (s.item_id, s.version, s.deal_kind) = (r.item_id, r.version, k.slug)
+					)
+				)
+			)
+	)
+	select coalesce(jsonb_agg(a order by a.item_id), '[]') from applicable a;
+$$;
+
+revoke execute on function marketing_guidance(uuid) from public;
+grant execute on function marketing_guidance(uuid) to engine;
+
 -- Marketing Brain ranks each channel's mature posts from the same day-7 readings.
 grant execute on function post_day_7(timestamptz) to engine_reader;
 
 -- A partner can pause a post or ask for a slide to be redrawn; either keeps it drafted until a partner approves it again.
 alter table post add column paused_at timestamptz,
 	add constraint post_paused_is_drafted check (paused_at is null or status = 'drafted');
+alter table post add column if not exists guidance_hash text check (guidance_hash ~ '^[0-9a-f]{64}$');
 
 create table post_visual_revision (
 	id uuid primary key default gen_random_uuid(),

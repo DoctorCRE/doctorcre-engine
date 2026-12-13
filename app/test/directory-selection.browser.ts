@@ -268,14 +268,13 @@ for (const [width, theme] of [
       await route.fulfill({ json: { status: "saved", id: row.id, revision: row.revision, undoable: true } });
     });
     await page.goto("http://localhost/leads?mode=live");
-    // A computer folds a long lane; a phone shows one grouped list with every row.
+    // Both computer lanes and phone stage groups fold long lists behind Show all.
     const expand = page.getByRole("button", { name: /^Show all 20 .* leads$/ });
-    if (width === 1440) await expand.waitFor();
-    else await page.locator(`[data-lead-id="${id(20)}"]`).waitFor();
+    await expand.waitFor();
     const board = page.locator("#leadBoard");
     const boardTop = () => board.evaluate((element) => element.getBoundingClientRect().top);
     const initialTop = await boardTop();
-    if (width === 1440) await expand.click();
+    await expand.click();
     for (let n = 1; n <= 20; n++) await selectRecord(page, `Dr. Example ${n}`, width);
     await page.getByRole("button", { name: "Claim selected leads" }).click();
     const review = page.getByRole("dialog", { name: "Review Claim" });

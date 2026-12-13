@@ -35,6 +35,8 @@ const phoneSizes = [
   { width: 844, height: 390 },
 ];
 
+const instructions = "Compare the example sites and summarize the differences. ".repeat(6).trim();
+
 async function stubChats(app: App, browser: Browser, chats = fullChats) {
   await stubJson(app, browser, /\/api\/engine\/doc\/conversations(\?.*)?$/, {
     conversations: chats,
@@ -52,7 +54,7 @@ async function stubChats(app: App, browser: Browser, chats = fullChats) {
   await stubJson(app, browser, new RegExp(`/api/engine/doc/conversations/${fullChat.id}(\\?.*)?$`), {
     conversation: fullChat,
     turns: fullTurns,
-    child_jobs: leadJobs,
+    child_jobs: leadJobs.map((job, index) => (index === 0 ? { ...job, prompt: instructions } : job)),
   });
 }
 /** Resolves once every finite animation has finished; a working chat's spinner turns for as long as Doc works. */
@@ -92,8 +94,14 @@ function docFit(browser: Browser) {
     const lastBox = box([...document.querySelectorAll(".doc-chat__turns > li")].at(-1));
     const composerBox = box(composer);
     const panes = [pane, rail, context?.querySelector(".v2-pane-body")];
-    const times = [...(rail?.querySelectorAll(":scope > ul > li time") ?? [])].filter((node) => node.checkVisibility());
-    const marks = [...(rail?.querySelectorAll(".doc-chat__chat-mark[data-mark]") ?? [])];
+    // Unselected rows reclaim the menu column and align on one time/mark edge; the selected row clears its visible menu.
+    const times = [...(rail?.querySelectorAll(":scope > ul > li:not(:has(> .v2-row.is-selected)) time") ?? [])].filter(
+      (node) => node.checkVisibility(),
+    );
+    const marks = [
+      ...(rail?.querySelectorAll(":scope > ul > li:not(:has(> .v2-row.is-selected)) .doc-chat__chat-mark[data-mark]") ??
+        []),
+    ];
     const topStrip = pane ? getComputedStyle(pane, "::after").content : "";
     const lastRow = [...(rail?.querySelectorAll(":scope > ul > li") ?? [])].at(-1);
     let railTail = 0;
@@ -205,10 +213,13 @@ for (const state of ["new", "full"] as const)
       expect(fit.headerRow, report).toBe(true);
       expect(fit.chrome, report).toBeLessThanOrEqual(49);
       expect(fit.columnTops, report).toHaveLength(1);
-      // From 1280px the rail is 280px, and the thread reads at 720px wherever it has room.
+      // From 1280px the rail stays between 280px and 352px, and the thread reads at 720px wherever it has room.
       expect(fit.toolbarInBand, report).toBe(true);
       expect(fit.measure, report).toBeLessThanOrEqual(720);
-      if (viewport.width >= 1280) expect(fit.rail, report).toBe(280);
+      if (viewport.width >= 1280) {
+        expect(fit.rail, report).toBeGreaterThanOrEqual(280);
+        expect(fit.rail, report).toBeLessThanOrEqual(352);
+      }
       if (fit.thread >= 720 + 2 * 24) expect(fit.measure, report).toBe(720);
       expect(fit.composerBottom, report).toBeGreaterThanOrEqual(viewport.height - 120);
       expect(fit.composerClear, report).toBe(true);
@@ -249,6 +260,19 @@ test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a compute
     }
     await browser.locator(".doc-chat__job-queue .doc-chat__job-main").first().click();
     await expect(browser.locator(".doc-chat__job-detail")).toBeVisible();
+    await expect(browser.locator(".doc-chat__job-detail > p")).toHaveText(instructions);
+    const layout = await browser.evaluate(() => {
+      const card = document.querySelector(".doc-chat__job-queue li > p");
+      const search = document.querySelector(".doc-chat__search input");
+      const title = document.querySelector("#docTitle");
+      if (!card || !search || !title) throw Error("Missing job, chat search or title");
+      return {
+        lines: card.clientHeight / parseFloat(getComputedStyle(card).lineHeight),
+        offset: search.getBoundingClientRect().left - title.getBoundingClientRect().left,
+      };
+    });
+    expect(layout.lines).toBeLessThanOrEqual(2.1);
+    expect(Math.abs(layout.offset)).toBeLessThanOrEqual(1);
     fits["open job"] = await docFit(browser);
     // A long question grows the box a few lines at most, never the page.
     await browser.locator("#docQuestion").fill(Array.from({ length: 40 }, (_, line) => `Demo line ${line}`).join("\n"));
@@ -280,7 +304,7 @@ function phoneFit(browser: Browser) {
     const visible = (node: Element) => node.checkVisibility() && !node.closest("[aria-hidden='true'], .sr-only");
     const band = document.getElementById("docBand");
     const share = [...(band?.querySelectorAll("button") ?? [])].find(
-      (node) => node.textContent?.trim() === "Share read-only copy",
+      (node) => node.getAttribute("aria-label") === "Share read-only copy",
     );
     // The band slides sideways on a narrow phone, so Share is brought into view the way a swipe would.
     share?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -461,11 +485,16 @@ for (const [theme, assist] of [
           width: Number.parseFloat(style.outlineWidth),
           offset: Number.parseFloat(style.outlineOffset),
           marker: style.boxShadow,
+          weight: getComputedStyle(node.querySelector(".doc-chat__chat-name") ?? node).fontWeight,
         };
       });
       expect(ring?.width).toBeGreaterThan(0);
       expect((ring?.offset ?? 0) + (ring?.width ?? 0)).toBeLessThanOrEqual(0);
-      if (selector.includes("[aria-current]") && !selector.includes(":not")) expect(ring?.marker).toContain("inset");
+      // Owner ruling 2026-12-12: the chosen chat is a fill and a heavier name; only focus draws a ring.
+      if (selector.includes("[aria-current]") && !selector.includes(":not")) {
+        expect(ring?.marker).toBe("none");
+        expect(ring?.weight).toBe("600");
+      }
     }
   });
 
@@ -510,9 +539,10 @@ for (const [theme, assist] of [
         const field = document.querySelector(".doc-chat__search .v2-field");
         const current = document.querySelector("#docChats a[aria-current]");
         if (!field || !current) throw Error("Missing the chat search or selection");
-        return { field: getComputedStyle(field).borderTopColor, ring: getComputedStyle(current).boxShadow };
+        return { ring: getComputedStyle(current).boxShadow, fill: getComputedStyle(current).backgroundColor };
       });
-      expect(edges.ring.startsWith(edges.field), "the chosen chat's ring is heavier than the search edge").toBe(false);
+      expect(edges.ring, "the chosen chat draws no resting ring").toBe("none");
+      expect(edges.fill, "the chosen chat sits on a fill").not.toBe("rgba(0, 0, 0, 0)");
     }
     if (phone) {
       // The scrim's visible strip is to the right of the drawer.
@@ -662,8 +692,8 @@ function simulateTouch(browser: Browser) {
 }
 
 /**
- * Text against what is behind it; button labels on their fill; the composer, fields and chosen chat against their
- * pane. Cards and tables sit on hairline separators, which carry no control edge.
+ * Text against what is behind it; button labels on their fill; the composer and fields against their pane; the chosen
+ * chat's name on its fill. Cards and tables sit on hairline separators, which carry no control edge.
  */
 function docContrast(browser: Browser) {
   return browser.evaluate(() => {
@@ -717,8 +747,6 @@ function docContrast(browser: Browser) {
     const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
     const border = (node: Element, side = "Top") =>
       getComputedStyle(node).getPropertyValue(`border-${side.toLowerCase()}-color`);
-    const shadow = (node: Element) =>
-      getComputedStyle(node).boxShadow.match(/^(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent";
     // A filled button is read by its label on its own fill; a quiet button is text and is read as text.
     const buttons = pick(".v2-btn:not(:disabled, .v2-btn--quiet)");
     const ink = (button: Element) =>
@@ -735,9 +763,7 @@ function docContrast(browser: Browser) {
       ...pick("textarea, select, input:not([type='checkbox'], [type='radio'], [type='file'])")
         .filter((field) => !field.closest(".doc-chat__composer"))
         .map((field) => ["field edge", edge(field, border(field))] as const),
-      ...pick(".doc-chat__chats a[aria-current]").map(
-        (row) => ["chosen chat", ratio(channels(shadow(row)), backdrop(row))] as const,
-      ),
+      ...pick(".doc-chat__chats a[aria-current]").map((row) => ["chosen chat", ink(row), 4.5] as const),
     ];
     // An empty field's placeholder is read as a hint and holds text contrast.
     const placeholders = pick("input[placeholder], textarea[placeholder]")

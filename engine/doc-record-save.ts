@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { DatabaseError } from "pg";
 import { z } from "zod";
+import { CRITICAL_DATE_KINDS } from "../shared/deals.ts";
 import { recordActivity } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
@@ -170,16 +171,7 @@ const dealFields = z.strictObject({
 	reason: docText.nullable().optional(),
 });
 const dateFields = z.strictObject({
-	kind: z.enum([
-		"loi_expiry",
-		"option_notice",
-		"lease_commencement",
-		"rent_start",
-		"lease_end",
-		"due_diligence",
-		"phase_effective_date",
-		"other",
-	]),
+	kind: z.enum(CRITICAL_DATE_KINDS),
 	due_on: z.string().refine((date) => docDueOn.safeParse(date).success),
 	source: docText,
 	note: docText.nullable().optional(),

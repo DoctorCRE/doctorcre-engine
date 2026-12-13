@@ -197,6 +197,33 @@ function ChatPicker({ initial, request }: { initial: string; request: DocLinkReq
   );
 }
 
+const briefPresets = [
+  {
+    key: "decisions",
+    label: "Weekday decisions",
+    weekdays: [1, 2, 3, 4, 5],
+    time: "08:00",
+    instruction:
+      "Use attention_summary to show my first five decisions in priority order. Give the reason, who has the ball and the next move for each. Include the total and cite exact source keys.",
+  },
+  {
+    key: "mail",
+    label: "Afternoon mail review",
+    weekdays: [1, 2, 3, 4, 5],
+    time: "15:30",
+    instruction:
+      "Use mail_priorities for my pending reviews. Read the exact message before summarizing each of the first five. Separate replies owed from filing decisions. Cite exact source keys.",
+  },
+  {
+    key: "handoffs",
+    label: "Weekly handoffs",
+    weekdays: [1],
+    time: "08:30",
+    instruction:
+      "Use attention_summary to identify my first five blocked or overdue items in priority order. Read the exact records. List the owner, confirmed deadlines and decisions needed. Cite exact source keys.",
+  },
+];
+
 function JobEditor({
   original,
   request,
@@ -210,7 +237,11 @@ function JobEditor({
   save: (value: JobInput) => void;
   cancel: () => void;
 }) {
-  const initialSchedule = original?.schedule;
+  const [presetKey, setPresetKey] = useState("");
+  const [customized, setCustomized] = useState(false);
+  const preset = briefPresets.find((entry) => entry.key === presetKey);
+  const initialSchedule: JobInput["schedule"] | undefined =
+    original?.schedule ?? (preset && { kind: "weekly", ...preset });
   const initialChat = original?.destination.kind === "existing_chat" ? original.destination.conversation_id : "";
   const [schedule, setSchedule] = useState(initialSchedule?.kind ?? "once");
   const [changed, setChanged] = useState(false);
@@ -219,7 +250,10 @@ function JobEditor({
   return (
     <form
       onInput={() => setChanged(true)}
-      onChange={() => setChanged(true)}
+      onChange={(event) => {
+        setChanged(true);
+        if (event.target instanceof HTMLElement && event.target.getAttribute("name") !== "preset") setCustomized(true);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
@@ -250,9 +284,43 @@ function JobEditor({
     >
       <fieldset className="standing-job-fields" disabled={busy}>
         <legend>{original ? "Edit standing job" : "New standing job"}</legend>
+        {!original && (
+          <label className="setting-row">
+            <span className="setting-name">Start with a brief</span>
+            <select
+              value={presetKey}
+              name="preset"
+              disabled={customized}
+              onChange={(event) => {
+                const key = event.currentTarget.value;
+                setPresetKey(key);
+                setSchedule(key ? "weekly" : "once");
+                setError("");
+              }}
+            >
+              <option value="">Start from scratch</option>
+              {briefPresets.map(({ key, label }) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="setting-row">
           <span className="setting-name">Instruction</span>
-          <textarea name="instruction" rows={3} maxLength={4000} required defaultValue={original?.instruction} />
+          <textarea
+            key={presetKey}
+            name="instruction"
+            rows={preset ? 6 : 3}
+            maxLength={4000}
+            required
+            defaultValue={
+              original?.instruction ??
+              (preset &&
+                `${preset.instruction} Identify changes only when a prior result is available. Flag missing inputs. Keep the brief private and read-only. Do not propose changes or send messages.`)
+            }
+          />
         </label>
         <label className="setting-row">
           <span className="setting-name">Schedule</span>
@@ -272,7 +340,7 @@ function JobEditor({
             />
           </label>
         ) : (
-          <fieldset className="standing-job-fields standing-job-days">
+          <fieldset key={presetKey} className="standing-job-fields standing-job-days">
             <legend className="setting-name">Days</legend>
             {days.map((day, index) => (
               <label key={day}>
@@ -290,6 +358,7 @@ function JobEditor({
         <label className="setting-row">
           <span className="setting-name">Time (Central)</span>
           <input
+            key={presetKey}
             name="time"
             type="time"
             required

@@ -2,6 +2,8 @@ import { type KeyboardEvent, type SyntheticEvent, useEffect, useLayoutEffect, us
 import { z } from "zod";
 import type { DocTemplateReview, DocWorkflow, DocWorkflowList } from "../../../shared/doc.ts";
 
+z.config({ jitless: true });
+
 export type WorkflowLaunch = DocWorkflow["launches"][number];
 type QuickAction = { key: string; title: string; label: string; launch: WorkflowLaunch };
 type Guidance = { key: string; label: string; review: DocWorkflow; unavailable: WorkflowLaunch[] };

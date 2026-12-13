@@ -10,6 +10,7 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit, isStoredText, isUuid } from "../request-shape.ts";
 import {
 	openWorkflowSuggestionDeals,
+	withdrawnSuggestionReason,
 	workflowSuggestionDeals,
 	workflowSuggestionStep,
 } from "./workflow-suggestion-read.ts";
@@ -44,7 +45,7 @@ async function propose(db: Transaction<DB>) {
 		db,
 	);
 	const deals = await workflowSuggestionDeals(db, ids).execute();
-	const withdrawIds: string[] = [];
+	const withdrawals: { id: string; reason: string | null }[] = [];
 	const suggestions: Suggestion[] = [];
 	let already_proposed = 0;
 	for (const deal of deals) {
@@ -56,7 +57,10 @@ async function propose(db: Transaction<DB>) {
 				continue;
 			}
 			if (!locked.has(pending.id)) continue;
-			withdrawIds.push(pending.id);
+			withdrawals.push({
+				id: pending.id,
+				reason: withdrawnSuggestionReason(deal, pending.todo_key),
+			});
 		}
 		if (!step) continue;
 		suggestions.push({
@@ -68,10 +72,12 @@ async function propose(db: Transaction<DB>) {
 			days: deal.lengths[step.todo] ?? null,
 		});
 	}
-	if (withdrawIds.length > 0) {
-		await sql`update proposal set status = 'withdrawn' where id = any(${withdrawIds}::uuid[])`.execute(
-			db,
-		);
+	if (withdrawals.length > 0) {
+		await sql`
+			update proposal p set status = 'withdrawn', withdrawn_reason = w.reason
+			from jsonb_to_recordset(${JSON.stringify(withdrawals)}::jsonb) as w(id uuid, reason text)
+			where p.id = w.id
+		`.execute(db);
 	}
 	if (suggestions.length === 0) return { proposed: 0, already_proposed };
 	const { rows } = await sql<Parameters<typeof assignProposalRelease>[1]>`

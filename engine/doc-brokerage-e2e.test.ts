@@ -27,7 +27,7 @@ import {
 	packOpenXml,
 } from "./doc-workbook.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
-import { readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, readSchema } from "./test-copy.ts";
 import {
 	cleanup,
 	client,
@@ -952,12 +952,14 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				"lesson",
 			]),
 		];
-		for (const [index, batch] of batches.entries())
-			assert.deepEqual(await approveKnowledgeBatch(connectionString, batch), {
-				decided: index === 2 ? 6 : 1,
-				already_decided: index === 2 ? 1 : 0,
-				approver: owner,
-			});
+		await approveOnSharedMail(db, mail, async () => {
+			for (const [index, batch] of batches.entries())
+				assert.deepEqual(await approveKnowledgeBatch(connectionString, batch), {
+					decided: index === 2 ? 6 : 1,
+					already_decided: index === 2 ? 1 : 0,
+					approver: owner,
+				});
+		});
 		const revisions = await report(
 			"select item_id, status, effective_on::text, last_checked_on::text, approved_by_user_id, changed_by_user_id, changed_by_job from knowledge_revision order by item_id",
 		);
@@ -2522,14 +2524,20 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		artifact: typeof gridArtifact,
 		include = false,
 	) => {
-		const saved = await finish(
-			claim,
-			answer(
-				"Review the staged file.",
-				[k(item("gate"))],
-				include ? artifact : undefined,
-			),
+		const payload = answer(
+			"Review the staged file.",
+			[k(item("gate"))],
+			include ? artifact : undefined,
 		);
+		await refuse(claim, "validate_answer", payload, {
+			status: 422,
+			error: "proposal_target_not_cited",
+			missing_keys: [dealKey],
+		});
+		const saved = await finish(claim, {
+			...payload,
+			sources: [dealKey, ...payload.sources],
+		});
 		assert.deepEqual(saved.proposal, artifact);
 		await pins(claim.turn.id, [item("gate")]);
 	};

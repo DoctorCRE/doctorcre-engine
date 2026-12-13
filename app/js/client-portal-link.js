@@ -51,13 +51,16 @@ export async function openEngineClientWebsite(deal) {
 }
 
 /** PV-1 and PV-2. A new tab posts the one-use grant as a top-level form, so no URL ever carries it. */
-export async function openPortalPreview(deal, party) {
+export async function openPortalPreview(deal, contact) {
   const tab = window.open('', '_blank');
   if (!tab) return 'Allow pop-ups for DoctorCRE and try again.';
   tab.opener = null;
   tab.document.body.textContent = 'Opening broker preview…';
   const failure = 'Could not open the preview. Refresh the deal and try again.';
   try {
+    // Reserve the tab during the click, before the deal header reads enrollment.
+    const party = typeof contact === 'function' ? await contact() : contact;
+    if (!party || tab.closed) { tab.close(); return null; }
     const response = await sessionFetch(`/api/engine/deals/${encodeURIComponent(deal)}/client-portal/preview`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
