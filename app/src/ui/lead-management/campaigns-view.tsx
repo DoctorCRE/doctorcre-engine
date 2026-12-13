@@ -279,6 +279,7 @@ function PreviewAudience({ preview, mode }: { preview: BatchPreview; mode: strin
     <>
       <p>
         <strong>{preview.sequenceName}</strong>
+        {batch.sender && ` · From ${batch.sender}`}
         {"play" in audience ? (
           <>
             {" · "}
@@ -301,7 +302,7 @@ function PreviewAudience({ preview, mode }: { preview: BatchPreview; mode: strin
           ))
         )}
         {" · "}
-        {preview.allowMxOnly ? "Verified or MX-only" : "Verified email only"}
+        {preview.allowMxOnly ? "MX-only addresses need paid verification before sending" : "Verified email only"}
       </p>
       <p>
         {recipientCount} {recipientCount === 1 ? "recipient" : "recipients"} · {messageCount} personalized{" "}
@@ -565,7 +566,7 @@ function BatchWizard({
                 disabled={busy}
                 onChange={(event) => setAllowMxOnly(event.currentTarget.checked)}
               />{" "}
-              Allow MX-only for Week 1 ({OUTREACH_WEEK1_CAP}/day)
+              Include MX-only addresses for paid verification before sending
             </label>
           )}
           <button className="v2-btn v2-btn--primary" type="submit" disabled={busy}>

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
+	EMAIL_VERIFIER_PROVIDERS,
 	type EmailCheckStatus,
 	LEAD_CAMPAIGNS_VERSION,
 	LEAD_OUTREACH_DUE_VERSION,
@@ -28,9 +29,14 @@ import {
 	partnerFirstName,
 	promoteCandidate,
 	sourceEmail,
+	sourceField,
+	trimmed,
 } from "./hub.ts";
 import { type emailChecksSchema, LeadManagementError } from "./ingest.ts";
 
+const paidProviders = EMAIL_VERIFIER_PROVIDERS.filter(
+	(provider) => provider !== "local-mx",
+);
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const CENTRAL = "America/Chicago";
@@ -487,6 +493,42 @@ function previewFingerprint(
 		.digest("hex");
 }
 
+// Keep the review on the Engine even when the preceding App omits its fingerprint.
+// The batch's random UUID makes each preview unique, including identical retries.
+function reviewedEnrollmentId(
+	fingerprint: string,
+	owner: string,
+	sender: string,
+	sequence: Sequence,
+	row: Recipient,
+) {
+	const hex = createHash("sha256")
+		.update(
+			JSON.stringify([
+				fingerprint,
+				owner,
+				sender,
+				sequence.id,
+				sequence.updated_at,
+				row.candidate_id,
+				row.promoted_party_id,
+				row.recipient_email,
+			]),
+		)
+		.digest("hex");
+	// UUIDv8 with an RFC 9562 variant.
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+const partyAddress = sql`(select address::text from party_email where party_id = p.id order by is_primary desc, address limit 1)`;
+const candidateAddress = sql`coalesce((select address::text from party_email where party_id = c.promoted_party_id and is_primary),
+	${sourceEmail})`;
+// prospectEmail for an enrollment's candidate c or party p, so approval and release read one address.
+const currentRecipient = sql`(
+	select case when address like '%@%' then address else lower(${sourceField(["email", "email_address", "address"])}) end
+	from (select ${trimmed(sql`case when c.id is not null then ${candidateAddress} else ${partyAddress} end`)} as address) latest
+)`;
+
 async function loadProspects(
 	tx: Transaction<DB>,
 	input: z.infer<typeof enrollmentSchema>,
@@ -496,14 +538,13 @@ async function loadProspects(
 			? await sql<Prospect>`
 		select p.id, null::uuid as candidate_id, p.name, p.city, jsonb_build_object('city', p.city, 'segment', r.segment) as source_row,
 			r.estimated_lease_on::text, 'promoted' as status, p.id as promoted_party_id,
-			(select address::text from party_email e where e.party_id = p.id order by is_primary desc, address limit 1) as recipient_email
+			${partyAddress} as recipient_email
 		from party p join party_role r on p.id = r.party_id and r.role = 'lead'
 		where p.id = any(${input.party_ids}::uuid[]) order by p.id limit 50
 	`.execute(tx)
 			: await sql<Prospect>`
 		select c.id, c.id as candidate_id, c.name, c.city, c.source_row, c.estimated_lease_on::text, c.status, c.promoted_party_id,
-			coalesce((select address::text from party_email where party_id = c.promoted_party_id and is_primary),
-				${sourceEmail}) as recipient_email
+			${candidateAddress} as recipient_email
 		from candidate c
 		where ${
 			"candidate_ids" in input
@@ -669,17 +710,27 @@ export async function enrollCampaign(
 		owner,
 	);
 	const batch_id = crypto.randomUUID();
+	const previews = eligible.flatMap((row) => {
+		const check = checks.get(row.recipient_email);
+		return personalize(sequence, row, partner).map((preview) => ({
+			...preview,
+			email_status: check?.status ?? "unverified",
+			checked_by: check?.provider ?? null,
+		}));
+	});
+	const fingerprint = previewFingerprint(batch_id, allowMxOnly, previews);
 	try {
 		await sql`
-		insert into lead_sequence_enrollment (sequence_id, candidate_id, party_id, owner_user_id, recipient_email, batch_id)
-		select ${sequence.id}, i.candidate_id, i.promoted_party_id, ${owner}, i.recipient_email, ${batch_id}
+		insert into lead_sequence_enrollment (id, sequence_id, candidate_id, party_id, owner_user_id, recipient_email, batch_id)
+		select i.id, ${sequence.id}, i.candidate_id, i.promoted_party_id, ${owner}, i.recipient_email, ${batch_id}
 		from jsonb_to_recordset(${JSON.stringify(
-			eligible.map(({ candidate_id, promoted_party_id, recipient_email }) => ({
-				candidate_id,
-				promoted_party_id,
-				recipient_email,
+			eligible.map((row) => ({
+				id: reviewedEnrollmentId(fingerprint, owner, partner, sequence, row),
+				candidate_id: row.candidate_id,
+				promoted_party_id: row.promoted_party_id,
+				recipient_email: row.recipient_email,
 			})),
-		)}::jsonb) as i(candidate_id uuid, promoted_party_id uuid, recipient_email text)
+		)}::jsonb) as i(id uuid, candidate_id uuid, promoted_party_id uuid, recipient_email text)
 	`.execute(tx);
 	} catch (error) {
 		if (
@@ -693,19 +744,12 @@ export async function enrollCampaign(
 			throw new LeadManagementError(409, "held_by_partner");
 		throw error;
 	}
-	const previews = eligible.flatMap((row) => {
-		const check = checks.get(row.recipient_email);
-		return personalize(sequence, row, partner).map((preview) => ({
-			...preview,
-			email_status: check?.status ?? "unverified",
-			checked_by: check?.provider ?? null,
-		}));
-	});
 	return {
 		batch_id,
 		excluded,
 		previews,
-		preview_fingerprint: previewFingerprint(batch_id, allowMxOnly, previews),
+		sender: partner,
+		preview_fingerprint: fingerprint,
 	};
 }
 
@@ -795,10 +839,12 @@ export async function approveCampaign(
 				enrollment_id: string;
 				sequence_id: string;
 				enrollment_status: string;
+				current_address: string | null;
 				stop_reason: string | null;
 			}
 		>`
 		select e.id as enrollment_id, e.sequence_id, e.status as enrollment_status, e.stop_reason, e.recipient_email,
+			${currentRecipient} as current_address,
 			coalesce(c.id, p.id) as id, c.id as candidate_id, coalesce(c.name, p.name) as name,
 			coalesce(c.status, 'promoted') as status, case when c.id is not null then c.city else p.city end as city,
 			coalesce(c.source_row, jsonb_build_object('city', p.city, 'segment', r.segment)) as source_row,
@@ -863,10 +909,16 @@ export async function approveCampaign(
 				enrollment_id: row.enrollment_id,
 			})),
 		);
+	const fingerprint = previewFingerprint(input.batch_id, allowMxOnly, reviewed);
 	if (
-		input.preview_fingerprint &&
-		input.preview_fingerprint !==
-			previewFingerprint(input.batch_id, allowMxOnly, reviewed)
+		(input.preview_fingerprint && input.preview_fingerprint !== fingerprint) ||
+		draft.some(
+			(row) =>
+				row.sequence_id !== sequence.id ||
+				row.recipient_email !== row.current_address ||
+				row.enrollment_id !==
+					reviewedEnrollmentId(fingerprint, owner, partner, sequence, row),
+		)
 	)
 		throw new LeadManagementError(409, "batch_preview_changed");
 	const allowedIds = new Set(allowed.map(({ enrollment_id }) => enrollment_id));
@@ -960,6 +1012,7 @@ export async function dueOutreach(
 	owner: string,
 	limit: number,
 ): Promise<LeadOutreachDue> {
+	await ownerLock(tx, owner);
 	const control = await outreachControl(tx, owner);
 	const empty = {
 		schema_version: LEAD_OUTREACH_DUE_VERSION,
@@ -983,13 +1036,17 @@ export async function dueOutreach(
 		select s.id, s.enrollment_id, s.step_order, s.owner_user_id, s.recipient_email,
 			s.subject, s.body, s.scheduled_for, s.body_sha256
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
+		left join candidate c on c.id = e.candidate_id left join party p on p.id = e.party_id
 		join candidate_email_check ch on ch.email = s.recipient_email
 		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
-			and e.status = 'active' and ch.status in ('verified', 'mx_ok')
-			and not exists (select from candidate c where c.id = e.candidate_id and c.status in ('declined', 'suppressed'))
+			and e.status = 'active' and ch.status = 'verified' and ch.provider = any(${paidProviders}::text[])
+			and s.recipient_email = ${currentRecipient}
+			and (c.status is null or c.status not in ('declined', 'suppressed'))
+			-- A late touch still waits the reviewed interval before the next one.
 			and not exists (
-				select from lead_outreach_send p where p.enrollment_id = s.enrollment_id
-				and p.step_order < s.step_order and p.status in ('queued', 'dispatched')
+				select from lead_outreach_send earlier where earlier.enrollment_id = s.enrollment_id
+				and earlier.step_order < s.step_order and (earlier.status in ('queued', 'dispatched')
+					or earlier.sent_at + (s.scheduled_for - earlier.scheduled_for) > ${at})
 			)
 			and not exists (select from (${contactHolds}) h where h.address = s.recipient_email)
 		order by s.scheduled_for, s.id limit (select least(available, ${limit}) from capacity)

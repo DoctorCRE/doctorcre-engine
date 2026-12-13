@@ -522,6 +522,7 @@ test("campaign selection preserves the audience and a stale approval requires a 
         selections.push(JSON.parse(String(init.body)));
         return {
           batch_id: batchId,
+          sender: "Example Partner",
           preview_fingerprint: selections.length === 1 ? previewFingerprint : nextFingerprint,
           previews: [1, 2].map((step) => ({
             recipient_email: "prospect@example.test",
@@ -579,6 +580,8 @@ test("campaign selection preserves the audience and a stale approval requires a 
     /Medical and APRN Associates.*Associate Doctors.*Medical.*Example County/s,
   );
   assert.match(view.document.body.textContent, /1 recipient.*2 personalized messages.*0 excluded/);
+  assert.match(view.document.body.textContent, /From Example Partner/);
+  assert.match(view.document.body.textContent, /paid verification before sending/);
   assert.match(view.document.body.textContent, /7 days after Touch 1/);
   await view.click("Refresh campaigns");
   await view.click("Approve Batch");
