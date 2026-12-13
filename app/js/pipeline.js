@@ -1209,7 +1209,10 @@ function applyBoardSnapshot(board, { ticket }) {
     return;
   }
   syncUpdateForm();
-  if (!previousActor && state.panelDetail) mountDealSharedNote(state.panelDetail);
+  if (!previousActor && state.panelDetail) {
+    mountDealSharedNote(state.panelDetail);
+    renderPlan(state.panelDetail);
+  }
   if (!previousPanelRow && state.panelDetail && state.deals.has(state.panelDeal)) {
     const template = document.createElement('div'); template.replaceChildren(fragment(workspaceHtml(state.panelDetail)));
     for (const section of ['path', 'board-controls', 'prospect']) {

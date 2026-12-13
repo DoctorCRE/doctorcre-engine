@@ -170,7 +170,13 @@ function itemRow(
     return el(
       "li",
       { "data-shared": release.id },
-      el("span", {}, href ? el("a", { href }, label) : label, " · Shared"),
+      el(
+        "span",
+        { class: "deal-client-portal-item" },
+        el("span", { class: "deal-client-portal-item-label" }, href ? el("a", { href }, label) : label),
+        el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+        el("span", { class: "deal-client-portal-vis", "data-vis": "shared" }, "Shared"),
+      ),
       "\n        ",
       shareButton("Stop sharing", { "data-stop": release.id }),
     );
@@ -181,7 +187,18 @@ function itemRow(
           "\n        ",
           shareButton("Share with client", { "data-share-kind": item.kind, "data-share-subject": item.subject }),
         ];
-  return el("li", {}, el("span", {}, `${label} · Private`), ...action);
+  return el(
+    "li",
+    {},
+    el(
+      "span",
+      { class: "deal-client-portal-item" },
+      el("span", { class: "deal-client-portal-item-label" }, label),
+      el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+      el("span", { class: "deal-client-portal-vis", "data-vis": "private" }, "Private"),
+    ),
+    ...action,
+  );
 }
 
 export function sharingContent(deal: string, state: SharingState) {

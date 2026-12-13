@@ -418,7 +418,7 @@ function PlanScreen(props: Inputs) {
           plan.stale?.phase === span.phase
             ? `${plan.stale.days} days in ${PHASES[span.phase]}`
             : todos.length
-              ? `${completed} of ${todos.length} to-dos`
+              ? `${completed} of ${todos.length} to-do${todos.length === 1 ? "" : "s"}`
               : "Nothing listed",
         startsFolded: folded,
         done: folded && todos.length > 0 && completed === todos.length,

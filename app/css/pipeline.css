@@ -653,7 +653,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   }
   /* Keep the signing date whole and leave room to identify a separate client. */
   #workspaceStatus { flex-shrink: 0; }
-  #workspaceStatus .deal-plan-signing-link { padding-inline-end: var(--space-2); white-space: nowrap; }
+  #workspaceStatus .deal-plan-signing-link { padding-inline-end: 0; white-space: nowrap; }
   .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(7.5rem, 100%); }
 }
 @media (min-width: 1200px) and (max-width: 1279px) {

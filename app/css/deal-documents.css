@@ -159,6 +159,10 @@
   padding-inline-start: 0;
 }
 
+.offer-round-column:last-child {
+  padding-inline-end: 0;
+}
+
 .offer-round-column + .offer-round-column {
   border-inline-start: 1px solid var(--line-1);
 }
@@ -239,6 +243,7 @@
 }
 
 .offer-term-row[data-term-changed="true"] {
+  border-radius: var(--radius-2);
   background: color-mix(in srgb, var(--info) 12%, var(--bg-sheet));
   box-shadow: inset 0 0 0 1px var(--info);
 }
@@ -249,10 +254,9 @@
 }
 
 .offer-term-row dd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
+  display: grid;
+  justify-items: start;
+  gap: 3px;
   margin: 0;
   font-weight: var(--font-weight-strong);
 }
@@ -547,6 +551,14 @@
 :root #recordPanel #workspace-documents .deal-file-drop,
 :root #recordPanel #workspace-documents :is(.deal-document-upload select, .offer-counter-field input) {
   border-color: var(--documents-edge);
+}
+:root #recordPanel #workspace-documents select {
+  appearance: none;
+  padding-inline-end: var(--space-6);
+  background-image: var(--field-chevron);
+  background-repeat: no-repeat;
+  background-position: right var(--space-2) center;
+  background-size: 16px;
 }
 
 #workspace-documents .deal-file-drop[data-dragging] {
@@ -1213,9 +1225,9 @@
 }
 
 /* Documents as picture cards (the default) or compact rows: filed files here and what the client portal shares. */
-.deal-doc-views { display: inline-flex; flex: none; align-self: flex-end; gap: 2px; min-width: 0; margin: 0; padding: 2px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.deal-doc-views { display: inline-flex; flex: none; align-self: flex-end; gap: 2px; min-width: 0; margin: 0; padding: 2px; border: 0; border-radius: var(--radius-2); background: var(--fill); }
 .deal-doc-views > .btn { min-height: 28px; padding-inline: var(--space-3); border: 0; background: none; box-shadow: none; color: var(--fg-2); }
-.deal-doc-views > .btn[aria-pressed="true"] { padding-inline: calc(var(--space-3) - 1px); border: 1px solid var(--ring); background: var(--bg-sheet); color: var(--fg-1); font-weight: var(--font-weight-strong); }
+.deal-doc-views > .btn[aria-pressed="true"] { border: 0; background: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .deal-doc-thumb { --doc-kind: var(--fg-2); display: grid; place-items: center; box-sizing: border-box; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
 .deal-doc-thumb[data-kind="pdf"] { --doc-kind: var(--danger-ink); }
 .deal-doc-thumb[data-kind="sheet"] { --doc-kind: var(--ok-ink); }

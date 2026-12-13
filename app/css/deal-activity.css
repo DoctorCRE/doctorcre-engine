@@ -254,6 +254,7 @@
     grid-area: 1 / 1 / 2 / 3; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain;
     scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1) var(--space-5); container-type: scroll-state;
   }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar > .chip { padding-inline: 10px; }
   /* Cancel the flex gap and cap width so the scroll range stays stable; the cap takes taps itself so a chip partly under it is never chosen by accident. */
   #workspace-activity > .deal-activity > .activity-side > .chip-bar::after {
     content: "›" / ""; position: sticky; inset-inline-end: -2px; z-index: 1; display: none; flex: none; align-self: stretch;

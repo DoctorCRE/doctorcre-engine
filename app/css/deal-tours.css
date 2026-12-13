@@ -59,6 +59,8 @@
   font-weight: var(--font-weight-strong);
   text-align: start;
 }
+#workspace-tours .deal-tour-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+#workspace-tours .deal-tour-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); min-width: 0; }
 #workspace-tours .deal-tour-name { min-width: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); overflow-wrap: anywhere; }
 #workspace-tours .deal-tour-date {
   flex: none;
@@ -66,6 +68,12 @@
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-regular);
   white-space: nowrap;
+}
+#workspace-tours .deal-tour-summary {
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-small);
 }
 #workspace-tours .deal-tour-status {
   flex: none;
@@ -211,10 +219,11 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  #workspace-tours .deal-tour-list > li { padding-block: 2px; }
-  #workspace-tours .deal-tour-list > li > .deal-tour-open { padding: 6px var(--space-1) 6px 0; }
-  #workspace-tours .deal-tour-status { margin-inline-start: var(--space-2); }
-  #workspace-tours .deal-tour-chevron { margin-inline-start: auto; }
+  #workspace-tours .deal-tour-list { max-inline-size: 52rem; }
+  #workspace-tours .deal-tour-list > li { padding-block: 4px; }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open { padding: 8px var(--space-1) 8px 0; }
+  #workspace-tours .deal-tour-status { margin-inline-start: auto; }
+  #workspace-tours .deal-tour-chevron { margin-inline-start: var(--space-2); }
   #workspace-tours > #dealToursContent:has(> .deal-tour-plans) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
   .deal-tour-plans { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   #workspace-tours .deal-tour-plans > .deal-tours-bar { flex: none; flex-wrap: nowrap; min-height: 48px; padding-block: var(--space-1); padding-inline-start: 0; border-block-end: 1px solid var(--line-1); }

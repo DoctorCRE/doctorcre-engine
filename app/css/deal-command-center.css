@@ -43,12 +43,12 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 :is(.dcc-offer, .dcc-phase):is(:hover, :active) { --fg-3: var(--fg-2); }
 .dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring); }
 .dcc-phase[aria-selected="true"] { background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--ring-on-state); --fg-3: var(--fg-2); }
-/* The deal's own phase is tinted and outlined in its phase colour, so it reads at a glance in either theme. */
-.dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 11%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dcc-phase) 32%, var(--bg-sheet)); --fg-3: var(--fg-2); }
+/* The deal's own phase keeps a calm tint when viewing another phase so only the selected tile is boxed. */
+.dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 6%, var(--bg-sheet)); box-shadow: none; --fg-3: var(--fg-2); }
 .dcc-phase[data-state="active"][aria-selected="true"] { background: color-mix(in srgb, var(--dcc-phase) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--dcc-phase); }
 @media (hover: hover) {
   .dcc-phase[aria-selected="true"]:not([data-state="active"]):hover { background: color-mix(in srgb, var(--fg-1) 4%, var(--selected)); }
-  .dcc-phase[data-state="active"]:hover { background: color-mix(in srgb, var(--dcc-phase) 20%, var(--bg-sheet)); }
+  .dcc-phase[data-state="active"]:hover { background: color-mix(in srgb, var(--dcc-phase) 18%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dcc-phase) 40%, var(--bg-sheet)); }
 }
 .dcc-phase[aria-selected="true"]:not([data-state="active"]):active { background: var(--pressed); box-shadow: inset 0 0 0 1.5px var(--ring); }
 .dcc-phase[data-state="active"]:active { background: color-mix(in srgb, var(--dcc-phase) 26%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--dcc-phase) 55%, var(--fg-1)); }
@@ -79,8 +79,10 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-plan > .dcc-track > .dcc-phase[data-state="active"] {
     min-inline-size: max-content;
   }
-  .dcc-plan:has(> .dcc-dates) > .dcc-stand { grid-column: 1; grid-row: 2; padding-inline-end: var(--space-3); border-start-end-radius: 0; border-end-end-radius: 0; }
-  .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: var(--space-3) var(--space-2) 10px 0; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
+  .dcc-plan:has(> .dcc-dates) > .dcc-stand { grid-column: 1; grid-row: 2; padding-inline: 0 var(--space-3); border-start-end-radius: 0; border-end-end-radius: 0; }
+  .dcc-plan > .dcc-panel { padding-inline: 0; }
+  .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: var(--space-3) 0 10px; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
+  aside.dcc-col > .dcc-panel { padding-inline: 0; }
 }
 @media (min-width: 901px) and (max-height: 700px) {
   .dcc { gap: var(--space-1); }
@@ -106,8 +108,13 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
 .dcc-vitals dt { color: var(--fg-3); }
 .dcc-vitals dd { margin: 0; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 /* Labelled shorthand lines; each stays on one line so the screen never grows, and the full text shows on hover. */
+@keyframes dccLineReveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 .dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px var(--space-3); margin: 2px 0 0; line-height: 1.4; }
 .dcc-lines > div { display: contents; }
+.dcc-lines > div > * { animation: dccLineReveal var(--duration-hover) var(--ease-out); }
 .dcc-lines dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: 1.6; white-space: nowrap; }
 .dcc-lines dd { min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-lines ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
@@ -414,7 +421,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-court-copy { display: grid; gap: 2px; overflow: visible; }
   .dcc-court-sep { display: none; }
   .dcc-next dd { white-space: normal; }
-  .dcc-lines dd { white-space: normal; }
+  .dcc-lines dd { font-size: var(--font-size-small); white-space: normal; }
   /* Each step is its title, then who and when beneath it, with room between steps. */
   .dcc-lines li { display: grid; gap: 0; }
   .dcc-lines li + li { margin-block-start: var(--space-2); }
@@ -428,7 +435,7 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn, .dcc-open { min-block-size: 44px; }
   .dcc-way { inline-size: 44px; block-size: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; animation: none !important; } }
 
 .dcc-mail-change { overflow-wrap: anywhere; }
 .dcc-mail-change blockquote { margin: var(--space-3) 0; padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-2); }
