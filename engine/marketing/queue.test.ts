@@ -6,6 +6,7 @@ import type { DatabaseEnv } from "../reader.ts";
 import type { WriterEnv } from "../save.ts";
 import { copyTest } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
+import { runWeeklyDetectorLessons } from "./lessons.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const id = (n: number) =>
@@ -154,11 +155,12 @@ before(async () => {
 		insert into post_quality_check
 			(post_id, text_version, check_kind, provider, attempt, result, score, threshold, word_count, findings)
 		values
-			('${id(20)}', 1, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.9, 0.5, 60, '[]'),
+			('${id(20)}', 1, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.9, 0.5, 60, '[null]'),
 			('${id(20)}', 1, 'ai_writing_detector', 'example-detector', 2, 'passed', 0.2, 0.5, 60, '[]'),
 			('${id(20)}', 2, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.7, 0.5, 52, '[]'),
 			('${id(20)}', 2, 'writing_lint', 'example-lint', 1, 'passed', null, null, 52, '[]'),
-			('${id(20)}', 2, 'writing_lint', 'example-lint', 2, 'flagged', 0.8, 0.5, 52, '["Example finding"]'),
+			('${id(20)}', 2, 'writing_lint', 'example-lint', 2, 'flagged', 0.8, 0.5, 52,
+				'["Long setup",{"pattern":"Generic opener","span":"An example."}]'),
 			('${id(20)}', 1, 'compliance_firewall', 'example-firewall', 1, 'passed', null, null, 60, '[]'),
 			('${id(21)}', 1, 'ai_writing_detector', 'example-detector', 1, 'flagged', 0.9, 0.5, 60, '[]'),
 			('${id(22)}', 1, 'ai_writing_detector', 'example-detector', 1, 'not_scored_short', null, null, 32, '[]'),
@@ -209,6 +211,29 @@ before(async () => {
 	`);
 });
 after(cleanup);
+
+test("weekly lessons surface malformed findings on earlier flagged attempts", async () => {
+	await assert.rejects(
+		runWeeklyDetectorLessons(
+			connectionString,
+			new Date("2025-03-10T05:00:00Z"),
+		),
+		z.ZodError,
+	);
+});
+
+test("the database rejects non-array findings even outside intake", async () => {
+	for (const findings of ['{"pattern":"Long setup"}', "null"]) {
+		await assert.rejects(
+			db.query(
+				`insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, findings)
+				values ($1, 1, 'writing_lint', 'example-lint', 3, 'passed', $2)`,
+				[id(20), findings],
+			),
+			{ constraint: "post_quality_check_findings_array" },
+		);
+	}
+});
 
 test("the queue requires partner access and a Monday calendar date", async () => {
 	assert.equal(
@@ -443,7 +468,10 @@ test("a queue entry expands the latest text, checks, media, template and idea", 
 				score: 0.8,
 				threshold: 0.5,
 				word_count: 52,
-				findings: ["Example finding"],
+				findings: [
+					"Long setup",
+					{ pattern: "Generic opener", span: "An example." },
+				],
 			},
 		],
 	});
