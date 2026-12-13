@@ -593,19 +593,18 @@ function optionDoubts({ read, saved }: Draft): Spot[] {
 		optionFields.flatMap((field) => {
 			const reading = option[field];
 			if (reading.status !== "contradictory") return [];
-			return reading.values.map((one) => {
-				const page = pageOf({ status: "found", ...one });
-				return {
+			return reading.values.flatMap(({ value, citations }) =>
+				[...new Set(citations.map(({ page }) => page + 1))].map((page) => ({
 					value: optionText({
 						kind: null,
 						notice_on: null,
 						terms: null,
-						[field]: one.value,
+						[field]: value,
 					}),
 					source: `${read.label}, page ${page}`,
 					page,
-				};
-			});
+				})),
+			);
 		}),
 	);
 	return [...read.problems].some((problem) =>
@@ -622,7 +621,7 @@ function optionDoubts({ read, saved }: Draft): Spot[] {
 		: conflicts;
 }
 
-// Once the draft has option readings, no page recital settles a promise: doubtful readings stay open, a promised kind they lack is a change, and any detail beyond the kinds stays open beside the drafted options unless their terms state it.
+// Once a promise names a kind the reader extracts and the draft has option readings, no page recital settles it: doubtful readings stay open, a promised kind they lack is a change, and any detail beyond the kinds stays open beside the drafted options unless their terms state it.
 function compareOptionKinds(
 	draft: Draft,
 	agreed: Agreed,
@@ -639,10 +638,8 @@ function compareOptionKinds(
 		({ seen }) => seen.kind !== null,
 	);
 	const doubts = optionDoubts(draft);
-	if (!known.length && !doubts.length) return false;
-	const carried = kinds.size
-		? known.filter(({ seen }) => kinds.has(seen.kind ?? ""))
-		: known;
+	if (!kinds.size || (!known.length && !doubts.length)) return false;
+	const carried = known.filter(({ seen }) => kinds.has(seen.kind ?? ""));
 	const open = (spots: Spot[]) =>
 		findings.gaps.push({
 			noun: "options",
@@ -668,8 +665,7 @@ function compareOptionKinds(
 		!promised.every((sentence) =>
 			carried.some(({ seen }) => seen.terms && states(seen.terms, sentence)),
 		) &&
-		(!kinds.size ||
-			!promised.every(namesOnlyKinds) ||
+		(!promised.every(namesOnlyKinds) ||
 			carried.some(
 				({ seen }) => seen.notice_on !== null || seen.terms !== null,
 			))

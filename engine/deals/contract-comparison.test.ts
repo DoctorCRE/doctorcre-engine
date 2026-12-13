@@ -979,3 +979,69 @@ test("conflicting or rejected option readings keep an option promise open beside
 		'Options: Accepted offer round 1: "Tenant has one renewal option." Draft: Example lease redline version 2: an option reading could not be used. Does the draft carry this?',
 	]);
 });
+
+test("a right the option reader never extracts is compared by its wording beside unrelated options", () => {
+	const review = compareContract(
+		facts({
+			offer: {
+				round: 1,
+				terms: {},
+				other_terms: "Tenant has a right of first refusal for ten days.",
+			},
+			file: file("complete", [
+				"Tenant has a right of first refusal for five days.",
+				"Option 1 kind: renewal",
+			]),
+		}),
+	);
+	const quoted =
+		'Example lease redline version 2, page 1: "Tenant has a right of first refusal for five days."';
+	assert.partialDeepStrictEqual(review?.findings, [
+		{ clause: "options", kind: "change", page: 1 },
+	]);
+	assert.ok(review?.findings[0]?.draft_citation.startsWith(quoted));
+	assert.ok(review?.transmittal.body.includes(quoted));
+});
+
+test("a conflicting option value cites every page it appears on", () => {
+	const pages = [
+		"Tenant has one renewal option.",
+		"Option rights: expansion.",
+		"Option rights restated: expansion.",
+	];
+	const reading = (page: number, word: string) => {
+		const start = (pages[page] ?? "").indexOf(word);
+		return {
+			field: "option_kind" as const,
+			value: word,
+			option_number: 1,
+			method: "structured_extraction" as const,
+			page,
+			start,
+			end: start + word.length,
+		};
+	};
+	const review = compareContract(
+		facts({
+			offer: {
+				round: 1,
+				terms: {},
+				other_terms: "Tenant has one renewal option.",
+			},
+			file: file("complete", pages, [
+				groundLeaseReadings(pages, [
+					reading(0, "renewal"),
+					reading(1, "expansion"),
+					reading(2, "expansion"),
+				]),
+			]),
+		}),
+	);
+	const all =
+		"Example lease redline version 2, page 1: renewal; Example lease redline version 2, page 2: expansion; Example lease redline version 2, page 3: expansion";
+	assert.deepEqual(review?.findings, []);
+	assert.deepEqual(review?.questions, [
+		`Options: Accepted offer round 1: "Tenant has one renewal option." Draft: ${all}. Does the draft carry this?`,
+	]);
+	assert.ok(review?.transmittal.body.includes(all));
+});
