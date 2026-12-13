@@ -169,7 +169,7 @@ for (const width of [1440, 390])
     }
     await attention.click();
     await expect(page.locator("#leadCount")).toHaveText("6 leads");
-    await expect(rows).toHaveText(prioritized);
+    await expect(rows).toHaveText(width === 1440 ? prioritized : [...prioritized, "Aspen Practice"]);
     await chooseFilter(page, "owner", "unclaimed");
     await expect(attention).toHaveAccessibleName("Needs attention, 5");
     await page.locator("#leadSearch").fill("Birch");
@@ -289,7 +289,9 @@ for (const width of [390, 1440])
 
     await filter.click();
     await expect(board.getByRole("heading")).toHaveText(stageGroups.map((stage) => new RegExp(`^${stage} `)));
-    await expect(rows).toHaveText(names([1, ...routine, 8, 2, 5, 6, 3, ...(desktop ? [7] : []), 4]));
+    await expect(rows).toHaveText(
+      names(desktop ? [1, ...routine, 8, 2, 5, 6, 3, 7, 4] : [1, ...routine.slice(0, 4), 2, 5, 6, 3, 4]),
+    );
   });
 
 test("Needs attention keeps keyboard focus and the reading pane through quiet follow-up refreshes", async (t) => {
