@@ -716,6 +716,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
               status: action === 'edit' ? 'pending' : 'approved' };
           }
           return Response.json({
+            managed_sender: { state: 'ready', sender: 'reply@example.test' },
             ...state.draft, to: 'sender@example.test', cc: 'partner@example.test', attachments: [],
             source_activity: mailSource, thread: mailThread,
           });
