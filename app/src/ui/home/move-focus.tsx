@@ -120,11 +120,7 @@ function MoveDoc({
           maxLength={4000}
           onChange={(event) => setQuestion(event.currentTarget.value)}
         />
-        <button
-          className="v2-btn v2-btn--secondary"
-          type="submit"
-          disabled={!question.trim() || answer.isPending}
-        >
+        <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || answer.isPending}>
           {answer.isPending ? "Sending…" : "Send"}
         </button>
       </div>
