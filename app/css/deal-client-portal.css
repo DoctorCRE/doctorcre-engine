@@ -53,20 +53,23 @@ deal-client-portal-access > .deal-client-portal { display: flex; flex-wrap: wrap
 /* Room for the longest label, so Copied does not move the preview controls. */
 .deal-client-portal-line [data-copy-client-link] { min-width: calc(16ch + 2 * var(--space-4)); }
 .deal-client-portal-line::after {
-  content: "";
+  content: "›" / "";
   position: sticky;
   right: calc(-1 * var(--space-1));
   z-index: 1;
   display: none;
   flex: none;
   align-self: stretch;
-  width: var(--space-4);
-  margin-inline-start: calc(-1 * var(--space-4) - var(--space-2));
-  border-inline-end: 1px solid var(--fg-3);
+  place-items: center;
+  width: var(--space-5);
+  margin-inline-start: calc(-1 * var(--space-5) - var(--space-2));
   background: var(--portal-ground);
+  color: var(--fg-3);
+  font-size: var(--font-size-body);
+  pointer-events: none;
 }
 @container scroll-state(scrollable: inline-end) {
-  .deal-client-portal-line::after { display: block; }
+  .deal-client-portal-line::after { display: grid; }
 }
 deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, [role="status"]) { flex: 1 1 14rem; min-width: 0; padding-inline: var(--space-1); }
 
@@ -189,6 +192,9 @@ deal-client-portal-website-parity .btn { justify-self: start; }
 #workspace-client-portal label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch); }
 :root #recordPanel #workspace-client-portal input[type="checkbox"] {
   appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
   flex: none;
   inline-size: 1.25rem;
   block-size: 1.25rem;
@@ -200,7 +206,24 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   background: var(--bg-sheet);
   cursor: pointer;
 }
-:root #recordPanel #workspace-client-portal input[type="checkbox"]:checked { border-color: var(--fg-1); background: var(--fg-1); box-shadow: inset 0 0 0 3px var(--bg-sheet); }
+:root #recordPanel #workspace-client-portal input[type="checkbox"]:checked { border-color: var(--fg-1); background: var(--fg-1); }
+:root #recordPanel #workspace-client-portal input[type="checkbox"]:checked::after {
+  content: "";
+  inline-size: 0.34rem;
+  block-size: 0.62rem;
+  margin-block-end: 0.12rem;
+  border: solid var(--bg-sheet);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+#workspace-client-portal .deal-client-portal-upload-status {
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-round);
+  background: var(--fill);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+}
 #workspace-client-portal .btn:not(.btn-quiet, .btn-primary) { border-color: var(--portal-edge); }
 #workspace-client-portal .btn-primary { border-color: var(--accent-ink); }
 #workspace-client-portal :is(:focus-visible, input[type="date"]:focus-within) { outline: 2px solid var(--focus); outline-offset: 2px; }

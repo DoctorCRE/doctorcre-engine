@@ -190,10 +190,10 @@
 /* The deal's plan opens on its steps: the filters and zoom sit under the chart (flows B3). */
 #workspace-plan .timeline-tools { order: 1; }
 /* A phone keeps the plan filters on one sideways-scrolling row. */
-#workspace-plan .deal-plan-mobile .timeline-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.deal-plan-mobile .timeline-filters > * { flex: none; }
+#workspace-plan .deal-plan-mobile .timeline-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1) var(--space-5); }
+.deal-plan-mobile .timeline-filters > * { flex: none; scroll-snap-align: start; }
 .deal-plan-mobile .timeline-filters fieldset { flex-wrap: nowrap; }
-.deal-plan-mobile .timeline-search { inline-size: 9rem; }
+.deal-plan-mobile .timeline-search { inline-size: 9.75rem; }
 #workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); }
 #workspace-plan .timeline-zoom { flex: none; }
 .timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
@@ -454,8 +454,11 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .deal-plan-list button { width: auto; min-height: 28px; padding-inline: var(--space-2); border: 1px solid var(--line-2); border-radius: var(--radius-round); white-space: nowrap; }
 #workspace-plan .deal-plan-list button span { flex: none; overflow: visible; }
 /* The corner names what the chart holds and keys its two bar styles. */
-#workspace-plan .deal-plan-count { display: grid; gap: 2px; }
-#workspace-plan .deal-plan-legend { display: flex; gap: var(--space-3); white-space: nowrap; }
+#workspace-plan .deal-plan-count { display: grid; gap: 2px; padding-inline-end: var(--space-2); }
+#workspace-plan .deal-plan-legend { display: flex; gap: var(--space-2); white-space: nowrap; }
+#workspace-plan .deal-plan-legend > span::before { width: 14px; margin-right: 4px; }
+#workspace-plan .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; margin-inline: 2px 5px; }
+#workspace-plan .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
 #workspace-plan > .deal-plan > .deal-plan-chart { grid-area: 1 / 1; border-radius: 0; }
 .deal-plan-tools { grid-area: 2 / 1 / 3 / -1; min-width: 0; }
 /* A forecast gap is named above the chart it explains. */
@@ -484,23 +487,26 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-tools button { padding-inline: var(--space-2); }
 .deal-plan-item[data-parent] > :is(button, .deal-plan-item-meta) { margin-inline-start: var(--space-3); width: auto; }
 #workspace-plan .timeline-tools > :not(.timeline-filters) { flex: none; }
-/* A hairline fold marks filters past the row's edge, as on the deal's tab strip. */
+/* An opaque sheet-backed chevron marks filters or milestones past the row's edge, matching Activity and the deal tabs. */
 #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list) { container-type: scroll-state; }
 #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list)::after {
-  content: "";
+  content: "›" / "";
   position: sticky;
-  right: 0;
+  inset-inline-end: 0;
   z-index: 1;
   display: none;
   flex: none;
   align-self: stretch;
-  width: var(--space-4);
-  margin-inline-start: calc(-1 * var(--space-4));
-  border-inline-end: 1px solid var(--fg-3);
-  background: var(--bg-sheet);
+  place-items: center;
+  inline-size: var(--space-5);
+  margin-inline-start: calc(-1 * var(--space-5));
+  background-color: var(--bg-sheet);
+  color: var(--fg-3);
+  font-size: var(--font-size-body);
+  pointer-events: none;
 }
 @container scroll-state(scrollable: inline-end) {
-  #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list)::after { display: block; }
+  #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list)::after { display: grid; }
 }
 #workspace-plan .timeline-search { inline-size: 8rem; }
 /* A bar's name stays readable beside the list column while the bar runs on under it. */
@@ -584,7 +590,9 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar-fill { background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); }
 #workspace-plan .timeline-bar:is([data-mark="todo-expected"], [data-mark="step-undated"]) { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
 #workspace-plan .timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--danger-ink); }
-#workspace-plan .timeline-phase-bar { top: 14px; height: 6px; background: none; border: 1px dashed var(--edge); }
-#workspace-plan .timeline-phase-spent { background: var(--edge); }
+#workspace-plan .timeline-phase-bar { top: 14px; height: 6px; background: color-mix(in oklab, var(--tone) 12%, var(--bg-sheet)); border: 1px dashed var(--edge); }
+#workspace-plan .timeline-phase-bar[data-recorded="full"] { border: 0; background: var(--edge); }
+#workspace-plan .timeline-phase-spent { inset-block: -1px; left: -1px; border-radius: var(--radius-1) 0 0 var(--radius-1); background: var(--edge); }
+#workspace-plan .timeline-phase-bar[data-recorded="full"] > .timeline-phase-spent { inset: 0; border-radius: var(--radius-1); }
 /* The filter and Typical lengths fields' edges hold 3:1 in every theme; the shell's hairline would not. */
 :root #recordPanel #workspace-plan :is(.timeline-filters, .deal-plan-details) input { border: 1px solid var(--ring); }

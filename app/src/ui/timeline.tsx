@@ -560,8 +560,9 @@ function PhaseBar({ bar, start, now, px }: { bar: TimelinePhaseBar; start: numbe
   const startDay = dayOf(bar.start);
   const { left, width } = spanBox(startDay, dayOf(bar.end), start, px);
   const spent = spentWidth(startDay, width, now, px);
+  const recorded = spent >= width ? "full" : spent > 0 ? "partial" : undefined;
   return (
-    <span className="timeline-phase-bar" data-phase={bar.phase} style={{ left, width }}>
+    <span className="timeline-phase-bar" data-phase={bar.phase} data-recorded={recorded} style={{ left, width }}>
       {spent > 0 && <i className="timeline-phase-spent" style={{ width: spent }} />}
       {spent < width && <i className="timeline-continuation" aria-hidden="true" />}
     </span>

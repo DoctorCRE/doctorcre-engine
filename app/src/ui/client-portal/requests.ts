@@ -104,10 +104,19 @@ function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
   );
 }
 
+function uploadDateLabel(createdAt: string) {
+  const day = createdAt.slice(0, 10);
+  const parsed = new Date(`${day}T12:00:00Z`);
+  return Number.isFinite(parsed.getTime())
+    ? parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+    : day;
+}
+
 function uploadRow(
   base: string,
   upload: z.infer<typeof requests>["requests"][number]["uploads"][number],
   requestNote: string | null,
+  requestState: string,
 ) {
   const review =
     upload.state === "in_review"
@@ -125,13 +134,14 @@ function uploadRow(
       : "";
   const distinctNote =
     upload.review_note && upload.review_note.trim() !== (requestNote ?? "").trim() ? upload.review_note : null;
+  const distinctStatus = upload.state !== requestState ? requestStatus(upload.state) : null;
   return el(
     "div",
     {},
     "\n            ",
-    el("a", { href: `${base}/${upload.id}/file` }, `Download upload from ${upload.created_at.slice(0, 10)}`),
+    el("a", { href: `${base}/${upload.id}/file` }, `Download file · ${uploadDateLabel(upload.created_at)}`),
     "\n            ",
-    el("span", {}, requestStatus(upload.state)),
+    distinctStatus ? el("span", { class: "deal-client-portal-upload-status" }, distinctStatus) : "",
     "\n            ",
     distinctNote ? el("p", {}, distinctNote) : "",
     "\n            ",
@@ -151,7 +161,7 @@ function requestRow(base: string, request: z.infer<typeof requests>["requests"][
     "\n          ",
     review_note ? el("p", {}, review_note) : "",
     "\n          ",
-    ...uploads.map((upload) => uploadRow(base, upload, review_note)),
+    ...uploads.map((upload) => uploadRow(base, upload, review_note, state)),
     "\n        ",
   );
 }

@@ -67,7 +67,7 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
       "div",
       { class: "deal-client-portal-pane", ...managed },
       site,
-      el("deal-client-portal-website-parity", subject),
+      el("deal-client-portal-website-parity", { ...subject, "data-has-website": source ? "true" : "false" }),
       el("deal-client-portal-sharing", subject),
       slot("dealPortalWebsiteSkill"),
     ),

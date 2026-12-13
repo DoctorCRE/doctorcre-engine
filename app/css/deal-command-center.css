@@ -370,6 +370,9 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-phase-sep { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dcc-date { padding-inline: var(--space-2); }
   .dcc-stand, .dcc-playbook { padding-block: 0; }
+  .dcc-plan { gap: var(--space-2); }
+  .dcc-track { gap: 4px; }
+  .dcc-phase { padding-block: 4px; }
   .dcc-stand-head { row-gap: var(--space-1); }
   .dcc-dates { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
   .dcc-date { inline-size: auto; }
@@ -378,6 +381,14 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   .dcc-offers { grid-template-columns: minmax(0, 1fr); }
   .dcc-popover { min-width: min(320px, calc(100vw - 32px)); }
   .dcc-panel-head { flex-wrap: wrap; row-gap: 2px; }
+  .dcc .dcc-playbook > .dcc-panel-head { flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px var(--space-2); margin-block-end: var(--space-1); }
+  .dcc .dcc-playbook > .dcc-panel-head > .dcc-caption { display: inline-flex; align-items: center; flex: none; white-space: nowrap; }
+  .dcc .dcc-playbook .dcc-meter { width: 40px; margin-inline-start: 6px; }
+  /* Lead mobile playbook with the active step so an overdue action is visible above the fold before completed history. */
+  .dcc-playbook .dcc-steps { display: flex; flex-direction: column; }
+  .dcc-playbook .dcc-steps > li[data-state="active"] { order: 0; }
+  .dcc-playbook .dcc-steps > li:has(> .dcc-step-summary) { order: 1; border-block-start: 1px solid var(--line-1); }
+  .dcc-playbook .dcc-steps > li:not([data-state="active"]):not(:has(> .dcc-step-summary)) { order: 2; }
   .dcc-empty-tabs { flex: 1 1 100%; flex-wrap: wrap; margin-inline-start: 0; }
   :is(.dcc-link, .dcc-back) { white-space: nowrap; }
   .dcc-step[data-state="active"] { grid-template-columns: 20px minmax(0, 1fr); }

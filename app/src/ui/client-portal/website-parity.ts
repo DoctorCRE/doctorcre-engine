@@ -66,7 +66,12 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
     if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) return;
     const endpoint = `websites/${revision}`;
     const draft = draftSchema.parse(await portalRequest(deal, endpoint));
-    const button = el("button", { class: "btn", type: "button", "data-website-matches": "" }, "Matches");
+    const hasWebsite = host.dataset.hasWebsite === "true";
+    const button = el(
+      "button",
+      { class: "btn", type: "button", "data-website-matches": "" },
+      "Confirm match and publish",
+    );
     const status = el("p", { role: "status" });
     const section = el(
       "section",
@@ -77,7 +82,9 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
       el(
         "p",
         {},
-        "Compare this revision with the legacy website above. Choose Matches to publish it in the client portal.",
+        hasWebsite
+          ? "Compare this revision with the legacy website above, then confirm it matches to publish in the client portal."
+          : "Review this imported revision before publishing it in the client portal.",
       ),
       "\n      ",
       reviewProperty(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`),
@@ -107,6 +114,7 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
 
 defineSection("deal-client-portal-website-parity", (host, deal) => void mountWebsiteParity(host, deal));
 
-export function websiteParitySection({ deal }: ClientPortalView) {
-  return `<deal-client-portal-website-parity data-deal="${esc(deal)}"></deal-client-portal-website-parity>`;
+export function websiteParitySection({ deal, url }: ClientPortalView) {
+  const hasWebsite = typeof url === "string" && /^https:\/\/[^/]/i.test(url);
+  return `<deal-client-portal-website-parity data-deal="${esc(deal)}" data-has-website="${hasWebsite ? "true" : "false"}"></deal-client-portal-website-parity>`;
 }

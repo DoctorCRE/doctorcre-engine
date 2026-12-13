@@ -945,11 +945,11 @@
   }
 
   #workspace-documents .deal-file-drop {
-    padding: var(--space-4) var(--space-3);
+    padding: var(--space-3);
   }
 
   #workspace-documents > #deal-document-upload {
-    margin-block-start: var(--space-3);
+    margin-block-start: var(--space-2);
   }
 
   #workspace-documents .deal-document-text:has(.clause-viewer) .dialog-body {
@@ -1177,8 +1177,27 @@
 .deal-document-list[data-document-view="grid"] h3 a:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-document-list[data-document-view="grid"] > li > :is(button, details) { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; white-space: normal; text-align: start; }
 @media (hover: hover) { .deal-document-list[data-document-view="grid"] > li:hover { background: var(--bg-raised); } .deal-document-list[data-document-view="grid"] > li:hover .deal-doc-thumb { box-shadow: inset 0 0 0 1px var(--ring); } }
-#workspace-documents .deal-document-list[data-document-view="grid"] { padding: 0 var(--space-3) var(--space-2); }
+#workspace-documents .deal-document-list[data-document-view="grid"] { padding: 0 var(--space-3) var(--space-2); align-items: stretch; }
 #workspace-documents .deal-document-list[data-document-view="grid"] > li { padding: var(--space-2); border-block-end: 0; }
+#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > h3 { flex: 1 0 auto; }
+#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > button { margin-block-start: var(--space-1); }
+.deal-doc-meta-date,
+.deal-doc-meta-time {
+  white-space: nowrap;
+}
+@media (width < 1024px) {
+  #workspace-documents .deal-document-list[data-document-view="grid"] {
+    padding-inline: 0;
+    column-gap: var(--space-2);
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li {
+    padding: var(--space-1);
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] .deal-doc-meta {
+    display: grid;
+    gap: 1px;
+  }
+}
 /* The view choice sits in the Documents heading beside Refresh, so the first file stays as high as before. */
 #workspace-documents > .workspace-tab-heading > .deal-doc-views { align-self: center; margin-inline-start: auto; }
 #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: var(--space-2); }

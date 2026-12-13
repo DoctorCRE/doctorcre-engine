@@ -257,13 +257,16 @@ export function mountDealTours(
                         <li key={tour.id}>
                           <button
                             type="button"
-                            className="btn btn-quiet"
+                            className="btn btn-quiet deal-tour-open"
                             data-open-tour={tour.id}
                             onClick={() => void open(tour.id)}
                           >
-                            {tour.name}
+                            <span className="deal-tour-name">{tour.name}</span>
+                            <span className="deal-tour-status">{tour.status}</span>
+                            <span className="deal-tour-chevron" aria-hidden="true">
+                              ›
+                            </span>
                           </button>
-                          <span>{tour.status}</span>
                         </li>
                       ))}
                     </ul>
