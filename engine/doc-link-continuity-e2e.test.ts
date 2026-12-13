@@ -50,6 +50,11 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 		context: ref,
 	});
 
+	await db.query(
+		"update doc_turn set created_at = '2026-03-09T04:30Z' where conversation_id = $1",
+		[conversation_id],
+	);
+
 	await using temp = await mkdtempDisposable(join(process.cwd(), ".scratch."));
 	const codexHome = join(temp.path, "codex");
 	const claudeBin = join(temp.path, "fake-doc-claude.ts");
@@ -321,6 +326,11 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 				["answered", 204],
 			]);
 			assert.equal(first.claim.mode, "fresh");
+			assert.equal(first.events[1]?.input.calendar?.asked_on, "2026-03-08");
+			assert.match(
+				first.events[1]?.input.calendar?.today,
+				/^\d{4}-\d{2}-\d{2}$/,
+			);
 			assert.deepEqual(first.events[1]?.input.history, []);
 			assert.equal(first.events[1]?.input.working_state, null);
 			const [claudePointer] = await nativeRows(conversation_id);
@@ -353,6 +363,10 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 				`deal:${ref.id}`,
 				`knowledge:${itemId}`,
 			]);
+			assert.deepEqual(
+				second.events[1]?.input.stale_refs,
+				second.claim.stale_refs,
+			);
 			assert.deepEqual(second.events[1]?.input.delta_turns, []);
 			assert.equal(
 				Object.hasOwn(second.events[1]?.input ?? {}, "fallback_history"),

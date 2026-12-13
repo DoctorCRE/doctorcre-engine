@@ -1,4 +1,10 @@
-import { dayLabel, esc, fields, list, portalPath, text, viewerOf } from "./home.ts";
+import { dayLabel, esc, fields, list, text, viewerOf } from "./home.ts";
+
+const sentTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  hour: "numeric",
+  minute: "2-digit",
+});
 
 export const messageSendFailed = "Couldn't send. Your message is still here. Try again.";
 
@@ -7,7 +13,7 @@ export function messageForm(action: string, composer: Record<string, unknown>, b
   <input type="hidden" name="csrf" value="${esc(composer.csrf)}">
   <input type="hidden" name="idempotency_key" value="${esc(composer.idempotency_key)}">
   <label for="portal-message-body">Message your broker</label>
-  <textarea id="portal-message-body" name="body" rows="4" required>
+  <textarea id="portal-message-body" name="body" rows="3" required>
 ${esc(body)}</textarea>
   <button class="portal-primary" type="submit">Send message</button>
   <p role="status">${esc(status)}</p>
@@ -20,26 +26,49 @@ export function messagesSection(data: unknown): string {
   const page = fields(data);
   const deal = fields(page.deal);
   const id = text(deal.id);
+  const unread = typeof page.unread === "number" ? page.unread : null;
   const lastSeen = Date.parse(text(page.last_seen_at));
-  const items = list(page.messages)
+  const messages = list(page.messages);
+  // Preview can read the contact's unread count without opening or changing their seen marker.
+  const incoming = messages.filter(
+    (message) => message.author_kind === "broker" || text(message.author) !== viewer.name,
+  );
+  const recent = new Set(
+    unread === null
+      ? incoming.filter((message) => Date.parse(text(message.sent_at)) > lastSeen)
+      : unread > 0
+        ? incoming.slice(-unread)
+        : [],
+  );
+  const items = messages
     .map((message) => {
       const broker = message.author_kind === "broker";
-      const fresh =
-        !Number.isNaN(lastSeen) &&
-        Date.parse(text(message.sent_at)) > lastSeen &&
-        (broker || text(message.author) !== viewer.name);
+      const fresh = recent.has(message);
       const body = esc(message.body).replace(/\n/g, "<br>");
-      return `<li><p><strong>${esc(message.author)}</strong> · ${broker ? "Broker" : "Client"} · ${esc(dayLabel(message.sent_at))}${fresh ? " · <strong>New</strong>" : ""}</p><p>${body}</p></li>`;
+      const sent = Date.parse(text(message.sent_at));
+      const timestamp = Number.isFinite(sent)
+        ? `<time datetime="${esc(message.sent_at)}">${dayLabel(message.sent_at)} at ${sentTime.format(sent)}</time>`
+        : "";
+      return `<li class="${broker ? "broker" : "client"}"><p><strong>${esc(message.author)}</strong> · ${broker ? "Broker" : "Client"}${fresh ? " · <strong>New</strong>" : ""}${timestamp}</p><p>${body}</p></li>`;
     })
     .join("");
   const composer = fields(page.composer);
-  const form = text(composer.csrf)
-    ? messageForm(`/deals/${id}/messages`, composer)
-    : `<p>${viewer.preview ? "Preview is read only" : "This deal is closed. Messages are read only."}</p>`;
-  return `<p><a href="${esc(portalPath(viewer, `/deals/${id}`))}">Back to ${esc(deal.name)}</a></p>
-<h1>Messages</h1>
-<div id="portal-message-thread">${items ? `<ol class="portal-thread">${items}</ol>` : "<p>No messages yet.</p>"}</div>
-${form}`;
+  const form =
+    !viewer.preview && text(composer.csrf)
+      ? messageForm(`/deals/${id}/messages`, composer)
+      : `<div class="portal-panel preview-composer">
+          <strong>Message your broker</strong>
+          <div class="muted">${viewer.preview ? "Preview is read only" : "This deal is closed. Messages are read only."}</div>
+          <button class="portal-primary" type="button" disabled>Send message</button>
+        </div>`;
+  return `<h1>Messages</h1>
+<section class="portal-conversation">
+  <div id="portal-message-thread">
+    ${unread && unread > 0 ? `<p class="portal-badge">${unread} new</p>` : ""}
+    ${items ? `<ol class="portal-thread">${items}</ol>` : '<p class="empty-state">No messages yet.</p>'}
+  </div>
+  ${form}
+</section>`;
 }
 
 export function mountMessageComposer() {
@@ -72,6 +101,7 @@ export function mountMessageComposer() {
       const thread = page.getElementById("portal-message-thread");
       if (!thread) throw new Error("Message thread unavailable");
       document.getElementById(thread.id)?.replaceWith(thread);
+      thread.querySelector("li:last-child")?.scrollIntoView?.({ block: "nearest" });
       body.value = "";
       key.value = crypto.randomUUID();
       status.textContent = "Sent";

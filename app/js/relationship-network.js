@@ -213,16 +213,20 @@ export function mountRelationshipNetwork({
     if (!opener || opener.element.isConnected) return opener?.element;
     return [...(document.getElementById(opener.surface)?.querySelectorAll("[data-node]") ?? [])].find((node) => node.dataset.node === opener.node);
   };
+  const mapNetwork = () => peopleNetwork(filterNetwork(snapshot, currentFilters));
+  const defaultCentre = () => (!focus && snapshot && view !== "teams" ? egoLens(mapNetwork(), null)?.centre ?? null : null);
+  const shownId = () => focus ?? (phone.matches ? null : defaultCentre()?.id ?? null);
   const focusedRecord = () => {
-    const node = snapshot?.nodes.find((n) => n.id === focus);
+    const id = shownId();
+    const node = id ? snapshot?.nodes.find((n) => n.id === id) : null;
     return node ? recordView(snapshot, node) : null;
   };
   const showDetail = () => {
     const record = focusedRecord();
-    if (record) detail.show(record, focus, { touch: phone.matches });
+    if (record) detail.show(record, shownId(), { touch: phone.matches });
+    else detail.close();
   };
   const collapseSides = () => { expanded = { in: false, out: false }; };
-  const mapNetwork = () => peopleNetwork(filterNetwork(snapshot, currentFilters));
   const chosenDeal = (deals) => deals.find((deal) => deal.id === teamDealId) ?? deals[0] ?? null;
   const redrawWires = () => {
     const grid = canvas.querySelector(".rel-lens-grid, .rel-camps");
@@ -378,6 +382,15 @@ export function mountRelationshipNetwork({
           ))))
       : empty("No offered introductions"));
   };
+  const paintCentreControl = (teams) => {
+    const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;
+    const centre = snapshot?.nodes.find((n) => n.id === focus);
+    const fallback = teams || centre ? null : defaultCentre();
+    $("networkCentre").querySelector(".rel-centre-label").textContent = teams ? "Deal" : "Centered on";
+    $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : (centre ?? fallback)?.name ?? "Most connected";
+    $("networkCentreHint").hidden = teams || Boolean(centre) || !fallback;
+    $("networkCentre").disabled = !snapshot || (teams && !deal);
+  };
   const paintChrome = () => {
     const tabs = [...$("networkViews").querySelectorAll("[data-view]")];
     for (const tab of tabs) {
@@ -390,12 +403,7 @@ export function mountRelationshipNetwork({
     const chosenTab = tabs.find((tab) => tab.dataset.view === view);
     if (DRAWN_VIEWS.has(view)) $("mapView").setAttribute("aria-labelledby", chosenTab.id);
     $("networkHeading").textContent = view === "teams" ? "Deal team" : "Relationship map";
-    const teams = view === "teams";
-    const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;
-    const centre = snapshot?.nodes.find((n) => n.id === focus);
-    $("networkCentre").querySelector(".rel-centre-label").textContent = teams ? "Deal" : "Centered on";
-    $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : centre?.name ?? "Most connected";
-    $("networkCentre").disabled = !snapshot || (teams && !deal);
+    paintCentreControl(view === "teams");
     const chips = [
       ["q", currentFilters.q && `“${currentFilters.q}”`],
       ["kind", currentFilters.kind && GROUP_LABELS[currentFilters.kind]],
@@ -407,7 +415,7 @@ export function mountRelationshipNetwork({
       el("button", { type: "button", "data-clear": key, "aria-label": `Remove ${label}` }, icon("close")))));
     const toggle = $("networkPaneToggle");
     toggle.setAttribute("aria-expanded", String(detail.open));
-    toggle.disabled = !snapshot || !focus;
+    toggle.disabled = !snapshot || !focusedRecord();
   };
   const paintNetwork = () => {
     paintChrome();
@@ -441,6 +449,7 @@ export function mountRelationshipNetwork({
   const render = () => {
     const restoreFocus = preserveRelationshipFocus(document.activeElement);
     paintNetwork();
+    if (!focus && detail.open) showDetail();
     restoreFocus();
   };
   const paintOwners = () => {

@@ -5,6 +5,7 @@ import { docChildStorage, expireDocChildren } from "./doc-child-jobs.ts";
 import { judgmentTask } from "./doc-judgment-prompt.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import {
+	correctableDocAnswerErrors,
 	docLinkPromptBoundary,
 	docPrompt,
 	withDocPublication,
@@ -53,7 +54,9 @@ type BackupConfig = {
 	live: LiveChannelBinding | undefined;
 	templateBindings: TemplateBindings | undefined;
 };
-const backupPrompt = docPrompt.replace("The JSON on stdin", "The input JSON");
+const backupPrompt = `${docPrompt}
+
+The backup runner has four tool rounds. Group independent reads in a round, keep dependent calls in order and leave room for validation. Use only the tools listed for this turn. If a needed tool is absent, state what you could verify and what remains unavailable.`;
 const noTemplateStorage = `The backup runner cannot fill Word or Excel templates because it has no template storage. Tell the partner when they ask for a filled Word document or Excel workbook.`;
 type Correction = (
 	| { fields: string[] }
@@ -95,8 +98,10 @@ async function answerTurn(
 	{
 		claim_id,
 		turn,
+		calendar,
 		history,
 		working_state,
+		stale_refs,
 		preference_details: preferences,
 		standing_guidance,
 		ontology_publication,
@@ -153,8 +158,10 @@ async function answerTurn(
 					role: "user",
 					content: JSON.stringify({
 						turn,
+						calendar,
 						history,
 						working_state,
+						...(stale_refs?.length && { stale_refs }),
 						preferences,
 						...(standing_guidance?.length && { standing_guidance }),
 						correction,
@@ -211,6 +218,11 @@ async function answerTurn(
 			)
 				return false;
 			if (correction) break;
+			if (
+				status instanceof DocAnswerRefusal &&
+				!correctableDocAnswerErrors.some((error) => error === status.body.error)
+			)
+				break;
 			const { status: _status, ...details } = status.body;
 			correction = { ...details, answer };
 			result = await ask(correction);

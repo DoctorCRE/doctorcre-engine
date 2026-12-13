@@ -14,8 +14,8 @@ const tags = { tags: ["regression", "spatial"], requires: ["browser"], retries: 
 
 // Vendors opens on category tiles with People worth meeting as the second tab (#2603).
 // On a computer neither the page nor the main region scrolls: the tiles or the overview scrolls itself.
-async function openLanding(app: App, browser: Browser, view: View) {
-  await stubJson(app, browser, /\/vendors\/summary(\?|$)/, JSON.parse(JSON.stringify(overviewSummary)));
+async function openLanding(app: App, browser: Browser, view: View, summary = overviewSummary) {
+  await stubJson(app, browser, /\/vendors\/summary(\?|$)/, JSON.parse(JSON.stringify(summary)));
   await browser.route(/\/mcp$/, async (route) => {
     const call = JSON.parse(route.request.postData ?? "{}");
     const result = call.params?.name === "read-vendor-meetings" ? overviewMeetings : {};
@@ -99,6 +99,119 @@ for (const view of ["tiles", "meetings"] as const)
       }
     }
   });
+
+test("Vendors tiles keep each relationship in the same place", tags, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  const expected = new Map(overviewSummary.categories.map((category) => [category.slug, category.relationship]));
+  expected.set("all", overviewSummary.all.relationship);
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1440, height: 900 },
+  ]) {
+    await browser.setViewport(viewport);
+    await openLanding(app, browser, "tiles");
+    expect((await landingFit(browser, "tiles")).clipped).toEqual([]);
+    const tiles = await browser.evaluate(() => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return [...document.querySelectorAll("#vendorTiles [data-tile]")].map((tile) => {
+        const entries = (selector: string) =>
+          [...tile.querySelectorAll(selector)].map((item) => {
+            const { top, bottom, left } = item.getBoundingClientRect();
+            return {
+              key: item.getAttribute("data-relationship"),
+              n: Number(item.querySelector(".vendor-tile-n")?.textContent),
+              empty: item.hasAttribute("data-empty"),
+              top,
+              bottom,
+              left,
+            };
+          });
+        return {
+          key: tile.getAttribute("data-tile") ?? "",
+          wide: tile.getBoundingClientRect().width >= 14 * rem,
+          stages: entries(".vendor-tile-mix > li"),
+          held: entries(".vendor-tile-held > li"),
+        };
+      });
+    });
+    expect(tiles).toHaveLength(expected.size);
+    for (const { key, wide, stages, held } of tiles) {
+      const counts = expected.get(key);
+      if (!counts) throw Error(`Unexpected tile ${key}`);
+      const pipeline = ["core", "established", "building", "prospective"] as const;
+      const other = ["not_rated", "parked", "avoid"] as const;
+      expect(
+        stages.map(({ key, n, empty }) => ({ key, n, empty })),
+        key,
+      ).toEqual(pipeline.map((key) => ({ key, n: counts[key], empty: counts[key] === 0 })));
+      expect(
+        held.map((item) => item.key),
+        key,
+      ).toEqual(other.filter((key) => counts[key] > 0));
+      const [core, established, building, prospective] = stages;
+      if (!core || !established || !building || !prospective) throw Error(`Missing stage on ${key}`);
+      expect(Math.abs(core.top - established.top), key).toBeLessThanOrEqual(1);
+      expect(Math.abs(building.top - prospective.top), key).toBeLessThanOrEqual(1);
+      expect(building.top, key).toBeGreaterThan(core.top);
+      if (wide) {
+        expect(Math.abs(core.left - building.left), key).toBeLessThanOrEqual(1);
+        expect(Math.abs(established.left - prospective.left), key).toBeLessThanOrEqual(1);
+      }
+      for (const item of held) expect(item.top, key).toBeGreaterThan(prospective.bottom);
+    }
+  }
+});
+
+test("Vendors strip segments read apart", tags, async ({ app, browser }) => {
+  await openLanding(app, browser, "tiles");
+  const segments = await browser.evaluate(() =>
+    [...document.querySelectorAll(".vendor-tile-strip > span")].map((segment) => {
+      const style = getComputedStyle(segment);
+      return {
+        key: segment.getAttribute("data-relationship"),
+        width: segment.getBoundingClientRect().width,
+        height: segment.parentElement?.getBoundingClientRect().height ?? 0,
+        radius: style.borderRadius,
+        borders: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
+        shadow: style.boxShadow,
+      };
+    }),
+  );
+  expect(segments.length).toBeGreaterThan(0);
+  for (const segment of segments) {
+    const report = JSON.stringify(segment);
+    expect(segment.width, report).toBeGreaterThanOrEqual(7.5);
+    expect(segment.height, report).toBe(8);
+    expect(segment.radius, report).toBe("0px");
+    expect(new Set(segment.borders).size, report).toBe(1);
+    if (segment.key === "established") expect(/inset/.test(segment.shadow), report).toBe(true);
+  }
+  expect((await textContrast(browser, "tiles")).stripContrast).toBeGreaterThanOrEqual(3);
+});
+
+test("Vendors explain category counts only when memberships overlap", tags, async ({ app, browser }) => {
+  const summary = structuredClone(overviewSummary);
+  summary.all.count = summary.categories.reduce((total, category) => total + category.count, summary.no_category.count);
+  await openLanding(app, browser, "tiles", summary);
+  await expect(browser.locator(".vendor-tiles-note")).toHaveCount(0);
+  const [category] = summary.categories;
+  if (!category) throw Error("Expected a vendor category");
+  category.count = summary.all.count + 1;
+  await openLanding(app, browser, "tiles", summary);
+  const note = browser.locator(".vendor-tile-grid + .vendor-tiles-note");
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText("Some vendors are in more than one category.");
+});
+
+test("Vendors reserve a secondary Add vendor action", tags, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await browser.setViewport({ width: 1440, height: 900 });
+  await openLanding(app, browser, "tiles");
+  const add = browser.locator("#appActionsSlot #addRecord.v2-btn--secondary");
+  await expect(add).toBeVisible();
+  await expect(add).toHaveText("Add vendor");
+  await expect(browser.locator("#appActionsSlot .v2-btn--primary")).toHaveCount(0);
+});
 
 /** Overflow and control sizes on a narrow screen. On touch every control and link is at least 44px each way. */
 function phoneFit(frameSelector: string) {
@@ -248,7 +361,11 @@ function textContrast(browser: Browser, view: View) {
       const value = ratio(over(rgba(getComputedStyle(node).color), ground(node)), ground(node));
       if (value < 4.5) failures.push(`${node.tagName} "${node.textContent?.trim().slice(0, 24)}" ${value}`);
     }
-    return { failures, texts };
+    const strip = document.querySelector('[data-tile="all"] .vendor-tile-strip');
+    const core = strip?.querySelector('[data-relationship="core"]');
+    const established = strip?.querySelector('[data-relationship="established"]');
+    const stripContrast = core && established ? ratio(ground(core), ground(established)) : 0;
+    return { failures, texts, stripContrast };
   }, frameOf[view]);
 }
 

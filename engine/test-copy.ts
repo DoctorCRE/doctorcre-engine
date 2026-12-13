@@ -52,3 +52,27 @@ export function copyTest({
 	};
 	return { db, setup, cleanup, connectionString: url.href, database: name };
 }
+
+// Shared guidance is approved on evidence every partner can open. A fixture that
+// needs one partner's email takes the other partners' access back afterwards.
+export async function approveOnSharedMail<T>(
+	db: Pick<pg.ClientBase, "query">,
+	activity: string,
+	approve: () => Promise<T>,
+) {
+	const { rows: added } = await db.query<{ user_id: string }>(
+		`with job as (select set_config('engine.job', 'old_system', true))
+		insert into next.email_mailbox (activity_id, user_id)
+		select $1, u.id from job, next.app_user u where u.is_account_partner
+		on conflict do nothing returning user_id`,
+		[activity],
+	);
+	const approved = await approve();
+	await db.query(
+		`with job as (select set_config('engine.job', 'old_system', true))
+		delete from next.email_mailbox using job
+		where activity_id = $1 and user_id = any($2::uuid[])`,
+		[activity, added.map(({ user_id }) => user_id)],
+	);
+	return approved;
+}

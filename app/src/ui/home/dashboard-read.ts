@@ -195,6 +195,14 @@ function isMeetingPrep(row: unknown): row is MeetingPrepBrief {
     textOrNull(row.phase) &&
     textOrNull(row.client_name) &&
     text(row.summary) &&
+    (row.checks === undefined || (Array.isArray(row.checks) && row.checks.every(text))) &&
+    (row.deadlines === undefined ||
+      allRows(row.deadlines, ({ id, label, due_on }) => text(id) && text(label) && calendarDay(due_on))) &&
+    (row.meeting_outcomes === undefined ||
+      allRows(
+        row.meeting_outcomes,
+        ({ activity_id, at, text: note }) => text(activity_id) && instant(at) && text(note),
+      )) &&
     allRows(
       row.recent_events,
       ({ kind, title, at }) =>

@@ -48,6 +48,7 @@ export function BoardSnapshot({
   status,
   note,
   counts,
+  total,
   sectionRef,
   headingRef,
   children,
@@ -57,6 +58,7 @@ export function BoardSnapshot({
   status: string | null;
   note?: string | null;
   counts: readonly SnapshotCount[];
+  total?: number | undefined;
   sectionRef?: Ref<HTMLElement>;
   headingRef?: Ref<HTMLHeadingElement>;
   children?: ReactNode;
@@ -66,6 +68,12 @@ export function BoardSnapshot({
       <h2 tabIndex={-1} ref={headingRef}>
         <a className="v2-btn v2-btn--quiet" href={href}>
           {title}
+          {total !== undefined && (
+            <>
+              {" "}
+              <span className="v2-count">{total}</span>
+            </>
+          )}
           <OpenArrow />
         </a>
       </h2>

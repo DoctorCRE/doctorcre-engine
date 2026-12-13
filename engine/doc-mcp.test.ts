@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { URL } from "node:url";
 import { z } from "zod";
-import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
+import {
+	DocAnswerRefusal,
+	type DocClaimState,
+	validateDocAnswer,
+} from "./doc-tools.ts";
 import {
 	claim,
 	cleanup,
@@ -772,6 +776,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 			0,
 			2000,
 		),
+		body_truncated: true,
 	});
 	await tool(
 		request,
@@ -1000,6 +1005,42 @@ test("Doc ranks at most ten priorities and can open an exact draft review outsid
 	assert.equal(await tool(request, "read_mail", { activity_id: mail }), null);
 });
 
+test("mail and bound drafts mark only incomplete source bodies", async (t) => {
+	const context = {
+		kind: "reply_draft",
+		id: draft,
+		version: 1,
+		activity_id: foreignMail,
+		mailbox_user_id: other,
+	};
+	const source = `reply_draft:${draft}`;
+	const requestFor = async (user: string) =>
+		send((await issue(user)).credential, await claim(user, context));
+	assert.equal(await tool(await requestFor(owner), "read", { source }), null);
+	const request = await requestFor(other);
+	const changeBody = (body: string) =>
+		db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			update email set body = $2 from stamp where activity_id = $1`,
+			[foreignMail, body],
+		);
+	t.after(() => changeBody("Private."));
+	const excerpt = `${"x".repeat(1999)}📅`;
+	for (const tail of ["", "Rescheduled."]) {
+		await changeBody(excerpt + tail);
+		const message = await tool(request, "read_mail", {
+			activity_id: foreignMail,
+		});
+		const revision = await tool(request, "read", { source });
+		assert.equal(revision.draft.body, "Draft text.");
+		for (const facts of [message, revision.email]) {
+			assert.equal(facts.body, excerpt);
+			assert.equal(Object.hasOwn(facts, "body_truncated"), Boolean(tail));
+			if (tail) assert.equal(facts.body_truncated, true);
+		}
+	}
+});
+
 test("Doc still requires a citation after a previously returned record loses access", async (t) => {
 	const { credential } = await issue(owner);
 	const request = send(credential, await claim(owner));
@@ -1049,6 +1090,19 @@ test("Doc finds a lead by the copied ID from its link in a new claim", async () 
 		kind: "lead",
 	});
 	assert.deepEqual(next, first);
+});
+
+test("inherited object properties are never a Doc citation", () => {
+	assert.throws(
+		() =>
+			validateDocAnswer(
+				{ kind: "answer", text: "One match.", sources: ["constructor"] },
+				{ reads: 0, sources: {}, ontology_citations: {} },
+			),
+		(error) =>
+			error instanceof DocAnswerRefusal &&
+			error.body.error === "unread_record_citation",
+	);
 });
 
 test("Doc comparison rereads both exact picks and validates both source links", async () => {

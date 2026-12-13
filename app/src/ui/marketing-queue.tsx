@@ -21,6 +21,7 @@ import {
 import {
   announce,
   BadgeView,
+  captionOf,
   type Draft,
   type Outcome,
   Review,
@@ -248,16 +249,16 @@ export function Queue({
                           aria-current={post.id === postId}
                           onClick={() => open(post.id)}
                         >
-                          <Thumbnail post={post} />
+                          <span className="v2-row-meta">
+                            <BadgeView badge={statusBadge(post)} />
+                          </span>
                           <span className="v2-row-title">
                             {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
                             {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
                           </span>
-                          <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
-                          <span className="v2-row-meta">
-                            <BadgeView badge={statusBadge(post)} />
-                            {reason && <span>{reason}</span>}
-                          </span>
+                          <span className="marketing-row-text">{captionOf(post)}</span>
+                          {reason && <span className="v2-row-meta">{reason}</span>}
+                          <Thumbnail post={post} />
                         </button>
                       </li>
                     );

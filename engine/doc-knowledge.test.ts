@@ -4,6 +4,7 @@ import { test as nodeTest } from "node:test";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { claimDocWork } from "./doc-queue.ts";
 import { prepareDocShareTurn } from "./doc-reads.ts";
+import { approveOnSharedMail } from "./test-copy.ts";
 import {
 	claim,
 	cleanup,
@@ -245,7 +246,9 @@ test("Doc search applies all four tiers and returns uncitable compact cards", as
 	await revision({ kind: "lesson", age: 4 });
 	await revision({ kind: "lesson", age: 5 });
 	await revision({ kind: "lesson", status: "draft" });
-	await revision({ activity: foreignMail });
+	await approveOnSharedMail(db, foreignMail, () =>
+		revision({ activity: foreignMail }),
+	);
 	await db.query(`
 		begin;
 		select set_config('engine.user_id', '${owner}', true);
@@ -427,7 +430,9 @@ test("Doc loads exact citable revisions, pins reference lessons, and keeps share
 		kind: "lesson",
 		status: "draft",
 	});
-	const noAccess = await revision({ activity: foreignMail });
+	const noAccess = await approveOnSharedMail(db, foreignMail, () =>
+		revision({ activity: foreignMail }),
+	);
 	const privateItem = await revision({ privateTo: other });
 	const superseded = await revision({ kind: "playbook" });
 	const livePlaybook = await revision({

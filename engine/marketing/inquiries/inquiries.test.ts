@@ -548,7 +548,7 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 	const response = await send("/inquire/aud0001");
 	assert.equal(response.status, 200);
 	assert.equal(response.headers.get("cache-control"), "no-store");
-	assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+	assert.equal(response.headers.get("referrer-policy"), "same-origin");
 	assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 	const body = await response.text();
 	const styleNonce = /<style nonce="([^"]+)">/.exec(body)?.[1];
@@ -582,17 +582,30 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		'<label for="heard_about">Where did you first see or hear about us? (optional)</label>',
 		'<input id="heard_about" name="heard_about" value="" type="text" maxlength="300">',
 		'<input id="sms_opt_in" name="sms_opt_in" type="checkbox" value="v1">',
-		"Enter at least one contact method.",
+		"Enter either your email or phone number.",
 		"Reply STOP to opt out. (optional)",
 		'name="website"',
 		`<div class="cf-turnstile" data-sitekey="fixture-site-key" data-action="marketing_inquiry" data-cdata="${nonce}">`,
-		'<button class="primary" type="submit">Send</button>',
+		'<button class="primary" type="submit">Request timeline audit</button>',
 		pageText.consent,
-		"What happens next</strong> · An advisor responds within one business day. No third-party lists.",
+		"Have your lease end date and renewal notice date handy.",
 		"Used only to answer your inquiry.",
 		'action="/inquire/aud0001"',
 	])
 		assert.ok(body.includes(text), text);
+	const [details] = body.match(/<details\b[^>]*>[\s\S]*?<\/details>/) ?? [];
+	assert.match(
+		details ?? "",
+		/^<details class="optional-fields"><summary>Add practice details \(optional\)<\/summary>/,
+	);
+	assert.deepEqual(
+		[
+			...(details ?? "").matchAll(
+				/<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"/g,
+			),
+		].map(([, name]) => name),
+		["practice_name", "practice_type", "city", "timing", "note", "heard_about"],
+	);
 	assert.deepEqual(body.match(/<a\b.*?<\/a>/g), [
 		'<a href="/privacy">Privacy notice</a>',
 	]);
@@ -603,6 +616,59 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 	assert.equal(await head.text(), "");
 	assert.ok(formCookie(head));
 	assert.deepEqual(await counts(), before);
+});
+
+test("review forms and confirmations pair each offer with its own action and prep cue", async () => {
+	await db.query(`insert into inquiry_offer (slug, label, ask)
+		values ('example_review', 'Example review', 'Share what you are weighing.');
+		begin; set local engine.job = 'intake';
+		insert into tracked_link (code, post_id, destination, offer) values
+			('prep001', '${organicPost}', '${origin}/inquire/prep001', 'lease_math_review'),
+			('prep002', '${organicPost}', '${origin}/inquire/prep002', 'own_vs_lease_model'),
+			('prep003', '${organicPost}', '${origin}/inquire/prep003', 'site_benchmark'),
+			('prep004', '${organicPost}', '${origin}/inquire/prep004', 'fl_rent_tax'),
+			('prep005', '${organicPost}', '${origin}/inquire/prep005', 'example_review'); commit;`);
+	for (const [code, action, prep] of [
+		[
+			"aud0001",
+			"Request timeline audit",
+			"Have your lease end date and renewal notice date handy.",
+		],
+		[
+			"prep001",
+			"Request lease math review",
+			"Have your current lease and latest rent statement handy.",
+		],
+		[
+			"prep002",
+			"Request own-vs.-lease model",
+			"Have your current rent and space needs handy.",
+		],
+		[
+			"prep003",
+			"Request site benchmark",
+			"Have your practice address, square footage and current rent handy.",
+		],
+		[
+			"prep004",
+			"Request rent tax check",
+			"Have your latest rent and common area maintenance invoices handy.",
+		],
+		[
+			"prep005",
+			"Send request",
+			"Have any lease or site details relevant to your request handy.",
+		],
+	] as const) {
+		const form = await send(`/inquire/${code}`);
+		assert.equal(form.status, 200);
+		const body = await form.text();
+		assert.ok(body.includes(`type="submit">${action}</button>`), code);
+		assert.ok(body.includes(prep), code);
+		const thanks = await send(`/inquire/${code}/thanks`);
+		assert.equal(thanks.status, 200);
+		assert.ok((await thanks.text()).includes(prep), code);
+	}
 });
 
 test("the inquiry pages stay brokerage-neutral without a disclosure", async () => {
@@ -627,7 +693,7 @@ test("the inquiry pages stay brokerage-neutral without a disclosure", async () =
 	assert.ok(!(await page.text()).includes('class="disclosure"'));
 });
 
-test("the configured disclosure is prominent beside Send and remains on the thanks page", async () => {
+test("the configured disclosure is prominent beside the submit action and remains on the thanks page", async () => {
 	const disclosure =
 		"Example Brokerage LLC, Licensed Real Estate Broker <script>alert(1)</script> & Co";
 	const disclosed = { ...env, MARKETING_INQUIRY_DISCLOSURE: ` ${disclosure} ` };
@@ -650,7 +716,7 @@ test("the configured disclosure is prominent beside Send and remains on the than
 		} else {
 			assert.ok(
 				body.includes(
-					`<p class="disclosure">${escaped}</p>\n<button class="primary" type="submit">Send</button>`,
+					`<p class="disclosure">${escaped}</p>\n<button class="primary" type="submit">Request timeline audit</button>`,
 				),
 			);
 			assert.match(body, /\.disclosure\{[^}]*font-size:1rem;font-weight:600/);
@@ -663,7 +729,11 @@ test("the configured disclosure is prominent beside Send and remains on the than
 			path,
 		);
 		assert.equal(response.headers.get("cache-control"), "no-store", path);
-		assert.equal(response.headers.get("referrer-policy"), "no-referrer", path);
+		assert.equal(
+			response.headers.get("referrer-policy"),
+			path.endsWith("/thanks") ? "no-referrer" : "same-origin",
+			path,
+		);
 		assert.equal(
 			response.headers.get("x-content-type-options"),
 			"nosniff",
@@ -1553,6 +1623,7 @@ test("the checklist collects optional phone and attribution while requiring emai
 			phone: "(202) 555-0128",
 			heard_about: "  A demo newsletter  ",
 			brief_opt_in: "yes",
+			sms_opt_in: "v1",
 		}),
 		"list001",
 	);
@@ -1565,7 +1636,9 @@ test("the checklist collects optional phone and attribution while requiring emai
 	assert.deepEqual(
 		(
 			await db.query(
-				"select email, phone, heard_about, practice_type, brief_opt_in from marketing_inquiry where link_code = 'list001' order by email",
+				`select email, phone, heard_about, practice_type, brief_opt_in,
+					sms_opt_in, sms_opt_in_at, sms_opt_in_route, sms_consent_version
+				from marketing_inquiry where link_code = 'list001' order by email`,
 			)
 		).rows,
 		[
@@ -1575,6 +1648,10 @@ test("the checklist collects optional phone and attribution while requiring emai
 				heard_about: null,
 				practice_type: "physical_therapy",
 				brief_opt_in: false,
+				sms_opt_in: false,
+				sms_opt_in_at: null,
+				sms_opt_in_route: null,
+				sms_consent_version: null,
 			},
 			{
 				email,
@@ -1582,6 +1659,10 @@ test("the checklist collects optional phone and attribution while requiring emai
 				heard_about: "A demo newsletter",
 				practice_type: "physical_therapy",
 				brief_opt_in: true,
+				sms_opt_in: false,
+				sms_opt_in_at: null,
+				sms_opt_in_route: null,
+				sms_consent_version: null,
 			},
 		],
 	);
@@ -2050,6 +2131,7 @@ test("R-17 a form with only a name keeps what was typed and asks for a contact",
 	);
 	assert.ok(!result.body.includes(name));
 	assert.ok(result.body.includes('value="Harbor City"'));
+	assert.match(result.body, /<details class="optional-fields" open>/);
 	assert.ok(
 		result.body.includes('name="heard_about" value="A &lt;colleague&gt;"'),
 	);
@@ -2060,6 +2142,57 @@ test("R-17 a form with only a name keeps what was typed and asks for a contact",
 	);
 	assert.ok(result.body.includes(`value="${form.nonce}"`));
 	assert.equal(formCookie(result.response), undefined);
+});
+
+test("an invalid optional review field opens its details on refill", async () => {
+	const form = await openForm();
+	const response = await post(form, { ...prospect, timing: "soon" });
+	assert.equal(response.status, 400);
+	assert.match(
+		await response.text(),
+		/<details class="optional-fields" open>[\s\S]*?<p class="error" id="timing-error">Choose when your lease ends\.<\/p>[\s\S]*?<\/details>/,
+	);
+});
+
+test("text consent needs a supplied phone and can be cleared to submit by email", async () => {
+	const form = await openForm();
+	const fields = { ...prospect, email: "email-only@example.test" };
+	for (const phone of ["", "555-0101"]) {
+		const result = await refused(() =>
+			post(form, { ...fields, phone, sms_opt_in: "v1" }),
+		);
+		assert.equal(result.response.status, 400);
+		assert.equal(result.response.headers.get("referrer-policy"), "same-origin");
+		assert.match(
+			result.body,
+			/name="phone"[^>]*aria-invalid="true" aria-describedby="phone-error contact-hint"/,
+		);
+		assert.match(
+			result.body,
+			/name="sms_opt_in" type="checkbox" value="v1" checked/,
+		);
+		assert.ok(result.body.includes(`value="${fields.email}"`));
+		if (!phone)
+			assert.match(
+				result.body,
+				/Add a phone number or uncheck text message consent\./,
+			);
+	}
+	assertThanks(await post(form, fields), form.code);
+	const { rows } = await db.query(
+		`select phone, sms_opt_in, sms_opt_in_at, sms_opt_in_route, sms_consent_version
+		from marketing_inquiry where email = $1`,
+		[fields.email],
+	);
+	assert.deepEqual(rows, [
+		{
+			phone: null,
+			sms_opt_in: false,
+			sms_opt_in_at: null,
+			sms_opt_in_route: null,
+			sms_consent_version: null,
+		},
+	]);
 });
 
 test("a checked box saves the displayed consent version and a replay keeps the original proof", async () => {

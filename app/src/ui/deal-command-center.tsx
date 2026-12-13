@@ -17,6 +17,7 @@ import {
 } from "./deal-command-center-model.ts";
 import { deviceTextDraft, docQuestionDraft } from "./device-text.ts";
 import { DocMarkdown, sourceLinks } from "./doc-markdown.tsx";
+import { DealSurvey } from "./market-survey.tsx";
 
 /** Types a question into Ask Doc's composer under the deal, for the partner to send. */
 export function writeDealQuestion(actor: string, dealId: string, question: string) {
@@ -25,6 +26,7 @@ export function writeDealQuestion(actor: string, dealId: string, question: strin
 
 /** The Deal Detail handlers the Command Center calls; the page owns every write and dialog. */
 export type CommandCenterPorts = {
+  request?: DealDocPorts["request"];
   editDeal(): void;
   draftEmail(step: StepView | null): void;
   logUpdate(step: StepView | null): void;
@@ -139,9 +141,11 @@ function Track({
           aria-controls="dcc-playbook"
           style={{
             ...phaseStyle(phase.key),
-            ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
+            ...(phase.todoProgress.total
+              ? { "--dcc-progress": String(phase.todoProgress.done / phase.todoProgress.total) }
+              : {}),
           }}
-          data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
+          data-progress={phase.state === "active" && !phase.todoProgress.total ? "none" : undefined}
           title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
           onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
         >
@@ -149,15 +153,17 @@ function Track({
           <span className="dcc-phase-name">{phase.name}</span>
           {phase.meta && (
             <span className="dcc-phase-meta">
-              {phase.state === "done" && (
-                <span className="dcc-check" aria-hidden="true">
-                  ✓{" "}
-                </span>
-              )}
               {phase.meta.split(" · ").map((part, index) => (
                 <Fragment key={part}>
                   {index > 0 && <span className="dcc-phase-sep"> · </span>}
-                  <span className="dcc-phase-part">{part}</span>
+                  <span className="dcc-phase-part">
+                    {index === 0 && phase.state === "done" && (
+                      <span className="dcc-check" aria-hidden="true">
+                        ✓{" "}
+                      </span>
+                    )}
+                    {part}
+                  </span>
                 </Fragment>
               ))}
             </span>
@@ -193,38 +199,40 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           )}
         </div>
         <dl className="dcc-lines">
-          <div>
-            <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
-            <dd>
-              {nextSteps.length ? (
-                <ul>
-                  {nextSteps.map((step) => (
-                    <li key={step.title}>
-                      <span className="dcc-next-title" title={step.title}>
-                        {step.title}
-                      </span>
-                      {step.who && (
-                        <>
-                          <span className="sr-only"> · </span>
-                          <span
-                            className="dcc-next-who"
-                            data-soon={(step.soon && !step.overdue) || undefined}
-                            data-overdue={step.overdue || undefined}
-                          >
-                            {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
-                            {step.overdue && <span className="sr-only">Overdue, </span>}
-                            {step.who}
-                          </span>
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="dcc-quiet">No open step</span>
-              )}
-            </dd>
-          </div>
+          {nextSteps !== null && (
+            <div>
+              <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
+              <dd>
+                {nextSteps.length ? (
+                  <ul>
+                    {nextSteps.map((step) => (
+                      <li key={step.title}>
+                        <span className="dcc-next-title" title={step.title}>
+                          {step.title}
+                        </span>
+                        {step.who && (
+                          <>
+                            <span className="sr-only"> · </span>
+                            <span
+                              className="dcc-next-who"
+                              data-soon={(step.soon && !step.overdue) || undefined}
+                              data-overdue={step.overdue || undefined}
+                            >
+                              {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
+                              {step.overdue && <span className="sr-only">Overdue, </span>}
+                              {step.who}
+                            </span>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="dcc-quiet">No open step</span>
+                )}
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Last note</dt>
             <dd title={lastNote ?? undefined}>
@@ -446,7 +454,8 @@ function Playbook({
   useEffect(() => {
     if (listing) back.current?.focus();
   }, [listing]);
-  const percent = phase.total ? Math.round((phase.done.length / phase.total) * 100) : 0;
+  const { done, total } = phase.todoProgress;
+  const percent = total ? Math.round((done / total) * 100) : 0;
   const latest = phase.done.at(-1);
   let body: ReactNode;
   if (listing) {
@@ -518,9 +527,9 @@ function Playbook({
             <Icon name="chevron" />
           </button>
         </h2>
-        {phase.total > 0 && (
+        {total > 0 && (
           <span className="dcc-caption">
-            {phase.done.length} of {phase.total} done
+            {done} of {total} to-dos done
             <span className="dcc-meter">
               <i style={{ width: `${percent}%` }} />
             </span>
@@ -603,7 +612,7 @@ function StepsDrawer({ phases, focus, close }: { phases: PhaseView[]; focus: Tra
                 {phase.name}
                 {phase.meta && <span className="dcc-caption">{phase.meta}</span>}
               </h3>
-              {phase.total + phase.skipped.length > 0 ? (
+              {phase.active || phase.open.length || phase.done.length || phase.skipped.length ? (
                 <ul className="dcc-steps">
                   {phase.done.map((step) => (
                     <DrawerStep key={step.id} step={step} state="done" />
@@ -653,7 +662,16 @@ function EmptyTabs({ view, ports }: { view: CommandCenter; ports: CommandCenterP
   ) : null;
 }
 
-function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+function Properties({
+  view,
+  ports,
+  input,
+}: {
+  view: CommandCenter;
+  ports: CommandCenterPorts;
+  input: CommandCenterInput;
+}) {
+  const [surveyOpen, setSurveyOpen] = useState(false);
   const { cards, summary, canCompare } = view.properties;
   // With nothing linked, the panel is one line so the plan keeps the room.
   if (!cards.length)
@@ -668,16 +686,27 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
     );
   return (
     <section className="dcc-panel" aria-labelledby="dcc-properties-heading">
-      <div className="dcc-panel-head">
+      <div className="dcc-panel-head dcc-properties-head">
         <h2 id="dcc-properties-heading">Properties and offers</h2>
         {summary && <span className="dcc-caption">{summary}</span>}
         <EmptyTabs view={view} ports={ports} />
+        {ports.request && !!input.properties?.length && (
+          <button
+            className="dcc-link"
+            type="button"
+            aria-expanded={surveyOpen}
+            onClick={() => setSurveyOpen(!surveyOpen)}
+          >
+            Market survey
+          </button>
+        )}
         {canCompare && (
           <button className="dcc-link" type="button" onClick={ports.compareOffers}>
             Compare LOIs
           </button>
         )}
       </div>
+      {surveyOpen && ports.request && <DealSurvey input={input} request={ports.request} />}
       <div className="dcc-offers">
         {cards.map((card) => (
           <button
@@ -737,10 +766,10 @@ function ContactRow({ contact }: { contact: ContactView }) {
             href={`tel:${contact.phone}`}
             target="_blank"
             rel="noopener noreferrer"
+            title={`Call ${contact.name}`}
             aria-label={`Call ${contact.name} (opens your phone app)`}
           >
             <Icon name="phone" />
-            Call
           </a>
         )}
         {contact.email && (
@@ -749,10 +778,10 @@ function ContactRow({ contact }: { contact: ContactView }) {
             href={`mailto:${contact.email}`}
             target="_blank"
             rel="noopener noreferrer"
+            title={`Email ${contact.name}`}
             aria-label={`Email ${contact.name} (opens your mail app)`}
           >
             <Icon name="mail" />
-            Email
           </a>
         )}
       </div>
@@ -896,8 +925,9 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
           <p className="dcc-empty">None yet.</p>
         )}
         {view.hiddenNotes > 0 && (
-          <button className="dcc-more" type="button" onClick={ports.showActivity}>
+          <button className="dcc-more dcc-imported-notes" type="button" onClick={ports.showActivity}>
             {plural(view.hiddenNotes, "imported note")}
+            <Icon name="chevron" />
           </button>
         )}
       </section>
@@ -926,7 +956,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
           <Stand view={view} ports={ports} />
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}
-          <Properties view={view} ports={ports} />
+          <Properties view={view} ports={ports} input={input} />
         </section>
         <Rail view={view} ports={ports} />
       </div>

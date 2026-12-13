@@ -24,8 +24,10 @@ import {
 } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
+import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
+import { stampNextSave } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import {
 	type Check,
@@ -39,6 +41,7 @@ import {
 	optional,
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { tourDebrief } from "./tour-debrief.ts";
 
 const existingProperty = { property_id: isUuid };
 const newProperty = { address: isStoredText, name: clearable(isStoredText) };
@@ -390,6 +393,32 @@ export const dealTours = new Hono<DatabaseEnv & NextSaveEnv>()
 		return refused
 			? refuse(c, refused)
 			: answerNextRead(c, "read-deal-tour", (db) => readPlan(db, deal, tour));
+	})
+	.get(`${tourPath}/debrief`, async (c): Promise<Response> => {
+		const { deal, tour } = c.req.param();
+		if (!isUuid(deal) || !isUuid(tour))
+			return refuse(c, new Refusal(404, "not_found"));
+		const params = new URL(c.req.url).searchParams;
+		const refused = checkFields(params, ["drop"]);
+		if (refused) return refuse(c, refused);
+		const drops = params.getAll("drop").map((id) => id.toLowerCase());
+		if (!drops.every(isUuid))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["drop"] }),
+			);
+		// Only the engine role can read portal responses. Use its read-only transaction.
+		const writer = c.env.DATABASE_WRITER;
+		if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+		const result = await nextTransaction(
+			writer.connectionString,
+			"job",
+			async (db) => {
+				await stampNextSave(db, c.get("stamp"));
+				return tourDebrief(db, deal, tour, drops);
+			},
+		);
+		return result instanceof Refusal ? refuse(c, result) : c.json(result);
 	})
 	.get(`${tourPath}/stop-list`, async (c): Promise<Response> => {
 		const { deal, tour } = c.req.param();

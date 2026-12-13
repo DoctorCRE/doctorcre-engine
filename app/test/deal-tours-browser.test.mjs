@@ -11,7 +11,8 @@ const propertyId = '33333333-3333-4333-8333-333333333333';
 const properties = [{ id: propertyId, name: null, address }];
 const toursPath = `/api/engine/deals/${deal.id}/tours`;
 const detailPath = `${toursPath}/${tourId}`;
-const plannedOn = '2026-11-26';
+const plannedOn = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+const plannedLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(plannedOn));
 const notes = 'Bring the updated sample floor plan.';
 
 async function engineTours(t, { holdSave = false, listUnavailable = false } = {}) {
@@ -88,7 +89,7 @@ test('deal Tours lists, opens, starts and recovers on the fixture server', async
       assert.equal(writes[0].notes, notes);
       await page.reload();
       await page.getByRole('tab', { name: 'Tours', exact: true }).or(page.getByRole('button', { name: 'Plan a tour' })).filter({ visible: true }).click();
-      await page.locator('.tour-plan > summary').filter({ hasText: 'November 26, 2026' }).click();
+      await page.locator('.tour-plan > summary').filter({ hasText: plannedLabel }).click();
       await assertSaved(page);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(writes.length, 1);
@@ -140,7 +141,7 @@ test('creation and pending-write departures preserve history and saved notes', a
       await page.locator('.card-open').filter({ hasText: deal.name }).waitFor();
       await page.goForward();
       await page.getByRole('tab', { name: 'Tours', exact: true }).or(page.getByRole('button', { name: 'Plan a tour' })).filter({ visible: true }).click();
-      await page.locator('.tour-plan > summary').filter({ hasText: 'November 26, 2026' }).click();
+      await page.locator('.tour-plan > summary').filter({ hasText: plannedLabel }).click();
       await assertSaved(page);
       assert.equal(writes.length, 1);
     } finally {

@@ -298,7 +298,42 @@ test("narrow computer screens slide the board sideways before a lane heading or 
     });
 });
 
-test("the phone phase strip fits seven phases in two rows", async (t) => {
+function backgroundPixel(node: Element, pseudo?: string) {
+  const canvas = document.createElement("canvas").getContext("2d");
+  if (!canvas) throw Error("No canvas");
+  canvas.fillStyle = getComputedStyle(node, pseudo).backgroundColor;
+  canvas.fillRect(0, 0, 1, 1);
+  return [...canvas.getImageData(0, 0, 1, 1).data];
+}
+
+test("desktop headings show phase dots and chevrons, and owners have distinct opaque fills", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const server = await openBoard(page);
+  t.after(() => server.close());
+  const heading = (phase: string) => page.locator(`.kanban > [data-column="${phase}"] > h3 > button`);
+  const dot = (phase: string) => heading(phase).evaluate(backgroundPixel, "::before");
+  const research = await dot("research");
+  const legal = await dot("legal");
+  assert.ok(research[3]);
+  assert.ok(legal[3]);
+  assert.notDeepEqual(research, legal);
+  for (const phase of ["research", "legal", "pending"]) {
+    assert.equal(await heading(phase).locator(".disclosure-chevron").count(), 1);
+    assert.equal(await heading(phase).evaluate((el) => getComputedStyle(el).fontWeight), "600");
+  }
+
+  const fill = (owner: string) =>
+    page.locator(`.kanban-card .v2-avatar[title="Owner: ${owner}"]`).first().evaluate(backgroundPixel);
+  const joe = await fill("Joe");
+  const dell = await fill("Dell");
+  assert.notDeepEqual(joe, dell);
+  assert.equal(joe[3], 255);
+  assert.equal(dell[3], 255);
+});
+
+test("the phone phase strip scrolls seven phases and keeps the selected tab in view", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const board = { deals: deals.slice(0, 16), prospects: [] };
@@ -317,24 +352,93 @@ test("the phone phase strip fits seven phases in two rows", async (t) => {
       const tabs = page.locator(".deals-phase-jump [data-jump-phase]:not([hidden])");
       await tabs.first().waitFor({ state: "visible" });
       await page.evaluate(() => document.fonts.ready);
-      const layout = await tabs.evaluateAll((tabs) => {
-        const boxes = tabs.map((tab) => tab.getBoundingClientRect());
-        const strip = tabs[0]?.closest(".deals-phase-jump");
-        if (!strip) throw Error("Missing the phase strip");
+      const strip = page.locator(".deals-phase-jump");
+      const layout = await strip.evaluate((el) => {
+        const boxes = [...el.querySelectorAll("[data-jump-phase]:not([hidden])")].map((tab) =>
+          tab.getBoundingClientRect(),
+        );
         return {
-          tail: strip.getBoundingClientRect().bottom - Math.max(...boxes.map((box) => box.bottom)),
           rows: new Set(boxes.map((box) => Math.round(box.top))).size,
+          scrolls: el.scrollWidth > el.clientWidth,
           fullSize: boxes.every((box) => box.width >= 44 && box.height >= 44),
-          labelLeft: tabs[0]?.querySelector("span")?.getBoundingClientRect().left,
           count: boxes.length,
         };
       });
-      assert.ok(layout.tail <= 1, "the wrapped strip ends with its last row");
-      assert.equal(layout.count, 7);
-      assert.equal(layout.rows, 2);
-      assert.ok(layout.fullSize);
-      assert.ok(layout.labelLeft !== undefined && Math.abs(layout.labelLeft - 16) <= 0.5);
-      assert.ok((await sidewaysFit(page)).page);
+      assert.deepEqual(layout, { rows: 1, scrolls: true, fullSize: true, count: 7 });
+      assert.equal(await strip.locator(".deals-phase-jump-more").getAttribute("aria-hidden"), "true");
+      const closing = strip.locator('[data-jump-phase="closing"]');
+      await closing.tap();
+      assert.equal(await closing.getAttribute("aria-current"), "location");
+      const pill = closing.locator(".deals-jump-pill");
+      const selected = await pill.evaluate((el) => ({
+        ring: getComputedStyle(el).boxShadow,
+        height: el.getBoundingClientRect().height,
+      }));
+      assert.ok((await pill.evaluate(backgroundPixel))[3]);
+      assert.match(selected.ring, /inset/);
+      assert.equal(selected.height, 32);
+      assert.ok(
+        await closing.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const container = el.closest(".deals-phase-jump")?.getBoundingClientRect();
+          return container && box.left >= container.left && box.right <= container.right;
+        }),
+        "the selected tab stays fully in view",
+      );
+
+      const offset = await strip.evaluate((el) => el.scrollLeft);
+      assert.ok(offset > 0);
+      const lane = page.locator('[data-collapse-stage="closing"]');
+      await lane.tap();
+      assert.equal(await lane.getAttribute("aria-expanded"), "false");
+      assert.equal(
+        await strip.evaluate((el) => el.scrollLeft),
+        offset,
+        "redrawing the board preserves the strip's position",
+      );
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    });
+});
+
+test("the phone toolbar has an 8px row gap and aligns Display options with Add deal", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [320, 390])
+    await t.test(`${width}px`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+      t.after(() => page.close());
+      const server = await openBoard(page);
+      t.after(() => server.close());
+      await page.locator("#dealDisplayOpen").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const tabs = await page.locator(".deals-tabs").boundingBox();
+      const owners = await page.locator("#boardChips").boundingBox();
+      const filter = await page.locator("#dealFilterOpen").boundingBox();
+      const display = await page.locator("#dealDisplayOpen").boundingBox();
+      const add = await page.locator("#addDealOpen").boundingBox();
+      assert.ok(tabs && owners && filter && display && add);
+      const gap = owners.y - tabs.y - tabs.height;
+      assert.ok(Math.abs(gap - 8) <= 0.5, `toolbar row gap is ${gap}px`);
+      assert.ok(Math.abs(display.y - filter.y) <= 0.5, "Display and Filter share the second row");
+      const rightOffset = display.x + display.width - add.x - add.width;
+      assert.ok(Math.abs(rightOffset) <= 0.5, `Display is ${rightOffset}px from the Add deal right edge`);
+      if (width === 390) {
+        // Longer partner labels still keep Display inline with Filter on the second row.
+        await page.evaluate(() => {
+          const segments = [...document.querySelectorAll("#boardChips .v2-segment")];
+          if (segments[1]) segments[1].textContent = "Partner A";
+          if (segments[2]) segments[2].textContent = "Partner B";
+        });
+        const [longFilter, longDisplay] = await Promise.all([
+          page.locator("#dealFilterOpen").boundingBox(),
+          page.locator("#dealDisplayOpen").boundingBox(),
+        ]);
+        assert.ok(longFilter && longDisplay);
+        assert.ok(
+          Math.abs(longDisplay.y - longFilter.y) <= 0.5,
+          `Display stays on Filter row with longer owner names: ${JSON.stringify({ longFilter, longDisplay })}`,
+        );
+      }
     });
 });
 
@@ -364,7 +468,10 @@ test("on a phone the board jumps by phase and lists deals as full-size rows", as
         .locator("[data-jump-phase]")
         .evaluateAll((tabs) =>
           Object.fromEntries(
-            tabs.map((tab) => [tab.getAttribute("data-jump-phase"), tab.querySelector(".v2-count")?.textContent]),
+            tabs.map((tab) => [
+              tab.getAttribute("data-jump-phase"),
+              tab.querySelector(".deals-jump-pill .v2-count")?.textContent,
+            ]),
           ),
         );
       assert.equal(counts.research, String(deals.filter((deal) => deal.phase === "research").length));
@@ -400,6 +507,14 @@ test("the reading pane starts off, then selects a card on click and opens it on 
   const server = await openBoard(page);
   t.after(() => server.close());
   const toggle = page.locator("#paneToggle");
+  const label = toggle.locator(".deals-pane-label");
+  assert.equal(await label.textContent(), "Reading pane");
+  assert.ok(((await label.boundingBox())?.width ?? 0) > 1);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  assert.equal(await toggle.getAttribute("title"), null);
+  assert.equal(await page.getByRole("button", { name: "Reading pane", exact: true }).isVisible(), true);
+  assert.equal((await label.boundingBox())?.width, 1);
+  await page.setViewportSize({ width: 1440, height: 900 });
   assert.equal(await toggle.getAttribute("aria-pressed"), "false", "the pane starts off");
   assert.equal(await page.locator("#dealPane").isVisible(), false);
 
@@ -730,11 +845,16 @@ test("the Deals board's marks keep WCAG AA contrast in every theme", async (t) =
           Math.min(...[...document.querySelectorAll(selector)].filter((node) => node.checkVisibility()).map(measure));
         const text = (node: Element) => contrast(getComputedStyle(node).color, fill(node));
         const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name);
+        const lane = document.querySelector(".kanban > .kanban-column");
+        if (!lane) throw Error("Missing the board lane");
+        lane.setAttribute("data-drop", "true");
+        const dropOutline = contrast(getComputedStyle(lane, "::after").borderTopColor, fill(lane));
+        lane.removeAttribute("data-drop");
         return {
           // Non-text: 3:1 for the marks that carry meaning.
           cardFocus: worst(".kanban-column .kanban-card", (node) => contrast(token("--focus-ring"), fill(node))),
           // A lifted card's landing slot is a dashed outline in the lane's well.
-          dropOutline: contrast(token("--ring"), token("--bg-app")),
+          dropOutline,
           // Text: 4.5:1.
           ownerLetter: worst(".kanban-card .v2-avatar", text),
           attention: worst(".kanban-card .deal-board-badge", text),

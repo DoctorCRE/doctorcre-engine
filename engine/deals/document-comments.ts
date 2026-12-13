@@ -22,6 +22,7 @@ import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText } from "../request-shape.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
 import { isUuid } from "../uuid.ts";
+import { type RangeFailure, verifyEvidenceSpan } from "./evidence-grounding.ts";
 
 const uuid = z
 	.string()
@@ -190,45 +191,6 @@ export function isClauseCommentsUnavailable(
 	return !comments.length || comments.some((comment) => !comment.available);
 }
 
-function isHighSurrogate(code: number) {
-	return code >= 0xd800 && code <= 0xdbff;
-}
-
-function isLowSurrogate(code: number) {
-	return code >= 0xdc00 && code <= 0xdfff;
-}
-
-function splitsSurrogatePair(text: string, offset: number) {
-	return (
-		offset > 0 &&
-		offset < text.length &&
-		isHighSurrogate(text.charCodeAt(offset - 1)) &&
-		isLowSurrogate(text.charCodeAt(offset))
-	);
-}
-
-type RangeFailure = "page_mismatch" | "range_mismatch" | "quote_mismatch";
-
-function verifyClauseRange(
-	pages: string[],
-	selection: { page: number; start: number; end: number; quote: string },
-): "ok" | RangeFailure {
-	const pageText = pages[selection.page - 1];
-	if (pageText === undefined) return "page_mismatch";
-	if (
-		selection.start < 0 ||
-		selection.end <= selection.start ||
-		selection.end > pageText.length ||
-		splitsSurrogatePair(pageText, selection.start) ||
-		splitsSurrogatePair(pageText, selection.end)
-	)
-		return "range_mismatch";
-	const slice = pageText.slice(selection.start, selection.end);
-	if (!slice.isWellFormed() || slice !== selection.quote)
-		return "quote_mismatch";
-	return "ok";
-}
-
 export function documentClauseHref(
 	dealId: string,
 	documentId: string,
@@ -330,7 +292,12 @@ function checkExtractionRecord(
 	)
 		return "not_found";
 	if (record.sha256 !== selection.content_hash) return "hash_mismatch";
-	return verifyClauseRange(record.pages, selection);
+	const span = verifyEvidenceSpan(
+		record.pages[selection.page - 1],
+		selection,
+		selection.quote,
+	);
+	return span.status === "extracted" ? "ok" : span.reason;
 }
 
 function refuseAnchorFailure(
