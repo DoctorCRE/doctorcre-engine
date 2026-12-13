@@ -420,6 +420,34 @@ export type NationalAccountAddReceipt = NationalAccountOwnerReceipt & {
 	name: string;
 };
 
+type LocationDeal = {
+	deal_id: string;
+	name: string;
+	owner: string;
+	referred_on: string;
+	phase: NullableText;
+	cohort: "open" | "closed_won" | "lost";
+	missing: { todo_key: string; label: string }[];
+	files: string[];
+};
+// One location's part of a brand update. It names nothing of another franchisee.
+type AccountLocation = {
+	location_id: string;
+	name: string;
+	member_since: string;
+	deals: LocationDeal[];
+};
+type TerritoryOverlap = {
+	market_id: string;
+	market: string;
+	location_ids: string[];
+};
+export type NationalAccountRollup = {
+	on: string;
+	locations: AccountLocation[];
+	territory_overlaps: TerritoryOverlap[];
+};
+
 export const STEP_BULLET_KINDS = [
 	"promised",
 	"call",
