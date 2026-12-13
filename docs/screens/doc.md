@@ -20,7 +20,7 @@ The page stays fixed while the conversation and chat list scroll independently. 
 
 Keep the question, answer and composer available as the partner reads the conversation. Conversation selection stays in the surrounding workspace. Long answers and artifacts scroll in their own context. Keep record context visible without filling the answer with system steps.
 
-Three regions sit under one header row. The 280px chats rail, the conversation on a 720px reading measure, and the context rail each scroll independently. The context rail shows the linked record and any lead jobs. Close it from the header. A wide table in an answer or visual scrolls sideways to keep words whole.
+Three regions sit under one header row. The chats rail (304–352px), the conversation on a 720px reading measure, and the context rail each scroll independently. The context rail shows the linked record and any lead jobs. Close it from the header. A wide table in an answer or visual scrolls sideways to keep words whole.
 
 The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened. On a computer each chat name takes one line beside its time and ends in an ellipsis when it runs long; a chat about a record shows its topic first with the record's name on a quiet line below. The open chat sits on a quiet fill with a heavier name and no ring; keyboard focus keeps its orange ring (owner, 2026-12-12). On a computer the actions button rests in quiet ink and brightens when the pointer is over the row; on a phone it shows on every chat.
 
@@ -30,7 +30,7 @@ Typing or pasting outside a field goes into the composer, and `/` focuses it. In
 
 One column: the chats open as a drawer from the top bar, and the composer sits above the bottom menu. The heading shows the topic first and the shared client or deal name below it, and the drawer shows every chat's whole name. Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
-Each lead job keeps its actions on one row: **Answer**, **View result** or **Details**, then **Open lead** and **Cancel**. Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
+Each lead job keeps its actions on one row: **Answer**, **View result** or **View details**, then **Open lead** and **Cancel**. Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
 
 ## A new chat
 

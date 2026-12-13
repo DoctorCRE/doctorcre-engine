@@ -1002,11 +1002,18 @@ for (const theme of ["light", "dark"] as const) {
           tall: document.documentElement.scrollHeight - innerHeight,
         }));
       const copy = turn(page, "Which example deals are open?").getByRole("button", { name: "Copy answer" });
+      const flag = turn(page, "Which example deals are open?").getByRole("button", { name: "Flag mistake" });
       await copy.scrollIntoViewIfNeeded();
-      for (const control of [copy, page.getByRole("button", { name: "Find in chat" })]) {
+      for (const control of [copy, flag, page.getByRole("button", { name: "Find in chat" })]) {
         const box = await control.boundingBox();
         assert.ok(box && Math.round(box.width) >= target && Math.round(box.height) === target);
       }
+      const copyBox = await copy.boundingBox();
+      const flagBox = await flag.boundingBox();
+      assert.ok(
+        copyBox && flagBox && copyBox.x + copyBox.width <= flagBox.x + 0.5,
+        "Copy and Flag mistake hit boxes stay disjoint",
+      );
       await page.getByRole("button", { name: "Find in chat" }).click();
       const find = page.getByRole("textbox", { name: "Find in chat" });
       assert.equal(Math.round((await find.boundingBox())?.height ?? 0), target);

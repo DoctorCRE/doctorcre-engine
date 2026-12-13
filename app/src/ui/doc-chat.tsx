@@ -5072,7 +5072,7 @@ function LeadJobCount({ total, waiting }: { total: number; waiting: number }) {
   return (
     total > 0 && (
       <span className="doc-chat__jobs-count">
-        {total} {total === 1 ? "job" : "jobs"}
+        {total} total
         {waiting > 0 && (
           <>
             {" · "}
@@ -5314,50 +5314,55 @@ function LeadJobs({
       )}
       {jobs.length > 0 && (
         <ol aria-label="Job queue" className="doc-chat__job-queue">
-          {jobs.map((job) => (
-            <li key={job.id}>
-              <div className="doc-chat__job-heading">
-                <span className="doc-chat__job-state" data-state={job.state}>
-                  {job.state === "working" && <Icon path={icons.spinner} />}
-                  {childStatus[job.state]}
-                </span>
-              </div>
-              <p>{job.prompt.replace(/\.\s*$/, "")}</p>
-              <div className="doc-chat__job-actions">
-                <button
-                  className="v2-btn v2-btn--secondary doc-chat__job-main"
-                  type="button"
-                  aria-expanded={opened === job}
-                  onClick={() => setSelected(opened === job ? undefined : job.id)}
-                >
-                  {job.question ? "Answer" : job.result ? "View result" : "Details"}
-                </button>
-                {job.state === "failed" && !retried.has(job.id) && (
+          {jobs.map((job) => {
+            const mainClass = job.question
+              ? "v2-btn v2-btn--primary doc-chat__job-main"
+              : "v2-btn v2-btn--secondary doc-chat__job-main";
+            return (
+              <li key={job.id}>
+                <div className="doc-chat__job-heading">
+                  <span className="doc-chat__job-state" data-state={job.state}>
+                    {job.state === "working" && <Icon path={icons.spinner} />}
+                    {childStatus[job.state]}
+                  </span>
+                </div>
+                <p>{job.prompt.replace(/\.\s*$/, "")}</p>
+                <div className="doc-chat__job-actions">
                   <button
-                    className="v2-btn v2-btn--secondary doc-chat__job-main"
+                    className={mainClass}
                     type="button"
-                    disabled={busy}
-                    onClick={() => change(job, { kind: "retry" })}
+                    aria-expanded={opened === job}
+                    onClick={() => setSelected(opened === job ? undefined : job.id)}
                   >
-                    Retry
+                    {job.question ? "Answer" : job.result ? "View result" : "View details"}
                   </button>
-                )}
-                <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
-                  Open lead
-                </a>
-                {activeChild(job) && (
-                  <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-cancel"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => change(job, { kind: "cancel" })}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
+                  {job.state === "failed" && !retried.has(job.id) && (
+                    <button
+                      className="v2-btn v2-btn--secondary"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => change(job, { kind: "retry" })}
+                    >
+                      Retry
+                    </button>
+                  )}
+                  <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
+                    Open lead
+                  </a>
+                  {activeChild(job) && (
+                    <button
+                      className="v2-btn v2-btn--quiet doc-chat__job-cancel"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => change(job, { kind: "cancel" })}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
     </section>
@@ -6753,7 +6758,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                     )}
                     {id && (
                       <button
-                        className="doc-chat__icon"
+                        className="v2-btn v2-btn--quiet doc-chat__band-action"
                         type="button"
                         aria-label="Find in chat"
                         title={`Find in chat (${shortcutLabel("F")})`}
