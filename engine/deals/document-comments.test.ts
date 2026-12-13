@@ -1016,6 +1016,7 @@ test("withholds derived draft subject and body and refuses approval when a bound
 	const readRes = await docRequest("joe", `/email-drafts/${draft.draft_id}`);
 	assert.equal(readRes.status, 200);
 	const withheldCard = (await readRes.json()) as Record<string, unknown>;
+	assert.equal(JSON.stringify(withheldCard).includes(quote), false);
 	assert.equal(withheldCard.unavailable, true);
 	assert.equal("subject" in withheldCard, false);
 	assert.equal("body" in withheldCard, false);
@@ -1042,6 +1043,7 @@ test("withholds derived draft subject and body and refuses approval when a bound
 	const approveBody = (await approveRes.json()) as Record<string, unknown>;
 	assert.equal(approveBody.error, "draft_changed");
 	assert.equal(approveBody.reason, "destination_unavailable");
+	assert.equal(JSON.stringify(approveBody).includes(quote), false);
 
 	const { rows: releases } = await db.query(
 		"select 1 from reply_draft_release where doc_email_draft_id = $1",
@@ -1099,11 +1101,11 @@ test("withholds derived draft subject and body and refuses approval when a bound
 	assert.equal(editBody.error, "draft_changed");
 	assert.equal(editBody.reason, "destination_unavailable");
 	assert.equal(JSON.stringify(editBody).includes(quote), false);
-	const { rows: draftVersion } = await db.query<{ version: number }>(
-		"select version from doc_email_draft where id = $1",
+	const { rows } = await db.query(
+		"select version, approval_id from doc_email_draft where id = $1",
 		[draft.draft_id],
 	);
-	assert.equal(draftVersion[0]?.version, 1);
+	assert.deepEqual(rows, [{ version: 1, approval_id: null }]);
 });
 
 test("refuses mail_capture dispatch with 409 draft_changed when a bound clause extraction becomes unavailable after approval", async () => {
