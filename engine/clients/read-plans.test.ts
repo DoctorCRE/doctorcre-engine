@@ -267,7 +267,7 @@ test("Clients list runs in one statement without heavy board subqueries and pres
 	assert.deepEqual(byId.get(pastClient)?.active_deals, []);
 	assert.equal(byId.get(deadClient)?.recorded_status, "roster");
 	assert.equal(byId.get(deadClient)?.last_deal_at, "2026-01-06");
-	assert.equal(byId.get(invoicedClient)?.recorded_status, "roster");
+	assert.equal(byId.get(invoicedClient)?.recorded_status, "past_client");
 	assert.deepEqual(byId.get(invoicedClient)?.active_deals, []);
 	assert.equal(byId.get(parkedClient)?.recorded_status, "roster");
 	assert.deepEqual(byId.get(parkedClient)?.active_deals, []);
@@ -275,7 +275,7 @@ test("Clients list runs in one statement without heavy board subqueries and pres
 	assert.deepEqual(byId.get(importedOpenClient)?.active_deals, [
 		{ id: importedOpenClient, name: "Example Imported Open" },
 	]);
-	assert.equal(byId.get(importedClosedClient)?.recorded_status, "roster");
+	assert.equal(byId.get(importedClosedClient)?.recorded_status, "past_client");
 	assert.equal(byId.get(importedClosedClient)?.last_deal_at, "2026-01-07");
 	assert.deepEqual(byId.get(importedClosedClient)?.active_deals, []);
 	assert.equal(byId.get(importedLostNoDateClient)?.recorded_status, "roster");
@@ -285,8 +285,8 @@ test("Clients list runs in one statement without heavy board subqueries and pres
 	assert.deepEqual(joeRun.result.tiles.all, {
 		total: 209,
 		open_deal: 203,
-		past_client: 1,
-		no_deal_yet: 5,
+		past_client: 3,
+		no_deal_yet: 3,
 	});
 	assert.deepEqual(joeRun.result.tiles.national_accounts, {
 		accounts: 1,

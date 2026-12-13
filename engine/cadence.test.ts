@@ -217,3 +217,91 @@ test("cadence refuses invalid requests, deal reads and other or unregistered job
 		await db.query("insert into job values ('cadence', 'Example cadence')");
 	}
 });
+
+test("cadence status follows canonical deal state and keeps a stored cold or paused status", async () => {
+	const clinics = [
+		{
+			id: id(40),
+			name: "Example Parked Only Clinic",
+			stored: "roster",
+			shown: "roster",
+		},
+		{
+			id: id(41),
+			name: "Example Parked And Open Clinic",
+			stored: "roster",
+			shown: "active_deal",
+		},
+		{
+			id: id(42),
+			name: "Example Imported Won Clinic",
+			stored: "roster",
+			shown: "past_client",
+		},
+		{
+			id: id(43),
+			name: "Example Lost Clinic",
+			stored: "engaged",
+			shown: "engaged",
+		},
+		{
+			id: id(44),
+			name: "Example Cold Open Clinic",
+			stored: "cold",
+			shown: "cold",
+		},
+		{
+			id: id(45),
+			name: "Example Paused Won Clinic",
+			stored: "paused",
+			shown: "paused",
+		},
+	];
+	const [parkedOnly, parkedAndOpen, importedWon, lostOnly, cold, paused] =
+		clinics.map(({ id }) => id);
+	const values = (row: (clinic: (typeof clinics)[number]) => string) =>
+		clinics.map((clinic) => `(${row(clinic)})`).join(", ");
+	await db
+		.query(`begin; select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${id(1)}', true);
+		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('legal', 'Legal'), ('invoiced', 'Invoiced'), ('dead', 'Dead');
+		insert into party (id, kind, name, how_found) values ${values((c) => `'${c.id}', 'company', '${c.name}', 'referral'`)};
+		insert into party_role (party_id, role) values ${values((c) => `'${c.id}', 'client'`)};
+		insert into client (party_id, status) values ${values((c) => `'${c.id}', '${c.stored}'`)};
+		insert into deal (id, name, owner_user_id, parking_reason) values
+		('${id(50)}', 'Example Parked Deal', '${id(1)}', 'other'),
+		('${id(51)}', 'Example Second Parked Deal', '${id(1)}', 'other'),
+		('${id(52)}', 'Example Working Deal', '${id(1)}', null),
+		('${id(53)}', 'Example Imported Won Deal', '${id(1)}', null),
+		('${id(54)}', 'Example Lost Deal', '${id(1)}', null),
+		('${id(55)}', 'Example Cold Client Deal', '${id(1)}', null),
+		('${id(56)}', 'Example Invoiced Deal', '${id(1)}', null);
+		insert into deal_party (deal_id, party_id, role) values
+		('${id(50)}', '${parkedOnly}', 'client'), ('${id(51)}', '${parkedAndOpen}', 'client'),
+		('${id(52)}', '${parkedAndOpen}', 'client'), ('${id(53)}', '${importedWon}', 'client'),
+		('${id(54)}', '${lostOnly}', 'client'), ('${id(55)}', '${cold}', 'client'),
+		('${id(56)}', '${paused}', 'client');
+		insert into deal_phase_change values
+		('${id(50)}', '2026-03-01', 'negotiation', null), ('${id(51)}', '2026-03-01', 'negotiation', null),
+		('${id(52)}', '2026-03-01', 'legal', null), ('${id(53)}', '2026-03-02', 'legal', null),
+		('${id(54)}', '2026-03-01', 'dead', 'Example fell through'), ('${id(55)}', '2026-03-01', 'legal', null),
+		('${id(56)}', '2026-03-01', 'invoiced', null);
+		insert into imported_deal_board (deal_id, phase, outcome, closed_on, phase_at)
+		values ('${id(53)}', 'invoiced', 'won', '2026-03-01', '2026-03-02');
+		commit`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	assert.deepEqual(await items(`collection=clients&after=${id(6)}`), {
+		items: clinics.map((clinic) => ({
+			id: clinic.id,
+			name: clinic.name,
+			ref: null,
+			client_status: clinic.shown,
+			owner: null,
+			owner_party_id: null,
+			old_ids: [],
+		})),
+		next_cursor: null,
+	});
+});

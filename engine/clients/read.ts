@@ -537,9 +537,9 @@ const clientStatusOf = (
 const closedDealClients = (db: Transaction<NextDB>) =>
 	db
 		.selectFrom("deal_party as dp")
-		.innerJoin("deal_phase_change as pc", "pc.deal_id", "dp.deal_id")
+		.innerJoin("deal_state as ds", "ds.deal_id", "dp.deal_id")
 		.where("dp.role", "=", "client")
-		.where("pc.phase", "=", "closed");
+		.where("ds.cohort", "=", "closed_won");
 
 const nextClientStatus = (db: Transaction<NextDB>) =>
 	clientStatusOf(
