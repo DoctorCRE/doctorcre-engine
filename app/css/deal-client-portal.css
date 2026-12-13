@@ -301,7 +301,8 @@ deal-client-portal-website-parity .btn { justify-self: start; }
 @media (width < 1024px) {
   #workspace-client-portal deal-client-portal-access { padding-inline-end: calc(var(--touch) + var(--space-2)); }
   #workspace-client-portal deal-client-portal-access .deal-client-portal-line { margin-inline: calc(-1 * var(--space-1)); }
-  #workspace-client-portal .deal-client-portal-pane { border-block-start: 1px solid var(--line-1); }
+  #workspace-client-portal .deal-client-portal-pane { margin-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
+  #workspace-client-portal .deal-client-portal-pane > .deal-client-portal-none { padding-block: var(--space-2); }
   #workspace-client-portal :is(#dealPortalWebsiteSkill, #deal-client-copy) { padding-block: var(--space-3); border-block-start: 1px solid var(--line-1); }
 }
 /* Phone: the tab strip names the client's website, so the bar's heading is for screen readers; the bar's controls wrap. */
