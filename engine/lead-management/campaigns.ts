@@ -1061,7 +1061,11 @@ export async function dueOutreach(
 		left join candidate c on c.id = e.candidate_id left join party p on p.id = e.party_id
 		join candidate_email_check ch on ch.email = s.recipient_email
 		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
-			and e.status = 'active' and ch.status = 'verified' and ch.provider = any(${paidProviders}::text[])
+			and e.status = 'active'
+			and (
+				(ch.status = 'verified' and ch.provider = any(${paidProviders}::text[]))
+				or (${control.allow_mx_only}::boolean and ch.status = 'mx_ok' and ch.provider = 'local-mx')
+			)
 			and s.recipient_email = ${currentRecipient}
 			and (c.status is null or c.status not in ('declined', 'suppressed'))
 			-- A late touch still waits the reviewed interval before the next one.

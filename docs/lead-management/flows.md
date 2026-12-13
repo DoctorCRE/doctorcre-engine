@@ -110,7 +110,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 
 - Partner selects a Play/Vertical slice (e.g., 25–50 verified Dental/Optometry Associates or Practice Owners in Escambia/Santa Rosa/Okaloosa) and previews the exact personalized Touch 1–4 messages.
 - Enrollment, approval, the due queue and the final mail policy read check active person and current firm restrictions, prospect suppressions for `do_not_contact` and `stopped_dnc` opt-outs. An address stop survives promotion and covers other addresses of the identified party. A shared inbox alone does not identify a party.
-- Also excludes any recipient matching an existing active `lead_sequence_enrollment`, `invalid` or `role_address` emails, or unverified emails (unless partner explicitly opts into `allow_mx_only` for Week 1 5/day ramp per `Q-1`).
+- Also excludes any recipient matching an existing active `lead_sequence_enrollment` and addresses marked `invalid`, `role_address` or `unverified`.
 - Partner clicks **Approve Batch** once:
   - Marks enrollments `active` with `approved_by_user_id` and `approved_at`.
   - Pure scheduler `scheduleStaggeredSends({ sends, dailyCap, startAt, timeZone: "America/Chicago" })` assigns exact UTC `scheduled_for` instants obeying:
@@ -127,7 +127,6 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 ### LM-15 Studio Staggered Outlook Dispatcher (`studio/mail/lead_outreach.py` + `studio/mail/outbox.py`)
 
 - Preview binds the sender, template version, original recipients and complete message fingerprint to the enrollment IDs. The Engine checks the current addresses at approval, even for an older App that omits the fingerprint. Partners must preview older pending drafts again. Completed approvals still replay.
-- An opted-in mail server check can hold a place in the queue. The due read requires `verified` from a supported paid verifier before any touch. See [the enrolled-only verification decision](../lead-management-batch2/decisions.md).
 - Inside the existing `com.doctorcre.outlook-outbox` sweep loop (`studio/mail/outbox.py:sweep`), calls `sweep_lead_outreach(...)`:
   1. Fetches `GET /jobs/lead-outreach/due?owner=<slug>&limit=3` (`Engine-Job: lead_outreach`, `Engine-For-User: <owner>`).
   2. For each due send (`scheduled_for <= now`), calls `POST /jobs/mail-contact-policy` with `[recipient_email]` — if `blocked: true`, aborts and posts `status: "cancelled", reason: "do_not_contact"`.

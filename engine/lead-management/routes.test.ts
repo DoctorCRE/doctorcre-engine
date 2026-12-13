@@ -815,43 +815,63 @@ test("a campaign approves only the reviewed sender and current address even with
 	}
 });
 
-test("an opted-in MX preview can wait for an enrolled paid check and never releases on local MX alone", async (t) => {
+test("due outreach uses the current MX setting and rechecks email eligibility", async (t) => {
 	const { db, partner, job } = await setup(t);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-10T14:15:00Z"),
+	});
 	await db.query(`insert into candidate_email_check (email, status, provider, checked_at)
 		values ('worked@example.test', 'mx_ok', 'local-mx', now())`);
 	const batch = await expectJson<{ batch_id: string }>(
 		await partner("/campaigns/enroll", {
 			sequence_id: sequence,
 			party_ids: [lead],
-			allow_mx_only: true,
 		}),
 	);
-	await expectJson(
-		await partner("/campaigns/approve-batch", {
-			batch_id: batch.batch_id,
-			allow_mx_only: true,
-		}),
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await partner("/campaigns/approve-batch", {
+				batch_id: batch.batch_id,
+			}),
+		),
+		{ approved: 1, sends_queued: 2 },
 	);
-	await db.query(
-		"update lead_outreach_send set scheduled_for = '2025-03-07T13:15:00Z' where step_order = 1",
-	);
-	t.mock.timers.enable({
-		apis: ["Date"],
-		now: Date.parse("2025-03-10T14:15:00Z"),
-	});
+	t.mock.timers.setTime(Date.parse("2025-03-10T15:15:00Z"));
 	const due = async () =>
-		leadOutreachDueSchema.parse(
-			await expectJson(await job("/lead-outreach/due?owner=example_partner")),
-		).sends;
-	assert.equal((await due()).length, 0);
-	await db.query(
-		"update candidate_email_check set status = 'verified' where email = 'worked@example.test'",
+		leadOutreachDueSchema
+			.parse(
+				await expectJson(await job("/lead-outreach/due?owner=example_partner")),
+			)
+			.sends.map(({ recipient_email }) => recipient_email);
+	const checkedAs = (status: string, provider = "local-mx") =>
+		db.query(
+			"update candidate_email_check set status = $1, provider = $2 where email = 'worked@example.test'",
+			[status, provider],
+		);
+	assert.deepEqual(await due(), ["worked@example.test"]);
+	for (const status of ["invalid", "role_address", "unverified", "verified"]) {
+		await checkedAs(status);
+		assert.deepEqual(await due(), [], `${status} from local-mx`);
+	}
+	await checkedAs("mx_ok", "millionverifier");
+	assert.deepEqual(await due(), []);
+	await checkedAs("mx_ok");
+	await expectJson(
+		await partner("/outreach/control", { allow_mx_only: false }),
 	);
-	assert.equal((await due()).length, 0);
+	assert.deepEqual(await due(), []);
+	await checkedAs("verified", "millionverifier");
+	assert.deepEqual(await due(), ["worked@example.test"]);
+
+	await checkedAs("mx_ok");
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
+	assert.deepEqual(await due(), ["worked@example.test"]);
 	await db.query(
-		"update candidate_email_check set provider = 'millionverifier' where email = 'worked@example.test'",
+		"insert into do_not_contact (party_id, reason) values ($1, 'Example opt-out')",
+		[lead],
 	);
-	assert.equal((await due()).length, 1);
+	assert.deepEqual(await due(), []);
 });
 
 async function approvedCampaign(

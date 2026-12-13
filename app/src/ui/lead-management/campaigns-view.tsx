@@ -302,7 +302,7 @@ function PreviewAudience({ preview, mode }: { preview: BatchPreview; mode: strin
           ))
         )}
         {" · "}
-        {preview.allowMxOnly ? "MX-only addresses need paid verification before sending" : "Verified email only"}
+        {preview.allowMxOnly ? "Includes local mail-server checked addresses" : "Verified email only"}
       </p>
       <p>
         {recipientCount} {recipientCount === 1 ? "recipient" : "recipients"} · {messageCount} personalized{" "}
@@ -566,7 +566,7 @@ function BatchWizard({
                 disabled={busy}
                 onChange={(event) => setAllowMxOnly(event.currentTarget.checked)}
               />{" "}
-              Include MX-only addresses for paid verification before sending
+              Include local mail-server checked addresses
             </label>
           )}
           <button className="v2-btn v2-btn--primary" type="submit" disabled={busy}>
