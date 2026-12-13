@@ -39,7 +39,11 @@ const directStamp = {
 	changed_for_user_id: null,
 };
 
-async function fixture(t: TestContext, installments = true) {
+async function fixture(
+	t: TestContext,
+	installments = true,
+	closingAt = "2020-03-01",
+) {
 	const { db, setup, cleanup, request, save } = doorTest();
 	await setup();
 	t.after(async () => {
@@ -63,7 +67,7 @@ async function fixture(t: TestContext, installments = true) {
 		insert into deal_party (deal_id, party_id, role) values
 			('${deal}', '${client}', 'client'), ('${purchase}', '${client}', 'client');
 		insert into deal_phase_change (deal_id, happened_at, phase) values
-			('${deal}', '2020-03-01', 'closing'), ('${purchase}', '2020-03-01', 'closing');
+			('${deal}', '${closingAt}', 'closing'), ('${purchase}', '2020-03-01', 'closing');
 		insert into commission (deal_id, gross) values ('${deal}', 1000), ('${purchase}', 1000);
 		insert into invoice_mailbox values ('invoices@example.test');`);
 	if (installments) {
@@ -673,6 +677,53 @@ test("a later invoice and undo preserve an imported close day that predates its 
 	assert.deepEqual(
 		[afterApply, await closeDay()],
 		["2020-03-21", "2020-03-21"],
+	);
+});
+
+test("a later invoice and undo keep the close day of an imported Invoiced deal", async (t) => {
+	const f = await fixture(t, true, "2019-03-01");
+	await f.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('invoiced', 'Invoiced');
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${deal}', 'closed', '2019-04-03T12:00Z'),
+			('${deal}', 'invoiced', '2019-04-05T12:00Z');
+		insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on)
+			values ('${deal}', 'invoiced', '2019-04-05T12:00Z', 'won', '2019-04-02');
+		update commission_payment set invoiced_on = '2019-04-05' where id = '${smaller}';
+		commit;`);
+	const state = async () => {
+		const { phase, closed_on, invoiced_on } = await f.read(`deals/${deal}`);
+		return { phase, closed_on, invoiced_on };
+	};
+	const invoiced = {
+		phase: "invoiced",
+		closed_on: "2019-04-02",
+		invoiced_on: "2019-04-05",
+	};
+	assert.deepEqual(await state(), invoiced);
+
+	await f.apply();
+	const afterApply = await state();
+	const earlier = { ...undated(smaller), invoiced_on: "2019-04-05" };
+	assert.deepEqual((await f.payments()).slice(0, 2), [
+		earlier,
+		dated(emailDay),
+	]);
+	assert.deepEqual(await f.undo(), [200, { ...applied, status: "undone" }]);
+	assert.deepEqual((await f.payments()).slice(0, 2), [
+		earlier,
+		undated(larger),
+	]);
+	assert.deepEqual(
+		(await f.phaseHistory())
+			.filter((row) => row.deal_id === deal)
+			.map((row) => row.phase),
+		["closing", "closed", "invoiced", "closed", "invoiced"],
+	);
+	assert.deepEqual(
+		[afterApply, await state()],
+		[{ ...invoiced, phase: "closed" }, invoiced],
 	);
 });
 

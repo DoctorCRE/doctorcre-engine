@@ -10,6 +10,7 @@ with history as (
 ), phases as (
 	select deal_id, array_agg(event order by happened_at desc) as events,
 		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
+		max(happened_at) filter (where phase not in ('closed', 'invoiced')) as last_open_or_lost_at,
 		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
 		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
 		count(*) = 1 as only_event
@@ -50,6 +51,10 @@ cross join lateral (
 		case when basis.overlay then imported.closed_on
 			when latest.phase = 'closed' and imported.phase = 'closed'
 				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
+				then imported.closed_on
+			when latest.phase in ('closed', 'invoiced') and imported.phase = 'invoiced'
+				and imported.closed_on is not null and imported.outcome is distinct from 'lost'
+				and coalesce(p.last_open_or_lost_at, '-infinity') <= imported.phase_at
 				then imported.closed_on
 			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
 			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
