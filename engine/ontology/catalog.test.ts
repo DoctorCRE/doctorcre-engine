@@ -22,6 +22,9 @@ before(async () => {
 	);
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop view next_partner.lease_projection;
+		drop table next.document_extraction_projection;
+		drop index next.document_extraction_latest_pdf;
 		drop table next.deal_mail_change;
 		drop function next.payment_receipt_email_target(next.payment_receipt_email);
 		drop table next.payment_receipt_email, next.payment_receipt_mailbox;

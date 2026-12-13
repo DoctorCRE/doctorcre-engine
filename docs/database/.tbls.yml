@@ -168,6 +168,7 @@ viewpoints:
       - next.deal_document_comment
       - next.document
       - next.document_extraction
+      - next.document_extraction_projection
       - next.document_kind
       - next.lead_document
       - next.party_document

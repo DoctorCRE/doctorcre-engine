@@ -554,13 +554,11 @@ class Intake:
             if downloaded.retry:
                 self.failed = True
                 return False
-            data = downloaded.data
+            data = downloaded.data if downloaded.ok else None
         request = row["request"]
         if data is None or sha256(data).hexdigest() != request["sha256"]:
             return True
-        text = pdf_text(request["name"], data)
-        if text is None:
-            return True
+        text = pdf_text(data)
         path = f"/jobs/deals/{deal}/documents/{document}/extractions"
         receipt = self.post_extraction(path, document, text)
         if receipt.retry:
@@ -570,18 +568,20 @@ class Intake:
             return True
         self.extractions[document] = self.at
         self.save()
-        if (self.config.claude is not None and not receipt.body.get("existing")
-                and (receipt.body.get("candidate") or {}).get("savable") is False):
+        source = receipt.body.get("extraction_id")
+        if (self.config.claude is not None and receipt.body.get("structured_allowed") is True
+                and receipt.body.get("existing") is False and isinstance(source, str) and UUID.fullmatch(source)):
             try:
                 structured = structured_text(self.config.claude, self.config.model, text["pages"])
-                self.post_extraction(path, document, structured)
             except (JobError, OSError, ValueError, subprocess.SubprocessError):
                 print("outlook-intake lease structured extraction failed", flush=True)
+                return True
+            self.post_extraction(path, document, {**structured, "source_id": source, "sha256": text["sha256"]})
         return True
 
     def post_extraction(self, path, document, request):
-        ident = self.identity("lease-extraction", document, request["method"], request["text_format_version"],
-                              request["extractor_version"], request["model"] or "")
+        ident = self.identity("lease-extraction-v2", document, request["method"], request["text_format_version"],
+                              request["extractor_version"], request["model"] or "", request.get("source_id", ""))
         return self.door("POST", path, {**request, "idempotency_key": ident})
 
 

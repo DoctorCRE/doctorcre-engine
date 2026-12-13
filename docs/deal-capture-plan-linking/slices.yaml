@@ -50,7 +50,7 @@
       proof: { kind: test }
     - text: "An unsigned draft is never savable and names document_not_executed; two different values for one field are contradictory with both citations; a reading outside the page text is dropped; a model confidence never changes the result (DC-15)."
       proof: { kind: test }
-    - text: "The extraction door saves a pdf_text row once per cache key, refuses a structured attempt with pdf_text_missing, parsing_sufficient or extraction_attempted as drawn, and refuses a mailbox with no path to the document with 404 not_found (DC-12, DC-15)."
+    - text: "The extraction door saves a pdf_text row once per cache key, writes its projection in the same transaction, refuses a structured attempt with pdf_text_missing, target_changed or extraction_attempted as drawn, and refuses a mailbox with no path to the document with 404 not_found (DC-12, DC-15)."
       proof: { kind: test }
     - text: "A partner saves an executed lease once: lease, lease version with its document, suites and options save in one transaction, the existing date proposals run, a repeat with the same key changes nothing, and a stale base version is refused with 409 version_conflict and its current version (DC-16, DC-17)."
       proof: { kind: test }
@@ -69,6 +69,9 @@
     - "engine/deals/lease-candidate.test.ts"
     - "engine/deals/lease-intake.ts"
     - "engine/deals/lease-intake.test.ts"
+    - "engine/deals/lease-projection.ts"
+    - "schema/add-document-extraction-projection.sql"
+    - "schema/add-document-extraction-latest-pdf-index.sql"
     - "engine/worker.ts"
     - "engine/answer.ts"
   depends_on:
@@ -129,7 +132,7 @@
   criteria:
     - text: "Studio posts each verified attachment by message without a deal, keeps a waiting attachment and posts it again on the next scan within the retention window, and no longer derives a deal from Outlook folder names (DC-14)."
       proof: { kind: test }
-    - text: "Studio reads the page text of a filed lease or LOI PDF, posts it once as pdf_text, and makes at most one structured extraction attempt only when the Engine reports the candidate is not savable (DC-15)."
+    - text: "Studio reads the page text of every filed PDF, posts it once as pdf_text with its coverage and hash, and makes at most one structured extraction attempt, pinned to that PDF, only when the Engine reports structured_allowed (DC-15)."
       proof: { kind: test }
     - text: "Studio sends every observed occurrence in its window with status scheduled or cancelled while the agenda items still hide cancelled meetings (DC-18)."
       proof: { kind: test }

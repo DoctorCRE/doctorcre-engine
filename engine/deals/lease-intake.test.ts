@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { promisify } from "node:util";
+import pg from "pg";
+import { z } from "zod";
 import fixture from "../../docs/deal-capture-plan-linking/replay-starting-state.json" with {
 	type: "json",
 };
 import { readDocRecord } from "../doc-reads.ts";
 import { nextTransaction } from "../next-connection.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
-const { db, setup, cleanup, save, readerUrl } = doorTest();
+const { db, setup, cleanup, save, readerUrl, writerUrl, connectionString } =
+	doorTest();
 const owner = randomUUID();
 const other = randomUUID();
 const tenant = randomUUID();
@@ -156,7 +163,6 @@ test("only the job's mailbox gets an extraction receipt and each PDF cache key s
 		201,
 		{ ...first[1], existing: true },
 	]);
-	await refusal(extract(path, structured()), 409, "parsing_sufficient");
 	await refusal(
 		extract(path, structured({ text_format_version: "other-pages" })),
 		409,
@@ -172,7 +178,7 @@ test("only the job's mailbox gets an extraction receipt and each PDF cache key s
 	assert.deepEqual(
 		(
 			await db.query(
-				"select status, pages, model from document_extraction where deal_id = $1",
+				"select status, pages, model from document_extraction where deal_id = $1 and method = 'pdf_text'",
 				[deal],
 			)
 		).rows,
@@ -246,17 +252,11 @@ test("one structured attempt augments its PDF and concurrent distinct cache keys
 	const [readStatus, response] = await read(path);
 	assert.equal(readStatus, 200, JSON.stringify(response));
 	assert.partialDeepStrictEqual(response, {
+		coverage: "no_text",
 		candidate: {
-			savable: true,
-			terms: {
-				expiration_on: {
-					status: "found",
-					value: "2036-12-31",
-					citations: [
-						{ page: 1, start: 46, end: 63, method: "structured_extraction" },
-					],
-				},
-			},
+			executed: false,
+			savable: false,
+			terms: { expiration_on: { status: "missing" } },
 		},
 	});
 });
@@ -676,4 +676,1052 @@ test("a refused lease save leaves no partial records", async () => {
 			0,
 		);
 	}
+});
+
+const hash = "a".repeat(64);
+const marked = (pages: string[], coverage: string, extra = {}) =>
+	pdf(pages, { sha256: hash, coverage, ...extra });
+const pinned = (source_id: string, extra = {}) =>
+	structured({ source_id, sha256: hash, ...extra });
+const quoted = (page: number, quote: string, pages = lease_pages) => {
+	const start = pages[page]?.indexOf(quote) ?? -1;
+	assert.ok(start >= 0, quote);
+	return { page, start, end: start + quote.length };
+};
+const rows = async (query: string, values: unknown[] = []) =>
+	(await db.query(query, values)).rows;
+const accepted = async (result: ReturnType<typeof save>) => {
+	const [status, body] = await result;
+	assert.equal(status, 201, JSON.stringify(body));
+	return body;
+};
+const candidateShape = z.looseObject({
+	executed: z.boolean(),
+	problems: z.array(z.string()),
+	terms: z.record(z.string(), z.looseObject({ status: z.string() })),
+	options: z.array(z.unknown()),
+});
+const extracted = async (result: ReturnType<typeof save>) =>
+	z.looseObject({ extraction_id: z.string() }).parse(await accepted(result));
+const review = (body: unknown) =>
+	z
+		.looseObject({
+			candidate: candidateShape,
+			observed: candidateShape.optional(),
+		})
+		.parse(body);
+
+async function waitForLockWaits(count: number) {
+	for (let attempt = 0; attempt < 2000; attempt++) {
+		await db.query("select pg_stat_clear_snapshot()");
+		const [{ n }] = await rows(
+			"select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+		);
+		if (n >= count) return;
+	}
+	assert.fail(`expected ${count} sessions waiting on locks`);
+}
+
+async function client() {
+	const connection = new pg.Client({
+		connectionString,
+		options: "-c search_path=next -c TimeZone=UTC",
+	});
+	await connection.connect();
+	return connection;
+}
+
+const successor = (deal: string, document: string, id = randomUUID()) => `
+	set local engine.job = 'old_system';
+	insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${id}', '${deal}', 'Example replacement lease.pdf', 'example/${id}', 'application/pdf',
+			repeat('b', 64), 43, 'lease', 2, '${document}');`;
+
+test("a savable PDF still takes one bound model receipt whose conflicting citation stays beside the text's", async () => {
+	const { document, path } = await dealWithFile();
+	const text = await extracted(extract(path, marked(lease_pages, "complete")));
+	assert.partialDeepStrictEqual(text, {
+		existing: false,
+		coverage: "complete",
+		structured_allowed: true,
+		candidate: { executed: true, savable: true, problems: [] },
+	});
+	const readings = [
+		{
+			field: "rent_per_sf_yr",
+			value: "34.00",
+			...quoted(3, "Base annual rent: $34.00/SF/yr"),
+			method: "structured_extraction",
+			confidence: 1,
+		},
+		{
+			field: "document_type",
+			value: "loi",
+			...quoted(0, "LEASE AGREEMENT"),
+			method: "structured_extraction",
+		},
+	];
+	const body = pinned(text.extraction_id, { readings });
+	const model = await extracted(extract(path, body));
+	assert.partialDeepStrictEqual(model, {
+		existing: false,
+		coverage: "complete",
+		structured_allowed: false,
+		candidate: {
+			document_type: "lease",
+			executed: true,
+			savable: false,
+			problems: ["document_type_invalid", "rent_per_sf_yr_contradictory"],
+		},
+	});
+	assert.deepEqual(await extract(path, body), [
+		201,
+		{ ...model, existing: true },
+	]);
+	assert.deepEqual(
+		await rows(
+			`select e.method, e.status, e.receipt, p.source_id, p.coverage
+			from document_extraction e join document_extraction_projection p on p.extraction_id = e.id
+			where e.document_id = $1 order by e.method`,
+			[document],
+		),
+		[
+			{
+				method: "pdf_text",
+				status: "produced",
+				receipt: null,
+				source_id: null,
+				coverage: "complete",
+			},
+			{
+				method: "structured_extraction",
+				status: "receipt_only",
+				receipt: { readings },
+				source_id: text.extraction_id,
+				coverage: null,
+			},
+		],
+	);
+	assert.partialDeepStrictEqual((await read(path))[1], {
+		extraction_id: text.extraction_id,
+		coverage: "complete",
+		candidate: {
+			document_type: "lease",
+			terms: {
+				rent_per_sf_yr: {
+					status: "contradictory",
+					values: [
+						{
+							value: "32.50",
+							citations: [{ page: 1, start: 81, end: 112, method: "pdf_text" }],
+						},
+						{
+							value: "34.00",
+							citations: [
+								{ page: 3, start: 0, end: 30, method: "structured_extraction" },
+							],
+						},
+					],
+				},
+			},
+		},
+	});
+});
+
+test("a newer same-format PDF alone supplies terms and neither inherits nor resets the model budget", async () => {
+	const shifted = lease_pages.map(
+		(page) => `Example cover line\n${page.replace("2036", "2037")}`,
+	);
+	const stored = await dealWithFile();
+	const a = await extracted(
+		extract(stored.path, marked(lease_pages, "complete")),
+	);
+	const late = pinned(a.extraction_id);
+	const receipt = await extracted(extract(stored.path, late));
+	const b = await extracted(
+		extract(
+			stored.path,
+			marked(shifted, "complete", { extractor_version: "pdf-v2" }),
+		),
+	);
+	assert.equal(b.structured_allowed, false);
+	const [, response] = await read(stored.path);
+	assert.partialDeepStrictEqual(response, {
+		extraction_id: b.extraction_id,
+		candidate: {
+			executed: true,
+			terms: {
+				executed_on: {
+					status: "found",
+					citations: [{ page: 0, start: 153, end: 169, method: "pdf_text" }],
+				},
+				expiration_on: {
+					status: "found",
+					value: "2037-12-31",
+					citations: [{ page: 1, start: 71, end: 88, method: "pdf_text" }],
+				},
+			},
+		},
+	});
+	assert.ok(
+		!JSON.stringify(response).includes("structured_extraction"),
+		"the earlier file's receipt stays with it",
+	);
+	await refusal(
+		extract(
+			stored.path,
+			pinned(b.extraction_id, { model: "example-second-model" }),
+		),
+		409,
+		"extraction_attempted",
+	);
+	await refusal(extract(stored.path, late), 409, "target_changed");
+	await refusal(
+		extract(
+			stored.path,
+			pinned(a.extraction_id, { model: "example-third-model" }),
+		),
+		409,
+		"target_changed",
+	);
+	assert.deepEqual(
+		await rows(
+			`select e.id, p.source_id from document_extraction e
+			join document_extraction_projection p on p.extraction_id = e.id
+			where e.document_id = $1 order by e.extracted_at`,
+			[stored.document],
+		),
+		[
+			{ id: a.extraction_id, source_id: null },
+			{ id: receipt.extraction_id, source_id: a.extraction_id },
+			{ id: b.extraction_id, source_id: null },
+		],
+	);
+
+	const delayed = await dealWithFile();
+	const first = await extracted(
+		extract(delayed.path, marked(lease_pages, "complete")),
+	);
+	const second = await extracted(
+		extract(
+			delayed.path,
+			marked(shifted, "complete", { extractor_version: "pdf-v2" }),
+		),
+	);
+	assert.equal(second.structured_allowed, true);
+	await refusal(
+		extract(delayed.path, pinned(first.extraction_id)),
+		409,
+		"target_changed",
+	);
+	await extracted(extract(delayed.path, pinned(second.extraction_id)));
+	await refusal(
+		extract(delayed.path, pinned(first.extraction_id)),
+		409,
+		"target_changed",
+	);
+});
+
+test("new textless, unavailable and partial attempts cannot authorize a save while old text and comments stay readable", async () => {
+	const { deal, document, path } = await dealWithFile();
+	const original = await extracted(
+		extract(path, marked(lease_pages, "complete")),
+	);
+	const commentQuote = "Base Rent: $32.50 per square foot per year";
+	const location = quoted(1, commentQuote);
+	const [commented, comment] = await save(partner, `${path}/comments`, {
+		idempotency_key: randomUUID(),
+		content_hash: hash,
+		extraction_id: original.extraction_id,
+		page: 2,
+		start: location.start,
+		end: location.end,
+		quote: commentQuote,
+		comment: "Example rent note.",
+	});
+	assert.equal(commented, 201, JSON.stringify(comment));
+	await refusal(
+		extract(path, marked(["", " "], "partial", { extractor_version: "pdf-x" })),
+		422,
+		"invalid_field_value",
+		{ fields: ["coverage"] },
+	);
+	await refusal(
+		extract(path, pdf(lease_pages, { coverage: "complete" })),
+		422,
+		"invalid_field_value",
+		{ fields: ["sha256"] },
+	);
+	await refusal(
+		extract(
+			path,
+			marked(lease_pages, "complete", {
+				sha256: "c".repeat(64),
+				extractor_version: "pdf-x",
+			}),
+		),
+		422,
+		"sha256_mismatch",
+	);
+	const attempts = [
+		["no_text", ["", "\u0085"], "document_not_lease"],
+		["unavailable", [], "document_not_lease"],
+		["partial", [...lease_pages, ""], "document_not_executed"],
+	] as const;
+	for (const [coverage, pages, error] of attempts) {
+		const attempt = await extracted(
+			extract(
+				path,
+				marked([...pages], coverage, { extractor_version: `pdf-${coverage}` }),
+			),
+		);
+		assert.partialDeepStrictEqual(attempt, {
+			coverage,
+			structured_allowed: false,
+			candidate: { executed: false, savable: false },
+		});
+		const response = review((await read(path))[1]);
+		assert.partialDeepStrictEqual(response, {
+			extraction_id: attempt.extraction_id,
+			coverage,
+			candidate: { executed: false, savable: false },
+		});
+		assert.equal(
+			response.candidate.terms.commencement_on?.status,
+			coverage === "partial" ? "found" : "missing",
+		);
+		await refusal(
+			save(partner, `deals/${deal}/leases`, saveBody(document)),
+			422,
+			error,
+		);
+		await refusal(
+			extract(path, pinned(attempt.extraction_id)),
+			409,
+			"pdf_text_missing",
+		);
+	}
+	const [, comments] = await save(partner, `${path}/comments`, {}, "GET");
+	assert.ok(JSON.stringify(comments).includes("Example rent note."));
+	const [textStatus, text] = await save(
+		partner,
+		`${path}/text?extraction_id=${original.extraction_id}`,
+		{},
+		"GET",
+	);
+	assert.equal(textStatus, 200, JSON.stringify(text));
+	assert.ok(JSON.stringify(text).includes("Base Rent: $32.50"));
+	assert.equal(
+		(await rows("select from lease where deal_id = $1", [deal])).length,
+		0,
+	);
+});
+
+test("a replaced file refuses new writes, replays and saves in either lock order", async () => {
+	const { deal, document, path } = await dealWithFile();
+	const text = marked(lease_pages, "complete");
+	await extracted(extract(path, text));
+	const replacement = randomUUID();
+	await db.query(`begin; ${successor(deal, document, replacement)} commit;`);
+	const before = await rows(
+		"select id from document_extraction where document_id = $1",
+		[document],
+	);
+	await refusal(extract(path, text), 404, "not_found");
+	await refusal(
+		extract(path, marked(lease_pages, "complete", { extractor_version: "v9" })),
+		404,
+		"not_found",
+	);
+	await refusal(read(path), 404, "not_found");
+	await refusal(
+		save(partner, `deals/${deal}/leases`, saveBody(document)),
+		404,
+		"not_found",
+	);
+	assert.deepEqual(
+		await rows("select id from document_extraction where document_id = $1", [
+			document,
+		]),
+		before,
+	);
+	await refusal(
+		read(`deals/${deal}/documents/${replacement}`),
+		404,
+		"not_found",
+	);
+	await refusal(
+		save(partner, `deals/${deal}/leases`, saveBody(replacement)),
+		422,
+		"document_not_lease",
+	);
+
+	const raced = await dealWithFile();
+	await extracted(extract(raced.path, marked(lease_pages, "complete")));
+	await db.query(`begin; ${successor(raced.deal, raced.document)}`);
+	const blocked = save(
+		partner,
+		`deals/${raced.deal}/leases`,
+		saveBody(raced.document),
+	);
+	await waitForLockWaits(1);
+	await db.query("commit");
+	await refusal(blocked, 404, "not_found");
+	assert.equal(
+		(await rows("select from lease where deal_id = $1", [raced.deal])).length,
+		0,
+	);
+
+	const first = await dealWithFile();
+	const late = marked(lease_pages, "complete");
+	const replacing = await client();
+	try {
+		await db.query("begin; lock table document_extraction in share mode");
+		const written = extract(first.path, late);
+		await waitForLockWaits(1);
+		const replaced = replacing.query(
+			`begin; ${successor(first.deal, first.document)} commit;`,
+		);
+		await waitForLockWaits(2);
+		await db.query("rollback");
+		await accepted(written);
+		await replaced;
+	} finally {
+		await replacing.end();
+	}
+	await refusal(extract(first.path, late), 404, "not_found");
+	await refusal(read(first.path), 404, "not_found");
+});
+
+test("a partner's corrected lease reopens over new evidence, and a late model receipt never adds a version", async () => {
+	const optionPages = [
+		lease_pages[0] ?? "",
+		`${lease_pages[1]}\nRent Commencement Date: February 1, 2027`,
+		lease_pages[2] ?? "",
+		[
+			"Option 1 Kind: renewal",
+			"Option 1 Notice Date: 2036-09-30",
+			"Option 1 Terms: Example option",
+			"Option 2 Kind: expansion",
+			"Option 2 Notice Date: 2030-01-01",
+			"Option 2 Terms: Example expansion",
+		].join("\n"),
+	];
+	const corrected = (document: string, extraction_id: string, extra = {}) =>
+		saveBody(document, {
+			extraction_id,
+			suite_ids: [],
+			terms: {
+				...terms(),
+				rent_starts_on: null,
+				term_months: null,
+				nnn_per_sf_yr: null,
+			},
+			...extra,
+		});
+	for (const modelFirst of [true, false]) {
+		const { deal, document, path } = await dealWithFile();
+		const text = await extracted(
+			extract(path, marked(optionPages, "complete")),
+		);
+		const [, opened] = await read(path);
+		assert.partialDeepStrictEqual(opened, {
+			base_version: null,
+			extraction_id: text.extraction_id,
+			target: { status: "resolved", suite_ids: [suite] },
+		});
+		assert.equal(opened.observed, undefined);
+		const model = () => extracted(extract(path, pinned(text.extraction_id)));
+		const edit = () =>
+			accepted(
+				save(
+					partner,
+					`deals/${deal}/leases`,
+					corrected(document, text.extraction_id),
+				),
+			);
+		if (modelFirst) await model();
+		const saved = await edit();
+		if (!modelFirst) await model();
+		assert.equal(saved.version, 1);
+		assert.deepEqual(
+			await rows(
+				"select v.version, d.kind from lease_version v join lease l on l.id = v.lease_id left join critical_date d on d.lease_version_id = v.id where l.deal_id = $1 order by d.kind",
+				[deal],
+			),
+			[
+				{ version: 1, kind: "lease_commencement" },
+				{ version: 1, kind: "lease_end" },
+				{ version: 1, kind: "option_notice" },
+			],
+		);
+		const again = await extracted(
+			extract(
+				path,
+				marked(optionPages, "complete", { extractor_version: "pdf-v2" }),
+			),
+		);
+		const reopened = review((await read(path))[1]);
+		const pdfCitation = (page: number, quote: string) => [
+			{ ...quoted(page, quote, optionPages), method: "pdf_text" },
+		];
+		assert.partialDeepStrictEqual(reopened, {
+			base_version: 1,
+			extraction_id: again.extraction_id,
+			coverage: "complete",
+			target: { status: "resolved", property_id: property, suite_ids: [] },
+			candidate: {
+				executed: true,
+				terms: {
+					executed_on: {
+						status: "found",
+						value: "2026-10-15",
+						citations: pdfCitation(0, "October 15, 2026"),
+					},
+					rent_per_sf_yr: { status: "found", value: "32.75", citations: [] },
+					rent_starts_on: { status: "missing" },
+					term_months: { status: "missing" },
+				},
+				options: [
+					{
+						number: 1,
+						kind: { status: "found", value: "renewal" },
+						terms: { status: "found", value: "Example option" },
+					},
+				],
+			},
+			observed: {
+				terms: {
+					rent_per_sf_yr: {
+						status: "found",
+						value: "32.50",
+						citations: pdfCitation(1, "$32.50 per square foot per year"),
+					},
+					rent_starts_on: { status: "found", value: "2027-02-01" },
+				},
+			},
+		});
+		assert.equal(reopened.candidate.options.length, 1);
+		assert.equal(reopened.observed?.options.length, 2);
+		await refusal(
+			save(
+				partner,
+				`deals/${deal}/leases`,
+				corrected(document, text.extraction_id, { base_version: 1 }),
+			),
+			409,
+			"target_changed",
+		);
+		assert.equal(
+			(
+				await rows(
+					"select from lease_version v join lease l on l.id = v.lease_id where l.deal_id = $1",
+					[deal],
+				)
+			).length,
+			1,
+		);
+	}
+});
+
+test("one PDF and one structured receipt land per key and format, and a failed projection leaves neither half", async () => {
+	const { document, path } = await dealWithFile();
+	const body = marked(lease_pages, "complete");
+	const texts = await Promise.all([
+		extract(path, body),
+		extract(path, { ...body, idempotency_key: randomUUID() }),
+	]);
+	assert.deepEqual(
+		texts.map(([status, answer]) => [status, answer.existing]).sort(),
+		[
+			[201, false],
+			[201, true],
+		],
+	);
+	const source = z.string().parse(texts[0][1].extraction_id);
+	assert.equal(texts[1][1].extraction_id, source);
+	await refusal(
+		extract(path, { ...body, pages: [...lease_pages, "Example change"] }),
+		409,
+		"key_reuse",
+	);
+	await refusal(
+		extract(path, {
+			...body,
+			idempotency_key: randomUUID(),
+			pages: [...lease_pages, "Example change"],
+			coverage: "complete",
+		}),
+		409,
+		"target_changed",
+	);
+	const models = await Promise.all([
+		extract(path, pinned(source)),
+		extract(path, pinned(source, { model: "example-second-model" })),
+	]);
+	const winner = models.find(([status]) => status === 201)?.[1];
+	assert.ok(winner, JSON.stringify(models));
+	assert.equal(
+		models.find(([status]) => status === 409)?.[1].error,
+		"extraction_attempted",
+	);
+	assert.deepEqual(
+		await rows(
+			`select e.method, count(p.extraction_id)::int as projected from document_extraction e
+			left join document_extraction_projection p on p.extraction_id = e.id
+			where e.document_id = $1 group by e.method order by e.method`,
+			[document],
+		),
+		[
+			{ method: "pdf_text", projected: 1 },
+			{ method: "structured_extraction", projected: 1 },
+		],
+	);
+	const [, replay] = await extract(path, body);
+	assert.deepEqual(replay, {
+		extraction_id: source,
+		existing: true,
+		coverage: "complete",
+		structured_allowed: false,
+		candidate: winner.candidate,
+	});
+
+	const failed = await dealWithFile();
+	await db.query(
+		"alter table document_extraction_projection add constraint example_refusal check (false) not valid",
+	);
+	try {
+		const [status] = await extract(
+			failed.path,
+			marked(lease_pages, "complete"),
+		);
+		assert.notEqual(status, 201);
+	} finally {
+		await db.query(
+			"alter table document_extraction_projection drop constraint example_refusal",
+		);
+	}
+	assert.deepEqual(
+		await rows("select id from document_extraction where document_id = $1", [
+			failed.document,
+		]),
+		[],
+	);
+});
+
+test("old rows read neutral, old workers keep working, and reads use the projection rather than raw text", async () => {
+	const legacy = await dealWithFile();
+	const imported = randomUUID();
+	await db.query("begin; set local engine.job = 'old_system'");
+	await db.query(
+		`insert into document_extraction (id, deal_id, document_id, extracted_at, method, extractor_version,
+			model, text_format_version, status, pages, receipt, changed_at)
+		values ($1, $2, $3, now() - interval '1 day', 'pdf_text', 'pdf-v0', null, 'pages-v1', 'produced', $4, null, now()),
+			(gen_random_uuid(), $2, $3, now(), 'structured_extraction', 'structured-v0', 'example-model', 'pages-v1',
+			'receipt_only', '{}', '{"readings": []}', now())`,
+		[imported, legacy.deal, legacy.document, lease_pages],
+	);
+	await db.query("commit");
+	const [status, neutral] = await read(legacy.path);
+	assert.equal(status, 200, JSON.stringify(neutral));
+	assert.partialDeepStrictEqual(neutral, {
+		extraction_id: imported,
+		coverage: "unknown",
+		base_version: null,
+		target: { status: "property_unresolved", choices: [property] },
+		candidate: {
+			document_type: "other",
+			executed: false,
+			savable: false,
+			options: [],
+			terms: { executed_on: { status: "missing" } },
+		},
+	});
+	await refusal(
+		extract(legacy.path, structured({ text_format_version: "pages-v1" })),
+		409,
+		"pdf_text_missing",
+	);
+	assert.deepEqual(
+		await rows(
+			"select p.* from document_extraction_projection p join document_extraction e on e.id = p.extraction_id where e.document_id = $1",
+			[legacy.document],
+		),
+		[],
+	);
+
+	const old = await dealWithFile();
+	const oldText = await extracted(extract(old.path, pdf()));
+	assert.partialDeepStrictEqual(oldText, {
+		coverage: "unknown",
+		structured_allowed: false,
+		candidate: { executed: true, savable: true },
+	});
+	const oldModel = structured();
+	await extracted(extract(old.path, oldModel));
+	await extracted(
+		extract(old.path, pdf(lease_pages, { extractor_version: "pdf-v2" })),
+	);
+	await refusal(
+		extract(old.path, structured({ model: "example-second-model" })),
+		409,
+		"pdf_text_missing",
+	);
+	await refusal(extract(old.path, oldModel), 409, "pdf_text_missing");
+
+	const synthetic = await dealWithFile();
+	const text = await extracted(
+		extract(synthetic.path, marked(lease_pages, "complete")),
+	);
+	const replayed = marked(lease_pages, "complete");
+	await extracted(extract(synthetic.path, replayed));
+	await db.query(
+		`update document_extraction_projection set grounded = '{"v": 1, "readings": [], "problems": ["example_problem"]}'
+		where extraction_id = $1`,
+		[text.extraction_id],
+	);
+	const projectedRead = review((await read(synthetic.path))[1]).candidate;
+	assert.partialDeepStrictEqual(projectedRead, {
+		document_type: "other",
+		executed: false,
+	});
+	assert.ok(projectedRead.problems.includes("example_problem"));
+	const projectedReplay = z
+		.looseObject({ existing: z.boolean(), candidate: candidateShape.partial() })
+		.parse((await extract(synthetic.path, replayed))[1]);
+	assert.equal(projectedReplay.existing, true);
+	assert.equal(projectedReplay.candidate.executed, false);
+	assert.ok(projectedReplay.candidate.problems?.includes("example_problem"));
+	await refusal(
+		save(
+			partner,
+			`deals/${synthetic.deal}/leases`,
+			saveBody(synthetic.document),
+		),
+		422,
+		"document_not_lease",
+	);
+	await db.query(
+		`update document_extraction_projection set grounded = '{"v": 1, "readings": [{"field": "term_months"}], "problems": []}'
+		where extraction_id = $1`,
+		[text.extraction_id],
+	);
+	const invalid = review((await read(synthetic.path))[1]).candidate;
+	assert.partialDeepStrictEqual(invalid, {
+		document_type: "other",
+		executed: false,
+		options: [],
+	});
+	assert.ok(!invalid.problems.includes("example_problem"));
+});
+
+async function asEngine<T>(
+	settings: { job?: string; user?: string },
+	run: (connection: pg.Client) => Promise<T>,
+	role = "engine",
+) {
+	const connection = new pg.Client({
+		connectionString: role === "engine" ? writerUrl : readerUrl,
+	});
+	await connection.connect();
+	try {
+		await connection.query(
+			`begin; set local role ${role}; set local search_path = next_partner, next, pg_temp`,
+		);
+		await connection.query(
+			"select set_config('engine.job', $1, true), set_config('engine.user_id', $2, true)",
+			[settings.job ?? "", settings.user ?? ""],
+		);
+		return await run(connection);
+	} finally {
+		await connection.query("rollback").catch(() => undefined);
+		await connection.end();
+	}
+}
+
+test("projections stay inside the mailbox, the deal and real role grants", async () => {
+	const { deal, document, path } = await dealWithFile();
+	const text = await extracted(extract(path, marked(lease_pages, "complete")));
+	const other = await dealWithFile();
+	await refusal(read(other.path), 404, "not_found");
+	await refusal(
+		extract(other.path, pinned(text.extraction_id)),
+		404,
+		"not_found",
+	);
+	await refusal(
+		extract(path, pinned(text.extraction_id, { sha256: "c".repeat(64) })),
+		422,
+		"sha256_mismatch",
+	);
+	await refusal(
+		extract(path, pinned(text.extraction_id, { text_format_version: "other" })),
+		409,
+		"target_changed",
+	);
+	await refusal(
+		extract(path, structured({ source_id: text.extraction_id })),
+		422,
+		"invalid_field_value",
+		{ fields: ["sha256"] },
+	);
+	await refusal(
+		extract(path, pinned(text.extraction_id), { ...job, for_user: "dell" }),
+		404,
+		"not_found",
+	);
+	const unrelated = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
+		values ('${unrelated}', '${deal}', 'Example upload.pdf', 'example/${unrelated}', 'application/pdf', repeat('a', 64), 42, 'lease');
+		commit;`);
+	await refusal(
+		extract(
+			`deals/${deal}/documents/${unrelated}`,
+			marked(lease_pages, "complete"),
+		),
+		404,
+		"not_found",
+	);
+	const replayed = marked(lease_pages, "complete", { extractor_version: "v2" });
+	await extracted(extract(path, replayed));
+	for (const user of ["joe", "dell"])
+		assert.equal(
+			(await save({ user }, `${path}/lease-candidate`, {}, "GET"))[0],
+			200,
+		);
+	await db.query("begin; set local engine.job = 'old_system'");
+	await db.query(
+		"delete from email_mailbox where activity_id in (select email_activity_id from email_document where document_id = $1)",
+		[document],
+	);
+	await db.query("commit");
+	await refusal(extract(path, replayed), 404, "not_found");
+
+	assert.deepEqual(
+		(
+			await db.query(`select
+				has_table_privilege('engine', 'next.document_extraction_projection', 'select') as engine_select,
+				has_table_privilege('engine', 'next.document_extraction_projection', 'insert') as engine_insert,
+				has_table_privilege('engine', 'next.document_extraction_projection', 'update, delete') as engine_change,
+				has_table_privilege('engine_reader', 'next.document_extraction_projection', 'select') as reader_table,
+				has_table_privilege('engine_reader', 'next_partner.lease_projection', 'select') as reader_view,
+				has_table_privilege('engine', 'next_partner.lease_projection', 'select') as engine_view`)
+		).rows,
+		[
+			{
+				engine_select: true,
+				engine_insert: true,
+				engine_change: false,
+				reader_table: false,
+				reader_view: true,
+				engine_view: false,
+			},
+		],
+	);
+	const second = await dealWithFile();
+	const projected = await extracted(
+		extract(second.path, marked(lease_pages, "complete")),
+	);
+	const [{ joe, dell }] = await rows(
+		"select (select id from app_user where slug = 'joe') as joe, (select id from app_user where slug = 'dell') as dell",
+	);
+	const receipts = [randomUUID(), randomUUID()];
+	await db.query("begin; set local engine.job = 'mail_capture'");
+	await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+	for (const [index, id] of receipts.entries())
+		await db.query(
+			`insert into document_extraction (id, deal_id, document_id, extracted_at, method, extractor_version,
+				model, text_format_version, status, pages, receipt, changed_at)
+			values ($1, $2, $3, now() - interval '1 hour', 'structured_extraction', $4, 'example-model', 'pages-v1',
+				'receipt_only', '{}', '{"readings": []}', now())`,
+			[id, second.deal, second.document, `example-v${index}`],
+		);
+	await db.query("commit");
+	const child = (source: string) => (connection: pg.Client) =>
+		connection.query(
+			`insert into document_extraction_projection (extraction_id, source_id, grounded)
+			values ($1, $2, '{"v": 1, "readings": [], "problems": []}')`,
+			[receipts[0], source],
+		);
+	for (const settings of [{ user: joe }, { job: "mail_capture", user: dell }])
+		await assert.rejects(
+			asEngine(settings, child(projected.extraction_id)),
+			/row-level security/,
+		);
+	const owned = { job: "mail_capture", user: joe };
+	for (const source of [receipts[1] ?? "", text.extraction_id])
+		await assert.rejects(asEngine(owned, child(source)), /row-level security/);
+	await asEngine(owned, child(projected.extraction_id));
+	const visible = (connection: pg.Client) =>
+		connection
+			.query(
+				"select extraction_id from document_extraction_projection where extraction_id = $1",
+				[projected.extraction_id],
+			)
+			.then(({ rows }) => rows.length);
+	assert.equal(await asEngine({ user: joe }, visible), 1);
+	assert.equal(await asEngine({ user: dell }, visible), 1);
+	assert.equal(await asEngine({ job: "mail_capture", user: dell }, visible), 0);
+	assert.equal(await asEngine({ job: "mail_capture", user: joe }, visible), 1);
+	await assert.rejects(
+		asEngine({ user: joe }, visible, "engine_reader"),
+		/permission denied/,
+	);
+	const view = (connection: pg.Client) =>
+		connection
+			.query(
+				"select coverage from next_partner.lease_projection where document_id = $1",
+				[second.document],
+			)
+			.then(({ rows }) => rows);
+	assert.deepEqual(await asEngine({ user: dell }, view, "engine_reader"), [
+		{ coverage: "complete" },
+	]);
+	assert.deepEqual(
+		await asEngine({ job: "mail_capture", user: joe }, view, "engine_reader"),
+		[],
+	);
+	await assert.rejects(asEngine({ user: joe }, view), /permission denied/);
+});
+
+test("the projection migration installs twice on populated old data and matches the fresh schema", async (t) => {
+	const { copyTest } = await import("../test-copy.ts");
+	const catalog = async (database: pg.Client) =>
+		(
+			await database.query(`
+		select 'column' as kind, column_name as name, jsonb_build_array(ordinal_position, data_type, is_nullable, column_default) as definition
+		from information_schema.columns where table_schema = 'next' and table_name = 'document_extraction_projection'
+		union all
+		select 'constraint', conname, to_jsonb(pg_get_constraintdef(oid)) from pg_constraint
+		where conrelid = 'next.document_extraction_projection'::regclass
+		union all
+		select 'index', indexname, to_jsonb(indexdef) from pg_indexes
+		where schemaname = 'next' and (tablename = 'document_extraction_projection' or indexname = 'document_extraction_latest_pdf')
+		union all
+		select 'policy', policyname, to_jsonb(p) - 'schemaname' from pg_policies p
+		where schemaname = 'next' and tablename = 'document_extraction_projection'
+		union all
+		select 'table', relname, jsonb_build_array(relrowsecurity, relforcerowsecurity, relacl::text[], reloptions)
+		from pg_class where oid in ('next.document_extraction_projection'::regclass, 'next_partner.lease_projection'::regclass)
+		union all
+		select 'view', 'lease_projection', to_jsonb(pg_get_viewdef('next_partner.lease_projection'::regclass))
+		order by 1, 2, 3`)
+		).rows;
+	const fresh = await catalog(db);
+	const prior = copyTest();
+	await prior.setup();
+	t.after(prior.cleanup);
+	await prior.db.query(`drop view next_partner.lease_projection;
+		drop table document_extraction_projection;
+		drop index document_extraction_latest_pdf;`);
+	const [deal, document, user] = [randomUUID(), randomUUID(), randomUUID()];
+	await prior.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${user}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${user}', 'joe', true);
+		insert into document_kind values ('lease', 'Lease');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example deal', '${user}');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
+			values ('${document}', '${deal}', 'Example.pdf', 'example/${document}', 'application/pdf', repeat('a', 64), 42, 'lease');
+		insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version, model,
+			text_format_version, status, pages, changed_at)
+		select '${deal}', '${document}', now() - make_interval(days => n), 'pdf_text', 'pdf-v' || n, null,
+			'pages-v1', 'produced', array['Example text ' || n], now()
+		from generate_series(1, 40) n;
+		commit;`);
+	const history = () =>
+		prior.db.query(
+			"select to_jsonb(e) as row from document_extraction e order by id",
+		);
+	const before = (await history()).rows;
+	const migration = await readSchema("add-document-extraction-projection.sql");
+	const install = async () => {
+		await prior.db.query(migration);
+		await promisify(execFile)("psql", [
+			"-X",
+			"-f",
+			fileURLToPath(
+				new URL(
+					"../../schema/add-document-extraction-latest-pdf-index.sql",
+					import.meta.url,
+				),
+			),
+			prior.connectionString,
+		]);
+		assert.deepEqual(await catalog(prior.db), fresh);
+	};
+	await install();
+	await install();
+	await prior.db.query(
+		"update pg_index set indisvalid = false where indexrelid = 'document_extraction_latest_pdf'::regclass",
+	);
+	await install();
+	assert.deepEqual((await history()).rows, before);
+	assert.deepEqual(
+		(
+			await prior.db.query(
+				"select count(*)::int as n from document_extraction_projection",
+			)
+		).rows,
+		[{ n: 0 }],
+	);
+	const [{ latest }] = (
+		await prior.db.query(
+			"select id as latest from document_extraction where document_id = $1 order by extracted_at desc limit 1",
+			[document],
+		)
+	).rows;
+	await prior.db.query("begin; set local enable_seqscan = off");
+	const plan = (
+		await prior.db.query(
+			`explain select pdf.id from document_extraction pdf
+			where pdf.document_id = $1 and pdf.method = 'pdf_text'
+			order by pdf.extracted_at desc, pdf.id desc limit 1`,
+			[document],
+		)
+	).rows
+		.map((row) => row["QUERY PLAN"])
+		.join("\n");
+	await prior.db.query("rollback");
+	assert.match(plan, /Index (Only )?Scan using document_extraction_latest_pdf/);
+	assert.doesNotMatch(plan, /Sort/);
+	await prior.db.query(
+		`begin; select set_config('engine.user_id', '${user}', true); set local role engine_reader;`,
+	);
+	assert.deepEqual(
+		(
+			await prior.db.query(
+				"select extraction_id, coverage, pdf_grounded from next_partner.lease_projection where document_id = $1",
+				[document],
+			)
+		).rows,
+		[{ extraction_id: latest, coverage: null, pdf_grounded: null }],
+	);
+	await prior.db.query("rollback");
+	const refused = async (values: string, pattern: RegExp) => {
+		await assert.rejects(
+			prior.db.query(
+				`insert into document_extraction_projection (extraction_id, source_id, coverage, grounded) values ${values}`,
+			),
+			pattern,
+		);
+	};
+	await refused(
+		`('${randomUUID()}', null, 'complete', '{"v": 1, "readings": [], "problems": []}')`,
+		/foreign key/,
+	);
+	await refused(`('${latest}', null, 'complete', null)`, /check constraint/);
+	await refused(`('${latest}', null, 'scanned', null)`, /check constraint/);
+	await refused(
+		`('${latest}', '${latest}', null, '{"v": 1, "readings": [], "problems": []}')`,
+		/check constraint/,
+	);
+	await refused(
+		`('${latest}', null, 'no_text', '{"v": 1, "readings": [], "problems": []}')`,
+		/check constraint/,
+	);
+	await refused(
+		`('${latest}', null, 'partial', '{"v": 1, "readings": {}, "problems": []}')`,
+		/check constraint/,
+	);
 });

@@ -139,6 +139,7 @@
 | [next.doc_turn_attachment](next.doc_turn_attachment.md)                                       | 12      |         | BASE TABLE |
 | [next.document](next.document.md)                                                             | 18      |         | BASE TABLE |
 | [next.document_extraction](next.document_extraction.md)                                       | 17      |         | BASE TABLE |
+| [next.document_extraction_projection](next.document_extraction_projection.md)                 | 4       |         | BASE TABLE |
 | [next.document_kind](next.document_kind.md)                                                   | 6       |         | BASE TABLE |
 | [next.email](next.email.md)                                                                   | 15      |         | BASE TABLE |
 | [next.email_current_summary](next.email_current_summary.md)                                   | 7       |         | VIEW       |
@@ -353,6 +354,7 @@
 | [next_partner.imported_automatic_phase_move](next_partner.imported_automatic_phase_move.md)   | 5       |         | VIEW       |
 | [next_partner.imported_change](next_partner.imported_change.md)                               | 12      |         | VIEW       |
 | [next_partner.lead_stage_move](next_partner.lead_stage_move.md)                               | 13      |         | VIEW       |
+| [next_partner.lease_projection](next_partner.lease_projection.md)                             | 6       |         | VIEW       |
 | [next_partner.next_step](next_partner.next_step.md)                                           | 30      |         | VIEW       |
 | [next_partner.next_step_items](next_partner.next_step_items.md)                               | 2       |         | VIEW       |
 | [next_partner.ontology_metric_definition](next_partner.ontology_metric_definition.md)         | 15      |         | VIEW       |

@@ -43,8 +43,13 @@ export type FieldValue =
 	| { status: "contradictory"; values: CitedValue[] };
 
 type Source = { pages: readonly string[]; readings: readonly LeaseReading[] };
+type GroundedReading = Omit<LeaseReading, "confidence">;
+export type GroundedEvidence = {
+	readings: GroundedReading[];
+	problems: string[];
+};
 type Document = { document_id: string; sha256: string };
-type LeaseCandidate = Document & {
+export type LeaseCandidate = Document & {
 	document_type: "lease" | "loi" | "other";
 	executed: boolean;
 	terms: Record<TermField, FieldValue>;
@@ -455,57 +460,72 @@ export function leaseCandidateOf({
 	pages,
 	readings,
 }: Document & Source): LeaseCandidate {
-	return leaseCandidateFromSources({ document_id, sha256 }, [
-		{ pages, readings },
+	return foldLeaseEvidence({ document_id, sha256 }, [
+		groundLeaseReadings(pages, readings),
 	]);
 }
 
-export function leaseCandidateFromSources(
-	document: Document,
-	sources: readonly Source[],
-): LeaseCandidate {
+export function groundLeaseReadings(
+	pages: readonly string[],
+	readings: readonly LeaseReading[],
+): GroundedEvidence {
 	const problems = new Set<string>();
+	const accepted: GroundedReading[] = [];
+	for (const reading of readings) {
+		const { field, value, option_number, page, start, end, method } = reading;
+		const text = pages[page];
+		const evidence = groundField(text, { start, end }, (quote) => {
+			const parsed = values[field](value.trim());
+			if (
+				text !== undefined &&
+				parsed &&
+				supportedReading(text, quote, reading, parsed)
+			)
+				return parsed;
+		});
+		if (evidence.status === "abstained") {
+			problems.add("citation_out_of_range");
+			continue;
+		}
+		const isOption = field.startsWith("option_");
+		if (
+			evidence.status === "needs_review" ||
+			(isOption && !validOptionNumber(option_number))
+		) {
+			problems.add(`${field}_invalid`);
+			continue;
+		}
+		const citation = { page, start, end, method };
+		accepted.push(
+			isOption
+				? { field, value: evidence.value, option_number, ...citation }
+				: { field, value: evidence.value, ...citation },
+		);
+	}
+	return { readings: accepted, problems: [...problems] };
+}
+
+export function foldLeaseEvidence(
+	document: Document,
+	evidence: readonly GroundedEvidence[],
+	executable = true,
+): LeaseCandidate {
+	const problems = new Set(evidence.flatMap((source) => source.problems));
 	type Group = Map<LeaseField, Map<string, Citation[]>>;
 	const termsGroup: Group = new Map();
 	const optionGroups = new Map<number, Group>();
-	for (const { pages, readings } of sources) {
-		for (const reading of readings) {
-			const { field, value, option_number, page, start, end, method } = reading;
-			const citation = { page, start, end, method };
-			const text = pages[page];
-			const evidence = groundField(text, citation, (quote) => {
-				const parsed = values[field](value.trim());
-				if (
-					text !== undefined &&
-					parsed &&
-					supportedReading(text, quote, reading, parsed)
-				)
-					return parsed;
-			});
-			if (evidence.status === "abstained") {
-				problems.add("citation_out_of_range");
-				continue;
-			}
-			const isOption = field.startsWith("option_");
-			if (
-				evidence.status === "needs_review" ||
-				(isOption && !validOptionNumber(option_number))
-			) {
-				problems.add(`${field}_invalid`);
-				continue;
-			}
-			const parsed = evidence.value;
-			let group = termsGroup;
-			if (isOption && option_number !== undefined) {
-				group = optionGroups.get(option_number) ?? new Map();
-				optionGroups.set(option_number, group);
-			}
-			const byValue = group.get(field) ?? new Map<string, Citation[]>();
-			group.set(field, byValue);
-			const citations = byValue.get(parsed) ?? [];
-			citations.push(citation);
-			byValue.set(parsed, citations);
+	for (const reading of evidence.flatMap((source) => source.readings)) {
+		const { field, value, option_number, page, start, end, method } = reading;
+		let group = termsGroup;
+		if (option_number !== undefined) {
+			group = optionGroups.get(option_number) ?? new Map();
+			optionGroups.set(option_number, group);
 		}
+		const byValue = group.get(field) ?? new Map<string, Citation[]>();
+		group.set(field, byValue);
+		const citations = byValue.get(value) ?? [];
+		citations.push({ page, start, end, method });
+		byValue.set(value, citations);
 	}
 	const fieldValue = (group: Group, field: LeaseField): FieldValue => {
 		const cited = Array.from(group.get(field) ?? [], ([value, citations]) => ({
@@ -546,6 +566,7 @@ export function leaseCandidateFromSources(
 	const commencement = foundValue(terms.commencement_on);
 	const expiration = foundValue(terms.expiration_on);
 	const executed =
+		executable &&
 		execution !== null &&
 		signatures?.has("landlord") === true &&
 		signatures.has("tenant");

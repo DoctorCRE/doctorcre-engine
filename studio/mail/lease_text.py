@@ -1,7 +1,7 @@
+from hashlib import sha256
 from io import BytesIO
 import json
 import os
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -9,8 +9,10 @@ from .engine import JobError
 
 
 TEXT_FORMAT = "pypdf-pages-v1"
-LEASE_NAME = re.compile(r"(?<![A-Za-z])(?:lease|loi|letter[\W_]+of[\W_]+intent)(?![A-Za-z])", re.I)
-LEASE_TITLE = re.compile(r"^[ \t]*(?:LEASE(?: AGREEMENT)?|AMENDMENT|LETTER OF INTENT)[ \t]*$", re.I | re.M)
+# The Engine's page text test: PostgreSQL's extraction status constraint treats exactly these as blank.
+BLANK = frozenset("\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000"
+                  + "".join(map(chr, range(0x2000, 0x200B))))
+MAX_PAGES, MAX_TEXT = 1000, 500000
 FIELDS = (
     "document_type", "signature", "executed_on", "commencement_on", "expiration_on", "rent_starts_on",
     "rent_days_after_delivery", "term_months", "rent_per_sf_yr", "nnn_per_sf_yr", "premises_address",
@@ -34,18 +36,36 @@ only for a signed block, and dates as YYYY-MM-DD. Include option_number for opti
 Keep conflicting readings separate and omit values without evidence."""
 
 
-def pdf_text(name, data):
+def has_text(page):
+    return any(character not in BLANK for character in page)
+
+
+def pdf_text(data):
     from pypdf import PdfReader, __version__
     from pypdf.errors import PyPdfError
 
+    failures = (PyPdfError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError)
+    request = {"method": "pdf_text", "model": None, "extractor_version": f"pypdf-{__version__}",
+               "text_format_version": TEXT_FORMAT, "sha256": sha256(data).hexdigest()}
+    unavailable = {**request, "coverage": "unavailable", "pages": []}
     try:
-        pages = [page.extract_text() for page in PdfReader(BytesIO(data)).pages]
-    except (PyPdfError, ValueError):
-        pages = []
-    if not LEASE_NAME.search(name) and not any(LEASE_TITLE.search(page) for page in pages):
-        return None
-    return {"method": "pdf_text", "model": None, "extractor_version": f"pypdf-{__version__}",
-            "text_format_version": TEXT_FORMAT, "pages": pages}
+        reader = PdfReader(BytesIO(data))
+        if reader.is_encrypted or len(reader.pages) > MAX_PAGES:
+            return unavailable
+        pages, failed = [], False
+        for page in reader.pages:
+            try:
+                pages.append(page.extract_text())
+            except failures:
+                pages.append("")
+                failed = True
+    except failures:
+        return unavailable
+    texts = sum(map(has_text, pages))
+    if (failed and not texts) or sum(map(len, pages)) > MAX_TEXT:
+        return unavailable
+    coverage = "complete" if pages and texts == len(pages) else "partial" if texts else "no_text"
+    return {**request, "coverage": coverage, "pages": pages}
 
 
 def structured_text(binary, model, pages):

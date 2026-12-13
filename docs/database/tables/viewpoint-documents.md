@@ -108,10 +108,27 @@ flowchart LR
   center --- n1
   n2["Document"]
   center --- n2
-  n3["Lead document"]
+  n3["Document extraction projection"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Lead document"]
   center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
+```
+
+### Document extraction projection
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Document extraction projection"]
+  n0["Document extraction"]
+  center --- n0
 ```
 
 ### Document kind
@@ -200,6 +217,8 @@ flowchart LR
 | [document_extraction](next.document_extraction.md) (`document_id`, `deal_id`)                   | [document](next.document.md) (`id`, `deal_id`)                                       |
 | [document_extraction](next.document_extraction.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                                          |
 | [document_extraction](next.document_extraction.md) (`lead_document_id`)                         | [lead_document](next.lead_document.md) (`document_id`)                               |
+| [document_extraction_projection](next.document_extraction_projection.md) (`extraction_id`)      | [document_extraction](next.document_extraction.md) (`id`)                            |
+| [document_extraction_projection](next.document_extraction_projection.md) (`source_id`)          | [document_extraction](next.document_extraction.md) (`id`)                            |
 | [document_kind](next.document_kind.md) (`changed_by_user_id`)                                   | [app_user](next.app_user.md) (`id`)                                                  |
 | [document_kind](next.document_kind.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                                                  |
 | [document_kind](next.document_kind.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                                          |
@@ -233,6 +252,7 @@ Numbers count foreign keys between the two areas.
 - [Deal document comment](next.deal_document_comment.md)
 - [Document](next.document.md)
 - [Document extraction](next.document_extraction.md)
+- [Document extraction projection](next.document_extraction_projection.md)
 - [Document kind](next.document_kind.md)
 - [Lead document](next.lead_document.md)
 - [Party document](next.party_document.md)

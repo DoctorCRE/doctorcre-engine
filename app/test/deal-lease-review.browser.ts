@@ -39,25 +39,28 @@ const currentLease = {
   expiration_on: "2032-01-01",
 };
 
-function engineFixture(resolved: boolean) {
+function engineFixture(resolved: boolean, projected?: { coverage: string }) {
   const gate = Promise.withResolvers<void>();
   const state: {
     candidateGate: typeof gate;
     current: typeof currentLease | null;
     afterSaveReads: number;
+    extraction: string;
     writes: {
       base_version: number | null;
+      extraction_id?: string;
       idempotency_key: string;
       property_id: string;
       suite_ids: string[];
       terms: Record<string, unknown>;
     }[];
-    reject: number[];
+    reject: (number | "target_changed")[];
     saved: boolean;
   } = {
     candidateGate: gate,
-    current: null,
+    current: projected ? currentLease : null,
     afterSaveReads: 0,
+    extraction: id(50010),
     writes: [],
     reject: [],
     saved: false,
@@ -68,12 +71,12 @@ function engineFixture(resolved: boolean) {
   ];
   async function serveCandidate() {
     await gate.promise;
-    return Response.json({
+    const read = {
       document_id: documentId,
       candidate: {
         document_id: documentId,
         document_type: "lease",
-        executed: true,
+        executed: projected?.coverage !== "partial",
         sha256: "a".repeat(64),
         savable: false,
         problems: ["rent_per_sf_yr_contradictory"],
@@ -94,6 +97,25 @@ function engineFixture(resolved: boolean) {
       target: resolved
         ? { status: "resolved", property_id: property, suite_ids: [suite] }
         : { status: "property_unresolved", choices: choices.map(({ id }) => id) },
+    };
+    if (!projected) return Response.json(read);
+    const saved = { status: "found", citations: [] };
+    return Response.json({
+      ...read,
+      candidate: {
+        ...read.candidate,
+        terms: { ...read.candidate.terms, rent_per_sf_yr: { ...saved, value: "27.50" } },
+      },
+      observed: {
+        ...read.candidate,
+        options: [
+          ...read.candidate.options,
+          { number: 2, kind: found("expansion"), notice_on: found("2030-01-01"), terms: found("Example expansion") },
+        ],
+      },
+      base_version: 1,
+      extraction_id: state.extraction,
+      coverage: projected.coverage,
     });
   }
 
@@ -101,6 +123,9 @@ function engineFixture(resolved: boolean) {
     const body: (typeof state.writes)[number] = await request.json();
     state.writes.push(body);
     switch (state.reject.shift()) {
+      case "target_changed":
+        state.extraction = id(50011);
+        return Response.json({ error: "target_changed" }, { status: 409 });
       case 409:
         state.current = currentLease;
         return Response.json({ error: "version_conflict", current_version: 1 }, { status: 409 });
@@ -317,4 +342,52 @@ test("closing aborts the candidate read and an unavailable read can be reopened"
   await expect(dialog.getByText("Could not load the extracted lease terms.")).toBeVisible();
   await dialog.getByRole("button", { name: "Retry lease review" }).click();
   await expect(dialog.getByLabel("Lease commencement", { exact: true })).toHaveValue("2027-01-01");
+});
+
+test("a saved lease reopens as saved beside the file's evidence and a re-read file needs a fresh review", async (t) => {
+  const fixture = engineFixture(true, { coverage: "complete" });
+  fixture.state.reject.push("target_changed");
+  fixture.state.candidateGate.resolve();
+  const page = await openDeal(t, fixture);
+  await page.getByRole("button", { name: "Review lease terms" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review lease terms" });
+  await expect(dialog.getByText("Showing the saved lease for this file.", { exact: false })).toBeVisible();
+  const rent = dialog.getByLabel("Base rent ($/SF/yr)", { exact: true });
+  await expect(rent).toHaveValue("27.50");
+  await expect(dialog.getByText("Saved value: 27.50")).toBeVisible();
+  await expect(dialog.getByText("Contradictory readings")).toBeVisible();
+  await expect(dialog.getByText("Option 2 in the file")).toBeVisible();
+  await expect(dialog.getByText("Save after version 1 · Example prior signed lease.pdf")).toBeVisible();
+  const save = dialog.getByRole("button", { name: "Save signed lease" });
+  await rent.fill("28.00");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("This file was read again");
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("button", { name: "Reload lease review" }).click();
+  await expect(rent).toHaveValue("27.50");
+  await save.click();
+  await expect(page.getByRole("status", { name: "Lease saved" })).toContainText("Lease version 2 saved");
+  assert.deepEqual(
+    fixture.state.writes.map(({ base_version, extraction_id, terms }) => [
+      base_version,
+      extraction_id,
+      terms.rent_per_sf_yr,
+    ]),
+    [
+      [1, id(50010), "28.00"],
+      [1, id(50011), "27.50"],
+    ],
+  );
+});
+
+test("incomplete PDF text cannot be saved as a signed lease", async (t) => {
+  const fixture = engineFixture(true, { coverage: "partial" });
+  fixture.state.candidateGate.resolve();
+  const page = await openDeal(t, fixture);
+  await page.getByRole("button", { name: "Review lease terms" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review lease terms" });
+  await expect(dialog.getByText("Some pages of this file have no readable text", { exact: false })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Save signed lease" })).toHaveCount(0);
+  await expect(dialog.getByLabel("Base rent ($/SF/yr)", { exact: true })).toBeDisabled();
+  assert.deepEqual(fixture.state.writes, []);
 });
