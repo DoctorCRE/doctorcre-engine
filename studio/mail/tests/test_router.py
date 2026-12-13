@@ -536,12 +536,17 @@ class OfferTourTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assertEqual(self.writes(tours=[{**TOUR_ROW, **fields}]), [])
 
-    def test_duplicates_use_the_central_offer_day_and_non_cancelled_tour_date(self):
+    def test_same_day_summaries_do_not_hide_term_or_route_changes(self):
         context = self.deals[DEAL]
         existing = {"property_id": FIRST_PROPERTY, "from_party_id": CLIENT, "offered_at": "2026-12-01T20:00:00Z"}
         context["offers"] = [existing]
         context["tour_plans"] = [{"planned_on": TOUR_ROW["planned_on"], "cancelled_at": None, "completed": True}]
-        self.assertEqual(self.writes([OFFER_ROW], [TOUR_ROW]), [])
+        counter = {**OFFER_ROW, "rent_per_sf_yr": 24, "evidence": "The revised rent is $24."}
+        mail = {**self.mail, "body": self.mail["body"] + " " + counter["evidence"]}
+        rows = self.writes([OFFER_ROW, counter], [TOUR_ROW], mail)
+        self.assertEqual([path for path, _ in rows], [OFFER_PATH, OFFER_PATH, TOUR_PATH])
+        self.assertNotEqual(rows[0][1]["idempotency_key"], rows[1][1]["idempotency_key"])
+        self.assertEqual(self.writes([OFFER_ROW, OFFER_ROW]), self.writes([OFFER_ROW]))
         self.assertEqual([path for path, _ in self.writes([{**OFFER_ROW, "offered_at": "2026-12-02T06:00:00Z"}])],
                          [OFFER_PATH])
         context["offers"] = [{**existing, "from_party_id": COMPANY}]
@@ -567,6 +572,28 @@ class OfferTourTests(unittest.TestCase):
                                           lambda *_: self.fail("The saved extractions were already classified"), NOW))
                     self.assertEqual([path for _, path, _ in door.calls], [queue, *expected, queue, OFFER_PATH, TOUR_PATH])
 
+
+    def test_revised_same_day_offer_or_itinerary_reaches_the_engine_after_an_outage(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        self.deals[DEAL].update(
+            offers=[{"property_id": FIRST_PROPERTY, "from_party_id": CLIENT, "offered_at": "2026-12-01T20:00:00Z"}],
+            tour_plans=[{"planned_on": TOUR_ROW["planned_on"], "cancelled_at": None, "completed": False}])
+        mail = {**self.mail, "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+        model = lambda *_: {"proposals": [], "offers": [OFFER_ROW], "tour_plans": [TOUR_ROW]}
+        for outage, first, retried in ((OFFER_PATH, [OFFER_PATH], [OFFER_PATH, TOUR_PATH]),
+                                       (TOUR_PATH, [OFFER_PATH, TOUR_PATH], [TOUR_PATH])):
+            with self.subTest(outage=outage):
+                door = Engine(**{queue: {"emails": [mail], "open_deals": list(self.deals.values())},
+                                 OFFER_PATH: {}, TOUR_PATH: {}, outage: lambda _: Reply(503)})
+                state = {}
+                self.assertFalse(route(CONFIG, state, lambda: None, door, model, NOW))
+                lost = door.calls[-1]
+                door.routes[outage] = {}
+                self.assertTrue(route(CONFIG, state, lambda: None, door,
+                                      lambda *_: self.fail("The saved extractions were already classified"), NOW))
+                self.assertEqual([path for _, path, _ in door.calls], [queue, *first, queue, *retried])
+                self.assertEqual(door.calls[len(first) + 2], lost)
+                self.assertNotIn(DRAFT, state.get("routing_review", {}))
 
 class ReconciliationTests(unittest.TestCase):
     def route_with_steps(self, mail, steps, output, open_deals=()):

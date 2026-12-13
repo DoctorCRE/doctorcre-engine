@@ -2655,6 +2655,10 @@ const focusedOpener = () => document.activeElement instanceof HTMLElement && doc
   ? document.activeElement : $('dealCommandCenter');
 function commandCenterPorts(engineMode) {
   return {
+    mailReview: engineMode ? {
+      request: sessionFetch,
+      refresh: deal => { if (state.panelDeal === deal) void refreshPanel({ changed: true }); },
+    } : undefined,
     request: engineMode ? sessionFetch : undefined,
     editDeal: () => openOverviewDialog('dealDetailsDialog'),
     draftEmail: step => askDocAboutDeal(step ? `Draft an email that moves this step forward: ${step.title}.` : 'Draft an email for this deal.'),

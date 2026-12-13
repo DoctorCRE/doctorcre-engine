@@ -102,6 +102,7 @@
 | [next.deal_invoice](next.deal_invoice.md)                                                     | 7       |         | BASE TABLE |
 | [next.deal_invoiced](next.deal_invoiced.md)                                                   | 2       |         | VIEW       |
 | [next.deal_kind](next.deal_kind.md)                                                           | 6       |         | BASE TABLE |
+| [next.deal_mail_change](next.deal_mail_change.md)                                             | 14      |         | BASE TABLE |
 | [next.deal_next_date](next.deal_next_date.md)                                                 | 2       |         | VIEW       |
 | [next.deal_open_name](next.deal_open_name.md)                                                 | 2       |         | BASE TABLE |
 | [next.deal_party](next.deal_party.md)                                                         | 9       |         | BASE TABLE |

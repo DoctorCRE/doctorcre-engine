@@ -443,6 +443,11 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }
 
+.dcc-mail-change { overflow-wrap: anywhere; }
+.dcc-mail-change blockquote { margin: var(--space-3) 0; padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-2); }
+.dcc-mail-change table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.dcc-mail-change :is(th, td) { vertical-align: top; text-align: start; padding: var(--space-2); border-block-end: 1px solid var(--line-1); }
+.dcc-mail-change .btn { min-block-size: 44px; }
 .dcc-survey { overflow-wrap: anywhere; margin-block-end: var(--space-3); }
 .dcc-survey fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); margin: var(--space-2) 0; border: 0; padding: 0; min-width: 0; }
 .dcc-survey label { display: grid; gap: var(--space-1); min-width: 0; font-size: var(--font-size-small); }

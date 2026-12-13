@@ -146,6 +146,7 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.deal_mail_change
       - next.offer
       - next.offer_claim
       - next.offer_document
