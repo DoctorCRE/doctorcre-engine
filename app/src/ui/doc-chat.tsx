@@ -84,6 +84,7 @@ import {
   type WorkflowLaunch,
 } from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
+import { DocWatches } from "./doc-watches.tsx";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
 import { sourceExcerptText } from "./home/source-excerpt.ts";
@@ -6813,6 +6814,15 @@ function DocChat({ panel }: { panel?: DocPanel }) {
           {ready && id && sharing && <ShareChatDialog key={id} chatId={id} onClose={() => setSharing(false)} />}
           {ready && draftId && (
             <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
+          )}
+          {panel && (
+            <DocWatches
+              request={docReplyRequest}
+              visible={panel.visible}
+              scope={
+                ["deal", "client", "email"].map((k) => panel.launch.url.searchParams.get(k)).find(Boolean) ?? undefined
+              }
+            />
           )}
           <div className="doc-chat__scroll" ref={conversationPane} onScroll={follow.onScroll}>
             {follow.showJump && <JumpToLatest onJump={follow.jump} />}

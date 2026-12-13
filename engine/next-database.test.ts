@@ -2878,6 +2878,18 @@ const CHANGEABLE: Record<string, string[]> = {
 		"weekday_mask",
 	],
 	doc_standing_occurrence: ["finished_at", "result_conversation_id", "turn_id"],
+	doc_watch: [
+		"checked_at",
+		"doc_only",
+		"ended",
+		"history",
+		"note",
+		"note_revision",
+		"paused",
+		"revision",
+		"snoozed_until",
+		"version",
+	],
 	doc_turn: [
 		"answer",
 		"answered_by",

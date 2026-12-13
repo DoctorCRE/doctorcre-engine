@@ -3,6 +3,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { openDoc, setDocFocus } from "../doc-companion.ts";
 import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
+import { DocWatches } from "../doc-watches.tsx";
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
@@ -290,7 +291,19 @@ export function MoveFocus({
     <div className="home-focus-host" ref={anchor}>
       {createPortal(children, details)}
       {createPortal(
-        <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />,
+        <>
+          {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
+            <DocWatches
+              request={request}
+              move
+              home
+              scope={
+                move.kind === "prep" ? move.prep.meeting_id : move.kind === "item" ? move.item.source_id : scope?.id
+              }
+            />
+          )}
+          <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />
+        </>,
         doc,
       )}
       {createPortal(actions, footer)}

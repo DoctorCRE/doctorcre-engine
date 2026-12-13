@@ -18,6 +18,7 @@ import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-a
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import type { DocLinkRequest } from "../doc-link";
+import { DocWatches } from "../doc-watches.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel";
@@ -2498,6 +2499,21 @@ function Inbox({
               </fieldset>
             </header>
             <div className="home-move-list">
+              {docLinkRequest && (
+                <DocWatches
+                  request={docLinkRequest}
+                  home
+                  scope={
+                    chosenMove?.kind === "prep"
+                      ? chosenMove.prep.meeting_id
+                      : chosenMove?.kind === "item"
+                        ? (chosenMove.item.deal_id ?? undefined)
+                        : chosenMove?.kind === "date"
+                          ? (chosenMove.date.dealId ?? undefined)
+                          : undefined
+                  }
+                />
+              )}
               {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
                 <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                   Inquiries awaiting a response ({query.data.inquiry_count})

@@ -308,11 +308,20 @@ export async function readAgendaPreps(
 	userId: string,
 	stored: unknown,
 	at: string,
+	watched?: ReadonlySet<string>,
 ) {
 	const window = prepMeetings(stored, at);
-	const addresses = [...new Set(window.upcoming.flatMap(emailsOf))];
+	const selected = watched
+		? [...window.upcoming, ...window.past].filter(
+				(m) =>
+					m.key &&
+					watched.has(m.key) &&
+					Date.parse(m.end) > Date.parse(at) - 86400000,
+			)
+		: window.upcoming;
+	const addresses = [...new Set(selected.flatMap(emailsOf))];
 	const matches = await readMeetingMatches(db, addresses);
-	const linked = linkMeetings(window.upcoming, matches);
+	const linked = linkMeetings(selected, matches);
 	return readMeetingPreps(db, userId, linked, window.past, matches, at);
 }
 

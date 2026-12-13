@@ -137,6 +137,7 @@
 | [next.doc_standing_occurrence](next.doc_standing_occurrence.md)                               | 14      |         | BASE TABLE |
 | [next.doc_turn](next.doc_turn.md)                                                             | 23      |         | BASE TABLE |
 | [next.doc_turn_attachment](next.doc_turn_attachment.md)                                       | 12      |         | BASE TABLE |
+| [next.doc_watch](next.doc_watch.md)                                                           | 15      |         | BASE TABLE |
 | [next.document](next.document.md)                                                             | 18      |         | BASE TABLE |
 | [next.document_extraction](next.document_extraction.md)                                       | 17      |         | BASE TABLE |
 | [next.document_extraction_projection](next.document_extraction_projection.md)                 | 4       |         | BASE TABLE |

@@ -918,3 +918,68 @@ test("Waiting alone stays collapsed and still reports the deferred work", async 
   await queue.locator("summary").filter({ hasText: "Waiting" }).click();
   await expect(queue.getByRole("button", { name: /Send the sample parking study/ })).toBeVisible();
 });
+
+for (const width of [390, 1440])
+  test(`Doc watches a thread in place and holds stale edits at ${width}px`, async (t) => {
+    const page = await openHome(t, width, 900, [], comingUpDates, home, undefined, {
+      configure: async (page) => {
+        await answerMoveQuestion(page, id(85), []);
+      },
+    });
+    page.setDefaultTimeout(4000);
+    const choice = {
+      kind: "thread",
+      key: `thread:${id(40)}`,
+      title: "Clinic plan",
+      source: "Example Studio",
+      scope: [id(40)],
+      href: `/doc-chats?email=${id(40)}`,
+    };
+    const item = {
+      choice,
+      id: id(21),
+      state: "ready",
+      version: 1,
+      summary: "No new message",
+      draft: "Please send the fit.",
+      note: null,
+      stale: false,
+      checked: "2026-12-14T15:00:00Z",
+      snoozed: null,
+      docOnly: false,
+      history: [],
+    };
+    const writes: string[] = [];
+    await page.route("**/api/engine/doc/watches*", (route) => {
+      if (route.request().method() === "POST") {
+        const command = route.request().postDataJSON();
+        writes.push(command.action);
+        assert.equal(command.key, choice.key);
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.fulfill({ json: { choices: [choice], items: writes.length ? [item] : [] } });
+    });
+    await page.keyboard.press("Alt+j");
+    const panel = page.locator("#docCompanion");
+    const path = page.url();
+    await panel.getByRole("button", { name: "Watch this" }).click();
+    const dialog = page.getByRole("dialog", { name: "Doc watches" });
+    await dialog.getByLabel("Waiting for").fill("the test fit");
+    await dialog.getByLabel("Check after").fill("2026-12-14T09:00");
+    await dialog.getByRole("button", { name: "Start watching" }).click();
+    await dialog.getByRole("button", { name: "Review draft" }).click();
+    await dialog.getByLabel("Private draft").fill("Keep my edits");
+    item.version++;
+    item.state = "withdrawn";
+    item.summary = "New reply";
+    await dialog.getByRole("button", { name: "Refresh" }).click();
+    await expect(dialog.getByText("New reply")).toBeVisible();
+    await expect(dialog.getByLabel("Private draft")).toHaveValue("Keep my edits");
+    await expect(dialog.getByRole("button", { name: "Save private draft" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Discard edits" }).click();
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeVisible();
+    assert.equal(page.url(), path);
+    assert.deepEqual(writes, ["create"]);
+  });
