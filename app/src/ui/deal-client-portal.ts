@@ -8,7 +8,13 @@ import { websiteParitySection } from "./client-portal/website-parity.ts";
 import { dom } from "./dom.ts";
 import { reportAppFailure } from "./failure-report.ts";
 
-export { type DocumentView, fileKind } from "./client-portal/document-view.ts";
+export {
+  type DocumentView,
+  documentThumb,
+  documentView,
+  documentViewToggle,
+  fileKind,
+} from "./client-portal/document-view.ts";
 
 export type ClientPortalView = { deal: string; url: unknown; clientName: unknown };
 
