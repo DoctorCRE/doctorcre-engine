@@ -407,41 +407,54 @@ function DraftEditor({
 }
 
 function RevisionView({ revision }: { revision: Revision }) {
-  const data: [string, string | null | undefined][] = [
-    ["Effective on", revision.effective_on],
-    ["Last checked on", revision.last_checked_on],
-    ["Expires on", revision.expires_on],
-    ["Review due", revision.due_on],
+  const facts: [string, string, string][] = [];
+  const dates: [string, string, string | null | undefined][] = [
+    ["effective", "Effective", revision.effective_on],
+    ["checked", "Last checked", revision.last_checked_on],
+    ["expires", "Expires", revision.expires_on],
+    ["due", "Review due", revision.due_on],
   ];
-  const dates = data.filter(([, date]) => date);
+  for (const [key, label, date] of dates) {
+    if (date) facts.push([key, label, knowledgeDate(date)]);
+  }
+  if (revision.changed_by) {
+    facts.push([
+      "changed-by",
+      "Changed by",
+      `${partnerName(revision.changed_by)} · ${knowledgeDate(revision.changed_at)}`,
+    ]);
+  }
+  if (revision.changed_by_job) {
+    facts.push([
+      "changed-by-job",
+      "Changed by",
+      `${words(revision.changed_by_job)} · ${knowledgeDate(revision.changed_at)}`,
+    ]);
+  }
+  if (revision.approved_by) {
+    facts.push([
+      "approved-by",
+      "Approved by",
+      `${partnerName(revision.approved_by)} · ${knowledgeDate(revision.approved_at)}`,
+    ]);
+  }
+  if (revision.topics.length > 0) {
+    facts.push(["topics", "Topics", revision.topics.map(({ topic }) => words(topic)).join(", ")]);
+  }
   const amount = shownValue(revision);
   return (
     <>
       {revision.notes && <p>{revision.notes}</p>}
       {(revision.measure || amount) && <p>{[words(revision.measure), amount].filter(Boolean).join(" · ")}</p>}
-      {dates.length > 0 && (
+      {facts.length > 0 && (
         <dl className="v2-pane-facts">
-          {dates.map(([label, date]) => (
-            <DateFact key={label} label={label} date={date} />
+          {facts.map(([key, label, value]) => (
+            <div className="knowledge-fact" key={key}>
+              <dt>{label}</dt> <dd>{value}</dd>
+            </div>
           ))}
         </dl>
       )}
-      {revision.changed_by && (
-        <p>
-          Changed by {partnerName(revision.changed_by)} · {knowledgeDate(revision.changed_at)}
-        </p>
-      )}
-      {revision.changed_by_job && (
-        <p>
-          Changed by {words(revision.changed_by_job)} · {knowledgeDate(revision.changed_at)}
-        </p>
-      )}
-      {revision.approved_by && (
-        <p>
-          Approved by {partnerName(revision.approved_by)} · {knowledgeDate(revision.approved_at)}
-        </p>
-      )}
-      {revision.topics.length > 0 && <p>Topics · {revision.topics.map(({ topic }) => words(topic)).join(", ")}</p>}
       <KnowledgeSources sources={revision.sources} />
       <WorkflowReview revision={revision} />
       {revision.scopes.length > 0 && (
