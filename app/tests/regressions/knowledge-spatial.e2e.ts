@@ -227,6 +227,59 @@ test(
 );
 
 test(
+  "B5 Knowledge keeps full-library review rows steady without clipping tile titles when opening the reading pane",
+  spatial,
+  async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await prepare(app, browser);
+    for (const viewport of [
+      { width: 1024, height: 768 },
+      { width: 1280, height: 640 },
+      { width: 1366, height: 768 },
+      { width: 1440, height: 900 },
+    ]) {
+      await browser.setViewport(viewport);
+      await app.open("/knowledge");
+      await expect(browser.locator(".knowledge-tiles button").first()).toBeVisible();
+      await expect(browser.locator("#knowledgeDue + .knowledge-list button").first()).toBeVisible();
+      await settled(browser);
+      const measure = () =>
+        browser.evaluate(() => {
+          const rowBox = document.querySelector("#knowledgeDue + .knowledge-list button")?.getBoundingClientRect();
+          const tiles = [...document.querySelectorAll(".knowledge-tile")].map((tile) => {
+            const title = tile.querySelector(".v2-card-title");
+            const meta = tile.querySelector(".knowledge-tile-meta");
+            return {
+              name: title?.textContent ?? "",
+              h: Math.round(tile.getBoundingClientRect().height),
+              titleClip: Boolean(
+                title && (title.scrollHeight > title.clientHeight + 1 || title.scrollWidth > title.clientWidth + 1),
+              ),
+              metaOverflow: Boolean(meta && meta.scrollWidth > meta.clientWidth + 1),
+            };
+          });
+          return { rowY: Math.round(rowBox?.top ?? 0), tiles };
+        });
+      const before = await measure();
+      await browser.locator("#knowledgeDue + .knowledge-list button").first().click();
+      await expect(browser.locator(".knowledge-detail h2")).toBeVisible();
+      await settled(browser);
+      const after = await measure();
+      const report = `${viewport.width}x${viewport.height}: ${JSON.stringify({ before, after })}`;
+      expect(Math.abs(after.rowY - before.rowY), report).toBeLessThanOrEqual(1);
+      expect(
+        after.tiles.some((t) => t.titleClip),
+        report,
+      ).toBe(false);
+      expect(
+        after.tiles.some((t) => t.metaOverflow),
+        report,
+      ).toBe(false);
+    }
+  },
+);
+
+test(
   "B5 Knowledge opens a linked revision beside its row and Close returns to that row",
   spatial,
   async ({ app, browser }) => {

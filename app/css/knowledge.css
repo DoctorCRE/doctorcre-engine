@@ -193,13 +193,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 /* Shelves: the library opens on tiles, a shelf with several sections opens on theirs, and a trail leads back. */
 .knowledge-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3) var(--space-4); list-style: none; }
 .knowledge-tiles:has(+ .knowledge-group.knowledge-due) { padding-block-end: 0; }
-@container knowledge-review (min-width: 56rem) {
-  .knowledge-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  /* Lock desktop tile height to one title line, up to two section lines and one meta line so opening the pane never shifts the review rows below. */
-  .knowledge-tile { min-block-size: 112px; }
-  .knowledge-tile-head .v2-card-title { -webkit-line-clamp: 1; }
-  .knowledge-tile-meta { flex-wrap: nowrap; white-space: nowrap; }
-}
+@container knowledge-review (min-width: 56rem) { .knowledge-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container knowledge-review (min-width: 70rem) { .knowledge-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 /* A column, so the count sits on every tile's foot whether or not the tile names its sections. */
 .knowledge-tile { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-1); box-sizing: border-box; block-size: 100%; min-block-size: 96px; padding: var(--space-3); text-align: start; }
@@ -263,7 +257,9 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: calc(var(--space-5) - var(--space-3)); }
   .knowledge-rows > .knowledge-tiles { gap: var(--space-3); padding-block-start: var(--space-4); }
-  .knowledge-tile { padding: var(--space-4); border-radius: var(--radius-3); }
+  /* Reserve full desktop tile height (up to 2-line title + 2-line sections + 1-line meta) so opening the docked pane never shifts review rows below. */
+  .knowledge-tile { min-block-size: 132px; padding: var(--space-3) var(--space-4); border-radius: var(--radius-3); }
+  .knowledge-tile-meta { flex-wrap: nowrap; white-space: nowrap; gap: var(--space-1); }
 }
 
 /* Phone: the grouped list scrolls the page and an opened revision is a full-width bottom sheet. */
