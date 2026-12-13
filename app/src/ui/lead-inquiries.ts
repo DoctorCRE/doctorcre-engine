@@ -180,6 +180,13 @@ function isTiming(value: unknown): value is Timing {
   return typeof value === "string" && Object.hasOwn(timingLabels, value);
 }
 
+const fulfillmentStages = ["prepared", "reviewed", "delivered"] as const;
+
+function fulfillmentLabel(value: unknown) {
+  const stage = fulfillmentStages.find((item) => item === value);
+  return stage && words(stage);
+}
+
 function parseDetailInquiry(value: unknown): DetailInquiry | undefined {
   const base = parseBase(value);
   if (!base || !isRecord(value) || !isRecord(value.source)) return undefined;
@@ -208,10 +215,7 @@ function parseDetailInquiry(value: unknown): DetailInquiry | undefined {
     ...base,
     outcome: value.outcome,
     seen: value.seen,
-    fulfillment:
-      value.fulfillment === "prepared" || value.fulfillment === "reviewed" || value.fulfillment === "delivered"
-        ? words(value.fulfillment)
-        : undefined,
+    fulfillment: fulfillmentLabel(value.fulfillment),
     source: { platform: value.source.platform, ad_id, ad_name, post_name },
     email,
     phone,
