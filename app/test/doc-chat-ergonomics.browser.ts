@@ -496,6 +496,8 @@ test("desktop chat row menus stay visible in quiet ink and brighten on hover or 
   assert.equal(selectedRest.visible, true);
   assert.equal(unselectedRest.visible, true);
   assert.notEqual(unselectedRest.color, selectedRest.color);
+  await selectedRow.hover();
+  await expect(selectedRow.locator(".doc-chat__row-menu")).toHaveCSS("color", fg1);
   await unselectedRow.hover();
   const menu = unselectedRow.locator(".doc-chat__row-menu");
   await expect(menu).toHaveCSS("color", fg1);
