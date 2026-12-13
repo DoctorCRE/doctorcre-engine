@@ -517,13 +517,13 @@ body.has-app-layout, html[data-first-paint] body {
   gap: var(--space-2);
   min-inline-size: 24px;
   min-block-size: var(--touch);
-  padding-inline: var(--space-2);
+  padding-inline: 10px var(--space-2);
   margin-inline-end: auto;
   color: var(--fg-1);
   font-weight: var(--font-weight-strong);
   text-decoration: none;
 }
-.app-shell-brand svg { flex: none; inline-size: 20px; block-size: 20px; fill: var(--accent-mark); stroke: var(--accent-mark); stroke-width: 2; }
+.app-shell-brand svg { flex: none; inline-size: 16px; block-size: 16px; fill: var(--accent-mark); stroke: var(--accent-mark); stroke-width: 2; }
 .app-shell-brand .app-shell-flow { fill: none; }
 .app-shell-icon { flex: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .app-shell-calendar-day { stroke-width: 1.3; }
@@ -531,11 +531,14 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger > svg { inline-size: 18px; block-size: 18px; }
 .app-shell-tools .quick-add-trigger:is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 9%, transparent); color: var(--fg-1); }
-.app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
-.app-shell-search kbd { margin-inline-start: auto; display: flex; align-items: center; font: inherit; font-size: var(--font-size-small); color: var(--fg-3); }
+.app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: var(--pressed); color: var(--fg-1); transform: scale(var(--press-scale)); }
+@media (prefers-reduced-motion: reduce) { .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; } }
+:root[data-motion="reduced"] .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; }
+.app-shell-search kbd { margin-inline-start: auto; display: flex; align-items: center; gap: 2px; font: inherit; font-size: var(--font-size-small); color: var(--fg-3); }
 .app-shell-search > .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #selfAvatarInitial::before { content: attr(data-initial); }
-.app-shell-search kbd .app-shell-icon, .app-refresh-icon { inline-size: 12px; block-size: 12px; }
+.app-shell-search kbd .app-shell-icon { inline-size: 13px; block-size: 13px; stroke-width: 1.9; }
+.app-refresh-icon { inline-size: 12px; block-size: 12px; }
 .app-shell-navigation { flex: 1; min-block-size: 0; overflow: auto; padding: 2px; scrollbar-width: thin; scroll-padding-block: var(--space-1); }
 .app-shell-nav-group { display: grid; gap: 2px; margin-block-end: var(--space-2); }
 .app-shell-nav-group-label {
@@ -578,13 +581,14 @@ body.has-app-layout, html[data-first-paint] body {
   box-sizing: border-box;
   animation: app-shell-menu-rise var(--duration-menu) var(--ease-out), v2-fade var(--duration-fade) linear;
 }
-:root:not([data-theme="light"]) .app-shell-account-menu { --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); }
+:root:not([data-theme="light"]) .app-shell-account-menu { --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); box-shadow: var(--shadow), 0 0 0 1px var(--line-2); }
 .app-shell-account-menu[hidden], .app-shell-account-menu [hidden] { display: none; }
 .app-shell-account-menu strong, .app-shell-account-menu p, .app-shell-account-menu h3 { margin: 0; padding: var(--space-2); }
 .app-shell-account-menu h3, .app-shell-account-menu p { font-size: var(--font-size-small); color: var(--fg-2); }
 .app-shell-account-menu p:empty { display: none; }
 .app-shell-account-menu :is(.app-shell-account-group, .app-shell-workspace-group) { display: grid; gap: 2px; }
-.app-shell-account-menu .v2-menu-item { font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: normal; text-align: start; }
+.app-shell-account-menu .v2-menu-item { align-items: baseline; font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: normal; text-align: start; }
+.app-shell-account-menu .v2-menu-item > svg { align-self: center; }
 .app-shell-call-availability { display: grid; }
 .app-shell-account-menu :is(.app-shell-call-availability, .app-shell-workspace-group, #accountSignOut) { position: relative; margin-block-start: 9px; }
 .app-shell-account-menu :is(.app-shell-call-availability, .app-shell-workspace-group, #accountSignOut)::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }

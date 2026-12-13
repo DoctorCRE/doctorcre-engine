@@ -140,7 +140,7 @@ function appShell(api, pathname, search, items) {
           icon(svg, "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21"),
           el("span", { class: "app-shell-search-label" }, "Search"),
           el("kbd", { "aria-hidden": "true" },
-            icon(svg, "M8 8h8v8H8zM8 8H6a2 2 0 1 1 2-2zm8 0V6a2 2 0 1 1 2 2zm0 8h2a2 2 0 1 1-2 2zm-8 0v2a2 2 0 1 1-2-2z"), "K")),
+            icon(svg, "M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"), "K")),
         shellButton("Quick add", "M12 5v14m-7-7h14", { "data-shell-add-placeholder": "" })),
       el("nav", { class: "app-shell-navigation", id: "appShellNavigation", "aria-label": "Primary navigation" },
         groupedNavigation(api, current, "desktop", items)),

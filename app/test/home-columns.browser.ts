@@ -507,7 +507,7 @@ test("Ask Doc sits under a move's details with a suggestion that fills the quest
   const details = await focus.locator(".v2-pane-body").boundingBox();
   const box = await ask.boundingBox();
   assert.ok(details && box && box.y >= details.y + details.height - 1, "Ask Doc sits under the details");
-  const suggestion = ask.getByRole("button", { name: "Insert a question for Doc" });
+  const suggestion = ask.getByRole("button", { name: "Insert suggested question" });
   await suggestion.click();
   const question = ask.getByRole("textbox", { name: "Ask Doc" });
   await expect(question).toHaveValue("Gather the details and draft the follow-up.");

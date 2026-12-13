@@ -51,7 +51,7 @@ test("the fixture shell carries the same navigation and account actions across l
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         // Settings keeps its section links on the title's row (a line of their own under it on a phone) and has nothing
         // to report in the footer, so neither the band nor the footer is drawn.
-        assert.equal(await page.locator("#appTopbar").evaluate((node) => node.clientHeight), phone ? 104 : 48);
+        assert.equal(await page.locator("#appTopbar").evaluate((node) => node.clientHeight), phone ? 100 : 48);
         assert.equal(await page.locator(".app-layout-tabbar").isVisible(), false);
         assert.equal(await page.locator("#appStatusLine").isVisible(), false);
 
