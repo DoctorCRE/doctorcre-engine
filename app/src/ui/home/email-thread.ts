@@ -16,8 +16,10 @@ export type EmailThread = {
   }[];
 };
 
+const firstName = (name: string) => name.trim().split(/\s+/, 1)[0] || null;
+
 /** The engine's thread as it answers it: each message's text, and its earlier text for Show earlier text. */
-export function emailThread(value: Record<string, unknown>): EmailThread {
+export function emailThread(value: Record<string, unknown>, senderLabel = firstName): EmailThread {
   const messages = Array.isArray(value.thread)
     ? value.thread.flatMap((message: unknown) => {
         if (!isRecord(message)) return [];
@@ -36,7 +38,7 @@ export function emailThread(value: Record<string, unknown>): EmailThread {
             occurredAt,
             body,
             summary: string(message.summary),
-            sender: string(sender_name)?.trim().split(/\s+/, 1)[0] || null,
+            sender: typeof sender_name === "string" ? senderLabel(sender_name) : null,
             folded: string(message.folded),
             sendOutcome: sendOutcome(message.send_outcome),
           },

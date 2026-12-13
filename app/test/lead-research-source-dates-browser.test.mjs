@@ -67,7 +67,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const before = await panel.innerText();
     await page.locator('#load-correspondence').click();
-    await page.getByText('Older', { exact: true }).first().waitFor();
+    await page.locator('.correspondence').getByText(/^Older on Sep 1(?:, 2026)?$/).waitFor();
     assert.equal(await panel.innerText(), before, 'history repaint preserves dates');
     await page.locator('#closeDetail').click();
     await page.locator('[data-open]').nth(1).click();

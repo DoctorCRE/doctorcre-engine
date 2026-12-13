@@ -310,7 +310,7 @@ test("profile shows source and verification evidence and logs a visit into the t
   );
   await view.click("Log Walk-In");
   await view.click("Save visit");
-  assert.match(host.textContent, /Walk-in · Spoke with staff/);
+  assert.match(host.textContent, /Spoke with staff.*Walk-in/);
 });
 
 test("Profile accepts leads with no hold and the preceding Engine response", async () => {
@@ -713,4 +713,34 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
   await view.click("Refresh source health");
   assert.match(view.document.body.textContent, /Email check provider unavailable/);
   assert.doesNotMatch(view.document.body.textContent, /future_provider/);
+});
+
+test("touch history distinguishes queued outreach from email received and keeps original wording", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-12T18:00:00Z") });
+  const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const subject = "Re: 100 Example Ave - LOI terms";
+  const summary = "Email from Casey Example: Fwd: Tour availability";
+  const client = fixtureClient(() => ({
+    ...profile,
+    address: "100 Example Avenue, Demo City",
+    timeline: [
+      { kind: "outreach_send", id: sequenceId, status: "queued", subject, happened_at: timestamp },
+      { kind: "activity", id: batchId, activity_kind: "email", summary, happened_at: "2026-12-11T05:59:00Z" },
+    ],
+  }));
+  const root = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => root.unmount());
+  const items = [...host.querySelectorAll(".lead-management-list li:has(time[datetime])")];
+  assert.deepEqual(
+    items.map((item) => item.querySelector("strong")?.textContent),
+    ["LOI terms queued yesterday", "Tour availability from Casey Example on Thursday"],
+  );
+  for (const [index, original] of [subject, summary].entries()) {
+    const details = items[index]?.querySelector("details");
+    assert.ok(details);
+    assert.ok(details.textContent.includes(original));
+    assert.ok(details.querySelector("time")?.dateTime);
+  }
 });

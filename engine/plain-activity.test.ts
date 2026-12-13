@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activitySender, activityWhen, emailTopic } from "./plain-activity.ts";
+import {
+	activitySender,
+	activityWhen,
+	emailActivity,
+	emailTopic,
+} from "./plain-activity.ts";
 
 test("recent days follow Central midnight in winter and summer", () => {
 	for (const [at, today, when] of [
@@ -92,5 +97,20 @@ test("missing activity facts supply no words", () => {
 			activitySender({ sender: blank, sender_name: blank }, contacts),
 			"",
 		);
+	}
+});
+
+test("email lines keep the direction and use only an unambiguous role", () => {
+	for (const [summary, expected] of [
+		["Email from Alex Example: Re: LOI", "LOI from Alex Example"],
+		[
+			"Email from Alex Example <build@example.test>: Fwd: Example Plaza - HVAC",
+			"HVAC from General Contractor",
+		],
+		["Email to Sample Firm: Re: Lease", "Lease to Sample Firm"],
+		["Email from demo@example.test: (no subject)", "Email without a subject"],
+		["Confirmed availability for Monday", "Confirmed availability for Monday"],
+	] as const) {
+		assert.equal(emailActivity({ summary, contacts, properties }), expected);
 	}
 });

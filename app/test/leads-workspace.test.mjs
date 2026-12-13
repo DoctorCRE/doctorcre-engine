@@ -1028,7 +1028,8 @@ test('Chicago timestamps retain the business day and date-only move evidence nev
   s.client.getLeadDetail=async row=>({detail:detail(row)});
   await s.app.readDetail(id(1));assert.match(s.d.querySelector('.auto-move').textContent,/Oct 24/);
   s.client.getLeadDetail=async()=>({detail:{...detail(s.board.leads[0]),correspondence:[{id:'demo-evening',kind:'email_in',occurred_at:'2026-01-24T01:00:00Z',summary:'Demo winter correspondence'}]}});
-  await s.app.readDetail(id(1));assert.match(s.d.querySelector('.correspondence time').textContent,/Jan 23, 7:00 PM/);
+  await s.app.readDetail(id(1));assert.equal(s.d.querySelector('.correspondence time').textContent,'on Jan 23');
+  assert.match(s.d.querySelector('.correspondence details time').textContent,/Jan 23, 7:00 PM/);
  }finally{s.close();}
 });
 
@@ -1277,3 +1278,22 @@ for (const width of [390, 1440])
    await row(id(130)).getByText("Confirmed sent", { exact: true }).waitFor({ timeout: 3000 });
    assert.equal(await row(id(133)).getByText("Confirmed sent", { exact: true }).count(), 0);
   });
+
+test('lead correspondence leads with the topic and keeps the original in Details', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.setFixedTime(new Date('2026-10-03T14:00:00Z'));
+  const entry = { id: id(610), kind: 'email', occurred_at: '2026-10-02T04:59:00Z',
+    summary: 'Email from Casey Example: Re: Fwd: TI allowance', detail: 'Can we discuss the TI allowance?' };
+  await routeLeads(page, { getDetail: row => ({ ...detail(row), correspondence: [entry] }) });
+  await page.goto(`http://localhost/leads?lead=${id(1)}`);
+  const item = page.locator(`.correspondence li:has(details[data-entry-key="${entry.id}"])`);
+  assert.equal(await item.locator(':scope > p').textContent(), 'TI allowance from Casey Example on Thursday');
+  assert.doesNotMatch(await item.innerText(), /Re:|Fwd:/);
+  const details = item.locator('details');
+  await details.locator('summary').click();
+  assert.ok((await details.innerText()).includes(entry.summary));
+  assert.equal(await details.locator('time').getAttribute('datetime'), entry.occurred_at);
+  assert.equal(await details.locator('.original-entry').textContent(), entry.detail);
+});

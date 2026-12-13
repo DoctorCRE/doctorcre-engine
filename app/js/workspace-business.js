@@ -47,8 +47,8 @@ import { icon } from "./ui-primitives.generated.js";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.js";
 import { mountNotificationBadge } from "./shell.js";
 import { TOUCH_LAYOUT, pageScroller } from "./touch-layout.js";
-import { emailConversation } from './ui-deal-suggestion-email.generated.js';
-import { activityCopy, activityRequest, activityState } from "./record-activity-model.js";
+import { isEmailActivity, recentDay, vendorEmailThread } from './ui-plain-activity.generated.js';
+import { activityCopy, activityRequest, activityState, vendorActivity } from "./record-activity-model.js";
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const { el, fragment } = createDom(document);
@@ -744,45 +744,50 @@ function vendorContactsHtml(record) {
   );
 }
 
+function activityTime(at) {
+  return el("time", { datetime: at, title: formatMoment(at) }, recentDay(at));
+}
+
 function vendorEmailThreadHtml(thread) {
-  const messages = thread?.filter(message => message.paragraphs.length || message.earlier.length).map(message => el("article", null,
-    el("p", null, "From ", message.sender, " · ", el("time", { "datetime": message.occurredAt }, message.sent)),
-    "\n      ",
-    message.paragraphs.map(text => el("p", { "class": "entry-detail" }, text)),
-    "\n      ",
-    message.earlier.length ? el("details", { "class": "record-details" },
+  const messages = thread?.messages.filter(message => message.body || message.folded?.trim()).map(message => el("article", null,
+    el("p", null, "From ", message.sender || "an unknown sender", " · ", el("time", { datetime: message.occurredAt }, formatMoment(message.occurredAt))),
+    message.body ? el("p", { "class": "entry-detail" }, message.body) : '',
+    message.folded?.trim() ? el("details", { "class": "record-details" },
       el("summary", null, "Earlier text"),
-      el("p", { "class": "entry-detail" }, message.earlier.join('\n\n')),
+      el("p", { "class": "entry-detail" }, message.folded.trim()),
     ) : '',
-    "\n    ",
   ));
   const fallback = thread === undefined ? "Loading the conversation…" : thread === null
     ? "This email couldn't be loaded." : "This email's text isn't in your mailbox.";
-  return messages?.length ? messages : el("p", { "role": "status" }, fallback);
-}
-
-function linkedVendorEmailHtml(email, entry, thread) {
-  const title = vendorNote(entry?.summary) || "Filed email";
-  return el("li", { "data-vendor-entry": email },
-    el("details", { "class": "record-details", "data-details-key": `entry-${email}` },
-      el("summary", null, title),
-      el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(thread)),
-    ),
-  );
+  return messages?.length ? [thread.subject ? el("p", null, thread.subject) : "", messages] : el("p", { "role": "status" }, fallback);
 }
 
 function conversationsHtml(record) {
   const entries = record.relationship?.recent_entries || [];
   const email = view.filedEmail;
-  const linked = email ? linkedVendorEmailHtml(email, entries.find(entry => entry.id === email), view.record.emailThread) : '';
-  const recent = entries.filter(entry => entry.id !== email).sort((a,b) => compareInstants(a.when,b.when)).map(entry => el("li", { "data-vendor-entry": entry.id },
-      vendorNote(entry.summary) ? el("p", { "class": "note-summary" }, shortNote(vendorNote(entry.summary))) : '',
-      entry.when ? el("time", null, formatMoment(entry.when)) : '',
-      vendorNote(entry.detail) ? el("details", { "class": "record-details", "data-details-key": `entry-${entry.id}` },
+  const filed = entries.find(entry => entry.id === email);
+  const linked = email ? el("li", { "data-vendor-entry": email },
+    el("details", { "class": "record-details", "data-details-key": `entry-${email}` },
+      el("summary", null, filed ? vendorActivity(record, vendorNote(filed.summary)) : "Filed email",
+        filed?.when ? [" ", activityTime(filed.when)] : ""),
+      el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(view.record.emailThread)),
+    ),
+  ) : "";
+  const recent = entries.filter(entry => entry.id !== email).sort((a,b) => compareInstants(a.when,b.when)).map(entry => {
+    const mail = isEmailActivity(entry.kind);
+    const note = vendorNote(entry.summary);
+    const detail = mail ? entry.detail : vendorNote(entry.detail);
+    return el("li", { "data-vendor-entry": entry.id },
+      note ? el("p", { "class": "note-summary" }, shortNote(mail ? vendorActivity(record, note) : note)) : '',
+      entry.when ? activityTime(entry.when) : '',
+      detail ? el("details", { "class": "record-details", "data-details-key": `entry-${entry.id}` },
         el("summary", null, "Details"),
-        el("p", { "class": "entry-detail" }, vendorNote(entry.detail)),
+        mail ? el("p", null, entry.summary) : "",
+        mail && entry.when ? el("time", { datetime: entry.when }, formatMoment(entry.when)) : "",
+        el("p", { "class": "entry-detail" }, detail),
       ) : '',
-    ));
+    );
+  });
   return linked || recent.length ? el("section", { "class": "record-section record-conversations" }, el("h3", null, "Conversations"), el("ol", { "class": "network-list" }, linked, recent)) : '';
 }
 
@@ -810,9 +815,10 @@ function partnershipHtml(record) {
     ['Deals referred', stats.deals_referred],
     ['Deals worked', stats.deals_worked],
     [stats.win_rate == null ? 'Win rate' : `Win rate · ${stats.won} won / ${stats.won + stats.lost} resolved`, stats.win_rate == null ? null : winRate(stats)],
-    ['Last contacted', stats.last_contacted_at && formatMoment(stats.last_contacted_at)],
+    ['Last contacted', stats.last_contacted_at && activityTime(stats.last_contacted_at)],
   ].filter(([, value]) => value != null && value !== 0);
-  const contactNote = shortNote(vendorNote(stats.last_contact_note));
+  const note = vendorNote(stats.last_contact_note);
+  const contactNote = note && shortNote(vendorActivity(record, note));
   return [metrics.length || contactNote ? el("section", { "class": "record-section relationship-section", "aria-labelledby": "partnershipTitle" },
     el("h3", { "id": "partnershipTitle" }, "Partnership"),
     "\n    ",
@@ -1902,7 +1908,10 @@ function clientActivityList(rows) {
     const disclosure = row.email
       ? el("details", { "data-details-key": `email-${row.when ?? ""}-${index}` },
           el("summary", null, link ? "Read email" : text),
-          el("p", { class: "entry-detail" }, row.email))
+          row.email.subject ? el("p", null, row.email.subject) : "",
+          row.email.header ? el("p", null, row.email.header) : "",
+          row.when ? el("time", { datetime: row.when }, formatMoment(row.when)) : "",
+          el("p", { class: "entry-detail" }, row.email.body))
       : null;
     const where = [row.stepOwner, row.filedOn].filter(Boolean).map(part => `· ${part}`).join(" ");
     const entry = [link || disclosure ? [link, disclosure] : text,
@@ -1910,7 +1919,7 @@ function clientActivityList(rows) {
     return el("li", { "class": "activity-row" },
         el("span", { "class": "activity-dot", "aria-hidden": "true" }),
         el("div", { "class": "activity-what" }, entry),
-        row.when ? el("time", { "class": "activity-when" }, formatMoment(row.when), row.actor ? ` · ${row.actor}` : "") : "",
+        row.when ? el("time", { "class": "activity-when", datetime: row.when, title: formatMoment(row.when) }, recentDay(row.when), row.actor ? ` · ${row.actor}` : "") : "",
       );
   }),
   );
@@ -1933,7 +1942,7 @@ function activityHtml(recordId) {
       state.rows.map((row) => el("li", { "class": "activity-row", "data-kind": row.kind },
           el("span", { "class": "activity-dot", "aria-hidden": "true" }),
           el("span", { "class": "activity-what" }, row.what, row.owed ? [" ", el("b", null, "· owed: ", row.owed)] : ""),
-          el("span", { "class": "activity-when" }, row.when ? formatMoment(row.when) : "an unknown time", row.actor ? ` · ${row.actor}` : ""),
+          el("span", { "class": "activity-when" }, row.when ? activityTime(row.when) : "an unknown time", row.actor ? ` · ${row.actor}` : ""),
         )),
     )
     : el("p", { "class": "record-note activity-note", "data-state": state.state },
@@ -2165,7 +2174,7 @@ async function loadVendorEmail(id, email, sequence) {
   try {
     const response = await fetchRead(path, { headers: { accept: "application/json" }, cache: "no-store" });
     if (response.status === 401) return expireNow();
-    if (response.ok) thread = emailConversation(await response.json());
+    if (response.ok) thread = vendorEmailThread(await response.json());
   } catch (error) {
     if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
     reportDirectoryFailure("read vendor conversation", error);

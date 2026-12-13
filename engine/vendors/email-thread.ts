@@ -23,8 +23,15 @@ export const vendorEmailThread = new Hono<DatabaseEnv>().get(
 				where a.id = ${email} and ${nextVendorActivity}
 			`.execute(db);
 			if (!rows.length) return new Refusal(404, "not_found");
-			const { thread } = await readHomeEmailThread(db, userId, email);
-			return { thread };
+			const { thread, sourceActivity } = await readHomeEmailThread(
+				db,
+				userId,
+				email,
+			);
+			return {
+				thread,
+				...(sourceActivity && { subject: sourceActivity.subject }),
+			};
 		});
 	},
 );

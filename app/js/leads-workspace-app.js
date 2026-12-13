@@ -1,3 +1,4 @@
+import { emailActivity, isEmailActivity, recentDay } from "./ui-plain-activity.generated.js";
 import { dom } from "./ui-dom.generated.js";
 import { filedSendOutcome } from "./ui-send-outcome.generated.js";
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
@@ -1171,6 +1172,24 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     ) : "";
   }
 
+  function correspondenceRow(entry, detail) {
+    const mail = isEmailActivity(entry.kind);
+    const line = mail ? emailActivity({
+      summary: entry.summary,
+      contacts: [{ name: detail.name ?? detail.doctor_name, email: detail.email, role: "lead" }],
+    }) : entry.summary;
+    return el("li", null,
+      el("p", null, summary(line), " ", el("time", { datetime: entry.occurred_at }, recentDay(entry.occurred_at))),
+      entry.kind === "email" ? filedSendOutcome(doc, entry.send_outcome, entry.id) : "",
+      el("details", { "data-entry-key": entry.id },
+        el("summary", null, "Details"),
+        el("time", { datetime: entry.occurred_at }, stamp(entry.occurred_at)),
+        mail && entry.detail && entry.summary ? el("p", null, entry.summary) : "",
+        el("div", { "class": "original-entry" }, entry.detail || entry.summary),
+      ),
+    );
+  }
+
   function leadHistoryPanels(detail) {
     return el("div", { "class": "detail-columns" },
       el("section", { "class": "detail-panel" },
@@ -1178,15 +1197,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         el("p", null, "Other communication may not have been captured."),
         historySummary(detail, "correspondence"),
         el("ol", { "class": "correspondence" },
-          detail.correspondence?.length ? detail.correspondence.map(entry => el("li", null,
-              el("time", null, stamp(entry.occurred_at)),
-              entry.kind === "email" ? filedSendOutcome(doc, entry.send_outcome, entry.id) : "",
-              el("p", null, summary(entry.summary)),
-              el("details", { "data-entry-key": entry.id },
-                el("summary", null, "Details"),
-                el("div", { "class": "original-entry" }, entry.detail || entry.summary),
-              ),
-            )) : el("li", { "class": "empty" }, "No captured correspondence"),
+          detail.correspondence?.length ? detail.correspondence.map(entry => correspondenceRow(entry, detail)) : el("li", { "class": "empty" }, "No captured correspondence"),
         ),
       ),
       el("section", { "class": "detail-panel" },

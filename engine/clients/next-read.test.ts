@@ -109,9 +109,9 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into activity (id, kind, happened_at, summary) values
-			('${filedEmail}', 'email', '2026-01-02', 'Email to demo@example.test: Lease update');
+			('${filedEmail}', 'email', '2026-01-02', 'Email from Example New Location: Re: Fwd: LOI update');
 		insert into email (activity_id, sender, subject, body, imported) values
-			('${filedEmail}', 'demo@example.test', 'Lease update', 'The updated lease is ready.', true);
+			('${filedEmail}', 'demo@example.test', 'Re: Fwd: LOI update', 'The updated lease is ready.', true);
 		insert into activity_about (activity_id, deal_id, party_id) values
 			('${filedEmail}', '${deal.id}', null), ('${filedEmail}', null, '${location.id}');
 		commit;`);
@@ -125,7 +125,9 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 	const recent: { catch_up: { timeline: object[] } } = await activity.json();
 	assert.partialDeepStrictEqual(recent.catch_up.timeline[0], {
 		deal_id: deal.id,
-		email_subject: "Lease update",
+		email_subject: "Re: Fwd: LOI update",
+		email_line: "LOI update from Client",
+		summary: "Email from Example New Location: Re: Fwd: LOI update",
 		detail: "The updated lease is ready.",
 	});
 
