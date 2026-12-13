@@ -393,7 +393,7 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 .doc-chat__tools small { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .doc-chat__tools small[data-over] { color: var(--danger-ink); }
 .doc-chat__pick { margin-inline-end: auto; }
-.doc-chat__tools > .doc-chat__icon:first-child { margin-inline-start: max(calc(-1 * var(--space-2) + 2px), calc(var(--space-1) - (var(--touch) - 16px) / 2)); }
+.doc-chat__tools > .doc-chat__icon:first-child { margin-inline-start: calc(var(--space-1) - (var(--touch) - 16px) / 2); }
 /* The model rides beside Send, so the choice is made where the question goes; a long name ellipses before it wraps. */
 .doc-chat__tools .doc-chat__model-trigger { flex: 0 1 auto; justify-content: flex-start; min-inline-size: 0; max-inline-size: 13rem; padding-inline: var(--space-2) var(--space-1); color: var(--fg-1); }
 .doc-chat__model-trigger > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -556,6 +556,7 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 
 @media (max-width: 1599px) {
   .doc-chat__context { inline-size: 312px; }
+  .doc-chat__context > .v2-pane-band, .doc-chat__context .v2-pane-body { padding-inline: var(--space-4); }
 }
 @media (max-width: 1279px) {
   .doc-chat-page { grid-template-columns: 240px minmax(0, 1fr) auto; }
