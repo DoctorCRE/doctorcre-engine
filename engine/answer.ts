@@ -387,6 +387,7 @@ export type Verb =
 	| "read-national-account-locations"
 	| "read-national-account-rollup"
 	| "read-party"
+	| "read-practice-feasibility"
 	| "read-proposal"
 	| "read-preferences"
 	| "read-prospects"
