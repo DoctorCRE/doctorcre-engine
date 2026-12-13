@@ -6,6 +6,10 @@ export const followUpAnswer = {
 	subject: "Re: Site tour",
 	body: "Are you still interested in a tour?",
 	quote: followUpQuote,
+	speech: "request",
+	what: "Answer the tour question",
+	due: null,
+	covered_step_id: null,
 };
 export const openAiReply = (result: object = followUpAnswer) =>
 	Response.json({
@@ -35,7 +39,13 @@ export async function quietEmail(
 	deal: string,
 	mailbox: string,
 	conversation: string | null,
-	{ age = 12, sender = `${deal}@example.test` } = {},
+	{
+		age = 12,
+		sender = `${deal}@example.test`,
+		to = [] as string[],
+		subject = "Site tour",
+		body = followUpQuote,
+	} = {},
 ) {
 	const id = randomUUID();
 	await db.query(
@@ -43,11 +53,14 @@ export async function quietEmail(
 		a as (insert into activity (id, kind, happened_at)
 			select $1::uuid, 'email', now() - make_interval(days => $2) from stamp returning id),
 		mail as (insert into email (activity_id, message_id, sender, subject, body, conversation_id)
-			select id, id || '@example.test', $3, 'Site tour', $4, $5
+			select id, id || '@example.test', $3, $8, $4, $5
 			from a returning activity_id),
+		recipients as (insert into email_recipient (activity_id, position, address, kind)
+			select activity_id, position - 1, address, 'to'
+			from mail, unnest($9::text[]) with ordinality as listed (address, position)),
 		mailbox as (insert into email_mailbox select activity_id, $6::uuid from mail)
 		insert into activity_about (activity_id, deal_id) select activity_id, $7 from mail`,
-		[id, age, sender, followUpQuote, conversation, mailbox, deal],
+		[id, age, sender, body, conversation, mailbox, deal, subject, to],
 	);
 	return id;
 }
