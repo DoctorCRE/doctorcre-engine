@@ -57,7 +57,10 @@ test("a replaced version is never the one a changed file replaces", () => {
     { id: "lease-2", name: "Synthetic Executed Agreement.pdf", kind: "lease", version: 2, supersedes_id: "lease-1" },
     { id: "lease-1", name: "Synthetic Lease.pdf", kind: "lease", version: 1, supersedes_id: null },
   ];
-  assert.deepEqual(currentVersions(filed).map(({ id }) => id), ["lease-2"]);
+  assert.deepEqual(
+    currentVersions(filed).map(({ id }) => id),
+    ["lease-2"],
+  );
   assert.equal(revisionCandidate({ name: "Synthetic Lease v3.pdf", kind: "lease" }, filed), undefined);
   const separate = [...filed, { id: "lease-b", name: "Synthetic Lease copy.pdf", kind: "lease", version: 1 }];
   assert.equal(revisionCandidate({ name: "Synthetic Lease v3.pdf", kind: "lease" }, separate)?.id, "lease-b");
