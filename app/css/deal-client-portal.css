@@ -67,7 +67,7 @@ deal-client-portal-access > .deal-client-portal { display: flex; flex-wrap: wrap
 .deal-client-portal-actions { display: contents; }
 .deal-client-portal-line > h2 { margin-inline-end: var(--space-1); white-space: nowrap; }
 /* Room for the longest label, so Copied does not move the preview controls. */
-.deal-client-portal-line [data-copy-client-link] { min-width: calc(16ch + 2 * var(--space-4)); }
+.deal-client-portal-line [data-copy-client-link] { min-width: 8.75rem; justify-content: center; }
 .deal-client-portal-line::after {
   content: "›" / "";
   position: sticky;
@@ -225,7 +225,9 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 #workspace-client-portal .portal-request-status {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-inline-size: 5.75rem;
   padding: 1px var(--space-2);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-round);
@@ -368,12 +370,12 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #workspace-client-portal deal-client-portal-access > p { display: flex; align-items: center; min-height: var(--portal-bar); padding-inline: 0; }
   #workspace-client-portal form[data-enroll] > label:has(> select),
   #workspace-client-portal form[data-plan] > label:has(> select[name="zone"]) { max-inline-size: 20rem; }
-  #workspace-client-portal deal-client-portal-website-parity { min-block-size: 8rem; }
-  #workspace-client-portal partner-portal-requests { min-block-size: 15rem; }
+  #workspace-client-portal deal-client-portal-website-parity { min-block-size: 9.75rem; }
+  #workspace-client-portal partner-portal-requests { min-block-size: 16rem; }
   #workspace-client-portal partner-portal-tours { min-block-size: 11rem; }
-  #workspace-client-portal .deal-client-portal-list > li > button:is([data-stop], [data-share-kind]) { min-inline-size: 9.25rem; justify-content: center; }
+  #workspace-client-portal .deal-client-portal-list > li > button:is([data-stop], [data-share-kind]) { min-inline-size: 8.75rem; padding-inline: var(--space-2); justify-content: center; }
   #workspace-client-portal .deal-client-portal-pane:first-of-type { grid-area: 2 / 1; padding-inline-end: var(--space-4); }
-  #workspace-client-portal .deal-client-portal-pane:last-of-type { grid-area: 2 / 2; padding-inline-start: var(--space-4); border-inline-start: 1px solid var(--line-1); }
+  #workspace-client-portal .deal-client-portal-pane:nth-of-type(2) { grid-area: 2 / 2; padding-inline-start: var(--space-4); border-inline-start: 1px solid var(--line-1); }
   /* Shared items: who sees the portal across the top, then two columns that each scroll themselves. */
   #workspace-client-portal .deal-client-portal-pane.deal-client-portal-client { display: grid; grid-area: 2 / 1 / 3 / -1; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); padding-inline: 0; border-inline-start: 0; overflow: hidden; }
   #workspace-client-portal .deal-client-portal-client > .deal-client-portal-audience { grid-column: 1 / -1; border-block-end: 1px solid var(--line-1); }
@@ -399,10 +401,10 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #workspace-client-portal .deal-client-portal-pane > *, #workspace-client-portal .deal-client-portal-pane deal-client-portal-sharing > * { flex: none; }
   #workspace-client-portal .deal-client-portal-pane:first-of-type > :is(section, p),
   #workspace-client-portal .deal-client-portal-pane:first-of-type > * > :is(section, p),
-  #workspace-client-portal .deal-client-portal-pane:last-of-type > :is(section, p),
-  #workspace-client-portal .deal-client-portal-pane:last-of-type > * > :is(section, p) { padding: 0 0 var(--space-3); }
+  #workspace-client-portal .deal-client-portal-pane:nth-of-type(2) > :is(section, p),
+  #workspace-client-portal .deal-client-portal-pane:nth-of-type(2) > * > :is(section, p) { padding: 0 0 var(--space-3); }
   #workspace-client-portal .deal-client-portal-pane:first-of-type :is(#dealPortalWebsiteSkill, #deal-client-copy),
-  #workspace-client-portal .deal-client-portal-pane:last-of-type :is(#dealPortalWebsiteSkill, #deal-client-copy) { padding-inline: 0; }
+  #workspace-client-portal .deal-client-portal-pane:nth-of-type(2) :is(#dealPortalWebsiteSkill, #deal-client-copy) { padding-inline: 0; }
   #workspace-client-portal .deal-client-portal-pane > p,
   #workspace-client-portal .deal-client-portal-pane > * > p { padding-block-start: var(--space-3); }
   #workspace-client-portal .deal-client-portal-pane > p:first-child { display: flex; align-items: center; min-height: 0; padding-block: var(--space-2); font-size: var(--font-size-small); }

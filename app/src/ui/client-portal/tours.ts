@@ -133,7 +133,7 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
   );
   const published = current
     ? [
-        el("h4", {}, `Published revision ${current.plan_revision}`),
+        el("h4", {}, `Published tour · revision ${current.plan_revision}`),
         el(
           "ol",
           { class: "deal-client-portal-stops" },

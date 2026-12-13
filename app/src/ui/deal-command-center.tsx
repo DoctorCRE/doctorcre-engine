@@ -225,7 +225,7 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
                               data-overdue={step.overdue || undefined}
                             >
                               {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
-                              {step.overdue && <span className="sr-only">Overdue, </span>}
+                              {step.overdue && "Overdue · "}
                               {step.who}
                             </span>
                           </>

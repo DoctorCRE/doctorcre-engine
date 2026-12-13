@@ -178,7 +178,7 @@
   #recordPanel:has(#workspace-plan:not([hidden])) { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-plan:not([hidden])) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block: 8px 0; }
   #workspace-plan:not([hidden]) { min-height: 0; min-width: 0; flex: 1; }
-  #workspace-plan .timeline { --row: 42px; }
+  #workspace-plan .timeline { --row: 46px; }
   #workspace-plan .timeline .timeline-label { padding-inline: 18px var(--space-2); gap: 6px; }
   #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: var(--space-2); }
   #workspace-plan .timeline .timeline-row[data-parent] .timeline-label { padding-inline-start: 34px; }
@@ -288,6 +288,7 @@
 .deal-plan-mobile .timeline-filters { margin-block-end: var(--space-2); }
 /* Filters are quiet chips with a hairline rest affordance: no browser button frame. */
 .deal-plan-mobile .timeline-filters button { background: var(--fill); border: 0; box-shadow: inset 0 0 0 1px var(--line-2); }
+:root[data-theme="light"] .deal-plan-mobile .timeline-filters button { box-shadow: inset 0 0 0 1px var(--ring); }
 .deal-plan-mobile .timeline-filters [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deal-plan-items { margin: 0; padding: 0; list-style: none; }
 .deal-plan-completed-phases { display: grid; }
@@ -523,8 +524,8 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 }
 #workspace-plan .deal-plan-details > button:first-child { display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); padding: 0; }
 #workspace-plan .deal-plan-details > h3 { margin-block-start: 0; }
-/* Names get a quarter of the screen, with room for the corner legend and trailing gutter at 1280px. */
-#workspace-plan .timeline { --list: clamp(356px, 26vw, 376px); border-radius: 0; }
+/* Names stay wide enough at 1280px for two-line overdue steps without ellipsis while remaining within the 384px cap. */
+#workspace-plan .timeline { --list: 380px; border-radius: 0; }
 #workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; gap: var(--space-1); padding-inline: 0; border-block-start: 1px solid var(--line-1); }
 /* The filters keep one line and slide sideways when the screen is narrow; zoom and Today stay put. */
 #workspace-plan .timeline-filters { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
@@ -632,6 +633,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
  * its name and draws its edge in the phase's ink. Recorded work has a solid edge; expected work a dashed one.
  */
 #workspace-plan .timeline [data-phase] { --edge: color-mix(in oklab, var(--tone) 55%, var(--fg-1)); }
+:root[data-theme="light"] #workspace-plan .timeline [data-phase] { --edge: color-mix(in oklab, var(--tone) 42%, var(--fg-1)); }
 #workspace-plan .timeline-bar { background: color-mix(in oklab, var(--tone) 16%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--edge); }
 #workspace-plan .timeline-bar:is([data-mark="todo-done"], [data-mark="todo-stale"], [data-mark="step-done"]) { background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); }
 #workspace-plan .timeline-bar-fill { inset-block: 1.5px; left: 1.5px; border-radius: var(--radius-1) 0 0 var(--radius-1); background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); }
@@ -641,6 +643,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar:is([data-mark="todo-expected"], [data-mark="step-undated"]) { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
 #workspace-plan .timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--danger-ink); }
 #workspace-plan .timeline-phase-bar { top: calc((var(--row) - 6px) / 2); height: 6px; background: color-mix(in oklab, var(--tone) 12%, var(--bg-sheet)); border: 1px dashed var(--tone); }
+:root[data-theme="light"] #workspace-plan .timeline-phase-bar { background: color-mix(in oklab, var(--tone) 18%, var(--bg-sheet)); border-color: color-mix(in oklab, var(--tone) 75%, var(--fg-1)); }
 #workspace-plan .timeline-phase-bar[data-recorded="full"] { border: 0; background: var(--tone); }
 #workspace-plan .timeline-phase-spent { inset-block: -1px; left: -1px; border-radius: var(--radius-1) 0 0 var(--radius-1); background: var(--tone); }
 #workspace-plan .timeline-phase-bar[data-recorded="full"] > .timeline-phase-spent { inset: 0; border-radius: var(--radius-1); }
