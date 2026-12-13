@@ -20,7 +20,7 @@ const archivedLead = (party: RawBuilder<unknown>) =>
 	sql`exists (select from party_role where party_id = ${party} and role = 'lead' and stage = 'archived')`;
 
 // An uncorrelated IN list is hashed once per query, not rescanned per row.
-const held = (party: RawBuilder<unknown>) =>
+export const held = (party: RawBuilder<unknown>) =>
 	sql`coalesce(${party} in (select party_id from (${heldParties}) h), false)`;
 
 export const isProspect = (party: RawBuilder<unknown>) =>

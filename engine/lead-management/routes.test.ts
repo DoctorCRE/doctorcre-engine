@@ -167,6 +167,7 @@ test("local checks cover eligible worked recipients at their actual enrollment a
 		insert into candidate (source, source_key, source_row, name, qualification) values
 			('fixture', 'duplicate', '{"email":" WORKED@example.test "}', 'Example Duplicate', 'Example'),
 			('fixture', 'optout', '{"email":"dnc@example.test"}', 'Example Opt-out', 'Example'),
+			('fixture', 'client-copy', '{"email":"client@example.test"}', 'Example Client Copy', 'Example'),
 			('fixture', 'new', '{"email":"reservoir@example.test"}', 'Example Prospect', 'Example');
 		insert into candidate_email_check (email, status, provider, checked_at) values
 			('checked@example.test', 'invalid', 'local-mx', now()),

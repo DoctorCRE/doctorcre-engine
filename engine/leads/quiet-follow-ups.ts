@@ -7,7 +7,7 @@ import {
 } from "../../shared/leads.ts";
 import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
-import { isProspect } from "../prospect-eligibility.ts";
+import { held, isProspect } from "../prospect-eligibility.ts";
 import {
 	chicagoDay,
 	contactSummary,
@@ -76,7 +76,8 @@ export const dueQuietSubjects = (
 				and not exists (select from marketing_inquiry i where i.party_id = p.id
 					and i.received_at between now() - interval '15 days' and now())
 				and steps.has_regular_step is not true)
-			or (r.role = 'vendor' and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}))
+			or (r.role = 'vendor' and not ${held(sql.ref("p.id"))}
+				and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}))
 	), due as (
 		select s.*, coalesce(last_contact_on, created_on) as anchor_on,
 			coalesce(next_action_date, coalesce(last_contact_on, created_on) + interval_days) as due_on
