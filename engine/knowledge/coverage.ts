@@ -10,7 +10,13 @@ export async function readKnowledgeCoverage(db: Transaction<DB>) {
 		rows: [coverage],
 	} = await sql<KnowledgeCoverage>`
 			with shared as materialized (
-				select i.id, l.version, l.playbook_gates
+				select i.id, l.version, l.playbook_gates, (
+					select coalesce(max(version) filter (
+						where status = 'reference'
+							or (status in ('approved', 'retired') and effective_on <= knowledge_business_day())
+					), max(version))
+					from knowledge_revision where item_id = i.id
+				) as coverage_version
 				from knowledge_item i left join lateral live_knowledge_revision(i.id) l on true
 				where i.private_to_user_id is null
 			), by_topic as (
@@ -20,7 +26,7 @@ export async function readKnowledgeCoverage(db: Transaction<DB>) {
 					count(*) filter (where r.status in ('draft', 'proposed')) as unreviewed
 				from knowledge_topic t
 				left join (knowledge_revision_topic rt
-					join shared i on i.id = rt.item_id
+					join shared i on (i.id, i.coverage_version) = (rt.item_id, rt.version)
 					join knowledge_revision r on (r.item_id, r.version) = (rt.item_id, rt.version)
 						and (r.status in ('draft', 'proposed') or exists (
 							select from knowledge_source src where (src.item_id, src.version) = (r.item_id, r.version)
