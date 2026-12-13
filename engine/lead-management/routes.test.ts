@@ -1844,6 +1844,10 @@ test("every prospecting step rechecks identity, holds, clients and recent contac
 				items: [
 					item("phone-held", { phone: "(850) 555-0100" }),
 					item("phone-shared", { phone: "850-555-0111" }),
+					item("email-and-line", {
+						email: "client@example.test",
+						phone: "850-555-0111",
+					}),
 					item("staff", { email: "staff@example.test" }),
 					item("fresh", { email: "fresh@example.test" }),
 				],
@@ -1881,6 +1885,11 @@ test("every prospecting step rechecks identity, holds, clients and recent contac
 			)
 		).rows,
 		[
+			{
+				source_key: "email-and-line",
+				status: "suppressed",
+				reason: "existing_party",
+			},
 			{ source_key: "fresh", status: "unreviewed", reason: null },
 			{ source_key: "late-client", status: "unreviewed", reason: null },
 			{ source_key: "late-dnc", status: "unreviewed", reason: null },
