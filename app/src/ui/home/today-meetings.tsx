@@ -233,7 +233,8 @@ export function DayRail({
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)} id="home-schedule">
         <header className="home-band">
           <h2>
-            {scheduleTitle(tomorrow)} <span className="v2-count">{rows.length + tours.length}</span>
+            {scheduleTitle(tomorrow)}
+            <span className="v2-count">{rows.length + tours.length}</span>
           </h2>
           <a className="v2-btn v2-btn--quiet v2-btn--icon" href={calendar} aria-label="Open Calendar">
             <OpenArrow />

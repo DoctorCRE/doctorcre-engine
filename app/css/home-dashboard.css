@@ -84,6 +84,12 @@
 .home-focus-host .v2-pane-title { margin-block-start: var(--space-2); }
 .home-focus-host > .v2-pane .v2-pane-title { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
 .home-focus-host .v2-pane-body { overscroll-behavior: contain; overflow-wrap: anywhere; }
+@keyframes home-focus-in { from { opacity: .2; } }
+.home-focus-host .v2-pane-body[data-entering] > div { animation: home-focus-in 100ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .home-focus-host .v2-pane-body[data-entering] > div { animation: none; }
+}
+:root[data-motion="reduced"] .home-focus-host .v2-pane-body[data-entering] > div { animation: none; }
 .home-focus-host .v2-pane-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .home-focus-host .v2-pane-actions:not(:has(button, a)) { display: none; }
 
@@ -100,17 +106,17 @@
 summary.home-group-heading { cursor: pointer; }
 /* A group after the first opens with 16px of air, so Overdue, Today and Waiting read as separate blocks. */
 .home-move-list > * + * > .home-group-heading { padding-block-start: var(--space-4); }
-/* Selection paints on the press and the next move's details replace the last in the same frame, so stepping through moves never blanks the pane. */
-.home-move-row { block-size: 56px; padding-block: 2px; transition: none; }
+/* Selection paints on the press; rows keep 56px single-line cadence and grow cleanly with 8px bottom breathing room when titles wrap. */
+.home-move-row { min-block-size: 56px; block-size: auto; padding-block: var(--space-2); transition: none; }
 .home-move-row .v2-row-meta { margin-block-start: 0; }
 .home-outreach { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-4); }
 .home-outreach h3 { margin: 0; font-size: var(--font-size-body); }
 .home-outreach label { display: grid; gap: var(--space-1); color: var(--fg-2); }
 .home-outreach textarea { resize: vertical; padding-block: var(--space-2); }
 .home-outreach-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-:root:not([data-color-assist="on"]) .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: none; }
+.home-move-list .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .home-move-row .v2-row-title {
-  line-height: 16px;
+  line-height: var(--leading-body);
   text-wrap: pretty;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -151,6 +157,7 @@ summary.home-group-heading { cursor: pointer; }
   padding-inline: var(--space-4) calc(var(--space-4) - (var(--touch) - 16px) / 2);
   background: var(--bg-sheet);
 }
+.home-day-rail .home-band h2 { display: inline-flex; align-items: baseline; gap: 6px; }
 .home-event-list { padding: var(--space-1) var(--space-3); }
 .home-move-list [data-inbox-row] + [data-inbox-row],
 .home-today-row + .home-today-row,
@@ -211,7 +218,9 @@ summary.home-group-heading { cursor: pointer; }
 .home-board-figures { padding: 0 var(--space-1) var(--space-2); }
 .home-snapshot { padding-block: var(--space-1); }
 .home-snapshot h2 .v2-btn { color: var(--fg-1); font-weight: inherit; inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
-.home-snapshot h2 .v2-count { margin-inline-end: auto; }
+.home-snapshot-heading { display: inline-flex; align-items: baseline; gap: 6px; min-inline-size: 0; }
+.home-snapshot h2 .v2-btn .v2-icon { color: var(--fg-2); transition: color var(--duration-hover) var(--ease-out); }
+.home-snapshot h2 .v2-btn:is(:hover, :focus-visible) .v2-icon { color: var(--fg-1); }
 .home-snapshot-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding-inline: var(--space-3); }
 .home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
 .home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
@@ -311,7 +320,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  #appLayout > #appSheet:has(#homeRoot) { grid-template-rows: 52px auto 24px; }
+  #appLayout > #appSheet:has(#homeRoot) { grid-template-rows: var(--mobile-topbar-height) auto 24px; }
   .home-topbar-slot .home-schedule-toggle:not([hidden]) { display: none; }
   .home-workspace { padding-block-end: var(--space-4); }
   .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) { position: static; }
@@ -337,7 +346,8 @@ summary.home-group-heading { cursor: pointer; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }
   .home-move-list { overflow: visible; padding-inline: var(--space-1); }
-  .home-move-row .v2-row-title { font-size: var(--font-size-small); }
+  .home-move-row .v2-row-title { font-size: var(--font-size-body); line-height: 22px; }
+  .home-focus-host > dialog.v2-sheet .v2-pane-facts dd[data-clamp] { display: block; -webkit-line-clamp: unset; overflow: visible; }
   .home-outreach :is(.v2-btn, .v2-field) { min-block-size: 44px; }
   .home-group-heading { padding-inline: var(--space-3); min-block-size: 24px; }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }

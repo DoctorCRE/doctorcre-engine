@@ -8,6 +8,8 @@ import { tag } from "../primitives/tag.ts";
 import { askDocHref, askDocSuggestion } from "./ask-doc.ts";
 import type { HomeMove } from "./move-queue.ts";
 
+let previousDesktopMoveId: string | null = null;
+
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
   const { pathname, searchParams: params } = new URL(href, location.origin);
@@ -192,6 +194,11 @@ export function MoveFocus({
     anchor.current?.append(surface);
     surfaceRef.current = surface;
     if (surface instanceof HTMLDialogElement) surface.showModal();
+    else if (previousDesktopMoveId !== null && previousDesktopMoveId !== first.move.id) {
+      const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      if (body) body.dataset.entering = "";
+    }
+    if (!phone) previousDesktopMoveId = first.move.id;
     return () => surface.remove();
   }, [details, doc, footer, phone]);
 
@@ -210,6 +217,7 @@ export function MoveFocus({
     } else context?.remove();
     const key = JSON.stringify([phone, move.title, move.category, move.status, record.facts]);
     if (!surface || !title || key === shown.current) return;
+    const switched = shown.current !== "";
     shown.current = key;
     surface.setAttribute("aria-label", move.title);
     title.textContent = move.title;
@@ -219,6 +227,14 @@ export function MoveFocus({
     if (current && next.childElementCount) current.replaceWith(next);
     else if (current) current.remove();
     else if (next.childElementCount) title.after(next);
+    if (switched && !phone) {
+      const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      if (body) {
+        delete body.dataset.entering;
+        void body.offsetWidth;
+        body.dataset.entering = "";
+      }
+    }
   }, [move.title, move.category, move.record, move.status, record.facts, phone]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);

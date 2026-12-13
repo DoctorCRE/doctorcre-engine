@@ -67,13 +67,10 @@ export function BoardSnapshot({
     <section className="home-snapshot" ref={sectionRef} aria-label={title}>
       <h2 tabIndex={-1} ref={headingRef}>
         <a className="v2-btn v2-btn--quiet" href={href}>
-          {title}
-          {total !== undefined && (
-            <>
-              {" "}
-              <span className="v2-count">{total}</span>
-            </>
-          )}
+          <span className="home-snapshot-heading">
+            {title}
+            {total !== undefined && <span className="v2-count">{total}</span>}
+          </span>
           <OpenArrow />
         </a>
       </h2>

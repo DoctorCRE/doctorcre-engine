@@ -478,7 +478,7 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
   --layout-rail: 232px;
   --layout-bottom: 0px;
   --topbar-height: 48px;
-  --mobile-topbar-height: 52px;
+  --mobile-topbar-height: 48px;
 }
 @media (max-width: 1359px) {
   :root:not([data-sidebar-mode="expanded"]) { --layout-rail: 52px; }
@@ -529,6 +529,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-calendar-day { stroke-width: 1.3; }
 .app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; padding-inline: var(--space-2); }
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
+.app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .app-shell-search kbd { margin-inline-start: auto; display: flex; align-items: center; font: inherit; font-size: var(--font-size-small); color: var(--fg-3); }
 .app-shell-search > .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #selfAvatarInitial::before { content: attr(data-initial); }
@@ -869,9 +870,9 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   }
   .app-phone-more .app-shell-nav-row, .app-shell-account-menu .v2-menu-item { min-block-size: 44px; }
   html[data-first-paint] body:not(.has-app-layout) .app-shell-phone-title { display: block; position: fixed; inset: 0 136px auto var(--space-4); padding-block: var(--space-3); font-size: var(--font-size-title); }
-  html[data-first-paint] body > .app-first-loading { margin-block-start: 52px; }
+  html[data-first-paint] body > .app-first-loading { margin-block-start: var(--mobile-topbar-height); }
   .app-layout { padding: 0; }
-  #appLayout > #appSheet { grid-template-rows: 52px 45px minmax(0, 1fr) 24px; border-radius: 0; box-shadow: none; }
+  #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) 45px minmax(0, 1fr) 24px; border-radius: 0; box-shadow: none; }
   .app-layout-topbar, .app-layout-tabbar { padding-inline: var(--space-4); }
   #appTopbar { gap: var(--space-2); }
   .app-layout-topbar {
@@ -886,7 +887,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   /* A screen's header add takes the place of the shell add on phones. */
   body:is(.dealroom-page:not(.workspace-open), .leads-body, :has(.doc-chat-page), :has(#appActionsSlot [data-primary-add]:not([hidden]))) .app-shell-tools .quick-add-trigger { display: none; }
   body:is(.dealroom-page:not(.workspace-open), .leads-body) :is(#addDealOpen, #addLead) {
-    position: fixed; inset: 4px 48px auto auto; z-index: var(--z-sticky);
+    position: fixed; inset: 2px 48px auto auto; z-index: var(--z-sticky);
     inline-size: 44px; min-block-size: 44px; padding: 0; justify-content: center; font-size: 0;
     background-color: transparent; color: var(--fg-2);
   }

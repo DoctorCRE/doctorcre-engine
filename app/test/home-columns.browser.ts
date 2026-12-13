@@ -93,7 +93,9 @@ for (const [width, height] of [
         assert.ok(layout.sameRow);
         assert.ok(layout.nextFirst);
         assert.equal(layout.order, "0");
-        assert.equal((await first.boundingBox())?.height, 56);
+        assert.ok(((await first.boundingBox())?.height ?? 0) >= 56);
+        assert.equal(await first.locator(".v2-row-title").evaluate((el) => getComputedStyle(el).fontSize), "16px");
+        assert.equal(await page.locator("#appTopbar").evaluate((el) => el.getBoundingClientRect().height), 48);
         await first.click();
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
@@ -327,8 +329,8 @@ test("Home separates moves with hairlines and uses quiet styling for empty filte
     assert.equal(await divider(rows.nth(1)), tokens.transparent);
     assert.equal(await divider(rows.nth(2)), tokens.transparent);
   });
-  await t.test("Selection keeps its fill", async () => {
-    await expect(pressed).toHaveCSS("box-shadow", "none");
+  await t.test("Selection keeps its fill and uniform 1px selection ring", async () => {
+    await expect(pressed).not.toHaveCSS("box-shadow", "none");
     await expect(pressed).toHaveCSS("background-color", tokens.selected);
   });
   await t.test("The Ask Doc suggestion has no rim and the record heading uses medium weight", async () => {
@@ -809,7 +811,8 @@ for (const width of [1440, 1280, 390]) {
               title &&
               tag.getBoundingClientRect().top < title.getBoundingClientRect().top &&
               node.clientHeight >= 36 &&
-              node.clientHeight <= 56 &&
+              node.clientHeight <= 88 &&
+              node.getBoundingClientRect().bottom - title.getBoundingClientRect().bottom >= 7.5 &&
               node.scrollWidth <= node.clientWidth &&
               title.scrollHeight <= title.clientHeight &&
               node.scrollHeight <= node.clientHeight
