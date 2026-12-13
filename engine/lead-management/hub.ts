@@ -22,10 +22,12 @@ import {
 } from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
 import {
+	candidateEmail,
 	candidateField,
 	candidateIdentity,
 	clearedCandidate,
-	matchesParty,
+	type ProspectBlock,
+	prospectBlock,
 	trimmed,
 } from "../prospect-eligibility.ts";
 import {
@@ -74,9 +76,9 @@ export type CandidateRow = StoredClassification & {
 	lease_estimate_source: string | null;
 };
 
-export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
+export const sourceEmail = candidateEmail(sql.ref("c.source_row"));
 
-export const sourceField = (keys: string[]) =>
+const sourceField = (keys: string[]) =>
 	candidateField(sql.ref("c.source_row"), keys);
 
 export const sourcePractice = sql`coalesce(
@@ -281,24 +283,47 @@ export async function setCandidateStatus(
 	`.execute(tx);
 }
 
-export async function promoteCandidate(
+// Overlapping claims of prospects that share an identity take turns, so the
+// second sees the party the first created.
+async function promotionBlock(tx: Transaction<DB>, id: string) {
+	const identity = candidateIdentity(sql.ref("c.source_row"));
+	await sql`
+		select pg_advisory_xact_lock(hashtextextended('prospect identity ' || key, 0))
+		from (
+			select distinct key from candidate c
+			cross join lateral (values ('email ' || ${identity.email}), ('phone ' || ${identity.phone}), ('npi ' || ${identity.npi})) k(key)
+			where c.id = ${id} and key is not null order by key
+		) keys
+	`.execute(tx);
+	const {
+		rows: [row],
+	} = await sql<{ block: ProspectBlock | null }>`
+		select ${prospectBlock({ party: sql`null`, ...identity })} as block
+		from candidate c where c.id = ${id}
+	`.execute(tx);
+	return row?.block ?? null;
+}
+
+type ClaimInput = { id: string; owner: string; stage: "new" | "engaged" };
+
+export async function promoteCandidate(tx: Transaction<DB>, input: ClaimInput) {
+	const claimed = await claimCandidate(tx, input);
+	if ("block" in claimed) throw new LeadManagementError(409, claimed.block);
+	return claimed;
+}
+
+export async function claimCandidate(
 	tx: Transaction<DB>,
-	{ id, owner, stage }: { id: string; owner: string; stage: "new" | "engaged" },
-) {
+	{ id, owner, stage }: ClaimInput,
+): Promise<{ party_id: string; promoted: boolean } | { block: ProspectBlock }> {
 	const candidate = await candidateById(tx, id, true);
 	if (!candidate) throw new LeadManagementError(404, "not_found");
 	if (candidate.promoted_party_id)
 		return { party_id: candidate.promoted_party_id, promoted: false };
 	if (candidate.status !== "unreviewed")
 		throw new LeadManagementError(409, "candidate_already_reviewed");
-	const {
-		rows: [identity],
-	} = await sql<{ matched: boolean }>`
-		select ${matchesParty(candidateIdentity(sql.ref("c.source_row")))} as matched
-		from candidate c where c.id = ${id}
-	`.execute(tx);
-	if (identity?.matched)
-		throw new LeadManagementError(409, "candidate_matches_party");
+	const block = await promotionBlock(tx, id);
+	if (block) return { block };
 
 	const facts = classifyCandidate(candidate, new Date());
 	const field = candidateFields(candidate.source_row);

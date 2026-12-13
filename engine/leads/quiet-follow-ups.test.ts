@@ -366,6 +366,31 @@ test("a vendor under any contact hold is left out", () =>
 		assert.deepEqual(await ids(tx), [uuid(10)]);
 	}));
 
+test("a quiet lead never offers an address a held party shares", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 14, { owner: 1 });
+		await lead(tx, 15, { owner: 1 });
+		await sql`with company as (insert into party (id, kind, name)
+				values (${uuid(900)}, 'company', 'Example Held Company') returning id),
+			hold as (insert into do_not_contact (party_id, reason) select id, 'Example request' from company)
+			insert into party_email (party_id, address, label, is_primary)
+			select party_id::uuid, address, 'work', true from (values
+				((select id from company)::text, 'shared@example.test'),
+				(${uuid(14)}, 'shared@example.test'),
+				(${uuid(15)}, 'own@example.test')) v(party_id, address)`.execute(tx);
+		const { rows } = await sql<{
+			items: { subject_id: string; contact: { email: string | null } }[];
+		}>`select (${partnerQuietFollowUps(uuid(1), 5)}) as items`.execute(tx);
+		assert.deepEqual(
+			rows[0]?.items.map((item) => [item.subject_id, item.contact.email]),
+			[
+				[uuid(14), null],
+				[uuid(15), "own@example.test"],
+			],
+		);
+	}));
+
 test("an open next action on the record leaves it out", () =>
 	withRollback(async (tx) => {
 		await seed(tx);

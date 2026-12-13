@@ -366,26 +366,41 @@ async function captureOutreachResponse(
 		happened_at,
 	});
 	if (!stopped) return null;
-	if (!stopped.party_id)
+	const activity = {
+		kind: "email",
+		happened_at,
+		from_party_id: null,
+		summary: null,
+		reached: null,
+	} as const;
+	if (!stopped.party_id) {
+		// Whoever owns the address keeps the reply; no lead is claimed for it.
+		const receipt = await recordEmail(tx, activity, [], email).catch(
+			(error: unknown) => {
+				if (
+					error instanceof SaveRefusal &&
+					error.refusal.error === "about_nothing"
+				)
+					return {
+						activity_id: null,
+						existing: false,
+						about: [],
+						unmatched: [],
+					};
+				throw error;
+			},
+		);
 		return {
-			activity_id: null,
+			...receipt,
 			party_id: null,
-			existing: false,
-			about: [],
-			unmatched: [],
 			created_lead: false,
 			outreach_status: stopped.status,
 		};
+	}
 
 	const receipt = await recordEmail(
 		tx,
-		{
-			kind: "email",
-			happened_at,
-			from_party_id: null,
-			summary: null,
-			reached: null,
-		},
+		activity,
 		[{ party_id: stopped.party_id }],
 		email,
 	);

@@ -9,7 +9,11 @@ import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
 import { contactHolds } from "../contact-holds.ts";
 import { currentLeadPractice, leadSpecialty } from "../leads/board.ts";
 import type { DB } from "../next-database.d.ts";
-import { candidateIdentity, prospectBlock } from "../prospect-eligibility.ts";
+import {
+	candidateIdentity,
+	type ProspectBlock,
+	prospectBlock,
+} from "../prospect-eligibility.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -211,7 +215,11 @@ async function loadProfileEvidence(
 	const candidateId = candidate?.id ?? null;
 	const [contact, signals, promotion, territory_radar, timeline] =
 		await Promise.all([
-			sql<Pick<LeadProfile, "emails" | "phones" | "do_not_contact">>`
+			sql<
+				Pick<LeadProfile, "emails" | "phones" | "do_not_contact"> & {
+					block: ProspectBlock | null;
+				}
+			>`
 			with addresses as (
 				select address::text as email, is_primary from party_email where party_id = ${partyId}
 				union all select ${facts.email}::text, true where ${partyId}::uuid is null and ${facts.email}::text is not null
@@ -222,13 +230,13 @@ async function loadProfileEvidence(
 				coalesce((select array_agg(number::text order by is_primary desc, number) from party_phone where party_id = ${partyId}),
 					case when ${partyId}::uuid is null and ${facts.phone}::text is not null then array[${facts.phone}::text] else '{}' end) as phones,
 				exists(select from (${contactHolds}) h
-					where h.party_id = ${partyId} or h.address in (select email from addresses))
-					or ${prospectBlock({
-						party: sql`${partyId}::uuid`,
-						...candidateIdentity(
-							sql`(select source_row from candidate where id = ${candidateId}::uuid)`,
-						),
-					})} is not distinct from 'do_not_contact' as do_not_contact
+					where h.party_id = ${partyId} or h.address in (select email from addresses)) as do_not_contact,
+				${prospectBlock({
+					party: sql`${partyId}::uuid`,
+					...candidateIdentity(
+						sql`(select source_row from candidate where id = ${candidateId}::uuid)`,
+					),
+				})} as block
 		`.execute(tx),
 			sql<LeadProfile["provenance"]["signals"][number]>`
 			select id, source_id, signal_kind, signal_date::text, summary, source_url, payload
@@ -268,6 +276,29 @@ function normalizeNpi(value: string | null | undefined) {
 	return value && /^\d{10}$/.test(value) ? value : null;
 }
 
+const reviewSummaries: Partial<Record<ProspectBlock, string>> = {
+	existing_party:
+		"Email, phone or NPI matches an existing contact. Review before claiming.",
+	shared_phone: "Several people share this phone. Review before claiming.",
+};
+
+// The live identity check, shown beside the evidence so a hidden prospect says why.
+function reviewSignal(id: string | null, block: ProspectBlock | null) {
+	const summary = block && reviewSummaries[block];
+	if (!id || !summary) return [];
+	return [
+		{
+			id,
+			source_id: "identity_check",
+			signal_kind: "needs_review",
+			signal_date: null,
+			summary,
+			source_url: null,
+			payload: { reason: block },
+		},
+	];
+}
+
 function buildProvenance(
 	candidate: CandidateRow | undefined,
 	party: WorkedLead | undefined,
@@ -277,7 +308,10 @@ function buildProvenance(
 	return {
 		source: candidate?.source ?? party?.how_found ?? null,
 		first_seen_at: firstSeen ? radarTimestamp(firstSeen) : null,
-		signals: evidence.signals,
+		signals: [
+			...reviewSignal(candidate?.id ?? null, evidence.reachable?.block ?? null),
+			...evidence.signals,
+		],
 		promotion: evidence.promotion
 			? {
 					...evidence.promotion,
@@ -344,7 +378,8 @@ export async function leadProfile(
 		address: address === facts.email ? null : address,
 		do_not_contact:
 			candidate?.reason === "do_not_contact" ||
-			reachable?.do_not_contact === true,
+			reachable?.do_not_contact === true ||
+			reachable?.block === "do_not_contact",
 		provenance: buildProvenance(candidate, party, evidence),
 		territory_radar: evidence.territory_radar,
 		timeline: evidence.timeline,

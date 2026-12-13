@@ -7,7 +7,7 @@ import {
 } from "../../shared/leads.ts";
 import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
-import { held, isProspect } from "../prospect-eligibility.ts";
+import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
 	chicagoDay,
 	contactSummary,
@@ -89,7 +89,7 @@ export const dueQuietSubjects = (
 export const partnerQuietFollowUps = (userId: string, limit: number) =>
 	sql`select coalesce(jsonb_agg(to_jsonb(q) order by q.due_on, q.subject_type, q.subject_id), '[]'::jsonb)
 	from (
-		select d.*, ${homeContact(sql.ref("d.party_id"), today)} as contact, contact.last_contact_kind, contact.last_contact_summary
+		select d.*, ${offeredContact(homeContact(sql.ref("d.party_id"), today))} as contact, contact.last_contact_kind, contact.last_contact_summary
 		from (
 			select d.subject_type, d.subject_id, d.party_id, d.name, d.owner,
 				to_char(d.last_contact_on, 'YYYY-MM-DD') as last_contact_on,

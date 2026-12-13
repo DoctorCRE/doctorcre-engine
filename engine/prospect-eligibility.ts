@@ -62,21 +62,28 @@ export function candidateField(row: RawBuilder<unknown>, keys: string[]) {
 
 type Identity = Record<"email" | "phone" | "npi", RawBuilder<unknown>>;
 
+// The one recipient every outreach step reads, in classifyCandidate's order.
+export const candidateEmail = (row: RawBuilder<unknown>) =>
+	sql<
+		string | null
+	>`lower(${candidateField(row, ["email", "email_address", "address"])})`;
+
 export const candidateIdentity = (row: RawBuilder<unknown>): Identity => ({
-	email: sql`lower(${candidateField(row, ["email", "email_address", "address"])})`,
+	email: candidateEmail(row),
 	phone: e164(candidateField(row, ["phone", "telephone"])),
 	npi: candidateField(row, ["npi"]),
 });
 
+// A phone that names one person identifies them; a phone several people
+// share names none of them, so its holds and relationships stay theirs.
 const identityMatches = ({ email, phone, npi }: Identity) =>
-	sql`select party_id, via from (
+	sql`select party_id, via <> 'phone' or (
+		select count(distinct party_id) from party_phone where number = ${phone}::text
+	) = 1 as definite from (
 		select party_id, 'email' as via from party_email where address = ${email}::text
 		union all select party_id, 'phone' from party_phone where number = ${phone}::text
 		union all select id, 'npi' from party where npi = ${npi}::text
 	) matches limit 100`;
-
-export const matchesParty = (identity: Identity) =>
-	sql<boolean>`exists (${identityMatches(identity)})`;
 
 // A prospect with its own party is judged by that party. One without is
 // judged by whoever its email, phone or NPI already names; a phone that
@@ -86,24 +93,30 @@ export const prospectBlock = ({
 	...identity
 }: { party: RawBuilder<unknown> } & Identity) => sql<ProspectBlock | null>`(
 	select case
-		when bool_or(${held(sql.ref("m.party_id"))})
-			or coalesce(${identity.email}::text in (select address from (${contactHolds}) h where address is not null), false)
+		when coalesce(${identity.email}::text in (select address from (${contactHolds}) h where address is not null), false)
 			then 'do_not_contact'
 		when ${party}::uuid is not null then case
+			when ${held(party)} then 'do_not_contact'
 			when ${clientRelationship(party)} then 'existing_client'
 			when ${archivedLead(party)} then 'archived_lead'
 			when ${recentPartnerContact(party)} then 'recently_contacted' end
-		when bool_or(m.via <> 'phone') then 'existing_party'
-		when count(distinct m.party_id) > 1 then 'shared_phone'
-		when count(*) > 0 then 'existing_party'
+		else (
+			select case
+				when bool_or(m.definite and ${held(sql.ref("m.party_id"))}) then 'do_not_contact'
+				when bool_or(m.definite) then 'existing_party'
+				when count(*) > 0 then 'shared_phone' end
+			from (${identityMatches(identity)}) m
+		)
 	end
-	from (
-		select ${party}::uuid as party_id, 'own' as via where ${party}::uuid is not null
-		union all select * from (${identityMatches(identity)}) i where ${party}::uuid is null
-	) m
 )`;
 
 export const clearedCandidate = sql<boolean>`${prospectBlock({
 	party: sql`null`,
 	...candidateIdentity(sql.ref("c.source_row")),
 })} is null`;
+
+// A shared inbox can be held through another party: offer the person without it.
+export const offeredContact = (contact: RawBuilder<unknown>) =>
+	sql`(select case when offered->>'email' in (select address from (${contactHolds}) h where address is not null)
+		then jsonb_set(offered, '{email}', 'null') else offered end
+	from (values (${contact}::jsonb)) v(offered))`;
