@@ -543,8 +543,8 @@ export function OfferRoundsPanel({
       <div className="offer-rounds-header">
         <h2>Filed offer rounds</h2>
         <p>
-          Ordered rounds grouped by property. Changes compare consecutive rounds on the same property only; recorded
-          zeros stay distinct from blank terms.
+          Changes compare against the previous round for this property. A dash means no value was entered; zero is shown
+          as 0.
         </p>
       </div>
 

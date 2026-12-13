@@ -137,24 +137,45 @@ function PlanDateItems({
   const items = rowsUnderMilestones(sorted).map((row) => ({ row, start: startOf(row), day: rowDay(row) }));
   return (
     <ul className="deal-plan-items" aria-label={label}>
-      {items.map(({ row, start, day }) => (
-        <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
-          <button type="button" data-plan-item={row.id} aria-expanded={opened === row.id} onClick={() => open(row.id)}>
-            <RowGlyph row={row} owner={false} tone={row.kind === "date" ? dateTone(row, dayOf(today)) : undefined} />
-            {row.name}
-          </button>
-          <div className="deal-plan-item-meta">
-            <span>
-              {PHASES[row.phase]}
-              {row.kind === "step" && ` · ${row.owner}`}
-            </span>
-            <span data-tone={row.kind === "todo" && row.proofConflict ? "soon" : undefined}>
-              {mobileDateRange(row, start, day, today)}
-            </span>
-          </div>
-          {opened === row.id && detail}
-        </li>
-      ))}
+      {items.map(({ row, start, day }) => {
+        const late = row.kind === "step" && row.state === "open" && row.due < today;
+        const dateLabel = late
+          ? `Late · ${row.when ?? dayText(row.due, today)}`
+          : mobileDateRange(row, start, day, today);
+        return (
+          <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
+            <button
+              type="button"
+              data-plan-item={row.id}
+              aria-expanded={opened === row.id}
+              onClick={() => open(row.id)}
+            >
+              {late ? (
+                <span className="timeline-glyph" aria-hidden="true">
+                  <span className="timeline-alert">!</span>
+                </span>
+              ) : (
+                <RowGlyph
+                  row={row}
+                  owner={false}
+                  tone={row.kind === "date" ? dateTone(row, dayOf(today)) : undefined}
+                />
+              )}
+              {row.name}
+            </button>
+            <div className="deal-plan-item-meta">
+              <span>
+                {PHASES[row.phase]}
+                {row.kind === "step" && ` · ${row.owner}`}
+              </span>
+              <span data-tone={late ? "late" : row.kind === "todo" && row.proofConflict ? "soon" : undefined}>
+                {dateLabel}
+              </span>
+            </div>
+            {opened === row.id && detail}
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -335,6 +335,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #workspace-client-portal .deal-client-portal-pane:last-of-type :is(#dealPortalWebsiteSkill, #deal-client-copy) { padding-inline: var(--space-4) 0; }
   #workspace-client-portal .deal-client-portal-pane > p,
   #workspace-client-portal .deal-client-portal-pane > * > p { padding-block-start: var(--space-3); }
+  #workspace-client-portal .deal-client-portal-pane > p:first-child { display: flex; align-items: center; min-height: 36px; padding-block: var(--space-1) var(--space-2); }
   #workspace-client-portal .deal-client-portal-pane > .deal-client-portal:has(> .deal-client-portal-preview) { padding-block-start: var(--space-2); }
   /* Each section's heading stays at the top of its pane while that section scrolls under it. */
   #workspace-client-portal .deal-client-portal-pane section > :is(h2, h3):first-child {

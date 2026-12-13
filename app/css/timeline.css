@@ -2,7 +2,7 @@
 .timeline { --list: 296px; --row: 34px; --head: 44px; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg-sheet); border-radius: var(--radius-3); overflow: hidden; color: var(--fg-1); font: var(--font-weight-regular) var(--font-size-body) / 1.35 var(--font-text); }
 .timeline, .timeline * { box-sizing: border-box; }
 :where(.timeline button, .deal-plan-tools button, #boardTimelineTools button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-:is(.timeline, .deal-plan-tools, .deal-plan-item) svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; }
+:is(.timeline, .deal-plan-tools, .deal-plan-item, .deal-plan-phase-toggle) svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; }
 
 :is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="pending"] { --tone: var(--phase-pending); }
 :is(.timeline, .deal-plan-mobile, .deal-plan-list) [data-phase="research"] { --tone: var(--phase-research); }
@@ -293,6 +293,7 @@
 .deal-plan-proof h4 { margin-block-start: var(--space-2); }
 .deal-plan-proof ul { padding-inline-start: var(--space-4); color: var(--fg-2); }
 :is(.deal-plan-item-meta, .deal-plan-proof) [data-tone="soon"] { color: var(--warn-ink); }
+.deal-plan-item-meta [data-tone="late"] { color: var(--danger-ink); font-weight: var(--font-weight-medium); }
 .timeline-label a { color: inherit; text-decoration: none; }
 /* Needs attention is a warning, so its mark takes the warning ink rather than a neutral grey. */
 .timeline-attention { display: inline-flex; flex: none; color: var(--warn-ink); }

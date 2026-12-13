@@ -108,7 +108,40 @@
     grid-auto-flow: column;
     grid-auto-columns: minmax(13.5rem, 1fr);
     grid-template-columns: none;
+    grid-template-rows: repeat(14, auto);
     min-width: min-content;
+  }
+
+  .offer-round-column {
+    grid-row: 1 / -1;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+    align-items: stretch;
+  }
+
+  .offer-round-head {
+    align-content: start;
+    padding-block-end: var(--space-2);
+  }
+
+  .offer-terms-list {
+    grid-row: span 10;
+    grid-template-rows: subgrid;
+    align-items: stretch;
+  }
+
+  .offer-term-row {
+    align-content: start;
+  }
+
+  .offer-subsection {
+    align-content: start;
+    padding-block-start: var(--space-2);
+  }
+
+  .offer-try-btn {
+    align-self: end;
+    margin-block-start: var(--space-2);
   }
 }
 
