@@ -54,9 +54,12 @@ function outboundNetwork(network: Network) {
   const centre = "party:demo-lender";
   const [offer] = network.edges;
   if (!offer) throw Error("Missing introduction fixture");
+  const won = network.nodes.find((entry) => entry.id === "deal:demo-won");
+  if (won) (won as { outcome?: string }).outcome = "won";
   network.edges = [
     offer,
     { ...offer, id: "demo-to-deal", from: centre, to: "deal:demo-won", kind: "referred" },
+    { ...offer, id: "demo-to-open-deal", from: centre, to: "deal:demo-open", kind: "referred" },
     ...["party:demo-client", "party:demo-build"].map((to) => ({
       ...offer,
       id: `demo-to-${to}`,
@@ -182,7 +185,7 @@ for (const [width, height] of [
     await expect(outgoing.locator(".rel-node")).toHaveCount(3);
     await expect(lens.locator("[data-side=in]")).toHaveCount(0);
     await expect(lens.locator(".rel-lens-focus")).toContainText("1 open deal");
-    await expect(page.locator("#relationshipConnections")).toHaveText("Connections 4");
+    await expect(page.locator("#relationshipConnections")).toHaveText("Connections 5");
     await expect(outgoing.getByText("Introduction on offer", { exact: true })).toBeVisible();
     if (width === 1280) {
       const list = await outgoing.locator(".rel-lens-list").evaluate((node) => ({

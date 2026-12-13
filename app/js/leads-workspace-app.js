@@ -484,9 +484,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": [status && status.id, `lead-meta-${lead.id}`].filter(Boolean).join(" ") },
         el("span", { "class": "v2-row-title", "data-lead-name": "" }, leadTitle(lead))),
       el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` },
-        stageName ? el("span", { "class": "lead-row-stage" }, stageName) : "",
-        lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(),
-        source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
+        ...[
+          stageName ? el("span", { "class": "lead-row-stage" }, stageName) : "",
+          lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(),
+          source.length ? el("span", { "class": "lead-source" }, ...source) : "",
+        ].filter(Boolean).flatMap((part, index) => (index ? [" ", part] : [part]))),
       selectionControl(lead),
       claim,
     );
@@ -535,7 +537,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // A phone keeps each stage to the board's five leads too, so the first screen reaches past New.
   function stageGroup(shown, key, text) {
     const rows = shown.filter(({ lead }) => normalizedStage(lead) === key), expanded = expandedStages.has(key);
-    const more = phoneLeads?.matches ? rows.length - LANE_LIMIT : 0;
+    const more = phoneLeads?.matches && !state.filters.stage ? rows.length - LANE_LIMIT : 0;
     return rows.length ? el("section", { "class": "lead-group", "data-stage": key, "aria-labelledby": `group-${key}` },
       el("h2", { "class": "lead-group-heading", "id": `group-${key}` }, text, " ", el("span", { "class": "v2-count" }, rows.length)),
       el("ul", { "class": "lead-rows", "role": "list", "id": `leads-${key}` }, (more > 0 && !expanded ? rows.slice(0, LANE_LIMIT) : rows).map(({ lead, attention }) => row(lead, attention.badge))),
