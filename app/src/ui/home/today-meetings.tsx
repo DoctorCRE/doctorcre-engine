@@ -192,7 +192,7 @@ export function NextMeeting({
                 ? "No meetings tomorrow"
                 : "No more meetings today")}
       </span>
-      <DisclosureChevron className="home-next-chevron" />
+      <OpenArrow className="home-next-chevron" />
     </a>
   );
 }

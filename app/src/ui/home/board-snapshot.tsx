@@ -1,10 +1,10 @@
 import type { ReactNode, Ref } from "react";
 
 /** The 16px arrow-up-right from the shared icon set, for headings that open another screen. */
-export function OpenArrow() {
+export function OpenArrow({ className }: { className?: string } = {}) {
   return (
     <svg
-      className="v2-icon"
+      className={className ? `v2-icon ${className}` : "v2-icon"}
       viewBox="0 0 24 24"
       width="16"
       height="16"

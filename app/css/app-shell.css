@@ -645,8 +645,9 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-tools { position: relative; order: 2; flex-direction: column; gap: 1px; margin-block-end: 0; padding-block-end: 5px; }
   .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 55%, var(--bg-app)); pointer-events: none; }
   .app-shell-navigation { order: 3; }
-  .app-shell-account { position: relative; order: 4; padding-block-start: 6px; }
-  .app-shell-account::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 55%, var(--bg-app)); pointer-events: none; }
+  .app-shell-account { position: relative; order: 4; padding-block-start: 4px; }
+  .app-shell-account::before { content: ""; position: absolute; inset: 4px auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 55%, var(--bg-app)); pointer-events: none; }
+  .app-shell-account .app-shell-avatar { min-block-size: var(--touch); block-size: var(--touch); }
   .app-shell-nav-group { gap: 1px; margin-block-end: 4px; }
   .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: 5px; }
   .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 55%, var(--bg-app)); pointer-events: none; }
