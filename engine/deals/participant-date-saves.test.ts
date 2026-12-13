@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import type {
-	CriticalDateAddRequest,
-	CriticalDateReceipt,
+import {
+	CRITICAL_DATE_KINDS,
+	type CriticalDateAddRequest,
+	type CriticalDateReceipt,
 } from "../../shared/deals.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 import { criticalDates } from "./critical-dates.ts";
@@ -154,16 +155,8 @@ test("refuse an unsupported date kind before a save", async () => {
 });
 
 test("each supported date kind opens on the deal", async () => {
-	for (const kind of [
-		"loi_expiry",
-		"option_notice",
-		"lease_commencement",
-		"rent_start",
-		"lease_end",
-		"due_diligence",
-		"phase_effective_date",
-		"other",
-	] as const) {
+	assert.equal(new Set(CRITICAL_DATE_KINDS).size, 8);
+	for (const kind of CRITICAL_DATE_KINDS) {
 		const [status, answer] = await save(partner, datePath, {
 			...key(),
 			...dateFields,

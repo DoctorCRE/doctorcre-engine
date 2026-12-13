@@ -651,6 +651,10 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 			);
 			const prior = await propose(action);
 			assert.equal((await decide(prior)).body.status, "refused");
+			assert.deepEqual(await state(prior), {
+				status: "refused",
+				confirmed_by: null,
+			});
 			assert.equal(
 				(
 					await db.query("select from critical_date where deal_id = $1", [
