@@ -101,9 +101,16 @@ summary.home-group-heading { cursor: pointer; }
 /* A group after the first opens with 16px of air, so Overdue, Today and Waiting read as separate blocks. */
 .home-move-list > * + * > .home-group-heading { padding-block-start: var(--space-4); }
 /* Selection paints on the press and the next move's details replace the last in the same frame, so stepping through moves never blanks the pane. */
-.home-move-row { min-block-size: 56px; transition: none; }
+.home-move-row { block-size: 56px; padding-block: 2px; transition: none; }
+.home-move-row .v2-row-meta { margin-block-start: 0; }
+.home-outreach { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-4); }
+.home-outreach h3 { margin: 0; font-size: var(--font-size-body); }
+.home-outreach label { display: grid; gap: var(--space-1); color: var(--fg-2); }
+.home-outreach textarea { resize: vertical; padding-block: var(--space-2); }
+.home-outreach-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 :root:not([data-color-assist="on"]) .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: none; }
 .home-move-row .v2-row-title {
+  line-height: 16px;
   text-wrap: pretty;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -111,7 +118,6 @@ summary.home-group-heading { cursor: pointer; }
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.home-move-row .home-whole-word { white-space: normal; }
 .home-move-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-move-due { margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"] { color: var(--danger-ink); }
@@ -331,9 +337,8 @@ summary.home-group-heading { cursor: pointer; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }
   .home-move-list { overflow: visible; padding-inline: var(--space-1); }
-  #appMainSlot .home-workspace .home-move-row { min-block-size: 64px; }
-  /* A phone row is narrower than any desktop list, so a long move takes a third line instead of an ellipsis. */
-  .home-move-row .v2-row-title { -webkit-line-clamp: 3; }
+  .home-move-row .v2-row-title { font-size: var(--font-size-small); }
+  .home-outreach :is(.v2-btn, .v2-field) { min-block-size: 44px; }
   .home-group-heading { padding-inline: var(--space-3); min-block-size: 24px; }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }
   .home-focus-empty, .home-schedule { display: none; }

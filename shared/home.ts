@@ -36,7 +36,36 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 			  }
 		);
 
+export type HomeTaskCategory =
+	| "Task"
+	| "Vendor Hunt"
+	| "Vendor Nurture"
+	| "Deals"
+	| "Leads"
+	| "Clients"
+	| "Marketing"
+	| "Knowledge";
+
+export type HomeContact = {
+	name: string;
+	kind: "person" | "company";
+	company: string | null;
+	vertical: string | null;
+	location: string | null;
+	email: string | null;
+};
+
+export function homeOutreachContact(
+	category: HomeTaskCategory | undefined,
+	contact?: HomeContact | null,
+) {
+	return category === "Vendor Hunt" || category === "Vendor Nurture"
+		? (contact ?? null)
+		: null;
+}
+
 export type HomeWarmReply = {
+	contact?: HomeContact | null;
 	enrollment_id: string;
 	party_id: string;
 	name: string;
@@ -55,6 +84,7 @@ type HomeAttentionSweep = {
 };
 
 export type HomeQuietFollowUp = {
+	contact?: HomeContact | null;
 	subject_type: "lead" | "vendor";
 	subject_id: string;
 	party_id: string;

@@ -72,6 +72,14 @@ const quiet = {
   subject_id: id(3),
   party_id: id(4),
   name: "Demo Coastal Ortho",
+  contact: {
+    name: "Demo Coastal Ortho",
+    kind: "company",
+    email: "office@example.test",
+    vertical: null,
+    company: null,
+    location: "Tampa, FL",
+  },
   owner: "joe",
   last_contact_on: "2026-09-14",
   last_contact_kind: "call",
@@ -85,12 +93,13 @@ const vendor = {
   subject_type: "vendor",
   subject_id: id(6),
   name: "Demo Surveyor",
+  contact: { name: "Demo Surveyor", kind: "company", email: null, vertical: null, company: null, location: null },
   days_overdue: 286,
   due_on: "2026-02-12",
   open_url: `/vendors?vendor=${id(6)}`,
 };
-const title = "You should follow up with Demo Coastal Ortho, it's been a while";
-const vendorTitle = "You should follow up with Demo Surveyor, it's been a while";
+const title = "Demo Coastal Ortho · Tampa, FL";
+const vendorTitle = "Demo Surveyor";
 
 async function openHome(browser: Awaited<ReturnType<typeof chromium.launch>>, width = 1440) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "America/Chicago" });
@@ -177,11 +186,7 @@ test("Home filters moves by All, Email and Tasks, and a quiet lead is a task", a
   assert.equal(await rows.count(), 4);
 
   await filters.filter({ hasText: "Tasks" }).click();
-  assert.deepEqual(await rows.allTextContents(), [
-    "Send the sample floor plan",
-    "You should follow up with Demo Coastal Ortho, it's been a while",
-    "You should follow up with Demo Surveyor, it's been a while",
-  ]);
+  assert.deepEqual(await rows.allTextContents(), ["Send the sample floor plan", title, vendorTitle]);
   await filters.filter({ hasText: "Email" }).click();
   assert.deepEqual(await rows.allTextContents(), ["Send your reply to the sample practice"]);
   assert.equal(await page.locator('#appShellNavigation a[href="/updates"]').count(), 0, "Updates left the sidebar");
@@ -200,6 +205,14 @@ test("a quiet lead's pane shows the last contact, Open record in its header, and
       .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
   );
   assert.equal(facts["Last contact"], "Sep 14, 2026 · Call");
+  assert.match(
+    await pane.getByRole("textbox", { name: "Message", exact: true }).inputValue(),
+    /Hi Demo Coastal Ortho team,/,
+  );
+  assert.match(
+    (await pane.getByRole("link", { name: "Open in Mail" }).getAttribute("href")) ?? "",
+    /^mailto:office@example.test/,
+  );
   assert.equal(facts.Summary, "Talked through a second location");
   assert.equal(facts.Due, undefined, "a nudge has no due date");
 
@@ -228,7 +241,7 @@ test("quiet leads and vendors sit under Nudges, never Overdue, and still open", 
   );
   const nudges = region.locator("section.home-move-group").filter({ hasText: "Nudges" });
   assert.deepEqual(await nudges.locator(".v2-row-title").allTextContents(), [title, vendorTitle]);
-  assert.deepEqual(await nudges.locator(".v2-tag").allTextContents(), ["Lead", "Vendor"]);
+  assert.deepEqual(await nudges.locator(".v2-tag").allTextContents(), ["Leads", "Vendor Nurture"]);
   assert.equal(await region.getByText(/days? late/).count(), 0, "a quiet contact never reads as late");
   assert.equal(await region.locator(".home-move-due.urgent").count(), 0);
 
@@ -236,7 +249,7 @@ test("quiet leads and vendors sit under Nudges, never Overdue, and still open", 
   const pane = page.locator(".home-focus-host .v2-pane");
   await pane.getByRole("heading", { name: vendorTitle }).waitFor();
   const labels = await pane.locator(".v2-pane-facts dt").allTextContents();
-  assert.deepEqual(labels, ["Last contact", "Summary"]);
+  assert.deepEqual(labels, ["Why reach out", "Last contact", "Summary"]);
   assert.equal(await pane.getByText(/days? late/).count(), 0);
   assert.equal(await pane.getByRole("link", { name: "Open record" }).getAttribute("href"), vendor.open_url);
 });
