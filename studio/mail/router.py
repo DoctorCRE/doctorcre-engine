@@ -654,14 +654,15 @@ def step_bindings(steps):
             for s in steps}
 
 
-def pending_plan(config, mail, deals, filing, writes, now, bindings):
+def pending_plan(config, mail, deals, filing, writes, now, bindings, thread_refused):
     target = mail["deal_id"]
     for endpoint, request in writes:
         if endpoint == filing:
             target = request["about"][0]["deal_id"]
         elif request.get("kind") == "file_to_deal":
             target = request["deal_id"]
-    requested = any(endpoint == filing or request.get("kind") == "file_to_deal" for endpoint, request in writes)
+    requested = thread_refused or any(endpoint == filing or request.get("kind") == "file_to_deal"
+                                      for endpoint, request in writes)
     return {"scope": routing_scope(config, mail, deals, target), "target": target,
             "filed": mail["deal_id"], "filing_requested": requested, "remaining": writes, "started_at": now.timestamp(),
             "steps": {path: bindings[path] for path, _ in writes if path in bindings}}
@@ -774,6 +775,7 @@ def route(config, state, save, door, model, now, clock=monotonic):
             # rechecks the thread before it files, and a lost receipt counts.
             thread_target = plans.pop(ident)["thread"] if "thread" in plans.get(ident, ()) else None
             inherited = linked == {thread_target}
+            thread_refused = False
             try:
                 if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans
                                        or filing_review(mail)):
@@ -787,7 +789,8 @@ def route(config, state, save, door, model, now, clock=monotonic):
                             plans[ident] = {"thread": target}
                             raise JobError("thread_write_unanswered")
                         inherited = reply.ok and deal_links(reply.body.get("about", [])) == {target}
-                        if not inherited:
+                        thread_refused = not inherited
+                        if thread_refused:
                             review[ident] = "filing_unconfirmed"
                         deal = target if inherited else None
                 context = {**mail, "deal_id": deal, "deal": deals.get(deal), "several_deals": len(linked) > 1}
@@ -807,7 +810,8 @@ def route(config, state, save, door, model, now, clock=monotonic):
                     output = model(context, list(deals.values()), relevant_steps(context, deals, open_steps), today)
                     writes = list(proposed_writes(config, context, deals, today, output, open_steps=open_steps,
                                                   inherited=inherited, recheck=ident in recheck))
-                    plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings)
+                    plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings,
+                                                thread_refused)
                     save()
                 for endpoint, request in remaining_writes(plans[ident], save):
                     if recovering and not still_applicable(endpoint, request, config, {**context, "deal_id": deal},
@@ -845,6 +849,9 @@ def route(config, state, save, door, model, now, clock=monotonic):
             except (OSError, ValueError, JobError, subprocess.SubprocessError):
                 failed = True
                 attempts[ident] = attempts.get(ident, 0) + 1
+                # The next run cannot tell an inherited link from a direct one.
+                if inherited and ident not in plans and attempts[ident] < 3:
+                    plans[ident] = {"thread": deal}
                 if ident in plans or attempts[ident] < 3:
                     save()
                     continue

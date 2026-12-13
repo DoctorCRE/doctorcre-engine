@@ -894,6 +894,37 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, ABOUT_PATH, self.queue])
         self.assertIn(DRAFT, self.state["routed"])
 
+    def test_a_classifier_outage_after_a_lost_thread_filing_receipt_keeps_the_inherited_limits(self):
+        self.thread_mail()
+        self.door.routes[ABOUT_PATH] = lambda _: Reply(503)
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
+        self.mail["about"] = [{"deal_id": DEAL}]
+        def outage(*_):
+            raise ValueError("classifier unavailable")
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door, outage, NOW))
+        phase = {"kind": "phase_move", "evidence": BODY, "confidence": .9}
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": [phase]}, NOW))
+        self.assertNotIn("/jobs/proposals", [path for _, path, _ in self.door.calls])
+        self.assertIn(DRAFT, self.state["routed"])
+
+    def test_a_refused_thread_filing_after_an_outage_never_posts_a_draft_or_step_after_restart(self):
+        self.thread_mail()
+        self.door.routes[ABOUT_PATH] = lambda _: Reply(503)
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
+        self.door.routes.update({ABOUT_PATH: lambda _: Reply(409), "/jobs/reply-drafts": {}})
+        def stop_after_plan():
+            self.save()
+            if self.state["studio_pending"].get(DRAFT, {}).get("remaining"):
+                raise SystemExit("power loss")
+        with self.assertRaises(SystemExit):
+            route(CONFIG, self.state, stop_after_plan, self.door,
+                  lambda *_: {"proposals": [STEP_ROW, REPLY_ROW]}, NOW)
+        self.assertTrue(self.resume())
+        posted = [path for _, path, _ in self.door.calls]
+        self.assertNotIn("/jobs/reply-drafts", posted)
+        self.assertNotIn("/jobs/proposals", posted)
+        self.assertEqual(self.state["routing_review"][DRAFT], "filing_unconfirmed")
+
 
 if __name__ == "__main__":
     unittest.main()
