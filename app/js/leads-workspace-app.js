@@ -440,7 +440,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const offer = inquiries.card(lead);
     if (offer) return [offer];
     const specialty = lead.specialty || lead.vertical, place = leadMarket(lead);
-    return [specialty && el("span", { "class": "lead-specialty" }, specialty), specialty && place ? " · " : "",
+    return [specialty && el("span", { "class": "lead-specialty" }, specialty), specialty && place ? " " : "",
       place && el("span", { "class": "lead-place" }, place)].filter(Boolean);
   };
   function ownerMark(lead, id) {
@@ -477,10 +477,12 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
     const claim = claimButton(el, lead);
+    const status = leadStatus(attentionBadge, `lead-status-${lead.id}`);
     return el("li", { "class": "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
-      el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": `lead-meta-${lead.id}` },
+      status,
+      el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": [status && status.id, `lead-meta-${lead.id}`].filter(Boolean).join(" ") },
         el("span", { "class": "v2-row-title", "data-lead-name": "" }, leadTitle(lead))),
-      el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, leadStatus(attentionBadge), lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
+      el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), source.length ? el("span", { "class": "lead-source" }, ...source) : ""),
       selectionControl(lead),
       claim,
     );

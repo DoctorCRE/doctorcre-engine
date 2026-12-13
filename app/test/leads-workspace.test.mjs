@@ -1250,7 +1250,7 @@ test('card source splits specialty and place while inquiry offers stay whole', a
   );
   assert.equal(marketSource.querySelector('.lead-specialty').textContent, 'Dental');
   assert.equal(marketSource.querySelector('.lead-place').textContent, 'Pensacola, FL');
-  assert.equal(marketSource.textContent, 'Dental · Pensacola, FL');
+  assert.equal(marketSource.textContent, 'Dental Pensacola, FL');
   const inquirySource = s.d.querySelector(`[data-lead-id="${id(2)}"] .lead-source[id]`);
   assert.ok(inquirySource);
   assert.equal(inquirySource.querySelector('.lead-place'), null);

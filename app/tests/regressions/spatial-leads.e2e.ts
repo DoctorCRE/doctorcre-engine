@@ -661,6 +661,13 @@ test("B5 Leads reads top to bottom on a phone and a small touch screen", {
     await browser.setViewport(viewport);
     await openBoard(app, browser);
     if (viewport.width === 390) {
+      const firstBadge = await browser.evaluate(() => {
+        const badge = document.querySelector(".lead-row .lead-badge");
+        const name = badge?.closest(".lead-row")?.querySelector("[data-lead-name]");
+        if (!badge || !name) throw Error("Missing lead status or name");
+        return badge.getBoundingClientRect().bottom <= name.getBoundingClientRect().top;
+      });
+      expect(firstBadge, "The attention tag comes before the name").toBe(true);
       const add = await browser.evaluate(() => {
         const action = document.querySelector("#addLead");
         if (!action) throw Error("Missing Add lead");

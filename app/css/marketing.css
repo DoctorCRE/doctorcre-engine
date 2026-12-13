@@ -107,7 +107,8 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 [aria-current="date"] .marketing-date { background-color: var(--accent-mark); color: var(--on-accent); }
 .marketing-empty { padding-inline: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); }
 .marketing-tile { display: grid; gap: var(--space-2); }
-.marketing :is(.marketing-row, .marketing-tile):active { translate: 0 1px; background-color: var(--pressed); }
+.marketing :is(.marketing-row, .marketing-tile):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
+.marketing :is(.marketing-row, .marketing-tile):active { translate: 0 1px; }
 .marketing-tile.v2-card { padding: var(--space-2); }
 .marketing-tile .v2-card-meta { margin: 0; }
 .marketing-tile-words { overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
@@ -125,7 +126,7 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
   .marketing-tile .v2-tag > .v2-status-glyph { inline-size: 6px; block-size: 6px; }
 }
 @container (max-width: 91px) { .marketing-tile .v2-tag { white-space: normal; } }
-.marketing-tile.is-selected:not(:focus-visible, [data-preview-state="focus"]) { box-shadow: inset 0 0 0 2px var(--fg-2), inset 0 0 0 99px var(--selected); }
+.marketing-tile.is-selected:not(:focus-visible, [data-preview-state="focus"]) { box-shadow: inset 0 0 0 1px var(--fg-2), inset 0 0 0 99px var(--selected); }
 .marketing-tile.is-selected:is(:focus-visible, [data-preview-state="focus"]) { box-shadow: inset 0 0 0 2px var(--focus); }
 /* A narrow day keeps two lines of a text post's words, so none is cut through the middle. */
 @container (max-width: 160px) { .marketing-tile .marketing-thumb-words { -webkit-line-clamp: 2; } }
@@ -231,7 +232,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 /* The ring is drawn over the artwork, with a keyline of the preview's surface so it reads on any slide. */
 .marketing-thumbs button[aria-current="true"]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 3px var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 2px var(--bg-raised);
 }
 .marketing-thumbs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: contain; background-color: var(--bg-raised); }
@@ -261,14 +262,20 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-switcher:has(> .marketing-thumbs) { --marketing-media: min(480px, 100vh - 544px); }
 }
 @media (min-width: 1024px) and (max-height: 760px) {
-  .marketing-dock { --marketing-media: clamp(92px, 100vh - 504px, 240px); }
-  .marketing-dock .marketing-switcher:has(> .marketing-thumbs) { --marketing-media: max(76px, 100vh - 564px); }
+  .marketing-dock { --marketing-media: clamp(200px, 100vh - 400px, 240px); }
+  .marketing-detail:has(> .marketing-section) { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+  .marketing-detail > .v2-pane-body:has(+ .marketing-section) { margin-block-end: var(--space-2); }
+  .marketing-detail > .marketing-section:has(> .marketing-quality) {
+    max-block-size: 32vh;
+    overflow: auto;
+    margin: 0;
+    padding: var(--space-1) var(--space-5) var(--space-2);
+  }
   .marketing-dock .marketing-preview:not(:has([aria-controls="marketing-caption-text"])) :is(.marketing-image-button, .marketing-slide img) { inline-size: 100%; }
   .marketing-dock .marketing-pane-status { margin-block-end: var(--space-2); }
   .marketing-dock .marketing-preview { padding: var(--space-2); gap: var(--space-1); }
   .marketing-dock .marketing-switcher { gap: var(--space-1); }
   .marketing-dock .marketing-detail .v2-pane-title { margin-block: 0 var(--space-1); }
-  .marketing-dock .marketing-section:has(> .marketing-quality) { margin-block-start: var(--space-1); }
   .marketing-dock :is(.marketing-slide iframe, .marketing-video video) { block-size: var(--marketing-media); }
 }
 
@@ -490,7 +497,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
     display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; order: 1; gap: var(--space-1);
   }
   #appToolsSlot .marketing-band > .marketing-strip:empty { display: none; }
-  #appToolsSlot .marketing-strip > .marketing-warning { order: 1; flex: none; margin-inline-start: auto; justify-content: center; }
+  #appToolsSlot .marketing-strip > .marketing-warning { padding-inline: 0; order: 1; flex: none; margin-inline-start: auto; justify-content: center; }
   .marketing-strip > .v2-chip { order: 2; }
   .marketing-band .marketing-warning:has(.marketing-band-short) .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #appToolsSlot .marketing-warning .marketing-band-short { display: inline; white-space: nowrap; }
