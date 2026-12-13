@@ -49,7 +49,7 @@ test('S2 saved search stays under the keyboard while its results update', async 
       }, { theme, key: scopedViewsKey, name });
       await page.route('**/api/**', route => route.fulfill({ json: {} }));
       await page.goto(`${server.origin}/search?mode=fixture&q=Demo`);
-      await page.locator('.app-shell-search[aria-current="page"]').waitFor({ state: width === 390 ? 'hidden' : 'visible' });
+      await page.locator('.app-shell-search[aria-current="page"]').waitFor();
       const title = await page.getByRole('heading', { level: 1, name: 'Search' }).boundingBox();
       assert.ok(title.y < (await page.getByRole('searchbox', { name: 'Name, email or domain' }).boundingBox()).y);
       const saved = page.getByRole('link', { name, exact: true });
@@ -946,7 +946,6 @@ test('Every scope pill sits whole beside the count on a computer, slides on a ph
       } else {
         assert.equal(fit.strip.slides, true);
         assert.equal(new Set(fit.chips.map(chip => Math.round(chip.top))).size, 1);
-        assert.equal(await page.locator('.app-shell-search:visible').count(), 0);
         assert.ok(fit.count.top >= fit.form.top && fit.count.bottom <= fit.form.bottom, 'the count sits beside the search form');
       }
       assert.equal(fit.mark.line, 'none');

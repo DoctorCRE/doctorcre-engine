@@ -225,14 +225,14 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table :is(td:nth-child(n+3), .v2-count) { font-variant-numeric: tabular-nums; }
 .anniversary-table :is(th, td) { box-sizing: border-box; block-size: 36px; padding: 0; padding-inline-end: var(--space-3); text-align: start; vertical-align: middle; white-space: nowrap; }
 .anniversary-table th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); block-size: 32px; background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
-.anniversary-table th:nth-child(3) { inline-size: 14rem; }
+.anniversary-table th:nth-child(3) { inline-size: 16rem; }
 .anniversary-table th:nth-child(4) { inline-size: 6rem; }
 .anniversary-table :is(th, td):last-child { padding-inline-end: 0; text-align: end; }
 .anniversary-table td { color: var(--fg-2); }
 .anniversary-table td[data-soon] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .anniversary-years { color: var(--fg-3); font-size: var(--font-size-small); }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
-  .anniversary-table time { display: inline-block; inline-size: 8em; }
+  .anniversary-table time { display: inline-block; inline-size: 10.5em; }
   .anniversary-table tbody tr:not(:last-child) td { box-shadow: inset 0 -1px 0 var(--line-1); }
   /* A long client or deal name keeps a clear gutter before the column beside it; both names keep equal room. */
   .anniversary-table :is(th, td):is(:first-child, :nth-child(2)) { padding-inline-end: var(--space-6); }

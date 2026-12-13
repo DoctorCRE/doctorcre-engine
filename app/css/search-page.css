@@ -192,7 +192,6 @@
   #searchForm { flex: 1 1 0; min-inline-size: 0; order: 0; }
   #searchCount { order: 1; }
   #searchCount::before { display: none; }
-  body:has(.search-page) .app-shell-tools .app-shell-search { display: none; }
   #searchChips { order: 2; flex: 1 1 100%; margin-inline: -2px; font-size: var(--font-size-small); }
   #searchChips .chip { min-inline-size: 44px; min-block-size: 44px; }
   .search-results { overflow: visible; padding-inline: var(--space-1); }

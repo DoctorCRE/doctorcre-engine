@@ -687,7 +687,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   :root:has(> body.workspace-open) { --mobile-topbar-height: 68px; }
   .workspace-open .app-layout-topbar { position: sticky; top: 0; z-index: 71; padding-inline-start: var(--space-3); }
   .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-title); line-height: 1.2; white-space: normal; max-block-size: 48px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-  .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-body); max-block-size: 3lh; -webkit-line-clamp: 3; line-clamp: 3; letter-spacing: var(--tracking-title); }
+  .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-small); max-block-size: 3lh; -webkit-line-clamp: 3; line-clamp: 3; letter-spacing: var(--tracking-title); }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }
   .tour-editor [data-tour-layout].field-grid { grid-template-columns: minmax(0, 1fr); }
   .tour-editor [data-tour-layout].field-grid > [data-linked-properties] { order: 0; }
