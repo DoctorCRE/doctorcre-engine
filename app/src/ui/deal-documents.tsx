@@ -542,10 +542,7 @@ export function OfferRoundsPanel({
     <section className="offer-rounds" aria-label="Filed offer rounds">
       <div className="offer-rounds-header">
         <h2>Filed offer rounds</h2>
-        <p>
-          Changes compare against the previous round for this property. A dash means no value was entered; zero is shown
-          as 0.
-        </p>
+        <p>Changes from the previous round. — means unstated. 0 means zero.</p>
       </div>
 
       {groups.map((group) => (
@@ -582,7 +579,11 @@ export function OfferRoundsPanel({
                         <time dateTime={offer.offered_at}>{formatOfferDate(offer.offered_at)}</time>
                         {offer.answers_round !== null ? ` · Answers Round ${offer.answers_round}` : ""}
                         {entry.previousRoundNumber !== null && entry.changedFieldCount > 0
-                          ? ` · ${entry.changedFieldCount} ${entry.changedFieldCount === 1 ? "change" : "changes"} vs Round ${entry.previousRoundNumber}`
+                          ? ` · ${entry.changedFieldCount} ${entry.changedFieldCount === 1 ? "change" : "changes"}${
+                              offer.answers_round === entry.previousRoundNumber
+                                ? ""
+                                : ` vs Round ${entry.previousRoundNumber}`
+                            }`
                           : ""}
                       </p>
                     </header>

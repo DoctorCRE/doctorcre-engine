@@ -409,9 +409,10 @@ aside.dcc-col > .dcc-panel:first-child { padding-block-start: var(--space-3); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
   .dcc-stand-meta { flex-wrap: wrap; }
-  .dcc-court { align-items: start; border-radius: var(--radius-2); white-space: normal; }
-  .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 3px; }
-  .dcc-court-copy { overflow: visible; }
+  .dcc-court { align-items: start; padding: 6px 10px 6px 8px; border-radius: var(--radius-2); line-height: var(--line-height-small); white-space: normal; }
+  .dcc-court > .dcc-icon { align-self: flex-start; margin-block-start: 2px; }
+  .dcc-court-copy { display: grid; gap: 2px; overflow: visible; }
+  .dcc-court-sep { display: none; }
   .dcc-next dd { white-space: normal; }
   .dcc-lines dd { white-space: normal; }
   /* Each step is its title, then who and when beneath it, with room between steps. */

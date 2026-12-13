@@ -121,7 +121,10 @@ function contactRow(contact: SharingState["contacts"][number]) {
         el("span", { class: "deal-client-portal-enrollment" }, ` · In the portal${address ? ` as ${address}` : ""}`),
       ),
       "\n      ",
-      shareButton(`Remove ${name} from the portal`, { "data-unenroll": contact.party }),
+      shareButton("Remove from portal", {
+        "data-unenroll": contact.party,
+        "aria-label": `Remove ${name} from the portal`,
+      }),
     );
   }
   if (!contact.emails.length) return el("li", {}, el("span", {}, `${name} · Add an email to the contact first`));

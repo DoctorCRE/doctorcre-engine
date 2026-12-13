@@ -151,6 +151,7 @@
 #workspace-activity .chip-bar > .chip { gap: var(--space-1); }
 /* The chosen filter carries an edge, not only a tint, so it reads as chosen in every theme. */
 #workspace-activity .chip[aria-pressed="true"] { background: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+#workspace-activity .chip[aria-pressed="true"] .v2-count { color: var(--fg-2); }
 
 /* Two-line rows: what happened, then who and when; the opened row is tinted and marked at its start. */
 #workspace-activity .activity-list :is(section, ol) { margin: 0; }

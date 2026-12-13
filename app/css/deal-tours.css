@@ -59,7 +59,7 @@
   font-weight: var(--font-weight-strong);
   text-align: start;
 }
-#workspace-tours .deal-tour-name { min-width: 0; overflow-wrap: anywhere; }
+#workspace-tours .deal-tour-name { min-width: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); overflow-wrap: anywhere; }
 #workspace-tours .deal-tour-date {
   flex: none;
   color: var(--fg-2);
@@ -180,7 +180,8 @@
   #workspace-tours { --tours-ground: var(--bg-sheet); }
   .app-layout-main:has(#workspace-tours:not([hidden]) > #dealToursContent) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-tours:not([hidden]) > #dealToursContent) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: var(--space-2); inset-inline-end: 0; inline-size: auto; block-size: 48px; gap: 6px; color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: var(--space-2); inset-inline-end: 0; inline-size: auto; block-size: 48px; gap: 0; color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button { min-inline-size: 24px; inline-size: 24px; }
   #workspace-tours .deal-tours:not(.deal-tour-plans) { row-gap: 0; }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 48px; }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child time { position: static; order: 1; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
@@ -205,7 +206,8 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  #workspace-tours .deal-tour-list > li > .deal-tour-open { padding-inline: 0 var(--space-1); }
+  #workspace-tours .deal-tour-list > li { padding-block: 2px; }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open { padding: 6px var(--space-1) 6px 0; }
   #workspace-tours .deal-tour-status { margin-inline-start: auto; }
   #workspace-tours .deal-tour-chevron { margin-inline-start: 0; }
   #workspace-tours > #dealToursContent:has(> .deal-tour-plans) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -301,7 +303,8 @@
   #appLayout > #appSheet:has(#workspace-tours:not([hidden])) { min-block-size: calc(100dvh - var(--layout-bottom, 0px)); }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { min-block-size: var(--touch); }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 44px; }
-  #workspace-tours .deal-tour-list > li > .deal-tour-open { flex-wrap: wrap; row-gap: 2px; }
+  #workspace-tours .deal-tour-list > li { padding-block: 2px; }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open { flex-wrap: wrap; row-gap: 2px; padding-block: var(--space-2); }
   #workspace-tours .deal-tour-name { flex: 1 1 calc(100% - 8rem); }
   #workspace-tours .deal-tour-date { order: 3; flex-basis: 100%; }
   .deal-tour-plans > .deal-tours-bar { min-height: var(--touch); margin-block-end: var(--space-2); }

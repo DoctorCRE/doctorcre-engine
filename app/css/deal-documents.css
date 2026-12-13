@@ -697,8 +697,13 @@
   }
 
   #workspace-documents .deal-freshness {
-    gap: 6px;
+    gap: 0;
     color: var(--fg-3);
+  }
+
+  #workspace-documents .deal-freshness > button {
+    min-inline-size: 24px;
+    inline-size: 24px;
   }
 
   #workspace-documents .deal-freshness time {

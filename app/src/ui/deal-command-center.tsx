@@ -266,8 +266,16 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
             <span className="dcc-court" title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}>
               <Icon name="clock" />
               <span className="dcc-court-copy">
-                Waiting on <b>{waitingOn.name}</b>
-                {waitingText && <span className="dcc-court-why"> ·&nbsp;{waitingText}</span>}
+                <span className="dcc-court-who">
+                  Waiting on <b>{waitingOn.name}</b>
+                  {waitingOn.role && <span className="dcc-court-role"> ·&nbsp;{waitingOn.role}</span>}
+                </span>
+                {waitingOn.reason && (
+                  <span className="dcc-court-why">
+                    <span className="dcc-court-sep"> ·&nbsp;</span>
+                    {waitingOn.reason}
+                  </span>
+                )}
               </span>
             </span>
           )}
