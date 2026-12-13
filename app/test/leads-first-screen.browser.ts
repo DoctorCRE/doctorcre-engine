@@ -1146,3 +1146,49 @@ test("Leads desktop page links support arrow keys and Home and End without navig
   }
   assert.equal(await page.locator("#leadManagementTabs [aria-current]").textContent(), "Pipeline");
 });
+
+test("opening an Opportunity lead beside the desktop board scrolls its lane into view", async (t) => {
+  const { browser, page } = await openBoard(1280, 800);
+  t.after(() => browser.close());
+  const card = page.locator('.stage-column[data-stage="opportunity"] .lead-card').first();
+  await card.getByRole("button").first().click();
+  await page.locator("#leadDetail[open]").waitFor();
+  const visible = await card.evaluate((node) => {
+    const columns = node.closest(".stage-columns")?.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    const detail = document.getElementById("leadDetail")?.getBoundingClientRect();
+    if (!columns || !detail) throw Error("Missing board columns or detail pane");
+    return {
+      left: box.left,
+      right: box.right,
+      columnsLeft: columns.left,
+      columnsRight: columns.right,
+      detailLeft: detail.left,
+    };
+  });
+  assert.ok(
+    visible.left >= visible.columnsLeft - 1 && visible.right <= Math.min(visible.columnsRight, visible.detailLeft) + 1,
+    `selected Opportunity card stays visible beside the detail pane: ${JSON.stringify(visible)}`,
+  );
+});
+
+test("activating Show all with Enter on a phone focuses the first newly revealed lead", async (t) => {
+  const { browser, page } = await openBoard(390, 844);
+  t.after(() => browser.close());
+  const showAll = page.locator('.lead-group[data-stage="new"] [data-expand-stage="new"]');
+  await showAll.focus();
+  await page.keyboard.press("Enter");
+  const focus = await page.evaluate(() => {
+    const active = document.activeElement;
+    const sixth = document.querySelector("#leads-new > li:nth-child(6) [data-open]");
+    const box = active?.getBoundingClientRect();
+    return {
+      isSixth: active === sixth,
+      top: box?.top ?? -1,
+      bottom: box?.bottom ?? 9999,
+      height: window.innerHeight,
+    };
+  });
+  assert.equal(focus.isSixth, true, `focus moves to the first revealed lead: ${JSON.stringify(focus)}`);
+  assert.ok(focus.top >= 0 && focus.bottom <= focus.height, `revealed lead stays in viewport: ${JSON.stringify(focus)}`);
+});

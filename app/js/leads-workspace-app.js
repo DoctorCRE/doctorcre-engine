@@ -1454,6 +1454,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     paintPaneActions(null);
     paintPaneDoc(null);
     openDetailDialog(viewMode);
+    if (detailMode === "beside" && !listView()) {
+      [...$("leadBoard").querySelectorAll("[data-lead-id]")]
+        .find(node => node.dataset.leadId === id)
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
     $("leadPaneToggle").setAttribute("aria-pressed", "true");
     if (!focusStage) $("detailTitle").focus({ preventScroll: true });
     reopenLastRecord?.refresh();
@@ -2038,7 +2043,16 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const notFit = event.target.closest("[data-not-fit]");
     if (notFit) { if (!notFit.disabled) openReview(notFit.dataset.notFit, "archived"); return; }
     const expand = event.target.closest("[data-expand-stage]");
-    if (expand) { const key = expand.dataset.expandStage; if (expandedStages.has(key)) expandedStages.delete(key); else expandedStages.add(key); render(); return; }
+    if (expand) {
+      const key = expand.dataset.expandStage;
+      const expanding = !expandedStages.has(key);
+      if (expanding) expandedStages.add(key); else expandedStages.delete(key);
+      render();
+      if (expanding) {
+        $("leadBoard").querySelector(`#leads-${key} > li:nth-child(${LANE_LIMIT + 1}) [data-open]`)?.focus();
+      }
+      return;
+    }
     const reachOut = event.target.closest("[data-reach-out]");
     if (reachOut) { void openOutreach(reachOut.dataset.reachOut); return; }
     const action = event.target.closest("[data-undo]") || event.target.closest("[data-link]") || event.target.closest("[data-claim]");

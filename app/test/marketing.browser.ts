@@ -4731,3 +4731,25 @@ test("phone owner chip follows Filter and restores focus on removal", async (t) 
   await remove.waitFor({ state: "detached" });
   assert.ok(await filter.evaluate((button) => button === document.activeElement));
 });
+
+test("phone Accounts tab stays fully inside the 390px viewport and unobscured", async (t) => {
+  const page = await openMarketing(t, viewports[1], controlRoomEngine(), "tab=accounts");
+  const accountsTab = page.locator("#marketing-tab-accounts");
+  await accountsTab.waitFor();
+  const box = await accountsTab.evaluate((node) => {
+    const tab = node.getBoundingClientRect();
+    const strip = node.closest(".marketing-tabs")?.getBoundingClientRect();
+    if (!strip) throw Error("Missing marketing tabs strip");
+    return {
+      tabLeft: tab.left,
+      tabRight: tab.right,
+      stripLeft: strip.left,
+      stripRight: strip.right,
+      viewportWidth: window.innerWidth,
+    };
+  });
+  assert.ok(
+    box.tabLeft >= box.stripLeft - 1 && box.tabRight <= box.stripRight + 1 && box.tabRight <= box.viewportWidth,
+    `Accounts tab stays fully in view at 390px: ${JSON.stringify(box)}`,
+  );
+});
