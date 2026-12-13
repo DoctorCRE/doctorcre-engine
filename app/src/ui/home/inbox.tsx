@@ -408,10 +408,11 @@ const inboxVersions = [
   { version: "v2", schema: "home-inbox.v2", settlement: false, completion: false, waiting: false },
 ] as const;
 type ItemVersion = (typeof inboxVersions)[number] | "engine";
+const itemCapabilities = (version: ItemVersion) => (version === "engine" ? v5 : version);
 
 export function parseItem(value: unknown, version: ItemVersion): InboxItem {
   const engineMarks = version === "engine";
-  const { settlement, completion } = engineMarks ? v5 : version;
+  const { settlement, completion } = itemCapabilities(version);
   const legacy = parseBaseItem(value, engineMarks);
   if (
     !object(value) ||
@@ -578,7 +579,7 @@ export function parseInboxCard(item: unknown, version: ItemVersion, value: Recor
         }),
       }
     : parsed;
-  if (!(engine ? v5 : version).waiting) {
+  if (!itemCapabilities(version).waiting) {
     const { waiting_version, waiting_on, ...legacy } = card;
     return legacy;
   }
@@ -815,7 +816,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     typeof value.truncated !== "boolean" ||
     value.limit !== 1000 ||
     value.working_collapsed !== true ||
-    (engine ? contract !== v5 : value.auto_settle_enabled !== contract.settlement)
+    (engine ? contract.schema !== v5.schema : value.auto_settle_enabled !== contract.settlement)
   )
     throw Error("Inbox unavailable. The server could not provide the complete inbox.");
   const items = value.items.map((item) => parseInboxCard(item, engine ? "engine" : contract, value));
