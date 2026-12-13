@@ -165,7 +165,8 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #main:has(> .pipeline-layout > #kanban:not([hidden])) { block-size: auto; }
   #appLayout > #appSheet:has(.board-toolbar) { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
   /* Match the Add deal inset in the phone header and give symmetric 14px clearance above the phase-strip divider. */
-  body:has(#kanban:not([hidden])) .app-layout-tabbar:has(.board-toolbar) { padding-block: 1px 11px; padding-inline-end: var(--space-7); }
+  .app-layout-tabbar:has(.board-toolbar) { padding-inline-end: var(--space-7); }
+  body:has(#kanban:not([hidden])) .app-layout-tabbar:has(.board-toolbar) { padding-block: 1px 11px; }
   /* The line break is its own empty flex line between the rows. */
   .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: var(--space-1); max-block-size: none; padding: 0; overflow: visible; }
   .app-layout-tabs:has(> .board-toolbar) :is(.v2-segment, #dealFilterOpen) { padding-inline: var(--space-2); }
