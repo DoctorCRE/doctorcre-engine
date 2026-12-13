@@ -45,6 +45,7 @@ import type { DB, ReplyDraft } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
 import { defaultPartnerTimeZone } from "./preferences.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 import { resolveReplySchedule } from "./reply-schedule.ts";
 import {
 	type Fitted,
@@ -61,8 +62,6 @@ import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 
 const text = { subject: isText, body: isText };
-export const replacedDraftReason =
-	"Replaced by a newer reply draft in this conversation";
 const draftVersion = { idempotency_key: isUuid, version: isChangeId };
 const create = {
 	idempotency_key: isUuid,

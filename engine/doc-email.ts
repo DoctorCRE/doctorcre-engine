@@ -13,39 +13,24 @@ import {
 	isClauseCommentsUnavailable,
 	projectClauseEmailDraftComments,
 } from "./deals/document-comments.ts";
+import {
+	createDocEmailDraft,
+	docEmailValues,
+	targetRef,
+	uuid,
+} from "./doc-email-draft.ts";
 import { findUnfilledTemplateSlots } from "./email-templates/template.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
-import { isStoredText } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
-import { isUuid } from "./uuid.ts";
 import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
 
-const uuid = z
-	.string()
-	.refine(isUuid)
-	.transform((value) => value.toLowerCase());
+export { createDocEmailDraft, docEmailValues };
+
 const version = z.int().positive().max(2147483647);
-const address = z
-	.string()
-	.regex(
-		/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z]$/,
-	);
-const text = z
-	.string()
-	.refine((value) => isStoredText(value) && value.isWellFormed());
-export const docEmailValues = z.strictObject({
-	recipients: z
-		.array(address)
-		.min(1)
-		.max(50)
-		.refine((list) => new Set(list).size === list.length),
-	subject: text.refine((value) => [...value].length <= 998),
-	body: text,
-});
 const edits = docEmailValues
 	.partial()
 	.refine((value) => Object.keys(value).length > 0);
@@ -92,10 +77,6 @@ const newEmail = docEmailValues.extend({
 	document_ids: documentIds.optional(),
 });
 const reviseEmail = edits.safeExtend({ kind: z.literal("new_email_revision") });
-const targetRef = z.object({
-	kind: z.enum(["deal", "lead", "vendor"]),
-	id: uuid,
-});
 const storedNewEmail = newEmail.omit({ source: true, target: true }).extend({
 	target: z.object({ ref: targetRef, label: z.string(), href: z.string() }),
 });
@@ -245,29 +226,6 @@ export async function saveDocEmailResult(
 		...fields
 	} = proposal;
 	await createDocEmailDraft(tx, turn, ref, fields);
-}
-
-export async function createDocEmailDraft(
-	tx: Transaction<DB>,
-	turn: { id: string; conversation_id: string },
-	target: z.infer<typeof targetRef>,
-	fields: z.infer<typeof docEmailValues> & {
-		document_ids?: string[] | undefined;
-	},
-	planLineKey?: string,
-) {
-	await tx
-		.insertInto("doc_email_draft")
-		.values({
-			id: turn.id,
-			owner_user_id: ACTING_USER,
-			conversation_id: turn.conversation_id,
-			target_kind: target.kind,
-			target_id: target.id,
-			...fields,
-			...(planLineKey && { plan_line_key: planLineKey }),
-		})
-		.execute();
 }
 
 export async function applyDocEmailRevision(

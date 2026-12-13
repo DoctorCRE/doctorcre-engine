@@ -43,7 +43,7 @@ import {
 import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
 import { callSuggestionCurrentStep } from "./open-step.ts";
-import { replacedDraftReason } from "./reply-drafts.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 
 type ReviewRow = {
 	id: string;
