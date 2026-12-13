@@ -888,7 +888,7 @@ async function openMarketing(
       apiPaths.filter(
         (path) =>
           !/^\/api\/engine\/(marketing|knowledge)\//.test(path) &&
-          !/^\/api\/engine\/doc\/(link|workflows|shares|conversations)$/.test(path),
+          !/^\/api\/engine\/doc\/(link|workflows|shares|conversations|watches)$/.test(path),
       ),
       [],
       "only Marketing and Knowledge Engine requests",

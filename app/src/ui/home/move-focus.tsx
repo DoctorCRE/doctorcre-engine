@@ -3,11 +3,13 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { openDoc, setDocFocus } from "../doc-companion.ts";
 import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
+import { DocWatches } from "../doc-watches.tsx";
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
 import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.ts";
-import type { HomeMove } from "./move-queue.ts";
+import { object } from "./inbox.tsx";
+import type { HomeMove, QueueMove } from "./move-queue.ts";
 
 let previousDesktopMoveId: string | null = null;
 
@@ -23,6 +25,15 @@ function scopeFrom(href: string | undefined): DocRecordScope | undefined {
     if (id) return { kind, id };
   }
   return undefined;
+}
+
+export function watchScope(move: QueueMove | undefined): string | undefined {
+  if (move?.kind === "prep") return move.prep.meeting_id;
+  if (move?.kind === "date") return move.date.dealId;
+  if (move?.kind !== "item") return undefined;
+  const source = "source_activity" in move.item ? move.item.source_activity : null;
+  if (object(source) && source.kind === "email" && typeof source.id === "string") return source.id;
+  return move.item.deal_id ?? undefined;
 }
 
 const conversationHref = (id: string) => `/doc-chats?chat=${encodeURIComponent(id)}`;
@@ -290,7 +301,12 @@ export function MoveFocus({
     <div className="home-focus-host" ref={anchor}>
       {createPortal(children, details)}
       {createPortal(
-        <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />,
+        <>
+          {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
+            <DocWatches request={request} move home scope={watchScope(move)} />
+          )}
+          <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />
+        </>,
         doc,
       )}
       {createPortal(actions, footer)}

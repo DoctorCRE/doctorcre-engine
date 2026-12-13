@@ -443,10 +443,15 @@ for (const theme of ["light", "dark"] as const) {
     assert.equal(overflow.height, "1px");
     assert.equal(overflow.color, overflow.expectedColor);
     assert.equal(overflow.scrollbar, "thin");
-    await rail.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-    await expect.poll(fold).toBe("none");
+    // Board figures can render after the meetings, so keep scrolling until the rail settles.
+    await expect
+      .poll(async () => {
+        await rail.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        return fold();
+      })
+      .toBe("none");
 
     meetings.splice(shortRailMeetings.length);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -917,4 +922,149 @@ test("Waiting alone stays collapsed and still reports the deferred work", async 
   const queue = page.getByRole("region", { name: "Your Moves", exact: true });
   await queue.locator("summary").filter({ hasText: "Waiting" }).click();
   await expect(queue.getByRole("button", { name: /Send the sample parking study/ })).toBeVisible();
+});
+
+for (const width of [390, 1440])
+  test(`Doc watches a thread in place, holds stale edits, and drops private wording with access at ${width}px`, async (t) => {
+    const page = await openHome(t, width, 900, [], comingUpDates, home, undefined, {
+      configure: async (page) => {
+        await answerMoveQuestion(page, id(85), []);
+      },
+    });
+    page.setDefaultTimeout(4000);
+    const choice = {
+      kind: "thread",
+      key: `thread:${id(40)}`,
+      title: "Clinic plan",
+      source: "Example Studio",
+      scope: [id(40)],
+      href: `/doc-chats?email=${id(40)}`,
+    };
+    const item: { choice: typeof choice | null; draft: string | null; note: string | null; [field: string]: unknown } =
+      {
+        choice,
+        id: id(21),
+        state: "ready",
+        version: 1,
+        summary: "No new message",
+        draft: "Please send the fit.",
+        note: "Saved private wording",
+        stale: false,
+        checked: "2026-12-14T15:00:00Z",
+        snoozed: null,
+        docOnly: false,
+        history: [],
+      };
+    const writes: string[] = [];
+    await page.route("**/api/engine/doc/watches*", (route) => {
+      if (route.request().method() === "POST") {
+        const command = route.request().postDataJSON();
+        writes.push(command.action);
+        assert.equal(command.key, choice.key);
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.fulfill({ json: { choices: [choice], items: writes.length ? [item] : [] } });
+    });
+    await page.keyboard.press("Alt+j");
+    const panel = page.locator("#docCompanion");
+    const path = page.url();
+    await panel.getByRole("button", { name: "Watch this" }).click();
+    const dialog = page.getByRole("dialog", { name: "Doc watches" });
+    await dialog.getByLabel("Waiting for").fill("the test fit");
+    await dialog.getByLabel("Check after").fill("2026-12-14T09:00");
+    await dialog.getByRole("button", { name: "Start watching" }).click();
+    await dialog.getByRole("button", { name: "Review draft" }).click();
+    await expect(dialog.getByLabel("Private draft")).toHaveValue("Saved private wording");
+    await dialog.getByLabel("Private draft").fill("Keep my edits");
+    item.version = 2;
+    item.state = "withdrawn";
+    item.summary = "New reply";
+    await dialog.getByRole("button", { name: "Refresh" }).click();
+    await expect(dialog.getByText("New reply")).toBeVisible();
+    await expect(dialog.getByLabel("Private draft")).toHaveValue("Keep my edits");
+    await expect(dialog.getByRole("button", { name: "Save private draft" })).toBeDisabled();
+    for (const [n, state] of (["paused", "ended", "unavailable"] as const).entries()) {
+      if (n) {
+        Object.assign(item, { choice, draft: "Please send the fit.", note: "Saved private wording" });
+        Object.assign(item, { version: 2 * n + 2, state: "ready", summary: "No new message" });
+        await dialog.getByRole("button", { name: "Refresh" }).click();
+        await dialog.getByRole("button", { name: "Review draft" }).click();
+        await dialog.getByLabel("Private draft").fill("Keep my edits");
+      }
+      Object.assign(item, {
+        choice: null,
+        draft: null,
+        note: null,
+        version: 2 * n + 3,
+        state,
+        summary: "Gone " + state,
+      });
+      await dialog.getByRole("button", { name: "Refresh" }).click();
+      await expect(dialog.getByText("Gone " + state)).toBeVisible();
+      await expect(dialog.getByLabel("Private draft")).toHaveCount(0);
+      await expect(dialog).not.toContainText(/Keep my edits|Saved private wording/);
+    }
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeVisible();
+    assert.equal(page.url(), path);
+    assert.deepEqual(writes, ["create"]);
+  });
+
+test("Home Watch this starts from the email or lease behind the move", async (t) => {
+  const source = (kind: string, key: string, title: string, scope: string[]) => ({
+    kind,
+    key,
+    title,
+    source: "Example source",
+    scope,
+    href: `/deals?deal=${scope[0]}`,
+  });
+  const meeting = source("meeting", `meeting:a000000000000001:${id(63)}:none`, "Unrelated call", [id(63)]);
+  const thread = source("thread", `thread:${id(60)}`, "Sample reply thread", [id(60)]);
+  const lease = source("lease", `lease:${id(61)}:1:renewal`, "Example Plaza", [id(62), id(61), id(101)]);
+  const watch = (n: number, choice: typeof meeting) => ({
+    choice,
+    id: id(n),
+    state: "ready",
+    version: 1,
+    summary: "Ready",
+    draft: null,
+    note: null,
+    stale: false,
+    checked: null,
+    snoozed: null,
+    docOnly: false,
+    history: [],
+  });
+  const emailMove = {
+    ...reply(64, "Answer the sample reply"),
+    source_activity: { kind: "email", id: id(60), happened_at: "2026-11-25T15:00:00Z" },
+  };
+  const homeData = { ...dashboard, reminders: group([]), inbox: group([emailMove]), waiting: group([]) };
+  const page = await openHome(t, 1440, 900, [], [criticalDate(4, today)], homeData, undefined, {
+    meetings: [],
+    configure: async (page) => {
+      await page.route("**/api/engine/doc/watches*", (route) =>
+        route.fulfill({
+          json: new URL(route.request().url()).searchParams.has("choose")
+            ? { items: [], choices: [meeting, thread, lease] }
+            : { items: [watch(65, meeting), watch(66, thread)], choices: [] },
+        }),
+      );
+    },
+  });
+  page.setDefaultTimeout(4000);
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const rail = page.locator(".home-move-list .watch-launch");
+  const dialog = page.getByRole("dialog", { name: "Doc watches" });
+  const choose = async (move: RegExp, key: string) => {
+    await queue.getByRole("button", { name: move }).click();
+    await page.getByRole("button", { name: /^Watch this/ }).click();
+    await expect(dialog.getByLabel("Watch this")).toHaveValue(key);
+    await dialog.getByRole("button", { name: "Close" }).click();
+  };
+  await choose(/Answer the sample reply/, thread.key);
+  await expect(rail).toContainText(thread.title);
+  await choose(/Due diligence ends/, lease.key);
 });

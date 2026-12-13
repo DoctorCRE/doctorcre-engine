@@ -613,7 +613,7 @@ config:
 flowchart LR
   a-doc["Doc"]
   a-users-jobs["Users and jobs"]
-  a-doc ---|8| a-users-jobs
+  a-doc ---|9| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-doc ---|3| a-changes-preferences
   a-ontology["Ontology"]

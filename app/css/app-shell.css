@@ -981,3 +981,26 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     inset: -10px;
   }
 }
+
+/* Private Doc watches on Home and in the companion. */
+.watch-launch { display: flex; align-items: center; gap: var(--space-2); inline-size: 100%; min-inline-size: 0; min-block-size: var(--touch); padding: var(--space-2) var(--space-3); border: 0; border-block-end: 1px solid var(--line-1); background: transparent; font: inherit; color: var(--fg-1); text-align: start; cursor: pointer; }
+.watch-launch:hover { background: var(--hover); }
+.watch-launch strong { flex: none; font-weight: var(--font-weight-medium); }
+.watch-launch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-launch span, .watch-dialog small { display: block; color: var(--fg-2); font-size: var(--font-size-small); }
+.has-app-layout dialog.watch-dialog, dialog.watch-dialog { box-sizing: border-box; inline-size: min(500px, calc(100vw - var(--space-5))); max-block-size: 88dvh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; background: var(--bg-raised); color: var(--fg-1); border: 1px solid var(--line-2); padding: 0 var(--space-4) var(--space-4); border-radius: var(--radius-4); box-shadow: var(--shadow-overlay); text-align: start; font: inherit; }
+.watch-dialog::backdrop { background: var(--scrim); }
+.watch-dialog header, .watch-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.watch-dialog header { position: sticky; inset-block-start: 0; z-index: 1; background: var(--bg-raised); border-block-end: 1px solid var(--line-1); padding-block: var(--space-2); }
+.watch-dialog h2 { flex: 1; margin: 0; font-size: var(--font-size-body); }
+.watch-dialog :is(button,summary,a) { min-block-size: var(--touch); cursor: pointer; }
+.watch-dialog button:not(.v2-btn) { background: var(--fill); color: var(--fg-1); border: 0; padding-inline: var(--space-2); border-radius: var(--radius-2); font: inherit; }
+.watch-dialog button:disabled { opacity: .55; cursor: default; }
+.watch-dialog summary { line-height: var(--touch); font-weight: var(--font-weight-medium); }
+.watch-dialog p { margin-block: var(--space-2); white-space: pre-line; }
+.watch-dialog a { display: flex; align-items: center; color: var(--fg-2); text-decoration: underline; }
+.watch-form, .watch-card, .watch-dialog label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.watch-card, .watch-new { margin-block-start: var(--space-3); padding: var(--space-3); border-radius: var(--radius-3); border: 1px solid var(--line-2); }
+.watch-dialog label.watch-check { display: flex; align-items: center; min-block-size: var(--touch); }
+.watch-dialog :is(input:not([type="checkbox"]),select,textarea) { box-sizing: border-box; background: var(--bg-raised); color: inherit; inline-size: 100%; min-inline-size: 0; min-block-size: var(--touch); border-radius: var(--radius-2); border: 1px solid var(--line-2); padding: var(--space-2); font: inherit; }
+.watch-dialog small { margin-block: var(--space-1); }

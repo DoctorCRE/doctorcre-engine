@@ -99,3 +99,13 @@ Use the partner's selected plan on their connected Mac first. Backup is for elig
 ### Report an answer problem
 
 In your own chat, select **Flag mistake** beside Doc’s answer, choose the problem and select **Download report**. Pass the file to the Studio coordinator for private review. It contains the category, a version and a code derived from the turn and category for recognizing duplicates. It excludes chat text, evidence, and raw record IDs. Shared copies have no report control. Downloading a report leaves the answer and all business records unchanged.
+
+## Watch this
+
+Open **Watch this** from the companion beside a record or from Your Moves. Review the named source and scope before starting. Watches are private to the signed-in partner. The Engine rechecks active watches on the scheduled Doc sweep and when a partner opens the list. Visible lists refresh every minute. The first version uses recorded facts, deterministic comparisons and editable private wording. It makes no model calls and has no path to send mail, file documents or create deadlines.
+
+- **Meeting brief** uses an upcoming Outlook occurrence linked to one open deal. A partner can enter the confirmed area and improvement allowance target for the selected premises. Compare only a current, open landlord-side round. Missing terms require verification. Once the scheduled time has passed, confirm what was agreed to prepare a private recap. Saving the recap ends the watch.
+- **Follow-up** binds the partner's description and chosen time to a specific message in their mailbox. A newer message withdraws the nudge without asserting the promise was fulfilled. A contact restriction or pending draft blocks suggested wording.
+- **Lease notice** compares the option number and kind with the prior recorded version. Show possible dates and terms for verification against the executed documents. A watch does not interpret an unrecorded amendment.
+
+Review a private draft, edit it and save it separately from business records. A source change invalidates old wording. The history keeps the last twelve changes. Pause stops preparation, snooze hides the suggestion for one hour, and Doc only keeps it off Home. Ending the watch keeps saved private drafts. Source selection includes the next week of matched meetings, recent mailbox threads and current lease options ordered by notice date.

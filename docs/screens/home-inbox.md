@@ -51,3 +51,7 @@ Partner Cover exposes authorized shared responsibilities with their sources. Pri
 ## Reports
 
 Reports opens the charts formerly reached from Home. Existing `/?view=charts` links still work. The counts cover the open board by phase, deal type, segment, market, attention, operating state, coverage, accounts, and owner, plus historical client fit. Slice controls filter the data already loaded. On a phone, chart sections stack in reading order.
+
+### Private Doc watches
+
+Your Moves surfaces the current partner's [Doc watches](doc.md#watch-this). A matching source takes priority. Doc-only and snoozed results stay out of the Home suggestion. An active watch does not add to the business task count or change the original move.

@@ -10,4 +10,5 @@ export async function docCompanionReads(page: Page, conversations: Conversation[
   await page.route("**/api/engine/doc/link", (route) => route.fulfill({ json: { status: "ready" } }));
   await page.route("**/api/engine/doc/workflows", (route) => route.fulfill({ json: { workflows: [] } }));
   await page.route("**/api/engine/doc/shares", (route) => route.fulfill({ json: { shares: [] } }));
+  await page.route("**/api/engine/doc/watches*", (route) => route.fulfill({ json: { items: [], choices: [] } }));
 }

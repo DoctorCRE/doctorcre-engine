@@ -143,6 +143,7 @@ import {
 } from "./doc-standing-jobs.ts";
 import { taskGuidance } from "./doc-task-guidance.ts";
 import { readTemplateReview } from "./doc-template-review.ts";
+import { changeWatch, readWatches, watchChoices } from "./doc-watches.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -2055,6 +2056,11 @@ export async function dispatchStandingJobs(
 			.execute(),
 	);
 	for (const { id: owner } of owners) {
+		await docLinkOwnerTransaction(connection, owner, (tx) =>
+			readWatches(tx, now, true),
+		).catch((error: unknown) => {
+			console.warn("Doc watch refresh failed:", failureKind(error));
+		});
 		const jobs = await docLinkOwnerTransaction(connection, owner, (tx) =>
 			tx
 				.selectFrom("doc_standing_job")
@@ -2128,6 +2134,22 @@ export function docRoutes() {
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			console.warn("Doc database operation failed:", failureKind(error));
 			return refuse(c, new Refusal(503, "database_unavailable"));
+		})
+		.get("/watches", async (c) => {
+			const now = new Date().toISOString();
+			const result = await transact(c, async (tx) => ({
+				items: await readWatches(tx, now),
+				choices:
+					c.req.query("choose") === "1" ? await watchChoices(tx, now) : [],
+			}));
+			return c.json(result, 200, { "Cache-Control": "private, no-store" });
+		})
+		.post("/watches", async (c) => {
+			const input: unknown = await c.req.json().catch(() => null);
+			const ok = await transact(c, (tx) =>
+				changeWatch(tx, input, new Date().toISOString()),
+			);
+			return ok ? c.json({ ok: true }) : reject(409, "version_conflict");
 		})
 		.get("/standing-jobs", async (c) =>
 			c.json({
