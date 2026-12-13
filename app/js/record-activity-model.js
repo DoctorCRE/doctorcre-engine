@@ -46,7 +46,7 @@ function clientEmail(source, record) {
   const summary = typeof source.summary === "string" ? source.summary : null;
   const subject = typeof source.email_subject === "string" ? source.email_subject : null;
   const header = /^(Email (?:from|to)) ([^:\n]+):\s*/i.exec(summary ?? "");
-  const name = header?.[2].replace(/<?[^\s<>@]+@[^\s<>@]+>?/g, "").trim();
+  const name = header?.[2].split(/\s+/).filter(part => !part.includes("@")).join(" ").trim();
   return {
     line: source.email_line || emailActivity({
       summary, subject, contacts: [{ name: record.name, email: record.email, role: "client" }],
