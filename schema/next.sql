@@ -6721,6 +6721,38 @@ $$;
 revoke execute on function lock_knowledge_draft_sources(jsonb) from public;
 grant execute on function lock_knowledge_draft_sources(jsonb) to engine;
 
+create or replace function knowledge_shared_evidence_missing(wanted_item uuid, wanted_version integer) returns boolean
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	select knowledge_partner() is not null
+		and exists (select from knowledge_item item where item.id = wanted_item and item.private_to_user_id is null)
+		and (
+			not exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version))
+			or exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version) and exists (
+					select from app_user u where u.is_account_partner and not knowledge_source_accessible_to(
+						u.id, source.activity_id, source.document_id, source.deal_id)))
+		);
+$$;
+
+revoke execute on function knowledge_shared_evidence_missing(uuid, integer) from public;
+
+create or replace function require_shared_knowledge_evidence() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if knowledge_shared_evidence_missing(new.item_id, new.version) then
+		raise exception 'Shared knowledge needs evidence both partners can open'
+			using errcode = 'check_violation', constraint = 'knowledge_shared_evidence';
+	end if;
+	return new;
+end $$;
+
+revoke execute on function require_shared_knowledge_evidence() from public;
+
+create or replace trigger require_shared_knowledge_evidence before update on knowledge_revision
+	for each row when (new.status = 'approved' and old.status <> 'approved')
+	execute function require_shared_knowledge_evidence();
+
 create function current_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())
 returns setof knowledge_revision
 language sql stable as $$
@@ -8389,12 +8421,13 @@ begin
 			using errcode = 'check_violation', constraint = 'proposal_withdrawal_actor';
 	end if;
 	new.decided_at := clock_timestamp();
-	new.withdrawn_reason := 'To-do is no longer eligible for this deal';
+	new.withdrawn_reason := coalesce(new.withdrawn_reason, 'To-do is no longer eligible for this deal');
 	return new;
 end $$;
 
-create trigger withdraw_workflow_suggestion before insert or update of status on proposal
+create trigger withdraw_workflow_suggestion before insert or update of status, withdrawn_reason on proposal
 	for each row when (new.status = 'withdrawn') execute function withdraw_workflow_suggestion();
+grant update (withdrawn_reason) on proposal to engine;
 
 create view workflow_suggestion as
 	select id, deal_id, todo_key, status, what, evidence, due_on, created_at

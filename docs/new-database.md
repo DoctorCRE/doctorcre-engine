@@ -241,6 +241,8 @@ Drafting text and sending mail are separate decisions. The mailbox partner revie
 
 Outbox work follows the partner's approval, including any explicit scheduled time. Maintain the distinction between the partner's approval, the job's delivery attempt and the resulting receipt.
 
+A follow-up draft starts from deal mail in either direction that is still open after two business days. A promise binds its writer and a request binds its reader, so the draft is either the answer the partner owes or a chase of the other side. A chase waits until the day after a stated date, resolved from the day the email was sent; a vague date is asked about. An open step that already covers the action takes the place of a draft. Out-of-office replies never answer or open anything. A later answer from the other side, a later deal file, a do-not-contact hold or a parked or closed deal ends the follow-up.
+
 [Reply draft release](../schema/add-reply-draft-release.sql), [Reply draft schedule](../schema/add-reply-draft-schedule.sql), [Reply draft doc origin](../schema/add-reply-draft-doc-origin.sql), [Failed reply drop](../schema/add-failed-reply-drop.sql), [Follow up draft job](../schema/add-follow-up-draft-job.sql).
 
 ### Open, save, or decline a reply draft from Home
@@ -295,7 +297,7 @@ A file or side effect requires a partner's approval for the exact proposed actio
 
 Distinguish live records from approved guidance and from historical evidence. Use an exact source reference where available. When the evidence cannot settle a question, say what is missing. Model choice affects who answers a turn. It does not change who has authority over records, starts or saves.
 
-[Ontology](../schema/add-ontology.sql), [Knowledge store](../schema/add-knowledge-store.sql), [Doc knowledge draft source lock](../schema/add-doc-knowledge-draft-source-lock.sql).
+[Ontology](../schema/add-ontology.sql), [Knowledge store](../schema/add-knowledge-store.sql), [Doc knowledge draft source lock](../schema/add-doc-knowledge-draft-source-lock.sql), [Knowledge shared evidence check](../schema/add-knowledge-shared-evidence-check.sql).
 
 ### Connect a Mac to Doc
 

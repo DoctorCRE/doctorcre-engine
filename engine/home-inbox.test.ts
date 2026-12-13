@@ -1650,7 +1650,8 @@ test("v6 Home includes a warm reply until that partner logs follow-up", async (t
 	]);
 	await db.query(`
 		begin;
-		set local engine.job = 'lead_outreach';
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
 		with contact as (
 			insert into activity (kind, happened_at, from_party_id, summary)
 			values ('note', now(), '${owner}', 'Followed up') returning id

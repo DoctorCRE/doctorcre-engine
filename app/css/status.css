@@ -1,52 +1,88 @@
-/* V5-UX-C15 status — page layer over css/system.css.
- *
- * The shared sheet is contract-bound, so nothing here invents a colour or a
- * type scale. This page adds only what the shared sheet leaves to a page:
- *
- *  1. The hero row and the one headline sentence under it.
- *  2. The 44px floor on the controls this page adds, and wrapping for chips
- *     that are long single sentences on a 375px screen.
- *  3. The dimmed treatment for a last-known chip, which must be visibly not
- *     current so a stored picture can never be mistaken for a live read.
- *  4. Health rows, told apart by their orb and state word, never by an edge.
- */
-
-.global-controls { flex-wrap: wrap; justify-content: flex-end; }
-
-.hero { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; }
-.hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.hero-card { display: grid; gap: 12px; }
-
-.headline { margin: 0; font: 600 20px/1.3 var(--font-text); }
-.caption { margin: 0; color: var(--fg-quiet); font-size: 11px; line-height: 1.5; }
-
-.chip-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.chip { overflow-wrap: anywhere; }
-.chip[data-current="no"] { opacity: 0.6; border-style: dashed; }
-
-.link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.link-list .btn { min-height: var(--touch); }
-.btn { min-height: var(--touch); }
-
-.status-section { padding-block: var(--space-4); border-top: var(--hairline-width) solid var(--hairline); }
-.status-section:first-child { border-top: 0; }
-/* Health rows sit in their section as hairline rows; the orb and state word carry the state. */
-.status-section .state-block { padding: var(--space-2) 0; border: 0; border-top: var(--hairline-width) solid var(--hairline); border-radius: 0; background: transparent; color: var(--fg-quiet); }
-.status-section .state-block h3 { margin: 0 0 4px; font: 600 14px/1.3 var(--font-text); color: var(--fg); }
-.status-section .state-block p { margin: 0; font-size: 12px; }
-.gap-word { text-transform: none; font-weight: 600; }
-
-@media (max-width: 480px) {
-  .hero { flex-direction: column; align-items: stretch; }
-  .hero-meta { justify-content: flex-start; }
-  .link-list { flex-direction: column; align-items: stretch; }
+.status-page #appLayout > #appSheet {
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px;
 }
 
-.assurance-scope { display: grid; grid-template-columns: minmax(0, 2fr) minmax(70px, 1fr) minmax(0, 2fr); gap: 12px; }
-.assurance-scope label { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--fg-quiet); }
-.assurance-scope input { width: 100%; min-width: 0; min-height: var(--touch); color: var(--fg); background: var(--surface-1); border: 1px solid var(--hairline); border-radius: var(--radius-2); padding: var(--space-1) 8px; }
+.status-page .app-layout-tabbar { display: none; }
+.status-page #appTopbar { border-block-end: var(--hairline-width) solid var(--line-1); }
+.status-page #appMainSlot { padding-inline: var(--space-5); }
+
+.status-summary,
+.status-section { max-inline-size: 720px; }
+
+.status-summary { padding-block-end: var(--space-4); }
+.status-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.status-summary h2 { display: flex; align-items: baseline; gap: var(--space-2); }
+.status-summary .orb { align-self: center; }
+.status-summary h2,
+.status-section h2 {
+  margin: 0;
+  font-weight: var(--font-weight-strong);
+}
+.status-summary h2 { font-size: var(--font-size-title); line-height: var(--line-height-title); }
+.status-section h2 { font-size: var(--font-size-body); }
+.status-summary button { flex: none; }
+.status-summary p,
+.status-identity { margin: 0; }
+.status-summary p:not(:empty) { margin-block-start: var(--space-1); }
+
+.status-summary p,
+.status-section,
+.status-identity { color: var(--fg-2); font-size: var(--font-size-small); }
+.status-section h2,
+.status-section h3 { color: var(--fg-1); }
+.status-section { padding-block: var(--space-4); border-block-start: var(--hairline-width) solid var(--line-1); }
+.status-section > h2 { margin-block-end: var(--space-2); }
+
+#lastKnownBlock {
+  margin-block-end: var(--space-4);
+  padding: var(--space-3);
+  border: var(--hairline-width) dashed var(--ring);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+}
+#lastKnownBlock p { margin: var(--space-1) 0 0; }
+
+.link-list { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+
+.assurance-scope {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: end;
+  gap: var(--space-3);
+  margin-block-end: var(--space-3);
+}
+.assurance-scope label { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.assurance-scope input { inline-size: 100%; font-size: var(--font-size-body); }
 .assurance-scope button { justify-self: start; }
-.assurance-context { color: var(--fg-quiet); padding-bottom: 8px; }
-.assurance-evidence { list-style: none; margin: 12px 0 0; padding: 0; }
-.assurance-evidence li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--hairline); font-size: 12px; }
-@media (max-width: 480px) { .assurance-scope { grid-template-columns: minmax(0, 1fr); } }
+
+.status-section .state-block {
+  padding: var(--space-2) 0;
+  border: 0;
+  border-block-start: var(--hairline-width) solid var(--line-1);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}
+.status-section .state-block h3 { margin: 0 0 var(--space-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
+.status-section .state-block p { margin: 0; }
+.gap-word { font-weight: var(--font-weight-strong); }
+.assurance-context { overflow-wrap: anywhere; }
+.assurance-evidence { margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.assurance-evidence li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-2);
+  border-block-start: var(--hairline-width) solid var(--line-1);
+}
+
+@media (max-width: 760px) {
+  .status-page #appMainSlot { padding-inline: var(--space-4); }
+}
+
+@media (max-width: 580px) {
+  .assurance-scope { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .assurance-scope label:first-child,
+  .assurance-scope button { grid-column: 1 / -1; }
+}

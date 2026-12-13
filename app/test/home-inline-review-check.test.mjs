@@ -65,7 +65,7 @@ test('a suggestion review with the Home switch off dismisses without a Drop dial
     `, resolveDir: process.cwd() },
     bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic',
     plugins: [{ name: 'react-runtime', setup(builder) {
-      builder.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, ({ path }) => ({
+      builder.onResolve({ filter: /^react(-dom|\/jsx-runtime)?$/ }, ({ path }) => ({
         path: import.meta.resolve(path), external: true,
       }));
     } }],

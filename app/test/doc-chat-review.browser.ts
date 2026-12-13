@@ -175,7 +175,15 @@ test("Home opens a new reply about the exact email under review", async (t) => {
 
 test("Ask Doc advises on the filing's originating email without deciding the review", async (t) => {
   const { page, openReview, filing, askDoc, asks, writes, context, advice, proposalId } = await filingReviewFixture(t);
-  await expect(page.getByRole("region", { name: "Email thread" }).locator("article")).toHaveCount(3);
+  const thread = page.getByRole("region", { name: "Email thread" });
+  const emails = thread.getByRole("article");
+  const earlier = ["The message under review.", "The first message."];
+  await expect(emails).toHaveCount(1);
+  await expect(emails).toContainText("The newest message.");
+  await expect(thread.getByRole("listitem")).toContainText(earlier);
+  await thread.getByRole("button", { name: "Show earlier emails (2)" }).click();
+  await expect(emails).toHaveCount(3);
+  await expect(emails).toContainText(["The newest message.", ...earlier]);
   await expect(askDoc).toHaveCount(1);
   await askDoc.click();
   await expect(page.getByLabel("Question for Doc")).toHaveValue("Where should I file this email?");

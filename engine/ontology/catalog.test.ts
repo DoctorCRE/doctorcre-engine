@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { isDeepStrictEqual } from "node:util";
-import { readOntologyCatalog } from "../../scripts/ontology-catalog.ts";
+import {
+	catalogCoverage,
+	readOntologyCatalog,
+} from "../../scripts/ontology-catalog.ts";
 import { loadNextSection } from "../../scripts/test-database.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 
@@ -405,32 +407,6 @@ before(async () => {
 after(cleanup);
 
 type Catalog = Awaited<ReturnType<typeof readOntologyCatalog>>;
-const catalogId = ({ kind, object, name }: Catalog[number]) =>
-	JSON.stringify([kind, object, name]);
-function expectedBinding({ kind, object, name, binding }: Catalog[number]) {
-	if (kind === "column" && "type" in binding) return { type: binding.type };
-	if (kind === "foreign_key" && "target" in binding && "minimum" in binding) {
-		return {
-			...binding,
-			source_key: object.split(".")[1],
-			target_key: String(binding.target).split(".")[1],
-			minimum: binding.minimum,
-			maximum: 1,
-			direction: "forward",
-			selector: {},
-		};
-	}
-	if (kind === "table" && !name) {
-		if (object === "next.activity_about")
-			return {
-				identity: ["activity_id", "deal_id", "party_id", "property_id"],
-			};
-		if (object === "next.post_review")
-			return { identity: ["post_id", "outcome", "text_version"] };
-	}
-	return binding;
-}
-
 async function coverageGaps(
 	catalog?: Catalog,
 	releaseKey: string | null = null,
@@ -442,43 +418,7 @@ async function coverageGaps(
 			({ object, name }) =>
 				object !== "next.change" || name !== "deal_party_deal_id",
 		);
-	const { rows: bindings } = await db.query<Catalog[number]>(
-		`
-		with members as (
-			select m.kind, m.key, m.version from next.ontology_release_revision m
-			join next.ontology_release r on r.key = m.release_key
-			where case when $1::text is null then r.active else r.key = $1 end
-		)
-		select 'table' as kind, s.storage_object as object, '' as name, jsonb_build_object('identity', s.identity_columns) as binding
-		from next.ontology_storage s join members m using (kind, key, version)
-		where s.storage_kind = 'table' and s.key = split_part(s.storage_object, '.', 2) and s.role_filter = '{}'
-		union all
-		select 'column', a.storage_object, a.source_field, jsonb_build_object('type', a.value_type)
-		from next.ontology_attribute a join members m using (kind, key, version)
-		where a.owner_kind = 'concept'
-		union all
-		select 'foreign_key', r.owning_object, r.enforcement_object,
-			r.binding || jsonb_build_object('source_key', r.source_key, 'target_key', r.target_key,
-				'direction', r.direction, 'minimum', r.minimum, 'maximum', r.maximum, 'selector', r.selector)
-		from next.ontology_relationship r join members m using (kind, key, version) where r.owning_object is not null
-		union all
-		select split_part(r.key, ':', 1), r.owning_object, r.enforcement_object, r.binding
-		from next.ontology_rule r join members m using (kind, key, version)
-	`,
-		[releaseKey],
-	);
-	const byBinding = new Map(bindings.map((row) => [catalogId(row), row]));
-	const gaps: string[] = [];
-	for (const object of objects) {
-		const key = catalogId(object);
-		const bound = byBinding.get(key);
-		if (!bound) gaps.push(`Unmapped ${key}`);
-		else if (!isDeepStrictEqual(bound.binding, expectedBinding(object)))
-			gaps.push(`Changed ${key}`);
-		byBinding.delete(key);
-	}
-	for (const key of byBinding.keys()) gaps.push(`Stale ${key}`);
-	return gaps;
+	return (await catalogCoverage(db, objects, releaseKey)).gaps;
 }
 
 async function inCatalog(run: () => Promise<void>) {
@@ -771,6 +711,23 @@ test("an approved successor can cover a new column without changing the original
 			where release_key = 'open-deals-1' and key = 'column:next.deal:example_column'
 		`);
 		assert.equal(rowCount, 0);
+	}));
+
+test("the full installed comparison includes later generated columns and refuses an unknown release", () =>
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		const catalog = await readOntologyCatalog(db);
+		const report = await catalogCoverage(db, catalog);
+		assert.equal(report.release, "doc-model-choice-1");
+		assert.equal(report.installed, catalog.length);
+		assert.deepEqual(report.gaps, [
+			'Unmapped ["column","next.change","deal_party_deal_id"]',
+			'Unmapped ["generated","next.change","deal_party_deal_id"]',
+		]);
+		await assert.rejects(
+			catalogCoverage(db, catalog, "example-unknown"),
+			/No matching published ontology release/,
+		);
 	}));
 
 test("coverage reports exact new and stale table, column, foreign key, and constraint identities", () =>

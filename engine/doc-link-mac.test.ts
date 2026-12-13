@@ -898,8 +898,14 @@ test("Doc link keeps the plan check failure after declining a claim", async (t) 
 	assert.deepEqual(reasons, [undefined, reason]);
 });
 
-for (const correcting of [false, true]) {
-	test(`Doc-stop interrupts ${correcting ? "a visual correction" : "a running Mac turn"} and acknowledges over HTTPS`, async (t) => {
+for (const stage of [
+	"a running Mac turn",
+	"a visual correction",
+	"a correction before new text arrives",
+]) {
+	test(`Doc-stop interrupts ${stage} and acknowledges over HTTPS`, async (t) => {
+		const correcting = stage !== "a running Mac turn";
+		const waiting = stage === "a correction before new text arrives";
 		const updates: unknown[] = [];
 		const completions: unknown[] = [];
 		let polled = false;
@@ -922,9 +928,11 @@ for (const correcting of [false, true]) {
 				assert.ok(task.signal);
 				assert.ok(task.onProgress);
 				assert.equal(await task.beforePrompt?.(), true);
-				if (correcting && !JSON.parse(task.input).correction)
+				if (correcting && !JSON.parse(task.input).correction) {
+					task.onProgress(initial.text);
 					return { kind: "answered", answer: initial };
-				task.onProgress("The partial answer");
+				}
+				if (!waiting) task.onProgress("The partial answer");
 				const interrupted = new Promise<void>((done) => {
 					task.signal?.addEventListener("abort", () => done(), { once: true });
 				});
@@ -977,7 +985,7 @@ for (const correcting of [false, true]) {
 			},
 		);
 		assert.deepEqual(updates, [
-			{ claim_id: firstClaim, text: "The partial answer" },
+			{ claim_id: firstClaim, text: waiting ? "" : "The partial answer" },
 		]);
 		assert.deepEqual(completions, [
 			{ claim_id: firstClaim, kind: "started" },
@@ -1062,13 +1070,34 @@ test("a native write previews complete long text and exact binary bytes before d
 	}
 });
 
-for (const { recovers, gateZero } of [
+test("Mac Doc Link does not mistake a terminal refusal for a correctable visual", async () => {
+	assert.deepEqual(
+		await link(
+			claimed("Who owns this deal?"),
+			Response.json(
+				{ status: 422, error: "working_state_conflict", fields: ["visuals.0"] },
+				{ status: 422 },
+			),
+			status(204),
+		),
+		[
+			poll("ready"),
+			answered(firstClaim),
+			result({ claim_id: firstClaim, kind: "failed" }),
+			poll("ready"),
+		],
+	);
+});
+
+for (const { recovers, gateZero, error } of [
 	{ recovers: true, gateZero: false },
 	{ recovers: false, gateZero: false },
 	{ recovers: true, gateZero: true },
 	{ recovers: false, gateZero: true },
+	{ recovers: true, gateZero: true, error: "missing_record_citation" },
+	{ recovers: false, gateZero: false, error: "invalid_reply_basis" },
 ]) {
-	test(`Mac Doc Link ${recovers ? "corrects" : "fails after"} a ${gateZero ? "fresh read" : "brokerage"} refusal on the live claim`, async (t) => {
+	test(`Mac Doc Link ${recovers ? "corrects" : "fails after"} the ${error ?? (gateZero ? "fresh read" : "brokerage")} refusal on the live claim`, async (t) => {
 		const item_id = "72000000-0000-4000-8000-000000000073";
 		const source = `knowledge:${item_id}:1`;
 		const question = "How do we handle the construction allowance?";
@@ -1078,19 +1107,20 @@ for (const { recovers, gateZero } of [
 			sources: [],
 			proposal: null,
 		};
-		const refusal = gateZero
-			? { error: "follow_up_requires_read" }
-			: {
-					error: "mandatory_advisory_rules_unread",
-					missing_rules: [
-						{
-							item_id,
-							version: 1,
-							title: "Example allowance rule",
-							concept: "example_allowance",
-						},
-					],
-				};
+		const refusal =
+			gateZero || error
+				? { error: error ?? "follow_up_requires_read" }
+				: {
+						error: "mandatory_advisory_rules_unread",
+						missing_rules: [
+							{
+								item_id,
+								version: 1,
+								title: "Example allowance rule",
+								concept: "example_allowance",
+							},
+						],
+					};
 		const fixed = { ...answer, sources: [source] };
 		const sessionId = "946bc5d5-953f-4bc8-8cd7-99e601a0da6b";
 		const captured = gateZero ? { nativeSessionId: sessionId } : {};

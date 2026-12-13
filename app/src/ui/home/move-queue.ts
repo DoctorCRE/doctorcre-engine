@@ -24,7 +24,7 @@ type QueueRow = {
   category: string;
   status: Status | undefined;
   filter: Exclude<MoveFilter, "all">;
-  group: "Overdue" | "Today" | "This week" | "Waiting";
+  group: "Overdue" | "Today" | "This week" | "Waiting" | "Nudges";
   due: string | null;
 };
 export type HomeMove = MoveSource & QueueRow;
@@ -42,7 +42,7 @@ const replyTime = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
   timeStyle: "short",
 });
-export const moveGroups = ["Overdue", "Today", "This week", "Waiting"] as const;
+export const moveGroups = ["Overdue", "Today", "This week", "Waiting", "Nudges"] as const;
 
 function dueText(due: string | null, today: string, late: number) {
   if (late) return `${late} day${late === 1 ? "" : "s"} late`;
@@ -151,9 +151,9 @@ export function queueMoves(
       due: `${prep.day_label} · ${formatClock(start)}`,
     };
   });
-  const quietMoves = quiet.map((contact): HomeMove => {
-    const group = itemGroup(false, contact.days_overdue, contact.due_on, today);
-    return {
+  // A quiet contact is a reminder, not a due date: it never reads as late.
+  const quietMoves = quiet.map(
+    (contact): HomeMove => ({
       kind: "quiet",
       quiet: contact,
       id: `quiet:${contact.subject_type}:${contact.subject_id}`,
@@ -162,10 +162,10 @@ export function queueMoves(
       category: contact.subject_type === "lead" ? "Lead" : "Vendor",
       status: undefined,
       filter: "tasks",
-      group,
-      due: groupDue(group, dueText(contact.due_on, today, contact.days_overdue)),
-    };
-  });
+      group: "Nudges",
+      due: null,
+    }),
+  );
   const warmReplyMoves = warmReplies.map(
     (reply): WarmReplyMove => ({
       kind: "warm_reply",

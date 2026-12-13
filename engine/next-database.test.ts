@@ -2751,6 +2751,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"filed_vendor_id",
 		"filing_reason",
 		"status",
+		"withdrawn_reason",
 	],
 	reply_draft: [
 		"body",

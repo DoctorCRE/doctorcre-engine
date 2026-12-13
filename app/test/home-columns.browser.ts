@@ -92,7 +92,7 @@ for (const [width, height] of [
         assert.ok(layout.sameRow);
         assert.ok(layout.nextFirst);
         assert.equal(layout.order, "0");
-        assert.equal((await first.boundingBox())?.height, 72);
+        assert.equal((await first.boundingBox())?.height, 64);
         await first.click();
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
@@ -109,9 +109,10 @@ for (const [width, height] of [
         await expect(first).toHaveAttribute("aria-pressed", "false");
       } else {
         await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
-        await expect(schedule.getByText("Ended", { exact: true })).toBeVisible();
+        assert.ok((await schedule.locator(".home-today-row[data-ended]").count()) >= 1);
+        await expect(schedule.locator(".v2-tag").filter({ hasText: /^Ended$/ })).toHaveCount(0);
         await expect(schedule.getByText("Now 10:00 AM", { exact: true })).toBeVisible();
-        await t.test("The schedule record fits beside its status", async () => {
+        await t.test("The schedule record fits on its own line", async () => {
           const records = schedule.locator(".home-event-record");
           await expect(records).toHaveText(["Example Family Practice Co"]);
           assert.deepEqual(
@@ -259,6 +260,125 @@ const shortRailMeetings = [
   { title: "Example Dermatology buildout check-in", start: "2026-11-25T21:30:00Z", end: "2026-11-25T22:00:00Z" },
 ].map((meeting) => ({ ...meeting, context_label: "Example practice" }));
 
+test("Home highlights the next meeting and keeps its status beside the time when the title wraps", async (t) => {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, { meetings: shortRailMeetings });
+  const schedule = page.getByRole("region", { name: "Today's Schedule" });
+  const next = schedule.locator(".home-today-row[data-next] > summary");
+  const status = next.locator(":scope > .v2-tag");
+  await expect(status).toHaveText("In 30m");
+  const layout = await next.evaluate((summary) => {
+    const time = summary.querySelector(".home-today-time");
+    const title = summary.querySelector(".v2-row-title");
+    const tag = summary.querySelector(".v2-tag");
+    const chevron = summary.querySelector(".home-today-chevron");
+    if (!time || !title || !tag || !chevron) throw Error("Missing next meeting details");
+    const center = (node: Element) => {
+      const { top, height } = node.getBoundingClientRect();
+      return top + height / 2;
+    };
+    const probe = document.createElement("span");
+    probe.style.backgroundColor = "var(--fill)";
+    summary.append(probe);
+    const fill = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return {
+      wrapped: title.getBoundingClientRect().height > Number.parseFloat(getComputedStyle(title).lineHeight),
+      timeOffset: Math.abs(center(time) - center(tag)),
+      chevronOffset: Math.abs(center(summary) - center(chevron)),
+      background: getComputedStyle(summary).backgroundColor,
+      fill,
+    };
+  });
+  assert.ok(layout.wrapped, JSON.stringify(layout));
+  assert.ok(layout.timeOffset <= 3, JSON.stringify(layout));
+  assert.ok(layout.chevronOffset <= 1, JSON.stringify(layout));
+  assert.equal(layout.background, layout.fill);
+});
+
+test("Home separates moves with hairlines and uses quiet styling for empty filters and Ask Doc", async (t) => {
+  const reminders = group([
+    card(41, "Confirm the lease", { due_on: today }),
+    card(42, "Send the floor plan", { due_on: today }),
+    card(43, "Share the agenda", { due_on: today }),
+  ]);
+  const page = await openHome(t, 1440, 900, [], [], { ...home, reminders, inbox: group([]) });
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const pressed = queue.locator('.home-move-row[aria-pressed="true"]');
+  const empty = queue.getByRole("button", { name: "Email 0" });
+  const rows = queue.locator("[data-inbox-row]");
+  const suggestion = page.locator(".home-ask-doc-suggestion");
+  const context = page.locator(".home-focus-context");
+  const tokens = await page.locator(".home-queue").evaluate((queue) => {
+    const probe = document.createElement("span");
+    queue.append(probe);
+    const style = getComputedStyle(probe);
+    const transparent = style.backgroundColor;
+    probe.style.cssText = "color: var(--fg-3); background-color: var(--line-1); border-color: var(--selected)";
+    const result = { muted: style.color, divider: style.backgroundColor, selected: style.borderTopColor, transparent };
+    probe.remove();
+    return result;
+  });
+  const divider = (row: Locator) => row.evaluate((el) => getComputedStyle(el, "::before").backgroundColor);
+  await t.test("Dividers disappear on both sides of the selected move", async () => {
+    assert.equal(await divider(rows.nth(2)), tokens.divider);
+    await rows.nth(1).getByRole("button").click();
+    await expect(pressed).toContainText("Send the floor plan");
+    assert.equal(await divider(rows.nth(1)), tokens.transparent);
+    assert.equal(await divider(rows.nth(2)), tokens.transparent);
+  });
+  await t.test("Selection keeps its fill", async () => {
+    await expect(pressed).toHaveCSS("box-shadow", "none");
+    await expect(pressed).toHaveCSS("background-color", tokens.selected);
+  });
+  await t.test("The Ask Doc suggestion has no rim and the record heading uses medium weight", async () => {
+    await expect(suggestion).toHaveCSS("box-shadow", "none");
+    await expect(context).toHaveCSS("font-weight", "500");
+  });
+  await t.test("An empty filter dims until selected", async () => {
+    await expect(empty).toHaveCSS("color", tokens.muted);
+    await empty.click();
+    await expect(empty).toHaveAttribute("aria-pressed", "true");
+    await expect(empty).not.toHaveCSS("color", tokens.muted);
+  });
+});
+
+async function expectBoardColumns(rail: Locator) {
+  const counts = rail.locator(".home-snapshot-count");
+  await expect(counts).toHaveCount(6);
+  const cells = await counts.evaluateAll((counts) =>
+    counts.map((count) => {
+      const number = count.querySelector("strong");
+      const label = count.querySelector("span");
+      if (!number || !label) throw Error("Missing the count or label");
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        x: label.getBoundingClientRect().x,
+        y: number.getBoundingClientRect().y,
+        stacked: label.getBoundingClientRect().top >= number.getBoundingClientRect().bottom,
+        numberSize: getComputedStyle(number).fontSize,
+        labelLines: range.getClientRects().length,
+        labelFits: range.getBoundingClientRect().right <= count.getBoundingClientRect().right,
+      };
+    }),
+  );
+  assert.ok(
+    cells.every(
+      ({ stacked, numberSize, labelLines, labelFits }) =>
+        stacked && numberSize === "24px" && labelLines === 1 && labelFits,
+    ),
+    JSON.stringify(cells),
+  );
+  const [dealColumns, leadColumns] = [cells.slice(0, 3), cells.slice(3)];
+  assert.equal(new Set(dealColumns.map(({ x }) => x)).size, 3);
+  assert.deepEqual(
+    dealColumns.map(({ x }) => x),
+    leadColumns.map(({ x }) => x),
+  );
+  assert.equal(new Set(dealColumns.map(({ y }) => y)).size, 1);
+  assert.equal(new Set(leadColumns.map(({ y }) => y)).size, 1);
+}
+
 for (const theme of ["light", "dark"] as const) {
   test(`The short-laptop rail shows every board figure at 1280 × 640 in ${theme}`, async (t) => {
     const meetings = [...shortRailMeetings];
@@ -269,15 +389,6 @@ for (const theme of ["light", "dark"] as const) {
     const summaries = rail.locator(".home-today-row > summary");
     const scroll = (locator: Locator) => locator.evaluate((el) => el.scrollHeight - el.clientHeight);
     const fold = () => rail.evaluate((el) => getComputedStyle(el, "::after").display);
-    const countOffsets = () =>
-      rail.locator(".home-snapshot-count").evaluateAll((counts) =>
-        counts.map((count) => {
-          const label = count.querySelector("span")?.getBoundingClientRect();
-          const number = count.querySelector("strong")?.getBoundingClientRect();
-          if (!label || !number) throw Error("Missing the count or label");
-          return label.top - number.bottom;
-        }),
-      );
     const expectRailFits = async () => {
       await expect(summaries).toHaveCount(4);
       await expect(etlSent).toBeVisible();
@@ -288,36 +399,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.equal(await scroll(page.locator("#appMainSlot")), 0);
     };
     await expectRailFits();
-    const inline = await countOffsets();
-    assert.equal(inline.length, 7);
-    assert.ok(
-      inline.every((offset) => offset < 0),
-      JSON.stringify(inline),
-    );
-    const edges = await rail.locator(".home-snapshot-count").evaluateAll((counts) =>
-      counts.map((count) => {
-        const range = document.createRange();
-        const number = count.querySelector("strong");
-        if (!number) throw Error("Missing the count");
-        range.selectNodeContents(number);
-        const label = count.querySelector("span")?.getBoundingClientRect().x ?? NaN;
-        return {
-          column: Math.round(count.getBoundingClientRect().x),
-          label,
-          gap: label - range.getBoundingClientRect().right,
-        };
-      }),
-    );
-    assert.ok(
-      edges.every(({ gap }) => Math.abs(gap - 8) <= 0.5),
-      JSON.stringify(edges),
-    );
-    const columns = Map.groupBy(edges, ({ column }) => column);
-    assert.equal(columns.size, 2);
-    for (const column of columns.values()) {
-      const xs = column.map(({ label }) => label);
-      assert.ok(Math.max(...xs) - Math.min(...xs) <= 0.5, JSON.stringify(edges));
-    }
+    await expectBoardColumns(rail);
     await page.setViewportSize({ width: 1280, height: 720 });
     await expectRailFits();
     await page.setViewportSize({ width: 1280, height: 640 });
@@ -361,12 +443,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     await expectRailFits();
-    const stacked = await countOffsets();
-    assert.equal(stacked.length, 7);
-    assert.ok(
-      stacked.every((offset) => offset >= -1),
-      JSON.stringify(stacked),
-    );
+    await expectBoardColumns(rail);
   });
 }
 

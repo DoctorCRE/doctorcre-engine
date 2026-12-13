@@ -116,6 +116,8 @@
 
 **Doc reads approved playbooks and guidance from the database.** Keep shared approved revisions and their sources available to the partners and their assistants. A private chat impression does not become company guidance.
 
+**Doc distinguishes a search match from a detail read.** A search match can identify a candidate. For a selected deal update, comparison or one-off outreach, require the current details of each subject. Validate the exact proposed targets against the cited records before showing the partner a change. A correction has the original claim's permissions and budget. [Doc evidence and corrections](doc-harness/tools.md#evidence-and-corrections)
+
 **One ontology links brokerage concepts to evidence.** Use common definitions for Doc, screens and jobs. Keep exact source citations and approval attached to the revision from which an assertion is made. [Ontology drawing](ontology/model.md)
 
 ### Doc model choice (#1507)
@@ -147,3 +149,5 @@
 **Start with one sending mailbox.** Keep Joe's Studio outbox active for the first week. Both partners can prepare batches and hold recipients. Dell can enable his own Studio outbox after the first week. [Batch 2 decisions](lead-management-batch2/decisions.md)
 
 **Check Florida formations each business morning.** Run Sunbiz capture at 7 a.m. Central from Monday through Saturday alongside practice website enrichment and enrolled mailbox checks. [Batch 2 decisions](lead-management-batch2/decisions.md)
+
+**Interpret evidence once, where it enters the system.** Use explicit records and exact calculations whenever they answer the question. Interpret free text in an authorized background job and keep the source revision and supporting passage. A missing match never proves absence, completion, consent or a change. Reads show current permitted results and keep unresolved work visible. A partner's correction governs the same decision across reprocessing. New evidence can raise a new question without overwriting the prior decision. Keep private replay cases outside the public repository and test the failure with invented examples.

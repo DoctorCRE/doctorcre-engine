@@ -783,13 +783,50 @@ function tiles(
   );
 }
 
+function ReviewBadge({ status, children }: { status: "danger" | "warn"; children: ReactNode }) {
+  return (
+    <span className="v2-tag knowledge-due" data-status={status}>
+      <span className="v2-status-glyph" aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+function ReviewContext({
+  review,
+  today,
+  day,
+  shelf,
+}: {
+  review: Pick<Revision, "due_on" | "stale_reasons">;
+  today: string;
+  day: (date: string | null) => string;
+  shelf?: string;
+}) {
+  const { due_on, stale_reasons } = review;
+  const late = overdue(due_on, today);
+  const dueToday = due_on?.slice(0, 10) === today;
+  const reasons =
+    late || dueToday
+      ? stale_reasons.filter((reason) => reason !== "check_due" && reason !== "review_due")
+      : stale_reasons;
+  const deadline = late ? `Overdue · ${day(due_on)}` : dueToday ? "Due today" : reasons.length ? day(due_on) : "";
+  const context = [shelf, staleText(reasons, "")].filter(Boolean).join(" · ");
+  return (
+    <span className="knowledge-row-context">
+      {deadline && <ReviewBadge status={late ? "danger" : "warn"}>{deadline}</ReviewBadge>}
+      {context && <span className="knowledge-row-reason">{context}</span>}
+    </span>
+  );
+}
+
 function RevisionRows({
   rows,
   openId,
   open,
   today,
 }: {
-  rows: readonly Revision[];
+  rows: readonly ListedRevision[];
   openId: string | null;
   open: (row: RevisionKey) => void;
   today: string;
@@ -811,21 +848,17 @@ function RevisionRows({
               onClick={() => open(row)}
             >
               <span className="v2-row-title">{row.title}</span>
-              <span className="v2-row-meta">
-                {(row.due_on === today || row.stale_reasons.length > 0) && (
-                  <span className="v2-tag knowledge-due" data-status={overdue(row.due_on, today) ? "danger" : "warn"}>
-                    {row.due_on === today
-                      ? "Due today"
-                      : overdue(row.due_on, today)
-                        ? `Overdue · ${day(row.due_on)}`
-                        : staleText(row.stale_reasons, day(row.due_on))}
-                  </span>
-                )}
-                <span>
+              <ReviewContext review={row} today={today} day={day} shelf={shelfOf(row)} />
+              <span className="knowledge-row-evidence">
+                <span className="knowledge-row-version">
                   {row.current ? `Version ${row.version}` : revisionLabel(row)}
-                  {" · "}
+                </span>
+                <span className="knowledge-row-checked">
                   {row.last_checked_on ? `Last checked ${day(row.last_checked_on)}` : "Never checked"}
                 </span>
+              </span>
+              <span className="knowledge-row-chevron">
+                <Glyph name="right" />
               </span>
             </button>
           </li>
@@ -835,17 +868,16 @@ function RevisionRows({
   );
 }
 
-function TownConfirmationRows({ towns, today }: { towns: NonNullable<List["town_confirmations"]>; today: string }) {
+function TownConfirmationRows({ towns, today }: { towns: readonly Town[]; today: string }) {
+  const day = (date: string | null) => reviewDate(date, today);
   return (
     <>
-      {towns.map((town) => (
-        <li key={`${town.property_id}:${town.market_id}`} className="v2-row">
+      {[...towns].sort(oldestOverdueFirst(today)).map((town) => (
+        <li key={`${town.property_id}:${town.market_id}`} className="v2-row knowledge-town">
           <span className="v2-row-title">{town.city}</span>
-          <span className="v2-row-meta">
-            <span className="v2-tag knowledge-due" data-status="warn">
-              {town.due_on === today ? "Due today" : staleText(town.stale_reasons, reviewDate(town.due_on, today))}
-            </span>
-            <span>{town.source_locator}</span>
+          <ReviewContext review={town} today={today} day={day} />
+          <span className="knowledge-row-evidence">
+            <span className="knowledge-row-version">{town.source_locator}</span>
           </span>
         </li>
       ))}
@@ -872,15 +904,9 @@ function TileGrid({ label, entries, choose }: { label: string; entries: Tile[]; 
             <span className="knowledge-tile-meta">
               <span>{plural(tile.count, "item")}</span>
               {tile.overdue > 0 ? (
-                <span className="v2-tag" data-status="danger">
-                  {tile.overdue} overdue
-                </span>
+                <ReviewBadge status="danger">{tile.overdue} overdue</ReviewBadge>
               ) : (
-                tile.due > 0 && (
-                  <span className="v2-tag" data-status="warn">
-                    {tile.due} due
-                  </span>
-                )
+                tile.due > 0 && <ReviewBadge status="warn">{tile.due} due</ReviewBadge>
               )}
             </span>
           </button>
@@ -1212,23 +1238,25 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           {applied ? `Filter · ${applied}` : "Filter"}
         </button>
       )}
-      <span className="knowledge-search">
-        <Glyph name="search" />
-        <input
-          className="v2-field"
-          type="search"
-          aria-label="Search revisions"
-          placeholder="Search"
-          autoComplete="off"
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-        />
+      <span className="knowledge-query">
+        <span className="knowledge-search">
+          <Glyph name="search" />
+          <input
+            className="v2-field"
+            type="search"
+            aria-label="Search revisions"
+            placeholder="Search"
+            autoComplete="off"
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        </span>
+        {list.state === "ready" && (
+          <output className="v2-count knowledge-count">
+            {plural(showShelves ? read.length + allTowns.length : listed.length + towns.length, "item")}
+          </output>
+        )}
       </span>
-      {list.state === "ready" && (
-        <output className="v2-count knowledge-count">
-          {plural(showShelves ? read.length + allTowns.length : listed.length + towns.length, "item")}
-        </output>
-      )}
     </fieldset>
   );
   const paneToggle = (

@@ -109,7 +109,8 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 ### LM-13 Batch Enrollment, One-Tap Approval & Staggered Jitter Scheduler (`POST /api/engine/lead-management/campaigns/enroll` + `/approve-batch`)
 
 - Partner selects a Play/Vertical slice (e.g., 25–50 verified Dental/Optometry Associates or Practice Owners in Escambia/Santa Rosa/Okaloosa) and previews the exact personalized Touch 1–4 messages.
-- Excludes any recipient matching `active_do_not_contact`, existing active `lead_sequence_enrollment`, `invalid` or `role_address` emails, or unverified emails (unless partner explicitly opts into `allow_mx_only` for Week 1 5/day ramp per `Q-1`).
+- Enrollment, approval, the due queue and the final mail policy read check active person and current firm restrictions, prospect suppressions for `do_not_contact` and `stopped_dnc` opt-outs. An address stop survives promotion and covers other addresses of the identified party. A shared inbox alone does not identify a party.
+- Also excludes any recipient matching an existing active `lead_sequence_enrollment`, `invalid` or `role_address` emails, or unverified emails (unless partner explicitly opts into `allow_mx_only` for Week 1 5/day ramp per `Q-1`).
 - Partner clicks **Approve Batch** once:
   - Marks enrollments `active` with `approved_by_user_id` and `approved_at`.
   - Pure scheduler `scheduleStaggeredSends({ sends, dailyCap, startAt, timeZone: "America/Chicago" })` assigns exact UTC `scheduled_for` instants obeying:
