@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { dom } from "./dom.ts";
 
+// Zod probes dynamic code support when compiling object schemas unless jitless is set.
+z.config({ jitless: true });
+
 const actions = {
   claim: "Take this request",
   zone: "Confirm time zone",
