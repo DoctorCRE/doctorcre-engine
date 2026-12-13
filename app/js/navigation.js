@@ -78,8 +78,8 @@ function icon(svg, path, content = null) {
 
 const phoneDestinations = new Set(["/", "/deals", "/leads", "/doc-chats"]);
 const phoneOrder = ["/", "/deals", "/leads", "/doc-chats"];
-const sidebarCloseIcon = "M3 4h18v16H3zM9 4v16m7.5-11-3 3 3 3";
-const sidebarOpenIcon = "M3 4h18v16H3zM9 4v16m4.5-11 3 3-3 3";
+const sidebarCloseIcon = "M3 4h18v16H3zM8 4v16m8.5-11.5-3.5 3.5 3.5 3.5";
+const sidebarOpenIcon = "M3 4h18v16H3zM8 4v16m5-11.5 3.5 3.5-3.5 3.5";
 const closeIcon = "m6 6 12 12M18 6 6 18";
 // Lucide circle-help, settings, activity, mic and log-out, one path each, for the account menu's icon column.
 const accountIcons = {
@@ -170,7 +170,7 @@ function appShell(api, pathname, search, items) {
       el("div", { class: "app-shell-account-group", role: "group", "aria-label": "Account" },
         menuButton("Theme", "M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5z",
           { "data-pref": "theme", "data-on": "dark", "data-off": "light", "aria-pressed": "true" }),
-        menuButton("Color assist", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m-6-5 6-6m-4 9 4-4M4 12l8-8",
+        menuButton("Color assist", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m0-13a4 4 0 0 1 0 8",
           { id: "colorAssistButton", "aria-pressed": "false" }),
         el("button", { class: "v2-menu-item", type: "button", id: "accountHelp", "aria-haspopup": "dialog" }, icon(svg, accountIcons.help), "How DoctorCRE works"),
         el("a", { class: "v2-menu-item", href: "/settings", "aria-current": pathname === "/settings" ? "page" : null }, icon(svg, accountIcons.settings), "Settings"),
