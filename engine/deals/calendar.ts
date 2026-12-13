@@ -117,12 +117,12 @@ export async function readNextCalendarDates(
 		.where(
 			"cd.deal_id",
 			"=",
-			sql<string>`any(array(select id from date_deals))`,
+			sql<string>`any(case when cd.status = 'open'
+				then array(select id from date_deals)
+				else array(select id from date_deals where cohort = 'open')
+			end)`,
 		)
-		.where(sql<boolean>`(cd.status = 'open' or (
-			cd.deal_id = any(array(select id from date_deals where cohort = 'open'))
-			and ${currentDateSource}
-		))`)
+		.where(sql<boolean>`(cd.status = 'open' or ${currentDateSource})`)
 		.distinct()
 		.orderBy("due_on")
 		.orderBy("cd.id")
