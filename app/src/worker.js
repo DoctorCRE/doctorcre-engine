@@ -5,7 +5,7 @@ import { appShellMarkup } from '../js/navigation.js';
 import { isEngineDealDetail } from '../js/local-deals-model.js';
 import { addDealDate, dealParty, decideDealDate, leadSaveBody, phaseUndo, readActionLinkTarget, readEngineBoard } from './engine-wire.ts';
 import {
-  claudeCookieHeader, claudeRoute, hasClaudeWriteProof, hasRequestBody, isClaudeBrowserRequest, isConsentPage, isSameOriginRedirect,
+  claudeCookieHeader, claudePolicy, claudeRoute, hasRequestBody, isSameOriginRedirect,
 } from './own-claude.ts';
 
 const APP_ROUTES = new Map(Object.entries(routeContract.routes));
@@ -157,7 +157,8 @@ function claudeReviewRefusalPage(request) {
   });
 }
 
-async function claudeFetch(request, env, route) {
+async function claudeFetch(request, env, policy) {
+  const { route } = policy;
   const headers = new Headers();
   for (const key of [...PARTNER_HEADERS, ...route.headers]) {
     const value = request.headers.get(key);
@@ -165,7 +166,7 @@ async function claudeFetch(request, env, route) {
   }
   const cookie = claudeCookieHeader(request.headers.get('cookie'), route.cookies);
   if (cookie) headers.set('cookie', cookie);
-  if (route.noBody) {
+  if (policy.kind === 'disconnect') {
     if (await hasRequestBody(request)) return json({ error: 'invalid_request' }, 400);
     headers.delete('content-length');
     headers.delete('content-type');
@@ -183,25 +184,26 @@ function cancelUnusedStream(stream) {
 }
 
 async function claudeResponse(request, env, route) {
-  if (route.methods && !route.methods.includes(request.method)) {
+  const requestUrl = new URL(request.url);
+  const policy = claudePolicy(route, request, requestUrl);
+  if (policy.kind === 'method-not-allowed') {
     const response = json({ error: 'method_not_allowed' }, 405);
-    response.headers.set('allow', route.methods.join(', '));
+    response.headers.set('allow', policy.allow);
     return response;
   }
-  const requestUrl = new URL(request.url);
-  if (route.review) {
+  if (policy.kind === 'review') {
     if (requestUrl.search) return claudeReviewRefusalPage(request);
     const gate = await pageGate(request, env, request);
     if (gate.status !== 200) return gate;
     return gatedResponse(gate, await assetResponse(request, env, '/claude-review.html'));
   }
-  if (route.writeProof && !hasClaudeWriteProof(request, requestUrl)) {
+  if (policy.kind === 'forbidden') {
     return json({ error: 'forbidden' }, 403);
   }
-  if (isConsentPage(route, request)) return noStore(await assetResponse(request, env, '/claude-consent.html'));
-  const browserRequest = isClaudeBrowserRequest(route, request);
+  if (policy.kind === 'consent-page') return noStore(await assetResponse(request, env, '/claude-consent.html'));
+  const browserRequest = policy.kind === 'browser';
   try {
-    const response = await claudeFetch(request, env, route);
+    const response = await claudeFetch(request, env, policy);
     if (browserRequest) {
       if (response.status === 400 || response.status === 401) {
         cancelUnusedStream(response.body);
@@ -408,7 +410,7 @@ const ENGINE_READS = new Map([
     args: { query: isString }, accepts: ({ query }) => Boolean(query?.trim()) }],
   // Without the workspace the old tool answers Home's legacy board, which the engine does not serve.
   ['lead-board', { path: '/api/engine/leads', accepts: ({ workspace }) => workspace === 'leads',
-    args: { workspace: isString, lead_id: isString, correspondence_cursor: isObject, stage_history_cursor: isString } }],
+    args: { workspace: isString, group: isString, lead_id: isString, correspondence_cursor: isObject, stage_history_cursor: isString } }],
   ['quiet-follow-ups', { path: '/api/engine/quiet-follow-ups', args: { lead_days: Number.isFinite, vendor_days: Number.isFinite, owner_slug: isString } }],
   ['list-practice-origination', { path: '/api/engine/reasons-to-reach-out', args: { limit: Number.isFinite, before_id: isString } }],
   [HOME_TODAY, { path: HOME_TODAY }],
@@ -621,9 +623,9 @@ function nextDealSave(verb, args) {
   if (!isUuid(idempotency_key)) return null;
   const post = (path, body) => ({ path: '/api/engine' + path, body: { idempotency_key, ...body } });
   if (verb === 'new-deal') {
-    const { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id } = args;
+    const { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id, seen_lease_version_id } = args;
     if (!isUuid(client_id) || (prospect_id !== undefined && !isUuid(prospect_id))) return null;
-    return post('/deals', { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id });
+    return post('/deals', { name, client_id, prospect_id, owner, phase, kind, reason, market_id, renews_lease_id, seen_lease_version_id });
   }
   if (verb === 'create-national-market-deal') {
     const { account_client_id, market_id, name, owner, phase, reason, client_id, new_location, market_agent_id } = args;
@@ -782,6 +784,8 @@ async function cutoverSave(request, env, call) {
     const badMarketAgent = marketDeal && body.error === 'invalid_field_value' && Array.isArray(body.fields) && body.fields.includes('market_agent_id');
     const invalidClosingDate = name === 'update-deal' && body.error === 'invalid_field_value'
       && Array.isArray(body.fields) && body.fields.length === 1 && body.fields[0] === 'phase';
+    if (creating && args.seen_lease_version_id && body.error === 'version_conflict')
+      return saveRefusal(call, 'version_conflict', 'The lease or renewal changed. Refresh Renewals in Clients.');
     const hint = accountSave
       ? body.error === 'version_conflict' ? 'This account changed. Reload Deals before saving the owner.'
         : body.error === 'already_national_account' ? 'This company is already a national account.'

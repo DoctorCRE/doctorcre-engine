@@ -273,6 +273,92 @@ describe("Doc workflows", () => {
 		assert.deepEqual(await workflows("?q=Paper_Trail&kind=workflow"), []);
 	});
 
+	test("reviews live template requirements without creating mail or exposing filled content", async () => {
+		const purchase = randomUUID();
+		const lease = randomUUID();
+		const research = randomUUID();
+		const variant = randomUUID();
+		await db.query(`begin; set local engine.job = 'old_system';
+			insert into deal_kind(slug, label) values ('purchase', 'Purchase');
+			insert into knowledge_concept_link (concept, email_template_key, enforcement) values
+				('cash_deal_cya', 'due_diligence_timeline', 'mandatory_template'),
+				('cash_deal_cya', 'rfp_loi', 'mandatory_template');
+			insert into deal (id, name, owner_user_id, kind) values
+				('${purchase}', 'Example pending review', '${owner}', 'purchase'),
+				('${lease}', 'Example lease', '${owner}', 'lease'),
+				('${research}', 'Example event', '${owner}', 'lease');
+			insert into deal_phase_change (deal_id, phase, happened_at) values
+				('${purchase}', 'due_diligence', '2025-02-01'), ('${lease}', 'closing', '2025-02-02'),
+				('${research}', 'research', '2025-02-03');
+			insert into email_template_variant (id, template_key, source_file)
+				values ('${variant}', 'due_diligence_timeline', 'example.emltpl');
+			insert into email_template_variant (template_key, financing, source_file) values
+				('closing_documents', 'cash', 'examplecash.emltpl'),
+				('closing_documents', 'financed', 'examplefinanced.emltpl');
+			insert into email_template_part (variant_id, field, position, kind, text, label, fills_from) values
+				('${variant}', 'subject', 0, 'text', 'Hidden example subject', null, null),
+				('${variant}', 'body', 0, 'fill', null, 'Example deal', 'deal.name'),
+				('${variant}', 'body', 1, 'fill', null, 'Title company', 'party.title_company.name');
+			commit;`);
+		const review = async (id: string) => {
+			const response = await request(`/prerequisites?deal_id=${id}`);
+			assert.equal(response.status, 200, await response.clone().text());
+			assert.equal(response.headers.get("cache-control"), "no-store");
+			return response.json();
+		};
+		const expected = {
+			deal_id: purchase,
+			required: [
+				{
+					kind: "email",
+					key: "due_diligence_timeline",
+					name: "Due diligence timeline",
+					concept: "Cash purchase protection",
+				},
+			],
+			email: {
+				key: "due_diligence_timeline",
+				name: "Due diligence timeline",
+				recipients: ["client"],
+				copies: ["deal_partner"],
+				event: null,
+				variant: [],
+			},
+			questions: ["Confirm Title company."],
+		};
+		assert.deepEqual(await review(purchase), expected);
+		assert.deepEqual(await review(purchase), expected);
+		assert.deepEqual((await db.query("select id from reply_draft")).rows, []);
+		assert.partialDeepStrictEqual(await review(lease), {
+			required: [],
+			email: { name: "Closing documents", recipients: ["closing_agent"] },
+			questions: ["Choose financing (cash or financed)."],
+		});
+		assert.partialDeepStrictEqual(await review(research), {
+			email: { event: "representation_agreement_sent" },
+			questions: ["Review the wording in QuickParts."],
+		});
+	});
+
+	test("rejects invalid, missing, repeated or unauthorized prerequisite targets", async () => {
+		const id = randomUUID();
+		for (const query of [
+			"",
+			"?deal_id=missing",
+			`?deal_id=${id}&deal_id=${id}`,
+			`?deal_id=${id}&owner=dell`,
+		]) {
+			assert.equal((await request(`/prerequisites${query}`)).status, 400);
+		}
+		for (const user of ["former_partner", "unregistered"]) {
+			assert.equal(
+				(await request(`/prerequisites?deal_id=${id}`, user)).status,
+				422,
+			);
+		}
+		assert.equal((await request(`/prerequisites?deal_id=${id}`)).status, 404);
+	});
+
 	test("refuses non-partners and invalid filters", async () => {
 		for (const user of ["former_partner", "unregistered"]) {
 			const response = await request("", user);

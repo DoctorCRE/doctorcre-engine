@@ -127,6 +127,7 @@ async function dashboard(t, width, theme, timezone) {
       result = { proposal_id: args.id, status: args.decision === 'accept' ? 'accepted' : 'dismissed' };
     }
     if (name === 'read-engine-home-draft') result = {
+      managed_sender: { state: 'ready', sender: 'reply@example.test' },
       ...(args.id === state.otherDraft?.draft_id ? state.otherDraft : state.draft), to: 'sender@example.test', cc: 'partner@example.test', attachments: [],
       source_activity: state.draftSource ?? mailSource, thread: state.draftThread ?? state.thread,
     };

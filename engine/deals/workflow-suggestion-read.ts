@@ -67,11 +67,15 @@ type SuggestionDeal = Awaited<
 	ReturnType<ReturnType<typeof workflowSuggestionDeals>["execute"]>
 >[number];
 
-export function workflowSuggestionStep(deal: Omit<SuggestionDeal, "lengths">) {
+type ReadDeal = Omit<SuggestionDeal, "lengths">;
+
+const dealChecklist = (deal: ReadDeal) =>
+	planChecklist({ ...deal, critical_dates: [] });
+
+export function workflowSuggestionStep(deal: ReadDeal) {
 	if (!deal.eligible) return null;
-	const checklist = planChecklist({ ...deal, critical_dates: [] });
 	return nextChecklistStep(
-		checklist.phases,
+		dealChecklist(deal).phases,
 		deal.phase,
 		(item) =>
 			deal.workflow?.state !== "current" &&
@@ -83,6 +87,22 @@ export function workflowSuggestionStep(deal: Omit<SuggestionDeal, "lengths">) {
 						: p.todo_key === item.id),
 			),
 	);
+}
+
+// Null leaves the database's general reason: the deal itself is no longer eligible.
+export function withdrawnSuggestionReason(deal: ReadDeal, todo: string) {
+	const { phases } = dealChecklist(deal);
+	const phase = phases.find(({ items }) => items.some(({ id }) => id === todo));
+	const item = phase?.items.find(({ id }) => id === todo);
+	if (!item) return null;
+	if (item.status === "complete" || item.status === "received")
+		return item.evidence_ref
+			? `${item.label} is done: ${item.evidence_ref}`
+			: `${item.label} is done`;
+	const current = phases.find(({ id }) => id === deal.phase);
+	return current && current.id !== phase?.id
+		? `Deal moved to ${current.label}`
+		: null;
 }
 
 export async function readWorkflowSuggestionStep(

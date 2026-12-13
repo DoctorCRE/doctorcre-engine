@@ -85,26 +85,27 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
     meeting.title.trimStart().toLowerCase().startsWith(meeting.context_label.trim().toLowerCase());
   const past = ended(meeting, now);
   const current = !past && meeting.all_day !== true && Date.parse(meeting.start) <= now;
-  const status = past ? "Ended" : current ? "Now" : isNext ? upcomingLabel(meeting.start, now) : null;
+  const status = past ? null : current ? "Now" : isNext ? upcomingLabel(meeting.start, now) : null;
   return (
-    <details className="home-today-row" data-ended={past || undefined}>
+    <details className="home-today-row" data-ended={past || undefined} data-next={isNext || undefined}>
       <summary className="v2-row">
         <time className="home-today-time" dateTime={meeting.start}>
           {formatMeetingTime(meeting)}
         </time>
         <span className="home-event-copy">
           <span className="v2-row-title">{meeting.title}</span>
-          <span className="v2-row-meta">
-            {!repeats && text(meeting.context_label) && (
+          {!repeats && text(meeting.context_label) && (
+            <span className="v2-row-meta">
               <span className="home-event-record">{meeting.context_label}</span>
-            )}
-            {status && (
-              <span className="v2-tag" data-status={current ? "ok" : undefined}>
-                {status}
-              </span>
-            )}
-          </span>
+            </span>
+          )}
         </span>
+        {past && <span className="sr-only">Ended</span>}
+        {status && (
+          <span className="v2-tag home-today-status" data-status={current ? "ok" : undefined}>
+            {status}
+          </span>
+        )}
         <DisclosureChevron className="home-today-chevron" />
       </summary>
       <p>
@@ -191,7 +192,7 @@ export function NextMeeting({
                 ? "No meetings tomorrow"
                 : "No more meetings today")}
       </span>
-      <DisclosureChevron className="home-next-chevron" />
+      <OpenArrow className="home-next-chevron" />
     </a>
   );
 }
@@ -232,7 +233,8 @@ export function DayRail({
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)} id="home-schedule">
         <header className="home-band">
           <h2>
-            {scheduleTitle(tomorrow)} <span className="v2-count">{rows.length + tours.length}</span>
+            {scheduleTitle(tomorrow)}
+            <span className="v2-count">{rows.length + tours.length}</span>
           </h2>
           <a className="v2-btn v2-btn--quiet v2-btn--icon" href={calendar} aria-label="Open Calendar">
             <OpenArrow />

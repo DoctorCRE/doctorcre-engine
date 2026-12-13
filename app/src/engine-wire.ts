@@ -86,7 +86,12 @@ export function addDealDate(deal: string, idempotency_key: string, args: Record<
 export function decideDealDate(id: string, idempotency_key: string, confirm: boolean, args: Record<string, unknown>) {
   if (confirm) return dealSave(`/critical-dates/${id}/confirm`, { idempotency_key } satisfies DealSaveRequest);
   const { resolution, reason } = args;
-  const body = { idempotency_key, resolution, reason } satisfies Unvalidated<CriticalDateResolveRequest>;
+  const body = {
+    idempotency_key,
+    resolution,
+    reason,
+    ...(args.expected_status !== undefined && { expected_status: args.expected_status }),
+  } satisfies Unvalidated<CriticalDateResolveRequest>;
   return dealSave(`/critical-dates/${id}/resolve`, body);
 }
 

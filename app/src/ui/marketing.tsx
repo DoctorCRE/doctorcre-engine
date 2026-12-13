@@ -12,6 +12,7 @@ import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
 import {
+  addDays,
   isHeld,
   postFocus,
   type QueueFocus,
@@ -19,6 +20,7 @@ import {
   resolveQueueView,
   weekRange,
 } from "./marketing-calendar-model.ts";
+import { glyph, useMedia } from "./marketing-display.tsx";
 import { SyncNotice, TeamSnapshot, WeekSummary } from "./marketing-header.tsx";
 import { LinkedInDay7 } from "./marketing-linkedin.tsx";
 import { focuses, type Platform, platforms, Queue } from "./marketing-queue.tsx";
@@ -40,25 +42,29 @@ const qualityCheck = z.object({
   score: z.number().nullable(),
   threshold: z.number().nullable(),
   word_count: z.number().nullable(),
-  findings: z.unknown(),
+  findings: z.array(z.union([text, z.looseObject({ pattern: text })])),
 });
-const point = z.object({ x: z.number(), y: z.number() });
+const coordinate = z.number().min(0).max(1);
+const dimension = z.number().positive().max(1);
+const point = z.object({ x: coordinate, y: coordinate });
+const markup = { id: text.min(1).max(64), comment: text.trim().min(1).max(1000) };
 const visualAnnotationSchema = z.discriminatedUnion("kind", [
-  point.extend({ id: text, kind: z.literal("pin"), comment: text }),
-  point.extend({ id: text, kind: z.literal("box"), width: z.number(), height: z.number(), comment: text }),
-  z.object({ id: text, kind: z.literal("path"), points: z.array(point), comment: text }),
+  point.extend({ ...markup, kind: z.literal("pin") }),
+  point.extend({ ...markup, kind: z.literal("box"), width: dimension, height: dimension }),
+  z.object({ ...markup, kind: z.literal("path"), points: z.array(point).min(2).max(200) }),
 ]);
-const visualRevisionSchema = z.object({
+const visualRevision = z.object({
   id: text,
-  position: z.number(),
+  position: z.int().min(1).max(20),
   document_id: text,
-  status: z.enum(["open", "resolved"]),
   note: nullableText,
-  annotations: z.array(visualAnnotationSchema),
-  replaced_document_id: nullableText,
+  annotations: z.array(visualAnnotationSchema).max(30),
   requested_at: text,
-  resolved_at: nullableText,
 });
+const visualRevisionSchema = z.discriminatedUnion("status", [
+  visualRevision.extend({ status: z.literal("open"), replaced_document_id: z.null(), resolved_at: z.null() }),
+  visualRevision.extend({ status: z.literal("resolved"), replaced_document_id: nullableText, resolved_at: text }),
+]);
 const queuePost = z.object({
   id: text,
   social_account_id: text,
@@ -184,6 +190,7 @@ const weekSchema = z.object({
   demand: z.object({
     links: z.array(z.object({ code: text, destination: text, human_clicks: z.number() })),
     attributions: z.array(z.object({ party_id: text, post_id: text })),
+    inquiries: z.array(z.object({ outcome: z.enum(["new_lead", "known_contact", "needs_review"]) })).optional(),
   }),
   stale_sources: z.array(text),
 });
@@ -311,32 +318,11 @@ export type Api = {
 };
 type Params = Record<string, string | null>;
 
-const central = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", ...options });
-const dayFormat = central({ weekday: "short", month: "short", day: "numeric" });
-const timeFormat = central({ hour: "numeric", minute: "2-digit" });
-const weekdayFormat = central({ weekday: "short" });
-const monthDayFormat = central({ month: "short", day: "numeric" });
-export const centralDay = (instant: string) => dayFormat.format(new Date(instant));
-export const centralTime = (instant: string) => timeFormat.format(new Date(instant));
-export const centralWeekday = (instant: string) => weekdayFormat.format(new Date(instant));
-export const centralMonthDay = (instant: string) => monthDayFormat.format(new Date(instant));
-export const dateLabel = (day: string, today: string) => (day === today ? "Today" : centralDay(`${day}T12:00:00Z`));
-export const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
-
-export { platformLabels } from "./marketing-ads-model.ts";
-
 function mondayOf(day: string) {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
   return date.toISOString().slice(0, 10);
 }
-function shiftWeek(week: string, weeks: number) {
-  const date = new Date(`${week}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + weeks * 7);
-  return date.toISOString().slice(0, 10);
-}
-
 async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
   const response = await fetchRead(path, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`${path} ${response.status}`);
@@ -461,10 +447,11 @@ type PartnerFilter = {
 };
 
 function PartnerSwitcher({ options, choose }: PartnerFilter) {
-  if (options.length === 0) return null;
+  const scope = options.filter(({ id }) => id === "all" || id === null);
+  if (scope.length === 0) return null;
   return (
     <fieldset className="v2-segmented marketing-scope" aria-label="Partner view">
-      {options.map(({ id, label, checked }) => (
+      {scope.map(({ id, label, checked }) => (
         <button
           key={id ?? "mine"}
           type="button"
@@ -480,11 +467,6 @@ function PartnerSwitcher({ options, choose }: PartnerFilter) {
 }
 
 const optional = (value: string, fallback: string) => (value === fallback ? null : value);
-export const glyph = (d: string) => (
-  <svg className="v2-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-    <path d={d} fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 const views: { id: QueueView["mode"]; label: string }[] = [
   { id: "calendar", label: "Calendar" },
   { id: "list", label: "List" },
@@ -541,17 +523,6 @@ function openFilter(
   }
   const handle = popover(anchor, menu);
   menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-}
-
-export function useMedia(query: string) {
-  const [matches, setMatches] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const media = matchMedia(query);
-    const change = () => setMatches(media.matches);
-    media.addEventListener("change", change);
-    return () => media.removeEventListener("change", change);
-  }, [query]);
-  return matches;
 }
 
 const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
@@ -672,11 +643,12 @@ function QueueTools({
   return (
     <>
       <button
-        className="v2-btn v2-btn--ghost"
+        className="v2-btn v2-btn--secondary"
         type="button"
         aria-pressed={queueFocus === "review"}
         onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
       >
+        {waiting > 0 && <span className="v2-status-glyph" data-status="warn" aria-hidden="true" />}
         {waiting} {waiting === 1 ? "needs" : "need"} approval
       </button>
       {filter}
@@ -733,8 +705,10 @@ function MarketingStrip({
   queue: Omit<Parameters<typeof QueueTools>[0], "filter"> | null;
   warning: ReactNode;
 }) {
-  const filter = (queue || (phone && partner.options.length > 0)) && (
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const filter = (queue || partner.options.length > 0) && (
     <button
+      ref={filterButton}
       className="v2-btn v2-btn--quiet"
       type="button"
       aria-haspopup="menu"
@@ -742,7 +716,7 @@ function MarketingStrip({
       onClick={(event) =>
         openFilter(
           event.currentTarget,
-          phone ? partner : null,
+          partner,
           queue && {
             platform: queue.platform,
             focus: queue.queueFocus,
@@ -756,16 +730,36 @@ function MarketingStrip({
       Filter
     </button>
   );
-  const phoneTools = (
+  const owner = partner.options.find(({ id, checked }) => checked && id !== "all" && id !== null);
+  const ownerChip = owner && (
+    <span className="v2-chip">
+      {owner.label}
+      <button
+        type="button"
+        aria-label={`Remove ${owner.label} filter`}
+        onClick={() => {
+          partner.choose(null);
+          filterButton.current?.focus();
+        }}
+      >
+        {glyph("M18 6 6 18M6 6l12 12")}
+      </button>
+    </span>
+  );
+  const tools = phone ? (
     <>
       {filter}
       {warning}
     </>
+  ) : (
+    filter
   );
   return (
     <div className="marketing-strip">
       {!phone && <PartnerSwitcher {...partner} />}
-      {queue ? <QueueTools {...queue} filter={phone ? phoneTools : filter} /> : phone && phoneTools}
+      {!phone && ownerChip}
+      {queue ? <QueueTools {...queue} filter={tools} /> : tools}
+      {phone && ownerChip}
       {!phone && warning}
     </div>
   );
@@ -887,8 +881,14 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const scheduled = queuePosts.filter((post) => post.status === "scheduled" && !isHeld(post)).length;
 
   const primaryTab = primaryTabOf(tab);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabListRef.current
+      ?.querySelector<HTMLElement>(`#marketing-tab-${primaryTab}`)
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [primaryTab]);
   const tabList = (
-    <div className="marketing-tabs" role="tablist" aria-label="Marketing views">
+    <div ref={tabListRef} className="marketing-tabs" role="tablist" aria-label="Marketing views">
       {tabs.map(({ id, label }) => (
         <button
           key={id}
@@ -920,7 +920,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             className="v2-btn v2-btn--quiet v2-btn--icon"
             type="button"
             aria-label="Previous week"
-            onClick={() => setWeek(shiftWeek(week, -1))}
+            onClick={() => setWeek(addDays(week, -7))}
           >
             {glyph("m15 18-6-6 6-6")}
           </button>
@@ -929,7 +929,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             className="v2-btn v2-btn--quiet v2-btn--icon"
             type="button"
             aria-label="Next week"
-            onClick={() => setWeek(shiftWeek(week, 1))}
+            onClick={() => setWeek(addDays(week, 7))}
           >
             {glyph("m9 18 6-6-6-6")}
           </button>
@@ -1032,6 +1032,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         return (
           <Scorecard
             brief={brief}
+            selectedWeek={week}
             brain={brain}
             queue={selectedQueue}
             view={view}

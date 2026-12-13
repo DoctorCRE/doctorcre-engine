@@ -70,8 +70,18 @@ import {
 } from "./doc-link";
 import { ApprovalDetails, type ApprovalScope, approvalScope } from "./doc-link-settings";
 import { type AnswerTable, answerBlocks, DocMarkdown, sourceLinks } from "./doc-markdown";
+import { MistakeButton } from "./doc-mistake-button.tsx";
 import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
-import { docWorkflowList, type QuickAction, useDocQuickActions, type WorkflowLaunch } from "./doc-quick-actions";
+import {
+  docWorkflowList,
+  GuidanceReview,
+  type QuickChoice,
+  TemplatePrerequisites,
+  templateDeal,
+  templateReview,
+  useDocQuickActions,
+  type WorkflowLaunch,
+} from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
@@ -1185,6 +1195,15 @@ async function docFetch<T>(
   return result.data;
 }
 
+async function loadTemplateReview(dealId: string, signal: AbortSignal) {
+  try {
+    return await docFetch(`/workflows/prerequisites?deal_id=${dealId}`, templateReview, { signal, boundRead: true });
+  } catch (error) {
+    reportDocReadFailure("read template requirements", error, signal);
+    return null;
+  }
+}
+
 async function documentRequest(path: string, init: RequestInit) {
   const { privateSession } = await sessionModule();
   const session = privateSession();
@@ -1630,7 +1649,10 @@ function Sources({
     comparisonPicks?.some((pick) => pick.kind === ref.kind && pick.id === ref.id),
   );
   return (
-    <ul className="doc-chat__sources" aria-label={matches ? "Matches" : "Sources"}>
+    <ul
+      className={matches ? "doc-chat__sources doc-chat__sources--matches" : "doc-chat__sources"}
+      aria-label={matches ? "Matches" : "Sources"}
+    >
       {sources.map((item) => {
         const { ref, href } = item;
         const path = sourceHref(item);
@@ -1824,7 +1846,10 @@ function TurnStatus({
 function MacStatus({ status: link }: { status: DocLink }) {
   const { status, backend, resetsAt } = link;
   return (
-    <p className="doc-chat__mac" data-ready={status === "ready" || undefined}>
+    <p
+      className={status === "ready" && !link.reason ? "doc-chat__mac sr-only" : "doc-chat__mac"}
+      data-ready={status === "ready" || undefined}
+    >
       <span>
         {link.reason ?? docLinkMessage(status, backend, resetsAt)}
         {status === "not_set_up" && (
@@ -1880,11 +1905,11 @@ function AnswerTableBlock({ table }: { table: AnswerTable }) {
 function DocReply({
   text,
   sources = [],
-  owned = false,
+  turnId,
 }: {
   text: string | null;
   sources?: readonly { href?: string | null }[];
-  owned?: boolean;
+  turnId?: string;
 }) {
   const rendered = useRef<HTMLDivElement>(null);
   const links = sourceLinks(sources);
@@ -1900,13 +1925,14 @@ function DocReply({
         )}
       </div>
     );
-  return owned ? (
+  return turnId ? (
     <div className="doc-chat__speech">
       <div className="doc-chat__speaker-row">
         <p className="doc-chat__speaker" data-speaker="doc">
           Doc
         </p>
         {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
+        {text && <MistakeButton turn={turnId} />}
       </div>
       {answer}
     </div>
@@ -4997,8 +5023,13 @@ function LeadJobs({
   const batch = useRef<{ signature: string; jobs: { idempotency_key: string; lead_id: string; prompt: string }[] }>(
     null,
   );
+  const detail = useRef<HTMLElement>(null);
   const opened = jobs.find(({ id }) => id === selected);
   const retried = new Set(jobs.map((job) => job.retry_of));
+
+  useLayoutEffect(() => {
+    if (opened?.id) detail.current?.scrollIntoView({ block: "start" });
+  }, [opened?.id]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -5163,14 +5194,15 @@ function LeadJobs({
           onPick={(record) => setLeads((rows) => [...rows, record])}
         />
       )}
-      {opened && (opened.question || opened.result) && (
-        <section className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
+      {opened && (
+        <section ref={detail} className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
           <div className="doc-chat__job-heading">
             <h3>Job #{opened.queue_position}</h3>
             <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setSelected(undefined)}>
               Close job
             </button>
           </div>
+          <p>{opened.prompt}</p>
           {opened.question && (
             <LeadJobAnswer
               key={opened.question.id}
@@ -5194,23 +5226,20 @@ function LeadJobs({
                   {job.state === "working" && <Icon path={icons.spinner} />}
                   {childStatus[job.state]}
                 </span>
-                <small className="doc-chat__job-number">#{job.queue_position}</small>
               </div>
               <p>{job.prompt.replace(/\.\s*$/, "")}</p>
               <div className="doc-chat__job-actions">
-                {(job.question || job.result) && (
-                  <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-main"
-                    type="button"
-                    aria-expanded={opened === job}
-                    onClick={() => setSelected(opened === job ? undefined : job.id)}
-                  >
-                    {job.question ? "Open question" : "View result"}
-                  </button>
-                )}
+                <button
+                  className="v2-btn v2-btn--secondary doc-chat__job-main"
+                  type="button"
+                  aria-expanded={opened === job}
+                  onClick={() => setSelected(opened === job ? undefined : job.id)}
+                >
+                  {job.question ? "Answer" : job.result ? "View result" : "Details"}
+                </button>
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-main"
+                    className="v2-btn v2-btn--secondary doc-chat__job-main"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "retry" })}
@@ -5245,9 +5274,9 @@ function TitleText({ title, record }: { title: string; record?: string | undefin
   if (!parts) return <span className="doc-chat__title-text">{title}</span>;
   return (
     <span className="doc-chat__title-text">
-      <span className="doc-chat__title-lead">{parts.lead}</span>
-      <span className="doc-chat__title-sep"> · </span>
       <span className="doc-chat__title-topic">{parts.topic}</span>
+      <span className="doc-chat__title-sep"> · </span>
+      <span className="doc-chat__title-lead">{parts.lead}</span>
     </span>
   );
 }
@@ -5299,7 +5328,8 @@ function DocChat() {
         pickedRecords.some((record) => record.ref.kind === ref.kind && record.ref.id === ref.id),
       ));
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [quickAction, setQuickAction] = useState<QuickAction>();
+  const [choice, setQuickAction] = useState<QuickChoice>();
+  const quickAction = choice && "launch" in choice ? choice : undefined;
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelPickerButton = useRef<HTMLButtonElement>(null);
   const [pendingAsk, setPendingAsk] = useState<AskAttempt | null>(null);
@@ -5377,6 +5407,7 @@ function DocChat() {
   const quickTargets = [firstPick?.ref, linked, recordRef.safeParse(id ? firstContext : initialContext).data];
   const quickTarget = quickTargets.find((target) => target && target.kind === quickAction?.launch.kind);
   const workflowContext = quickAction && quickTarget ? { ...quickAction.launch, id: quickTarget.id } : undefined;
+  const templateDealId = templateDeal(quickAction?.launch, quickTarget?.id);
   const quickRecordKind = quickAction?.launch.kind;
   const pickForAction = quickRecordKind === "deal" || quickRecordKind === "lead" ? quickRecordKind : undefined;
   const canPick =
@@ -6311,6 +6342,7 @@ function DocChat() {
     ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
   const quickActions = useDocQuickActions({
     enabled: quickActionsReady,
+    context: quickTargets.find((target) => target)?.kind,
     accepts: (launch: WorkflowLaunch) =>
       (launch.kind === "deal" ||
         launch.kind === "lead" ||
@@ -6557,9 +6589,7 @@ function DocChat() {
                           onClick={() => setSharing(true)}
                         >
                           <Icon path={icons.share} />
-                          <span>
-                            Share<span className="doc-chat__wide-label"> read-only copy</span>
-                          </span>
+                          <span>Share</span>
                         </button>
                       </>
                     )}
@@ -6708,7 +6738,7 @@ function DocChat() {
                       )}
                       {turn.answer ? (
                         <>
-                          <DocReply text={turn.answer.text} sources={turn.answer.sources} owned />
+                          <DocReply text={turn.answer.text} sources={turn.answer.sources} turnId={turn.id} />
                           {ready && answer?.follow_ups?.length ? (
                             <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
                               {[...new Set(answer.follow_ups)].map((suggestion) => (
@@ -7006,6 +7036,12 @@ function DocChat() {
               </div>
             )}
             {linked && <WorkflowRecordBadge record={linked} label={linkedLabel} />}
+            {choice && "review" in choice && (
+              <GuidanceReview choice={choice} onClose={() => setQuickAction(undefined)} />
+            )}
+            {templateDealId && (
+              <TemplatePrerequisites key={templateDealId} dealId={templateDealId} load={loadTemplateReview} />
+            )}
             {quickAction && (
               <div className="doc-chat__record-chips">
                 <button

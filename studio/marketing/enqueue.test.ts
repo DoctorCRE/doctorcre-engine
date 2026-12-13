@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { intake as engineIntake } from "../../engine/post-intake.ts";
 import { enqueueFile, enqueuePost } from "./enqueue.ts";
 import { intakeClient } from "./intake.ts";
-import { videoFrameFindings } from "./quality.ts";
+import { receipt, videoFrameFindings } from "./quality.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -77,6 +77,28 @@ const spec = (updates: object = {}) => ({
 	scheduled_at: "2026-12-14T11:00:00-06:00",
 	text: caption,
 	...updates,
+});
+
+test("Engine reads Studio findings as a list even for a single warning", async () => {
+	const { sent, intake } = engine();
+	await enqueuePost(intake, spec());
+	const [request] = sent;
+	assert.ok(request);
+	const post = JSON.parse(String(request.body));
+	const check = receipt("writing_lint", 1, "studio/enqueue", ["Long setup"]);
+	post.quality_checks[0] = check;
+	await engineAccepts({ ...request, body: JSON.stringify(post) });
+	post.quality_checks[0] = { ...check, findings: check.findings[0] };
+	const refusal = await engineIntake.request(
+		"/posts",
+		{
+			method: "POST",
+			body: JSON.stringify(post),
+		},
+		{ POST_MEDIA: {} },
+	);
+	assert.equal(refusal.status, 400);
+	assert.deepEqual(await refusal.json(), { error: "invalid_post" });
 });
 
 test("a dry run checks the bank entry and makes no requests", async () => {
@@ -469,4 +491,17 @@ test("an Engine refusal is reported per post", async () => {
 		await enqueueFile(path, { dryRun: false, intake: () => intake }),
 		[{ status: "failed", error: "/intake/posts returned 409 post_exists" }],
 	);
+});
+
+test("a banked post carries the guidance hash it was written against", async () => {
+	const { sent, intake } = engine();
+	const guidance_hash = "a".repeat(64);
+	assert.equal(
+		(await enqueuePost(intake, spec({ guidance_hash }))).status,
+		"enqueued",
+	);
+	const [request] = sent;
+	assert.ok(request);
+	assert.equal(JSON.parse(String(request.body)).guidance_hash, guidance_hash);
+	await engineAccepts(request);
 });

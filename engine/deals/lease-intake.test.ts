@@ -292,6 +292,122 @@ const saveBody = (document_id: string, extra = {}) => ({
 	...extra,
 });
 
+test("cited lease language and credentialed signers survive replay and save", async () => {
+	const { deal, document, path } = await dealWithFile();
+	const page = [
+		"LEASE",
+		"Lease Date: October 15, 2026",
+		"Commencement Date: 2027-01-01",
+		"Expiration Date: 2036-12-31",
+		"The initial term is ten (10) years.",
+		"Rent is $32.50 per rentable square foot per annum.",
+		"LANDLORD: Example Owner",
+		"By: Jane Roe, Manager",
+		"TENANT: Example Tenant",
+		"By: /s/ Jane Doe, DDS",
+	].join("\n");
+	assert.equal((await extract(path, pdf([page])))[0], 201);
+	const readings = [
+		["executed_on", "2026-10-15", "October 15, 2026"],
+		["term_months", "120", "ten (10) years"],
+		["rent_per_sf_yr", "32.50", "$32.50"],
+		["signature", "tenant", "By: /s/ Jane Doe, DDS"],
+	].map(([field, value, quote = ""]) => {
+		const start = page.indexOf(quote);
+		return {
+			field,
+			value,
+			page: 0,
+			start,
+			end: start + quote.length,
+			method: "structured_extraction",
+		};
+	});
+	const [status, receipt] = await extract(path, structured({ readings }));
+	assert.equal(status, 201);
+	assert.partialDeepStrictEqual(receipt.candidate, {
+		executed: true,
+		savable: true,
+	});
+	assert.partialDeepStrictEqual((await read(path))[1].candidate, {
+		savable: true,
+		terms: {
+			executed_on: { value: "2026-10-15" },
+			term_months: { value: "120" },
+			rent_per_sf_yr: { value: "32.50" },
+		},
+	});
+	await offerFor(deal, 1);
+	const body = saveBody(document, {
+		terms: { ...terms(), rent_per_sf_yr: "32.50" },
+	});
+	assert.equal((await save(partner, `deals/${deal}/leases`, body))[0], 201);
+});
+
+test("placeholder signatures cannot authorize a lease through extraction, replay or save", async () => {
+	const { deal, document, path } = await dealWithFile();
+	const page = [
+		"LEASE",
+		"Effective Date: 2026-10-15",
+		"Commencement Date: 2027-01-01",
+		"Expiration Date: 2036-12-31",
+		"Base rent: $3200 per month",
+		"LANDLORD: Example Owner",
+		"By: TBD",
+		"TENANT: Example Tenant",
+		"By: TBD",
+	].join("\n");
+	const body = pdf([page]);
+	const [status, result] = await extract(path, body);
+	assert.equal(status, 201);
+	assert.partialDeepStrictEqual(result.candidate, {
+		executed: false,
+		savable: false,
+	});
+	const claim = { page: 0, start: 0, end: 5, method: "structured_extraction" };
+	const readings = [
+		{ ...claim, field: "term_months", value: "999" },
+		{
+			...claim,
+			field: "executed_on",
+			value: "2026-10-15",
+			start: page.indexOf("2026"),
+			end: page.indexOf("2026") + 10,
+		},
+		...["landlord", "tenant"].map((value) => ({
+			...claim,
+			field: "signature",
+			value,
+			start: page.indexOf(value.toUpperCase()),
+			end: page.indexOf("TBD", page.indexOf(value.toUpperCase())) + 3,
+		})),
+	];
+	const [attempt, receipt] = await extract(path, structured({ readings }));
+	assert.equal(attempt, 201);
+	assert.partialDeepStrictEqual(receipt.candidate, {
+		executed: false,
+		savable: false,
+	});
+	assert.deepEqual((await extract(path, body))[1].candidate, receipt.candidate);
+	const [, response] = await read(path);
+	assert.partialDeepStrictEqual(response, {
+		candidate: {
+			executed: false,
+			savable: false,
+			terms: {
+				executed_on: { status: "missing" },
+				term_months: { status: "missing" },
+				rent_per_sf_yr: { status: "missing" },
+			},
+		},
+	});
+	await refusal(
+		save(partner, `deals/${deal}/leases`, saveBody(document)),
+		422,
+		"document_not_executed",
+	);
+});
+
 async function offerFor(
 	deal: string,
 	round: number,

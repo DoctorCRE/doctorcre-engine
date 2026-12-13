@@ -62,7 +62,8 @@ for (const theme of ['light', 'dark']) test(`Leads mobile keeps stage context an
     await page.keyboard.press('Escape');
     await expect(stage).toBeHidden();
   };
-  await expect(rows).toHaveCount(47);
+  await expect(rows).toHaveCount(9);
+  await expect(page.getByRole('button', { name: 'Show all 43 New leads', exact: true })).toBeVisible();
   await expect(page.locator('#filterSummary')).toHaveText('47 matching leads');
   await expect(page.locator('#leadCount')).toHaveText('47 leads');
   await chooseStage('new');

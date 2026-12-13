@@ -28,7 +28,10 @@ import {
 	docChoice,
 } from "../engine/doc-models.ts";
 import {
+	correctableDocAnswerErrors,
+	docHistoryLimit,
 	docLinkPromptBoundary,
+	docOpinionPrompt,
 	macDocPrompt,
 	withDocPublication,
 } from "../engine/doc-prompt.ts";
@@ -102,7 +105,7 @@ export function configuredBackends(config: Config): RegisteredBackend[] {
 
 const turnHistory = z
 	.array(z.object({ question: z.string(), answer: z.json() }))
-	.max(12);
+	.max(docHistoryLimit);
 const projectedState = {
 	working_state: z.json().nullable(),
 	stale_refs: z.array(z.string()),
@@ -127,6 +130,10 @@ const turnDispatch = z.discriminatedUnion("mode", [
 const turnClaim = z
 	.object({
 		kind: z.literal("turn"),
+		read_only: z.literal(true).optional(),
+		calendar: z
+			.object({ asked_on: z.iso.date(), today: z.iso.date() })
+			.optional(),
 		claim_id: z.uuid(),
 		claim_until: z.iso.datetime({ offset: true }),
 		run_with: docChoice.optional(),
@@ -179,6 +186,7 @@ const claimSchema = z.union([turnClaim, judgmentClaimSchema, childClaim]);
 function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 	const current = {
 		turn: claim.turn,
+		calendar: claim.calendar,
 		preferences: claim.preference_details,
 		...(claim.task_guidance && { task_guidance: claim.task_guidance }),
 		...(claim.standing_guidance?.length && {
@@ -186,25 +194,16 @@ function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 		}),
 	};
 	if (!claim.mode) return { ...current, history: claim.history };
-	if (claim.mode === "fresh")
-		return {
-			...current,
-			history: claim.history,
-			working_state: claim.working_state,
-			stale_refs: claim.stale_refs,
-		};
-	return cold
-		? {
-				...current,
-				history: claim.fallback_history,
-				working_state: claim.working_state,
-				stale_refs: claim.stale_refs,
-			}
-		: {
-				...current,
-				delta_turns: claim.delta_turns,
-				working_state: claim.working_state,
-			};
+	return {
+		...current,
+		working_state: claim.working_state,
+		stale_refs: claim.stale_refs,
+		...(claim.mode === "fresh"
+			? { history: claim.history }
+			: cold
+				? { history: claim.fallback_history }
+				: { delta_turns: claim.delta_turns }),
+	};
 }
 
 type ReadinessCheck = {
@@ -221,21 +220,13 @@ const retryRequestAfter = 2_000;
 const pingEvery = 30_000;
 const allowMailTools = false;
 const turnRefusal = z.union([
-	z.object({
+	z.strictObject({
 		status: z.literal(422),
 		fields: z.array(z.string().regex(/^visuals(?:\.\w+)*$/)).min(1),
 	}),
 	z.looseObject({
 		status: z.literal(422),
-		error: z.enum([
-			"unread_knowledge_citation",
-			"mandatory_rules_unread",
-			"mandatory_advisory_rules_unread",
-			"dated_snapshot_requires_caveat",
-			"template_required",
-			"template_variant_undecided",
-			"follow_up_requires_read",
-		]),
+		error: z.enum(correctableDocAnswerErrors),
 	}),
 ]);
 const probePrompt =
@@ -261,6 +252,7 @@ function chatTask(
 	input: string,
 	prompt: string,
 	diagrams?: DiagramTool,
+	readOnly = false,
 ): ModelTask {
 	return {
 		input,
@@ -271,7 +263,7 @@ function chatTask(
 			claimId,
 			credential: config.credential,
 			...(diagrams && { diagrams }),
-			...(config.local_folder && { localFiling: true }),
+			...(!readOnly && config.local_folder && { localFiling: true }),
 		},
 	};
 }
@@ -1287,7 +1279,8 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		)
 			return "more";
 		if (signal?.aborted) return "empty";
-		const diagrams = chat
+		const local = chat && !claim.read_only;
+		const diagrams = local
 			? await claimDiagrams(runtime.diagrams, claim.claim_id)
 			: undefined;
 		if (signal?.aborted) return "empty";
@@ -1300,7 +1293,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const heartbeat = setInterval(async () => {
 			if (chat || allowMailTools || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
-			if (chat) void fileLocal(claim.claim_id);
+			if (local) void fileLocal(claim.claim_id);
 		}, 10_000);
 		let turnInput = chat ? chatInput(claim) : undefined;
 		const progress = chat
@@ -1312,8 +1305,12 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						config,
 						claim.claim_id,
 						JSON.stringify(turnInput),
-						withDocPublication(macDocPrompt, claim.ontology_publication),
+						withDocPublication(
+							claim.read_only ? docOpinionPrompt : macDocPrompt,
+							claim.ontology_publication,
+						),
 						diagrams,
+						claim.read_only,
 					),
 					remainingTime,
 					...(progress && {
@@ -1371,7 +1368,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		};
 		try {
 			let outcome = await execute();
-			if (chat && released && runtime.localWriter) {
+			if (local && released && runtime.localWriter) {
 				while (
 					remainingTime() > 0 &&
 					!progress?.signal.aborted &&
@@ -1427,6 +1424,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						!signal?.aborted
 					) {
 						retriedCorrection = true;
+						progress?.onProgress("");
 						const id = outcome.nativeSessionId;
 						const correction = {
 							instruction: id
@@ -1508,6 +1506,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					const remaining = remainingTime();
 					if (refusal && remaining > 0) {
 						retriedCorrection = true;
+						progress?.onProgress("");
 						const { status: _status, ...details } = refusal;
 						const correction = { ...details, answer: outcome.answer };
 						const nativeSession = outcome.nativeSessionId;

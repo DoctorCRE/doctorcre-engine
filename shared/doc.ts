@@ -116,6 +116,25 @@ export type DocWorkflow = {
 
 export type DocWorkflowList = { workflows: DocWorkflow[] };
 
+export type DocTemplateReview = {
+	deal_id: string;
+	required: {
+		kind: "email" | "document";
+		key: string;
+		name: string;
+		concept: string;
+	}[];
+	email: {
+		key: string;
+		name: string;
+		event: string | null;
+		recipients: string[];
+		copies: string[];
+		variant: string[];
+	} | null;
+	questions: string[];
+};
+
 export type DocPreference = {
 	key: string;
 	label: string;
@@ -149,7 +168,7 @@ export type DocActionPreference =
 export type DocLinkCredential = { credential: string };
 
 // Versions through 5 were reported as the prompt boundary.
-export const docLinkProtocolVersion = 7;
+export const docLinkProtocolVersion = 8;
 export type DocLinkProtocol = { installed: number | null; expected: number };
 
 export const docLinkUpdateRequiredReason = "Update Doc on this Mac";

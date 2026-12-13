@@ -10,7 +10,7 @@ Keep the question, answer and composer available as the partner reads the conver
 
 Three regions sit under one header row. The 280px chats rail, the conversation on a 720px reading measure, and the context rail each scroll independently. The context rail shows the linked record and any lead jobs. Close it from the header. A wide table in an answer or visual scrolls sideways to keep words whole.
 
-The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened. On a computer a chat about a record shows its topic first, up to two lines beside its time, with the record's name on a quiet line below. Any other name takes up to two lines.
+The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened. On a computer each chat name takes one line beside its time and ends in an ellipsis when it runs long; a chat about a record shows its topic first with the record's name on a quiet line below. The open chat sits on a quiet fill with a heavier name and no ring; keyboard focus keeps its orange ring (owner, 2026-12-12). On a computer the actions button rests in quiet ink and brightens when the pointer is over the row; on a phone it shows on every chat.
 
 Typing or pasting outside a field goes into the composer, and `/` focuses it. Inside the composer, type `/` to find an approved quick action. Use the arrow keys to move, Enter or Tab to choose, and Escape to close. The action stays in a removable chip while the partner drafts. Use @ to pick the deal or lead when the action needs one. A file pasted there waits with the question; only the filing control files a document on a record. ⌘/Ctrl+Shift+O starts a new chat and ⌘/Ctrl+Shift+S moves between the chats and the composer; the buttons' tooltips name these keys.
 
@@ -18,11 +18,15 @@ Typing or pasting outside a field goes into the composer, and `/` focuses it. In
 
 One column: the chats open as a drawer from the top bar, and the composer sits above the bottom menu. The heading shows the topic first and the shared client or deal name below it, and the drawer shows every chat's whole name. Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
-Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
+Each lead job keeps its actions on one row: **Answer**, **View result** or **Details**, then **Open lead** and **Cancel**. Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
 
 ## A new chat
 
 Start with the partner's question and the exact active record when one was intentionally selected. Show the linked record as a tag in the composer. Send turns orange only once the composer holds text. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
+
+The slash menu lists actions for the current record type first. Approved guidance without a shortcut opens a review with a link to that revision in Knowledge. When a shortcut needs a specific message, vendor or different chat, the review explains where to continue. Selecting guidance alone leaves the rest of the question in place and sends nothing.
+
+After the partner chooses a deal for follow-up or a requirement email, show applicable template requirements, the event to confirm, recipient and copy roles, and any missing facts or wording choices. Use the signed-in deal for review. Reading these suggestions never saves a draft, completes a task or authorizes delivery.
 
 An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question the hint names the slash shortcut when quick actions are available. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
 
@@ -79,3 +83,7 @@ Represent the work and its evidence, with no raw model activity log or unrelated
 ## Choose who answers, watch it arrive, see it drawn
 
 Use the partner's selected plan on their connected Mac first. Backup is for eligible waiting work and is disclosed when it supplies the answer. Stop applies to the exact running turn. A second opinion remains a separate explicit request and leaves the ordinary chat available. Use sourced visual answers when they explain more clearly than prose alone. [Doc backup](../new-database.md#doc-backup), [Doc harness](../doc-harness/README.md)
+
+### Report an answer problem
+
+In your own chat, select **Flag mistake** beside Doc’s answer, choose the problem and select **Download report**. Pass the file to the Studio coordinator for private review. It contains the category, a version and a code derived from the turn and category for recognizing duplicates. It excludes chat text, evidence, and raw record IDs. Shared copies have no report control. Downloading a report leaves the answer and all business records unchanged.
