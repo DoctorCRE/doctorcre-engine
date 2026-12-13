@@ -124,7 +124,7 @@ test('Leads counts the full visits payload when the read is aborted after header
 
 test('Home timing covers root Home', () => { assert.equal(screens.find(screen => screen.id === 'home').route, '/'); });
 test('Home performance card opening survives calendar, month and Chicago DST boundaries', async t => {
-  const { applyPhoneProfile, seedPerformanceScreen } = await import('../scripts/performance-scenarios.mjs');
+  const { seedPerformanceScreen } = await import('../scripts/performance-scenarios.mjs');
   const outDir = await temporaryDirectory('doctorcre-home-clock-');
   t.after(() => rm(outDir, { recursive: true, force: true }));
   await buildArtifact({ root: fileURLToPath(new URL('../', import.meta.url)), outDir });
