@@ -186,7 +186,7 @@ test("multi-select stage chips filter rows and the vendor pane shows labeled act
   const panel = page.locator("#recordPanel");
   await panel.locator("#recordTitle").waitFor();
 
-  assert.equal(await panel.locator("#recordTabs").isVisible(), false, "Details/Doc toggle is hidden on Vendors");
+  assert.equal(await panel.getByRole("group", { name: "Record view" }).count(), 0);
   const band = panel.locator(".v2-pane-band");
   const bandText = ((await band.textContent()) ?? "").replace(/\s+/g, " ").trim();
   for (const label of ["Open", "Actions", "Quick add"]) {
@@ -194,7 +194,7 @@ test("multi-select stage chips filter rows and the vendor pane shows labeled act
     assert.equal(await band.getByText(label, { exact: false }).first().isVisible(), true, `${label} is visible`);
   }
 
-  const question = panel.locator("#vendorAskDocQuestion");
+  const question = panel.getByRole("textbox", { name: /Question for Doc about/ });
   await question.waitFor();
   const initialPrompt = await question.inputValue();
   assert.ok(initialPrompt.includes(vendor.name), `inline Ask Doc prompt names ${vendor.name}: ${initialPrompt}`);

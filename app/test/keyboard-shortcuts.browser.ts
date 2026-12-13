@@ -215,6 +215,7 @@ for (const width of [390, 1440])
         "g then vGo to Vendors",
         "/Search this page, or open the quick switcher",
         "NQuick add",
+        "Alt + JAsk Doc about this page",
         "?Show keyboard shortcuts",
         "⌘/Ctrl + KOpen search",
         "⌘/Ctrl + Shift + TReopen last record",

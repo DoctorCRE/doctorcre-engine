@@ -2,6 +2,18 @@
 
 Ask Doc is a private place to work with deal, lead and client records, the partner's own mailbox and attached evidence. The partner chooses when to send, share or confirm a business effect. Show enough provenance to let them assess the answer. [Doc conversations and turns](../new-database.md#doc-conversations-and-turns)
 
+## Working beside a record
+
+In the signed-in workspace, choose **Ask Doc** or press **Alt+J** outside a field. Doc opens beside the work on a computer and in a sheet on a phone. If a dialog is already open, Doc opens above it. Closing Doc or pressing Escape returns to the work with its edits intact. **Open full Ask Doc** expands the conversation. Opening a link in a new tab still reaches the full page.
+
+An empty chat follows the current selection. Doc uses the exact deal, lead, client or email the partner selected in authorized data. A page with no selection offers starting questions about that page. An automatically displayed first row does not count as a selection. For work without an exact record link, such as a radar signal or a post, the relevant detail goes into the editable question. An ordinary vendor question never starts outreach.
+
+Suggestions reflect the work in view, including overdue steps, new inquiries, contact restrictions and payment reminders. Choosing one fills the question. The partner reviews it before sending. A page-level chat also surfaces a recent conversation that needs review or has an unread answer when available. On a record, Doc can offer the recent chat started for that record on this device.
+
+A draft or conversation keeps its original context when the selection changes. Use **Ask about** to switch to the new selection. **Recent chats** opens the chat list in the panel. When Doc finishes while the panel is closed on the same page, the navigation shows a quiet dot and the answer stays unread until opened. The same review and confirmation controls apply in both layouts.
+
+## Full page
+
 The page stays fixed while the conversation and chat list scroll independently. A chat opens at its latest turn. Turns label the speakers You and Doc. Each speaker line stays at the top while its words scroll under it. Doc writes plain text on the sheet. The partner's questions sit on a soft fill, with no bubbles or avatars. On a computer the header's right side, over the conversation, holds the source context, model choice and applicable lead-job and sharing actions.
 
 ## On a computer
