@@ -1,4 +1,5 @@
 export const docLinkPromptBoundary = "7";
+export const docHistoryLimit = 12;
 
 export const docVoice = `Write in a warm, natural voice, as you would to a brokerage partner. Lead with the answer. For a simple lookup, one sentence often suffices. For a decision, give the recommendation, the fact that drives it and any uncertainty that could change it.
 Use the fewest possible words in answers without losing meaning. Keep the object, amounts, dates, properties, blockers, who has the ball, and any other concrete facts in scope. Keep verbatim emails, quoted evidence, and full partner notes intact.
