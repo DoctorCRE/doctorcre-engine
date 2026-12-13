@@ -6,39 +6,25 @@ import {
 	type DraftFile,
 	type SavedVersion,
 } from "./contract-comparison.ts";
-import type { GroundedEvidence } from "./lease-candidate.ts";
+import { groundLeaseReadings, leaseReadingsOf } from "./lease-candidate.ts";
 
-type Reading = GroundedEvidence["readings"][number];
-const read = (
-	field: Reading["field"],
-	value: string,
-	page: number,
-	option_number?: number,
-): Reading => ({
-	field,
-	value,
-	page,
-	start: 0,
-	end: 10,
-	method: "pdf_text",
-	...(option_number === undefined ? {} : { option_number }),
-});
-
+// Every reading goes through the real reader and grounding on the page text it cites.
 const file = (
 	coverage: DraftFile["coverage"],
-	readings: Reading[] = [],
-	problems: string[] = [],
+	pages: string[] = [],
+	evidence: DraftFile["evidence"] = [
+		groundLeaseReadings(pages, leaseReadingsOf(pages)),
+	],
 ): DraftFile => ({
 	id: "draft",
 	name: "Example lease redline",
 	version: 2,
 	sha256: "a".repeat(64),
 	coverage,
-	evidence:
-		coverage === "complete" || coverage === "partial"
-			? [{ readings, problems }]
-			: [],
+	pages,
+	evidence,
 });
+const blank = "Intentionally left blank.";
 
 const priorVersion: SavedVersion = {
 	version: 1,
@@ -79,17 +65,22 @@ const offer = {
 		"Tenant may assign to an affiliate. Exclusive dental use in the center.",
 };
 
+const redline = [
+	"LEASE AGREEMENT\nCommencement Date: 2027-01-01",
+	blank,
+	"Base rent: $32.00 per square foot per year",
+	blank,
+	blank,
+	blank,
+	"Option 1 kind: renewal\nOption 1 notice date: 2031-03-31",
+];
+
 test("a readable redline is compared with the accepted offer and the prior version with page citations", () => {
 	const review = compareContract(
 		facts({
 			offer,
 			versions: [priorVersion],
-			file: file("complete", [
-				read("rent_per_sf_yr", "32.00", 2),
-				read("commencement_on", "2027-01-01", 1),
-				read("option_kind", "renewal", 6, 1),
-				read("option_notice_on", "2031-03-31", 6, 1),
-			]),
+			file: file("complete", redline),
 		}),
 	);
 	assert.ok(review);
@@ -135,6 +126,12 @@ test("a readable redline is compared with the accepted offer and the prior versi
 			},
 		],
 	);
+	assert.ok(
+		review.questions.includes(
+			"Option 1 terms: Lease version 1, option 1: Five years at market. Does the draft carry this?",
+		),
+		"an option term the pages never state stays open",
+	);
 	assert.partialDeepStrictEqual(
 		review.findings.find(({ clause }) => clause === "expiration"),
 		{
@@ -143,6 +140,14 @@ test("a readable redline is compared with the accepted offer and the prior versi
 			draft_citation:
 				"Example lease redline version 2: Not found in readable pages",
 		},
+	);
+	assert.deepEqual(
+		review.findings
+			.filter(({ kind }) => kind === "omission")
+			.map(({ clause }) => clause)
+			.sort(),
+		["assignment", "exclusivity", "expiration", "guaranty"],
+		"only clauses no readable page mentions are missing",
 	);
 	assert.equal(
 		review.findings.some(({ clause }) => clause === "commencement"),
@@ -158,11 +163,140 @@ test("a readable redline is compared with the accepted offer and the prior versi
 			"Improvement allowance: Accepted offer round 2: $40.00 per sq ft. Does the draft carry this?",
 		),
 	);
-	assert.ok(
-		review.questions.includes(
-			'Guaranty: Lease version 1: "Guaranty capped at 12 months of base rent." Does the draft carry this?',
-		),
+});
+
+test("terms written in sentences the reader cannot parse stay open questions, never omissions", () => {
+	const pages = [
+		"Tenant shall pay base rent of $30.00 per square foot per year. The initial term is 60 months.",
+	];
+	const agreed = facts({
+		offer: {
+			round: 1,
+			terms: { rent_per_sf_yr: "30.00", term_months: "60" },
+			other_terms: null,
+		},
+	});
+	for (const coverage of ["complete", "unknown"] as const) {
+		const review = compareContract({
+			...agreed,
+			file: file(coverage, pages),
+		});
+		assert.ok(review);
+		assert.deepEqual(review.findings, [], coverage);
+		assert.deepEqual(review.questions, [
+			"Base rent: Accepted offer round 1: $30.00 per sq ft per year. Does the draft carry this?",
+			"Lease term: Accepted offer round 1: 60 months. Does the draft carry this?",
+		]);
+	}
+	const unknown = compareContract({
+		...agreed,
+		file: file("unknown", [blank]),
+	});
+	assert.equal(
+		unknown?.findings.some(({ kind }) => kind === "omission"),
+		false,
+		"pages of unknown coverage may not all have been read",
 	);
+});
+
+test("a rejected reading is flagged unreadable instead of read as empty", () => {
+	const review = compareContract(
+		facts({
+			offer: {
+				round: 1,
+				terms: { rent_per_sf_yr: "30.00" },
+				other_terms: "Tenant may assign to an affiliate.",
+			},
+			file: file("complete", [blank], null),
+		}),
+	);
+	assert.ok(review);
+	assert.deepEqual(review.unreadable_documents, [
+		{
+			id: "draft",
+			name: "Example lease redline",
+			version: 2,
+			coverage: "complete",
+			reason: "its reading could not be used",
+		},
+	]);
+	assert.deepEqual(
+		review.findings.map(({ clause, kind }) => [clause, kind]),
+		[
+			["rent", "unreadable"],
+			["assignment", "unreadable"],
+		],
+	);
+});
+
+test("clause wording on readable lease and purchase pages is compared with its page", () => {
+	const lease = compareContract(
+		facts({
+			offer: {
+				round: 1,
+				terms: { commencement_days_after_delivery: "30" },
+				other_terms: "Personal guaranty capped at 6 months of base rent.",
+			},
+			file: file("complete", [
+				"LEASE AGREEMENT\nRent commencement: 60 days after delivery",
+				"Guaranty: Unlimited",
+			]),
+		}),
+	);
+	assert.ok(lease);
+	assert.deepEqual(lease.findings, [
+		{
+			clause: "guaranty",
+			kind: "change",
+			impact: "high",
+			summary: "Guaranty differs from accepted offer round 1.",
+			page: 2,
+			agreed_citation:
+				'Accepted offer round 1: "Personal guaranty capped at 6 months of base rent."',
+			draft_citation:
+				'Example lease redline version 2, page 2: "Guaranty: Unlimited"',
+		},
+	]);
+	assert.deepEqual(lease.questions.slice(1), [
+		"Commencement after delivery: Accepted offer round 1: 30 days after delivery. Does the draft carry this?",
+	]);
+
+	const purchase = compareContract(
+		facts({
+			offer: {
+				round: 3,
+				terms: {},
+				other_terms:
+					"Buyer may assign to an affiliate before closing. Personal guaranty capped at 6 months of base rent.",
+			},
+			file: {
+				...file("complete", [
+					"PURCHASE AGREEMENT\nAssignment: Buyer may not assign this agreement.",
+					"Guaranty: Unlimited",
+				]),
+				name: "Example purchase agreement",
+				version: 1,
+			},
+		}),
+	);
+	assert.partialDeepStrictEqual(purchase?.findings, [
+		{
+			clause: "guaranty",
+			kind: "change",
+			page: 2,
+			draft_citation:
+				'Example purchase agreement version 1, page 2: "Guaranty: Unlimited"',
+		},
+		{
+			clause: "assignment",
+			kind: "change",
+			page: 1,
+			agreed_citation:
+				'Accepted offer round 3: "Buyer may assign to an affiliate before closing."',
+			draft_citation:
+				'Example purchase agreement version 1, page 1: "Assignment: Buyer may not assign this agreement."',
+		},
+	]);
 });
 
 test("a saved draft version cites its own record for allowance, guaranty and option changes", () => {
@@ -181,7 +315,10 @@ test("a saved draft version cites its own record for allowance, guaranty and opt
 		facts({
 			offer,
 			versions: [saved, priorVersion],
-			file: file("complete", [read("rent_per_sf_yr", "30.00", 2)]),
+			file: file("complete", [
+				"LEASE AGREEMENT",
+				"Base rent: $30.00 per square foot per year",
+			]),
 		}),
 	);
 	assert.ok(review);
@@ -220,17 +357,6 @@ test("a saved draft version cites its own record for allowance, guaranty and opt
 				"Example lease redline version 2: Not found in readable pages",
 		},
 	);
-	assert.partialDeepStrictEqual(
-		review.findings.filter(({ clause }) => clause === "assignment"),
-		[
-			{
-				kind: "omission",
-				agreed_citation:
-					'Accepted offer round 2: "Tenant may assign to an affiliate."',
-				draft_citation: "Lease version 2: No assignment terms recorded",
-			},
-		],
-	);
 	assert.equal(
 		review.findings.some(({ clause }) => clause === "rent"),
 		false,
@@ -241,6 +367,53 @@ test("a saved draft version cites its own record for allowance, guaranty and opt
 		impacts,
 		impacts.toSorted((a, b) => a - b),
 	);
+});
+
+test("terms lease intake cannot save stay open questions on a saved version", () => {
+	const saved: SavedVersion = {
+		version: 1,
+		document_id: "draft",
+		terms: {
+			rent_per_sf_yr: "30.00",
+			ti_per_sf: null,
+			free_rent_months: null,
+			escalation_pct: null,
+			expiration_on: "2032-01-31",
+		},
+		other_terms: null,
+		options: [],
+	};
+	const agreed = facts({
+		offer: {
+			round: 1,
+			terms: {
+				rent_per_sf_yr: "30.00",
+				ti_per_sf: "40.00",
+				free_rent_months: "3.0",
+				escalation_pct: "3.00",
+			},
+			other_terms: "Tenant may assign to an affiliate.",
+		},
+		versions: [saved],
+	});
+	const pages = [
+		"LEASE AGREEMENT\nBase rent: $30.00 per square foot per year\nTenant may assign to an affiliate.",
+	];
+	for (const draftFile of [null, file("complete", pages)]) {
+		const review = compareContract({ ...agreed, file: draftFile });
+		assert.ok(review);
+		assert.deepEqual(review.findings, []);
+		assert.deepEqual(review.questions, [
+			"Improvement allowance: Accepted offer round 1: $40.00 per sq ft. Does the draft carry this?",
+			"Free rent: Accepted offer round 1: 3 months. Does the draft carry this?",
+			"Annual increase: Accepted offer round 1: 3% a year. Does the draft carry this?",
+			...(draftFile
+				? []
+				: [
+						'Assignment terms: Accepted offer round 1: "Tenant may assign to an affiliate." Does the draft carry this?',
+					]),
+		]);
+	}
 });
 
 for (const coverage of ["no_text", "partial", "unavailable", null] as const) {
@@ -276,7 +449,7 @@ for (const coverage of ["no_text", "partial", "unavailable", null] as const) {
 	});
 }
 
-test("saved values, unrecorded terms and drafted options are never misreported", () => {
+test("saved values and unrecorded terms are never misreported", () => {
 	const review = compareContract(
 		facts({
 			offer: {
@@ -293,9 +466,9 @@ test("saved values, unrecorded terms and drafted options are never misreported",
 					options: [],
 				},
 			],
-			file: file("complete", [
-				read("rent_per_sf_yr", "32.00", 2),
-				read("option_kind", "renewal", 4, 1),
+			file: file("unknown", [
+				"Base rent: $32.00 per square foot per year",
+				"Option 1 kind: renewal",
 			]),
 		}),
 	);
@@ -317,6 +490,18 @@ test("saved values, unrecorded terms and drafted options are never misreported",
 });
 
 test("a rejected reading cannot prove its field absent", () => {
+	const pages = ["Monthly payment: $2,500"];
+	const evidence = groundLeaseReadings(pages, [
+		{
+			field: "rent_per_sf_yr",
+			value: "30.00",
+			page: 0,
+			start: 17,
+			end: 23,
+			method: "structured_extraction",
+		},
+	]);
+	assert.deepEqual(evidence.problems, ["rent_per_sf_yr_invalid"]);
 	const review = compareContract(
 		facts({
 			offer: {
@@ -324,7 +509,7 @@ test("a rejected reading cannot prove its field absent", () => {
 				terms: { rent_per_sf_yr: "30.00" },
 				other_terms: null,
 			},
-			file: file("complete", [], ["rent_per_sf_yr_invalid"]),
+			file: file("complete", pages, [evidence]),
 		}),
 	);
 	assert.ok(review);
@@ -334,42 +519,66 @@ test("a rejected reading cannot prove its field absent", () => {
 	]);
 });
 
-test("a purchase contract is checked against the accepted round without inventing absent clauses", () => {
-	const purchase = facts({
-		offer: {
-			round: 3,
-			terms: {},
-			other_terms: "Buyer may assign to an affiliate before closing.",
-		},
-		file: {
-			...file("complete"),
-			name: "Example purchase agreement",
-			version: 1,
-		},
-	});
-	const review = compareContract(purchase);
-	assert.ok(review);
-	assert.deepEqual(review.findings, []);
-	assert.deepEqual(review.questions, [
-		'Assignment terms: Accepted offer round 3: "Buyer may assign to an affiliate before closing." Does the draft carry this?',
-	]);
-	const scanned = compareContract({
-		...purchase,
-		file: {
-			...file("partial"),
-			name: "Example purchase agreement",
-			version: 1,
-		},
-	});
-	assert.partialDeepStrictEqual(scanned?.findings, [
+test("a promised option is matched by kind, unverified notice stays open and each change cites its own page", () => {
+	const renewal = (pages: string[]) =>
+		compareContract(
+			facts({
+				offer: {
+					round: 1,
+					terms: {},
+					other_terms: "Tenant has one renewal option.",
+				},
+				file: file("complete", pages),
+			}),
+		);
+	assert.deepEqual(renewal(["Option 1 kind: expansion"])?.findings, [
 		{
-			clause: "assignment",
-			kind: "unreadable",
-			draft_citation:
-				"Example purchase agreement version 1: Unreadable scan (some pages have no readable text)",
+			clause: "options",
+			kind: "change",
+			impact: "high",
+			summary: "Options differs from accepted offer round 1.",
+			page: 1,
+			agreed_citation:
+				'Accepted offer round 1: "Tenant has one renewal option."',
+			draft_citation: "Example lease redline version 2, page 1: expansion",
 		},
 	]);
-	assert.equal(compareContract({ ...purchase, offer: null }), undefined);
+	assert.equal(renewal(["Option 1 kind: renewal"]), undefined);
+
+	const prior = (pages: string[]) =>
+		compareContract(
+			facts({ versions: [priorVersion], file: file("complete", pages) }),
+		);
+	const kept = prior(["Option 1 kind: renewal"]);
+	assert.equal(
+		kept?.findings.some(({ clause }) => clause === "options"),
+		false,
+	);
+	assert.ok(
+		kept?.questions.includes(
+			"Option 1 notice date and terms: Lease version 1, option 1: notice by 2031-06-30, Five years at market. Does the draft carry this?",
+		),
+	);
+	const changed = prior([
+		"Option 1 kind: expansion",
+		"Option 1 notice date: 2031-06-30",
+	]);
+	assert.partialDeepStrictEqual(
+		changed?.findings.filter(({ clause }) => clause === "options"),
+		[
+			{
+				kind: "change",
+				page: 1,
+				draft_citation:
+					"Example lease redline version 2, page 1: expansion, notice by 2031-06-30",
+			},
+		],
+	);
+	assert.equal(
+		changed?.questions.some((line) => line.startsWith("Option 1 terms")),
+		false,
+		"a different kind of option is a change, not an unverified one",
+	);
 });
 
 test("the counsel note names the deal attorney, cites both versions and sends nothing", () => {
@@ -377,7 +586,7 @@ test("the counsel note names the deal attorney, cites both versions and sends no
 		facts({
 			attorneys: [{ name: "Example Counsel", email: "counsel@example.test" }],
 			offer,
-			file: file("complete", [read("rent_per_sf_yr", "32.00", 2)]),
+			file: file("complete", redline),
 		}),
 	);
 	assert.ok(review);
@@ -419,7 +628,7 @@ test("nothing to compare returns no comparison", () => {
 		compareContract(
 			facts({
 				offer: { round: 1, terms: { rent_per_sf_yr: "30" }, other_terms: null },
-				file: file("complete", [read("rent_per_sf_yr", "30.00", 0)]),
+				file: file("complete", ["Base rent: $30.00 per square foot per year"]),
 			}),
 		),
 		undefined,

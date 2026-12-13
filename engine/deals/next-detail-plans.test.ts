@@ -9,6 +9,8 @@ import type { DB } from "../next-database.d.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
+import { groundLeaseReadings, leaseReadingsOf } from "./lease-candidate.ts";
+import { storedEvidence } from "./lease-projection.ts";
 import { readFlaggedBoardDeals, readNextBoard } from "./next-board.ts";
 import {
 	nextDealDetailQuery,
@@ -847,22 +849,7 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 	const accepted = randomUUID();
 	const purchase = randomUUID();
 	const contract = randomUUID();
-	const grounded = (readings: object[]) =>
-		JSON.stringify({ v: 1, readings, problems: [] });
-	const reading = (
-		field: string,
-		value: string,
-		page: number,
-		option?: number,
-	) => ({
-		field,
-		value,
-		page,
-		start: 0,
-		end: 10,
-		method: "pdf_text",
-		...(option === undefined ? {} : { option_number: option }),
-	});
+	const otherProperty = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into role (slug,label) values ('attorney','Attorney') on conflict do nothing;
 		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
@@ -887,17 +874,18 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 			('${redline}','Example lease redline','example/lease-2','${dealId}','lease',2,'${signed}','application/pdf',repeat('d',64),12),
 			('${contract}','Example purchase agreement','example/purchase','${purchase}','other',1,null,'application/pdf',repeat('e',64),12);
 		insert into lease (id, party_id, property_id, deal_id) values ('${leaseId}', '${client}', '${property}', '${dealId}');
-		with v as (insert into lease_version (lease_id,version,document_id,expiration_on,rent_per_sf_yr,ti_per_sf,other_terms)
-			values ('${leaseId}',1,'${signed}','2032-01-31',30.00,40.00,'Personal guaranty capped at 12 months of base rent.')
+		with v as (insert into lease_version (lease_id,version,offer_id,document_id,expiration_on,rent_per_sf_yr,ti_per_sf,other_terms)
+			values ('${leaseId}',1,'${accepted}','${signed}','2032-01-31',30.00,40.00,'Personal guaranty capped at 12 months of base rent.')
 			returning id)
 		insert into lease_option (lease_version_id,number,kind,notice_on,terms)
 			select id, 1, 'renewal', '2031-06-30', 'Five years at market' from v;
 		commit;`);
+	// The stored reading is the real reader's, grounded on the page text it cites.
 	const extract = async (
 		deal: string,
 		document: string,
 		coverage: string,
-		readings: object[] | null,
+		pages: string[],
 		at: string,
 	) => {
 		await db.query("begin; set local engine.job = 'old_system'");
@@ -910,14 +898,16 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 				deal,
 				document,
 				at,
-				coverage === "complete" || coverage === "partial"
-					? "produced"
-					: coverage,
-				coverage === "complete" || coverage === "partial"
-					? ["Example page text"]
-					: [],
+				pages.some((page) => page.trim()) ? "produced" : coverage,
+				pages,
 				coverage,
-				readings && grounded(readings),
+				coverage === "complete" || coverage === "partial"
+					? JSON.stringify(
+							storedEvidence(
+								groundLeaseReadings(pages, leaseReadingsOf(pages)),
+							),
+						)
+					: null,
 				`pdf-${at}`,
 			],
 		);
@@ -933,14 +923,17 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 		assert.ok(!("error" in result));
 		return result.plan.contract_review?.comparison;
 	};
+	const blank = "Intentionally left blank.";
 	await extract(
 		dealId,
 		redline,
 		"complete",
 		[
-			reading("rent_per_sf_yr", "32.00", 2),
-			reading("option_kind", "renewal", 4, 1),
-			reading("option_notice_on", "2031-03-31", 4, 1),
+			"LEASE AGREEMENT\nGuaranty: Unlimited",
+			blank,
+			"Base rent: $32.00 per square foot per year",
+			blank,
+			"Option 1 kind: renewal\nOption 1 notice date: 2031-03-31",
 		],
 		"2026-02-01T12:00Z",
 	);
@@ -994,13 +987,37 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 		readable.transmittal.subject,
 		/^Example Dental Suite: review of Example lease redline version 2$/,
 	);
-	assert.ok(
-		readable.questions.some((line) =>
-			line.startsWith("Guaranty: Accepted offer round 1:"),
-		),
+	assert.partialDeepStrictEqual(
+		readable.findings.find(({ clause }) => clause === "guaranty"),
+		{
+			kind: "change",
+			page: 1,
+			agreed_citation:
+				'Accepted offer round 1: "Personal guaranty capped at 12 months of base rent."',
+			draft_citation:
+				'Example lease redline version 2, page 1: "Guaranty: Unlimited"',
+		},
 	);
 
-	await extract(dealId, redline, "no_text", null, "2026-02-02T12:00Z");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into property (id, address) values ('${otherProperty}', '200 Example Ave');
+		insert into deal_property (deal_id, property_id) values ('${dealId}', '${otherProperty}');
+		update offer set status = 'superseded' where id = '${accepted}';
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status, rent_per_sf_yr)
+		values ('${randomUUID()}', '${dealId}', '${otherProperty}', 2, '${client}', 'client', '2026-02-01T15:00Z', 'accepted', 50.00);
+		commit;`);
+	const linked = await review(dealId);
+	assert.deepEqual(
+		linked?.against,
+		["Accepted offer round 1", "Lease version 1"],
+		"the lease's own round stands over a later round for another property",
+	);
+	assert.equal(
+		linked?.findings.find(({ clause }) => clause === "rent")?.agreed_citation,
+		"Accepted offer round 1: $30.00 per sq ft per year",
+	);
+
+	await extract(dealId, redline, "no_text", [], "2026-02-02T12:00Z");
 	const scanned = await review(dealId);
 	assert.ok(scanned);
 	assert.deepEqual(scanned.unreadable_documents, [
@@ -1025,7 +1042,13 @@ test("a filed redline is compared with the accepted round and the prior lease ve
 		},
 	);
 
-	await extract(purchase, contract, "partial", [], "2026-02-01T12:00Z");
+	await extract(
+		purchase,
+		contract,
+		"partial",
+		["PURCHASE AGREEMENT", ""],
+		"2026-02-01T12:00Z",
+	);
 	const agreement = await review(purchase);
 	assert.ok(agreement);
 	assert.equal(agreement.draft, "Example purchase agreement version 1");

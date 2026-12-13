@@ -312,7 +312,13 @@ export type ContractComparison = {
 		id: string;
 		name: string;
 		version: number;
-		coverage: "partial" | "no_text" | "unavailable" | null;
+		coverage:
+			| "complete"
+			| "partial"
+			| "no_text"
+			| "unavailable"
+			| "unknown"
+			| null;
 		reason: string;
 	}[];
 	questions: string[];

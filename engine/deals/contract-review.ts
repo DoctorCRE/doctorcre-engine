@@ -64,8 +64,9 @@ function reviewDates(
 	);
 }
 
-type FiledDraft = Omit<DraftFile, "coverage" | "evidence"> & {
+type FiledDraft = Omit<DraftFile, "coverage" | "evidence" | "pages"> & {
 	coverage: string | null;
+	pages: string[] | null;
 	pdf_grounded: unknown;
 	structured_grounded: unknown;
 };
@@ -73,15 +74,16 @@ type FiledDraft = Omit<DraftFile, "coverage" | "evidence"> & {
 // Grounded readings stand only when the page-text reading parses; a structured reading needs that base.
 function draftFile(found: FiledDraft | null): DraftFile | null {
 	if (!found) return null;
-	const { pdf_grounded, structured_grounded, coverage, ...file } = found;
+	const { pdf_grounded, structured_grounded, coverage, pages, ...file } = found;
 	const pdf = groundedEvidence.safeParse(pdf_grounded);
 	const structured = groundedEvidence.safeParse(structured_grounded);
 	return {
 		...file,
 		coverage: extractionCoverage.nullable().catch(null).parse(coverage),
+		pages: pages ?? [],
 		evidence: pdf.success
 			? [pdf.data, ...(structured.success ? [structured.data] : [])]
-			: [],
+			: null,
 	};
 }
 
@@ -135,8 +137,11 @@ export async function readContractReview(
 			(select jsonb_build_object('round',o.round,'other_terms',o.other_terms,'terms',jsonb_build_object(
 				'rent_per_sf_yr',o.rent_per_sf_yr::text,'nnn_per_sf_yr',o.nnn_per_sf_yr::text,'term_months',o.term_months::text,
 				'ti_per_sf',o.ti_per_sf::text,'free_rent_months',o.free_rent_months::text,'escalation_pct',o.escalation_pct::text,
-				'commencement_on',o.commencement_on::text))
-				from offer o where o.deal_id=d.id and o.status='accepted') as offer,
+				'commencement_on',o.commencement_on::text,
+				'commencement_days_after_delivery',o.commencement_days_after_delivery::text))
+				from offer o left join current_lease c on c.deal_id=d.id
+				where o.deal_id=d.id and case when c.offer_id is not null then o.id=c.offer_id
+					else o.status='accepted' and o.property_id=coalesce(c.property_id,o.property_id) end) as offer,
 			(select coalesce(jsonb_agg(jsonb_build_object('version',v.version,'document_id',v.document_id,
 				'other_terms',v.other_terms,'terms',jsonb_build_object(
 					'rent_per_sf_yr',v.rent_per_sf_yr::text,'nnn_per_sf_yr',v.nnn_per_sf_yr::text,'term_months',v.term_months::text,
@@ -150,13 +155,14 @@ export async function readContractReview(
 				from current_lease c join lease_version v on v.lease_id=c.lease_id and v.version>=c.version-1
 				where d.kind='lease' and c.deal_id=d.id) as versions,
 			(select jsonb_build_object('id',f.id,'name',f.name,'version',f.version,'sha256',f.sha256,
-				'coverage',p.coverage,'pdf_grounded',p.pdf_grounded,'structured_grounded',p.structured_grounded)
+				'coverage',p.coverage,'pages',e.pages,'pdf_grounded',p.pdf_grounded,'structured_grounded',p.structured_grounded)
 				from (select f.id,f.deal_id,f.name,f.version,f.sha256 from document f
 					where f.deal_id=d.id and f.content_type='application/pdf'
 					and f.kind = any(case when d.kind='lease' then array['lease','amendment'] else array['lease','amendment','other'] end)
 					and not exists(select from document successor where successor.supersedes_id=f.id)
 					order by f.created_at desc,f.id desc limit 1) f
-				left join lease_projection p on p.deal_id=f.deal_id and p.document_id=f.id) as draft,
+				left join lease_projection p on p.deal_id=f.deal_id and p.document_id=f.id
+				left join document_extraction e on e.id=p.extraction_id) as draft,
 			array(select c.id from critical_date c where c.deal_id=d.id and c.status in ('open','proposed') and (
 				exists(select from document newer where newer.deal_id=d.id and newer.supersedes_id=c.document_id)
 				or (c.lease_version_id is not null and not exists(select from current_lease l where l.deal_id=d.id and l.id=c.lease_version_id))
