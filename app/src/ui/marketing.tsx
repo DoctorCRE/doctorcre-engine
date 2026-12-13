@@ -41,25 +41,29 @@ const qualityCheck = z.object({
   score: z.number().nullable(),
   threshold: z.number().nullable(),
   word_count: z.number().nullable(),
-  findings: z.unknown(),
+  findings: z.array(z.union([text, z.looseObject({ pattern: text })])),
 });
-const point = z.object({ x: z.number(), y: z.number() });
+const coordinate = z.number().min(0).max(1);
+const dimension = z.number().positive().max(1);
+const point = z.object({ x: coordinate, y: coordinate });
+const markup = { id: text.min(1).max(64), comment: text.trim().min(1).max(1000) };
 const visualAnnotationSchema = z.discriminatedUnion("kind", [
-  point.extend({ id: text, kind: z.literal("pin"), comment: text }),
-  point.extend({ id: text, kind: z.literal("box"), width: z.number(), height: z.number(), comment: text }),
-  z.object({ id: text, kind: z.literal("path"), points: z.array(point), comment: text }),
+  point.extend({ ...markup, kind: z.literal("pin") }),
+  point.extend({ ...markup, kind: z.literal("box"), width: dimension, height: dimension }),
+  z.object({ ...markup, kind: z.literal("path"), points: z.array(point).min(2).max(200) }),
 ]);
-const visualRevisionSchema = z.object({
+const visualRevision = z.object({
   id: text,
-  position: z.number(),
+  position: z.int().min(1).max(20),
   document_id: text,
-  status: z.enum(["open", "resolved"]),
   note: nullableText,
-  annotations: z.array(visualAnnotationSchema),
-  replaced_document_id: nullableText,
+  annotations: z.array(visualAnnotationSchema).max(30),
   requested_at: text,
-  resolved_at: nullableText,
 });
+const visualRevisionSchema = z.discriminatedUnion("status", [
+  visualRevision.extend({ status: z.literal("open"), replaced_document_id: z.null(), resolved_at: z.null() }),
+  visualRevision.extend({ status: z.literal("resolved"), replaced_document_id: nullableText, resolved_at: text }),
+]);
 const queuePost = z.object({
   id: text,
   social_account_id: text,

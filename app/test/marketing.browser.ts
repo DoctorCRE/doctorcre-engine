@@ -3598,9 +3598,12 @@ test("the queue refuses unreadable findings and inconsistent image revisions, th
   const pin = { kind: "pin", id: "pin", comment: "At the edge", x: 0, y: 1 };
   const box = { ...pin, kind: "box", id: "box", x: 0, y: 0, width: 1, height: 1 };
   const path = (length: number) => ({
-    kind: "path", id: String(length), comment: "Trace",
-    points: Array.from({ length }, (_, index) => ({ x: index % 2, y: 0 })),
+    kind: "path",
+    id: String(length),
+    comment: "Trace",
+    points: Array.from({ length }, (_, index) => ({ x: index % 2, y: 1 })),
   });
+  const pins = (count: number) => Array.from({ length: count }, (_, i) => ({ ...pin, id: `pin-${i}` }));
   const marked = (...annotations: unknown[]) => ({ visual_revisions: [{ ...revision, annotations }] });
   const quality = (findings: unknown) => ({ quality_checks: [{ ...check("writing_lint", "flagged"), findings }] });
   const invalid = {
@@ -3609,18 +3612,30 @@ test("the queue refuses unreadable findings and inconsistent image revisions, th
     unresolved: { visual_revisions: [{ ...revision, status: "resolved" }] },
     dated: { visual_revisions: [{ ...revision, resolved_at: now.toISOString() }] },
     replaced: { visual_revisions: [{ ...revision, replaced_document_id: id(22) }] },
+    slide: { visual_revisions: [{ ...revision, position: 21 }] },
+    id: marked({ ...pin, id: "a".repeat(65) }),
+    comment: marked({ ...pin, comment: " " }),
     pin: marked({ ...pin, x: -0.01 }),
     boxWidth: marked({ ...box, width: 0 }),
     boxHeight: marked({ ...box, height: 1.01 }),
     short: marked(path(1)),
     long: marked(path(201)),
-    tooMany: marked(...Array.from({ length: 31 }, (_, i) => ({ ...pin, id: String(i) }))),
-    outside: marked({ ...path(2), points: [{ x: 0, y: 0 }, { x: 1, y: 1.01 }] }),
+    tooMany: marked(...pins(31)),
+    outside: marked({
+      ...path(2),
+      points: [
+        { x: 0, y: 0 },
+        { x: 1, y: 1.01 },
+      ],
+    }),
   };
   const query = `view=list&post=${id(1)}`;
   const row = (parts: object) => post(1, { media: [media(11)], ...parts });
   const valid = row({
-    ...marked(pin, box, path(2), path(200)),
+    visual_revisions: [
+      { ...revision, annotations: [...pins(27), box, path(2), path(200)] },
+      { ...revision, id: id(500), status: "resolved", resolved_at: now.toISOString() },
+    ],
     ...quality(["Long setup", { pattern: "Generic opener", span: "An example." }]),
   });
   engine.posts = [valid];
@@ -3635,7 +3650,9 @@ test("the queue refuses unreadable findings and inconsistent image revisions, th
   }
   engine.posts = [valid];
   await button(page, "Try again").click();
-  await detail(page).getByText(/checks? flagged/).click();
+  await detail(page)
+    .getByText(/checks? flagged/)
+    .click();
   await detail(page).getByText("Writing: flagged", { exact: true }).click();
   await detail(page).getByText("Long setup", { exact: true }).waitFor();
   await detail(page).getByText("Generic opener", { exact: true }).waitFor();
