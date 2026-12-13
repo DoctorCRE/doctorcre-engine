@@ -93,9 +93,9 @@
 .home-focus-host .v2-pane-eyebrow { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-2); }
 .home-focus-host .v2-pane-title { margin-block-start: var(--space-2); }
 .home-focus-host > .v2-pane .v2-pane-title { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
-.home-focus-host > .v2-pane .v2-pane-facts { grid-template-columns: minmax(72px, auto) minmax(0, 1fr); }
+.home-focus-host > .v2-pane .v2-pane-facts { grid-template-columns: minmax(72px, auto) minmax(0, 1fr); align-items: baseline; }
 .home-focus-host .v2-pane-body { padding-block-start: var(--space-3); overscroll-behavior: contain; overflow-wrap: anywhere; }
-@keyframes home-focus-in { from { opacity: .62; transform: translateY(3px); } }
+@keyframes home-focus-in { from { opacity: .8; transform: translateY(3px); } }
 .home-focus-host .v2-pane-body[data-entering] > div :is(.v2-pane-title, .v2-pane-facts dd) { animation: home-focus-in 100ms var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
   .home-focus-host .v2-pane-body[data-entering] > div :is(.v2-pane-title, .v2-pane-facts dd) { animation: none; }
@@ -103,7 +103,7 @@
 :root[data-motion="reduced"] .home-focus-host .v2-pane-body[data-entering] > div :is(.v2-pane-title, .v2-pane-facts dd) { animation: none; }
 .home-focus-host .v2-pane-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px var(--line-2); }
-.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--line-2), inset 0 0 0 99px var(--hover); }
+.home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, var(--line-2)), inset 0 0 0 99px color-mix(in srgb, var(--fg-1) 9%, transparent); }
 .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 48%, var(--line-2)); }
 :root[data-theme="light"] .home-focus-host .v2-pane-actions .v2-btn--secondary:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
@@ -134,9 +134,9 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-outreach textarea { resize: vertical; padding-block: var(--space-2); }
 .home-outreach-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .home-move-list .home-move-row[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
-:root:not([data-theme="light"]) .home-move-list .home-move-row[aria-pressed="true"] .v2-tag:not([data-status]) { background-color: var(--bg-overlay); box-shadow: inset 0 0 0 1px var(--line-2); }
-:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] { background-color: color-mix(in srgb, var(--fg-1) 4.5%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px var(--ring); }
-:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] .v2-tag:not([data-status]) { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); }
+:root:not([data-theme="light"]) .home-move-list .home-move-row:is([aria-pressed="true"], :hover, :active, [data-preview-state="hover"], [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: var(--bg-overlay); box-shadow: inset 0 0 0 1px var(--line-2); }
+:root[data-theme="light"] .home-move-list .home-move-row[aria-pressed="true"] { background-color: color-mix(in srgb, var(--fg-1) 6.2%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px var(--ring); }
+:root[data-theme="light"] .home-move-list .home-move-row:is([aria-pressed="true"], :hover, :active, [data-preview-state="hover"], [data-preview-state="active"]) .v2-tag:not([data-status]) { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); }
 .home-move-row .v2-row-title {
   line-height: var(--leading-body);
   text-wrap: pretty;
@@ -202,8 +202,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   background-color: var(--line-1);
   pointer-events: none;
 }
-.home-move-list [data-inbox-row]:has(> [aria-pressed="true"])::before,
-.home-move-list [data-inbox-row]:has(> [aria-pressed="true"]) + [data-inbox-row]::before,
+.home-move-list [data-inbox-row]:has(> :is([aria-pressed="true"], :hover, :focus-visible, :active, [data-preview-state]))::before,
+.home-move-list [data-inbox-row]:has(> :is([aria-pressed="true"], :hover, :focus-visible, :active, [data-preview-state])) + [data-inbox-row]::before,
 .home-today-row[data-next]::before,
 .home-today-row[data-next] + .home-today-row::before { background-color: transparent; }
 .home-today-row > summary, .home-tour {
@@ -300,12 +300,13 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-ask-doc-box:focus-within { border-color: var(--focus); outline: 1px solid var(--focus); outline-offset: -1px; }
 .home-ask-doc-box input { flex: 1 1 auto; min-inline-size: 0; min-block-size: var(--touch); padding: 0 var(--space-1); border: 0; outline: 0; background: none; color: var(--fg-1); font: inherit; }
 .home-ask-doc-box input::placeholder { color: var(--fg-3); }
+:root:not([data-theme="light"]) .home-ask-doc-box input::placeholder { color: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); }
 .home-ask-doc-box .v2-btn { flex: none; }
 .home-focus-host > .v2-pane .home-ask-doc-box { min-block-size: 32px; padding: 3px var(--space-1) 3px 10px; }
 .home-focus-host > .v2-pane .home-ask-doc-box input { min-block-size: 24px; padding: 0; }
 .home-focus-host > .v2-pane .home-ask-doc-box > .v2-btn { min-block-size: 24px; padding-inline: var(--space-2); }
 /* An empty question's Send stays quiet and transparent until text is entered, without competing with decision buttons. */
-.home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { background-color: transparent; box-shadow: none; color: var(--fg-2); opacity: .72; }
+.home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { background-color: transparent; box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-2); opacity: .72; }
 .home-ask-doc p { margin: 0; color: var(--danger-ink); }
 /* A notice floats above the focus pane's action bar, so Mark done, Snooze and Drop stay reachable while it shows. */
 .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) {
@@ -416,6 +417,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-focus-empty, .home-schedule { display: none; }
   .home-workspace .home-day-rail { display: block; }
   .home-board-figures .home-snapshot { padding-block: 2px 0; }
+  .home-board-figures .home-snapshot-counts { margin-block-start: -4px; padding-block-end: var(--space-2); }
   .home-board-figures > .home-snapshot:first-of-type::before { inset-inline: calc(-1 * var(--space-1)); }
   .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); padding-block-start: 10px; box-shadow: var(--shadow); }
   :root[data-theme="light"] .home-focus-host > dialog.v2-sheet::backdrop { background-color: color-mix(in srgb, var(--fg-1) 44%, transparent); }

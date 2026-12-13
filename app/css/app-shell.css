@@ -528,9 +528,9 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-icon { flex: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 #appShellCollapse .app-shell-icon { stroke-width: 1.9; }
 .app-shell-calendar-day { stroke-width: 1.3; }
-.app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; gap: var(--space-2); padding-inline: 10px var(--space-2); }
+.app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; gap: var(--space-2); padding-inline: 10px var(--space-3); }
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
-.app-shell-tools .quick-add-trigger { inline-size: var(--touch); block-size: var(--touch); }
+.app-shell-tools .quick-add-trigger { inline-size: var(--touch); block-size: var(--touch); color: color-mix(in srgb, var(--fg-1) 82%, var(--fg-2)); }
 .app-shell-tools .quick-add-trigger > svg { inline-size: 18px; block-size: 18px; }
 .app-shell-tools .quick-add-trigger:is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 11%, transparent); color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger:is(:focus-visible, [data-preview-state="focus"]) { color: var(--fg-1); }
@@ -577,7 +577,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-account-menu {
   --menu-rise: 4px;
   position: fixed;
-  inset: auto auto calc(var(--space-2) + max(36px, var(--touch)) + var(--space-1)) var(--space-2);
+  inset: auto auto calc(var(--space-2) + max(36px, var(--touch)) + 6px) var(--space-2);
   display: grid;
   inline-size: max-content;
   min-inline-size: min(248px, calc(100vw - var(--space-4)));
@@ -600,7 +600,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-call-availability { display: grid; gap: 2px; }
 .app-shell-account-menu :is(.app-shell-workspace-group, #accountSignOut) { position: relative; margin-block-start: 9px; }
 .app-shell-account-menu :is(.app-shell-workspace-group, #accountSignOut)::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
-.app-shell-call-availability .v2-menu-item { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-2); row-gap: 1px; align-items: center; padding-block: 5px; white-space: nowrap; }
+.app-shell-call-availability .v2-menu-item { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 6px; row-gap: 1px; align-items: center; padding-block: 5px; white-space: nowrap; }
 .app-shell-call-availability .v2-menu-item > :is(svg, span[aria-hidden="true"]) { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
 #callModeButton > span[aria-hidden="true"] { flex: none; inline-size: 16px; text-align: center; }
 .app-shell-recorder-status { grid-column: 2; margin-inline-start: 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
@@ -609,7 +609,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-workspace-group:not(:has(button, a)) { display: none; }
 .app-shell-account-menu [aria-pressed="true"]:not([data-pref="theme"]) { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
 /* Each preference names its current value at the trailing edge; screen readers already hear it in the button's name. */
-.app-shell-account-menu .app-shell-control::after { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); }
+.app-shell-account-menu .app-shell-control::after { margin-inline-start: auto; padding-inline-start: var(--space-3); padding-block-start: 1px; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .app-shell-account-menu [data-pref="theme"]::after { content: "Light" / ""; }
 .app-shell-account-menu [data-pref="theme"][aria-pressed="true"]::after { content: "Dark" / ""; }
 .app-shell-account-menu #colorAssistButton::after { content: "Off" / ""; }
@@ -644,9 +644,10 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-brand { order: 0; block-size: var(--topbar-height); min-block-size: var(--topbar-height); }
   .app-shell-tools { order: 1; flex-direction: column; margin-block-end: var(--space-2); }
   .app-shell-navigation { order: 2; }
-  #appShellCollapse { order: 3; flex: none; inline-size: var(--touch); block-size: var(--touch); margin-inline: auto; }
+  #appShellCollapse { position: relative; order: 3; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: 6px auto 0; }
+  #appShellCollapse::before { content: ""; position: absolute; inset: -6px auto auto 50%; inline-size: 20px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-1); pointer-events: none; }
   .app-shell-account { order: 4; }
-  .app-shell-nav-group { margin-block-end: var(--space-2); }
+  .app-shell-nav-group { margin-block-end: 6px; }
   .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: var(--space-2); }
   .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-1); pointer-events: none; }
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
@@ -818,7 +819,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-shell-header { padding-block: 9px 6px; }
   .app-shell-tools { margin-block-start: 2px; }
   .app-shell-avatar { min-block-size: var(--touch); }
-  .app-shell-account-menu { inset-block-end: calc(6px + var(--touch) + var(--space-1)); }
+  .app-shell-account-menu { inset-block-end: calc(6px + var(--touch) + 6px); }
   :root[data-sidebar-mode="expanded"] .app-shell-account-menu { min-inline-size: 0; inline-size: calc(var(--layout-rail) - var(--space-4)); }
   html:has(> body.has-app-layout) { overflow: hidden; }
   body.has-app-layout { block-size: 100dvh; min-block-size: 0; overflow: hidden; }
@@ -864,7 +865,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     align-content: center;
     gap: 4px;
     min-block-size: 56px;
-    padding: 4px 2px 3px;
+    padding: 6px 2px 3px;
     white-space: nowrap;
     border: 0;
     border-radius: var(--radius-2);
