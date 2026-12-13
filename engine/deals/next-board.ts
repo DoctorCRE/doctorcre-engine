@@ -39,7 +39,7 @@ import {
 	planFactsOf,
 	planForRead,
 } from "./plan-read.ts";
-import { CLOSED_PHASES, ENDED_PHASES } from "./shared.ts";
+import { CLOSED_PHASES, ENDED_PHASES, notEndedPhase } from "./shared.ts";
 
 export const OPEN_BOARD_PHASES = [
 	"pending",
@@ -54,6 +54,7 @@ export const OPEN_BOARD_PHASES = [
 type BoardList = "open" | "closed" | "lost";
 // Keep this in step with sync_deal_open_name in schema/next.sql.
 export const isOpenBoardDeal = sql<boolean>`cohort = 'open'`;
+export const eligibleForOpenCount = sql<boolean>`${isOpenBoardDeal} and ${notEndedPhase(sql`phase`)}`;
 
 const legacyOpenBoardPhases = new Map<
 	string,
@@ -79,7 +80,7 @@ const localBoardPhases = [
 	...legacyOpenBoardPhases.keys(),
 ];
 export const countsAsOpenDeal = sql<boolean>`
-	client_id is not null and ${isOpenBoardDeal} and operating_state = 'active'
+	client_id is not null and ${eligibleForOpenCount} and operating_state = 'active'
 	and (account_client_id is not null or coalesce(phase in (${sql.join(localBoardPhases)}), false))
 `;
 
@@ -583,12 +584,20 @@ const openActions = (about: RawBuilder<unknown>, clientStep = false) =>
 		where s.kind_rank <= 3
 	) action)`;
 
-type ClientDeal = { client_id: string | null; operating_state: string | null };
+type ClientDeal = {
+	client_id: string | null;
+	operating_state: string | null;
+	phase: string | null;
+};
 
 // Each client's deals share a workspace and account, so the scoped rows hold all its open deals.
 const openDealsByClient = (deals: ClientDeal[]) =>
 	Map.groupBy(
-		deals.filter((deal) => deal.operating_state === "active"),
+		deals.filter(
+			(deal) =>
+				deal.operating_state === "active" &&
+				!ENDED_PHASES.includes(deal.phase?.toLowerCase() ?? ""),
+		),
 		(deal) => deal.client_id,
 	);
 
@@ -612,6 +621,7 @@ export async function readLocalBoardHeadlineRows(
 	shortcut: "all" | "flagged" | "no-next-step",
 ) {
 	const rows = nextBoardQuery(db, { workspace: "team", account: null })
+		.where(eligibleForOpenCount)
 		.clearOrderBy()
 		.clearSelect()
 		.select(["owner", "phase", "operating_state", countsAsOpenDeal.as("open")]);
@@ -645,6 +655,7 @@ export async function readFlaggedBoardDeals(
 	owner?: string,
 ) {
 	const deals = await nextBoardQuery(db, scope)
+		.where(eligibleForOpenCount)
 		.clearOrderBy()
 		.clearSelect()
 		.$if(owner !== undefined, (q) => q.where("owner", "=", owner ?? ""))
@@ -724,7 +735,7 @@ const boardAccounts = (db: Transaction<DB>) =>
 		left join app_user u on u.id = o.owner_id
 		left join board_audit owner_audit on owner_audit.table_name = 'national_account_owner'
 			and owner_audit.record = jsonb_build_object('id', o.id)
-		left join board b on b.account_client_id = na.party_id and ${isOpenBoardDeal}
+		left join board b on b.account_client_id = na.party_id and ${eligibleForOpenCount}
 		group by na.party_id, p.name, u.slug, o.id, owner_audit.seen order by p.name)`.as(
 				"accounts",
 			),
@@ -1016,16 +1027,13 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 				.where("operating_state", "=", "active")
 				.where("attention", "is", null)
 				.where((eb) => hasForecastDate(eb.ref("board.id")))
-				.where(isOpenBoardDeal)
+				.where(eligibleForOpenCount)
 				.where("account_client_id", "is not", null);
 			const headline = eb
 				.selectFrom("board")
 				.where(sql<boolean>`${scope.workspace === "team"}::boolean`)
-				.where(isOpenBoardDeal)
+				.where(eligibleForOpenCount)
 				.where("account_client_id", "is", null)
-				.where(
-					sql<boolean>`coalesce(lower(phase) not in (${sql.join(ENDED_PHASES)}), true)`,
-				)
 				.select([
 					sql<number>`count(*) filter (where ${countsAsOpenDeal})::int`.as(
 						"count",

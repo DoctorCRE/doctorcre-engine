@@ -12,7 +12,15 @@ Give both approaches the same schema version. Compare exact table and column map
 
 [Sakana Aquarium](https://sakana.ai/aquarium-release/) describes linking data and documents in place, controlling access and approval, and tracing a decision to its outcome. Apply those ideas through the engine's record paths, existing approvals and Doc receipts.
 
-Run `node scripts/ontology-catalog.ts` with `TEST_DATABASE_URL` pointing to a disposable local PostgreSQL database with the current schema installed. The output is the draft SQL for the physical catalog in the first migration. Review the mappings, relationships, and rule bindings before publishing. The normal database suite compares the installed schema with the active publication and reports each missing or stale identity.
+Run `node scripts/ontology-catalog.ts` with `TEST_DATABASE_URL` pointing to a disposable local PostgreSQL database with the current schema installed. The output is the draft SQL for the physical catalog in the first migration. Review the mappings, relationships, and rule bindings before publishing. The [catalog tests](../../engine/ontology/catalog.test.ts) recreate earlier schema states to prove the original releases. They deliberately remove later tables and columns.
+
+## Compare a publication with the installed schema
+
+With `TEST_DATABASE_URL` set to a disposable local database, run `node scripts/ontology-catalog.ts --check`. Append a published release key to compare that exact release, for example `node scripts/ontology-catalog.ts --check open-deals-1`. The command takes one read-only snapshot of the installed schema and selected publication. It reports the release, object and binding counts and the exact unmapped, changed, duplicate and stale identities as JSON. Differences give exit status 1. An absent or unpublished release is an error. Without `--check`, the generator still emits draft seed SQL.
+
+Include every separately installed migration for the release being evaluated. A table omitted from a fixture can make a valid mapping appear stale. Compare the old and new objects before proposing a revision. This checks physical coverage. Exercise role selectors, metric scopes, evidence access and business meaning separately.
+
+For an existing installation, apply [the catalog migration](../../schema/add-ontology.sql) before [the inventory migration](../../schema/add-ontology-connections.sql) to refresh the retirement guard and both reader views. Reapplying them keeps existing publications intact. The guard and reader updates require no new approval SQL. Any new or changed definitions still follow the approval procedure below.
 
 ## Approve successor definitions
 

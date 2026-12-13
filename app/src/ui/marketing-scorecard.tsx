@@ -10,7 +10,15 @@ import {
   type Read,
   type Week,
 } from "./marketing.tsx";
-import { adBadge, capMeter, conversationFacts, dollars, type PaidScorecard } from "./marketing-ads-model.ts";
+import {
+  adBadge,
+  capMeter,
+  dollars,
+  type PaidScorecard,
+  stageEstimateNote,
+  stageReadingFacts,
+} from "./marketing-ads-model.ts";
+import { addDays, weekRange } from "./marketing-calendar-model.ts";
 import { BadgeView } from "./marketing-review.tsx";
 import { channelBlocks } from "./marketing-scorecard-model.ts";
 import type { PartnerView } from "./marketing-view.ts";
@@ -165,8 +173,8 @@ function HeardAbout({ read }: { read: Read<PaidScorecard> }) {
   );
 }
 
-function ConversationNumbers({ results }: { results: Parameters<typeof conversationFacts>[0] }) {
-  return conversationFacts(results).map(({ label, value }) => (
+function StageReadings({ results }: { results: Parameters<typeof stageReadingFacts>[0] }) {
+  return stageReadingFacts(results).map(({ label, value }) => (
     <Fragment key={label}>
       <dt>{label}</dt>
       <dd>{value}</dd>
@@ -187,7 +195,7 @@ function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
       <dd>{count.format(results.leads)}</dd>
       <dt>Cost per lead</dt>
       <dd>{costPerLead(results.cost_per_lead_cents)}</dd>
-      <ConversationNumbers results={results} />
+      <StageReadings results={results} />
     </>
   );
 }
@@ -199,6 +207,19 @@ function InquiryTotals({ results }: { results: NonNullable<PaidScorecard["paid"]
       {count.format(results.needs_review)} to review
     </p>
   );
+}
+
+function inquirySubmissions(inquiries: Week["demand"]["inquiries"]) {
+  if (!inquiries) return "Submission counts unavailable";
+  if (inquiries.length === 0) return "No submissions";
+  const totals = { new_lead: 0, known_contact: 0, needs_review: 0 };
+  for (const { outcome } of inquiries) totals[outcome] += 1;
+  return [
+    plural(inquiries.length, "submission", "submissions"),
+    `${count.format(totals.new_lead)} new`,
+    `${count.format(totals.known_contact)} known`,
+    `${count.format(totals.needs_review)} needs review`,
+  ].join(" · ");
 }
 
 function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () => Promise<unknown> }) {
@@ -261,11 +282,12 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
             <dd>{count.format(organic.human_clicks)}</dd>
             <dt>Leads</dt>
             <dd>{count.format(organic.leads)}</dd>
-            <ConversationNumbers results={organic} />
+            <StageReadings results={organic} />
           </dl>
           {organic.inquiries && <InquiryTotals results={organic.inquiries} />}
         </div>
       </div>
+      <p className="marketing-muted">{stageEstimateNote}</p>
       {ads.length > 0 && (
         <ul className="marketing-rows" aria-label="Ad results">
           {ads.map((ad) => (
@@ -288,6 +310,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
 
 export function Scorecard({
   brief,
+  selectedWeek,
   brain,
   queue,
   view,
@@ -296,6 +319,7 @@ export function Scorecard({
   reload,
 }: {
   brief: Read<Week>;
+  selectedWeek: string;
   brain: Read<MarketingBrain>;
   queue: Read<MarketingQueue>;
   view: PartnerView;
@@ -336,21 +360,23 @@ export function Scorecard({
   const bestFormat = best && publishedById.get(best.best.id)?.format;
   const clicks = week.demand.links.reduce((sum, link) => sum + link.human_clicks, 0);
   const scored = detector.total_checked - detector.not_scored_short;
+  const previous = weekRange(addDays(selectedWeek, -7));
   const stats = [
-    ["Day-7 coverage", `${covered.length} of ${published.length} published posts`],
-    ["Best format", bestFormat ? words(bestFormat) : "Not enough day-7 numbers"],
-    ["Attributed leads", String(week.demand.attributions.length)],
-    ["Link clicks", `${clicks} in 30 days`],
+    [`Team inquiries · ${weekRange(selectedWeek)}`, inquirySubmissions(week.demand.inquiries)],
+    [`Day-7 coverage · ${previous}`, `${covered.length} of ${published.length} published posts`],
+    [`Best format · ${previous}`, bestFormat ? words(bestFormat) : "Not enough day-7 numbers"],
+    ["Attributed leads · all time", count.format(week.demand.attributions.length)],
+    ["Link clicks · past 30 days", count.format(clicks)],
     [
-      "AI writing check",
+      "AI writing check · 30 days to week end",
       `${detector.passed} of ${scored} scored passed · ${detector.flagged} flagged · ${detector.not_scored_short} too short`,
     ],
   ] as const;
 
   return (
     <div className="marketing-scorecard">
-      <section className="marketing-scroll marketing-score-week" aria-label="Last week">
-        <h2>Last week</h2>
+      <section className="marketing-scroll marketing-score-week" aria-label="Results">
+        <h2>Results</h2>
         <dl className="marketing-stats">
           {stats.map(([label, value]) => (
             <div key={label}>

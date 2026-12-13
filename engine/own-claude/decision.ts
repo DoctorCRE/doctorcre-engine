@@ -279,10 +279,15 @@ export async function decideProposal(
 					await lockSubject(tx, { kind: "deal", id: action.deal_id });
 					await lockEvidence(tx, stored.data);
 					await assertLive();
-					visibleTarget = Boolean(
-						await visibleRecords(tx, owner, stored.data, undefined),
+					const visible = await visibleRecords(
+						tx,
+						owner,
+						stored.data,
+						undefined,
 					);
-					if (!visibleTarget) throw new DecisionRefusal("stale");
+					if (!visible || visible.requirements_changed)
+						throw new DecisionRefusal("stale");
+					visibleTarget = true;
 					return { result: await writeAction(tx, action, save_key) };
 				},
 			);

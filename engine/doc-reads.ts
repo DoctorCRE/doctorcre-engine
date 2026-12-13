@@ -31,7 +31,7 @@ import { isUuid, UUID } from "./uuid.ts";
 const recordKind = z.enum(["deal", "lead", "client"]);
 type RecordKind = z.infer<typeof recordKind>;
 type RecordSourceKind = RecordKind | "contact";
-const comparisonPick = z.strictObject({
+export const docRecordPick = z.strictObject({
 	kind: recordKind,
 	id: z
 		.string()
@@ -41,7 +41,7 @@ const comparisonPick = z.strictObject({
 export const comparisonContext = z
 	.strictObject({
 		kind: z.literal("comparison"),
-		records: z.tuple([comparisonPick, comparisonPick]),
+		records: z.tuple([docRecordPick, docRecordPick]),
 	})
 	.refine(
 		({ records: [first, second] }) =>
@@ -49,7 +49,7 @@ export const comparisonContext = z
 	);
 export type ComparisonPicks = z.infer<typeof comparisonContext>["records"];
 
-const exactId = comparisonPick.shape.id;
+const exactId = docRecordPick.shape.id;
 export const catchUpContext = z.strictObject({
 	kind: z.literal("deal"),
 	id: exactId,

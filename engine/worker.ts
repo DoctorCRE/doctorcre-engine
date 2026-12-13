@@ -37,6 +37,7 @@ import {
 	leaseExtractions,
 	leaseSaves,
 } from "./deals/lease-intake.ts";
+import { marketSurvey } from "./deals/market-survey.ts";
 import { marketTerms } from "./deals/market-terms.ts";
 import { nationalAccounts } from "./deals/national-accounts.ts";
 import {
@@ -82,6 +83,7 @@ import { invoices } from "./invoices.ts";
 import { jobRuns } from "./job-runs.ts";
 import { knowledgeDrafts } from "./knowledge/drafts.ts";
 import { marketKnowledge } from "./knowledge/market.ts";
+import { knowledgeRefresh } from "./knowledge/refresh.ts";
 import { knowledgeReview } from "./knowledge/review.ts";
 import { playbookSnapshots } from "./knowledge/snapshots.ts";
 import {
@@ -301,6 +303,7 @@ partnerApi.route("/api/engine", introductions);
 partnerApi.route("/api/engine", propertySearch);
 partnerApi.route("/api/engine", clientLeases);
 partnerApi.route("/api/engine", clientDeals);
+partnerApi.route("/api/engine", marketSurvey);
 partnerApi.route("/api/engine", marketTerms);
 partnerApi.route("/api/engine", closingAnniversaries);
 partnerApi.route("/api/engine", prospectReads);
@@ -337,6 +340,7 @@ partnerApi.route("/api/engine", updateReads);
 partnerApi.route("/api/engine", preferenceSaves);
 partnerApi.route("/api/engine", workflowSaves);
 partnerApi.route("/api/engine", knowledgeReview);
+partnerApi.route("/api/engine", knowledgeRefresh);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);

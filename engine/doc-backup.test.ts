@@ -891,6 +891,10 @@ test("backup uses the fresh projection and settles without changing either Mac c
 		question: ask,
 		context: ref,
 	});
+	await db.query(
+		"update doc_turn set created_at = '2026-01-09T05:30Z' where id = $1",
+		[turn.id],
+	);
 	const answer = { kind: "answer", text: name, sources: [`deal:${ref.id}`] };
 	const calls = [
 		...dealToolCalls(ref, name),
@@ -912,10 +916,14 @@ test("backup uses the fresh projection and settles without changing either Mac c
 	);
 	const [first, ...later] = requests;
 	assert.equal(first.messages[0].role, "user");
-	assert.deepEqual(JSON.parse(first.messages[0].content), {
+	const { calendar, ...input } = JSON.parse(first.messages[0].content);
+	assert.equal(calendar?.asked_on, "2026-01-08");
+	assert.match(calendar?.today, /^\d{4}-\d{2}-\d{2}$/);
+	assert.deepEqual(input, {
 		turn: { id: turn.id, position: 5, question: ask, context: ref },
 		history,
 		working_state: projection,
+		stale_refs: [`deal:${ref.id}`],
 		preferences: [
 			{
 				key: "deal_comparison_format",
@@ -1000,6 +1008,55 @@ test("backup uses the fresh projection and settles without changing either Mac c
 	assert.deepEqual((await nativeRows()).rows, before.rows);
 });
 
+test("backup does not spend a correction on a conflicting pending draft", async (t) => {
+	const { conversation_id, turn } = await askDoc();
+	const missingDraft = {
+		kind: "draft",
+		key: randomUUID(),
+		resolved_choices: [],
+		slot_keys: [],
+	};
+	const fetch = t.mock.method(globalThis, "fetch", async () => {
+		await db.query(
+			`update doc_turn set claim_state = jsonb_set(claim_state,
+				'{continuity,evidence,pending_decisions}', $2::jsonb) where id = $1`,
+			[turn.id, JSON.stringify([missingDraft])],
+		);
+		return reply();
+	});
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.partialDeepStrictEqual(await chatTurn(conversation_id), {
+		state: "failed",
+		answer: null,
+	});
+});
+
+for (const recovers of [true, false]) {
+	test(`backup ${recovers ? "repairs" : "stops after"} malformed chat JSON with one correction`, async (t) => {
+		const { conversation_id } = await askDoc();
+		const malformed = () =>
+			modelReply([{ type: "text", text: "Unstructured answer" }]);
+		const fetch = t.mock.method(globalThis, "fetch", async () =>
+			recovers ? reply() : malformed(),
+		);
+		fetch.mock.mockImplementationOnce(async () => malformed());
+		await tick();
+		assert.equal(fetch.mock.callCount(), 2);
+		const request = backupRequest(fetch.mock.calls[1]?.arguments[1]);
+		assert.partialDeepStrictEqual(JSON.parse(request.messages[0].content), {
+			turn: { question: question.question },
+			correction: { error: "invalid_answer_shape", answer: null },
+		});
+		assert.partialDeepStrictEqual(
+			await chatTurn(conversation_id),
+			recovers
+				? { state: "answered", answered_by: "backup", answer: refusal }
+				: { state: "failed", answer: null },
+		);
+	});
+}
+
 for (const outcome of [
 	"corrects with fresh reads",
 	"stops after another Gate 0 refusal",
@@ -1022,6 +1079,7 @@ for (const outcome of [
 			async (_input: RequestInfo | URL, init?: RequestInit) => {
 				const payload = backupRequest(init);
 				const input = JSON.parse(payload.messages[0].content);
+				assert.deepEqual(input.stale_refs, [`deal:${ref.id}`]);
 				const {
 					rows: [live],
 				} = await db.query(

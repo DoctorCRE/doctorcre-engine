@@ -61,6 +61,7 @@ async function openHomePage(
     thread?: {
       activity_id: string;
       sender_name: string;
+      summary?: string;
       happened_at: string;
       body: string;
       folded: string | null;
@@ -357,6 +358,96 @@ test("Home lists no Updates destination and reads no Updates count", async (t) =
   await page.getByRole("region", { name: "Your Moves", exact: true }).waitFor();
   assert.equal(await page.locator('#navUnreadBadge, a[href="/updates"]').count(), 0);
   assert.equal(getUpdatesCountCalls(), 0);
+});
+
+for (const width of [390, 1440]) {
+  test(`Home shows dated points until earlier emails are opened at ${width}px`, async (t) => {
+    const base = { folded: null, send_outcome: null };
+    const { page } = await openHomePage(t, {
+      viewport: { width, height: 844 },
+      thread: [
+        {
+          ...base,
+          activity_id: firstEmailId,
+          sender_name: "Lee Example",
+          happened_at: "2024-12-12T02:00:00Z",
+          body: "Hi Sam,\n\nSend plans &amp; rates? Include photos.\nThanks,\nLee\nFrom: Pat Example",
+        },
+        {
+          ...base,
+          activity_id: id(321),
+          sender_name: "Pat Example",
+          happened_at: "2025-12-12T16:00:00Z",
+          body: "Full parking terms.",
+          summary: "Pat confirmed parking. More details follow.",
+        },
+        {
+          ...base,
+          activity_id: secondEmailId,
+          sender_name: "Sam Example",
+          happened_at: "2026-12-01T16:00:00Z",
+          body: "Plans attached.",
+        },
+      ],
+    });
+    await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+    const thread = page.getByRole("region", { name: "Email thread" });
+    const emails = thread.getByRole("article");
+    await emails.getByText("Plans attached.").waitFor();
+    assert.equal(await emails.count(), 1);
+    const points = thread.getByRole("listitem");
+    assert.deepEqual(await points.locator("span").allTextContents(), [
+      "Pat confirmed parking.",
+      "Lee: Send plans & rates?",
+    ]);
+    assert.deepEqual(await points.locator("time").allTextContents(), ["Dec 12, 2025", "Dec 11, 2024"]);
+    assert.equal(await points.last().locator("time").getAttribute("datetime"), "2024-12-12T02:00:00Z");
+    assert.ok(
+      await thread.evaluate((node) => {
+        const article = node.querySelector("article")?.getBoundingClientRect();
+        const list = node.querySelector("ul")?.getBoundingClientRect();
+        const dates = [...node.querySelectorAll("li time")];
+        return (
+          article &&
+          list &&
+          list.top >= article.bottom &&
+          node.scrollWidth <= node.clientWidth &&
+          dates.every((date) => Math.abs(date.getBoundingClientRect().right - list.right) < 1)
+        );
+      }),
+    );
+    const show = thread.getByRole("button", { name: "Show earlier emails (2)" });
+    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await show.click();
+    assert.deepEqual(await emails.evaluateAll((nodes) => nodes.map((node) => node.id)), [
+      `email-msg-${secondEmailId}`,
+      `email-msg-${id(321)}`,
+      `email-msg-${firstEmailId}`,
+    ]);
+    await expect(emails.nth(1)).toContainText("Full parking terms.");
+    await expect(emails.last()).toContainText("Include photos.");
+    await thread.getByRole("button", { name: "Hide earlier emails" }).click();
+    await expect(emails).toHaveCount(1);
+    await expect(points).toHaveCount(2);
+  });
+}
+
+test("Jump to quoted email reopens and focuses the earlier message", async (t) => {
+  const { page } = await openHomePage(t);
+  await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+  const thread = page.getByRole("region", { name: "Email thread" });
+  await thread.getByRole("button", { name: "Show earlier emails (1)" }).click();
+  await selectSubstringInLocator(page, `[data-email-quote-source="${firstEmailId}"]`, "Base rent is $38/SF.");
+  await expect(thread.getByRole("link", { name: "Ask Doc about quote" })).toHaveAttribute(
+    "href",
+    new RegExp(firstEmailId),
+  );
+  await thread.getByRole("button", { name: "Quote in reply" }).click();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/> Base rent is \$38\/SF\./);
+  await thread.getByRole("button", { name: "Hide earlier emails" }).click();
+  await page.getByRole("button", { name: /Jump to quoted email/ }).click();
+  await expect(thread.locator(`#email-msg-${firstEmailId}`)).toBeFocused();
+  await expect(thread.getByRole("button", { name: "Hide earlier emails" })).toHaveAttribute("aria-expanded", "true");
 });
 
 test("#1730 selecting text in the second same-subject email quotes into reply and hands off exact span to Doc", async (t) => {

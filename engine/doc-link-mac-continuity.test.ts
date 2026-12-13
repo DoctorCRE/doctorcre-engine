@@ -17,6 +17,7 @@ import {
 	claimed,
 	claude,
 	codex,
+	context,
 	credential,
 	engine,
 	firstClaim,
@@ -139,7 +140,7 @@ for (const backend of ["claude", "codex"] as const) {
 				const dispatch = {
 					mode: scenario.mode,
 					working_state: null,
-					stale_refs: [],
+					stale_refs: scenario.mode === "fresh" ? [] : [`deal:${context.id}`],
 					...(scenario.mode === "fresh"
 						? { history: "ephemeral" in scenario ? [] : fallback }
 						: {
@@ -337,10 +338,10 @@ for (const backend of ["claude", "codex"] as const) {
 							turn,
 							preferences: [],
 							working_state: null,
+							stale_refs: dispatch.stale_refs,
 							...(scenario.mode === "fresh" || retried
 								? {
 										history: "ephemeral" in scenario ? [] : fallback,
-										stale_refs: [],
 									}
 								: { delta_turns: delta }),
 						},

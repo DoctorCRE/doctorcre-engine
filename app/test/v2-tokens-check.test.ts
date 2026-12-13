@@ -51,7 +51,9 @@ for (const [name, tokens] of Object.entries({ dark, light })) {
   test(`v2 ${name} text and indicators meet AA on their surfaces and state layers`, () => {
     const failures: string[] = [];
     const check = (ink: string, surface: number[], against: string, threshold: number) => {
-      const ratio = contrast(rgb(tokens[ink]), surface);
+      const value = tokens[ink];
+      const alias = value?.match(/^var\(--([\w-]+)\)$/)?.[1];
+      const ratio = contrast(rgb(alias ? tokens[alias] : value), surface);
       if (ratio < threshold) failures.push(`${ink} on ${against} = ${ratio.toFixed(3)} < ${threshold}`);
     };
     for (const surface of surfaces) {

@@ -10,6 +10,8 @@ import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApp } from "../worker.ts";
 import type { EvidenceRef, ProposalAction } from "./actions.ts";
+import { credential, digest } from "./grants.ts";
+import { proposeSave } from "./proposals.ts";
 import { callReadTool } from "./reads.ts";
 
 const issuer = "https://app.example.test";
@@ -195,7 +197,7 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 		deal_id,
 		text: "Keep these exact words.",
 	});
-	async function state(proposal: Awaited<ReturnType<typeof propose>>) {
+	async function state(proposal: { proposal_id: string }) {
 		return (
 			await db.query(
 				`select p.status, r.knowledge_user_id as confirmed_by
@@ -213,6 +215,132 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 			)
 		).rowCount;
 	}
+
+	await t.test(
+		"requires current deal guidance through partner confirmation",
+		async () => {
+			const id = await deal();
+			const other = await deal();
+			const old = await propose(note(id));
+			const rule = randomUUID();
+			const privateRule = randomUUID();
+			const unrelated = randomUUID();
+			const addRule = (item: string, gate = "deal_save", owner?: string) =>
+				db.query(`begin;
+				select set_config('engine.user_id', '${owner ?? joe}', true);
+				insert into knowledge_item (id, kind, private_to_user_id) values
+					('${item}', 'company_rule', ${owner ? `'${owner}'` : "null"});
+				insert into knowledge_revision (item_id, title, notes, gate_on)
+					values ('${item}', 'Check terms', 'Read the example terms.', '{${gate}}');
+				insert into knowledge_scope (item_id, version, deal_id) values ('${item}', 1, '${id}');
+				insert into knowledge_source (item_id, version, locator) values ('${item}', 1, 'Example terms');
+				insert into knowledge_revision_topic (item_id, version, topic) values ('${item}', 1, 'deal_follow_up');
+				select decide_knowledge_revision('${item}', 1, 'draft', 'proposed');
+				select decide_knowledge_revision('${item}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+				commit;`);
+			await addRule(rule);
+			await addRule(privateRule, "deal_save", dell);
+			const read = async (deal_id: string, topic?: string) =>
+				(
+					await callReadTool(
+						"get_deal",
+						{ deal_id, topic },
+						{
+							origin: issuer,
+							connectionString: door.readerUrl,
+							partner: { id: joe, slug: "joe" },
+						},
+					)
+				).structuredContent;
+			const detail = await read(id, "deal_follow_up");
+			assert.partialDeepStrictEqual(detail, {
+				save_requirements: [
+					{
+						item_id: rule,
+						version: 1,
+						notes: "Read the example terms.",
+						sources: [{ locator: "Example terms" }],
+						evidence: { href: `${issuer}/api/engine/knowledge/${rule}/1` },
+					},
+				],
+				guidance: { cards: [{ item_id: rule }], total_matches: 1 },
+			});
+			assert.ok(!JSON.stringify(detail).includes(privateRule));
+			assert.deepEqual((await read(other)).save_requirements, []);
+			assert.partialDeepStrictEqual(await read(id, "negotiation"), {
+				guidance: { cards: [], total_matches: 0 },
+			});
+			assert.equal((await decide(old)).body.status, "stale");
+			const access = credential();
+			await db.query(
+				`insert into doctorcre_auth.claude_token
+				(digest, grant_id, grant_expires_at, kind, created_at, expires_at)
+				select $1, id, expires_at, 'access', created_at, created_at + interval '5 minutes'
+				from doctorcre_auth.claude_grant where id = $2`,
+				[digest(access), connection],
+			);
+			const submit = async (requirements_hash?: string) => {
+				const response = await proposeSave(
+					{ issuer, resource },
+					access,
+					{
+						reader: door.readerUrl,
+						writer: door.writerUrl,
+					},
+					{
+						action: note(id),
+						request_id: randomUUID(),
+						evidence: [{ kind: "deal", id }],
+						requirements_hash,
+					},
+				);
+				assert.ok("result" in response);
+				return response.result;
+			};
+			assert.equal((await submit()).code, "stale");
+			const hash = z.string().parse(detail.requirements_hash);
+			const pending = async () => {
+				const proposal_id = z.uuid().parse((await submit(hash)).proposal_id);
+				const {
+					rows: [row],
+				} = await db.query<{ save_key: string }>(
+					"select save_key from claude_proposal where id = $1",
+					[proposal_id],
+				);
+				assert.ok(row);
+				return { proposal_id, save_key: row.save_key };
+			};
+			const valid = await pending();
+			const changed = await pending();
+			const review = async (proposal_id: string) =>
+				(
+					await partnerApp.request(
+						`${issuer}/api/engine/claude/review/${proposal_id}`,
+						{ headers: joeHeaders },
+						env,
+					)
+				).json();
+			await addRule(unrelated, "email_draft");
+			assert.partialDeepStrictEqual(await review(valid.proposal_id), {
+				status: "pending",
+				can_decide: true,
+			});
+			assert.equal((await decide(valid)).body.status, "saved");
+			await addRule(randomUUID());
+			assert.equal((await submit(hash)).code, "stale");
+			assert.partialDeepStrictEqual(await review(changed.proposal_id), {
+				status: "stale",
+				can_decide: false,
+			});
+			assert.equal((await decide(changed)).body.status, "stale");
+			assert.deepEqual(await state(changed), {
+				status: "stale",
+				confirmed_by: null,
+			});
+			assert.equal((await decide(valid)).body.status, "saved");
+			assert.equal(await noteCount(id), 1);
+		},
+	);
 
 	await t.test(
 		"requires sign-in, origin, CSRF, ownership, the exact key and a strict body",
