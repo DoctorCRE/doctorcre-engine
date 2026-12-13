@@ -2,6 +2,10 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { pendingFilingReviewEligible } from "./activity/filing-evidence.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { repliedFromOutlook, sourceInMailbox } from "./home-email-thread.ts";
+import {
+	dateReminderRef,
+	homeUpdateDealEligible,
+} from "./home-inbox-reviews-updates.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { searchableLead } from "./search/records.ts";
@@ -274,8 +278,8 @@ export function releasedAttentionRows(
 			where (u.held_until is null or u.held_until <= ${at}::timestamptz)
 				and u.event_key is null
 				and ${attentionMarkAllows(sql.ref("a.recipient_id"), sql.ref("a.source_kind"), sql.ref("a.source_id"), sql`${at}::timestamptz`)}
-				and (u.deal_id is null or ${openDealExists(tx, sql.ref("u.deal_id"), { activeOnly: true })})
-				and (coalesce(u.checklist_item_ref, '') !~ '^(contract-date-warning|critical-date):' or exists (
+				and (u.deal_id is null or ${homeUpdateDealEligible(tx)})
+				and (not (${dateReminderRef}) or exists (
 					select from critical_date cd join deal d on d.id = cd.deal_id
 					where cd.deal_id = u.deal_id and d.owner_user_id = u.user_id and cd.status = 'open'
 						and cd.due_on = u.due_on

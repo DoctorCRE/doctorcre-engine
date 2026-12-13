@@ -4,8 +4,8 @@ import {
 	contractDateCalendarUrl,
 	contractDateOpenUrl,
 	parseContractDateWarningRef,
+	selectDateDeals,
 } from "./deals/date-warnings.ts";
-import { openDealExists } from "./deals/next-read.ts";
 import {
 	type DocSkillEvent,
 	docSkillDestination,
@@ -223,10 +223,19 @@ const viewFilters = {
 	updates: sql``,
 };
 
+export const dateReminderRef = sql<boolean>`coalesce(u.checklist_item_ref, '') ~ '^(contract-date-warning|critical-date):'`;
+
+export function homeUpdateDealEligible(db: Transaction<DB>) {
+	return sql<boolean>`exists (
+		select from (${selectDateDeals(db).select(["d.id", "state.cohort"])}) eligible
+		where eligible.id = u.deal_id and (eligible.cohort = 'open' or ${dateReminderRef})
+	)`;
+}
+
 export function homeUpdateAvailable(db: Transaction<DB>) {
 	return sql`(u.held_until is null or u.held_until <= now())
 		and (u.checklist_item_ref is null or (
-			${openDealExists(db, sql.ref("u.deal_id"), { activeOnly: true })}
+			${homeUpdateDealEligible(db)}
 			and coalesce(
 				(select status = 'open' from next_step
 					where deal_id = u.deal_id and 'deal-item:' || id = u.checklist_item_ref
