@@ -527,7 +527,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-brand .app-shell-flow { fill: none; }
 .app-shell-icon { flex: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .app-shell-calendar-day { stroke-width: 1.3; }
-.app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; padding-inline: var(--space-2); }
+.app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; gap: var(--space-2); padding-inline: 10px var(--space-2); }
 .app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger:is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 8%, transparent); color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
@@ -559,7 +559,10 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-nav-row:active { background-color: var(--pressed); }
 .app-shell-nav-row[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); --fg-3: var(--fg-2); }
 .app-shell-avatar { position: relative; justify-content: flex-start; padding-inline: var(--space-2); inline-size: 100%; min-block-size: max(36px, var(--touch)); }
-.app-shell-avatar > svg { margin-inline-start: auto; }
+.app-shell-avatar > svg { margin-inline-start: auto; transition: transform var(--duration-menu) var(--ease-out); }
+.app-shell-avatar[aria-expanded="true"] > svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .app-shell-avatar > svg { transition: none; } }
+:root[data-motion="reduced"] .app-shell-avatar > svg { transition: none; }
 @keyframes app-shell-menu-rise { from { transform: translateY(var(--menu-rise)); } }
 /* Anchored above the account row, inside the sidebar edge. */
 .app-shell-account-menu {
@@ -574,6 +577,7 @@ body.has-app-layout, html[data-first-paint] body {
   box-sizing: border-box;
   animation: app-shell-menu-rise var(--duration-menu) var(--ease-out), v2-fade var(--duration-fade) linear;
 }
+:root:not([data-theme="light"]) .app-shell-account-menu { --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); }
 .app-shell-account-menu[hidden], .app-shell-account-menu [hidden] { display: none; }
 .app-shell-account-menu strong, .app-shell-account-menu p, .app-shell-account-menu h3 { margin: 0; padding: var(--space-2); }
 .app-shell-account-menu h3, .app-shell-account-menu p { font-size: var(--font-size-small); color: var(--fg-2); }

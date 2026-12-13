@@ -5,7 +5,7 @@ import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } fro
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
-import { askDocHref, askDocSuggestion } from "./ask-doc.ts";
+import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.ts";
 import type { HomeMove } from "./move-queue.ts";
 
 let previousDesktopMoveId: string | null = null;
@@ -34,6 +34,7 @@ function MoveDoc({
   request: DocLinkRequest | undefined;
 }) {
   const suggestion = askDocSuggestion(move);
+  const suggestionLabel = askDocSuggestionLabel(move);
   // A quiet contact's one obvious next move is a check-in, so its question starts written.
   const [question, setQuestion] = useState(move.kind === "quiet" ? suggestion : "");
   const field = useRef<HTMLInputElement>(null);
@@ -90,7 +91,22 @@ function MoveDoc({
             field.current?.focus();
           }}
         >
-          {suggestion}
+          <svg
+            className="v2-icon home-ask-doc-prompt-icon"
+            viewBox="0 0 24 24"
+            width="14"
+            height="14"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="9 10 4 15 9 20" />
+            <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+          </svg>
+          {suggestionLabel}
         </button>
       )}
       <div className="v2-field home-ask-doc-box">
