@@ -3787,14 +3787,20 @@ create constraint trigger commission_ladder_holds after update of owner_user_id 
 	initially deferred for each row execute function commission_ladder_holds();
 
 -- Everyone's share of each deal's commission and its amount. The users' come from here, never typed.
--- A user's count of closed deals is lifetime, so it never resets.
+-- A user's lifetime count orders currently closed deals by the start of their current closure.
 create view commission_split as
 with closed as (
-	select d.id as deal_id, row_number() over (partition by d.owner_user_id order by last.happened_at, d.id) as number
-	from deal d cross join lateral (
-		select phase, happened_at from deal_phase_change where deal_id = d.id order by happened_at desc limit 1
-	) last
-	where last.phase = 'closed'
+	select d.id as deal_id, row_number() over (partition by d.owner_user_id order by closure.happened_at, d.id) as number
+	from deal d
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase <> 'closed'
+		order by happened_at desc limit 1
+	) last_nonclosed on true
+	cross join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase = 'closed'
+			and (last_nonclosed.happened_at is null or happened_at > last_nonclosed.happened_at)
+		order by happened_at limit 1
+	) closure
 ),
 users as (
 	select m.deal_id, d.owner_user_id, ladder.partner_user_id,
