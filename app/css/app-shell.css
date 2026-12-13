@@ -532,6 +532,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-tools .quick-add-trigger { inline-size: var(--touch); block-size: var(--touch); }
 .app-shell-tools .quick-add-trigger > svg { inline-size: 18px; block-size: 18px; }
 .app-shell-tools .quick-add-trigger:is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); color: var(--fg-1); }
+.app-shell-tools .quick-add-trigger:is(:focus-visible, [data-preview-state="focus"]) { color: var(--fg-1); }
 .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { background-color: color-mix(in srgb, var(--fg-1) 18%, transparent); color: var(--fg-1); transform: scale(0.94); }
 @media (prefers-reduced-motion: reduce) { .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; } }
 :root[data-motion="reduced"] .app-shell-tools .quick-add-trigger:is(:active, [data-preview-state="active"]) { transform: none; }
@@ -581,8 +582,9 @@ body.has-app-layout, html[data-first-paint] body {
   gap: 2px;
   box-sizing: border-box;
   transform-origin: bottom left;
-  animation: app-shell-menu-rise var(--duration-menu) var(--ease-out), v2-fade 30ms ease-out;
+  animation: app-shell-menu-rise var(--duration-menu) var(--ease-out);
 }
+.app-shell-account-menu > * { animation: v2-fade 45ms ease-out; }
 :root:not([data-theme="light"]) .app-shell-account-menu { --fg-3: color-mix(in srgb, var(--fg-2) 85%, var(--bg-overlay)); box-shadow: var(--shadow), 0 0 0 1px var(--line-2); }
 .app-shell-account-menu[hidden], .app-shell-account-menu [hidden] { display: none; }
 .app-shell-account-menu strong, .app-shell-account-menu p, .app-shell-account-menu h3 { margin: 0; padding: var(--space-2); }
@@ -634,9 +636,11 @@ body:has(#callModeButton.recording) #selfAvatar::after {
 @container style(--sidebar-rail: 1) {
   .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-nav-group-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
   .app-shell-brand-row, .app-shell-tools { flex-direction: column; }
+  .app-shell-tools { margin-block-end: var(--space-2); }
+  .app-shell-nav-group { margin-block-end: var(--space-3); }
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
-  .app-shell-nav-row { position: relative; }
+  .app-shell-nav-row { position: relative; inline-size: var(--touch); block-size: var(--touch); margin-inline: auto; }
 }
 
 .app-first-loading { display: none; }
@@ -657,10 +661,11 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
   min-inline-size: 0;
   min-block-size: 0;
   block-size: 100%;
+  border: 1px solid var(--line-1);
   border-radius: var(--radius-3);
   background-color: var(--bg-sheet);
-  box-shadow: inset 0 0 0 1px var(--line-1);
 }
+.app-layout-topbar { border-radius: calc(var(--radius-3) - 1px) calc(var(--radius-3) - 1px) 0 0; }
 .app-layout-topbar, .app-layout-tabbar {
   display: flex;
   align-items: center;
@@ -730,7 +735,7 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
 /* A screen with nothing to report drops the footer and its content takes the row, so no blank band closes the sheet. */
 #appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty, .app-live-status:empty))) > #appStatusLine { display: none; }
 #appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty, .app-live-status:empty))) > #appMainSlot { grid-row-end: span 2; }
-.app-freshness { border-radius: 0 0 var(--radius-3) var(--radius-3); }
+.app-freshness { border-radius: 0 0 calc(var(--radius-3) - 1px) calc(var(--radius-3) - 1px); }
 #appFreshnessSlot, #appStatusFacts, #appStatusFacts > [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 #appFreshnessSlot { white-space: nowrap; }
 #appFreshnessSlot > [data-layout-slot="freshness"]:not([hidden]) { display: block; }
@@ -890,7 +895,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   html[data-first-paint] body:not(.has-app-layout) .app-shell-phone-title { display: block; position: fixed; inset: 0 136px auto var(--space-4); padding-block: var(--space-3); font-size: var(--font-size-title); }
   html[data-first-paint] body > .app-first-loading { margin-block-start: var(--mobile-topbar-height); }
   .app-layout { padding: 0; }
-  #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) 45px minmax(0, 1fr) 24px; border-radius: 0; box-shadow: none; }
+  #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) 45px minmax(0, 1fr) 24px; border: 0; border-radius: 0; }
+  .app-layout-topbar, .app-freshness { border-radius: 0; }
   .app-layout-topbar, .app-layout-tabbar { padding-inline: var(--space-4); }
   #appTopbar { gap: var(--space-2); }
   .app-layout-topbar {
@@ -926,10 +932,12 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
 
 :root[data-motion="reduced"] { scroll-behavior: auto; }
 :root[data-motion="reduced"] .app-shell-account-menu { animation: v2-fade var(--duration-fade) linear !important; }
+:root[data-motion="reduced"] .app-shell-account-menu > * { animation: none !important; }
 :root[data-motion="reduced"] :is(.skeleton-line, .receipt, .app-walkthrough-target, #askDocLink.app-walkthrough-target) { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
   .app-shell-account-menu { animation: v2-fade var(--duration-fade) linear !important; }
+  .app-shell-account-menu > * { animation: none !important; }
   :is(.skeleton-line, .receipt, .app-walkthrough-target, #askDocLink.app-walkthrough-target) { animation: none; }
 }
 
