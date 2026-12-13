@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { globSync } from "node:fs";
 import { join } from "node:path";
-import { regressionPattern } from "../app/scripts/regression-settings.ts";
+import {
+	regressionPattern,
+	regressionTargets,
+} from "../app/scripts/regression-settings.ts";
 
 const screens = {
 	home: {
@@ -24,7 +27,7 @@ const screens = {
 			/^app\/(?:js\/leads-[^/]+\.js|css\/leads\.css|src\/ui\/lead-[^/]+\.[jt]sx?)$/,
 		browser: /^(?:leads?-|opportunity-timing\.|quiet-lead-owner-pages-)/,
 		regression:
-			/^(?:spatial-(?:leads|journeys)|qa-016-leads-sign-in|qa-021-singular-lead-count)\.e2e\.ts$/,
+			/^(?:lead-(?:prospect-list|campaign-results)|spatial-(?:leads|journeys)|qa-016-leads-sign-in|qa-021-singular-lead-count)\.e2e\.ts$/,
 	},
 	vendors: {
 		source: /^app\/(?:css\/vendors-[^/]+\.css|src\/ui\/vendor-[^/]+\.[jt]sx?)$/,
@@ -151,24 +154,34 @@ export function selectTests({
 	browser,
 	regressions = regressionFiles(),
 }) {
-	const full = { engine, browser, regressions };
+	const targets =
+		event === "pull_request"
+			? ["app-desktop-dark", "app-phone-light"]
+			: regressionTargets.map(({ name }) => name);
+	const full = { engine, browser, regressions, targets };
 	if (
 		event !== "pull_request" ||
 		!changes?.length ||
-		changes.some(
-			({ path, status }) =>
-				!["A", "M"].includes(status) ||
-				sharedSource.test(path) ||
-				crossScreenSource.has(path),
+		changes.some(({ status }) => !["A", "M"].includes(status))
+	)
+		return full;
+
+	const appChanges = changes.filter(
+		({ path }) => !path.startsWith("engine/") && !isDocumentation(path),
+	);
+	if (
+		!appChanges.length ||
+		appChanges.some(
+			({ path }) => sharedSource.test(path) || crossScreenSource.has(path),
 		)
 	)
 		return full;
 
 	for (const [screen, ownership] of Object.entries(screens)) {
-		if (!changes.every(({ path }) => ownership.source.test(path))) continue;
+		if (!appChanges.every(({ path }) => ownership.source.test(path))) continue;
 		return {
+			...full,
 			screen,
-			engine,
 			browser: browser.filter(
 				(file) =>
 					file === browserSmoke ||

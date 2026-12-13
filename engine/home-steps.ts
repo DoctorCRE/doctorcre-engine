@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import type { HomeTaskCategory } from "../shared/home.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import type { DB, Json } from "./next-database.d.ts";
@@ -136,7 +137,7 @@ function stepInstruction(what: string) {
 // The old nightly cadence saved its rule templates, "<Prefix> touch — {subject} ({ref}). N-day <role> cadence."
 const cadencePrefixes = ["Relationship", "Nurture", "Periodic"];
 const cadenceTouch = new RegExp(
-	String.raw`^(?:${cadencePrefixes.join("|")}) touch\s*[—–:-]\s*(?<subject>.+?)(?:\.\s*\d+-day (?<role>\p{L}[\p{L} -]*?) cadence(?:\.\s*(?<rest>.*?))?)?\.?$`,
+	String.raw`^(?:${cadencePrefixes.join("|")}) touch\s*[—–:-]\s*(?<subject>.+?)(?:\.\s*(?<days>\d+)-day (?<role>\p{L}[\p{L} -]*?) cadence(?:\.\s*(?<rest>.*?))?)?\.?$`,
 	"u",
 );
 const refAside = /\s*\([^()]*\)$/;
@@ -193,13 +194,70 @@ export function stepCopy(
 	};
 }
 
+export function homeTaskCategory(step: {
+	deal_id: string | null;
+	building_deal_id: string | null;
+	party_id: string | null;
+	party_role?: string | null;
+	has_vendor_role: boolean;
+	prospect: boolean;
+}): HomeTaskCategory {
+	if (step.deal_id || step.building_deal_id) return "Deals";
+	if (!step.party_id) return "Task";
+	if (step.party_role === "client") return "Clients";
+	if (
+		step.party_role === "lead" ||
+		(step.party_role === undefined && step.prospect && !step.has_vendor_role)
+	)
+		return "Leads";
+	return "Task";
+}
+
+function taskCopy(step: HomeStep, names: OldRecordNames) {
+	const copy = stepCopy(step, names);
+	if (step.item_title) return copy;
+	const cadence = step.what.trim().match(cadenceTouch)?.groups;
+	if (cadence && copy.title.startsWith("Check in with ")) {
+		const reason = cadence.days
+			? `The ${cadence.days}-day ${cadence.role} cadence calls for a check-in.`
+			: copy.title;
+		return copy.instruction && copy.instruction.length <= 60
+			? { title: copy.instruction, instruction: reason }
+			: { title: "Check in", instruction: homeWhy(reason, copy.instruction) };
+	}
+	const full = copy.instruction ?? copy.title;
+	const first = full.split(
+		/(?<!\b(?:Dr|Mr|Mrs|Ms|St|Ft))[.!?]\s+(?=[A-Z])/,
+		1,
+	)[0];
+	if (!first) return copy;
+	if (first.length > 60) {
+		const clause = first.split(
+			/\s+(?:for|with|before|about|and|by|to)\s+/i,
+			1,
+		)[0];
+		const title =
+			clause?.includes(" ") && clause.length <= 60
+				? clause
+				: "Review the next action";
+		return { title, instruction: full };
+	}
+	return first === full
+		? copy
+		: { title: first, instruction: full.slice(first.length + 1).trim() };
+}
+
 export function homeStepCopy(
 	step: HomeStep,
 	evidence: StepEvidence,
 	names: OldRecordNames,
 	heading?: string,
+	category?: HomeTaskCategory,
 ) {
-	const { title, instruction } = stepCopy(step, names, heading);
+	const { title, instruction } =
+		category && !heading
+			? taskCopy(step, names)
+			: stepCopy(step, names, heading);
 	const hold =
 		step.status === "open" && step.hold_until
 			? `Held until ${homeDate(step.hold_until)}`

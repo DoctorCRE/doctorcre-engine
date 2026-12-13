@@ -228,9 +228,14 @@
 .deal-plan-legend { display: contents; }
 .deal-plan-legend > span::before { display: inline-block; box-sizing: border-box; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-2); }
 .deal-plan-legend > [data-key="expected"]::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
-.deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; }
-.deal-plan[data-board] .deal-plan-legend > [data-key="expected"]::after { content: ""; display: inline-block; inline-size: 8px; block-size: 8px; margin-inline: var(--space-1) 0; transform: rotate(45deg); outline: 1px dashed var(--fg-2); outline-offset: -1px; }
-.deal-plan[data-board] .deal-plan-legend > [data-key="expected"] { margin-inline-end: var(--space-2); }
+.deal-plan[data-board] .deal-plan-legend { display: flex; flex-wrap: wrap; column-gap: var(--space-3); }
+.deal-plan[data-board] .deal-plan-legend > span { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; margin-inline: 0; }
+.deal-plan[data-board] .deal-plan-legend > [data-key="attention"]::before { content: none; }
+.deal-plan[data-board] .deal-plan-legend > [data-key="expected"] i {
+  inline-size: 8px; block-size: 8px; transform: rotate(45deg);
+  outline: 1px dashed var(--fg-2); outline-offset: -1px;
+}
 .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 7px; background: var(--fg-1); transform: rotate(45deg); }
 .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
 :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond)[data-tone="soon"],
@@ -264,7 +269,8 @@
 .deal-plan-proof ul { padding-inline-start: var(--space-4); color: var(--fg-2); }
 :is(.deal-plan-item-meta, .deal-plan-proof) [data-tone="soon"] { color: var(--warn-ink); }
 .timeline-label a { color: inherit; text-decoration: none; }
-.timeline-attention { flex: none; inline-size: 8px; block-size: 8px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+/* Needs attention is a warning, so its mark takes the warning ink rather than a neutral grey. */
+.timeline-attention { display: inline-flex; flex: none; color: var(--warn-ink); }
 .timeline-group [aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
 .timeline-group-signing { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 5px; transform: translateX(-4px); white-space: nowrap; color: var(--fg-2); font-size: var(--font-size-small); }
 .timeline-group-signing[data-flip] { flex-direction: row-reverse; transform: translateX(calc(-100% + 5px)); }
@@ -278,17 +284,26 @@
 .timeline-group-date > .timeline-glyph-diamond[data-state="expected"]:not([data-tone]) { background-color: var(--bg-sheet); }
 .timeline-group-date > .timeline-glyph-diamond:is([data-tone="soon"], [data-tone="late"]) { box-shadow: none; }
 .timeline-group-date-label { padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--bg-sheet); box-shadow: var(--tail, 0px) 0 0 var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.deal-plan[data-board] .timeline { --head: 64px; }
+.deal-plan[data-board] .timeline-today { top: 42px; }
+.deal-plan[data-board] :is(.timeline-group-date, .timeline-group-signing) { display: block; transform: none; }
+.deal-plan[data-board] .timeline-group .timeline-glyph-diamond {
+  position: absolute; inset-block-start: calc(var(--row) / 2 - 8px); translate: -50% -50%;
+}
+.deal-plan[data-board] .timeline-group :is(.timeline-group-date-label, .timeline-signing-date) {
+  position: absolute; inset-block-start: calc(var(--row) / 2); inset-inline-end: 0;
+  inline-size: max-content; margin: 0; padding: 0;
+  background: none; box-shadow: none; line-height: var(--line-height-small);
+}
 .deal-plan[data-board] .timeline-group [data-phase] { --mark: color-mix(in oklab, var(--tone) 80%, var(--fg-1)); }
 :root[data-theme="light"] .deal-plan[data-board] .timeline-group [data-phase] { --mark: var(--tone); }
 .deal-plan[data-board] .timeline-group .timeline-phase-bar {
-  height: 8px; top: calc(var(--row) / 2 - 4px); border-radius: 0;
+  height: 8px; top: calc(var(--row) / 2 - 12px); border-radius: 0;
   background: color-mix(in oklab, var(--tone) 14%, var(--bg-sheet)); border: 1.5px dashed var(--mark);
 }
 .deal-plan[data-board] .timeline-group .timeline-phase-spent { inset-block: -1.5px; left: -1.5px; border-radius: 0; background: var(--mark); }
 @media (max-width: 760px) {
   .deal-plan[data-board] { grid-template-columns: minmax(0, 1fr); }
-  .deal-plan[data-board] .timeline { --head: 64px; }
-  .deal-plan[data-board] .timeline-today { top: 42px; }
   .deal-plan[data-board] .deal-plan-list { display: none; }
   .timeline-filters button, .timeline-tools button { padding-inline: 7px; }
 }
@@ -331,7 +346,7 @@
   .board-toolbar:has(#boardTimelineTools:not([hidden])) > #boardTimelineTools { order: 4; flex-basis: 100%; }
   .pipeline-layout { margin-top: 0; }
 }
-#boardTimelineTools .timeline-tools { height: auto; gap: var(--space-2); padding-inline: 0; }
+#boardTimelineTools .timeline-tools { height: auto; gap: var(--space-1); padding-inline: 0; }
 #boardTimelineTools .timeline-tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 #boardTimelineTools .timeline-tools button { padding-inline: 6px; }
 .board-toolbar:has(#boardTimelineTools:not([hidden])) #dealsBoardControls .v2-segment {
@@ -342,7 +357,7 @@
 #boardTimelineTools .timeline-filters select {
   appearance: none;
   min-block-size: var(--touch);
-  padding-inline: var(--space-2) var(--space-6);
+  padding-inline: var(--space-2) var(--space-5);
   border: 1px solid var(--line-2);
   border-radius: var(--radius-2);
   background: var(--bg-raised) var(--field-chevron) no-repeat right var(--space-2) center / 16px;
@@ -370,25 +385,25 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip-bar { flex-wrap: nowrap; gap: 2px; }
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip { padding-inline: 6px; }
   #appTopbar #boardTimelineTools select { width: auto; min-width: 132px; }
-  body:not(.workspace-open) .app-layout-main:has(#boardTimeline:not([hidden])) { padding-block: 8px var(--space-1); }
+  /* Sort, zoom and Today read at the same size as the view and owner controls beside them. */
+  #boardTimelineTools :is(button, select) { font-size: var(--font-size-body); }
+  body:not(.workspace-open) .app-layout-main:has(#boardTimeline:not([hidden])) { padding-block: 0 var(--space-1); }
   .pipeline-layout:has(#boardTimeline:not([hidden])) { margin-top: 0; }
   #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
 }
 @media (max-width: 760px) {
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
-  .deal-plan[data-board] .timeline { --list: 216px; --row: 88px; }
-  .deal-plan[data-board] .deal-plan-legend { display: grid; grid-template-columns: repeat(3, max-content); gap: 0 var(--space-3); }
-  .deal-plan[data-board] .deal-plan-legend > span { display: inline-flex; align-items: center; white-space: nowrap; }
+  .deal-plan[data-board] .timeline { --list: 216px; --row: 80px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
     grid-template-columns: 44px minmax(0, 1fr) 18px;
     grid-template-rows: auto 18px; align-content: center;
-    column-gap: 2px; row-gap: 2px; padding-inline: 0 12px;
+    column-gap: 0; row-gap: 2px; padding-inline: 0 4px;
   }
   .deal-plan[data-board] .timeline-group .timeline-label > :first-child {
     grid-row: 1 / -1; grid-column: 1; min-width: 44px; min-height: 44px; place-self: stretch; display: grid; place-items: center;
   }
   .deal-plan[data-board] .timeline-group-title > .timeline-name {
-    grid-column: 2 / -1; display: flex; flex-direction: column; justify-content: flex-end; min-height: 44px;
+    grid-column: 2; display: flex; flex-direction: column; justify-content: flex-end; min-height: 44px;
     padding-block: 0; white-space: normal; overflow: visible;
   }
   .deal-plan[data-board] .timeline-group-title .timeline-name-text {
@@ -396,7 +411,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     max-block-size: 2.4em; overflow: hidden; font-size: var(--font-size-small); line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
   }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 18px; }
-  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; align-self: center; width: 16px; height: 16px; }
   /* The negative margin keeps the pinned chevron within the chart's existing scroll range. */
   .deal-plan[data-board] .timeline-head::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
@@ -492,8 +507,48 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar[data-label-pos="inside"] .timeline-bar-name { position: sticky; left: var(--list); flex: 0 1 auto; margin-inline-end: auto; text-overflow: ellipsis; }
 /* A name beside a short bar stops at a readable length; the item's pane and the hover note give it whole. */
 #workspace-plan .timeline-bar[data-label-pos="beside"] .timeline-bar-name { max-inline-size: 22rem; overflow: hidden; text-overflow: ellipsis; }
+.timeline-next, .timeline-continuation { display: none; }
+@media (pointer: coarse) and (max-width: 760px) {
+  .deal-plan[data-board]:not(:has([data-row])) {
+    & .timeline { --list: 100%; --head: 0px; }
+    & :is(.timeline-dates, .timeline-grid, .timeline-links, .timeline-track, .deal-plan-legend) { display: none; }
+    & .timeline-canvas { width: 100%; }
+    & .timeline-head:not(:has(.deal-plan-count)) { display: none; }
+    & .timeline-head:has(.deal-plan-count) { height: 24px; }
+    & .timeline-group { height: auto; min-height: 68px; }
+    & .timeline-group-title .timeline-name-text { font-size: var(--font-size-body); }
+    & .timeline-group .timeline-label { grid-template-rows: auto 18px auto; padding-block: var(--space-1); }
+    & .timeline-next { grid-area: 3 / 2; display: flex; font-size: var(--font-size-small); color: var(--fg-2); }
+    & .timeline-next span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    & .timeline-next time { white-space: pre; }
+  }
+  body:has(#boardTimeline:not([hidden])):not(:has(#boardTimeline [data-row])) {
+    & #boardTimelineTools { flex-basis: auto; }
+    & #boardTimelineTools :is(.timeline-zoom, .timeline-tools > button) { display: none; }
+    & .deal-plan-footer:has(.deal-plan-legend) { display: none; }
+    @media (min-width: 380px) {
+      & #boardTimelineTools { order: -2; margin-inline-start: auto; }
+      & #appTabsSlot .deals-tabs .v2-tab { font-size: var(--font-size-small); padding-inline: 6px; }
+    }
+  }
+}
+@media (min-width: 1024px) {
+  .deal-plan[data-board] .timeline-scroll { container-type: size scroll-state; }
+  .deal-plan[data-board] .timeline-group .timeline-label::after {
+    content: ""; position: absolute; inset: 0 -4px 0 auto; width: 4px; background: var(--bg-sheet);
+  }
+  .deal-plan[data-board] .timeline-continuation {
+    display: block; position: sticky; right: 2px; margin-left: auto; width: 8px; height: 100%; container-type: scroll-state;
+  }
+  @container scroll-state(stuck: right) {
+    .timeline-continuation::after { content: "›" / ""; position: absolute; top: 50%; transform: translateY(-50%); color: var(--mark); background: var(--bg-sheet); font-style: normal; }
+  }
+}
+
 /* A hairline fold marks rows below the chart's frame; the date header separates once rows pass under it. */
 .timeline-scroll { container-type: scroll-state; scroll-padding-block-start: var(--head); }
+/* The board's last row ends a step above the legend, so a short screen never slices it against the foot. */
+@media (min-width: 1024px) { .deal-plan[data-board] .timeline-scroll { padding-block-end: var(--space-4); scroll-padding-block-end: var(--space-4); } }
 .timeline-scroll::after {
   content: "";
   position: sticky;
@@ -507,6 +562,14 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 }
 @container scroll-state(scrollable: bottom) {
   .timeline-scroll::after { display: block; }
+  @media (min-width: 1024px) {
+    .deal-plan[data-board] .timeline-scroll::after {
+      --remainder: mod(100cqh + var(--space-4) - var(--head), var(--row));
+      height: var(--remainder); margin-block-start: calc(-1px - var(--remainder));
+      bottom: calc(-1 * var(--space-4)); background: var(--bg-sheet);
+      box-shadow: 0 -4px 8px var(--bg-sheet);
+    }
+  }
 }
 @container scroll-state(scrollable: top) {
   .timeline-head { box-shadow: 0 1px 0 var(--line-1); }

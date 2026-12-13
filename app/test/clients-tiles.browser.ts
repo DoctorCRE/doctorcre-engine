@@ -9,7 +9,16 @@ import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 const shots = "out/test-artifacts/clients-tiles";
 await mkdir(shots, { recursive: true });
 
-const TILES = ["All", "Chiropractic", "Dental", "Medical", "Wellness", "Veterinary", "Optometry", "National accounts"];
+const TILES = [
+  "All clients",
+  "Dental",
+  "Medical",
+  "National accounts",
+  "Chiropractic",
+  "Wellness",
+  "Veterinary",
+  "Optometry",
+];
 
 async function openClients(
   t: TestContext,
@@ -31,7 +40,11 @@ async function openClients(
     reads.push(url);
     if (served.failTiles && url.searchParams.get("tiles") === "true")
       return r.fulfill({ status: 503, json: { error: "DEPENDENCY_UNAVAILABLE" } });
-    return r.fulfill({ json: directoryFixture(url.href) });
+    const answer = directoryFixture(url.href);
+    if (url.searchParams.get("sort") === "recent" && Array.isArray(answer.rows)) {
+      answer.rows.reverse();
+    }
+    return r.fulfill({ json: answer });
   });
   await page.route("**/mcp", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: { content: [] } } }));
   await page.goto(`${server.url}${path}`);
@@ -54,14 +67,14 @@ test("Clients opens on its category tiles, each counted, with the list controls 
   assert.equal(await page.locator("#vendorTiles").getAttribute("aria-label"), "Client categories");
   // The made-up roster: 62 clients, half Dental and half Primary care, every tenth a national account location.
   assert.deepEqual(await tileTexts(page), [
-    ["All", "62"],
-    ["Chiropractic", "0"],
+    ["All clients", "62"],
     ["Dental", "25"],
     ["Medical", "31"],
+    ["National accounts", "6"],
+    ["Chiropractic", "0"],
     ["Wellness", "0"],
     ["Veterinary", "0"],
     ["Optometry", "0"],
-    ["National accounts", "6"],
   ]);
   assert.match(
     (await page.locator('[data-tile="dental"] .vendor-tile-mix').textContent()) ?? "",
@@ -74,8 +87,41 @@ test("Clients opens on its category tiles, each counted, with the list controls 
   assert.equal(
     reads.filter((url) => url.searchParams.get("tiles") !== "true").length,
     0,
-    "the tiles read only their counts",
+    "recent clients reuse the tile requests",
   );
+});
+
+for (const width of [390, 1280]) {
+  test(`Categories opens any of the eight most recently updated clients at ${width}px`, async (t) => {
+    const { page } = await openClients(t, { width, height: width === 390 ? 844 : 640 });
+    await tiles(page).first().waitFor();
+    const recent = page.getByRole("region", { name: "Recently updated clients" });
+    const links = recent.getByRole("link");
+    assert.equal(await links.count(), 8);
+    assert.deepEqual(
+      await links.locator(".row-name").allTextContents(),
+      [25, 24, 23, 22, 21, 20, 19, 18].map((n) => `Demo Practice ${n}`),
+    );
+    assert.match((await links.first().textContent()) ?? "", /Medical.*Demo City, FL.*Active deal/s);
+    assert.doesNotMatch((await recent.textContent()) ?? "", /Discussed|New office/);
+    if (width === 390) assert.ok(((await links.last().boundingBox())?.height ?? 0) >= 44);
+    else assert.equal(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), 0);
+    await links.last().click();
+    await page.getByRole("heading", { name: "Demo Practice 18", exact: true }).first().waitFor();
+  });
+}
+
+test("Changing the owner refreshes recent clients with the category counts", async (t) => {
+  const { page } = await openClients(t);
+  const recent = page.getByRole("region", { name: "Recently updated clients" });
+  await recent.getByText("Demo Practice 25").waitFor();
+  await page.locator('[data-owner="dell"]').click();
+  await recent.getByText("Demo Practice 50").waitFor();
+  assert.deepEqual(
+    await recent.locator(".row-name").allTextContents(),
+    [50, 48, 46, 44, 42, 40, 38, 36].map((n) => `Demo Practice ${n}`),
+  );
+  assert.equal(await page.locator("#resultSummary").textContent(), "31 clients");
 });
 
 test("A practice tile lists its clients by name under a scope bar back to the tiles", async (t) => {
@@ -137,7 +183,7 @@ test("The tiles are reached and opened from the keyboard", async (t) => {
   const { page } = await openClients(t);
   await tiles(page).first().waitFor();
   await page.locator('#vendorTiles [data-tile="all"]').focus();
-  for (let press = 0; press < 3; press++) await page.keyboard.press("Tab");
+  for (let press = 0; press < 2; press++) await page.keyboard.press("Tab");
   assert.equal(
     await page.evaluate(() =>
       document.activeElement instanceof HTMLElement ? document.activeElement.dataset.tile : null,
@@ -196,18 +242,30 @@ for (const [width, height] of [
         const boxes = [...document.querySelectorAll("#vendorTiles a[data-tile]")].map((tile) =>
           tile.getBoundingClientRect(),
         );
+        const populatedBoxes = [...document.querySelectorAll("#vendorTiles .vendor-tile-grid a[data-tile]")].map(
+          (tile) => tile.getBoundingClientRect(),
+        );
+        const emptyBoxes = [...document.querySelectorAll("#vendorTiles .client-tiles-empty a[data-tile]")].map((tile) =>
+          tile.getBoundingClientRect(),
+        );
         return {
           sideways: document.documentElement.scrollWidth - innerWidth,
           outside: boxes.filter((box) => box.left < 0 || box.right > innerWidth).length,
-          columns: new Set(boxes.map((box) => Math.round(box.left))).size,
+          populatedColumns: new Set(populatedBoxes.map((box) => Math.round(box.left))).size,
+          emptyColumns: new Set(emptyBoxes.map((box) => Math.round(box.left))).size,
           shortest: Math.min(...boxes.map((box) => box.height)),
+          narrowest: Math.min(...boxes.map((box) => box.width)),
         };
       });
       assert.ok(fit.sideways <= 0, `nothing scrolls sideways: ${JSON.stringify(fit)}`);
       assert.equal(fit.outside, 0);
-      assert.ok(fit.shortest >= 44, "each tile is a full touch target");
-      if (width === 390) assert.equal(fit.columns, 1, "a phone stacks the tiles");
-      else assert.ok(fit.columns > 1, "a computer lays the tiles side by side");
+      assert.ok(fit.shortest >= 44 && fit.narrowest >= 44, `each tile is at least 44x44: ${JSON.stringify(fit)}`);
+      if (width === 390) {
+        assert.equal(fit.populatedColumns, 1, `a phone stacks populated tiles: ${JSON.stringify(fit)}`);
+        assert.equal(fit.emptyColumns, 2, `a phone places empty categories in 2 columns: ${JSON.stringify(fit)}`);
+      } else {
+        assert.ok(fit.populatedColumns > 1, `a computer lays the tiles side by side: ${JSON.stringify(fit)}`);
+      }
 
       const shape = await tiles(page).evaluateAll((links) =>
         links.map((tile) => {
@@ -236,13 +294,16 @@ for (const [width, height] of [
           assert.ok(tile.oneLine, report);
         }
         for (const tile of shape.filter((tile) => !tile.empty)) assert.ok(tile.strip && tile.height > 44, report);
+        const all = shape.find((tile) => tile.key === "all");
         const dental = shape.find((tile) => tile.key === "dental");
-        const chiropractic = shape.find((tile) => tile.key === "chiropractic");
-        assert.ok(dental && chiropractic, report);
-        assert.equal(Math.round(dental.top - chiropractic.bottom), 8, `one gap below Chiropractic: ${report}`);
-        const optometry = shape.find((tile) => tile.key === "optometry");
+        assert.ok(all && dental, report);
+        assert.equal(Math.round(dental.top - all.bottom), 8, `one gap below All: ${report}`);
+        const national = shape.find((tile) => tile.key === "national");
         const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
-        assert.ok(optometry && nav && optometry.bottom <= nav.y, `Optometry clears the phone navigation: ${report}`);
+        assert.ok(
+          national && nav && national.bottom <= nav.y,
+          `National accounts clears the phone navigation: ${report}`,
+        );
       } else {
         assert.ok(
           shape.every((tile) => tile.strip === !tile.empty && tile.mix === !tile.empty),
@@ -251,8 +312,14 @@ for (const [width, height] of [
         const rows = Map.groupBy(shape, (tile) => tile.rowTop);
         for (const row of rows.values()) {
           const populated = row.filter((tile) => !tile.empty);
+          const empty = row.filter((tile) => tile.empty);
+          assert.equal(
+            populated.length > 0 && empty.length > 0,
+            false,
+            `no row holds both a populated and an empty tile: ${report}`,
+          );
           assert.ok(new Set(populated.map((tile) => Math.round(tile.height))).size <= 1, report);
-          for (const tile of row.filter((tile) => tile.empty)) {
+          for (const tile of empty) {
             assert.ok(tile.oneLine && tile.height >= 44 && tile.height <= 64, report);
             assert.ok(Math.abs(tile.top - tile.rowTop) <= 0.5, report);
           }
@@ -263,3 +330,196 @@ for (const [width, height] of [
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth <= 0), true);
       await page.screenshot({ path: `${shots}/dental-${width}-${theme}.png`, fullPage: width === 390 });
     });
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+] as const)
+  for (const theme of ["dark", "light"])
+    test(`Empty client categories sit in a quiet compact row below populated tiles at ${width}x${height} in ${theme}`, async (t) => {
+      const { page } = await openClients(t, { width, height, theme });
+      await tiles(page).first().waitFor();
+      const measured = await page.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.style.backgroundColor = "var(--bg-raised)";
+        document.body.append(probe);
+        const raised = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+
+        const read = (selector: string) =>
+          [...document.querySelectorAll<HTMLElement>(selector)].map((tile) => {
+            const box = tile.getBoundingClientRect();
+            return {
+              key: tile.dataset.tile ?? "",
+              count: tile.querySelector(".vendor-tile-count")?.textContent ?? "",
+              top: box.top,
+              bottom: box.bottom,
+              left: box.left,
+              height: box.height,
+              bg: getComputedStyle(tile).backgroundColor,
+            };
+          });
+        const allTiles = read("#vendorTiles a[data-tile]");
+        const populated = read("#vendorTiles .vendor-tile-grid a[data-tile]");
+        const empty = read("#vendorTiles .client-tiles-empty a[data-tile]");
+        return { raised, allTiles, populated, empty };
+      });
+      const report = JSON.stringify(measured);
+      const zeroTiles = measured.allTiles.filter((tile) => tile.count === "0");
+      assert.ok(measured.empty.length > 0, `expected empty category tiles: ${report}`);
+      assert.deepEqual(
+        measured.empty.map((tile) => tile.key),
+        zeroTiles.map((tile) => tile.key),
+        `empty list holds exactly the zero-count tiles: ${report}`,
+      );
+      const lowestPopulatedBottom = Math.max(...measured.populated.map((tile) => tile.bottom));
+      for (const tile of measured.empty) {
+        assert.ok(tile.top > lowestPopulatedBottom, `empty tile sits below every populated tile: ${report}`);
+        assert.equal(tile.bg, "rgba(0, 0, 0, 0)", `empty tile background is transparent: ${report}`);
+        assert.ok(tile.height >= 44 && tile.height <= 64, `empty tile height between 44 and 64px: ${report}`);
+      }
+      assert.equal(
+        new Set(measured.empty.map((tile) => Math.round(tile.height))).size,
+        1,
+        `empty tiles share one height: ${report}`,
+      );
+      for (const tile of measured.populated) {
+        assert.equal(tile.bg, measured.raised, `populated tile background equals --bg-raised: ${report}`);
+      }
+      const rows = Map.groupBy(measured.allTiles, (tile) => Math.round(tile.top));
+      for (const row of rows.values()) {
+        const hasPopulated = row.some((tile) => tile.count !== "0");
+        const hasEmpty = row.some((tile) => tile.count === "0");
+        assert.equal(hasPopulated && hasEmpty, false, `no grid row mixes populated and empty tiles: ${report}`);
+      }
+      const allTile = measured.populated.find((tile) => tile.key === "all");
+      const firstEmpty = measured.empty[0];
+      assert.ok(allTile && firstEmpty, report);
+      assert.ok(
+        Math.abs(firstEmpty.left - allTile.left) <= 1,
+        `first empty tile aligns with All's left edge: ${report}`,
+      );
+    });
+
+test("Every populated tile's legend keeps two lines and fixed places", async (t) => {
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 800],
+    [390, 844],
+  ] as const) {
+    for (const theme of ["dark", "light"]) {
+      const { page } = await openClients(t, { width, height, theme });
+      await tiles(page).first().waitFor();
+      const measured = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("#vendorTiles .vendor-tile-grid a[data-tile]")].map((tile) => {
+          const tileBox = tile.getBoundingClientRect();
+          const mix = tile.querySelector<HTMLElement>(".vendor-tile-mix");
+          const mixBox = mix?.getBoundingClientRect();
+          const items = [...tile.querySelectorAll<HTMLElement>(".vendor-tile-mix > li")].map((item) => {
+            const box = item.getBoundingClientRect();
+            return {
+              stage: item.dataset.clientStage ?? "",
+              top: box.top,
+              left: box.left,
+              right: box.right,
+            };
+          });
+          return {
+            key: tile.dataset.tile ?? "",
+            tileLeft: tileBox.left,
+            tileHeight: tileBox.height,
+            mixRight: mixBox?.right ?? 0,
+            items,
+          };
+        }),
+      );
+      const report = `${width}x${height} ${theme}: ${JSON.stringify(measured)}`;
+      assert.ok(measured.length > 0, report);
+      const pastOffsets: number[] = [];
+      for (const tile of measured) {
+        const rows = new Set(tile.items.map((item) => Math.round(item.top)));
+        assert.equal(rows.size, 2, `legend forms exactly 2 rows: ${report}`);
+        const openDeal = tile.items.find((item) => item.stage === "open_deal");
+        const pastClient = tile.items.find((item) => item.stage === "past_client");
+        const noDealYet = tile.items.find((item) => item.stage === "no_deal_yet");
+        assert.ok(openDeal && pastClient && noDealYet, report);
+        assert.ok(Math.abs(openDeal.left - noDealYet.left) <= 1, `open_deal aligns with no_deal_yet: ${report}`);
+        pastOffsets.push(pastClient.left - tile.tileLeft);
+        for (const item of tile.items) {
+          assert.ok(item.right <= tile.mixRight + 0.5, `legend item stays inside .vendor-tile-mix: ${report}`);
+        }
+      }
+      assert.ok(
+        Math.max(...pastOffsets) - Math.min(...pastOffsets) <= 1,
+        `past_client keeps one horizontal offset across populated tiles: ${report}`,
+      );
+      if (width === 390) {
+        const heights = measured.map((tile) => tile.tileHeight);
+        assert.ok(
+          Math.max(...heights) - Math.min(...heights) <= 1,
+          `populated tile heights on phone match within 1px: ${report}`,
+        );
+      }
+    }
+  }
+});
+
+test("No deal yet reads as a quantity", async (t) => {
+  for (const theme of ["dark", "light"]) {
+    const { page } = await openClients(t, { width: 1440, height: 900, theme });
+    await tiles(page).first().waitFor();
+    const measured = await page.evaluate(() => {
+      const segments = [
+        ...document.querySelectorAll<HTMLElement>('.vendor-tile-strip > [data-client-stage="no_deal_yet"]'),
+      ].map((segment) => {
+        const style = getComputedStyle(segment);
+        return {
+          borderTopStyle: style.borderTopStyle,
+          backgroundColor: style.backgroundColor,
+          widths: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
+        };
+      });
+      const circles = [
+        ...document.querySelectorAll<SVGCircleElement>(
+          '.vendor-tile-mix [data-client-stage="no_deal_yet"] .rel-shape circle',
+        ),
+      ].map((circle) => ({
+        attr: circle.getAttribute("fill-opacity"),
+        computed: getComputedStyle(circle).fillOpacity,
+      }));
+      return { segments, circles };
+    });
+    const report = `${theme}: ${JSON.stringify(measured)}`;
+    assert.ok(measured.segments.length > 0, report);
+    for (const segment of measured.segments) {
+      assert.equal(segment.borderTopStyle, "dashed", report);
+      assert.notEqual(segment.backgroundColor, "rgba(0, 0, 0, 0)", report);
+      assert.notEqual(segment.backgroundColor, "transparent", report);
+      assert.equal(new Set(segment.widths).size, 1, `all four border widths match: ${report}`);
+      assert.notEqual(segment.widths[0], "0px", report);
+    }
+    assert.ok(measured.circles.length > 0, report);
+    for (const circle of measured.circles) {
+      assert.equal(circle.attr, "0.18", report);
+      assert.equal(circle.computed, "0.18", report);
+    }
+  }
+});
+
+test("a phone legend keeps its height and stage position when only one stage has clients", async (t) => {
+  const { page } = await openClients(t, { width: 390, height: 844 });
+  const legend = page.locator(".vendor-tile-grid .vendor-tile-mix").first();
+  await legend.waitFor();
+  const layout = await legend.evaluate((list) => {
+    const stage = list.querySelector('[data-client-stage="no_deal_yet"]');
+    if (!stage) throw Error("Missing stage");
+    const measure = () => ({
+      height: list.getBoundingClientRect().height,
+      offset: stage.getBoundingClientRect().top - list.getBoundingClientRect().top,
+    });
+    const before = measure();
+    list.replaceChildren(stage);
+    return { before, after: measure() };
+  });
+  assert.deepEqual(layout.after, layout.before);
+});

@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { transformSync } from "esbuild";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { HomeWarmReply } from "../../../../shared/home.ts";
-import { homeReminderDashboard } from "../../../test/fixtures/home-reminder.ts";
+import { homeReminder, homeReminderDashboard } from "../../../test/fixtures/home-reminder.ts";
 
 const uiSource = new URL("../", import.meta.url).href;
 const hook = registerHooks({
@@ -23,7 +25,9 @@ const hook = registerHooks({
   },
 });
 const { readDashboard } = await import("./dashboard-read.ts");
+const { parseEngineDashboardCard } = await import("./inbox.tsx");
 const { moveMatches, queueMoves } = await import("./move-queue.ts");
+const { OutreachDraft } = await import("./outreach-draft.tsx");
 test.after(() => hook.deregister());
 
 const reply: HomeWarmReply = {
@@ -37,6 +41,67 @@ const reply: HomeWarmReply = {
   open_url: "/leads/00000000-0000-4000-8000-000000000002",
 };
 
+const contact = {
+  name: "Example Landlord",
+  kind: "company",
+  email: "landlord@example.test",
+  company: null,
+  vertical: null,
+  location: null,
+} as const;
+
+test("untyped tasks stay visible without a category or recipient inferred from a link", () => {
+  for (const open_url of [null, homeReminder.open_url, "/leads/1", "/clients", "/relationships", "/marketing"]) {
+    const title = "Update password";
+    const item = parseEngineDashboardCard({ ...homeReminder, title, deal_id: null, open_url }, {});
+    const reminders = [{ ...item, contact }];
+    const moves = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+    assert.equal(moves.length, 1);
+    assert.partialDeepStrictEqual(moves[0], { category: "Task", title, contact: null, filter: "tasks" });
+  }
+});
+
+test("typed vendor outreach keeps the same neutral draft when wording changes", () => {
+  const item = parseEngineDashboardCard({ ...homeReminder, deal_id: null, open_url: null }, {});
+  for (const taskCategory of ["Vendor Nurture", "Vendor Hunt"] as const) {
+    function draft(title: string, taskWhy: string) {
+      const reminders = [{ ...item, taskCategory, contact, title, taskWhy }];
+      const [move] = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+      assert.ok(move);
+      assert.equal(move.category, taskCategory);
+      assert.deepEqual(move.contact, contact);
+      return renderToStaticMarkup(createElement(OutreachDraft, { move, actor: "joe" }));
+    }
+    const original = draft("Check in", "Follow up");
+    assert.match(original, /Draft email/);
+    assert.equal(draft("Do not schedule lunch", "No lease renewal"), original);
+    assert.equal(draft("Check in", "Do not make a lender introduction"), original);
+  }
+});
+
+test("deal work and other non-outreach tasks keep their action without a check-in draft", () => {
+  const title = "Send parking study to landlord";
+  const item = parseEngineDashboardCard({ ...homeReminder, party_id: reply.party_id, title }, {});
+  for (const [taskCategory, deal_id, open_url] of [
+    ["Deals", item.deal_id, item.open_url],
+    ["Deals", null, null],
+    ["Vendor Hunt", item.deal_id, null],
+    ["Leads", null, item.open_url],
+    ["Clients", null, null],
+    ["Marketing", null, null],
+    ["Knowledge", null, null],
+  ] as const) {
+    const reminders = [{ ...item, deal_id, open_url, taskCategory, contact }];
+    const [move] = queueMoves({ reminders, inbox: [], waiting: [] }, [], [], [], "2026-11-05", "Example partner");
+    assert.partialDeepStrictEqual(move, {
+      category: deal_id ? "Deals" : taskCategory,
+      title,
+      record: homeReminder.context_label,
+      contact: null,
+    });
+  }
+});
+
 test("Today projects warm replies from Home v6 without interrupting the other dashboard cards", async (t) => {
   let payload: object = {
     ...homeReminderDashboard,
@@ -45,7 +110,17 @@ test("Today projects warm replies from Home v6 without interrupting the other da
       { ...reply, open_url: "/leads/someone-else" },
       { ...reply, replied_at: "yesterday" },
       { ...reply, touch: 1.5 },
-      reply,
+      {
+        ...reply,
+        contact: {
+          name: reply.name,
+          kind: "person",
+          email: "hello@example.test",
+          company: null,
+          vertical: null,
+          location: "Tampa, FL",
+        },
+      },
       { ...reply, enrollment_id: "00000000-0000-4000-8000-000000000003", touch: null, practice_name: null },
     ],
   };
@@ -73,19 +148,21 @@ test("Today projects warm replies from Home v6 without interrupting the other da
   assert.equal(replies.length, 2);
   const [first, second] = replies;
   assert.ok(first && second);
-  assert.equal(first.title, "Campaign reply from Example Doctor");
+  assert.equal(first.title, "Example Doctor · Example Practice · Tampa, FL");
   assert.equal(first.group, "Today");
-  assert.equal(first.record, "Example Practice");
+  assert.equal(first.category, "Leads");
   assert.ok(moveMatches(first, "tasks"));
   assert.ok(!moveMatches(first, "email"));
   assert.equal(first.openHref, "/leads/00000000-0000-4000-8000-000000000002");
-  assert.deepEqual(first.facts, [
+  assert.equal(first.contact?.email, "hello@example.test");
+  assert.equal(first.facts[0]?.label, "Why reach out");
+  assert.deepEqual(first.facts.slice(1), [
     { label: "Sequence", value: "Example associates" },
     { label: "Touch", value: "2" },
     { label: "Replied", value: "Dec 9, 2026, 8:30 PM CT" },
   ]);
   assert.equal(second.record, null);
-  assert.deepEqual(second.facts[1], { label: "Touch", value: "Unknown" });
+  assert.deepEqual(second.facts[2], { label: "Touch", value: "Unknown" });
 
   async function expectOnlyReminder(fields: object) {
     payload = { ...homeReminderDashboard, ...fields };

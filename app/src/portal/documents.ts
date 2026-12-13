@@ -1,14 +1,8 @@
 import { z } from "zod";
-import { dayLabel } from "./home.ts";
-
-export const escapePortalHtml = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character,
-  );
+import { closedNotice, dayLabel, esc, icon } from "./home.ts";
 
 const text = z.string();
-const uuid = z.uuid();
+const uuid = z.guid();
 const types = ["application/pdf", "image/jpeg", "image/png"];
 const section = z.object({
   deal: uuid,
@@ -27,7 +21,7 @@ const section = z.object({
       upload: z.object({ id: uuid, state: z.enum(["checking", "in_review", "accepted", "needs_reupload"]) }).nullable(),
     }),
   ),
-  documents: z.array(z.object({ release_id: uuid, label: text, version_at: text })),
+  documents: z.array(z.object({ release_id: uuid, label: text, version_at: text, thumbnail_url: text.nullish() })),
 });
 
 const savedUpload = z.object({ upload_id: uuid });
@@ -37,66 +31,83 @@ export function documentsSection(data: unknown) {
   if (!result.success) return "";
   const { deal, preview, writable, csrf, requests, documents } = result.data;
   const prefix = preview ? "/preview" : "";
-  const esc = escapePortalHtml;
   const statuses = { requested: "Requested", in_review: "In review", accepted: "Accepted" };
-  return `<section><h1>Documents</h1>
-    <h2>Requested from you</h2>
-    ${preview ? "<p>Preview is read only</p>" : ""}
-    ${
-      requests.length
-        ? `<p>PDF, JPEG or PNG, up to 25 MB</p>
-    <p>On iPhone, open Files, tap ⋯ then Scan Documents to make a PDF.</p>
-    <p>Upload only the requested business record. No patient records.</p>`
-        : "<p>No files requested.</p>"
-    }
-    ${requests
-      .map(
-        ({ id, label, due_on, requested_by, state, accepted_types, review_note, upload }) => `
-      <article>
-        <h3>${esc(label)}</h3>
-        <p>Requested by ${esc(requested_by)}${due_on ? ` · Due <time datetime="${esc(due_on)}">${esc(due_on)}</time>` : ""}</p>
-        <p role="status">${upload?.state === "checking" ? "Uploaded — checking file" : statuses[state]}</p>
-        ${review_note ? `<p>${esc(review_note)}</p>` : ""}
-        ${upload && upload.state !== "checking" ? `<p><a href="${prefix}/files/${upload.id}">Download your upload</a></p>` : ""}
-        ${
-          state === "requested" && (writable || preview)
-            ? `<form data-portal-upload action="/deals/${deal}/requests/${id}/upload" data-csrf="${esc(csrf ?? "")}" method="post">
-          <label>Choose file <input type="file" name="file" accept="${accepted_types.join(",")}" required${writable ? "" : " disabled"}></label>
+  const labels: Record<string, string> = { "application/pdf": "PDF", "image/jpeg": "JPEG", "image/png": "PNG" };
+  const pending = (writable || preview) && requests.some((request) => request.state === "requested");
+  const rows = requests
+    .map(({ id, label, due_on, requested_by, state, accepted_types, review_note, upload }) => {
+      const status =
+        upload?.state === "checking"
+          ? "Uploaded — checking file"
+          : upload?.state === "needs_reupload"
+            ? "Needs re-upload"
+            : statuses[state];
+      const formats = accepted_types.map((type) => labels[type]).join(", ");
+      const uploadForm =
+        state === "requested"
+          ? `<form data-portal-upload action="${prefix}/deals/${deal}/requests/${id}/upload" data-csrf="${esc(csrf)}" method="post">
+          <label>${esc(formats)} · Up to 25 MB
+            <input type="file" name="file" aria-label="Choose file for ${esc(label)} · ${esc(formats)} · Up to 25 MB" accept="${accepted_types.join(",")}" required${writable && !preview ? "" : " disabled"}>
+          </label>
           <button class="portal-primary" type="submit" disabled>Upload</button>
         </form>`
-            : ""
-        }
-      </article>`,
-      )
-      .join("")}
-    <h2>Shared with you</h2>
-    ${
-      documents.length
-        ? `<ul>${documents
-            .map(
-              ({ release_id, label, version_at }) =>
-                `<li><a href="${prefix}/files/${release_id}">${esc(label)}</a> · Version <time datetime="${esc(version_at)}">${esc(dayLabel(version_at))}</time></li>`,
-            )
-            .join("")}</ul>`
-        : "<p>No shared files.</p>"
-    }
-  </section>`;
+          : "";
+      return `<article>
+      <div class="request-title"><h3>${esc(label)}</h3><span class="portal-badge" role="status">${status}</span></div>
+      <p class="muted">Requested by ${esc(requested_by)}${due_on ? ` · Due <time datetime="${esc(due_on)}">${dayLabel(due_on)}</time>` : ""}</p>
+      ${review_note ? `<p>${esc(review_note)}</p>` : ""}
+      ${upload && upload.state !== "checking" ? `<a href="${prefix}/files/${upload.id}">Download your upload</a>` : ""}
+      ${uploadForm}
+    </article>`;
+    })
+    .join("");
+  const files = documents
+    .map(({ release_id, label, version_at, thumbnail_url }) => {
+      const href = `${prefix}/files/${release_id}`;
+      const thumb = thumbnail_url === href ? `<img src="${href}" alt="" loading="lazy">` : icon("documents");
+      return `<li>
+      <span class="section-symbol">${thumb}</span>
+      <a href="${href}">${esc(label)}</a>
+      <small>Version <time datetime="${esc(version_at)}">${esc(dayLabel(version_at))}</time></small>
+      ${icon("download")}
+    </li>`;
+    })
+    .join("");
+  return `<h1>Documents</h1>${closedNotice(writable, preview)}
+  <div class="portal-documents">
+    <section>
+      <h2>Requested from you</h2>
+      ${pending ? `<p>Upload only the requested business record. No patient records.</p>` : ""}
+      ${rows || '<p class="empty-state">No files requested.</p>'}
+      ${pending ? `<details><summary>Scan a document on iPhone</summary><p>Open Files, tap ⋯ then Scan Documents to make a PDF.</p></details>` : ""}
+    </section>
+    <section>
+      <h2>Shared with you</h2>
+      ${files ? `<ul class="portal-panel shared-files">${files}</ul>` : '<p class="empty-state">No shared files.</p>'}
+    </section>
+  </div>`;
 }
+
 export function mountDocumentUploads() {
   for (const form of document.querySelectorAll<HTMLFormElement>("[data-portal-upload]")) {
     const input = form.querySelector<HTMLInputElement>('input[type="file"]');
     const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
     const status = form.closest("article")?.querySelector<HTMLElement>('[role="status"]');
     const csrf = form.dataset.csrf;
-    if (!input || !button || !status || !csrf) continue;
-    button.disabled = false;
+    if (!input || input.disabled || !button || !status || !csrf) continue;
     let attempt = "";
     let staged = false;
     input.addEventListener("change", () => {
       attempt = crypto.randomUUID();
       staged = false;
       button.textContent = "Upload";
+      const file = input.files?.[0];
+      button.disabled = !file;
       status.textContent = "Requested";
+      if (file && file.size > 25 * 1024 * 1024) {
+        status.textContent = "Choose a file up to 25 MB.";
+        button.disabled = true;
+      }
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -118,14 +129,24 @@ export function mountDocumentUploads() {
       }
       url.searchParams.set("extension", extension);
       const mime = file.type || knownTypes.get(extension) || "application/octet-stream";
+      if (!input.accept.split(",").includes(mime)) {
+        status.textContent = "Choose a file in one of the requested formats.";
+        return;
+      }
       button.disabled = input.disabled = true;
       status.textContent = staged ? "Checking file…" : "Uploading…";
       const xhr = new XMLHttpRequest();
-      if (!staged)
+      if (!staged) {
+        xhr.upload.addEventListener("progress", (progress) => {
+          if (progress.lengthComputable && progress.total > 0)
+            status.textContent = `Uploading… ${Math.round((100 * progress.loaded) / progress.total)}%`;
+        });
         xhr.upload.addEventListener("load", () => {
           status.textContent = "Uploaded — checking file";
         });
+      }
       xhr.open("POST", url);
+      xhr.timeout = 180_000;
       xhr.responseType = "json";
       xhr.setRequestHeader("Content-Type", mime);
       xhr.setRequestHeader("X-Portal-CSRF", csrf);

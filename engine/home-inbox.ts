@@ -49,6 +49,7 @@ import {
 	homeStepCopy,
 	homeStepEligible,
 	homeStepTarget,
+	homeTaskCategory,
 	lateLabel,
 	type StepItem,
 	stepItemFields,
@@ -73,6 +74,7 @@ const LIMIT = 1000;
 const QUIET_LIMIT = 10;
 
 interface Step extends HomeStep, HomeStepTarget {
+	party_role?: string | null;
 	id: string;
 	party_id: string | null;
 	prospect: boolean;
@@ -137,11 +139,13 @@ function stepHistoryCtes(cover: { stepId?: string } | undefined) {
 function stepSelect(
 	db: Transaction<DB>,
 	today: typeof homeDay,
+	view: HomeView,
 	cover?: { stepId?: string },
 ) {
 	return sql`
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
+			${view === "home-inbox.v6" ? sql`target.party_role,` : sql``}
 			s.due_on, s.repeat_cadence, items.step_items, s.created_at,
 			case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
 				and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
@@ -167,6 +171,15 @@ function stepSelect(
 		join next_partner.next_step_items items on items.id = s.id
 		left join deal d on d.id = s.deal_id
 		left join party p on p.id = s.party_id
+		${
+			view === "home-inbox.v6"
+				? sql`left join (
+			select party_id, min(role) as party_role from party_role
+			where party_id in (select party_id from visible_steps)
+			group by party_id having count(*) = 1
+		) target on target.party_id = s.party_id`
+				: sql``
+		}
 		left join property on property.id = s.property_id
 		left join activity c on c.id = s.call_activity_id
 		left join party contact on c.id is not null and contact.id = coalesce(s.call_contact_party_id, c.from_party_id)
@@ -280,7 +293,10 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 		record_name: homeDisplayText(copy.context_label),
 	}));
 	const { item_id, action_id, action_version, base_version } = stepWrite(step);
-	const copy = homeStepCopy(step, step, names, meetingHeading(copies));
+	const heading = meetingHeading(copies);
+	const task_category =
+		step.party_role !== undefined ? homeTaskCategory(step) : undefined;
+	const copy = homeStepCopy(step, step, names, heading, task_category);
 	const section = done
 		? "done"
 		: disposition === "inbox" && hold_until
@@ -300,6 +316,7 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 		source_state: done ? "done" : "needs_attention",
 		base_version,
 		...copy,
+		...(task_category && { task_category, contact: null }),
 		primary_action: done ? "Open" : "Mark done",
 		activity_at: iso(step.activity_at),
 		completed_at,
@@ -467,7 +484,7 @@ async function readCoveredBundle(
 			${day}::text as today,
 			coalesce((
 				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
-				from (${stepSelect(db, day, cover)}) step
+				from (${stepSelect(db, day, "home-inbox.v5", cover)}) step
 			), '[]'::jsonb) as steps
 	`.execute(db);
 	if (!bundle?.cover) return null;
@@ -728,7 +745,7 @@ async function readInboxSnapshot(
 			${day}::text as today,
 			coalesce((
 				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
-				from (${stepSelect(db, day)}) step
+				from (${stepSelect(db, day, view)}) step
 			), '[]'::jsonb) as steps,
 			coalesce((
 				select jsonb_agg(to_jsonb(review))

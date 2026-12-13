@@ -17,6 +17,9 @@ const quiet: DealSummaryFacts = {
 	next_actions: [],
 	next_critical_date: null,
 	correspondence: [],
+	client_name: null,
+	client_email: null,
+	participants: [],
 	email_follow_ups: [],
 	holders: [],
 	thread: [],
@@ -54,6 +57,174 @@ const email = (happened_at: string, summary: string | null) => ({
 	sender_name: "Example Landlord",
 	subject: "Example revised terms",
 	summary,
+});
+
+const budgetEmail = {
+	...email("2026-12-11T03:30:00Z", null),
+	sender: "builder@example.test",
+	sender_name: "Alex Example",
+	subject: "Re: FW: Fwd: 100 Example Ave - Preliminary Remodel Budgets",
+};
+
+const budgetDeal: DealSummaryFacts = {
+	...quiet,
+	today: "2026-12-12",
+	properties: [
+		{
+			name: "Example Plaza",
+			address: "100 Example Avenue, Sample City",
+			toured_at: null,
+		},
+	],
+	participants: [
+		{ name: "Alex Example", email: null, role: "architect" },
+		{
+			name: "Example Construction",
+			email: "Builder@EXAMPLE.test",
+			role: "general_contractor",
+		},
+	],
+	correspondence: [budgetEmail],
+};
+
+test("the topic leads, the sender address beats a name match, and Thursday evening stays Thursday in Central time", () => {
+	const line =
+		"Preliminary remodel budgets emailed from General Contractor on Thursday";
+	assert.partialDeepStrictEqual(buildDealSummaryBrief(budgetDeal), {
+		headline: line,
+		narrative: `${line}.`,
+		last_note: line,
+	});
+});
+
+test("email topics drop only a matching property and keep industry acronyms", () => {
+	for (const [subject, topic] of [
+		["Example Plaza — HVAC REPAIR ESTIMATES", "HVAC repair estimates"],
+		["100 Example Avenue – LOI and PSA", "LOI and PSA"],
+		["100 Example Avenue, Sample City: TI allowance", "TI allowance"],
+		["EXAMPLE PLAZA | LOI", "LOI"],
+		["Re: 100 Other Ave - HVAC", "100 Other Ave - HVAC"],
+		["100 Example St - TI", "100 Example St - TI"],
+		["100 Example Ave, Other City - LOI", "100 Example Ave, Other City - LOI"],
+		["Budget - revised", "Budget - revised"],
+	] as const) {
+		const brief = buildDealSummaryBrief({
+			...budgetDeal,
+			correspondence: [{ ...budgetEmail, subject }],
+		});
+		assert.equal(
+			brief?.last_note,
+			`${topic} emailed from General Contractor on Thursday`,
+		);
+	}
+});
+
+test("email attribution uses the normalized full name, client, partner or recorded sender", () => {
+	for (const [sender, sender_name, label] of [
+		["unknown@example.test", "  ALEX   Example ", "Architect"],
+		["client@example.test", null, "Client"],
+		["other@example.test", "Example Client", "Client"],
+		["partner@example.test", "Example Partner", "Dell"],
+		["unknown@example.test", "joe", "joe"],
+		["unknown@example.test", "Alex", "Alex"],
+		["unknown@example.test", "  ", "unknown@example.test"],
+		["unknown@example.test", null, "unknown@example.test"],
+	] as const) {
+		const brief = buildDealSummaryBrief({
+			...budgetDeal,
+			client_name: "Example Client",
+			client_email: "CLIENT@example.test",
+			participants: [
+				...budgetDeal.participants,
+				{
+					name: "Example Partner",
+					email: "partner@example.test",
+					role: "support",
+					actor: "dell",
+				},
+			],
+			correspondence: [
+				{ ...budgetEmail, sender, sender_name, subject: "Draft" },
+			],
+		});
+		assert.equal(brief?.last_note, `Draft emailed from ${label} on Thursday`);
+	}
+});
+
+test("an unmatched address and two parties with the same name leave the sender label intact", () => {
+	const brief = buildDealSummaryBrief({
+		...budgetDeal,
+		participants: [
+			{ name: "Alex Example", email: "legal@example.test", role: "attorney" },
+			{ name: "ALEX  EXAMPLE", email: "loans@example.test", role: "lender" },
+		],
+	});
+	const line =
+		"Preliminary remodel budgets emailed from Alex Example on Thursday";
+	assert.partialDeepStrictEqual(brief, {
+		headline: line,
+		narrative: `${line}.`,
+		last_note: line,
+	});
+});
+
+test("a shared email address alone does not identify a deal role", () => {
+	const brief = buildDealSummaryBrief({
+		...budgetDeal,
+		client_email: budgetEmail.sender,
+		correspondence: [{ ...budgetEmail, sender_name: null, subject: "Draft" }],
+	});
+	assert.equal(
+		brief?.last_note,
+		"Draft emailed from builder@example.test on Thursday",
+	);
+});
+
+test("a summary leads with the news and credits the sender's deal role", () => {
+	const brief = buildDealSummaryBrief({
+		...budgetDeal,
+		correspondence: [
+			{
+				...budgetEmail,
+				summary: "The TI estimate dropped. More details attached.",
+			},
+		],
+	});
+	assert.equal(
+		brief?.last_note,
+		"The TI estimate dropped (email from General Contractor on Thursday)",
+	);
+});
+
+test("email dates use Central calendar days through six days back", () => {
+	for (const [at, when] of [
+		["2026-12-12T06:00:00Z", "today"],
+		["2026-12-12T05:59:59Z", "yesterday"],
+		["2026-12-06T17:00:00Z", "on Sunday"],
+		["2026-12-05T17:00:00Z", "on Dec 5"],
+		["2026-12-13T17:00:00Z", "on Dec 13"],
+	] as const) {
+		const brief = buildDealSummaryBrief({
+			...budgetDeal,
+			correspondence: [email(at, null)],
+		});
+		assert.equal(
+			brief?.last_note,
+			`Example revised terms emailed from Example Landlord ${when}`,
+		);
+	}
+});
+
+test("long email topics leave room for the sender and day", () => {
+	const brief = buildDealSummaryBrief({
+		...budgetDeal,
+		correspondence: [{ ...budgetEmail, subject: "Estimate ".repeat(30) }],
+	});
+	assert.ok(brief?.last_note && brief.last_note.length <= 100);
+	assert.match(
+		brief.last_note,
+		/… emailed from General Contractor on Thursday$/,
+	);
 });
 
 test("a deal with only its phase gets a plain fallback summary", () => {
@@ -97,9 +268,9 @@ test("the latest email summary and open offer drive the synthesis", () => {
 	assert.deepEqual(brief, {
 		headline: "Open offer from Example Landlord",
 		narrative:
-			"Example Landlord emailed Mar 9: the landlord accepted the TI ask.",
+			"The landlord accepted the TI ask (email from Example Landlord yesterday).",
 		last_note:
-			"Example Landlord emailed Mar 9: the landlord accepted the TI ask",
+			"The landlord accepted the TI ask (email from Example Landlord yesterday)",
 		context_line: "Next: Example send the counter, due Mar 20",
 		waiting_on: {
 			role: "",
@@ -332,7 +503,7 @@ test("recent tours, emails, notes, calls and offers read as shorthand, newest fi
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord emailed Mar 9: the landlord accepted the TI ask. Dell noted Mar 7: the client prefers the corner suite. Round 2 offer from Example Landlord Mar 6.",
+		"The landlord accepted the TI ask (email from Example Landlord yesterday). Dell noted Mar 7: the client prefers the corner suite. Round 2 offer from Example Landlord Mar 6.",
 	);
 	assert.equal(
 		brief?.context_line,
@@ -340,7 +511,7 @@ test("recent tours, emails, notes, calls and offers read as shorthand, newest fi
 	);
 	assert.equal(
 		brief?.last_note,
-		"Example Landlord emailed Mar 9: the landlord accepted the TI ask",
+		"The landlord accepted the TI ask (email from Example Landlord yesterday)",
 	);
 	assert.doesNotMatch(
 		brief?.narrative ?? "",
@@ -393,7 +564,7 @@ test("an ended deal keeps its recent arc but claims no next step", () => {
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord emailed Mar 9: the client chose another site.",
+		"The client chose another site (email from Example Landlord yesterday).",
 	);
 });
 
@@ -404,8 +575,8 @@ test("an email with a blank subject and no summary reads cleanly", () => {
 			{ ...email("2026-03-09T15:00:00.000Z", null), subject: "" },
 		],
 	});
-	assert.equal(brief?.headline, "Example Landlord emailed Mar 9");
-	assert.equal(brief?.narrative, "Example Landlord emailed Mar 9.");
+	assert.equal(brief?.headline, "Email from Example Landlord yesterday");
+	assert.equal(brief?.narrative, "Email from Example Landlord yesterday.");
 	assert.doesNotMatch(
 		`${brief?.headline} ${brief?.narrative}`,
 		/: ?$|, ,| {2}|,\s*\./,
@@ -515,9 +686,9 @@ test("an accepted offer and a titled meeting join the movement while month-old s
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord's offer accepted Mar 4. Met Mar 3 about the lease draft review.",
+		"Example Landlord's offer accepted Mar 4. Meeting planned for Mar 3: the lease draft review.",
 	);
-	assert.equal(brief?.last_note, "Example tour held Mar 5");
+	assert.equal(brief?.last_note, "Example tour planned for Mar 5");
 });
 
 test("an untoured first property does not hide a later tour", () => {
@@ -621,7 +792,7 @@ test("a newer email without a summary supersedes a partner note", () => {
 	});
 	assert.equal(
 		brief?.last_note,
-		"Example Landlord emailed Mar 9 about Example revised terms",
+		"Example revised terms emailed from Example Landlord yesterday",
 	);
 });
 
@@ -688,33 +859,37 @@ test("movement keeps a note 30 days old alongside an upcoming meeting", () => {
 	assert.equal(brief?.last_note, "Site walk planned for Mar 12");
 });
 
-test("an event dated before today reads as held, and one on or after today as planned", () => {
-	const lunch = (day: string) =>
-		buildDealSummaryBrief({
-			...quiet,
-			today: "2026-12-09",
-			thread: [
-				note(
-					"lunch",
-					"2026-12-01T15:00:00Z",
-					`Lunch planned for ${day}. Example Doctor confirmed they could attend.`,
-					"partner",
-				),
-			],
-		});
-	const held = lunch("Dec 4");
-	assert.equal(held?.last_note, "Lunch held Dec 4");
-	assert.equal(held?.narrative, "Dell noted Dec 1: Lunch held Dec 4.");
-	assert.equal(held?.headline, "Dell noted Dec 1: Lunch held Dec 4");
-	for (const day of ["Dec 9", "Dec 12"]) {
-		const planned = lunch(day);
-		assert.equal(planned?.last_note, `Lunch planned for ${day}`);
-		assert.equal(
-			planned?.narrative,
-			`Dell noted Dec 1: Lunch planned for ${day}.`,
-		);
-	}
-	const attended = buildDealSummaryBrief({
+test("a Dec 8 note still describes a planned Dec 10 tour on Dec 12", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-12",
+		thread: [
+			note("tour", "2026-12-08T15:00:00Z", "We will tour Dec 10", "partner"),
+		],
+	});
+	assert.partialDeepStrictEqual(brief, {
+		last_note: "We will tour Dec 10 (Dec 8)",
+		headline: "Dell noted Dec 8: we will tour Dec 10",
+		narrative: "Dell noted Dec 8: we will tour Dec 10.",
+	});
+});
+
+test("a Dec 8 email still describes a planned Dec 10 tour on Dec 12", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-12",
+		correspondence: [email("2026-12-08T15:00:00Z", "We will tour Dec 10")],
+	});
+	const line = "We will tour Dec 10 (email from Example Landlord on Tuesday)";
+	assert.partialDeepStrictEqual(brief, {
+		last_note: line,
+		headline: line,
+		narrative: `${line}.`,
+	});
+});
+
+test("confirmation of availability stays distinct from attendance", () => {
+	const confirmation = buildDealSummaryBrief({
 		...quiet,
 		today: "2026-12-09",
 		correspondence: [
@@ -725,12 +900,12 @@ test("an event dated before today reads as held, and one on or after today as pl
 		],
 	});
 	assert.equal(
-		attended?.narrative,
-		"Example Landlord emailed Nov 30: Example Doctor attended the site walk held 2026-12-04.",
+		confirmation?.narrative,
+		"Example Doctor confirmed they could attend the site walk scheduled for 2026-12-04 (email from Example Landlord on Nov 30).",
 	);
 });
 
-test("a meeting before today reads as held and one ahead reads as planned", () => {
+test("a scheduled meeting stays planned after its date passes", () => {
 	const meeting = (happened_at: string) => ({
 		activity_id: `m-${happened_at}`,
 		kind: "meeting" as const,
@@ -743,8 +918,8 @@ test("a meeting before today reads as held and one ahead reads as planned", () =
 		today: "2026-12-09",
 		correspondence: [meeting("2026-12-04T15:00:00.000Z")],
 	});
-	assert.equal(past?.last_note, "Site walk held Dec 4");
-	assert.equal(past?.narrative, "Met Dec 4 about Site walk.");
+	assert.equal(past?.last_note, "Site walk planned for Dec 4");
+	assert.equal(past?.narrative, "Meeting planned for Dec 4: Site walk.");
 	const ahead = buildDealSummaryBrief({
 		...quiet,
 		today: "2026-12-09",
@@ -765,16 +940,16 @@ test("a critical date already past reads as was due", () => {
 test("a date from another year carries its year", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
-		today: "2026-01-05",
+		today: "2026-01-06",
 		correspondence: [email("2025-12-30T15:00:00.000Z", null)],
 	});
 	assert.equal(
 		brief?.narrative,
-		"Example Landlord emailed Dec 30, 2025 about Example revised terms.",
+		"Example revised terms emailed from Example Landlord on Dec 30, 2025.",
 	);
 });
 
-test("a day named without a year rolls into the next year when written late in the year", () => {
+test("a January plan keeps the December note date separate", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
 		today: "2026-12-22",
@@ -787,7 +962,7 @@ test("a day named without a year rolls into the next year when written late in t
 			),
 		],
 	});
-	assert.equal(brief?.last_note, "Lunch planned for Jan 5");
+	assert.equal(brief?.last_note, "Lunch planned for Jan 5 (Dec 20)");
 });
 
 test("a plan with any day still ahead keeps its future wording", () => {
@@ -805,11 +980,11 @@ test("a plan with any day still ahead keeps its future wording", () => {
 	});
 	assert.equal(
 		brief?.last_note,
-		"Following our Dec 4 call, client confirmed they will attend the tour scheduled for Dec 15",
+		"Following our Dec 4 call, client confirmed they will attend the tour scheduled for Dec 15 (Dec 5)",
 	);
 });
 
-test("a slash date names a real day and settles once it passes", () => {
+test("a slash date in a plan stays separate from the note date", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
 		today: "2026-12-09",
@@ -822,7 +997,7 @@ test("a slash date names a real day and settles once it passes", () => {
 			),
 		],
 	});
-	assert.equal(brief?.last_note, "Site walk held 12/4");
+	assert.equal(brief?.last_note, "Site walk scheduled for 12/4 (Dec 1)");
 });
 
 test("counts, rates, ratios and round-the-clock hours are not dates", () => {

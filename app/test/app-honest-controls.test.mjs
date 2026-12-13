@@ -364,7 +364,7 @@ test('held recording review keeps the next call available on desktop and phone i
       await page.route('http://127.0.0.1:4682/**', route => {
         if (route.request().url().endsWith('/api/start')) {
           starts += 1;
-          assert.deepEqual(route.request().postDataJSON(), { mode: 'other_call', consent_confirmed: true });
+          assert.deepEqual(route.request().postDataJSON(), { mode: 'other_call', consent_confirmed: true, consent: 'all_participants' });
           return route.fulfill({ json: { state: 'recording', session: 'synthetic-new-call', started_at: new Date().toISOString() } });
         }
         return route.fulfill({ json: { state: 'held_review', session: 'synthetic-held-call' } });

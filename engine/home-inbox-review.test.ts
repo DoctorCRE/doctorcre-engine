@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { senderLabel } from "./home-email-thread.ts";
 import { emailSuggestionTitle } from "./home-email-title.ts";
 import { nextPartnerRead } from "./next-connection.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
@@ -99,7 +100,7 @@ beforeEach(async () => {
 			('${call}', 'call', '2026-01-03T02:00Z', '${knownContact}'), ('${meeting}', 'meeting', '2026-01-03T12:00Z', null);
 		insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');
 		update reply_draft set status = 'dismissed', dismiss_reason = 'I already replied' where id = '${id(23)}';
-	update reply_draft set status = 'dismissed', dismiss_reason = 'Replaced by a newer reply draft in this conversation' where id = '${id(20)}';
+		update reply_draft set status = 'dismissed', dismiss_reason = '${replacedDraftReason}' where id = '${id(20)}';
 		update reply_draft set status = 'approved', to_address = 'pat@example.test', cc_address = 'copy@example.test'
 			where id in ('${id(24)}', '${id(25)}', '${id(26)}');
 		select set_config('engine.job', 'old_system', true);
@@ -244,11 +245,7 @@ test("the v6 dashboard answers every reply draft, suggestion and call review in 
 
 test("linked reviews show only the recorded disposition once finished", async () => {
 	for (const [item_id, state, reason] of [
-		[
-			`reply_draft:${id(20)}`,
-			"replaced",
-			"Replaced by a newer reply draft in this conversation",
-		],
+		[`reply_draft:${id(20)}`, "replaced", replacedDraftReason],
 		[`reply_draft:${id(23)}`, "dropped", "I already replied"],
 		[`suggestion:${id(35)}`, "dropped"],
 		[`suggestion:${id(36)}`, "done"],
