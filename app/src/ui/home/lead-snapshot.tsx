@@ -31,12 +31,10 @@ export function LeadBoardSnapshot({ enabled }: { enabled: boolean }) {
     enabled,
   });
   const counts = leads.data;
-  const total = counts ? counts.hot_leads + counts.engaged + counts.etl_sent : undefined;
   return (
     <BoardSnapshot
       title="Lead Board"
       href="/leads"
-      total={total}
       status={counts ? null : leads.isError ? "Lead counts unavailable." : "Loading leads…"}
       note={counts && leads.isError ? "Counts may be out of date." : null}
       counts={

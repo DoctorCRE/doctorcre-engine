@@ -95,7 +95,7 @@ for (const [width, height] of [
         assert.equal(layout.order, "0");
         assert.ok(((await first.boundingBox())?.height ?? 0) >= 56);
         assert.equal(await first.locator(".v2-row-title").evaluate((el) => getComputedStyle(el).fontSize), "16px");
-        assert.equal(await page.locator("#appTopbar").evaluate((el) => el.getBoundingClientRect().height), 48);
+        assert.equal(await page.locator("#appTopbar").evaluate((el) => el.getBoundingClientRect().height), 52);
         await first.click();
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });

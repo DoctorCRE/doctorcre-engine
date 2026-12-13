@@ -478,7 +478,7 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
   --layout-rail: 232px;
   --layout-bottom: 0px;
   --topbar-height: 48px;
-  --mobile-topbar-height: 48px;
+  --mobile-topbar-height: 52px;
 }
 @media (max-width: 1359px) {
   :root:not([data-sidebar-mode="expanded"]) { --layout-rail: 52px; }
@@ -640,7 +640,7 @@ body:has(#callModeButton.recording) #selfAvatar::after {
 @container style(--sidebar-rail: 1) {
   .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-nav-group-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
   .app-shell-brand-row { display: contents; }
-  .app-shell-brand { order: 0; block-size: var(--topbar-height); min-block-size: var(--topbar-height); }
+  .app-shell-brand { order: 0; block-size: var(--touch); min-block-size: var(--touch); margin-block: calc((var(--topbar-height) - var(--touch)) / 2); }
   #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: -2px auto -3px; }
   .app-shell-tools { position: relative; order: 2; flex-direction: column; gap: 1px; margin-block-end: 0; padding-block-end: 5px; }
   .app-shell-tools::after { content: ""; position: absolute; inset: auto auto 0 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: color-mix(in srgb, var(--ring) 72%, var(--bg-app)); pointer-events: none; }
@@ -668,17 +668,27 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
   padding: var(--space-2) var(--space-2) var(--space-2) 0;
 }
 #appLayout > #appSheet {
+  position: relative;
   box-sizing: border-box;
   display: grid;
   grid-template: var(--topbar-height) 40px minmax(0, 1fr) 24px / minmax(0, 1fr);
   min-inline-size: 0;
   min-block-size: 0;
   block-size: 100%;
-  border: 1px solid var(--line-1);
   border-radius: var(--radius-3);
   background-color: var(--bg-sheet);
+  box-shadow: inset 0 0 0 1px var(--line-1);
 }
-.app-layout-topbar { border-radius: calc(var(--radius-3) - 1px) calc(var(--radius-3) - 1px) 0 0; }
+#appLayout > #appSheet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--line-1);
+  pointer-events: none;
+  z-index: 40;
+}
+.app-layout-topbar { border-radius: var(--radius-3) var(--radius-3) 0 0; }
 .app-layout-topbar, .app-layout-tabbar {
   display: flex;
   align-items: center;
@@ -748,7 +758,7 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
 /* A screen with nothing to report drops the footer and its content takes the row, so no blank band closes the sheet. */
 #appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty, .app-live-status:empty))) > #appStatusLine { display: none; }
 #appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty, .app-live-status:empty))) > #appMainSlot { grid-row-end: span 2; }
-.app-freshness { border-radius: 0 0 calc(var(--radius-3) - 1px) calc(var(--radius-3) - 1px); }
+.app-freshness { border-radius: 0 0 var(--radius-3) var(--radius-3); }
 #appFreshnessSlot, #appStatusFacts, #appStatusFacts > [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 #appFreshnessSlot { white-space: nowrap; }
 #appFreshnessSlot > [data-layout-slot="freshness"]:not([hidden]) { display: block; }
@@ -868,8 +878,10 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     justify-items: center;
     align-content: center;
     gap: 3px;
-    min-block-size: 56px;
-    padding: 5px 2px 6px;
+    box-sizing: border-box;
+    block-size: 55px;
+    min-block-size: 55px;
+    padding: 4px 2px 5px;
     white-space: nowrap;
     border: 0;
     border-radius: var(--radius-2);
@@ -912,7 +924,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   html[data-first-paint] body:not(.has-app-layout) .app-shell-phone-title { display: block; position: fixed; inset: 0 136px auto var(--space-4); padding-block: var(--space-3); font-size: var(--font-size-title); }
   html[data-first-paint] body > .app-first-loading { margin-block-start: var(--mobile-topbar-height); }
   .app-layout { padding: 0; }
-  #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) 45px minmax(0, 1fr) 24px; border: 0; border-radius: 0; }
+  #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) 45px minmax(0, 1fr) 24px; border-radius: 0; box-shadow: none; }
+  #appLayout > #appSheet::after { display: none; }
   .app-layout-topbar, .app-freshness { border-radius: 0; }
   .app-layout-topbar, .app-layout-tabbar { padding-inline: var(--space-4); }
   #appTopbar { gap: var(--space-2); }
@@ -928,7 +941,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   /* A screen's header add takes the place of the shell add on phones. */
   body:is(.dealroom-page:not(.workspace-open), .leads-body, :has(.doc-chat-page), :has(#appActionsSlot [data-primary-add]:not([hidden]))) .app-shell-tools .quick-add-trigger { display: none; }
   body:is(.dealroom-page:not(.workspace-open), .leads-body) :is(#addDealOpen, #addLead) {
-    position: fixed; inset: 2px 48px auto auto; z-index: var(--z-sticky);
+    position: fixed; inset: 4px 48px auto auto; z-index: var(--z-sticky);
     inline-size: 44px; min-block-size: 44px; padding: 0; justify-content: center; font-size: 0;
     background-color: transparent; color: var(--fg-2);
   }
