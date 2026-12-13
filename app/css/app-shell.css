@@ -583,7 +583,7 @@ body.has-app-layout, html[data-first-paint] body {
   min-inline-size: min(248px, calc(100vw - var(--space-4)));
   max-inline-size: calc(100vw - var(--space-4));
   gap: 2px;
-  padding: var(--space-2) var(--space-1);
+  padding: 10px var(--space-1);
   box-sizing: border-box;
   transform-origin: bottom left;
   animation: app-shell-menu-rise var(--duration-menu) var(--ease-move);
@@ -598,7 +598,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-account-menu .v2-menu-item { align-items: center; font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: normal; text-align: start; }
 .app-shell-account-menu .v2-menu-item > svg { align-self: center; }
 .app-shell-call-availability { display: grid; gap: 2px; }
-.app-shell-account-menu :is(.app-shell-workspace-group, #accountSignOut) { position: relative; margin-block-start: 9px; }
+.app-shell-account-menu :is(.app-shell-workspace-group, #accountSignOut) { position: relative; margin-block-start: 11px; }
 .app-shell-account-menu :is(.app-shell-workspace-group, #accountSignOut)::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
 .app-shell-call-availability .v2-menu-item { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 6px; row-gap: 1px; align-items: center; padding-block: 5px; white-space: nowrap; }
 .app-shell-call-availability .v2-menu-item > :is(svg, span[aria-hidden="true"]) { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
@@ -644,11 +644,11 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-brand { order: 0; block-size: var(--topbar-height); min-block-size: var(--topbar-height); }
   .app-shell-tools { order: 1; flex-direction: column; margin-block-end: var(--space-2); }
   .app-shell-navigation { order: 2; }
-  #appShellCollapse { position: relative; order: 3; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: 6px auto 0; }
-  #appShellCollapse::before { content: ""; position: absolute; inset: -6px auto auto 50%; inline-size: 20px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-1); pointer-events: none; }
+  #appShellCollapse { position: relative; order: 3; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: 8px auto 0; }
+  #appShellCollapse::before { content: ""; position: absolute; inset: -6px auto auto 50%; inline-size: 24px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
   .app-shell-account { order: 4; }
-  .app-shell-nav-group { margin-block-end: 6px; }
-  .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: var(--space-2); }
+  .app-shell-nav-group { gap: 1px; margin-block-end: 4px; }
+  .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: 5px; }
   .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 16px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-1); pointer-events: none; }
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
