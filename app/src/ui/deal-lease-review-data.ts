@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// Zod probes dynamic code support when compiling object schemas unless jitless is set.
+z.config({ jitless: true });
+
 const id = z.guid();
 const version = z.int().min(1).max(2147483647);
 const day = z.iso.date().refine((value) => !value.startsWith("0000-"));
@@ -17,32 +20,45 @@ const field = z.discriminatedUnion("status", [
 ]);
 export type LeaseField = z.infer<typeof field>;
 
+const candidate = z.object({
+  document_id: id,
+  document_type: z.enum(["lease", "loi", "other"]),
+  executed: z.boolean(),
+  terms: z.object({
+    executed_on: field,
+    commencement_on: field,
+    expiration_on: field,
+    rent_starts_on: field,
+    rent_days_after_delivery: field,
+    term_months: field,
+    rent_per_sf_yr: field,
+    nnn_per_sf_yr: field,
+    premises_address: field,
+    suite_label: field,
+  }),
+  options: z.array(z.object({ number: z.int(), kind: field, notice_on: field, terms: field })),
+});
+
+// Engines before saved-lease reopening omit observed, base_version, extraction_id and coverage.
 export const candidateResponse = z.object({
   document_id: id,
-  candidate: z.object({
-    document_id: id,
-    document_type: z.enum(["lease", "loi", "other"]),
-    executed: z.boolean(),
-    terms: z.object({
-      executed_on: field,
-      commencement_on: field,
-      expiration_on: field,
-      rent_starts_on: field,
-      rent_days_after_delivery: field,
-      term_months: field,
-      rent_per_sf_yr: field,
-      nnn_per_sf_yr: field,
-      premises_address: field,
-      suite_label: field,
-    }),
-    options: z.array(z.object({ number: z.int(), kind: field, notice_on: field, terms: field })),
-  }),
+  candidate,
+  observed: candidate.optional(),
   target: z.discriminatedUnion("status", [
     z.object({ status: z.literal("resolved"), property_id: id, suite_ids: z.array(id) }),
     z.object({ status: z.literal("property_unresolved"), choices: z.array(id) }),
   ]),
+  base_version: version.nullable().optional(),
+  extraction_id: id.nullable().optional(),
+  coverage: z.enum(["complete", "partial", "no_text", "unavailable", "unknown"]).optional(),
 });
 export type LeaseCandidateRead = z.infer<typeof candidateResponse>;
+
+export const incompleteText = (read: LeaseCandidateRead) =>
+  read.coverage === "partial" || read.coverage === "no_text" || read.coverage === "unavailable";
+
+export const reviewEligible = (read: LeaseCandidateRead) =>
+  read.candidate.document_type === "lease" && read.candidate.executed && !incompleteText(read);
 
 export const dealResponse = z.object({
   deal_id: id,
@@ -69,6 +85,7 @@ export const leaseReceipt = z.object({
 export type LeaseReceipt = z.infer<typeof leaseReceipt>;
 export const saveRefusal = z.discriminatedUnion("error", [
   z.object({ error: z.literal("version_conflict"), current_version: version.nullable() }),
+  z.object({ error: z.literal("target_changed") }),
   z.object({ error: z.literal("property_unresolved"), choices: z.array(id) }),
   z.object({ error: z.literal("invalid_field_value") }),
   z.object({ error: z.literal("document_not_executed") }),
@@ -140,6 +157,7 @@ export function leaseDraft({ candidate, target }: LeaseCandidateRead): LeaseDraf
 const money = z.string().regex(/^\d{1,8}(?:\.\d{1,2})?$/);
 const saveCommand = z.object({
   base_version: version.nullable(),
+  extraction_id: id.optional(),
   document_id: id,
   property_id: id,
   suite_ids: z.array(id),
@@ -168,7 +186,12 @@ const saveCommand = z.object({
 export const termKeys = saveCommand.shape.terms.keyof().options;
 const optionalNumber = (value: string) => (value === "" ? null : Number(value));
 
-export function leaseCommand(draft: LeaseDraft, base_version: number | null, document_id: string) {
+export function leaseCommand(
+  draft: LeaseDraft,
+  base_version: number | null,
+  document_id: string,
+  extraction_id?: string | null,
+) {
   const terms = draft.terms;
   if (terms.expiration_on <= terms.commencement_on || terms.expiration_on < terms.executed_on)
     return { error: "The lease must end after commencement and on or after execution." };
@@ -177,6 +200,7 @@ export function leaseCommand(draft: LeaseDraft, base_version: number | null, doc
 
   const parsed = saveCommand.safeParse({
     base_version,
+    ...(extraction_id && { extraction_id }),
     document_id,
     property_id: draft.propertyId,
     suite_ids: draft.suiteIds ?? [],

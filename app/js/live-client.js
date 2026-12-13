@@ -529,6 +529,7 @@ export function createLiveClient(opts = {}) {
       return engineRead(`/api/engine/knowledge${query ? `?${query}` : ''}`);
     },
     async getKnowledge(item, version) { return engineRead(revisionPath(item, version)); },
+    async getKnowledgeCoverage() { return engineRead('/api/engine/knowledge/coverage'); },
     async getStaleKnowledge() { return engineRead('/api/engine/knowledge/stale'); },
     async getTownConfirmation(id) {
       return engineRead(`/api/engine/home/cards/town_confirmation:${encodeURIComponent(id)}`);
@@ -730,7 +731,7 @@ export function createLiveClient(opts = {}) {
         client_id: args.client_id, prospect_id: args.prospect_id,
         kind: args.kind ?? legacyKind,
         reason: args.reason ?? (legacyKind ? undefined : args.deal_type === 'startup' ? 'start_up' : args.deal_type || undefined),
-        market_id: args.market_id, renews_lease_id: args.renews_lease_id,
+        market_id: args.market_id, renews_lease_id: args.renews_lease_id, seen_lease_version_id: args.seen_lease_version_id,
       } : {
         client: args.client,
         name: args.name,

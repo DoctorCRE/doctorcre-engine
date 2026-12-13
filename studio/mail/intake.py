@@ -6,6 +6,7 @@ from html import unescape
 import io
 from itertools import islice
 import json
+from os.path import splitext
 import re
 import subprocess
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -13,7 +14,7 @@ from zipfile import BadZipFile, ZipFile
 
 from .agenda import agenda
 from .engine import JobError
-from .lease_text import pdf_text, structured_text
+from .lease_text import lease_audience, pdf_text, structured_text
 from .outlook import ADDRESS, addresses, iso
 from .state import key
 
@@ -23,6 +24,7 @@ LEAD_LABELS = {"name": "Name", "email": "Email", "phone": "Phone",
 KEEP = 30 * 86400
 MAIL_BATCH_SIZE = 20
 MAIL_WORKERS = 4
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 PAYMENT_RECEIPT_LABEL = re.compile(
     r"(?<!\S)(client|deal|(?:total\s+)?amount\s+paid|(?:net|gross)\s+amount|split\s+type|paid\s+status|date|property|"
     r"(?:invoice|check|reference)(?:\s+(?:number|no\.?))?)\s*:", re.I,
@@ -31,6 +33,14 @@ PAYMENT_RECEIPT_LABEL = re.compile(
 
 def message_id(mail):
     return (mail.get("message_id") or "").strip().strip("<>")
+
+
+def attachment_display_name(filename: str) -> str:
+    original = filename.strip()
+    stem, extension = splitext(original)
+    stem = re.sub(r"\s+-\s*|-\s+", " - ", stem.replace("_", " "))
+    stem = " ".join(re.sub(r"\.{2,}", ".", stem).split())
+    return stem + extension if stem else original
 
 
 def full_text(mail):
@@ -493,7 +503,7 @@ class Intake:
             self.files[ident] = {"sent": mail["sent_unix"], "content_type": "application/pdf" if is_pdf else None,
                                  "request": {
                                      "idempotency_key": self.identity("attachment", mid, attachment_key, digest),
-                                     "sha256": digest, "name": attachment["name"], "kind": "other",
+                                     "sha256": digest, "name": attachment_display_name(attachment["name"]), "kind": "other",
                                      "message_id": mid, "attachment_key": attachment_key, "bytes": len(data),
                                  }}
             self.save()
@@ -513,13 +523,19 @@ class Intake:
                 if email and "outcome" not in email:
                     continue
                 reply = self.door("POST", "/jobs/attachments", request)
-                if reply.status == 202 and reply.body.get("status") == "waiting_for_link":
+                status = reply.body.get("status")
+                if reply.status == 202 and status == "waiting_for_link":
                     continue
-                if reply.error == "file_not_uploaded":
+                if reply.ok:
+                    filed = {name: reply.body.get(name) for name in ("deal_id", "document_id")}
+                    if (reply.status == 201 and status == "filed"
+                            and all(isinstance(value, str) and UUID.fullmatch(value) for value in filed.values())):
+                        row["filed"] = filed
+                    else:
+                        self.failed = True
+                elif reply.error == "file_not_uploaded":
                     del self.files[ident]
                     self.failed = True
-                elif reply.ok and reply.body.get("status") == "filed":
-                    row["filed"] = {name: reply.body[name] for name in ("deal_id", "document_id")}
                 else:
                     self.answer(row, reply)
                 self.save()
@@ -538,13 +554,11 @@ class Intake:
             if downloaded.retry:
                 self.failed = True
                 return False
-            data = downloaded.data
+            data = downloaded.data if downloaded.ok else None
         request = row["request"]
         if data is None or sha256(data).hexdigest() != request["sha256"]:
             return True
-        text = pdf_text(request["name"], data)
-        if text is None:
-            return True
+        text = pdf_text(data)
         path = f"/jobs/deals/{deal}/documents/{document}/extractions"
         receipt = self.post_extraction(path, document, text)
         if receipt.retry:
@@ -554,18 +568,21 @@ class Intake:
             return True
         self.extractions[document] = self.at
         self.save()
-        if (self.config.claude is not None and not receipt.body.get("existing")
-                and (receipt.body.get("candidate") or {}).get("savable") is False):
+        source = receipt.body.get("extraction_id")
+        if (self.config.claude is not None and receipt.body.get("structured_allowed") is True
+                and receipt.body.get("existing") is False and isinstance(source, str) and UUID.fullmatch(source)
+                and lease_audience(request["name"], text["pages"])):
             try:
                 structured = structured_text(self.config.claude, self.config.model, text["pages"])
-                self.post_extraction(path, document, structured)
             except (JobError, OSError, ValueError, subprocess.SubprocessError):
                 print("outlook-intake lease structured extraction failed", flush=True)
+                return True
+            self.post_extraction(path, document, {**structured, "source_id": source, "sha256": text["sha256"]})
         return True
 
     def post_extraction(self, path, document, request):
-        ident = self.identity("lease-extraction", document, request["method"], request["text_format_version"],
-                              request["extractor_version"], request["model"] or "")
+        ident = self.identity("lease-extraction-v2", document, request["method"], request["text_format_version"],
+                              request["extractor_version"], request["model"] or "", request.get("source_id", ""))
         return self.door("POST", path, {**request, "idempotency_key": ident})
 
 

@@ -1,3 +1,6 @@
+import { reportAppFailure } from "./failure-report.ts";
+import { replySender } from "./home/reply-schedule.ts";
+
 // Settings' App status: the same release read and headline the ungated Status page uses.
 type Release = { state: "read"; payload: unknown; observed_at: string } | { state: "unknown"; reason: string };
 type BusinessDate = { BUSINESS_TIME_ZONE: string };
@@ -41,13 +44,39 @@ function releaseFacts(payload: unknown): ReleaseFacts {
   };
 }
 
+async function readSender() {
+  try {
+    const { fetchRead } = await sibling("./auto-refresh.mjs");
+    const response: Response = await fetchRead("/api/engine/reply-drafts/sender", {
+      cache: "no-store",
+      headers: { accept: "application/json" },
+    });
+    if (response.ok) return replySender(await response.json()).message;
+    reportAppFailure("Could not check Outlook delivery.", response);
+  } catch (error) {
+    reportAppFailure("Could not check Outlook delivery.", error);
+  }
+  return "Could not check Outlook delivery. Refresh to try again.";
+}
+
 function mountAppStatus(section: HTMLElement) {
+  const outlook = section.querySelector<HTMLElement>("#outlookReplyStatus");
   const headline = section.querySelector<HTMLElement>("#appStatusHeadline");
   const detail = section.querySelector<HTMLElement>("#appStatusDetail");
   const button = section.querySelector<HTMLButtonElement>("#appStatusRefresh");
   if (!headline || !detail || !button) return;
+  const about = section.ownerDocument.createElement("details");
+  about.className = "app-release";
+  about.hidden = true;
+  const summary = section.ownerDocument.createElement("summary");
+  summary.textContent = "Release details";
+  section.append(about);
+  const glyph = section.ownerDocument.createElement("span");
+  glyph.className = "v2-status-glyph";
+  glyph.setAttribute("aria-hidden", "true");
   const refresh = async () => {
     button.disabled = true;
+    delete headline.dataset.status;
     headline.textContent = "Updating…";
     const [model, { BUSINESS_TIME_ZONE }]: [StatusModel, BusinessDate] = await Promise.all([
       sibling("./status-model.js"),
@@ -61,19 +90,29 @@ function mountAppStatus(section: HTMLElement) {
         minute: "2-digit",
         ...options,
       }).format(new Date(iso));
-    const release = await readRelease(model.REFUSAL_SENTENCE);
-    headline.textContent = model.statusHeadline({ release }).headline;
+    const [release, sender] = await Promise.all([readRelease(model.REFUSAL_SENTENCE), readSender()]);
+    if (outlook) outlook.textContent = sender;
+    headline.dataset.status = release.state === "read" ? "ok" : "warn";
+    headline.replaceChildren(glyph, model.statusHeadline({ release }).headline);
     if (release.state !== "read") {
       detail.textContent = "App build unknown";
+      about.hidden = true;
     } else {
       const { build, environment, updatedAt } = releaseFacts(release.payload);
       const stamp = (iso: string) =>
         central(iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-      detail.textContent = [
+      detail.textContent = `Checked ${central(release.observed_at, {})}`;
+      // The build and release time are for support, so they wait behind a closed disclosure.
+      const facts = [
         build && environment ? `App build ${build} · ${environment}` : "App build unknown",
         updatedAt ? `Updated ${stamp(updatedAt)}` : "Release time unavailable",
-        `Checked ${central(release.observed_at, {})}`,
-      ].join(" · ");
+      ].map((fact) => {
+        const line = section.ownerDocument.createElement("p");
+        line.textContent = fact;
+        return line;
+      });
+      about.replaceChildren(summary, ...facts);
+      about.hidden = false;
     }
     button.disabled = false;
   };
@@ -83,3 +122,5 @@ function mountAppStatus(section: HTMLElement) {
 
 const section = typeof document === "undefined" ? null : document.getElementById("app-status");
 if (section) mountAppStatus(section);
+
+export { mountSourceHealth } from "./source-health.tsx";

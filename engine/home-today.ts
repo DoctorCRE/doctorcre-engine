@@ -332,7 +332,7 @@ async function readTodayReminders(
 			(select a.id from activity a where a.id = s.call_activity_id) as call_id,
 			s.deal_id is not null and not ${openDealExists(db, sql.ref("s.deal_id"))} as deal_ended
 		${datedPartnerSteps(sql`${now_at}::timestamptz`)} and s.due_on <= ${requestDay}
-			and not ${stepOnHeldDeal}
+			and m.waiting_reason is null and not ${stepOnHeldDeal}
 			${owner === "all" ? sql`` : sql`and u.slug = ${owner}`}
 		`;
 	const { rows } = await sql<StepRow>`
@@ -343,7 +343,7 @@ async function readTodayReminders(
 	const shown = rows.filter(homeStepShown);
 	const viewerSteps = shown.filter((r) => r.is_viewer).map((r) => r.id);
 	const reviews = viewerSteps.length
-		? await readCompletionReviews(db, viewerSteps)
+		? await readCompletionReviews(db, viewerSteps, today)
 		: null;
 	const names = await readOldRecordNames(
 		db,

@@ -716,6 +716,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
               status: action === 'edit' ? 'pending' : 'approved' };
           }
           return Response.json({
+            managed_sender: { state: 'ready', sender: 'reply@example.test' },
             ...state.draft, to: 'sender@example.test', cc: 'partner@example.test', attachments: [],
             source_activity: mailSource, thread: mailThread,
           });
@@ -731,6 +732,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
   const draftUrl = path(draft.item_id);
   await open(suggestionUrl);
   const thread = page.getByRole('region', { name: 'Email thread' });
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
   await thread.getByText(mailThread[0].body, { exact: true }).waitFor();
   await page.getByRole('region', { name: 'Deal progress', exact: true }).getByRole('button', { name: 'Accept' }).waitFor();
   assert.equal(await thread.getByText(mailThread[0].body, { exact: true }).count(), 1);
@@ -742,6 +744,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
   await page.getByText('First draft.', { exact: true }).waitFor();
   const filing = page.getByRole('region', { name: 'File this email', exact: true });
   await filing.getByText('The sender named the suite.', { exact: true }).waitFor();
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
   assert.equal(await thread.getByText(mailThread[0].body, { exact: true }).count(), 1);
   await filing.getByRole('button', { name: 'Accept' }).click();
   await page.getByText('Suggestion accepted.', { exact: true }).waitFor();
@@ -858,6 +861,7 @@ for (const width of [390, 1440]) {
     state.linkedDisposition = leading;
     await open(path);
     await filing.getByRole('button', { name: 'Choose vendor', exact: true }).waitFor();
+    await page.getByRole('button', { name: /Show earlier emails/ }).click();
     await page.getByRole('region', { name: 'Email thread' }).getByText(mailThread[0].body, { exact: true }).waitFor();
     await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
     await filing.getByRole('combobox', { name: 'Selected deal', exact: true }).selectOption({ label: 'Sample clinic' });
@@ -1330,11 +1334,12 @@ async function homeDropFixture(t, width, { items, invalidDrop = false, theme, pa
           return Response.json({ ok: true, item_id: body.item_id });
         }
         const card = state.items.find(item => item.item_id === body.item_id);
+        const priorUntil = card.snoozed_until;
         const snoozed = body.action === 'snooze';
         Object.assign(card, { base_version: `${card.base_version}+`, disposition: snoozed ? 'snoozed' : 'inbox',
           section: snoozed ? 'snoozed' : 'inbox', snoozed_until: snoozed ? body.until : null, waiting_reason: snoozed ? 'Snoozed' : null });
         return Response.json({ ok: true, item_id: body.item_id, base_version: card.base_version,
-          previous: { disposition: snoozed ? null : 'snoozed', snoozed_until: null } });
+          previous: { disposition: priorUntil ? 'snoozed' : null, snoozed_until: priorUntil } });
       }
       const proposal = path.match(/^\/api\/engine\/proposals\/([^/]+)\/decision$/);
       if (proposal) {

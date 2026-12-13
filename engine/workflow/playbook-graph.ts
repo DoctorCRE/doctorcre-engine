@@ -21,6 +21,7 @@ import { activeOpenDeal } from "../deals/attention.ts";
 import { nextChecklistStep } from "../deals/checklist.ts";
 import { normalizeBoardPhase, selectDealState } from "../deals/next-board.ts";
 import { planChecklist, planFactsOf } from "../deals/plan-read.ts";
+import { readRepresentation } from "../deals/representation.ts";
 import { ENDED_PHASES } from "../deals/shared.ts";
 import { docFileBytes } from "../doc-file-binding.ts";
 import { templateMime } from "../doc-file-templates.ts";
@@ -391,6 +392,7 @@ export async function readDealPlaybook(
 				next && nextPlacement && nextPlacement.track !== "after_close"
 					? next.todo
 					: null,
+			representation: await readRepresentation(db, facts.id),
 			progress: statuses,
 			move: canMove
 				? {

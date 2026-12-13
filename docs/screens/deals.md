@@ -16,7 +16,7 @@ The Reading pane button shows its label from 1100px wide. With the reading pane 
 
 On a phone the Local and National accounts tabs sit above the owner scope, Filter and Display options. Display options lines up with Add deal. The open count sits beside the Deals title and Needs attention moves into Filter. List opens directly via `?view=list`. A single strip scrolls sideways through phases and counts. Tapping a phase jumps to its group and marks it in the strip. Each deal is one row with its name, owner and pill. A tap opens the deal. The page stays within the screen width and every target is at least 44px.
 
-List is one table grouped by phase. Each phase heading stays in view while its rows scroll, shows its count and folds its rows. Each deal is one row with its name, next step, owner initial and at most one tag, on the same left edge as the page title. Timeline shows the months across the top and one row per deal. On a phone it opens at Month zoom, where dates tick each Monday as in Week zoom. Critical dates appear with their names, including on a folded deal’s phase bar where they fit. An amber triangle marks a date due within seven days and a red diamond marks an overdue or at-risk date.
+List is one table grouped by phase. Each phase heading stays in view while its rows scroll, shows its count and folds its rows. Each deal is one row with its name, next step, owner initial and at most one tag, on the same left edge as the page title. Timeline shows the months across the top and one row per deal. On a touch phone, folded rows show the next milestone and date. Expanding a deal reveals the chart at Month zoom, with a tick each Monday. Critical dates appear with their names, including on a folded deal’s phase bar where they fit. An amber triangle marks a date due within seven days and a red diamond marks an overdue or at-risk date.
 
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 
@@ -36,7 +36,7 @@ A prospect lets the partners decide whether to take on possible work before open
 
 ## Monday review
 
-Review all open local and national deals and all prospects for the Central week, across both owners. Review opens As a list. The stage filters work in both layouts. Research through Closing come first, followed by other deals, Parked, and Prospects. Work closed, lost, or dropped during the week remains visible with its outcome. Conversion replaces the prospect with the deal and carries its review mark. Review marks are shared and attributable, and either partner can undo one. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
+Review all open local and national deals and all prospects for the Central week, across both owners. Review opens As a list. The stage filters work in both layouts. Research through Closing come first, followed by other deals, Parked, and Prospects. Work closed, lost, or dropped during the week remains visible with its outcome. Conversion replaces the prospect with the deal and carries its review mark. Each row says what changed since the previous review, who has the ball, the blocker and the decision waiting. Counts and decisions come only from the signed-in partner's own mailbox and shared records. A step handed over with a due date shows to its recipient with the task and due date only. Review marks are shared and attributable, and either partner can undo one. Only a partner marks an item reviewed. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
 
 ## National Accounts
 
@@ -64,7 +64,13 @@ The details pane holds Ask Doc, Contacts and, once it applies, Invoice. **New em
 
 On a computer the Overview is the Command Center and never scrolls the page. Where we stand highlights open steps outside the selected playbook, the last note and any brief context. An overdue issue that repeats the playbook’s visible overdue lead is omitted. When Last note comes from the thread, Touchpoints uses that space for the next most recent entry. The phase track above Where we stand names the phase. Overview has no Since your last visit banner. The playbook heading, its +N more, and the current phase on the track each open every phase's steps in a sheet that scrolls inside itself. Properties and offers shows every property, live offers first. Each card shows the property name and rent when available, then its address on its own line. Extra contacts open downward in place. Call and Email icons open the phone or mail app and never replace the app's tab.
 
+Open **Market survey** in Properties and offers and choose the property to exclude from pricing. Add an approved listing CSV or start with linked inventory. Refresh after requirements change, or select a replacement file and build again. The dated shortlist keeps date preferences separate from requirements. Call the listing broker about unknown restrictions and availability last checked more than 30 days ago. The survey does not save the file.
+
 The Ask Doc box holds a question that fits where the deal stands and grows to show up to four lines. Enter asks and Shift+Enter starts a new line. Asking it opens Doc beside the deal, or over it on a phone, with the deal attached. Next move, Call prep, New email and skills such as Compare LOIs and Update portal open the same panel with their question typed in, waiting for Enter. Partners can follow up and review proposed changes beside the deal. The Client portal and Tours tabs reopen the exact portal chat when it exists. Open full Ask Doc keeps the typed question.
+
+**Review email changes** appears in Overview for a partner whose mailbox holds the filed email. Compare its exact words and the changed terms or tour stops with the current record. A partner can keep the existing records, add an offer round, or add a separate tour. Replace itinerary is available for one editable plan that day. Review the latest values again after a competing edit. Verify any reported acceptance before recording it. These choices send nothing and grant no authority to negotiate.
+
+As in Plan, open preparation counts as checked when its milestone is checked or proved. The playbook meter counts completed to-dos among those that apply. Skipped to-dos keep their reasons, and next actions stay in the step list. Plan’s phase count includes skipped to-dos in its total. After a loss, the track marks a phase Done when it has a recorded end and all its applicable to-dos are complete. Unfinished steps remain visible.
 
 #### Next steps
 
@@ -90,7 +96,7 @@ The filter row slides sideways when space runs out. Typical lengths groups steps
 
 ### Activity
 
-Activity answers what happened and what the evidence supports. Keep exact links to the file, offer, call, mail or person. Multiple records can share one event. The mail thread remains inside the viewer's mailbox authority. The partner can correct an attributed event without changing who originally said or did something. Activity opens on Emails and also has Notes, Calls and meetings, Files and Changes. Plain notes appear in Notes. Calls and meetings show the local date and time. A call with notes opens their full text in Notes. An item opened from Overview’s Communication list selects its own tab.
+Activity answers what happened and what the evidence supports. Keep exact links to the file, offer, call, mail or person. Multiple records can share one event. The mail thread remains inside the viewer's mailbox authority. Reply opens the email reply workflow in Ask Doc for the exact message. Use this when a rule, template or playbook requires review before a draft can be prepared. The partner can correct an attributed event without changing who originally said or did something. Activity opens on Emails and also has Notes, Calls and meetings, Files and Changes. Notes previews take one line on a computer and up to two on a phone. Open a note to read the full text. Calls and meetings show the local date and time. A call with notes opens their full text in Notes. An item opened from Overview’s Communication list selects its own tab.
 
 On a computer from 1024px wide, Activity is one flush surface and the page never scrolls (owner, 2026-12-04). One bar holds the filters, note box, Find in Activity and the update time. It stays put when an item opens. The list sits under the filters, grouped by date. An opened item takes the side under the note box, and each scrolls itself. On a narrower screen, the filters slide sideways in one row. The note box docks above the bottom menu or sits above the list on a turned phone. An opened item replaces the list until Back.
 
@@ -99,6 +105,8 @@ On a computer from 1024px wide, Activity is one flush surface and the page never
 A planned route is work in preparation. A confirmed meeting belongs in the calendar for its real day. A visit made is evidence on the activity timeline. Keep route changes and visit outcomes distinguishable. Select a supported property before linking a stop.
 
 A tour shows its date, optional start time, ordered stops and packet notes. A blank time saves as no time; stops can be reordered by drag, keyboard or touch, or removed, and show their address and known property name.
+
+Open **Tour debrief** under Past tours to compare each respondent’s feedback. The shortlist keeps every visited property until you choose **Drop from draft**. Closing the debrief clears those choices. The draft leaves the visit history and client portal unchanged.
 
 ### Documents
 
@@ -112,7 +120,9 @@ Below 1024px the page scrolls in the same order, every control is a 44px touch t
 
 ### Client portal
 
-The **Client portal** bar offers **Manage** and **Client view**, **Copy client link** and **View as [contact]**. Manage handles the website, who is in the portal, what is shared, document requests, tours and messages. Client view shows what the client's portal holds, read only: the website and what is shared in one column, the documents requested, tours and messages in the other. Each document request names the one contact it is for, each tour shows its latest published itinerary, and shared files and tour directions keep their links. Shared files show as picture cards by default with a List choice, and other shared items stay rows. The website shows as a preview card with its address. On a computer each column scrolls itself and the page never scrolls; on a phone the bar's controls wrap and the columns stack. The website opens from either view, and View as opens the live portal as that contact. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
+**Preview portal** beside the deal name opens the live portal for that deal in a new tab. On a phone, the eye button opens the preview. With one enrolled contact the preview opens directly. With several, choose **View as [contact]**. With none, the App opens **Manage** so the partner can enroll a contact. A broker preview is read only and uses the selected contact’s access to this deal.
+
+The **Client portal** tab offers **Manage**, **Shared items**, **Copy client link** and **View as [contact]**. Manage handles the website, who is in the portal, what is shared, document requests, tours and messages. Shared items gives partners a read-only summary across contacts, with the website and shared items in one column and the document requests, tours and messages in the other. Each document request names the one contact it is for, each tour shows its latest published itinerary, and shared files and tour directions keep their links. Shared files show as picture cards by default with a List choice, and other shared items stay rows. The website shows as a preview card with its address. On a computer each column scrolls itself and the page never scrolls. On a phone the bar's controls wrap and the columns stack. The website opens from either view, and View as opens the live portal as that contact. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
 
 On a phone the website starts with the site line; the tab strip names it.
 
@@ -120,8 +130,18 @@ On a phone the website starts with the site line; the tab strip names it.
 
 The deal page opens the Workflow playbook tab with that deal’s progress and a link back. The shared approved playbook advises, including why a phase may need more evidence. A partner can proceed with open proof and provide a reason. A post-close follow-up remains client work outside the deal phases. [Knowledge playbook](knowledge.md#deal-workflow-playbook)
 
+The Representation step separates a sent agreement from a signed one. Only a signed file completes it from mail. Doc refuses a draft to a listing agent, landlord or landlord's broker until a signed agreement is filed or a partner skips the step with a reason, and a replacement agreement on file refuses a template proposal Doc made under the earlier one in the same chat turn; drafts already saved stay as they are.
+
 <a name="wiring-1"></a>
 
 ### Wiring
 
 Use the [deal read and save implementation](../../engine/deals/) for the current paths and response shapes.
+
+### Contract review on the plan
+
+Open a current purchase, land or lease plan to see its applicable playbook steps, responsibilities, and sourced dates. Separate stale evidence from date conflicts. Confirm financing before assigning lender work. Compare the current allowance with the accepted offer and keep delivery-relative rent separate from a fixed commencement. No dates, payments or obligations change when opening this review.
+
+### Review changed deadline sources
+
+The timeline identifies the originating offer round or lease version. Compare an overdue proposal with the signed source. A superseded source or conflicting confirmed date blocks confirmation. Review the old date before dropping it. A proposed date that another partner has confirmed needs a fresh decision. Renewals bring forward supported lease dates as proposals.

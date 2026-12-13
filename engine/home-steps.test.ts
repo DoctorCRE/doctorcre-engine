@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { homeStepCopy, stepCopy } from "./home-steps.ts";
+import { homeStepCopy, homeTaskCategory, stepCopy } from "./home-steps.ts";
 import { homeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
@@ -105,6 +105,7 @@ test("Home step evidence keeps the source, setter or date, and available call de
 		call_at: null,
 		call_contact: null,
 	};
+	const activity = { today: "2026-11-18", contacts: [] };
 	const evidence = {
 		call_quote: null,
 		call_summary: null,
@@ -112,19 +113,66 @@ test("Home step evidence keeps the source, setter or date, and available call de
 		set_by: null,
 		source_kind: null,
 		source_evidence: null,
+		source_at: null,
 	};
 	assert.deepEqual(
-		homeStepCopy(step, { ...evidence, source_kind: "email" }, noNames),
-		{ title: step.what, why: "From email." },
+		homeStepCopy(
+			step,
+			{
+				...evidence,
+				source_kind: "email",
+				source_at: "2026-11-18T05:30:00Z",
+				source_evidence: "Re: Fwd: LOI timing",
+			},
+			noNames,
+			activity,
+		),
+		{ title: step.what, why: "LOI timing. Email yesterday." },
 	);
 	assert.equal(
-		homeStepCopy(step, { ...evidence, set_by: "Pat Example" }, noNames).why,
+		homeStepCopy(
+			step,
+			{ ...evidence, set_by: "Pat Example" },
+			noNames,
+			activity,
+		).why,
 		"Set by Pat Example.",
 	);
-	assert.equal(homeStepCopy(step, evidence, noNames).why, "Set Nov 17, 2026.");
 	assert.equal(
-		homeStepCopy({ ...step, call_at: "2026-11-17" }, evidence, noNames).why,
-		"Call, Nov 17, 2026. No call details.",
+		homeStepCopy(step, evidence, noNames, activity).why,
+		"Set Nov 17, 2026.",
+	);
+	const move = homeStepCopy(
+		{ ...step, what: longInstruction },
+		evidence,
+		noNames,
+		activity,
+		undefined,
+		"Deals",
+	);
+	assert.equal(move.title, "Confirm the accessibility requirements");
+	assert.ok(move.why.startsWith(longInstruction));
+	assert.equal(
+		homeStepCopy(
+			{ ...step, call_at: "2026-11-17" },
+			evidence,
+			noNames,
+			activity,
+		).why,
+		"Call yesterday. No call details.",
+	);
+	assert.equal(
+		homeStepCopy(
+			{
+				...step,
+				call_at: "2026-11-18T06:00:00Z",
+				call_contact: "Other Example",
+			},
+			{ ...evidence, call_summary: "Budget approved." },
+			noNames,
+			{ ...activity, today: "2026-11-25" },
+		).why,
+		"Budget approved. Call with Other Example on Nov 18.",
 	);
 });
 
@@ -402,5 +450,60 @@ test("Home reminders reload saved progress for the exact legacy step and bullet"
 		);
 	} finally {
 		await cleanup();
+	}
+});
+
+const untyped = {
+	deal_id: null,
+	building_deal_id: null,
+	party_id: null,
+	has_vendor_role: false,
+	prospect: false,
+	source_ref: null,
+	what: "Update password",
+};
+
+test("Home keeps deal actions in Deals regardless of wording and references", () => {
+	const deal = randomUUID();
+	for (const target of [{ deal_id: deal }, { building_deal_id: deal }]) {
+		for (const what of ["Do not start vendor hunt", "Send the parking study"]) {
+			const step = { ...untyped, ...target, what };
+			assert.equal(homeTaskCategory(step), "Deals", what);
+			const imported = { ...step, source_ref: "vendor_hunt_2" };
+			assert.equal(homeTaskCategory(imported), "Deals", what);
+		}
+	}
+});
+
+test("Untyped work stays a Task even with a category in the wording", () => {
+	for (const what of [
+		"Update password",
+		"Marketing: file notes",
+		"Knowledge: read notes",
+	]) {
+		const step = { ...untyped, what };
+		assert.equal(homeTaskCategory(step), "Task", what);
+	}
+});
+
+test("Party roles distinguish leads and clients without guessing from prose", () => {
+	const party = { ...untyped, party_id: randomUUID() };
+	for (const what of [
+		"Review lead paint",
+		"First contact",
+		"Do not schedule lunch",
+	]) {
+		const step = { ...party, what };
+		assert.equal(homeTaskCategory(step), "Task", what);
+		assert.equal(homeTaskCategory({ ...step, prospect: true }), "Leads");
+		assert.equal(
+			homeTaskCategory({ ...step, party_role: "client" }),
+			"Clients",
+		);
+		assert.equal(homeTaskCategory({ ...step, has_vendor_role: true }), "Task");
+		assert.equal(
+			homeTaskCategory({ ...step, has_vendor_role: true, prospect: true }),
+			"Task",
+		);
 	}
 });

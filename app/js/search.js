@@ -47,7 +47,8 @@ const searchReads = createCurrentRead();
 /* -------------------------------------------------------------------- painting */
 
 const DEAL_GROUPS = ["deals", "deals_via_link"];
-const KIND_LABELS = { clients: "Client", leads: "Lead", vendors: "Vendor", organizations: "Company", people: "Person" };
+const KIND_LABELS = { clients: "Client", leads: "Lead", vendors: "Vendor", organizations: "Company", people: "Person", deals: "Deal", deals_via_link: "Deal" };
+const sentenceCase = (text) => text && text.charAt(0) + text.slice(1).toLowerCase();
 
 function resultKey(row, group) {
   const rowKey = row.id ? [DEAL_GROUPS.includes(group.id) ? "deal" : "party", row.id] : [group.id, row.refs?.[0] ?? row.link];
@@ -58,17 +59,36 @@ function resultName(row, group) {
   return DEAL_GROUPS.includes(group.id) ? dealName(row.name) : withoutRecordCodes(row.name);
 }
 
-/** What the row says it is: the kind first, then the facts the answer carried. */
-function resultMeta(row, group) {
-  if (!DEAL_GROUPS.includes(group.id)) return (row.meta || [KIND_LABELS[group.id], ...(row.facts || []).map((fact) => fact.value)]).filter(Boolean);
+function dealPhase(row) {
   const phase = row.phase ?? row.facts?.find((fact) => fact.label === "Phase")?.value;
+  return phase === "dead" ? { slug: "dead", label: "Lost" } : columnBySlug(phase) || columnByValue(phase);
+}
+
+function dealFacts(row) {
   const owner = row.owner ?? row.facts?.find((fact) => fact.label === "Owner")?.value;
   return [
-    "Deal",
-    row.ref,
-    phase === "dead" ? "Lost" : (columnBySlug(phase) || columnByValue(phase))?.label,
-    ["joe", "dell"].includes(String(owner).toLowerCase()) && partnerName(owner),
-  ].filter(Boolean);
+    ["Reference", row.ref],
+    ["Phase", sentenceCase(dealPhase(row)?.label)],
+    ["Owner", ["joe", "dell"].includes(String(owner).toLowerCase()) && partnerName(owner)],
+  ].filter(([, value]) => value);
+}
+
+/** The pane's labelled facts: everything the answer carried about this record. */
+function paneFacts(row, group) {
+  if (DEAL_GROUPS.includes(group.id)) return dealFacts(row);
+  if (row.roles) return [["Roles", row.roles.join(", ")], ["City", row.city]].filter(([, value]) => value);
+  if (row.meta) return row.meta.map((value) => ["Linked from", value]);
+  return (row.facts || []).filter((fact) => fact?.label && fact.value != null).map((fact) => [fact.label, fact.value]);
+}
+
+/** The row's second line tells it from its neighbours; the group heading already names the kind. */
+function resultMeta(row, group) {
+  if (!row.roles) return paneFacts(row, group).flatMap(([label, value], index) => [
+    index ? " · " : "",
+    label === "Phase" ? el("span", { "data-phase": dealPhase(row)?.slug }, value) : value,
+  ]);
+  const others = row.roles.filter((role) => role !== KIND_LABELS[group.id]).map((role) => `a ${role.toLowerCase()}`);
+  return [others.length && `Also ${others.join(" and ")}`, row.city].filter(Boolean).join(" · ");
 }
 
 function resultRow(row, group) {
@@ -81,13 +101,14 @@ function resultRow(row, group) {
     },
   );
   const { rowKey, key } = resultKey(row, group);
+  const meta = resultMeta(row, group);
   const link = (href, text, key = rowKey) =>
     el("a", { href: href ?? "", "data-result-key": JSON.stringify(key) ?? "" }, text);
   return el("li", { class: "search-row", "data-row-key": key, "data-selected": view.selected === key ? "true" : null },
     resultIcons[group.id] && svg("svg", { class: "app-shell-icon search-row-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
       svg("path", { d: resultIcons[group.id] })),
     "\n    ", el("h3", null, row.link ? link(row.link, title) : title),
-    "\n    ", el("p", { class: "search-meta" }, resultMeta(row, group).join(" · ")),
+    "\n    ", meta.length ? el("p", { class: "search-meta" }, meta) : "",
     "\n    ",
     row.deals?.length
       ? el("ul", { class: "search-deal-links" },
@@ -142,14 +163,12 @@ function askAboutResult({ row, group }, name) {
 function paneParts(found) {
   const { row, group } = found;
   const name = resultName(row, group);
-  const meta = resultMeta(row, group);
-  const facts = (row.facts || []).filter((fact) => fact?.label && fact.value != null);
+  const facts = paneFacts(row, group);
   const body = [
-    el("p", { class: "v2-pane-eyebrow" }, meta[0] ?? ""),
+    el("p", { class: "v2-pane-eyebrow" }, KIND_LABELS[group.id] ?? ""),
     el("h2", { class: "v2-pane-title", id: "searchPaneTitle", tabindex: "-1" }, name),
     el("dl", { class: "v2-pane-facts" },
-      (facts.length ? facts.map((fact) => [fact.label, fact.value]) : meta.slice(1).map((value, index) => [["Reference", "Phase", "Owner"][index] ?? "Detail", value]))
-        .map(([label, value]) => [el("dt", null, String(label)), el("dd", null, String(value))]),
+      facts.map(([label, value]) => [el("dt", null, String(label)), el("dd", null, String(value))]),
     ),
     row.deals?.length
       ? [el("h3", { class: "search-pane-heading" }, "Linked deals"),
@@ -219,10 +238,16 @@ function closePane() {
 function renderChips(groups) {
   const bar = $("searchChips");
   if (!bar) return;
-  const focusKey = bar.contains(document.activeElement) ? document.activeElement.dataset.chip : null;
+  const active = bar.contains(document.activeElement) ? document.activeElement : null;
+  const focusKey = active?.dataset.chip ?? null;
   const chips = scopeChips(groups, view.kinds);
+  const total = visibleCount(groups);
   bar.replaceChildren(
     ...childNodes(
+      chips.length ? el("button", {
+        class: "chip", type: "button", "data-chip-all": "", "data-count": total,
+        "aria-pressed": view.kinds.length === 0, "aria-label": `All ${total}`,
+      }, "All") : "",
       chips.map((chip) =>
         el("button", {
             class: "chip",
@@ -237,7 +262,8 @@ function renderChips(groups) {
       ),
     ),
   );
-  const focused = focusKey ? [...bar.querySelectorAll("[data-chip]")].find(node => node.dataset.chip === focusKey) : null;
+  const focused = focusKey ? [...bar.querySelectorAll("[data-chip]")].find(node => node.dataset.chip === focusKey)
+    : active?.hasAttribute("data-chip-all") ? bar.querySelector("[data-chip-all]") : null;
   focused?.focus({ preventScroll: true });
   const pressed = focused?.matches('[aria-pressed="true"]') ? focused : bar.querySelector('[aria-pressed="true"]');
   revealHorizontalChild(bar, pressed, 32);
@@ -512,13 +538,12 @@ function wire() {
   });
 
   $("searchChips")?.addEventListener("click", (event) => {
-    const chip = event.target.closest("[data-chip]");
+    const chip = event.target.closest("[data-chip], [data-chip-all]");
     if (!chip) return;
-    const id = chip.dataset.chip;
     // A chip hides rows from the answer already in hand. Nothing is re-read and
     // the outgoing argument object is untouched.
     const available = [...$("searchChips").querySelectorAll("[data-chip]")].map(node => node.dataset.chip);
-    view.kinds = toggleSearchScope(view.kinds, id, available);
+    view.kinds = chip.dataset.chip ? toggleSearchScope(view.kinds, chip.dataset.chip, available) : [];
     replaceAddress();
     render();
   });

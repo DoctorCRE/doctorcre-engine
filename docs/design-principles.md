@@ -71,3 +71,7 @@ A label is the shortest plain wording, in sentence case. A name from `docs/gloss
 **Ruling.** Ask Doc to shortcuts prefill the composer with a visible linked-record badge and wait for Enter. Background agent plumbing, including Sweep trays and automatic phase-move banners, stays off partner screens (2026-12-07).
 
 **Ruling.** Tasks, next steps, notes, touchpoint summaries, messages, and status lines also use the fewest possible words — drop implied filler grammar while keeping concrete facts (object, numbers, deadline, why). Verbatim emails and full notes remain intact in Activity and evidence (2026-12-10, #2687).
+
+**Ruling.** Lead activity summaries with what happened in plain English, as in "Preliminary budget received from General Contractor on Thursday" (2026-12-12, #2945). Drop `Re:`, `Fwd:` and redundant property addresses from subject lines. Preserve names and acronyms. Use a deal or relationship role such as General Contractor, Attorney, Client, Landlord, Lender or Title only when both the sender and role are clear. Otherwise keep the recorded sender label.
+
+Count calendar days in Central time. Use "today", "yesterday" or a weekday such as "on Thursday" for two to six days ago. For older activity, use "on Dec 10" or "on Dec 10, 2025" outside the current year. A past date alone never turns plans or availability into a completed event. Keep the original subjects, bodies, timestamps and full names intact in Activity, Evidence and Contacts.

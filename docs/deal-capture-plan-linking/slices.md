@@ -41,14 +41,14 @@ Every builder brief carries the filled Gate 1 Proof block from the time-warp sli
 - **Makes real.** `leaseReadingsOf`, `leaseCandidateOf` and `leaseTargetOf`, the extraction job door, the partner candidate read and the partner lease save that calls `propose_critical_dates`.
 - **Files.** `engine/deals/lease-candidate.ts` (new), `engine/deals/lease-candidate.test.ts` (new), `engine/deals/lease-intake.ts` (new), `engine/deals/lease-intake.test.ts` (new), `engine/worker.ts`, `engine/answer.ts`.
 
-| Criterion | Observable result                                                                                                     | Proof                      |
-| --------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| B1        | An executed synthetic lease yields cited readings for every drawn field.                                              | `lease-candidate.test.ts`. |
-| B2        | A draft is never savable. Contradictions keep both citations. Out-of-range readings drop. Confidence changes nothing. | `lease-candidate.test.ts`. |
-| B3        | Extraction saves once per cache key and the structured attempt is bounded as drawn. A foreign mailbox reads 404.      | `lease-intake.test.ts`.    |
-| B4        | A partner save writes the lease version, suites and options once, runs the date proposals and refuses a stale base.   | `lease-intake.test.ts`.    |
-| B5        | Draft, LOI, unknown property and foreign suite refuse as drawn. A job is refused.                                     | `lease-intake.test.ts`.    |
-| B6        | The `lease.*` replay events return the drawn results.                                                                 | Foreman replay.            |
+| Criterion | Observable result                                                                                                                                                 | Proof                      |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| B1        | An executed synthetic lease yields cited readings for every drawn field.                                                                                          | `lease-candidate.test.ts`. |
+| B2        | A draft is never savable. Contradictions keep both citations. Out-of-range readings drop. Confidence changes nothing.                                             | `lease-candidate.test.ts`. |
+| B3        | Extraction saves once per cache key with its projection, and the structured attempt is pinned and bounded as drawn. A foreign mailbox or replaced file reads 404. | `lease-intake.test.ts`.    |
+| B4        | A partner save writes the lease version, suites and options once, runs the date proposals and refuses a stale base.                                               | `lease-intake.test.ts`.    |
+| B5        | Draft, LOI, unknown property and foreign suite refuse as drawn. A job is refused.                                                                                 | `lease-intake.test.ts`.    |
+| B6        | The `lease.*` replay events return the drawn results.                                                                                                             | Foreman replay.            |
 
 ### W2-C. Lease dates, calendar changes and per-deal calls become records the Plan can trust
 
@@ -76,12 +76,12 @@ Every builder brief carries the filled Gate 1 Proof block from the time-warp sli
 - **Reader choice.** `pypdf` reads page text. It is a maintained pure-Python package with a documented `PdfReader(...).pages[i].extract_text()` entry point. The builder imports it only at the reader boundary, as `live.py` does for `websockets`, so the tests stay hermetic. macOS PDFKit through a Swift helper was the other option checked and needs a compiled helper.
 - **Files.** `studio/mail/intake.py`, `studio/mail/agenda.py`, `studio/mail/lease_text.py` (new), `studio/mail/__main__.py`, `studio/mail/requirements.txt`, `studio/mail/README.md`, `studio/mail/tests/test_ports.py`, `studio/mail/tests/test_lease_text.py` (new), `engine/invoice-evidence.ts`, `engine/invoice-evidence.test.ts`.
 
-| Criterion | Observable result                                                                                               | Proof                                           |
-| --------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| D1        | Attachments post by message, wait and retry on later scans, with no folder rule.                                | `test_ports.py`.                                |
-| D2        | Page text posts once and one structured attempt runs only when the Engine reports the candidate is not savable. | `test_lease_text.py`.                           |
-| D3        | Cancelled and moved occurrences are sent while agenda items still hide cancelled meetings.                      | `test_ports.py`.                                |
-| D4        | Trusted-sender invoice mail posts once with the drawn reference. The senders read answers only `mail_capture`.  | `test_ports.py` and `invoice-evidence.test.ts`. |
+| Criterion | Observable result                                                                                                      | Proof                                           |
+| --------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| D1        | Attachments post by message, wait and retry on later scans, with no folder rule.                                       | `test_ports.py`.                                |
+| D2        | Every filed PDF posts its page text and coverage once, and one structured attempt runs only when the Engine allows it. | `test_lease_text.py`.                           |
+| D3        | Cancelled and moved occurrences are sent while agenda items still hide cancelled meetings.                             | `test_ports.py`.                                |
+| D4        | Trusted-sender invoice mail posts once with the drawn reference. The senders read answers only `mail_capture`.         | `test_ports.py` and `invoice-evidence.test.ts`. |
 
 The Studio tests run with `python3 -m unittest discover -s studio/mail/tests`. They are not part of `npm run check` at the pin, so the batch records that run in its PR.
 

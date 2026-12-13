@@ -15,7 +15,6 @@ import {
 	documentClauseContext,
 	projectDocumentClauseContext,
 } from "./deals/document-comments.ts";
-import { docContinuityPrefix, recentDocTurns } from "./doc.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
 import {
@@ -42,12 +41,12 @@ import {
 	newDocEmailResult,
 	saveDocEmailResult,
 } from "./doc-email.ts";
+import { docContinuityPrefix, recentDocTurns } from "./doc-history.ts";
 import {
 	addressedToOthers,
 	type judgmentClaimSchema,
 	type MailRecipients,
 } from "./doc-judgment-prompt.ts";
-import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import {
 	type DocWorkKind,
@@ -75,7 +74,7 @@ import {
 	proposeDocPreference,
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
-import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import { docHistoryLimit, docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	boundTourAskContext,
 	catchUpContext,
@@ -87,6 +86,7 @@ import {
 	type DocSkillUpdateKind,
 	saveDocSkillUpdate,
 } from "./doc-skill-updates.ts";
+import { claimGuidance } from "./doc-task-guidance.ts";
 import {
 	DocAnswerRefusal,
 	type DocClaimState,
@@ -189,7 +189,6 @@ type ClaimTurn = {
 };
 type TurnRunner = { mac: boolean; continuity: boolean; boundary: string };
 
-const historyLimit = 12;
 const continuityStorage = sql<{ installed: boolean }>`
 	select to_regclass('next.doc_provider_thread') is not null as installed
 `;
@@ -259,7 +258,7 @@ export async function discardDocReuse(
 		);
 }
 
-async function readClaimContextAccess(
+export async function readClaimContextAccess(
 	tx: Transaction<DB>,
 	owner: string,
 	context: unknown,
@@ -303,7 +302,7 @@ async function planDocContinuity(
 	const { owner_user_id: owner, conversation_id } = turn;
 	const prefix = opinion ? null : await docContinuityPrefix(tx, owner, turn);
 	const { turns = [], parent_id, complete } = prefix ?? {};
-	const window = turns.slice(-historyLimit);
+	const window = turns.slice(-docHistoryLimit);
 	const pairs = (items: typeof turns) =>
 		items.map(({ question, answer }) => ({ question, answer }));
 	const history = pairs(window);
@@ -430,7 +429,7 @@ async function planDocContinuity(
 	if (
 		invalid ||
 		(own &&
-			(cursor < 0 || !complete || turns.length - cursor - 1 > historyLimit))
+			(cursor < 0 || !complete || turns.length - cursor - 1 > docHistoryLimit))
 	) {
 		await deleteProviderThread(tx, owner, candidateChat, provider);
 		return fresh;
@@ -548,7 +547,7 @@ async function claimDocTurn(
 			.where("id", "=", turn.id)
 			.execute();
 	const preference_details = await readDocClaimPreferences(tx);
-	const standing_guidance = await readDocStandingGuidance(tx);
+
 	const revision = docEmailContext.safeParse(context).data;
 	const emailQuote = emailQuoteContext.safeParse(context).data;
 	const documentClause = documentClauseContext.safeParse(context).data;
@@ -641,7 +640,7 @@ async function claimDocTurn(
 		const { turns } = await docContinuityPrefix(tx, owner_user_id, claimed);
 		dispatch = {
 			history: turns
-				.slice(-historyLimit)
+				.slice(-docHistoryLimit)
 				.map(({ question, answer }) => ({ question, answer })),
 		};
 	} else {
@@ -665,6 +664,22 @@ async function claimDocTurn(
 			!access.visibleContext.some(
 				({ kind, id }) => kind === "deal" && id === clause.id,
 			));
+	const { packet, digest, observed_knowledge } = await claimGuidance(
+		tx,
+		unavailable ? null : claimContext,
+	);
+	const guidance_revisions = [
+		...(packet.standing_guidance ?? []),
+		...(packet.task_guidance?.guidance ?? []),
+	].map(({ item_id, version }) => ({ item_id, version }));
+	if (packet.task_guidance || guidance_revisions.length)
+		await tx
+			.updateTable("doc_turn")
+			.set({
+				claim_state: sql`claim_state || ${JSON.stringify({ guidance_digest: digest, guidance_revisions, observed_knowledge })}::jsonb`,
+			})
+			.where("id", "=", turn.id)
+			.execute();
 	recordDocTurnChange(tx, turn.id, "working");
 	recordDocClaim(tx, "turn", turn.id, claim_until);
 	return {
@@ -678,7 +693,7 @@ async function claimDocTurn(
 			? { ...modelTurn, context: access.unavailable }
 			: modelTurn,
 		preference_details,
-		...(standing_guidance.length > 0 && { standing_guidance }),
+		...packet,
 		...(ontology_publication && { ontology_publication }),
 		...model,
 		...dispatch,
@@ -1599,6 +1614,10 @@ export async function finishDocTurn(
 			);
 			const withProvenance = {
 				...validated,
+				...(validated.proposal &&
+					turn.claim_state.guidance_digest && {
+						guidance_digest: turn.claim_state.guidance_digest,
+					}),
 				...(ontology.length && { ontology_observed: ontology }),
 				...(validated.proposal?.kind === "reply_draft" && {
 					reply_observed: unionDocObservations(
@@ -1770,8 +1789,14 @@ export async function finishDocTurn(
 						]
 					: [],
 		);
+		for (const revision of turn.claim_state.guidance_revisions ?? [])
+			revisions.push({ turn_id: turn.id, ...revision });
 		if (revisions.length)
-			await tx.insertInto("doc_knowledge_revision").values(revisions).execute();
+			await tx
+				.insertInto("doc_knowledge_revision")
+				.values(revisions)
+				.onConflict((c) => c.doNothing())
+				.execute();
 	}
 	if (
 		native &&

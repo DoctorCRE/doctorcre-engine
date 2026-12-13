@@ -198,17 +198,30 @@ async function hub(t: TestContext, search: string, handle: Handle) {
   return view;
 }
 
-test("Leads defaults to Board and keeps the workspace DOM and all five tab links", async (t) => {
-  const view = await hub(t, "mode=live", () => assert.fail("Board skips Lead Management reads"));
+test("Leads defaults to Pipeline and keeps the workspace DOM and all five tab links", async (t) => {
+  const view = await hub(t, "mode=live", () => assert.fail("Pipeline skips Lead Management reads"));
   assert.ok(view.document.getElementById("leadBoard"));
   assert.ok(view.document.getElementById("leadDetail"));
   assert.ok(view.document.getElementById("leadFilter"));
-  const tabs = Array.from(view.document.querySelectorAll("#leadManagementTabs a"));
+  const tabsHost = view.document.getElementById("leadManagementTabs");
+  assert.equal(tabsHost?.getAttribute("data-phone-slot"), "tabs");
+  assert.ok(tabsHost?.closest('[data-layout-slot="title"]'));
+  const nav = view.document.querySelector('#leadManagementTabs nav[aria-label="Lead pages"]');
+  assert.ok(nav);
+  const tabs = Array.from(nav.querySelectorAll("a"));
   assert.deepEqual(
     tabs.map((tab) => tab.textContent),
-    ["Categories", "Board", "Campaigns", "SOPs", "Sources"],
+    ["Categories", "Pipeline", "Campaigns", "SOPs", "Sources"],
   );
-  assert.equal(view.document.querySelector("#leadManagementTabs [aria-current]")?.textContent, "Board");
+  assert.ok(
+    tabs.every(
+      (tab) =>
+        tab.classList.contains("v2-tab") &&
+        !tab.classList.contains("v2-segment") &&
+        !tab.classList.contains("is-selected"),
+    ),
+  );
+  assert.equal(nav.querySelector('[aria-current="page"]')?.textContent, "Pipeline");
 });
 
 test("Categories drills into Associate Doctors and loads Dental prospects in the correct scope", async (t) => {
@@ -297,7 +310,7 @@ test("profile shows source and verification evidence and logs a visit into the t
   );
   await view.click("Log Walk-In");
   await view.click("Save visit");
-  assert.match(host.textContent, /Walk-in · Spoke with staff/);
+  assert.match(host.textContent, /Spoke with staff.*Walk-in/);
 });
 
 test("Profile accepts leads with no hold and the preceding Engine response", async () => {
@@ -438,14 +451,16 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   );
   const [sequenceTable, playTable, verticalTable, countyTable] = tables;
   assert.ok(sequenceTable && playTable && verticalTable && countyTable);
+  assert.doesNotMatch(sequenceTable.textContent ?? "", /Positive/);
+  assert.match(view.document.body.textContent, /include opt-outs/);
   assert.deepEqual(
     Array.from(sequenceTable.querySelectorAll("tbody tr"), (row) =>
       Array.from(row.children, (cell) => cell.lastChild?.textContent),
     ),
     [
-      ["Touch 1", "6", "0", "0", "1", "0", "0"],
-      ["Touch 2", "0", "1", "1", "0", "1", "1"],
-      ["Touch 3", "0", "0", "0", "0", "0", "0"],
+      ["Touch 1", "6", "0", "1", "0", "0"],
+      ["Touch 2", "0", "1", "0", "1", "1"],
+      ["Touch 3", "0", "0", "0", "0", "0"],
     ],
   );
   assert.equal(playTable.querySelector("tbody th")?.textContent, "Associate Doctors");
@@ -507,6 +522,7 @@ test("campaign selection preserves the audience and a stale approval requires a 
         selections.push(JSON.parse(String(init.body)));
         return {
           batch_id: batchId,
+          sender: "Example Partner",
           preview_fingerprint: selections.length === 1 ? previewFingerprint : nextFingerprint,
           previews: [1, 2].map((step) => ({
             recipient_email: "prospect@example.test",
@@ -564,6 +580,8 @@ test("campaign selection preserves the audience and a stale approval requires a 
     /Medical and APRN Associates.*Associate Doctors.*Medical.*Example County/s,
   );
   assert.match(view.document.body.textContent, /1 recipient.*2 personalized messages.*0 excluded/);
+  assert.match(view.document.body.textContent, /From Example Partner/);
+  assert.match(view.document.body.textContent, /paid verification before sending/);
   assert.match(view.document.body.textContent, /7 days after Touch 1/);
   await view.click("Refresh campaigns");
   await view.click("Approve Batch");
@@ -695,4 +713,34 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
   await view.click("Refresh source health");
   assert.match(view.document.body.textContent, /Email check provider unavailable/);
   assert.doesNotMatch(view.document.body.textContent, /future_provider/);
+});
+
+test("touch history distinguishes queued outreach from email received and keeps original wording", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-12T18:00:00Z") });
+  const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const subject = "Re: 100 Example Ave - LOI terms";
+  const summary = "Email from Casey Example: Fwd: Tour availability";
+  const client = fixtureClient(() => ({
+    ...profile,
+    address: "100 Example Avenue, Demo City",
+    timeline: [
+      { kind: "outreach_send", id: sequenceId, status: "queued", subject, happened_at: timestamp },
+      { kind: "activity", id: batchId, activity_kind: "email", summary, happened_at: "2026-12-11T05:59:00Z" },
+    ],
+  }));
+  const root = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => root.unmount());
+  const items = [...host.querySelectorAll(".lead-management-list li:has(time[datetime])")];
+  assert.deepEqual(
+    items.map((item) => item.querySelector("strong")?.textContent),
+    ["LOI terms queued yesterday", "Tour availability from Casey Example on Thursday"],
+  );
+  for (const [index, original] of [subject, summary].entries()) {
+    const details = items[index]?.querySelector("details");
+    assert.ok(details);
+    assert.ok(details.textContent.includes(original));
+    assert.ok(details.querySelector("time")?.dateTime);
+  }
 });

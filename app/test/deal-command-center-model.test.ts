@@ -200,16 +200,45 @@ test("phase track marks done, active and upcoming phases from the deal's phase",
   );
   assert.equal(view.currentPhase, "negotiation");
   assert.equal(view.phases[0]?.meta, "Done Nov 6");
-  assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 6 done");
+  assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 5 done");
   assert.equal(view.phases[3]?.meta, "Est. Dec 21");
   assert.equal(view.phases[4]?.meta, "");
   assert.equal(view.phases[3]?.startsAfter, "Negotiating");
 });
 
-test("a closed deal shows every phase done and a pending deal shows none started", () => {
-  const closed = dealCommandCenter(input({ deal: { ...input().deal, phase: "closed" } }));
-  assert.ok(closed.phases.every((phase) => phase.state === "done"));
-  assert.equal(closed.currentPhase, "closing");
+test("won deals and closes without a recorded outcome retain the completed track", () => {
+  for (const outcome of [{ outcome: "won" }, { outcome: null }, {}] as const) {
+    const view = dealCommandCenter(input({ deal: { ...input().deal, phase: "closed", ...outcome } }));
+    assert.ok(view.phases.every((phase) => phase.state === "done"));
+    assert.equal(view.openPhase, "closing");
+  }
+});
+
+test("a lost deal's track keeps recorded progress without completing unfinished phases", () => {
+  const lostPlan: Plan = {
+    ...plan,
+    phases: [
+      ...plan.phases.filter(({ phase }) => phase !== "negotiation"),
+      { phase: "negotiation", from_on: "2026-11-24", to_on: today, expected_from_on: null, expected_to_on: null },
+      { phase: "closed", from_on: today, to_on: null, expected_from_on: null, expected_to_on: null },
+    ],
+  };
+  const view = dealCommandCenter(
+    input({ deal: { ...input().deal, phase: "closed", outcome: "lost" }, plan: lostPlan }),
+  );
+  const [research, , negotiation, legal, diligence, closing] = view.phases;
+  assert.equal(research?.meta, "Done Nov 6");
+  assert.equal(negotiation?.meta, "1 of 5 done");
+  assert.deepEqual(
+    negotiation?.done.map((step) => step.proof),
+    ["Done Nov 27"],
+  );
+  assert.ok(negotiation?.open.some((step) => step.target?.id === "step-demo" && !step.dueSoon));
+  assert.ok([negotiation, legal, diligence, closing].every((phase) => phase?.state === "ended"));
+  assert.ok(view.phases.every((phase) => !phase.active && !phase.startsAfter));
+});
+
+test("a pending deal shows no phase started", () => {
   const pending = dealCommandCenter(input({ deal: { ...input().deal, phase: "pending" } }));
   assert.ok(pending.phases.every((phase) => phase.state === "upcoming" && phase.active === null));
   assert.equal(pending.currentPhase, "research");
@@ -269,6 +298,112 @@ test("without a next step the current workflow step leads, with no invented next
   assert.equal(negotiation?.active?.owner, null);
 });
 
+test("a checked or proved milestone includes open preparation but leaves a skip and a conflict visible", () => {
+  const preparation = {
+    kind: "todo",
+    id: "offer_strategy",
+    phase: "negotiation",
+    label: "Demo offer strategy",
+    typical_days: 1,
+    state: "current",
+    from_on: "2026-12-05",
+    expected_to_on: today,
+    day: 3,
+    settlement: { state: "open", todo_key: "offer_strategy" },
+  } as const;
+  const milestone = {
+    kind: "todo",
+    id: "loi_submission",
+    phase: "negotiation",
+    label: "Demo LOI submission",
+    typical_days: 5,
+    state: "finished",
+    from_on: null,
+    to_on: null,
+  } as const;
+  type Settlement = NonNullable<Extract<Plan["rows"][number], { kind: "todo" }>["settlement"]>;
+  const settlements: Settlement[] = [
+    { state: "partner_checked", todo_key: milestone.id, by: "joe" },
+    {
+      state: "proved_day_unknown",
+      todo_key: milestone.id,
+      source: { source_kind: "offer_round", source_id: "example-offer", occurred_on: null },
+      corroborating: [],
+    },
+  ];
+  const todoOutsideNegotiation = plan.rows[0];
+  assert.ok(todoOutsideNegotiation);
+  for (const settlement of settlements) {
+    const view = dealCommandCenter(
+      input({
+        next_actions: [],
+        plan: {
+          ...plan,
+          rows: [
+            preparation,
+            todoOutsideNegotiation,
+            {
+              ...preparation,
+              id: "site_prep",
+              label: "Demo site preparation",
+              state: "skipped",
+              skip_reason: "Example site already selected",
+              settlement: { state: "partner_skipped", todo_key: "site_prep", by: "joe", skip_reason: null },
+            },
+            {
+              ...preparation,
+              id: "terms_prep",
+              label: "Demo terms preparation",
+              state: "expected",
+              expected_from_on: null,
+              settlement: { state: "conflict", todo_key: "terms_prep", sources: [] },
+            },
+            { ...milestone, settlement },
+          ],
+        },
+      }),
+    );
+    const negotiation = view.phases[2];
+    assert.equal(negotiation?.active?.id, "terms_prep");
+    const included = negotiation?.done.find((step) => step.id === preparation.id);
+    assert.equal(included?.proof, "Included with Demo LOI submission");
+    assert.deepEqual(
+      negotiation?.skipped.map((step) => step.skipReason),
+      ["Example site already selected"],
+    );
+    assert.equal(negotiation?.meta, "Day 14 · 2 of 3 done");
+    assert.doesNotMatch(view.askPrompt, /offer strategy/);
+  }
+});
+
+test("a completed next action stays visible without counting toward to-do progress", () => {
+  const view = dealCommandCenter(
+    input({
+      plan: {
+        ...plan,
+        rows: [
+          ...plan.rows,
+          {
+            kind: "step",
+            id: "step:action-done",
+            phase: "negotiation",
+            label: "Demo partner call",
+            owner: "joe",
+            state: "done",
+            from_on: "2026-12-01",
+            to_on: null,
+            done_on: "2026-12-06",
+          },
+        ],
+      },
+    }),
+  );
+  const negotiation = view.phases[2];
+  assert.equal(negotiation?.meta, "Day 14 · 1 of 5 done");
+  assert.ok(negotiation?.done.some((step) => step.id === "action-done"));
+  assert.deepEqual(negotiation?.active?.target, { kind: "step", id: "step-demo" });
+});
+
 test("an open step the plan does not chart still leads the current phase", () => {
   const view = dealCommandCenter(
     input({
@@ -284,6 +419,7 @@ test("an open step the plan does not chart still leads the current phase", () =>
   assert.deepEqual(negotiation?.active?.target, { kind: "step", id: "step-open" });
   assert.equal(negotiation?.active?.owner, "Dell");
   assert.equal(negotiation?.active?.due, "due Dec 8");
+  assert.equal(negotiation?.meta, "In progress");
   assert.deepEqual(
     view.phases.flatMap((phase) => [phase.active, ...phase.upcoming, ...phase.done]).filter(Boolean).length,
     1,
@@ -360,7 +496,7 @@ test("skipped template steps fold out with their reason and proved steps show th
     view.phases[1]?.done.map((step) => step.proof),
     ["Tour route · Nov 14"],
   );
-  assert.equal(view.phases[1]?.total, 1);
+  assert.deepEqual(view.phases[1]?.todoProgress, { done: 1, total: 1 });
 });
 
 test("placed workflow to-dos keep their cards and show a clean summary or the newest evidence", () => {

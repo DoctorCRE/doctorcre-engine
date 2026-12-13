@@ -244,6 +244,7 @@ async function openHome(
   await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
     route.fulfill({ json: home }),
   );
+  await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
   await page.route("**/api/engine/home/today", (route) =>
     route.fulfill({
       json: {
@@ -431,6 +432,7 @@ const busyHome = {
   ]),
 };
 const busyReplyRead = {
+  managed_sender: { state: "ready", sender: "reply@example.test" },
   draft_id: busyReplyId,
   version: 1,
   status: "pending",

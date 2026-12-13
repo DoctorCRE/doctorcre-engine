@@ -116,6 +116,25 @@ export type DocWorkflow = {
 
 export type DocWorkflowList = { workflows: DocWorkflow[] };
 
+export type DocTemplateReview = {
+	deal_id: string;
+	required: {
+		kind: "email" | "document";
+		key: string;
+		name: string;
+		concept: string;
+	}[];
+	email: {
+		key: string;
+		name: string;
+		event: string | null;
+		recipients: string[];
+		copies: string[];
+		variant: string[];
+	} | null;
+	questions: string[];
+};
+
 export type DocPreference = {
 	key: string;
 	label: string;

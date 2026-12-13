@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { words } from "./knowledge-values.tsx";
-import {
-  centralMonthDay,
-  type MarketingQueue,
-  percent,
-  platformLabels,
-  type Read,
-  type Template,
-} from "./marketing.tsx";
+import type { MarketingQueue, Read, Template } from "./marketing.tsx";
+import { platformLabels } from "./marketing-ads-model.ts";
+import { centralMonthDay, percent } from "./marketing-display.tsx";
 import { BadgeView } from "./marketing-review.tsx";
 import {
   filterTemplates,

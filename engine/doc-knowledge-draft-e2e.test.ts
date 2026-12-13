@@ -8,7 +8,7 @@ import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { sortedHash } from "./save.ts";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, copyTest, readSchema } from "./test-copy.ts";
 import { seedDocTestPartners } from "./test-doc-mcp.ts";
 import worker, { partnerApp } from "./worker.ts";
 
@@ -1408,7 +1408,9 @@ for (const control of [
 				);
 				break;
 			case "inaccessible":
-				await r.seedVersion(item, { parent: r.predecessor, activity: r.bMail });
+				await approveOnSharedMail(r.db, r.bMail, () =>
+					r.seedVersion(item, { parent: r.predecessor, activity: r.bMail }),
+				);
 				assert.deepEqual(await r.access(r.bMail, null), [
 					{ a: false, b: true },
 				]);

@@ -501,6 +501,19 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 #panelTitle:focus { outline: none; }
 /* The deal's name is the page title, beside the way back to Deals. */
 .workspace-open .deal-crumb h1 { min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+#previewDealPortal { flex: none; white-space: nowrap; font-size: var(--font-size-body); }
+#previewDealPortal:focus-visible { outline-offset: -2px; }
+#previewDealPortal .portal-short { display: none; }
+@media (max-width: 650px) {
+  #previewDealPortal { inline-size: 44px; min-block-size: 44px; padding: 0; color: var(--fg-1); }
+  #previewDealPortal:not(:hover, :active, :focus-visible) { background: none; box-shadow: none; }
+  #previewDealPortal span { display: none; }
+}
+.deal-overview-dialog:has([data-preview-contact]) { max-inline-size: 26rem; }
+.deal-overview-dialog:has([data-preview-contact]) .dialog-body { gap: var(--space-1); padding: var(--space-2); }
+.deal-overview-dialog:has([data-preview-contact]) .v2-menu-item { display: grid; justify-content: stretch; gap: var(--space-1); text-align: start; overflow-wrap: anywhere; padding-block: var(--space-2); }
+.deal-overview-dialog:has([data-preview-contact]) small { font-size: var(--font-size-small); color: var(--fg-2); font-weight: var(--font-weight-regular); }
+
 /* The deal page band: the tabs, then the facts, on the sheet with one hairline under it. */
 /* The tabs start on the content's left edge. */
 .deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); min-block-size: 40px; padding: var(--space-1) 0; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
@@ -517,6 +530,11 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 .workspace-facts .workspace-client dd { color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .workspace-facts [data-fact-tag] dd { padding-inline: var(--space-2); border-radius: var(--radius-round); color: var(--fg-1); font-weight: var(--font-weight-medium); }
 .workspace-facts [data-fact-tag="phase"] dd { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.workspace-facts [data-fact-tag="phase"] dd[title^="Negotiating"] {
+  background: color-mix(in oklab, var(--phase-negotiation) 16%, var(--bg-sheet));
+  box-shadow: inset 0 0 0 1px var(--phase-negotiation);
+  color: color-mix(in oklab, var(--phase-negotiation) 55%, var(--fg-1));
+}
 .workspace-facts [data-fact-tag="owner"] dd { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); }
 .workspace-facts a { color: inherit; text-decoration: none; }
 .workspace-facts a:hover { color: var(--fg-1); }
@@ -616,10 +634,11 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 /* On a phone, upright or turned, the facts wrap so every fact shows; the tabs keep one line and scroll sideways. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .deal-workspace #panelBody { padding-block-start: var(--space-2); }
-  .workspace-open .deal-crumb { gap: var(--space-1); }
+  .workspace-open .deal-crumb { flex: 1; gap: var(--space-1); }
+  .workspace-open .deal-crumb h1 { flex: 1; }
   #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: flex-start; }
   #workspaceFacts { overflow: clip; overflow-clip-margin: var(--space-1); }
-  .workspace-facts { --facts-gap: var(--space-3); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .workspace-facts { --facts-gap: var(--space-3); row-gap: var(--space-1); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .workspace-facts > div { position: relative; }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   .workspace-facts [data-fact-tag] dd { padding-block: 1px; line-height: var(--line-height-small); }
@@ -667,8 +686,8 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   /* A two-line deal name keeps the same top and bottom inset as a one-line title elsewhere. */
   :root:has(> body.workspace-open) { --mobile-topbar-height: 68px; }
   .workspace-open .app-layout-topbar { position: sticky; top: 0; z-index: 71; padding-inline-start: var(--space-3); }
-  .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-title); line-height: 1.2; white-space: normal; max-block-size: 48px; overflow: auto; scrollbar-width: none; }
-  .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-small); }
+  .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-title); line-height: 1.2; white-space: normal; max-block-size: 48px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-small); max-block-size: 3lh; -webkit-line-clamp: 3; line-clamp: 3; letter-spacing: var(--tracking-title); }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }
   .tour-editor [data-tour-layout].field-grid { grid-template-columns: minmax(0, 1fr); }
   .tour-editor [data-tour-layout].field-grid > [data-linked-properties] { order: 0; }

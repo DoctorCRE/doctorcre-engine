@@ -294,7 +294,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
       const { name, arguments: args } = route.request().postDataJSON().params;
       if (name !== 'find-and-catch-up') return route.fallback();
       const entries = [
-        { verb: 'email', email_subject: 'Lease update', summary: 'Email to demo@example.test: Lease update', deal_id: deal.id, detail: 'The updated lease is ready.' },
+        { verb: 'email', email_subject: 'Re: Fwd: Lease update', summary: 'Email from Demo Practice 01: Re: Fwd: Lease update', deal_id: deal.id, detail: 'The updated lease is ready.' },
         { verb: 'email', summary: 'Email from demo@example.test: (no subject)', detail: 'The saved email body.' },
         { verb: 'call', summary: 'Called about timing', actor: 'agent' },
         { verb: 'note', summary: 'Earlier note' },
@@ -327,12 +327,17 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await panel.getByText('More', { exact: true }).click();
     assert.match(await panel.innerText(), /The last sentence stays whole\./);
     const activity = panel.getByRole('region', { name: 'Recent activity' });
-    const linkedEmail = activity.getByRole('listitem').filter({ hasText: 'Email · Lease update' });
-    assert.equal(await linkedEmail.getByRole('link', { name: 'Email · Lease update' }).getAttribute('href'), url);
+    const linkedEmail = activity.getByRole('listitem').first();
+    assert.equal(await linkedEmail.getByRole('link').innerText(), 'Lease update from Client');
+    assert.match(await linkedEmail.locator('.activity-when').innerText(), /^on Sep 23/);
+    assert.equal(await linkedEmail.getByRole('link', { name: 'Lease update from Client' }).getAttribute('href'), url);
     assert.equal(await linkedEmail.getByText('The updated lease is ready.').isVisible(), false);
     const readEmail = linkedEmail.getByText('Read email', { exact: true });
     assert.equal(await readEmail.isVisible(), true);
     await readEmail.click();
+    assert.equal(await linkedEmail.getByText('Re: Fwd: Lease update', { exact: true }).isVisible(), true);
+    assert.match(await linkedEmail.locator('details').innerText(), /Demo Practice 01/);
+    assert.equal(await linkedEmail.locator('details time').getAttribute('datetime'), '2026-09-23T15:00:00Z');
     assert.equal(await linkedEmail.getByText('The updated lease is ready.').isVisible(), true);
     const recent = await activity.innerText();
     assert.doesNotMatch(recent, /demo@example\.test|old_system|· agent|\(no subject\)/);
@@ -500,4 +505,36 @@ test('A late activity retry cannot paint another client', async t => {
   assert.equal(await second.isVisible(), true);
   assert.equal(await second.getByText('Earlier client history').count(), 0);
   assert.equal(await second.getByText('Current client history').count(), 1);
+});
+
+test('vendor conversations and partnership use the recorded role and Chicago day', async t => {
+  const { page } = await open(t);
+  const original = 'Email from Demo Partner 01: Fwd: Re: 1 Demo Plaza - HVAC quote';
+  await page.route('**/mcp', route => {
+    const { name, arguments: args } = route.request().postDataJSON().params;
+    if (name !== 'find-and-catch-up') return route.fallback();
+    const timeline = [{ verb: 'email', summary: original, email_line: '1 Demo Plaza - HVAC quote from Vendor', occurred_at: '2026-10-01T04:59:00Z' }];
+    const text = JSON.stringify({ state: 'completed', match: { target: args.ref }, catch_up: { timeline } });
+    return route.fulfill({ json: { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }] } } });
+  });
+  await page.route(VENDOR_RECORD, route => {
+    const payload = directoryFixture(route.request().url());
+    const stats = payload.record.relationship;
+    stats.recent_entries[0].summary = stats.last_contact_note = original;
+    stats.recent_entries[0].when = stats.last_contacted_at = '2026-10-01T04:59:00Z';
+    return route.fulfill({ json: payload });
+  });
+  await page.goto(origin + '/vendors?all=true&mode=live');
+  await page.locator('.record-row', { hasText: 'Demo Partner 01' }).click();
+  const conversation = page.locator('[data-vendor-entry="demo-entry"]');
+  const partnership = page.locator('.relationship-section');
+  assert.equal(await page.locator('#recordActivity .activity-what').innerText(), 'HVAC quote from Vendor');
+  assert.equal(await page.locator('#recordActivity time').innerText(), 'yesterday');
+  assert.equal(await conversation.locator('.note-summary').innerText(), 'HVAC quote from Vendor');
+  assert.equal(await conversation.locator('time').first().innerText(), 'yesterday');
+  assert.equal(await partnership.locator('.note-summary').innerText(), 'HVAC quote from Vendor');
+  assert.match(await partnership.innerText(), /yesterday/);
+  await conversation.locator('summary').click();
+  assert.ok((await conversation.locator('details').innerText()).includes(original));
+  assert.match(await conversation.locator('details').innerText(), /Original synthetic email/);
 });

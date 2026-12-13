@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CRITICAL_DATE_KINDS } from "../../shared/deals.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { UUID } from "../uuid.ts";
 
@@ -22,6 +23,14 @@ const completeProof = z.strictObject({
 	base_version: stepVersion,
 });
 const deal = { deal_id: uuid };
+
+export const criticalDateKind = z
+	.string()
+	.transform((label) => {
+		const kind = label.toLowerCase().replaceAll(" ", "_");
+		return kind === "lease_expiration" ? "lease_end" : kind;
+	})
+	.pipe(z.enum(CRITICAL_DATE_KINDS));
 
 export const proposalAction = z.discriminatedUnion("kind", [
 	z.strictObject({ kind: z.literal("add_deal_note"), ...deal, text }),
@@ -48,7 +57,9 @@ export const proposalAction = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("add_critical_date"),
 		...deal,
-		kind_label: text,
+		kind_label: text.refine(
+			(label) => criticalDateKind.safeParse(label).success,
+		),
 		due_on: day,
 		source: text,
 		note: text.optional(),
@@ -66,7 +77,12 @@ export const evidenceRef = z.strictObject({
 	kind: z.enum(["deal", "step", "critical_date", "payment"]),
 	id: uuid,
 });
+export const requirementsHash = z
+	.string()
+	.regex(/^[0-9a-f]{64}$/)
+	.optional();
 const envelope = z.strictObject({
+	requirements_hash: requirementsHash,
 	request_id: uuid,
 	action: z.looseObject({ kind: z.string().min(1) }),
 	evidence: z.array(evidenceRef).min(1).max(5),
@@ -96,7 +112,7 @@ export function stepProofs(action: ProposalAction) {
 export const proposalTool = {
 	name: "propose_save",
 	description:
-		"Prepare an exact deal update for the partner to review in DoctorCRE. Use IDs and versions from get_deal and include the exact deal as evidence.",
+		"Prepare an exact deal update for the partner to review in DoctorCRE. Use IDs and versions from get_deal and include the exact deal as evidence. Follow its save_requirements and copy requirements_hash when present. On stale, reread the deal before preparing a new proposal.",
 	inputSchema: {
 		...z.toJSONSchema(envelope.extend({ action: proposalAction }), {
 			io: "input",

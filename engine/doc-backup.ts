@@ -104,6 +104,7 @@ async function answerTurn(
 		stale_refs,
 		preference_details: preferences,
 		standing_guidance,
+		task_guidance,
 		ontology_publication,
 	}: TurnClaim,
 ) {
@@ -164,6 +165,7 @@ async function answerTurn(
 						...(stale_refs?.length && { stale_refs }),
 						preferences,
 						...(standing_guidance?.length && { standing_guidance }),
+						task_guidance,
 						correction,
 					}),
 				},

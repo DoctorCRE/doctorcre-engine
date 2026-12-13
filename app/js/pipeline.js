@@ -11,7 +11,7 @@ import { createDayStore } from '../tours/day-store.js';
 import { emailConversation, redactEmailAddresses, suggestionEmail } from './ui-deal-suggestion-email.generated.js';
 import { createMcpRequests } from './mcp-requests.mjs';
 import { dealPath, disclosureChevron, pathQuestion } from './ui-deal-path.generated.js';
-import { clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy } from './ui-deal-client-portal.generated.js';
+import { clientPortalNodes, copyClientLink, managePortalContacts, previewContacts, documentThumb, documentView, documentViewToggle, mountClientCopy } from './ui-deal-client-portal.generated.js';
 import { workCardNode } from './work-card.js';
 import { bindCardQuickMenu } from './ui-card-menu.generated.js';
 import { cardDueLabel, cardPill } from './ui-card-due.generated.js';
@@ -32,7 +32,7 @@ import { mountDealCommandCenter, mountDealPaneAsk } from './ui-deal-command-cent
 import { openDoc } from './ui-doc-companion.generated.js';
 import { dealInvoiceSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
 import { dealVendorNodes } from './deal-vendors.js';
-import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
+import { openEngineClientWebsite, openPortalPreview, clientPortalLink } from './client-portal-link.js';
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
 import { pageDocContext, selectDocRecord, setDocFilters, publishDocRead } from './doc-context.js';
 import { createCommandDock } from './command-dock.js';
@@ -365,6 +365,19 @@ function syncDealCreation() {
   $('addDealSubmit').textContent = creatingDeal ? 'Saving…' : dealCreation ? 'Check creation outcome' : 'Create deal';
 }
 
+async function reviewRenewal() {
+  try {
+    const { renewalClient } = await import('./ui-client-anniversaries.generated.js');
+    const client = state.nextDealSaves && await renewalClient(sessionFetch, incomingScope, AbortSignal.timeout(10_000));
+    if (privateSession()?.revoked || state.panelDeal) return;
+    if (!client) return showToast('Refresh Renewals in Clients before creating a deal.', { error: true });
+    await openAddDeal(client);
+  } catch (error) {
+    reportDealFailure('read lease for renewal', error);
+    showToast('Could not check that lease. Refresh Renewals in Clients.', { error: true });
+  }
+}
+
 async function openAddDeal(client = null, conversion = null) {
   const dialog = $('addDealDialog');
   if (dialog.open) return;
@@ -409,7 +422,7 @@ async function openAddDeal(client = null, conversion = null) {
       $('addDealNotes').value = prospect.latest_note?.summary ?? '';
     } else if (client) {
       $('addDealClient').value = client.name;
-      $('addDealName').value = client.name;
+      $('addDealName').value = client.renewal ? `${client.name} · Renewal` : client.name;
     }
     $('addDealError').textContent = '';
   }
@@ -441,6 +454,8 @@ async function submitDeal(event) {
     dealCreation = null;
     state.filter = request.owner; state.personalScope = false; state.attention = false; state.filters.clear();
     const url = new URL(location.href); url.searchParams.set('owner',request.owner); url.searchParams.delete('filter');
+    url.searchParams.delete('renew');
+    url.searchParams.delete('leaseVersion');
     if (request.prospect_id) {
       url.searchParams.delete('prospect');
       url.searchParams.delete('focus');
@@ -450,8 +465,8 @@ async function submitDeal(event) {
     changeView('board');
     $('addDealDialog').close();
     const id = result.deal_id || result.deal?.id;
-    if (request.prospect_id) {
-      prospectConversion.completed();
+    if (request.prospect_id || request.seen_lease_version_id) {
+      if (request.prospect_id) prospectConversion.completed();
       await openWorkspace(id);
     } else document.querySelector(`.kanban-card[data-id="${CSS.escape(id || '')}"] .card-open`)?.focus();
     showToast('Deal created');
@@ -1172,6 +1187,7 @@ function applyBoardSnapshot(board, { ticket }) {
     disposePanelEmailFollowups();
     showPanelTitle('Deal');
     $('workspaceFacts').replaceChildren();
+    $('previewDealPortal').hidden = true;
     $('panelBody').replaceChildren(dealPlaceholder(document));
   }
   if (state.personalScope && ['joe','dell'].includes(state.selfActor)) state.filter = state.selfActor;
@@ -1958,6 +1974,46 @@ function dismissPathPopovers(event) {
     closePathQuestion({ focus: !interactive });
   }
 }
+async function choosePreviewContact(deal, panel) {
+  const contacts = await previewContacts(deal);
+  if (!panel.isConnected || state.panelDeal !== deal) return null;
+  if (contacts.length === 1) return contacts[0].party;
+  if (!contacts.length) {
+    openWorkspaceTab('client-portal');
+    managePortalContacts(panel, deal);
+    return null;
+  }
+  const choices = contacts.map(({ party, name, address }) =>
+    el('button', { type: 'button', class: 'v2-menu-item', 'data-preview-contact': party },
+      el('span', null, `View as ${name}`, el('span', { class: 'sr-only' }, ' (opens in a new tab)')),
+      address ? el('small', null, address) : ''));
+  const dialog = overviewDialogHtml('dealPreviewChoices', 'Preview portal', choices);
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (state.panelDeal === deal) $('previewDealPortal').focus();
+  }, { once: true });
+  dialog.addEventListener('click', event => {
+    const party = event.target.closest('[data-preview-contact]')?.dataset.previewContact;
+    if (!party || state.panelDeal !== deal) return;
+    dialog.close();
+    void previewDealPortal(party);
+  });
+  $('panelBody').append(dialog);
+  dialog.showModal();
+  return null;
+}
+
+async function previewDealPortal(party) {
+  const deal = state.panelDeal;
+  const panel = $('workspace-client-portal');
+  const button = $('previewDealPortal');
+  if (!deal || !panel || button.disabled) return;
+  button.disabled = true;
+  const message = await openPortalPreview(deal, party ?? (() => choosePreviewContact(deal, panel)));
+  button.disabled = false;
+  if (message && state.panelDeal === deal) showToast(message, { error: true });
+}
+
 async function openClientWebsiteFrom(website) {
   const id = website.dataset.openClientWebsite;
   const onDealPage = $('panelBody').contains(website);
@@ -2585,6 +2641,11 @@ const focusedOpener = () => document.activeElement instanceof HTMLElement && doc
   ? document.activeElement : $('dealCommandCenter');
 function commandCenterPorts(engineMode) {
   return {
+    mailReview: engineMode ? {
+      request: sessionFetch,
+      refresh: deal => { if (state.panelDeal === deal) void refreshPanel({ changed: true }); },
+    } : undefined,
+    request: engineMode ? sessionFetch : undefined,
     editDeal: () => openOverviewDialog('dealDetailsDialog'),
     draftEmail: step => askDocAboutDeal(step ? `Draft an email that moves this step forward: ${step.title}.` : 'Draft an email for this deal.'),
     logUpdate: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
@@ -3873,7 +3934,7 @@ async function readPanel(id) {
     pageDocContext?.finish(contextRead, detail);
     selectDocRecord('deal', id);
     updateDetailTimestamp();
-    $('tab-client-portal').hidden = !isEngineDealDetail(detail);
+    $('previewDealPortal').hidden = $('tab-client-portal').hidden = !isEngineDealDetail(detail);
     $('tab-plan').hidden = !detail.plan;
     foldEmptyTabs(detail);
     if (!$('panelBody').querySelector('.deal-opening-snapshot, #dealCommandCenter') || wasEngineDetail !== isEngineDealDetail(detail) || savesChanged) paintPanel(detail);
@@ -4301,6 +4362,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   state.panelReturnTo = trigger?.closest('.kanban-card')?.dataset.id || dealId;
   showPanelTitle(state.deals.get(dealId)?.name || 'Deal');
   document.title = 'Deal · DoctorCRE';
+  $('previewDealPortal').hidden = true;
   $('panelBody').replaceChildren(dealPlaceholder(document));
   $('workspaceFacts').replaceChildren();
   $('workspaceSigning').replaceChildren();
@@ -4784,6 +4846,7 @@ function wire() {
     else closeWorkspace({fromHistory:true});
   });
   $('panelClose')?.addEventListener('click', () => closeWorkspace());
+  $('previewDealPortal')?.addEventListener('click', () => void previewDealPortal());
   $('panelBody').addEventListener('click', event => {
     const opener = event.target.closest('button[data-open-call-review]');
     if (opener) void openPanelCallReview(opener);
@@ -4998,7 +5061,8 @@ function wire() {
         return;
       }
       const args = { deal:id, seen_change_id:state.panelDetail.deal.seen, critical_date_id:date,
-        ...(decision !== 'confirm' && {resolution:decision, reason}) };
+        ...(decision !== 'confirm' && {resolution:decision, reason}),
+        ...(decision === 'dropped' && e.target.dataset.proposal === 'true' && {expected_status:'proposed'}) };
       await runFollowUp(`critical-date:${id}:${date}`, {
         verb:decision === 'confirm' ? 'confirm-critical-date' : 'resolve-critical-date', args, summary:'Critical date',
       });
@@ -5114,6 +5178,7 @@ async function boot() {
   const linkedDeal = incomingScope.get('deal');
   const opening = linkedDeal && openWorkspace(linkedDeal);
   const board = loadBoard();
+  if (!linkedDeal && !requestedAdd && incomingScope.has('renew')) void board.then(reviewRenewal);
   if (requestedAdd && !linkedDeal) void board.then(() => {
     if (requestedAdd && !openQuickAddForm(requestedAdd) && state.boardRead)
       showToast(quickAddDisabledReason(requestedAdd.kind) || 'Could not open the form. Try again.', { error: true });

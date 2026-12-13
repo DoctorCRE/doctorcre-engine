@@ -127,7 +127,7 @@ test("Home gets move context from the open Local Deals columns", () => {
             { description: "Call the landlord", due_on: "2026-11-27" },
             { description: "Send the plans" },
           ],
-          last_step: { summary: "Reviewed the plans.", occurred_at: "2026-11-24T15:30:00Z" },
+          last_step: { summary: "Reviewed the plans.", occurred_at: "2026-11-25T02:30:00Z" },
           last_touch: "2026-11-21",
         }),
         deal("prospect", {
@@ -157,4 +157,18 @@ test("Home gets move context from the open Local Deals columns", () => {
     },
     legal: { stage: "Legal", next: null, last: null },
   });
+});
+
+test("Coming up keeps earlier commitments first and breaks same-day ties for the viewer", () => {
+  const rows = parseCriticalDates(
+    read([
+      { ...date("tomorrow", "2026-11-26"), owner: "example" },
+      { ...date("other", TODAY, "A Sample"), owner: "other" },
+      { ...date("mine", TODAY, "B Sample"), owner: "example" },
+    ]),
+  );
+  assert.deepEqual(
+    comingUp(rows, TODAY, "example").map(({ id }) => id),
+    ["mine", "other", "tomorrow"],
+  );
 });

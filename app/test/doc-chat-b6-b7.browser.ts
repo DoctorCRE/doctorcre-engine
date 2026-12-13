@@ -76,10 +76,40 @@ const workflowList = {
   ],
 } satisfies DocWorkflowList;
 
-async function fixture(t: TestContext, path: string, { phone = false, theme = "light" } = {}) {
+const reviewList = {
+  workflows: [
+    ...workflowList.workflows,
+    {
+      ...workflow,
+      kind: "playbook",
+      item_id: dealId,
+      version: 4,
+      title: "Check occupancy",
+      summary: "Ask for the certificate.",
+      launches: [],
+    },
+    {
+      ...workflow,
+      item_id: "00000000-0000-4000-8000-000000000305",
+      title: "Mailbox response",
+      launches: [{ kind: "email", workflow: "email_reply" }],
+    },
+  ],
+} satisfies DocWorkflowList;
+
+async function fixture(
+  t: TestContext,
+  path: string,
+  {
+    phone = false,
+    theme = "light",
+    guidance = false,
+    initialTurn = turn,
+  }: { phone?: boolean; theme?: string; guidance?: boolean; initialTurn?: object } = {},
+) {
   const requests: string[] = [];
   const asks: unknown[] = [];
-  let currentTurn: object = turn;
+  let currentTurn = initialTurn;
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -107,7 +137,25 @@ async function fixture(t: TestContext, path: string, { phone = false, theme = "l
             case "/api/engine/doc/link":
               return Response.json({ status: "ready", readiness_code: "doc_ready", backend: null });
             case "/api/engine/doc/workflows":
-              return Response.json(workflowList);
+              return Response.json(guidance ? reviewList : workflowList);
+            case "/api/engine/doc/workflows/prerequisites":
+              if (request.method !== "GET" || new URL(request.url).searchParams.get("deal_id") !== dealId)
+                return new Response(null, { status: 400 });
+              return Response.json({
+                deal_id: dealId,
+                required: [
+                  { kind: "document", key: "example_checklist", name: "Example checklist", concept: "example_concept" },
+                ],
+                email: {
+                  key: "example_timeline",
+                  name: "Example timeline",
+                  variant: ["financing · cash"],
+                  recipients: ["client"],
+                  copies: ["deal_partner"],
+                  event: "agreement_sent",
+                },
+                questions: ["Confirm Title company."],
+              });
             case `/api/engine/deals/${dealId}`:
               return Response.json({ deal_id: dealId, name: dealName });
             case "/api/engine/doc/records":
@@ -200,11 +248,61 @@ test("formatted answers can be found, quoted and copied and follow-ups only fill
   assert.equal(asks.length, 0);
 });
 
+test("choosing a tied playbook sends its exact revision with the original email task", async (t) => {
+  const context = { kind: "email", id: dealId, workflow: "email_reply" };
+  const initialTurn = {
+    ...turn,
+    context,
+    answer: { kind: "clarification", text: "Which playbook should I use?", sources: [], proposal: null },
+    playbook_choices: [
+      { item_id: id, version: 1, title: "Example intake" },
+      { item_id: turnId, version: 3, title: "Example tours" },
+    ],
+  };
+  const { page, asks, composer } = await fixture(t, `chat=${id}`, { initialTurn });
+  const picker = page.getByRole("combobox", { name: "Playbook" });
+  await expect(picker).toHaveValue("");
+  await picker.selectOption({ label: "Example tours (v3)" });
+  await expect(composer).toHaveValue("Use the selected playbook.");
+  assert.equal(asks.length, 0);
+  await composer.fill("Confirm the tour time.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => asks.length).toBe(1);
+  assert.partialDeepStrictEqual(asks[0], {
+    conversation_id: id,
+    question: "Confirm the tour time.",
+    context: { ...context, playbook_choice: { item_id: turnId, version: 3 } },
+  });
+});
+
 test("read-only copies display formatting and omit follow-up controls", async (t) => {
   const { page, composer } = await fixture(t, `share=${id}`);
   await expect(page.getByRole("heading", { name: "Example terms" })).toBeVisible();
   await expect(composer).toHaveCount(0);
   await expect(page.getByRole("button", { name: followUp })).toHaveCount(0);
+});
+
+test("Quick actions hand off approved guidance without sending the question or launching the wrong context", async (t) => {
+  const { page, composer, requests, asks } = await fixture(t, "", { guidance: true });
+  await expect(composer).toBeEnabled();
+  await composer.pressSequentially("My note /occupancy");
+  await page.getByRole("option", { name: "Review Check occupancy" }).click();
+  const review = page.getByRole("complementary", { name: "Approved guidance" });
+  await expect(review).toContainText("Ask for the certificate.");
+  await expect(review.getByRole("link", { name: "Open in Knowledge" })).toHaveAttribute(
+    "href",
+    `/knowledge?item=${dealId}&version=4`,
+  );
+  await expect(composer).toHaveValue("My note ");
+  await composer.pressSequentially("/email reply");
+  await expect(page.getByRole("option", { name: "Review Mailbox response" })).toBeVisible();
+  await composer.press("Enter");
+  await expect(review).toContainText("Open the message in Inbox");
+  await expect(composer).toHaveValue("My note ");
+  await review.getByRole("button", { name: "Close guidance" }).click();
+  await expect(review).toHaveCount(0);
+  assert.equal(asks.length, 0);
+  assert.equal(requests.filter((route) => route.endsWith("/prerequisites")).length, 0);
 });
 
 test("Quick actions load once, filter and pair with a record before an explicit send", async (t) => {
@@ -241,6 +339,15 @@ test("Quick actions load once, filter and pair with a record before an explicit 
   await page.getByRole("searchbox", { name: "Find a deal" }).fill("Juniper");
   await page.getByRole("button", { name: new RegExp(dealName) }).click();
   await expect(page.getByRole("button", { name: `Remove ${dealName}` })).toBeVisible();
+  const prerequisites = page.getByRole("complementary", { name: "Template prerequisites" });
+  await expect(prerequisites).toContainText("Confirm Title company.");
+  await expect(prerequisites).toContainText("Example checklist");
+  await expect(prerequisites).toContainText("agreement sent");
+  await expect(prerequisites).toContainText("Copy deal partner");
+  await expect(prerequisites.getByRole("link", { name: "Review deal" })).toHaveAttribute(
+    "href",
+    `/deals?deal=${dealId}`,
+  );
   await composer.fill("Draft requirements for this example site.");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
   assert.equal(asks.length, 0);

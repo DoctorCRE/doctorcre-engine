@@ -14,14 +14,16 @@ import {
 	refuse,
 } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
-import { createDocEmailDraft, docEmailValues } from "../doc-email.ts";
+import { createDocEmailDraft, docEmailValues } from "../doc-email-draft.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText } from "../request-shape.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
+import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
+import { type RangeFailure, verifyEvidenceSpan } from "./evidence-grounding.ts";
 
 const uuid = z
 	.string()
@@ -190,45 +192,6 @@ export function isClauseCommentsUnavailable(
 	return !comments.length || comments.some((comment) => !comment.available);
 }
 
-function isHighSurrogate(code: number) {
-	return code >= 0xd800 && code <= 0xdbff;
-}
-
-function isLowSurrogate(code: number) {
-	return code >= 0xdc00 && code <= 0xdfff;
-}
-
-function splitsSurrogatePair(text: string, offset: number) {
-	return (
-		offset > 0 &&
-		offset < text.length &&
-		isHighSurrogate(text.charCodeAt(offset - 1)) &&
-		isLowSurrogate(text.charCodeAt(offset))
-	);
-}
-
-type RangeFailure = "page_mismatch" | "range_mismatch" | "quote_mismatch";
-
-function verifyClauseRange(
-	pages: string[],
-	selection: { page: number; start: number; end: number; quote: string },
-): "ok" | RangeFailure {
-	const pageText = pages[selection.page - 1];
-	if (pageText === undefined) return "page_mismatch";
-	if (
-		selection.start < 0 ||
-		selection.end <= selection.start ||
-		selection.end > pageText.length ||
-		splitsSurrogatePair(pageText, selection.start) ||
-		splitsSurrogatePair(pageText, selection.end)
-	)
-		return "range_mismatch";
-	const slice = pageText.slice(selection.start, selection.end);
-	if (!slice.isWellFormed() || slice !== selection.quote)
-		return "quote_mismatch";
-	return "ok";
-}
-
 export function documentClauseHref(
 	dealId: string,
 	documentId: string,
@@ -330,7 +293,12 @@ function checkExtractionRecord(
 	)
 		return "not_found";
 	if (record.sha256 !== selection.content_hash) return "hash_mismatch";
-	return verifyClauseRange(record.pages, selection);
+	const span = verifyEvidenceSpan(
+		record.pages[selection.page - 1],
+		selection,
+		selection.quote,
+	);
+	return span.status === "extracted" ? "ok" : span.reason;
 }
 
 function refuseAnchorFailure(
@@ -759,6 +727,88 @@ function projectCitationRow(
 	};
 }
 
+const receiptAnchor = z.object({
+	document_id: z.string(),
+	content_hash: z.string(),
+	extraction_id: z.string(),
+	page: z.number(),
+	start: z.number(),
+	end: z.number(),
+	quote: z.string(),
+});
+
+async function loadReceiptWithholder(
+	tx: Transaction<DB>,
+	dealId: string,
+	items: JsonObject[],
+) {
+	const anchors = new Map(
+		items.map((item) => [item, receiptAnchor.safeParse(item).data]),
+	);
+	const records = await loadExtractionRecords(tx, [
+		...new Set(
+			[...anchors.values()].flatMap((anchor) =>
+				anchor ? [anchor.extraction_id] : [],
+			),
+		),
+	]);
+	return (item: JsonObject): JsonObject => {
+		const anchor = anchors.get(item);
+		if (
+			anchor &&
+			checkExtractionRecord(records.get(anchor.extraction_id), {
+				deal_id: dealId,
+				...anchor,
+			}) === "ok"
+		)
+			return item;
+		const {
+			document_name: _name,
+			content_hash: _hash,
+			page: _page,
+			start: _start,
+			end: _end,
+			quote: _quote,
+			open_text_href: _href,
+			...kept
+		} = item;
+		return { ...kept, available: false, unavailable: true };
+	};
+}
+
+// A fresh save has just checked its anchors; a replayed receipt shows a quote only while its extraction still holds it.
+function onReplay(
+	project: (tx: Transaction<DB>, receipt: JsonObject) => Promise<JsonObject>,
+) {
+	return async (tx: Transaction<DB>, _request: unknown, result: JsonObject) =>
+		result.replayed === true ? project(tx, result) : result;
+}
+
+const replayComment = (dealId: string) =>
+	onReplay(async (tx, receipt) =>
+		(await loadReceiptWithholder(tx, dealId, [receipt]))(receipt),
+	);
+
+const replayNote = (dealId: string) =>
+	onReplay(async (tx, receipt) => {
+		const citation = isArguments(receipt.citation) ? receipt.citation : {};
+		const withhold = await loadReceiptWithholder(tx, dealId, [citation]);
+		return { ...receipt, citation: withhold(citation) };
+	});
+
+const replayEmailDraft = (dealId: string) =>
+	onReplay(async (tx, receipt) => {
+		const comments = Array.isArray(receipt.comments)
+			? receipt.comments.filter(isArguments)
+			: [];
+		const withhold = await loadReceiptWithholder(tx, dealId, comments);
+		const projected = comments.map(withhold);
+		if (comments.length && !projected.some((item) => item.unavailable))
+			return receipt;
+		const { subject: _subject, body: _body, ...kept } = receipt;
+		return { ...kept, unavailable: true, comments: projected };
+	});
+
 function parseBody<T>(
 	schema: z.ZodType<T>,
 	body: JsonObject,
@@ -909,6 +959,7 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 			201,
 			(input) => ({ ...input, deal_id: dealId, document_id: docId }),
 			{ partnerReceipt: true },
+			replayComment(dealId),
 		);
 	})
 	.post("/deals/:deal/documents/:document/comments/:comment/edit", (c) => {
@@ -967,6 +1018,7 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 				comment_id: commentId,
 			}),
 			{ partnerReceipt: true },
+			replayComment(dealId),
 		);
 	})
 	.post("/deals/:deal/documents/:document/comments/:comment/delete", (c) => {
@@ -1143,6 +1195,7 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 			201,
 			(input) => ({ ...input, deal_id: dealId, document_id: docId }),
 			{ partnerReceipt: true },
+			replayNote(dealId),
 		);
 	})
 	.get("/deals/:deal/document-citations", async (c) => {
@@ -1421,5 +1474,6 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 			201,
 			(input) => ({ ...input, deal_id: dealId }),
 			{ partnerReceipt: true },
+			replayEmailDraft(dealId),
 		);
 	});

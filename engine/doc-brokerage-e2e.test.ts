@@ -27,7 +27,7 @@ import {
 	packOpenXml,
 } from "./doc-workbook.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
-import { readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, readSchema } from "./test-copy.ts";
 import {
 	cleanup,
 	client,
@@ -43,6 +43,7 @@ import {
 	setup,
 	type ToolResult,
 } from "./test-doc-mcp.ts";
+import { exampleReplySender } from "./test-worker.ts";
 import worker, { partnerApp } from "./worker.ts";
 
 const cash = randomUUID();
@@ -487,6 +488,7 @@ function browser(
 		},
 		{
 			...env(),
+			OUTLOOK_REPLY_SENDER: exampleReplySender,
 			...bindings,
 			PARTNER_AUTH_DATABASE: { connectionString },
 			PARTNER_APP_ORIGIN: origin,
@@ -952,12 +954,14 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				"lesson",
 			]),
 		];
-		for (const [index, batch] of batches.entries())
-			assert.deepEqual(await approveKnowledgeBatch(connectionString, batch), {
-				decided: index === 2 ? 6 : 1,
-				already_decided: index === 2 ? 1 : 0,
-				approver: owner,
-			});
+		await approveOnSharedMail(db, mail, async () => {
+			for (const [index, batch] of batches.entries())
+				assert.deepEqual(await approveKnowledgeBatch(connectionString, batch), {
+					decided: index === 2 ? 6 : 1,
+					already_decided: index === 2 ? 1 : 0,
+					approver: owner,
+				});
+		});
 		const revisions = await report(
 			"select item_id, status, effective_on::text, last_checked_on::text, approved_by_user_id, changed_by_user_id, changed_by_job from knowledge_revision order by item_id",
 		);

@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import type { HomeWarmReply } from "../../shared/home.ts";
+import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { sourcePractice } from "./hub.ts";
@@ -12,7 +13,8 @@ export function partnerWarmRepliesSql(
 	return sql`coalesce((
 		select jsonb_agg(row_to_json(warm))
 		from (
-			select e.id as enrollment_id, e.party_id, p.name, ${sourcePractice} as practice_name,
+			select e.id as enrollment_id, e.party_id, p.name,
+				${homeContact(sql.ref("e.party_id"), sql`(${now}::timestamptz at time zone 'America/Chicago')::date`)} as contact, ${sourcePractice} as practice_name,
 				e.stopped_at as replied_at, q.name as sequence_name, touch.step_order as touch
 			from lead_sequence_enrollment e
 			join party p on p.id = e.party_id
@@ -28,6 +30,7 @@ export function partnerWarmRepliesSql(
 				and not exists (
 					select from activity_about aa join activity a on a.id = aa.activity_id
 					where aa.party_id = e.party_id and a.happened_at > e.stopped_at
+						and a.changed_by_job is distinct from 'lead_outreach'
 						and (a.from_party_id = ${userId} or a.changed_by_user_id = ${userId})
 				)
 			order by e.stopped_at desc, e.id desc limit ${limit}

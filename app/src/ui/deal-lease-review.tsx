@@ -1,9 +1,10 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { DealDocumentUploadProps } from "./deal-document-upload";
 import {
   candidateResponse,
   dealResponse,
   extractedValue,
+  incompleteText,
   type LeaseAttempt,
   type LeaseCandidateRead,
   type LeaseDeal,
@@ -15,6 +16,7 @@ import {
   leaseDraft,
   leaseReceipt,
   optionLabels,
+  reviewEligible,
   type SaveRefusal,
   saveRefusal,
   termFields,
@@ -29,7 +31,7 @@ type LoadState = { kind: "loading" | "missing" | "unavailable" } | ({ kind: "rea
 type Conflict = Extract<SaveRefusal, { error: "version_conflict" }>;
 type Reload = { reloading: boolean; reloadFailed?: boolean };
 type SaveState =
-  | { kind: "editing" | "saving" }
+  | { kind: "editing" | "saving" | "changed" }
   | { kind: "error"; message: string }
   | ({ kind: "conflict"; latest: Conflict["current_version"] } & Reload)
   | ({ kind: "property" } & Reload);
@@ -129,6 +131,8 @@ function PremisesPicker({
     if (refused) picker.current?.focus();
   }, [refused]);
   const { candidate, target } = read;
+  // A saved lease's suite label names its saved suite; the file's own label stays in the evidence.
+  const fileSuite = (read.observed ?? candidate).terms.suite_label;
   const resolved = target.status === "resolved" ? target : undefined;
   const properties = choices ? deal.properties.filter(({ id }) => choices.includes(id)) : deal.properties;
   const selected = properties.some(({ id }) => id === draft.propertyId) ? draft.propertyId : "";
@@ -179,7 +183,7 @@ function PremisesPicker({
       </div>
       <div className="lease-review-field">
         <span>Extracted suite</span>
-        <Evidence field={candidate.terms.suite_label} />
+        <Evidence field={fileSuite} />
       </div>
       {knownSuite && (
         <label className="lease-review-option">
@@ -209,15 +213,55 @@ function PremisesPicker({
   );
 }
 
+// A saved value shows as saved, with what the current file says beside it.
+function FieldSource({
+  id,
+  field,
+  observed,
+  date = false,
+}: {
+  id: string;
+  field: LeaseField;
+  observed: LeaseField | undefined;
+  date?: boolean;
+}) {
+  if (!observed) return <Evidence id={id} field={field} date={date} />;
+  const saved = extractedValue(field);
+  return (
+    <div id={id} data-lease-source="saved">
+      <p>Saved value: {saved ? (date ? dateLabel(saved) : saved) : "empty"}</p>
+      <span className="lease-review-muted">In the file</span>
+      <Evidence field={observed} date={date} />
+    </div>
+  );
+}
+
+type ReviewOption = LeaseCandidateRead["candidate"]["options"][number];
+
+function ObservedOption({ option }: { option: ReviewOption }) {
+  return (
+    <fieldset className="lease-review-section" data-lease-source="observed">
+      <legend>Option {option.number} in the file</legend>
+      <p className="lease-review-muted">The saved lease does not include this option.</p>
+      <Evidence field={option.kind} />
+      <Evidence field={option.notice_on} date />
+      <Evidence field={option.terms} />
+    </fieldset>
+  );
+}
+
 function LeaseOption({
   source,
+  observed,
   draft,
   onChange,
 }: {
-  source: LeaseCandidateRead["candidate"]["options"][number];
+  source: ReviewOption;
+  observed: ReviewOption | undefined;
   draft: LeaseDraft["options"][number];
   onChange(next: LeaseDraft["options"][number]): void;
 }) {
+  const saved = observed !== undefined;
   const fieldId = useId();
   return (
     <fieldset className="lease-review-section">
@@ -248,7 +292,7 @@ function LeaseOption({
               </option>
             ))}
           </select>
-          <Evidence id={`${fieldId}-kind-source`} field={source.kind} />
+          <FieldSource id={`${fieldId}-kind-source`} field={source.kind} observed={saved ? observed.kind : undefined} />
         </div>
         <div className="lease-review-field">
           <label htmlFor={`${fieldId}-notice`}>Notice date</label>
@@ -261,7 +305,12 @@ function LeaseOption({
             value={draft.notice_on}
             onChange={(event) => onChange({ ...draft, notice_on: event.target.value })}
           />
-          <Evidence id={`${fieldId}-notice-source`} field={source.notice_on} date />
+          <FieldSource
+            id={`${fieldId}-notice-source`}
+            field={source.notice_on}
+            observed={saved ? observed.notice_on : undefined}
+            date
+          />
         </div>
       </div>
       <div className="lease-review-field">
@@ -275,7 +324,11 @@ function LeaseOption({
           rows={2}
           onChange={(event) => onChange({ ...draft, terms: event.target.value })}
         />
-        <Evidence id={`${fieldId}-terms-source`} field={source.terms} />
+        <FieldSource
+          id={`${fieldId}-terms-source`}
+          field={source.terms}
+          observed={saved ? observed.terms : undefined}
+        />
       </div>
     </fieldset>
   );
@@ -285,11 +338,13 @@ function LeaseTerm({
   name,
   value,
   source,
+  observed,
   onChange,
 }: {
   name: keyof typeof termFields;
   value: string;
   source: LeaseField;
+  observed: LeaseField | undefined;
   onChange(value: string): void;
 }) {
   const id = useId();
@@ -304,7 +359,7 @@ function LeaseTerm({
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
-      <Evidence id={`${id}-source`} field={source} date={control.type === "date"} />
+      <FieldSource id={`${id}-source`} field={source} observed={observed} date={control.type === "date"} />
     </div>
   );
 }
@@ -330,6 +385,8 @@ function refusalState(refusal: SaveRefusal): SaveState {
       return { kind: "conflict", latest: refusal.current_version, reloading: false };
     case "property_unresolved":
       return { kind: "property", reloading: false };
+    case "target_changed":
+      return { kind: "changed" };
     case "document_not_executed":
       return {
         kind: "error",
@@ -342,14 +399,46 @@ function refusalState(refusal: SaveRefusal): SaveState {
   }
 }
 
+// A projected read reloads its saved terms with the base, so the next save cannot repost stale terms.
+function ConflictAlert({
+  alert,
+  conflict,
+  projected,
+  reload,
+  reopen,
+}: {
+  alert: RefObject<HTMLDivElement | null>;
+  conflict: Extract<SaveState, { kind: "conflict" }>;
+  projected: boolean;
+  reload(): void;
+  reopen(): void;
+}) {
+  return (
+    <div ref={alert} tabIndex={-1} role="alert" className="lease-review-warning">
+      <p>
+        {conflict.latest === null ? "The saved lease changed." : `Version ${conflict.latest} is now current.`}{" "}
+        {projected
+          ? "Reload the current lease to review its saved terms before saving."
+          : "Reload the current lease before saving. Your edits are still here."}
+      </p>
+      {conflict.reloadFailed && <p>Could not reload the current lease. Try again.</p>}
+      <button className="btn" type="button" disabled={conflict.reloading} onClick={projected ? reopen : reload}>
+        {conflict.reloading ? "Reloading…" : "Reload current lease"}
+      </button>
+    </div>
+  );
+}
+
 function LeaseReviewForm({
   input,
   loaded,
   onSaved,
+  reopen,
 }: {
   input: ReviewInput;
   loaded: Loaded;
   onSaved(receipt: LeaseReceipt): void;
+  reopen(): void;
 }) {
   const { read, signal } = loaded;
   const [deal, setDeal] = useState(loaded.deal);
@@ -357,14 +446,19 @@ function LeaseReviewForm({
     read.target.status === "property_unresolved" ? read.target.choices : undefined,
   );
   const [draft, setDraft] = useState(() => leaseDraft(read));
+  const [base, setBase] = useState(() =>
+    read.base_version === undefined ? (loaded.deal.lease?.version ?? null) : read.base_version,
+  );
   const [save, setSave] = useState<SaveState>({ kind: "editing" });
   const attempt = useRef<LeaseAttempt | null>(null);
   const alert = useRef<HTMLDivElement>(null);
-  const eligible = read.candidate.document_type === "lease" && read.candidate.executed;
+  const eligible = reviewEligible(read);
   const busy = save.kind === "saving" || ("reloading" in save && save.reloading);
+  const blocked = save.kind === "conflict" || save.kind === "changed";
+  const observed = read.observed;
 
   useEffect(() => {
-    if (save.kind === "conflict" || save.kind === "error") alert.current?.focus();
+    if (save.kind === "conflict" || save.kind === "changed" || save.kind === "error") alert.current?.focus();
   }, [save.kind]);
 
   async function reloadDeal() {
@@ -381,6 +475,7 @@ function LeaseReviewForm({
       if (save.latest !== null && (current.lease?.version ?? 0) < save.latest)
         throw Error("Lease version has not refreshed");
       setDeal(current);
+      setBase(current.lease?.version ?? null);
       setSave({ kind: "editing" });
     } catch (error) {
       if (signal.aborted) return;
@@ -391,8 +486,8 @@ function LeaseReviewForm({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!eligible || busy || save.kind === "conflict") return;
-    const prepared = leaseCommand(draft, deal.lease?.version ?? null, input.file.id);
+    if (!eligible || busy || blocked) return;
+    const prepared = leaseCommand(draft, base, input.file.id, read.extraction_id);
     if ("error" in prepared) {
       setSave({ kind: "error", message: prepared.error });
       return;
@@ -424,20 +519,32 @@ function LeaseReviewForm({
       <div className="lease-review-body">
         {eligible ? (
           <LeasePredecessor lease={deal.lease} />
+        ) : incompleteText(read) ? (
+          <p>Some pages of this file have no readable text, so it cannot be saved as a signed lease.</p>
         ) : (
           <p>The extraction must find a lease, both signatures and an execution date before you can save it.</p>
         )}
-        {save.kind === "conflict" && (
+        {observed && (
+          <p data-lease-saved>
+            Showing the saved lease for this file. What the current file says is shown under each field.
+          </p>
+        )}
+        {save.kind === "changed" && (
           <div ref={alert} tabIndex={-1} role="alert" className="lease-review-warning">
-            <p>
-              {save.latest === null ? "The saved lease changed." : `Version ${save.latest} is now current.`} Reload the
-              current lease before saving. Your edits are still here.
-            </p>
-            {save.reloadFailed && <p>Could not reload the current lease. Try again.</p>}
-            <button className="btn" type="button" disabled={save.reloading} onClick={() => void reloadDeal()}>
-              {save.reloading ? "Reloading…" : "Reload current lease"}
+            <p>This file was read again after you opened the review. Reload it to review the current text.</p>
+            <button className="btn" type="button" onClick={reopen}>
+              Reload lease review
             </button>
           </div>
+        )}
+        {save.kind === "conflict" && (
+          <ConflictAlert
+            alert={alert}
+            conflict={save}
+            projected={read.base_version !== undefined}
+            reload={() => void reloadDeal()}
+            reopen={reopen}
+          />
         )}
         <fieldset className="lease-review-fields" disabled={!eligible || busy}>
           <PremisesPicker
@@ -458,6 +565,7 @@ function LeaseReviewForm({
                   name={name}
                   value={draft.terms[name]}
                   source={read.candidate.terms[name]}
+                  observed={observed?.terms[name]}
                   onChange={(value) =>
                     setDraft((current) => ({ ...current, terms: { ...current.terms, [name]: value } }))
                   }
@@ -472,6 +580,15 @@ function LeaseReviewForm({
                 <LeaseOption
                   key={source.number}
                   source={source}
+                  observed={
+                    observed && {
+                      number: source.number,
+                      kind: { status: "missing" },
+                      notice_on: { status: "missing" },
+                      terms: { status: "missing" },
+                      ...observed.options.find(({ number }) => number === source.number),
+                    }
+                  }
                   draft={option}
                   onChange={(next) =>
                     setDraft((current) => ({
@@ -483,6 +600,11 @@ function LeaseReviewForm({
               )
             );
           })}
+          {observed?.options
+            .filter(({ number }) => !read.candidate.options.some((saved) => saved.number === number))
+            .map((option) => (
+              <ObservedOption key={option.number} option={option} />
+            ))}
         </fieldset>
       </div>
       {eligible && (
@@ -492,7 +614,7 @@ function LeaseReviewForm({
               {save.message}
             </div>
           )}
-          <button className="btn btn-primary" type="submit" disabled={busy || save.kind === "conflict"}>
+          <button className="btn btn-primary" type="submit" disabled={busy || blocked}>
             {save.kind === "saving" ? "Saving…" : "Save signed lease"}
           </button>
         </footer>
@@ -559,7 +681,7 @@ function ReviewDialog({
         </button>
       </header>
       {load.kind === "ready" ? (
-        <LeaseReviewForm input={input} loaded={load} onSaved={onSaved} />
+        <LeaseReviewForm input={input} loaded={load} onSaved={onSaved} reopen={() => startRead((count) => count + 1)} />
       ) : (
         <div className="lease-review-body" role="status">
           {load.kind === "loading" && <p>Loading extracted lease terms…</p>}

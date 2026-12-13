@@ -1,5 +1,7 @@
 import { type FormEvent, type MouseEventHandler, useCallback, useId, useState } from "react";
 import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
+import { emailTopic } from "../../../../shared/plain-activity.ts";
+import { emailActivity, isEmailActivity, recentDay } from "../plain-activity.ts";
 import {
   channelLabels,
   emailLabels,
@@ -282,40 +284,74 @@ export function LeadActions({
   );
 }
 
-function TimelineEntry({ entry }: { entry: LeadProfile["timeline"][number] }) {
+function TimelineEntry({
+  entry,
+  profile,
+}: {
+  entry: LeadProfile["timeline"][number];
+  profile: Pick<LeadProfile, "address" | "party_id" | "name">;
+}) {
+  const when = recentDay(entry.happened_at);
+  const properties = profile.address ? [{ name: null, address: profile.address }] : [];
+  const evidence = (original: string | null) => (
+    <details>
+      <summary>Details</summary>
+      <time dateTime={entry.happened_at}>{leadTime(entry.happened_at)}</time>
+      {original && <p>{original}</p>}
+    </details>
+  );
   switch (entry.kind) {
-    case "activity":
+    case "activity": {
+      const mail = isEmailActivity(entry.activity_kind);
+      const line = mail
+        ? emailActivity({
+            summary: entry.summary,
+            properties,
+            contacts: profile.party_id ? [{ name: profile.name, email: null, role: "lead" }] : [],
+          })
+        : entry.summary || entry.activity_kind.replaceAll("_", " ");
       return (
         <>
-          <strong>{entry.activity_kind.replaceAll("_", " ")}</strong>
-          {entry.summary && <p>{entry.summary}</p>}
+          <strong>
+            {line} {when}
+          </strong>
+          {evidence(mail ? entry.summary : null)}
         </>
       );
+    }
     case "outreach_send":
       return (
         <>
-          <strong>{entry.subject}</strong>
-          <p>Outreach · {entry.status}</p>
+          <strong>
+            {emailTopic(entry.subject, properties) || "Email"} {entry.status} {when}
+          </strong>
+          {evidence(entry.subject)}
         </>
       );
     case "walk_in":
       return (
         <>
-          <strong>Walk-in · {outcomes[entry.outcome]}</strong>
-          {entry.staff_contact_name && <p>{entry.staff_contact_name}</p>}
+          <strong>
+            {outcomes[entry.outcome]} {when}
+          </strong>
+          <p>Walk-in{entry.staff_contact_name && ` with ${entry.staff_contact_name}`}</p>
           {entry.notes && <p>{entry.notes}</p>}
           {entry.next_visit_on && (
             <p>
               Next visit <time dateTime={entry.next_visit_on}>{entry.next_visit_on}</time>
             </p>
           )}
+          {evidence(null)}
         </>
       );
     case "marketing_inquiry":
       return (
         <>
-          <strong>Marketing inquiry</strong>
-          <p>{entry.summary}</p>
+          <strong>
+            {entry.summary} {when}
+          </strong>
+          <p>Marketing inquiry</p>
+          {evidence(null)}
         </>
       );
   }
@@ -468,8 +504,7 @@ function ProfileView({
           <ol className="lead-management-list">
             {timeline.map((entry) => (
               <li key={`${entry.kind}:${entry.id}`}>
-                <time dateTime={entry.happened_at}>{leadTime(entry.happened_at)} CT</time>
-                <TimelineEntry entry={entry} />
+                <TimelineEntry entry={entry} profile={profile} />
               </li>
             ))}
           </ol>

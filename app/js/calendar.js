@@ -101,13 +101,16 @@ function entryTags(entry) {
   ].filter(Boolean);
 }
 
+/** The kind's own coloured mark, the same one its month chip carries. */
+const kindGlyph = entry => el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" });
+
 function entryChip(entry) {
   const time = chipTime(entry);
   return el("span", {
     "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, "title": [time, entry.label].filter(Boolean).join(" "),
     "data-proposed": entry.status === "proposed" ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
   },
-  el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" }),
+  kindGlyph(entry),
   time ? el("span", { "class": "cal-chip-time" }, time) : "",
   el("span", { "class": "cal-chip-label" }, entry.label),
   );
@@ -184,7 +187,7 @@ function paintList(layout) {
         el("span", { "class": "cal-agenda-time" }, clock(entry)),
         el("span", { "class": "cal-agenda-main" },
           el("span", { "class": "v2-row-title cal-chip-label" }, entry.label),
-          el("span", { "class": "v2-row-meta" }, entryTags(entry), el("span", { "class": "cal-agenda-record" }, [recordNames(entry), ownerNames(entry)].filter(Boolean).join(" · "))),
+          el("span", { "class": "v2-row-meta" }, kindGlyph(entry), entryTags(entry), el("span", { "class": "cal-agenda-record" }, [entry.type === "date" ? "" : typeLabel(entry), recordNames(entry), ownerNames(entry)].filter(Boolean).join(" · "))),
         ),
       ),
     ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
@@ -201,7 +204,9 @@ function dayEntries(rows) {
   el("span", { "class": "cal-agenda-time" }, entry.type === "meeting" && !entry.all_day ? el("time", { datetime: entry.at }, clock(entry)) : clock(entry)),
   el("div", null,
     el("h3", null, entry.label),
-    el("p", { "class": "v2-row-meta" }, entryTags(entry), dayEntryMeta(entry) ? el("span", null, dayEntryMeta(entry)) : ""),
+    // The kind leads: its mark, then the Critical date tag or the kind's name, and only then Proposed.
+    el("p", { "class": "v2-row-meta" }, kindGlyph(entry), entry.type === "date" ? tag("Critical date", "warn", true) : "",
+      dayEntryMeta(entry) ? el("span", null, dayEntryMeta(entry)) : "", entry.status === "proposed" ? tag("Proposed") : ""),
     recordLinks(entry) ? el("p", { "class": "cal-entry-for" }, recordLinks(entry)) : "",
     entry.type === "date" ? el("p", { "class": "cal-entry-when" }, entryWhen(entry, view.today)) : "",
   ),

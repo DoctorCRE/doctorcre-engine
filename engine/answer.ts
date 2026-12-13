@@ -29,7 +29,6 @@ const HINTS = {
 	object_mismatch: "Upload the matching file before attaching it.",
 	pdf_text_missing:
 		"Save the PDF page text before sending structured readings.",
-	parsing_sufficient: "Use the lease candidate already read from the PDF text.",
 	extraction_attempted: "Review the existing structured readings.",
 	document_not_lease: "Choose a lease document.",
 	document_not_executed:
@@ -66,6 +65,8 @@ const HINTS = {
 	portal_deal_already_registered: "This deal already has a client website.",
 	home_item_not_found: "Choose a card from your Home inbox.",
 	invalid_snooze_time: "Choose a future snooze time.",
+	managed_transport_unavailable:
+		"Outlook delivery is unavailable for this mailbox. Your reply is still saved.",
 	pick_another_send_time:
 		"Choose another future send time. That local time may be skipped or repeated when the clocks change.",
 	reply_attachment_unavailable:
@@ -97,6 +98,7 @@ const HINTS = {
 	turn_superseded: "Reopen the chat and retry only its latest question.",
 	no_proposal: "Choose a Doc reply with a save proposal.",
 	target_changed: "Open the record again or ask Doc for a fresh proposal.",
+	guidance_changed: "Ask Doc for a fresh proposal using the current guidance.",
 	doc_approval_unavailable: "Doc approvals are temporarily unavailable.",
 	doc_approval_decided: "This Doc action has already been decided.",
 	doc_approval_expired: "Doc lost this turn; ask again",
@@ -363,6 +365,7 @@ export type Verb =
 	| "read-calendar-meetings-v1"
 	| "read-call-outcomes"
 	| "read-changes"
+	| "read-source-health"
 	| "read-client-deals"
 	| "read-client-leases"
 	| "read-connections"
@@ -381,10 +384,14 @@ export type Verb =
 	| "read-home-today-v1"
 	| "read-invoice-tracker"
 	| "read-knowledge"
+	| "read-market-survey"
 	| "read-market-terms"
 	| "read-markets"
 	| "read-national-account-locations"
+	| "read-national-account-rollup"
+	| "read-contact-review"
 	| "read-party"
+	| "read-practice-feasibility"
 	| "read-proposal"
 	| "read-preferences"
 	| "read-prospects"

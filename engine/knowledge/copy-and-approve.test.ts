@@ -296,7 +296,7 @@ test("offline copy loads ontology, ordered supersessions and recipient-scoped ev
 	);
 });
 
-test("partner approval preflights every digest, stamps each decision and replays through the CLI", async (t) => {
+test("partner approval preflights every digest, refuses evidence only one partner can open, stamps each decision and replays through the CLI", async (t) => {
 	t.after(cleanup);
 	await setup();
 	const rule = randomUUID();
@@ -399,6 +399,18 @@ test("partner approval preflights every digest, stamps each decision and replays
 	});
 	assert.deepEqual(await revisions(), before);
 	assert.deepEqual(await receipts(), []);
+
+	await assert.rejects(approveKnowledgeBatch(connectionString, manifest), {
+		code: "23514",
+		constraint: "knowledge_shared_evidence",
+	});
+	assert.deepEqual(await revisions(), before);
+	assert.deepEqual(await receipts(), []);
+	await db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${foreignMail}', '${owner}');
+		commit;
+	`);
 
 	const inheritedJob = new URL(connectionString);
 	inheritedJob.searchParams.set("options", "-c engine.job=old_system");
