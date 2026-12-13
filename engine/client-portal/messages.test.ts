@@ -226,6 +226,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		async () => {
 			const first = await thread(tokens.b);
 			assert.equal(first.last_seen_at, null);
+			assert.equal(first.unread, 1);
 			assert.deepEqual(
 				first.messages.map(
 					({ author, author_kind, body }: Record<string, string>) => ({
@@ -244,6 +245,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			);
 			const again = await thread(tokens.b);
 			assert.ok(again.last_seen_at);
+			assert.equal(again.unread, 0);
 			const unread = await check(`/deals/${deal}`, tokens.b);
 			assert.equal((await read(unread)).unread, 0);
 		},

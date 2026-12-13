@@ -780,16 +780,69 @@ test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside the
   await alert.getByText(/Request dismissed/i).waitFor();
 });
 
+test("Selected deal moves show stage, a distinct next step, and a clamped last contact", async (t) => {
+  const firstTitle = "Review the tour plan";
+  const nextTitle = "Call landlord";
+  const last = "The landlord sent a revised floor plan and confirmed the second tour.";
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    reminders: [
+      stepCard(1, firstTitle, { due_on: today, deal_id: id(101) }),
+      stepCard(2, nextTitle, { due_on: "2026-12-01", deal_id: id(101) }),
+    ],
+    inbox: [],
+    waiting: [],
+    deals: [
+      makeDeal(1, "Negotiation", {
+        open_actions: [{ description: "  CALL LANDLORD  ", due_on: "2026-12-04" }],
+        last_step: { summary: last, occurred_at: "2026-11-27T15:00:00Z" },
+      }),
+    ],
+    dates: [
+      {
+        id: id(301),
+        deal_id: id(101),
+        deal_name: "Example Deal 1",
+        kind: "Due diligence ends",
+        due_on: "2026-12-02",
+        done: false,
+      },
+    ],
+  });
+  const pane = page.locator(".home-focus-host");
+  const facts = pane.locator(".v2-pane-facts");
+  const value = (label: string) => facts.getByText(label, { exact: true }).locator("+ dd");
+  await expect(pane.getByRole("heading", { name: firstTitle })).toBeVisible();
+  await expect(facts.locator("dt")).toHaveText(["Why now", "Due", "Stage", "Next step", "Last contact"]);
+  await expect(value("Stage")).toHaveText("Negotiating");
+  await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
+  await expect(value("Last contact")).toContainText(last);
+  await expect(value("Last contact")).toContainText("Nov 27");
+  await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
+  await expect(value("Last contact")).toHaveCSS("-webkit-line-clamp", "2");
+
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  await queue.getByRole("button", { name: /^Call landlord/ }).click();
+  await expect(value("Stage")).toHaveText("Negotiating");
+  await expect(value("Next step")).toHaveCount(0);
+  await expect(value("Last contact")).toContainText(last);
+
+  await queue.getByRole("button", { name: /^Due diligence ends/ }).click();
+  await expect(value("Stage")).toHaveText("Negotiating");
+  await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
+  await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
+  assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
+});
+
+const dealSnapshot = ["1 Negotiating", "1 Site Selection", "2 Closing Soon"];
+
 test("Deal Board snapshot shows the board's real counts and each count links to Deals", async (t) => {
   const page = await openBentoHome(t, { width: 1440, height: 900 });
   const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
   // Research, Negotiation, Legal and Closing count; Prospects, parked deals and National Accounts do not.
-  assert.deepEqual(await snapshot.locator(".home-snapshot-count").allTextContents(), [
-    "4 Active",
-    "1 Negotiating",
-    "1 Site Selection",
-    "2 Closing Soon",
-  ]);
+  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
+  await expect(snapshot.locator(".home-snapshot-count")).toHaveText(dealSnapshot);
   // The full Deals Needing Attention list is no longer on Home.
   assert.equal(await page.getByRole("region", { name: "Deals Needing Attention" }).count(), 0);
   // A count is independently clickable.
@@ -850,10 +903,12 @@ test("A failed Deal Board refresh keeps its counts and says they may be out of d
   );
   const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
   const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(["4 Active", "1 Negotiating", "1 Site Selection", "2 Closing Soon"]);
+  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
+  await expect(counts).toHaveText(dealSnapshot);
   await reread();
   await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
-  await expect(counts).toHaveText(["4 Active", "1 Negotiating", "1 Site Selection", "2 Closing Soon"]);
+  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
+  await expect(counts).toHaveText(dealSnapshot);
 });
 
 test("Lead Board snapshot says counts are unavailable rather than showing wrong numbers", async (t) => {
@@ -941,5 +996,7 @@ test("Today’s Schedule retains answered ended meetings after Outlook drops the
   await scheduleTile.locator(".v2-row-title", { hasText: "Afternoon Site Walk" }).waitFor();
   await scheduleTile.locator(".v2-row-title", { hasText: "Answered Morning Sync" }).waitFor();
 
-  await expect(scheduleTile.locator("details").filter({ hasText: "Answered Morning Sync" })).toContainText("Ended");
+  const answered = scheduleTile.locator("details").filter({ hasText: "Answered Morning Sync" });
+  await expect(answered).toContainText("Ended");
+  await expect(answered).toHaveAttribute("data-ended", "true");
 });

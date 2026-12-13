@@ -28,6 +28,7 @@ export function partnerWarmRepliesSql(
 				and not exists (
 					select from activity_about aa join activity a on a.id = aa.activity_id
 					where aa.party_id = e.party_id and a.happened_at > e.stopped_at
+						and a.changed_by_job is distinct from 'lead_outreach'
 						and (a.from_party_id = ${userId} or a.changed_by_user_id = ${userId})
 				)
 			order by e.stopped_at desc, e.id desc limit ${limit}

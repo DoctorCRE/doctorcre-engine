@@ -46,8 +46,18 @@ function mountAppStatus(section: HTMLElement) {
   const detail = section.querySelector<HTMLElement>("#appStatusDetail");
   const button = section.querySelector<HTMLButtonElement>("#appStatusRefresh");
   if (!headline || !detail || !button) return;
+  const about = section.ownerDocument.createElement("details");
+  about.className = "app-release";
+  about.hidden = true;
+  const summary = section.ownerDocument.createElement("summary");
+  summary.textContent = "Release details";
+  section.append(about);
+  const glyph = section.ownerDocument.createElement("span");
+  glyph.className = "v2-status-glyph";
+  glyph.setAttribute("aria-hidden", "true");
   const refresh = async () => {
     button.disabled = true;
+    delete headline.dataset.status;
     headline.textContent = "Updating…";
     const [model, { BUSINESS_TIME_ZONE }]: [StatusModel, BusinessDate] = await Promise.all([
       sibling("./status-model.js"),
@@ -62,18 +72,27 @@ function mountAppStatus(section: HTMLElement) {
         ...options,
       }).format(new Date(iso));
     const release = await readRelease(model.REFUSAL_SENTENCE);
-    headline.textContent = model.statusHeadline({ release }).headline;
+    headline.dataset.status = release.state === "read" ? "ok" : "warn";
+    headline.replaceChildren(glyph, model.statusHeadline({ release }).headline);
     if (release.state !== "read") {
       detail.textContent = "App build unknown";
+      about.hidden = true;
     } else {
       const { build, environment, updatedAt } = releaseFacts(release.payload);
       const stamp = (iso: string) =>
         central(iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-      detail.textContent = [
+      detail.textContent = `Checked ${central(release.observed_at, {})}`;
+      // The build and release time are for support, so they wait behind a closed disclosure.
+      const facts = [
         build && environment ? `App build ${build} · ${environment}` : "App build unknown",
         updatedAt ? `Updated ${stamp(updatedAt)}` : "Release time unavailable",
-        `Checked ${central(release.observed_at, {})}`,
-      ].join(" · ");
+      ].map((fact) => {
+        const line = section.ownerDocument.createElement("p");
+        line.textContent = fact;
+        return line;
+      });
+      about.replaceChildren(summary, ...facts);
+      about.hidden = false;
     }
     button.disabled = false;
   };

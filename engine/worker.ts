@@ -82,6 +82,7 @@ import { invoices } from "./invoices.ts";
 import { jobRuns } from "./job-runs.ts";
 import { knowledgeDrafts } from "./knowledge/drafts.ts";
 import { marketKnowledge } from "./knowledge/market.ts";
+import { knowledgeRefresh } from "./knowledge/refresh.ts";
 import { knowledgeReview } from "./knowledge/review.ts";
 import { playbookSnapshots } from "./knowledge/snapshots.ts";
 import {
@@ -333,6 +334,7 @@ partnerApi.route("/api/engine", updateReads);
 partnerApi.route("/api/engine", preferenceSaves);
 partnerApi.route("/api/engine", workflowSaves);
 partnerApi.route("/api/engine", knowledgeReview);
+partnerApi.route("/api/engine", knowledgeRefresh);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);

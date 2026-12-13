@@ -101,6 +101,9 @@ export type MeetingPrepBrief = {
 	}[];
 	properties: { property_id: string; address: string; name: string | null }[];
 	talking_points: { step_id: string; what: string; due_on: string }[];
+	meeting_outcomes?: { activity_id: string; at: string; text: string }[];
+	deadlines?: { id: string; label: string; due_on: string }[];
+	checks?: string[];
 };
 
 // The upcoming meeting whose prep brief carries this step as a talking point.

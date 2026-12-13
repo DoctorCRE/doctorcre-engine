@@ -22,9 +22,14 @@ import {
 } from "./home-email-thread.ts";
 import { readProposal, replacedStepReason } from "./home-inbox-review.ts";
 import { stagePartnerPing } from "./live/partner-ping.ts";
+import {
+	needsDocReview,
+	projectMailReview,
+	routeMailReview,
+} from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER } from "./next-save.ts";
+import { ACTING_USER, userId } from "./next-save.ts";
 import {
 	cancelCurrentStep,
 	repeatSuccessor,
@@ -369,21 +374,35 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 			(b) =>
 				fit(b, shape, ["idempotency_key", "kind", "activity_id", "evidence"]),
 			async (tx, r) => {
-				if (
-					c.get("stamp").job === "mail_capture" &&
-					r.kind === "next_step" &&
-					r.deal_id &&
-					r.what &&
-					(await emailConfirmsRecordedEvent(tx, {
-						activity_id: r.activity_id,
-						deal_id: r.deal_id,
-						what: r.what,
-					}))
-				)
-					return { status: "already_confirmed" };
+				const stamp = c.get("stamp");
+				if (stamp.job === "mail_capture" && r.kind === "next_step") {
+					if (
+						!stamp.for_user ||
+						(await needsDocReview(c.env.DATABASE?.connectionString, {
+							owner_user_id: await userId(tx, stamp.for_user),
+							activity_id: r.activity_id,
+							deal_id: r.deal_id,
+							kind: "next_step",
+						}))
+					)
+						return routeMailReview(tx, r.activity_id, "next_step");
+					if (
+						r.deal_id &&
+						r.what &&
+						(await emailConfirmsRecordedEvent(tx, {
+							activity_id: r.activity_id,
+							deal_id: r.deal_id,
+							what: r.what,
+						}))
+					)
+						return { status: "already_confirmed" };
+				}
 				return storeProposal(tx, r);
 			},
 			(result) => (result.proposal_id && !result.existing ? 201 : 200),
+			undefined,
+			undefined,
+			projectMailReview,
 		);
 	})
 	.post("/proposals/:id/decision", (c) =>
@@ -619,6 +638,21 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						return fail(409, "version_conflict");
 				}
 				const accepts = r.decision === "accept";
+				if (
+					accepts &&
+					p.kind === "next_step" &&
+					p.activity_kind === "email" &&
+					p.proposed_by_job === "mail_capture" &&
+					(!p.activity_id ||
+						!p.changed_for_user_id ||
+						(await needsDocReview(c.env.DATABASE?.connectionString, {
+							owner_user_id: p.changed_for_user_id,
+							activity_id: p.activity_id,
+							deal_id: p.deal_id ?? undefined,
+							kind: "next_step",
+						})))
+				)
+					return fail(409, "version_conflict", { reason: "review_in_doc" });
 				const filing = filingKinds.includes(p.kind);
 				const callFollowUp = p.deal_id !== null && p.activity_kind === "call";
 				const seen = r.seen_current_step;

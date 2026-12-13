@@ -7,6 +7,7 @@ import {
 	checkedAttachments,
 	type ReplyAttachment,
 } from "./attachments.ts";
+import { heldEmails } from "./contact-holds.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
 	isClauseCommentsUnavailable,
@@ -19,6 +20,7 @@ import { answerNextSave } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { isStoredText } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
+import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
 
@@ -111,8 +113,9 @@ export function validateDocEmail(
 	context: unknown,
 	source: (key: unknown) => { ref: { kind: string } } | undefined,
 ) {
-	const update = reviseEmail.safeParse(payload).data;
-	if (update) {
+	const proposalKind = isArguments(payload) ? payload.kind : undefined;
+	if (proposalKind === "new_email_revision") {
+		const update = reviseEmail.parse(payload);
 		const revision = docEmailContext.safeParse(context).data?.email_revision;
 		const { kind, ...changes } = update;
 		if (
@@ -123,13 +126,13 @@ export function validateDocEmail(
 			)
 		)
 			return { kind, ...changes };
-	} else {
-		const proposal = newEmail.safeParse(payload).data;
+	} else if (proposalKind === "new_email") {
+		const proposal = newEmail.parse(payload);
 		const skill = docEmailSkill.safeParse(context).data;
 		const allowed = skill
 			? !docEmailContext.safeParse(context).success
 			: chatContext(context);
-		if (proposal && allowed) {
+		if (allowed) {
 			const { source: key, target: candidate, ...content } = proposal;
 			const target = storedNewEmail.shape.target.safeParse(
 				source(key ?? candidate),
@@ -385,15 +388,18 @@ export async function checkDocEmailDestination(
 		with parties as (
 			select party_id from party_email where address = any(${recipients}::text[])
 			union select ${draft.target_id}::uuid where ${draft.target_kind} <> 'deal'
+		), direct_hold as (
+			select case when visible.id is not null then h.reason end as reason
+			from active_do_not_contact h
+			left join party visible on visible.id = h.party_id
+			where h.party_id in (
+				select party_id from parties
+				union select company_id from party_company link join parties p on p.party_id = link.person_id
+				where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)
+			) order by h.party_id limit 1
 		)
-		select case when visible.id is not null then h.reason end as reason
-		from active_do_not_contact h
-		left join party visible on visible.id = h.party_id
-		where h.party_id in (
-			select party_id from parties
-			union select company_id from party_company link join parties p on p.party_id = link.person_id
-			where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)
-		) order by h.party_id limit 1
+		select (select reason from direct_hold) as reason
+		where exists (select from direct_hold) or exists (${heldEmails(recipients)})
 	`.execute(tx);
 	return held
 		? { reason: "recipient_blocked", hold_reason: held.reason }

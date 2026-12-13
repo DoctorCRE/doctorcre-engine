@@ -311,7 +311,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
       }
 
       if (label === "Search") {
-        await t.test("keeps focus when the same party moves from Organizations to Clients", async () => {
+        await t.test("keeps focus when the same party moves from Companies to Clients", async () => {
           const party = {
             id: "demo-party",
             name: "Example Group",
@@ -329,7 +329,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
           payloadOverride = results([]);
           await frame(page, notice("party", 3));
           const organization = page
-            .getByRole("region", { name: "Organizations", exact: true })
+            .getByRole("region", { name: "Companies", exact: true })
             .getByRole("link", { name: party.name, exact: true });
           await organization.focus();
           await expect(organization).toBeFocused();

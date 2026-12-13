@@ -13,6 +13,7 @@ import {
 	type DefinitionIdentity,
 	type DocPublication,
 	definitionIdentity,
+	pathIncludesDefinition,
 	pathKey,
 	readPublishedDefinition,
 } from "./ontology/connections.ts";
@@ -52,10 +53,21 @@ const accessBinding = z.discriminatedUnion("kind", [
 	metricBinding,
 	z.object({ kind: z.literal("definition") }),
 ]);
-const observation = z.object({
-	definition: definitionIdentity,
-	binding: accessBinding,
-});
+const observation = z
+	.object({
+		definition: definitionIdentity,
+		binding: accessBinding,
+	})
+	.refine(({ definition, binding }) => {
+		switch (binding.kind) {
+			case "path":
+				return pathIncludesDefinition(binding.path, definition);
+			case "metric":
+				return definition.kind === "metric" && definition.key === "open_deals";
+			case "definition":
+				return true;
+		}
+	});
 export const ontologyObservations = z.array(observation);
 export type OntologyObservation = z.infer<typeof observation>;
 type Member = DocPublication["paths"][number];
@@ -132,7 +144,7 @@ export async function readDocMetric(
 		await readOpenDealsDay(db),
 	);
 	const definition_pin = publishedIdentity(member);
-	const evidence: OntologyObservation = {
+	const evidence = {
 		definition: definition_pin,
 		binding: {
 			kind: "metric",
@@ -141,7 +153,7 @@ export async function readDocMetric(
 			count: metric.count,
 			parked_count: metric.parked_count,
 		},
-	};
+	} satisfies OntologyObservation;
 	return { metric: { ...metric, definition_pin }, evidence };
 }
 
@@ -368,12 +380,15 @@ async function canReadPath(
 			)
 		);
 	}
-	if (path === "deal_client" && targets.length === 0) {
+	if (
+		(path === "deal_client" || path === "deal_listing_agents") &&
+		targets.length === 0
+	) {
 		const row = await db
 			.selectFrom("deal_party")
 			.select("party_id")
 			.where("deal_id", "=", start)
-			.where("role", "=", "client")
+			.where("role", "=", path === "deal_client" ? "client" : "listing_agent")
 			.executeTakeFirst();
 		return !row;
 	}
@@ -454,6 +469,23 @@ export function canReadOntologyBinding(
 	}
 }
 
+export async function deniedOntologyDefinitions(
+	db: Transaction<DB>,
+	observed: OntologyObservation[],
+) {
+	// The relationship and both endpoints share a read. Recheck it once per request.
+	const checks = new Map<string, boolean>();
+	const denied = new Set<string>();
+	for (const { definition, binding } of observed) {
+		const key = JSON.stringify(binding);
+		const allowed =
+			checks.get(key) ?? (await canReadOntologyBinding(db, binding));
+		checks.set(key, allowed);
+		if (!allowed) denied.add(ontologyKey(definition));
+	}
+	return denied;
+}
+
 export async function readDocOntologyPin(
 	tx: Transaction<DB>,
 	reader: Transaction<DB>,
@@ -466,17 +498,13 @@ export async function readDocOntologyPin(
 		select access_binding from doc_ontology_revision where turn_id = ${turn}
 		and (release_key, kind, key, version) = (${pin.release_key}, ${pin.kind}, ${pin.key}, ${pin.version})
 	`.execute(tx);
-	const bindings = z
-		.array(accessBinding)
-		.min(1)
-		.safeParse(row?.access_binding).data;
+	if (!Array.isArray(row?.access_binding)) return;
+	const observed = ontologyObservations.safeParse(
+		row.access_binding.map((binding) => ({ definition: pin, binding })),
+	).data;
 	if (
-		!bindings ||
-		!(
-			await Promise.all(
-				bindings.map((binding) => canReadOntologyBinding(reader, binding)),
-			)
-		).every(Boolean)
+		!observed?.length ||
+		(await deniedOntologyDefinitions(reader, observed)).size
 	)
 		return;
 	return readPublishedDefinition(tx, pin);

@@ -207,10 +207,12 @@ test('Global Search shows openable records with one count in both themes', async
       assert.equal(await page.locator('.search-results > section').nth(1).evaluate(node => getComputedStyle(node).marginBlockStart), '16px');
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await page.getByRole('link', { name: parties[0].name, exact: true }).count(), 1);
-      assert.match(await page.locator('#searchResults').innerText(), /Client · Lead/);
+      // A row names what tells it apart; the group heading already says Clients, so a client row adds only its other role.
+      assert.match(await page.locator('#searchResults').innerText(), /Also a lead/);
+      assert.doesNotMatch(await page.locator('#searchResults').innerText(), /Client · Lead/);
       const dealRow = page.locator('.search-row').filter({ has: page.getByRole('heading', { name: deal.name, exact: true }) });
       assert.match(await dealRow.innerText(), /D-010/);
-      assert.match(await dealRow.innerText(), /Site Selection · Joe/);
+      assert.match(await dealRow.innerText(), /Site selection · Joe/);
       assert.doesNotMatch(await dealRow.innerText(), /C-013|d01/);
       assert.doesNotMatch(await page.locator('main').innerText(), /Ref |00000000|site_selection|Multiple matches|retired aliases/);
       const links = [
@@ -254,7 +256,7 @@ test('Global Search shows openable records with one count in both themes', async
         await page.locator('[data-view="Legacy linked deals"]').click();
         await results.getByRole('link', { name: parties[2].name, exact: true }).waitFor();
         await dealRow.getByRole('link', { name: deal.name, exact: true }).waitFor();
-        assert.equal(await dealRow.locator('.search-meta').textContent(), 'Deal · D-010 · Site Selection · Joe');
+        assert.equal(await dealRow.locator('.search-meta').textContent(), 'D-010 · Site selection · Joe');
         await dealRow.getByRole('link', { name: deal.name, exact: true }).focus();
         await page.keyboard.press('Enter');
         await page.waitForURL(`${server.origin}/deals?deal=${deal.id}`);
@@ -262,6 +264,96 @@ test('Global Search shows openable records with one count in both themes', async
       });
     });
   }
+});
+
+test('Search selects from the whole row and Escape returns to its link', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, reducedMotion: 'reduce' });
+  const searchUrl = `${server.origin}/search?mode=live&q=Demo`;
+  const pane = page.getByRole('complementary', { name: 'Selected result' });
+  const row = page.locator('.search-row:has(.search-deal-links a)').first();
+  const title = row.getByRole('heading').getByRole('link');
+  const linkedDeal = row.locator('.search-deal-links').getByRole('link').first();
+  await page.route('**/{auth/session,api/system-work/session}', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/mcp', route => {
+    const { id, params } = route.request().postDataJSON();
+    const payload = params.name === 'find' ? { schema_version: 'search.v1', deals: [], parties: [{
+      id: 'demo-party', name: 'Demo Dental', kind: 'company', roles: ['client'], city: 'Example Bay', lead_id: null,
+      deals: [{ id: 'demo-deal', name: 'Demo Relocation' }],
+    }] } : {};
+    return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
+  });
+  await page.goto(searchUrl);
+  await title.waitFor();
+  const name = await title.innerText();
+  const href = await title.getAttribute('href');
+
+  await t.test('metadata and padding hit the record link', async () => {
+    const points = await row.evaluate(row => {
+      const { left, bottom } = row.getBoundingClientRect();
+      const meta = row.querySelector('.search-meta').getBoundingClientRect();
+      return [{ x: meta.left + 4, y: meta.top + meta.height / 2 }, { x: left + 4, y: bottom - 4 }];
+    });
+    for (const { x, y } of points) {
+      assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('a')?.getAttribute('href'), { x, y }), href);
+      await page.mouse.click(x, y);
+      assert.equal(await pane.getByRole('heading', { name, exact: true }).isVisible(), true);
+      await pane.getByRole('button', { name: 'Close' }).click();
+    }
+  });
+
+  await t.test('Escape from the row or pane restores focus, including after another dialog closes', async () => {
+    await title.click();
+    await page.keyboard.press('Escape');
+    assert.equal(await pane.isVisible(), false);
+    assert.equal(await title.evaluate(link => document.activeElement === link), true);
+    await title.click();
+    await page.evaluate(() => {
+      const dialog = document.createElement('dialog');
+      dialog.id = 'search-test-dialog';
+      dialog.append(document.createElement('button'));
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    await page.keyboard.press('Escape');
+    await page.locator('#search-test-dialog').waitFor({ state: 'hidden' });
+    assert.equal(await pane.isVisible(), true);
+    await pane.getByRole('button', { name: 'Close' }).focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await pane.isVisible(), false);
+    assert.equal(await title.evaluate(link => document.activeElement === link), true);
+  });
+
+  await t.test('modified clicks, linked deals, Enter and double-click retain their destinations', async () => {
+    await page.goto(searchUrl);
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), title.click({ modifiers: ['ControlOrMeta'] })]);
+    await tab.waitForURL(`${server.origin}${href}`);
+    await tab.close();
+    assert.equal(await pane.isVisible(), false);
+    const dealHref = await linkedDeal.getAttribute('href');
+    await linkedDeal.click();
+    await page.waitForURL(`${server.origin}${dealHref}`);
+    await page.goto(searchUrl);
+    await title.press('Enter');
+    await page.waitForURL(`${server.origin}${href}`);
+    await page.goto(searchUrl);
+    await title.dblclick();
+    await page.waitForURL(`${server.origin}${href}`);
+  });
+
+  await t.test('a row without a destination has no hover or click affordance', async () => {
+    await page.goto(`${server.origin}/search?mode=fixture&q=Demo`);
+    const unlinked = page.locator('.search-row:has(h3:not(:has(a)))').first();
+    await unlinked.waitFor();
+    const before = await unlinked.evaluate(node => getComputedStyle(node).backgroundColor);
+    await unlinked.hover();
+    await unlinked.click();
+    assert.equal(await unlinked.evaluate(node => getComputedStyle(node).backgroundColor), before);
+    assert.equal(await pane.isVisible(), false);
+  });
 });
 
 test('Search shows readable deal references and opens deals by canonical ID', async t => {
@@ -295,7 +387,7 @@ test('Search shows readable deal references and opens deals by canonical ID', as
       const heading = page.getByRole('heading', { name: deal.name, exact: true });
       const row = results.locator('.search-row').filter({ has: heading });
       assert.equal(await row.getByRole('link').getAttribute('href'), href(deal));
-      assert.equal(await row.locator('.search-meta').textContent(), deal === readable ? 'Deal · D-104 · Site Selection · Joe' : 'Deal · Site Selection · Joe', deal.name);
+      assert.equal(await row.locator('.search-meta').textContent(), deal === readable ? 'D-104 · Site selection · Joe' : 'Site selection · Joe', deal.name);
     }
   });
   await t.test('deals linked from a party', async () => {
@@ -617,13 +709,14 @@ test('older Client and Vendor links open the card at its current address', async
   }
 });
 
-for (const [width, height] of [[390, 844], [900, 700]]) {
+for (const [width, height] of [[320, 700], [390, 844], [900, 700]]) {
   test(`Search rows with long names stay inside a ${width}-wide window`, async t => {
     const server = await fixtureServer();
     t.after(() => server.close());
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height }, hasTouch: width === 390 });
+    const touch = width <= 390;
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, reducedMotion: 'reduce' });
     const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const deals = [{ id: id(90), name: 'Demo Deal Alpha With A Very Long Linked Deal Name Here' }, { id: id(91), name: 'Demo Deal Beta With Another Long Name' }];
     const parties = Array.from({ length: 4 }, (_, n) => ({ id: id(n + 1), name: `Demo Practice With A Long Made Up Name Number ${n + 1}`, kind: 'company', roles: ['client'], city: 'Example North Basin and Greater Meadow Valley Metropolitan Area', lead_id: null, deals }));
@@ -643,7 +736,19 @@ for (const [width, height] of [[390, 844], [900, 700]]) {
     assert.ok(fit.page <= fit.inner, `the page does not scroll sideways (${fit.page} > ${fit.inner})`);
     assert.equal(fit.results, 0, 'the results do not scroll sideways');
     assert.ok(fit.linkRight <= fit.inner, 'the second linked deal sits inside the window');
-    if (width === 390) {
+    if (touch) {
+      const toolbar = await page.locator('.search-toolbar').evaluate(bar => {
+        const box = id => bar.querySelector(id).getBoundingClientRect();
+        const field = box('#searchQuery');
+        const submit = box('button[type="submit"]');
+        const count = box('#searchCount');
+        const scope = box('#searchChips');
+        return { field: field.height, submit: submit.height, chip: box('.chip').height,
+          countFits: count.top >= field.top && count.bottom <= field.bottom,
+          scopeBelow: scope.top >= field.bottom };
+      });
+      assert.ok(Math.min(toolbar.field, toolbar.submit, toolbar.chip) >= 44);
+      assert.ok(toolbar.countFits && toolbar.scopeBelow, 'the count stays with the field and the filters stay below');
       const meta = await page.locator('.search-meta').evaluateAll(nodes => nodes.map(node => {
         const text = document.createRange();
         text.selectNodeContents(node);
@@ -657,6 +762,17 @@ for (const [width, height] of [[390, 844], [900, 700]]) {
         }));
       assert.ok(first.height >= 44 && second.height >= 44, 'each linked deal has a 44px touch target');
       assert.ok(second.top >= first.bottom && second.top - first.bottom <= 1, 'stacked links meet without overlapping');
+      const row = page.locator('.search-row').first();
+      const title = row.getByRole('heading').getByRole('link');
+      const line = await row.locator('.search-meta').boundingBox();
+      await page.touchscreen.tap(line.x + 4, line.y + line.height / 2);
+      const sheet = page.getByRole('dialog', { name: 'Selected result' });
+      assert.equal(await sheet.getByRole('heading', { name: parties[0].name, exact: true }).isVisible(), true);
+      await sheet.getByRole('button', { name: 'Close' }).tap();
+      assert.equal(await sheet.isVisible(), false);
+      assert.equal(await title.evaluate(link => document.activeElement === link), true);
+      await row.locator('.search-deal-links a').first().tap();
+      await page.waitForURL(`${server.origin}/deals?deal=${deals[0].id}`);
     }
   });
 }
@@ -791,7 +907,7 @@ test('Tab from the search box reaches every recent search and slides each into v
   for (const focus of pass) assert.ok(inside(focus.chip, focus.row), `${focus.text} is inside the row when focused`);
 });
 
-test('Every scope pill sits whole beside the count on a computer, slides to the screen edges on a phone, and a match reads as emphasis', async t => {
+test('Every scope pill sits whole beside the count on a computer, wraps whole on a phone, and a match reads as emphasis', async t => {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -826,9 +942,10 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
         assert.equal(fit.strip.slides, false, `every pill fits (${JSON.stringify(fit.chips)})`);
         for (const chip of fit.chips) assert.ok(chip.right <= fit.strip.right + 0.5 && chip.right <= fit.count.left, 'a pill never runs under the count');
       } else {
-        assert.equal(fit.strip.left, 0);
-        assert.equal(fit.strip.right, width);
-        assert.equal(fit.strip.slides, true);
+        // A phone wraps the pills onto more lines, so none is cut at the screen edge.
+        assert.equal(fit.strip.slides, false);
+        for (const chip of fit.chips) assert.ok(chip.left >= 0 && chip.right <= width, `${chip.label} is whole on screen`);
+        assert.ok(new Set(fit.chips.map(chip => Math.round(chip.top))).size > 1, 'the pills take a second line');
         assert.ok(fit.count.top >= fit.form.top && fit.count.bottom <= fit.form.bottom, 'the count sits beside the search form');
       }
       assert.equal(fit.mark.line, 'none');
@@ -849,43 +966,10 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
           assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, name);
         }
       });
-      await t.test('the cap appears only while more pills are offscreen', async () => {
-        const strip = page.locator('#searchChips');
-        if (width === 390) {
-          assert.equal(fit.chips[0].left, 8);
-          assert.equal(fit.strip.scrollPadding, '8px');
-          const cap = await strip.evaluate(strip => {
-            const { display, backgroundColor } = getComputedStyle(strip, '::after');
-            let ancestor = strip.parentElement;
-            while (ancestor && getComputedStyle(ancestor).backgroundColor === 'rgba(0, 0, 0, 0)') {
-              ancestor = ancestor.parentElement;
-            }
-            return { display, backgroundColor, surface: ancestor && getComputedStyle(ancestor).backgroundColor };
-          });
-          assert.deepEqual(cap, { display: 'grid', backgroundColor: cap.surface, surface: cap.surface });
-          const probe = await strip.evaluate(strip => {
-            const box = strip.getBoundingClientRect();
-            const y = box.top + box.height / 2;
-            for (let x = box.right - 2; x > box.right - 30; x -= 2) {
-              const under = [...strip.querySelectorAll('.chip')].find(chip => {
-                const bounds = chip.getBoundingClientRect();
-                return bounds.left <= x && bounds.right >= x;
-              });
-              if (under) return { x, y, hit: document.elementFromPoint(x, y) === strip };
-            }
-            return null;
-          });
-          assert.ok(probe, 'a pill sits partly under the cap');
-          assert.equal(probe.hit, true, 'a tap on the cap lands on the row');
-          const pressed = () => strip.locator('.chip').evaluateAll(chips => chips.map(chip => chip.getAttribute('aria-pressed')));
-          const before = await pressed();
-          await page.mouse.click(probe.x, probe.y);
-          assert.deepEqual(await pressed(), before, 'no pill changes');
-          await strip.evaluate(strip => { strip.scrollLeft = strip.scrollWidth; });
-          await page.waitForFunction(() => getComputedStyle(document.querySelector('#searchChips'), '::after').display === 'none');
-        } else {
-          assert.equal(await strip.evaluate(strip => getComputedStyle(strip, '::after').display), 'none');
-        }
+      await t.test('All leads the pills and carries the ring while no type is chosen', async () => {
+        assert.equal(fit.chips[0].label, 'All');
+        assert.equal(await page.locator('#searchChips [data-chip-all]').getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.locator('#searchChips').evaluate(strip => getComputedStyle(strip, '::after').display), 'none');
       });
       // A keyboard-focused result draws one rounded ring on its row; the shell's own ring never adds a second one.
       await page.keyboard.press('Tab');
@@ -932,7 +1016,7 @@ test('Singleton groups leave room for seven results at 1280×640', async t => {
             return box.top >= top - 0.5 && box.bottom <= bottom + 0.5;
           }).length,
           allFit: rows.every(row => row.getBoundingClientRect().height >= 48
-            && row.querySelector('.search-meta').getBoundingClientRect().top >= row.querySelector('h3').getBoundingClientRect().bottom),
+            && (row.querySelector('.search-meta')?.getBoundingClientRect().top ?? Infinity) >= row.querySelector('h3').getBoundingClientRect().bottom),
           sticky: [...results.querySelectorAll('.search-group-title')].every(title => getComputedStyle(title).position === 'sticky'),
           scrollTop: document.scrollingElement.scrollTop,
         };
