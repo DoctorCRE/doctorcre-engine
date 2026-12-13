@@ -29,6 +29,7 @@ import {
 } from "../engine/doc-models.ts";
 import {
 	correctableDocAnswerErrors,
+	docHistoryLimit,
 	docLinkPromptBoundary,
 	docOpinionPrompt,
 	macDocPrompt,
@@ -104,7 +105,7 @@ export function configuredBackends(config: Config): RegisteredBackend[] {
 
 const turnHistory = z
 	.array(z.object({ question: z.string(), answer: z.json() }))
-	.max(12);
+	.max(docHistoryLimit);
 const projectedState = {
 	working_state: z.json().nullable(),
 	stale_refs: z.array(z.string()),
