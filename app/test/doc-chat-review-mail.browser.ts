@@ -292,7 +292,8 @@ for (const width of [1440, 1280, 390]) {
       assert.ok(await fits());
       if (width === 390) {
         const box = await reach.boundingBox();
-        assert.ok(box && box.height >= 44 && box.width >= 44);
+        // Chromium can round a translated 44px target to 43.999939px.
+        assert.ok(box && box.height >= 43.99 && box.width >= 43.99, `${JSON.stringify(box)}`);
       }
       await reach.click();
       if (checkRetry) {
