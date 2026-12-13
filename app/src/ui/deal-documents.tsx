@@ -542,10 +542,7 @@ export function OfferRoundsPanel({
     <section className="offer-rounds" aria-label="Filed offer rounds">
       <div className="offer-rounds-header">
         <h2>Filed offer rounds</h2>
-        <p>
-          Highlights show changes from the previous round. A dash (—) means the offer omits the term. A 0 means it
-          specifies zero.
-        </p>
+        <p>Highlights show changes from the previous round. — means omitted. 0 means zero.</p>
       </div>
 
       {groups.map((group) => (

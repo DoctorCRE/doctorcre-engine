@@ -503,7 +503,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .deal-plan-count { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 3px var(--space-2); inline-size: 100%; padding-inline: 0 var(--space-2); }
 #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: 0; }
 #workspace-plan .timeline-group-meta:not(:has(.timeline-glyph-check)) { padding-inline-end: 18px; }
-#workspace-plan .deal-plan-corner-head { display: inline-flex; align-items: center; order: 0; margin-inline-end: var(--space-1); white-space: nowrap; }
+#workspace-plan .deal-plan-corner-head { display: inline-flex; align-items: center; order: 0; margin-inline-end: var(--space-2); color: var(--fg-2); font-weight: var(--font-weight-medium); white-space: nowrap; }
 #workspace-plan .deal-plan-legend { display: contents; }
 #workspace-plan .deal-plan-legend > span { display: inline-flex; align-items: center; order: 3; white-space: nowrap; }
 #workspace-plan .deal-plan-legend > [data-key="soon"] { order: 1; }
