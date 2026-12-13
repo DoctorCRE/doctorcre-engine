@@ -15,6 +15,7 @@ import {
 	evidenceRef,
 	type ProposalAction,
 	proposalAction,
+	requirementsHash,
 	stepProofs,
 } from "./actions.ts";
 import {
@@ -22,11 +23,13 @@ import {
 	hasLiveProposalGrant,
 	withClaudeStore,
 } from "./grants.ts";
+import { dealSaveGuidance } from "./knowledge.ts";
 import { claudeDeal, claudeDealSteps, dealLink } from "./reads.ts";
 
 const evidenceItem = z.object({
 	...evidenceRef.shape,
 	label: z.string(),
+	requirements_hash: requirementsHash,
 });
 export const storedReview = z.object({
 	action: proposalAction,
@@ -167,7 +170,14 @@ export async function visibleRecords(
 			.executeTakeFirst();
 		if (!note) return null;
 	}
+	const current = result
+		? undefined
+		: await dealSaveGuidance(db, userId, dealId);
 	return {
+		requirements_changed:
+			current === null ||
+			(!result && record.requirements_hash !== current?.requirements_hash),
+		requirements: current?.save_requirements ?? [],
 		record,
 		payment:
 			action.kind === "mark_paid"
@@ -298,10 +308,13 @@ export async function readProposalReview({
 	if (deadline <= new Date()) return terminal("expired");
 	if (!visible || !stored.success) return terminal("unavailable");
 
+	if (visible.requirements_changed) return terminal("stale");
 	const { action, evidence, step_evidence } = stored.data;
 	const href = dealLink(target.issuer, action.deal_id);
 	const withLink = (item: z.infer<typeof evidenceItem>) => ({
-		...item,
+		kind: item.kind,
+		id: item.id,
+		label: item.label,
 		href: item.kind === "payment" ? invoiceHref : href,
 	});
 	const { payment } = visible;
@@ -313,7 +326,13 @@ export async function readProposalReview({
 		action,
 		evidence: evidence.map(withLink),
 		step_evidence: step_evidence.map(withLink),
-		effects: effects(action),
+		effects: [
+			...effects(action),
+			...visible.requirements.map(
+				(rule) =>
+					`Required by ${rule.title} (version ${rule.version}) — ${rule.notes}`,
+			),
+		],
 		expires_at: deadline.toISOString(),
 		save_key: row.save_key,
 		...(payment && {

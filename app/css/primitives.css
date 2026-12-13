@@ -331,6 +331,7 @@ body:has(a[href="/marketing"][aria-current="page"]) { --pane-width: 400px; }
 .v2-pane-title { margin-block: var(--space-2) var(--space-4); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); letter-spacing: var(--tracking-title); }
 .v2-pane-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: var(--space-2) var(--space-3); margin: 0; }
 .v2-pane-facts dd { margin: 0; overflow-wrap: anywhere; }
+.v2-pane-facts dd[data-clamp] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .v2-pane-eyebrow, .v2-pane-facts dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .v2-pane-quote { margin: var(--space-4) 0 0; padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); white-space: pre-wrap; }
 .v2-sheet { position: relative; background-color: var(--bg-overlay); border-radius: var(--radius-4) var(--radius-4) 0 0; z-index: var(--z-sheet); }

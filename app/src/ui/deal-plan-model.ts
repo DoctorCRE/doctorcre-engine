@@ -64,6 +64,8 @@ type CriticalDate = {
   label: string;
   on: string;
   status: "proposed" | "open" | "cleared";
+  review_reason?: "overdue" | "superseded" | "conflict";
+  source_reference?: string;
   at_risk: boolean;
 };
 type PlanRow = Todo | Step | CriticalDate;
@@ -75,6 +77,7 @@ type ForecastGap =
   | { reason: "missing_todo_length"; todo_key: string; label: string };
 
 export interface Plan {
+  contract_review?: import("../../../shared/deals.ts").PlanContractReview;
   phases: PhaseSpan[];
   rows: PlanRow[];
   arrows: Arrow[];
@@ -269,7 +272,7 @@ export function chartRow(
       state: row.status === "proposed" ? "proposed" : "confirmed",
       atRisk: row.at_risk,
       when: dayText(row.on, today),
-      detail: row.status === "cleared" ? "Done" : undefined,
+      detail: row.status === "cleared" ? "Done" : row.review_reason ? "Review" : row.source_reference,
     };
   if (row.kind === "step") {
     const owner = partner(row.owner);

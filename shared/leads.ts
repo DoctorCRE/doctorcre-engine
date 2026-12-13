@@ -7,6 +7,19 @@ export const QUIET_FOLLOW_UPS_VERSION = "quiet-follow-ups.v1";
 export const CONTACT_FRESHNESS_DAYS = 90;
 export const EVIDENCE_LIMIT = 500;
 
+export const LEAD_STAGE_ORDER = [
+	"new",
+	"qualified",
+	"outreach_active",
+	"engaged",
+	"nurture",
+	"opportunity",
+	"archived",
+];
+
+export const LEAD_GROUPS = ["hot-leads", "engaged", "etl-sent"] as const;
+export type LeadGroup = (typeof LEAD_GROUPS)[number];
+
 export type LeadCounts = {
 	schema_version: typeof LEAD_COUNTS_VERSION;
 	new_from_email: number;

@@ -156,6 +156,12 @@ Compare post observations at seven days after publication so older posts do not 
 
 Record installment invoices and receipts as they occur. Record the commission gross once it is known. Each partner's share follows their own commission ladder and any applicable approved arrangement. A fee counts as fully received once the recorded installments cover the gross and each has a receipt. Preserve the terms that establish entitlement and the invoice or receipt that establishes what happened.
 
+Each partner's lifetime ladder counts deals that are currently closed. A deal takes its place when its current closed period starts. Later invoice entries and undos that leave the deal closed keep that place. A reopened deal drops out of the count and takes a new place if it closes again. Deals with the same close time sort by deal ID.
+
+A won deal imported as Invoiced takes its place at midnight Central on its recorded closing day. A lost import or an import with a missing closing day cannot establish a closed period this way. Undoing an invoice restores Invoiced when that was the imported board phase at the time of the prior event, even if the recorded event named an earlier phase. A later move outside Closed and Invoiced ends the imported period.
+
+On existing databases, apply the invoice occurrence migration, the commission order migration, then the invoiced import migration. The view recalculates splits on read. Counting these imports can change historical split calculations for any deal that moves across a tier boundary. [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql) · [Commission order migration](../schema/stabilize-commission-order.sql) · [Invoiced import migration](../schema/count-invoiced-imports-in-commission-order.sql)
+
 ### Invoices found in email
 
 An email or attachment is evidence of an invoice; that evidence does not prove payment. File it against the exact deal and payment only when identifiable. Automatic matching requires exactly one installment with the mail date or with no invoice day. Let a partner settle ambiguity and keep the source visible. Keep missing amounts distinct from zero, and show known partial totals as partial. Close dates, invoice trigger dates, sent dates and received dates describe different events. [Invoices screen](screens/invoices.md) · [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql)
@@ -169,6 +175,8 @@ Activity records what happened, including attempted contacts. The same event can
 Moving, holding, completing and replacing a step have different meanings. Holding leaves work owned and open. Completion records an outcome where the partner has one. Strict Undo must respect the version the partner saw. A repeated request for the same completed save should recover the original result. [Next-step implementation](../engine/next-steps.ts)
 
 [Deal next step kinds](../schema/add-deal-next-step-kinds.sql), [Backfill deal next step kinds](../schema/backfill-deal-next-step-kinds.sql), [Next step repeat](../schema/add-next-step-repeat.sql), [Deal step completion outcome](../schema/add-deal-step-completion-outcome.sql), [Call review step merge](../schema/add-call-review-step-merge.sql).
+
+Apply the deal next date upgrade as the view owner on existing databases. In a historical replay, apply it after the call read and step-kind migrations. [Deal next date upgrade](../schema/optimize-deal-next-date.sql)
 
 ### Native deal call capture
 
@@ -235,6 +243,8 @@ Drafting text and sending mail are separate decisions. The mailbox partner revie
 
 Outbox work follows the partner's approval, including any explicit scheduled time. Maintain the distinction between the partner's approval, the job's delivery attempt and the resulting receipt.
 
+A follow-up draft starts from deal mail in either direction that is still open after two business days. A promise binds its writer and a request binds its reader, so the draft is either the answer the partner owes or a chase of the other side. A chase waits until the day after a stated date, resolved from the day the email was sent; a vague date is asked about. An open step that already covers the action takes the place of a draft. Out-of-office replies never answer or open anything. A later answer from the other side, a later deal file, a do-not-contact hold or a parked or closed deal ends the follow-up.
+
 [Reply draft release](../schema/add-reply-draft-release.sql), [Reply draft schedule](../schema/add-reply-draft-schedule.sql), [Reply draft doc origin](../schema/add-reply-draft-doc-origin.sql), [Failed reply drop](../schema/add-failed-reply-drop.sql), [Follow up draft job](../schema/add-follow-up-draft-job.sql).
 
 ### Open, save, or decline a reply draft from Home
@@ -289,7 +299,7 @@ A file or side effect requires a partner's approval for the exact proposed actio
 
 Distinguish live records from approved guidance and from historical evidence. Use an exact source reference where available. When the evidence cannot settle a question, say what is missing. Model choice affects who answers a turn. It does not change who has authority over records, starts or saves.
 
-[Ontology](../schema/add-ontology.sql), [Knowledge store](../schema/add-knowledge-store.sql), [Doc knowledge draft source lock](../schema/add-doc-knowledge-draft-source-lock.sql).
+[Ontology](../schema/add-ontology.sql), [Knowledge store](../schema/add-knowledge-store.sql), [Doc knowledge draft source lock](../schema/add-doc-knowledge-draft-source-lock.sql), [Knowledge shared evidence check](../schema/add-knowledge-shared-evidence-check.sql).
 
 ### Connect a Mac to Doc
 

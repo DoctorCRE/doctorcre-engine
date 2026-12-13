@@ -2,6 +2,11 @@ import { z } from "zod";
 import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
 import { postLinks } from "../../engine/marketing/links.ts";
 import {
+	guidanceEntry,
+	marketingGuidance,
+	scopeKnowledgeForSlot,
+} from "../../shared/marketing-guidance.ts";
+import {
 	instagramCoverFindings,
 	visualCopyBlocks,
 	visualSpec,
@@ -108,26 +113,7 @@ export const slot = z
 		},
 	);
 
-const knowledgeJob = z.enum(["organic", "paid_ads", "dm", "gbp", "conversion"]);
-export const knowledgeEntry = z.object({
-	item_id: z.uuid(),
-	version: z.number(),
-	title: z.string(),
-	notes: z.string().nullable(),
-	status: z.literal("approved"),
-	topic: z
-		.enum([
-			"marketing_voice",
-			"marketing_playbook",
-			"marketing_claims",
-			"marketing_visuals",
-			"marketing_learning",
-		])
-		.optional(),
-	kind: z.string().optional(),
-	owner: z.string().optional(),
-	platforms: z.array(platform).min(1).optional(),
-	jobs: z.array(knowledgeJob).min(1).optional(),
+export const knowledgeEntry = guidanceEntry.extend({
 	voice: voiceRule.optional(),
 });
 const approvedLesson = knowledgeEntry.extend({
@@ -162,8 +148,30 @@ const brief = z.object({
 		visual_revision_notes: z.json().optional(),
 		visual_revisions: z.json().optional(),
 	}),
-	demand: z.object({ links: z.array(z.json()) }),
+	demand: z.object({
+		links: z.array(z.json()),
+		inquiries: z.array(z.json()).catch([]).optional(),
+	}),
 	stale_sources: z.array(z.string()),
+});
+const inquiryBrief = brief.pick({ posts: true, demand: true });
+const publishedPost = z.object({
+	id: z.uuid(),
+	social_account_id: z.uuid(),
+	status: z.literal("published"),
+	published_at: z.iso.datetime({ offset: true }),
+});
+const organicInquiry = z.object({
+	link_code: z.string(),
+	post_id: z.uuid(),
+	ad_id: z.null(),
+	outcome: z.enum(["new_lead", "known_contact", "needs_review"]),
+	received_at: z.iso.datetime({ offset: true }),
+});
+const organicLink = z.object({
+	code: z.string(),
+	post_id: z.uuid(),
+	ad_id: z.null().optional(),
 });
 const recentEdit = z.object({
 	before: z.string().min(1),
@@ -228,65 +236,21 @@ function parsedEntries<T>(entries: readonly unknown[], schema: z.ZodType<T>) {
 
 type Draft = z.infer<typeof draft>;
 type Slot = z.infer<typeof slot>;
-type ApprovedKnowledge = z.infer<typeof knowledgeEntry>;
+export type ApprovedKnowledge = z.infer<typeof knowledgeEntry>;
 type HistoricalPost = z.infer<typeof historicalPost>;
 type Signals = z.infer<typeof externalSignals>;
-type KnowledgeScope = {
-	platform: Slot["platform"];
-	job: z.infer<typeof knowledgeJob>;
-	hasMedia?: boolean;
+type SubmissionCounts = Partial<
+	Record<z.infer<typeof organicInquiry>["outcome"], number>
+>;
+type InquiryResults = {
+	week: string;
+	posts: { post_id: string; submissions: SubmissionCounts }[];
 };
-const playbookPlatforms = {
-	linkedin: /\blinked[ -]?in\b/i,
-	instagram: /\binstagram\b/i,
-	facebook: /\bfacebook\b/i,
-	x: /\b(?:twitter|x)\b/i,
-};
-const playbookJobs = {
-	paid_ads:
-		/\b(?:paid[ _-]+(?:ads?|social|media)|(?:meta|facebook|instagram|linkedin) ads?|advertising)\b/i,
-	dm: /\b(?:dms?|direct messaging|direct messages?)\b/i,
-	gbp: /\b(?:gbp|google business profile)\b/i,
-	conversion: /\b(?:conversion|sales funnel)\b/i,
-};
-
-export function scopeKnowledgeForSlot(
-	knowledge: readonly ApprovedKnowledge[],
-	{ platform, job, hasMedia }: KnowledgeScope,
-) {
-	return knowledge.filter((entry) => {
-		if (
-			entry.status !== "approved" ||
-			(entry.platforms && !entry.platforms.includes(platform))
-		)
-			return false;
-		if (entry.jobs && !entry.jobs.includes(job)) return false;
-		const title = entry.title;
-		const samePlatform =
-			entry.platforms ||
-			playbookPlatforms[platform].test(title) ||
-			!Object.values(playbookPlatforms).some((pattern) => pattern.test(title));
-		if (!samePlatform) return false;
-		if (
-			entry.topic === "marketing_visuals" ||
-			(!entry.topic && entry.kind === "rubric")
-		)
-			return Boolean(hasMedia);
-		if (entry.topic === "marketing_claims" || entry.topic === "marketing_voice")
-			return true;
-		if (
-			!entry.jobs &&
-			Object.entries(playbookJobs).some(
-				([name, pattern]) => name !== job && pattern.test(title),
-			)
-		)
-			return false;
-		return true;
-	});
-}
-
 type Context = ReturnType<typeof rankFreshSignals> & {
-	brief: z.infer<typeof brief>;
+	brief: Omit<z.infer<typeof brief>, "demand"> & {
+		demand: { links: z.infer<typeof brief>["demand"]["links"] };
+	};
+	inquiry_results?: InquiryResults;
 	spikes: z.infer<typeof marketingSpikes>["spikes"];
 	external: Signals;
 	knowledge: ApprovedKnowledge[];
@@ -668,6 +632,7 @@ async function draftSlot(
 	slot_ticket: SlotTicket,
 	adapters: Adapters,
 	threshold: number,
+	guidanceHash: string,
 	facebookLinksAtCap: boolean,
 ) {
 	const { template, media: _files, ...plan } = planned;
@@ -755,6 +720,7 @@ async function draftSlot(
 			jsonPost({
 				id: planned.id,
 				social_account_id: planned.social_account_id,
+				guidance_hash: guidanceHash,
 				format: planned.format,
 				scheduled_at: planned.scheduled_at,
 				text: output.caption.text,
@@ -813,18 +779,182 @@ function weeklyHistory(
 	return { history, recentPosts, presentations };
 }
 
+// A local plan can narrow a live revision's channels and supply its lint patterns.
+// Only the Engine supplies the text, current version and personal account access.
+function slotKnowledge(
+	live: readonly ApprovedKnowledge[],
+	configured: readonly ApprovedKnowledge[],
+	owner: string,
+) {
+	return live.flatMap((entry) => {
+		if (entry.owner && entry.owner !== owner) return [];
+		const constraints = configured.find(
+			(local) =>
+				local.item_id === entry.item_id &&
+				local.version === entry.version &&
+				(!local.owner || local.owner === owner),
+		);
+		if (!constraints) return [entry];
+		const { platforms, jobs, voice } = constraints;
+		return [
+			{
+				...entry,
+				...(platforms && { platforms }),
+				...(jobs && { jobs }),
+				...(voice &&
+					entry.title === constraints.title &&
+					entry.notes === constraints.notes && { voice }),
+			},
+		];
+	});
+}
+
+export function planKnowledge(
+	live: readonly ApprovedKnowledge[],
+	configured: readonly ApprovedKnowledge[],
+	owner: string,
+	{ platform, format }: Pick<Slot, "platform" | "format">,
+) {
+	return scopeKnowledgeForSlot(slotKnowledge(live, configured, owner), {
+		platform,
+		job: "organic",
+		hasMedia: format !== "text",
+	});
+}
+
+function asCurrent(
+	previous: ApprovedKnowledge[],
+	current: ApprovedKnowledge[],
+) {
+	return current.filter((entry) =>
+		previous.some(
+			(row) => row.item_id === entry.item_id && row.version === entry.version,
+		),
+	);
+}
+
+type WeeklyPlan = {
+	owner: string;
+	week: string;
+	slots: Slot[];
+	knowledge: ApprovedKnowledge[];
+	exemplars?: z.infer<typeof exemplars> | undefined;
+	voice: z.infer<typeof voiceRule>[];
+	threshold: number;
+	brand_terms?: readonly string[];
+};
+
+async function slotGuidance(
+	intake: Intake,
+	plan: WeeklyPlan,
+	planned: Slot,
+	weekly: Context["brief"],
+	lessons: ApprovedKnowledge[],
+) {
+	const target = new URLSearchParams({
+		owner: plan.owner,
+		account: planned.social_account_id,
+		platform: planned.platform,
+		format: planned.format,
+	});
+	const guidance = await intake(
+		`/intake/marketing-guidance?${target}`,
+		marketingGuidance,
+	);
+	const scopedKnowledge = planKnowledge(
+		guidance.entries,
+		plan.knowledge,
+		plan.owner,
+		planned,
+	);
+	return {
+		hash: guidance.hash,
+		context: {
+			...(guidance.shared && { recent_edits: [], visual_revision_notes: [] }),
+			brief: {
+				...weekly,
+				demand: { links: weekly.demand.links },
+				fuel: asCurrent(weekly.fuel, scopedKnowledge),
+				lessons: {
+					...(guidance.shared
+						? {
+								edits: [],
+								cancellations: [],
+								recurring_detector_findings: [],
+							}
+						: weekly.lessons),
+					revisions: asCurrent(lessons, scopedKnowledge),
+				},
+			},
+			knowledge: scopedKnowledge,
+			voice: [
+				...(guidance.shared ? [] : plan.voice),
+				...scopedKnowledge.flatMap(({ topic, voice }) =>
+					topic === "marketing_voice" && voice ? [voice] : [],
+				),
+			],
+			exemplars: guidance.shared
+				? []
+				: (plan.exemplars ?? []).filter(
+						({ platform }) => platform === planned.platform,
+					),
+		},
+	};
+}
+
+async function weeklyInquiryResults(
+	today: string,
+	read: (week: string) => Promise<z.infer<typeof inquiryBrief> | undefined>,
+) {
+	const monday = new Date(today);
+	monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+	const currentWeek = monday.toISOString().slice(0, 10);
+	monday.setUTCDate(monday.getUTCDate() - 7);
+	const week = monday.toISOString().slice(0, 10);
+	const completed = await read(week);
+	if (!completed) return;
+	const links = new Map(
+		parsedEntries(completed.demand.links, organicLink).map(
+			({ code, post_id }) => [code, post_id],
+		),
+	);
+	const inquiries = parsedEntries(
+		completed.demand.inquiries ?? [],
+		organicInquiry,
+	).filter(({ link_code, post_id }) => links.get(link_code) === post_id);
+	if (!inquiries.length) return;
+	// Marketing-week lists posts scheduled in the week before its inquiry window.
+	const current = await read(currentWeek);
+	const posts = new Map(
+		parsedEntries(
+			[...completed.posts, ...(current?.posts ?? [])],
+			publishedPost,
+		).map((post) => [post.id, post]),
+	);
+	const counts = new Map<string, SubmissionCounts>();
+	for (const { post_id, outcome, received_at } of inquiries) {
+		const post = posts.get(post_id);
+		if (!post || Date.parse(post.published_at) > Date.parse(received_at))
+			continue;
+		const submissions = counts.get(post_id) ?? {};
+		submissions[outcome] = (submissions[outcome] ?? 0) + 1;
+		counts.set(post_id, submissions);
+	}
+	return {
+		week,
+		byAccount: Map.groupBy(
+			Array.from(counts, ([post_id, submissions]) => ({
+				post_id,
+				submissions,
+			})),
+			({ post_id }) => posts.get(post_id)?.social_account_id,
+		),
+	};
+}
+
 export async function weeklyContent(
 	intake: Intake,
-	plan: {
-		owner: string;
-		week: string;
-		slots: Slot[];
-		knowledge: ApprovedKnowledge[];
-		exemplars?: z.infer<typeof exemplars> | undefined;
-		voice: z.infer<typeof voiceRule>[];
-		threshold: number;
-		brand_terms?: readonly string[];
-	},
+	plan: WeeklyPlan,
 	adapters: Adapters,
 	now = new Date(),
 ) {
@@ -832,11 +962,23 @@ export async function weeklyContent(
 	const since = new Date(Date.parse(today) - 14 * 86_400_000)
 		.toISOString()
 		.slice(0, 10);
-	const query = new URLSearchParams({ owner: plan.owner, week: plan.week });
+	const weekPath = (week: string) =>
+		`/intake/marketing-week?${new URLSearchParams({ owner: plan.owner, week })}` as const;
+	const planningWeek = intake(weekPath(plan.week), brief);
+	const inquiryResults = plan.slots.length
+		? weeklyInquiryResults(today, (week) =>
+				week === plan.week
+					? planningWeek
+					: intake(weekPath(week), inquiryBrief).catch(() => {
+							console.warn(`Marketing inquiry history unavailable for ${week}`);
+							return undefined;
+						}),
+			)
+		: undefined;
 	const radarQuery = new URLSearchParams({ since, owner: plan.owner });
-	const [weekly, { spikes }, publicFindings, territory, monthPosts] =
+	const [weekly, { spikes }, publicFindings, territory, monthPosts, inquiries] =
 		await Promise.all([
-			intake(`/intake/marketing-week?${query}`, brief),
+			planningWeek,
 			intake(`/intake/marketing-spikes?since=${since}`, marketingSpikes),
 			adapters.signals(),
 			adapters.territorySignals?.() ??
@@ -845,19 +987,13 @@ export async function weeklyContent(
 					territorySignalsResponse,
 				).then(({ signals }) => signals),
 			facebookHistory(intake, plan.slots),
+			inquiryResults,
 		]);
 	const external = externalSignals.parse(publicFindings);
 	const lessons = weekly.lessons.revisions.flatMap((entry) => {
 		const approved = knowledgeEntry.safeParse(entry);
 		return approved.success ? [approved.data] : [];
 	});
-	const knowledge = new Map(
-		[
-			...weekly.fuel,
-			...lessons,
-			...plan.knowledge.filter(({ owner }) => !owner || owner === plan.owner),
-		].map((entry) => [entry.item_id, knowledgeEntry.parse(entry)]),
-	);
 	const recent_edits = parsedEntries(weekly.lessons.edits, recentEdit);
 	const revisionNotes = [
 		weekly.lessons.visual_revision_notes,
@@ -946,15 +1082,8 @@ export async function weeklyContent(
 			weekSlotIndex: week * accountWeek.count + position,
 			signal: lead,
 		});
-		const scope = {
-			platform: planned.platform,
-			job: "organic" as const,
-			hasMedia: planned.format !== "text",
-		};
-		const scopedKnowledge = scopeKnowledgeForSlot(
-			[...knowledge.values()],
-			scope,
-		);
+		const guidance = await slotGuidance(intake, plan, planned, weekly, lessons);
+		const inquiryPosts = inquiries?.byAccount.get(planned.social_account_id);
 		const { post, output } = await draftSlot(
 			intake,
 			{ ...planned, brand_terms },
@@ -962,28 +1091,16 @@ export async function weeklyContent(
 				...context,
 				...ranked,
 				recommended_presentation,
-				brief: {
-					...weekly,
-					fuel: scopeKnowledgeForSlot(weekly.fuel, scope),
-					lessons: {
-						...weekly.lessons,
-						revisions: scopeKnowledgeForSlot(lessons, scope),
-					},
-				},
-				knowledge: scopedKnowledge,
-				voice: [
-					...plan.voice,
-					...scopedKnowledge.flatMap(({ topic, voice }) =>
-						topic === "marketing_voice" && voice ? [voice] : [],
-					),
-				],
-				exemplars: (plan.exemplars ?? []).filter(
-					({ platform }) => platform === planned.platform,
-				),
+				...guidance.context,
+				...(inquiries &&
+					inquiryPosts && {
+						inquiry_results: { week: inquiries.week, posts: inquiryPosts },
+					}),
 			},
 			slot_ticket,
 			adapters,
 			plan.threshold,
+			guidance.hash,
 			planned.platform === "facebook" &&
 				facebookLinkCount(planned, [...monthPosts, ...history], offerCodes) >=
 					2,

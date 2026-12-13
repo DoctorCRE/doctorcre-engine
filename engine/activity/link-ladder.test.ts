@@ -4,7 +4,11 @@ import { z } from "zod";
 import state from "../../docs/deal-capture-plan-linking/replay-starting-state.json" with {
 	type: "json",
 };
-import { linkLadder } from "./link-ladder.ts";
+import {
+	linkLadder,
+	needsFilingReview,
+	rankFilingChoices,
+} from "./link-ladder.ts";
 
 const {
 	conversation_item,
@@ -213,4 +217,158 @@ test("a reviewed binding stands and an explicit binding precedes remembered deci
 		}),
 		{ outcome: "linked", rule: "explicit", deal_id: cedar.deal_id },
 	);
+});
+
+const franchise = {
+	deals: [
+		{
+			deal_id: "00000000-0000-4000-8000-0000000000a1",
+			name: "Example Smiles - Elm Street",
+			client_name: "Example Smiles LLC",
+			properties: [{ address: "12 Elm Street, Springfield, TX", name: null }],
+		},
+		{
+			deal_id: "00000000-0000-4000-8000-0000000000a2",
+			name: "Example Smiles - Maple Avenue",
+			client_name: "Example Smiles LLC",
+			properties: [{ address: "48 Maple Ave, Springfield, TX", name: null }],
+		},
+	],
+	vendors: [],
+	leads: [],
+};
+const request =
+	"Thanks for the update on 12 Elm St. We still need answers for 48 Maple Avenue. Example Smiles would also like a third location at 300 Cedar Road next spring.";
+
+test("a brand with two locations and a third proposed site files nothing automatically", () => {
+	const choices = rankFilingChoices({ text: request, ...franchise });
+	assert.deepEqual(
+		choices.map(({ kind, id, passage }) => [kind, id, passage]),
+		[
+			[
+				"deal",
+				franchise.deals[0]?.deal_id,
+				"Thanks for the update on 12 Elm St.",
+			],
+			[
+				"deal",
+				franchise.deals[1]?.deal_id,
+				"We still need answers for 48 Maple Avenue.",
+			],
+			[
+				"new_engagement",
+				null,
+				"Example Smiles would also like a third location at 300 Cedar Road next spring.",
+			],
+		],
+	);
+	for (const { passage } of choices) assert.ok(request.includes(passage));
+	assert.equal(needsFilingReview(choices), true);
+});
+
+test("mail that names no site or brand offers no choice and needs no review", () => {
+	for (const text of [
+		"Hello. We are opening a clinic and need a broker.",
+		"Thanks, sounds good.",
+		"Call me at 2 pm CT or 3 PM CT. We have 2 options on the way and 10 years in place.",
+	]) {
+		const choices = rankFilingChoices({ text, ...franchise });
+		assert.deepEqual(choices, [], text);
+		assert.equal(needsFilingReview(choices), false, text);
+	}
+});
+
+test("a capitalized legal suffix on a record is dropped before matching its name", () => {
+	const choices = rankFilingChoices({
+		text: "Acme Dental wants an update.\nOak Title can close early.\nBright Smiles asked for the lead.",
+		deals: [
+			{
+				deal_id: "00000000-0000-4000-8000-0000000000b1",
+				name: "Cedar Project",
+				client_name: "Acme Dental LLC",
+				properties: [],
+			},
+		],
+		vendors: [{ id: "v1", name: "Oak Title Co" }],
+		leads: [{ id: "l1", name: "Bright Smiles Inc" }],
+	});
+	assert.deepEqual(
+		choices.map(({ kind, id }) => [kind, id]),
+		[
+			["deal", "00000000-0000-4000-8000-0000000000b1"],
+			["vendor", "v1"],
+			["lead", "l1"],
+		],
+	);
+	assert.equal(needsFilingReview(choices), false);
+});
+
+test("a deal address with a suite matches the street the email names", () => {
+	for (const address of [
+		"100 Oak Blvd Suite 200, Springfield, TX",
+		"100 Oak Blvd Ste 5, Springfield, TX",
+		"100 Oak Blvd #7",
+		"100 Oak Blvd Unit B",
+		"100 Oak Blvd Floor 3",
+	]) {
+		const choices = rankFilingChoices({
+			text: "Please confirm 100 Oak Boulevard is on the schedule.",
+			deals: [
+				{
+					deal_id: "00000000-0000-4000-8000-0000000000c1",
+					name: "Example Oak Deal",
+					client_name: null,
+					properties: [{ address, name: null }],
+				},
+			],
+			vendors: [],
+			leads: [],
+		});
+		assert.deepEqual(
+			choices.map(({ kind, score }) => [kind, score]),
+			[["deal", 3]],
+			address,
+		);
+		assert.equal(needsFilingReview(choices), false, address);
+	}
+});
+
+test("a single known site is a clear match and needs no review", () => {
+	const choices = rankFilingChoices({
+		text: "Please confirm 12 Elm Street is still on the schedule.",
+		...franchise,
+	});
+	assert.deepEqual(
+		choices.map(({ kind, id }) => [kind, id]),
+		[["deal", franchise.deals[0]?.deal_id]],
+	);
+	assert.equal(needsFilingReview(choices), false);
+});
+
+test("vendor and lead names rank beside deals with their exact passage", () => {
+	const choices = rankFilingChoices({
+		text: "Example Title Co can close early.\nExample Smiles asked for the lead.",
+		deals: [],
+		vendors: [{ id: "v1", name: "Example Title Co" }],
+		leads: [{ id: "l1", name: "Example Smiles" }],
+	});
+	assert.deepEqual(
+		choices.map(({ kind, id, passage }) => [kind, id, passage]),
+		[
+			["vendor", "v1", "Example Title Co can close early."],
+			["lead", "l1", "Example Smiles asked for the lead."],
+		],
+	);
+});
+
+test("two competing locations need review even without a new site", () => {
+	const choices = rankFilingChoices({
+		text: "Update on 12 Elm Street. Also 48 Maple Avenue.",
+		...franchise,
+	});
+	assert.deepEqual(
+		choices.map(({ kind }) => kind),
+		["deal", "deal"],
+	);
+	assert.equal(needsFilingReview(choices), true);
 });

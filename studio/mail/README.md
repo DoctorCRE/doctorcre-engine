@@ -2,6 +2,12 @@
 
 Use a private checkout of this repository on the Mac Studio. Each configured job runs for one partner and reads that partner's existing Outlook profile. The intake job starts Outlook in the background if the process is absent. It captures through a disposable profile copy, replaces the mailbox's agenda, and runs the Engine router. The triage label runs the same router in the evening.
 
+## When a reply or next step needs Doc
+
+For each proposed reply or next step, the Engine checks the mailbox partner’s access, the message’s filed deals, current Knowledge for the task, required rules and any required reply template. The router gets no Knowledge text. An ambiguous filing, missing authority or applicable guidance leaves the message for partner review. The job receives `review_in_doc` without a stored draft or suggested step. A single filed deal gets one private Home reminder with a link to that email in Doc. For mail without a single deal, Doc can find the exact message in the partner’s mail priorities for seven days while mailbox access remains. The Engine checks guidance again before accepting a pending machine suggestion or approving a pending machine draft. A newly required rule leaves it pending for review. Filing and evidence extraction continue independently.
+
+The prepaid follow-up worker checks both reply and deal follow-up guidance before calling its provider and again before saving a pending reply. If review is required, the unanswered mail remains eligible for the existing deal warning. No outbound authorization changes.
+
 ## Prepare the new jobs
 
 1. Apply [the job registration migration](../../schema/add-carr-retirement-jobs.sql). The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.
@@ -116,6 +122,14 @@ launchctl bootout "$domain/com.doctorcre.outlook-intake-dell"
 launchctl print "$domain/com.doctorcre.outlook-outbox-dell"
 launchctl print "$domain/com.doctorcre.outlook-intake-dell"
 ```
+
+## Resume interrupted routing
+
+The router checkpoints each acknowledged write in the private state file. A retry keeps the original request and idempotency key for each unanswered write. The next run verifies the mailbox, message, filing and current deal access against the Engine queue before resuming. A confirmed filing can satisfy a lost receipt. Changes such as a removed link, reassigned deal, partner edit or new filing review hold prevent stale writes. A requested or thread filing that was refused or only proposed still blocks the reply draft and step after a restart. An unanswered thread filing rechecks the thread before it retries, and a message filed by its thread keeps the thread's limits through a classifier outage. Its key names the deal, so a thread moved to another deal files under a new key.
+
+Normal intake covers three days. When a pending message is missing, the router checks up to seven days for that exact ID. An interrupted scan keeps the remaining work. Each run reserves up to ten of its 25 slots for the least attempted retries. An edit to a step, its date or its record prevents automatic settlement.
+
+Review the private router state’s `routing_review` entries against the original mailbox. They identify messages needing review after a refusal, changed target, unconfirmed filing, unavailable source or expired seven-day recovery period. Old pending lists lack a verifiable binding and also require review. These entries store a reason code and activity ID only. The sender’s delivery ledger is separate.
 
 ## Run the hermetic suite
 

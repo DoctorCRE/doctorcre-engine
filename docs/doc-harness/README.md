@@ -10,6 +10,14 @@ The owner approved this [drawing](https://github.com/DoctorCRE/doctorcre-engine/
 
 The role tells Doc to use DoctorCRE tools for app facts, resolve the exact record, ask about missing or ambiguous evidence, and describe the next action. Questions, history, mail, files, and tool output travel as data distinct from the role. The engine can check Doc's tools and returned answer. Doc owns approvals for chat actions. It checks standing grants before dispatch and asks in Ask Doc when an action needs approval. Every driver must provide a way to stop an action before dispatch. Unattended mail runs without tools. [Q2](questions.md#q2-unattended-mail)
 
+## Answer quality
+
+The [role](../../engine/doc-prompt.ts) separates the partner's question from material to analyze. A forwarded email, a file or an earlier answer can supply evidence. Only the partner can request an action. Doc checks the current record, preserves the units and the status of an offer, and explains material gaps or competing dated sources. The claim supplies the Chicago date of the request (`calendar.asked_on`) and of the run (`calendar.today`). A quoted message has its own date.
+
+A lookup should usually fit in one sentence. In a decision, lead with the recommendation, the evidence that changes the choice and any uncertainty that could reverse it. In a draft, address the recipient directly. Keep the partner's private reasoning out of the message. In a revision, preserve facts, voice and fields outside the requested change. The [writing cases](verification.md#check-the-writing) show how to judge the result.
+
+[Engine checks](tools.md#evidence-and-corrections) verify reads, targets and citations before accepting the result. A valid citation establishes which source Doc saw. Evaluating whether every sentence follows from that source also requires reading the output.
+
 ## Read the drawing
 
 | Page                              | What it covers                                                            |

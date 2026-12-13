@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { z } from "zod";
 import { runNextSave } from "../next-save.ts";
+import { approveOnSharedMail, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
+import { recheckFocus, recheckQuestion } from "./refresh.ts";
 import { knowledgeCategoryOf } from "./review.ts";
 
 const door = doorTest();
@@ -116,6 +118,15 @@ async function term({
 	state = "proposed",
 	checked = 100,
 	expires = null,
+	kind = "lender_term",
+	notes = null,
+	locator = "Example Lender Sheet",
+	activity = null,
+	alsoActivity = null,
+	observed = checked + 100,
+	workflow = null,
+	supersedes = null,
+	topic = "deal_follow_up",
 }: {
 	item?: string;
 	version?: number;
@@ -124,35 +135,71 @@ async function term({
 	state?: "draft" | "proposed" | "approved";
 	checked?: number;
 	expires?: number | null;
+	kind?: "lender_term" | "company_rule" | "lesson";
+	notes?: string | null;
+	locator?: string;
+	activity?: string | null;
+	alsoActivity?: string | null;
+	observed?: number | null;
+	workflow?: string | null;
+	supersedes?: string | null;
+	topic?: string;
 }) {
 	await db.query("begin");
 	try {
 		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
 		if (version === 1)
 			await db.query(
-				"insert into knowledge_item (id, kind, private_to_user_id) values ($1, 'lender_term', $2)",
-				[item, visibility ? joe : null],
+				"insert into knowledge_item (id, kind, private_to_user_id) values ($1, $2, $3)",
+				[item, kind, visibility ? joe : null],
 			);
 		await db.query("set local role engine");
+		const lender = kind === "lender_term";
 		await db.query(
 			`insert into knowledge_revision
-			(item_id, title, measure, unit, amount, vendor_party_id, loan_program, expires_on)
-			values ($1, $2, 'loan_amount', 'usd', $3, $4, 'Example Program', knowledge_business_day() + $5::integer)`,
-			[item, title, version * 100000, vendor, expires],
+			(item_id, title, notes, measure, unit, amount, vendor_party_id, loan_program, expires_on)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, knowledge_business_day() + $9::integer)`,
+			[
+				item,
+				title,
+				notes,
+				lender ? "loan_amount" : null,
+				lender ? "usd" : null,
+				lender ? version * 100000 : null,
+				lender ? vendor : null,
+				lender ? "Example Program" : null,
+				expires,
+			],
 		);
 		await db.query(
-			`insert into knowledge_source (item_id, version, locator, observed_on)
-			values ($1, $2, 'Example Lender Sheet', knowledge_business_day() - 200)`,
-			[item, version],
+			`insert into knowledge_source (item_id, version, locator, activity_id, observed_on)
+			values ($1, $2, $3, $4, knowledge_business_day() - $5::integer)`,
+			[item, version, activity ? null : locator, activity, observed],
 		);
+		if (alsoActivity)
+			await db.query(
+				"insert into knowledge_source (item_id, version, activity_id) values ($1, $2, $3)",
+				[item, version, alsoActivity],
+			);
 		await db.query(
 			"insert into knowledge_scope (item_id, version, practice_type) values ($1, $2, 'dental')",
 			[item, version],
 		);
-		await db.query(
-			"insert into knowledge_revision_topic values ($1, $2, 'deal_follow_up')",
-			[item, version],
-		);
+		if (workflow)
+			await db.query(
+				"insert into knowledge_scope (item_id, version, workflow_id) values ($1, $2, $3)",
+				[item, version, workflow],
+			);
+		if (supersedes)
+			await db.query(
+				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, $2, $3)",
+				[item, version, supersedes],
+			);
+		await db.query("insert into knowledge_revision_topic values ($1, $2, $3)", [
+			item,
+			version,
+			topic,
+		]);
 		if (state !== "draft")
 			await db.query(
 				"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
@@ -841,17 +888,27 @@ test("a full replacement refuses hidden source rows and accepts the same revisio
 		}),
 	);
 	const today = await businessDay();
-	await answer(
-		await request(`${path}/2/decision`, "joe", {
+	const approval = () =>
+		request(`${path}/2/decision`, "joe", {
 			idempotency_key: randomUUID(),
 			decision: "approve",
 			effective_on: today,
 			last_checked_on: today,
-		}),
-	);
+		});
+	assert.partialDeepStrictEqual(await answer(await approval(), 422), {
+		error: "knowledge_source_unavailable",
+	});
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
+		commit;
+	`);
+	await answer(await approval());
 	const earlier = await read(detailRead, await request(`${path}/1`, "dell"));
 	assert.equal(earlier.revision.latest_version, 2);
-	await answer(await request(`${path}/2`, "dell"), 404);
+	const shared = await read(detailRead, await request(`${path}/2`, "dell"));
+	assert.equal(shared.revision.status, "approved");
 });
 
 test("partner drafts and review endpoints round-trip gate_on, supersedes, and phase/concept scopes and flag deal phase staleness", async () => {
@@ -1190,4 +1247,614 @@ test("a revision shows the same category in the list, stale review, and detail",
 			{ category_group: row?.category_group, subcategory: row?.subcategory },
 			category,
 		);
+});
+
+const refreshFact = z.looseObject({
+	item_id: z.string(),
+	version: z.number(),
+	title: z.string(),
+	focus: z.string(),
+	question: z.string(),
+	due_on: z.string(),
+	stale_reasons: z.array(z.string()),
+	corrections: z.array(
+		z.looseObject({
+			item_id: z.string(),
+			version: z.number(),
+			status: z.string(),
+			source_observed_on: z.string().nullable(),
+		}),
+	),
+	workflows: z.array(
+		z.looseObject({ workflow_id: z.string(), title: z.string() }),
+	),
+});
+const refreshRead = z.object({
+	groups: z.array(
+		z.looseObject({
+			source: z.looseObject({
+				key: z.string(),
+				locator: z.string().nullable(),
+				observed_on: z.string().nullable(),
+			}),
+			facts: z.array(refreshFact),
+		}),
+	),
+	superseded: z.array(
+		z.looseObject({
+			item_id: z.string(),
+			version: z.number(),
+			superseded_by: z.looseObject({ item_id: z.string() }),
+			sources: z.array(source),
+		}),
+	),
+});
+
+async function workflowId() {
+	await db.query(`
+		begin;
+		select set_config('engine.user_id', '${joe}', true);
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		select seed_knowledge_workflows();
+		commit;
+	`);
+	const {
+		rows: [workflow],
+	} = await db.query<{ id: string; title: string }>(
+		`select w.id, r.title from workflow w join knowledge_revision r on r.item_id = w.id
+		where (w.deal_kind, w.selector) = ('lease', 'standard')`,
+	);
+	assert.ok(workflow);
+	return workflow;
+}
+
+async function joeOnlyEmail() {
+	const email = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${email}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${email}', '${email}@example.test', 'sender@example.test', 'Example private email title', 'Example body');
+		insert into activity_about (activity_id, deal_id) values ('${email}', '15191100-0000-4000-8000-000000000011');
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${joe}');
+		commit;
+	`);
+	return email;
+}
+
+async function pinAnswer(item: string, version: number) {
+	const [conversation, turn, claim] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await db.query("begin");
+	try {
+		await db.query("set local role engine");
+		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+		await db.query(
+			"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
+			[conversation, joe],
+		);
+		await db.query(
+			`insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state)
+			values ($1, $2, $3, 1, $1, 'hash', 'Example question?', 'queued')`,
+			[turn, conversation, joe],
+		);
+		await db.query(
+			`update doc_turn set state = 'working', claim_id = $2, claim_until = now() + interval '5 minutes',
+				claim_state = '{"reads":0,"knowledge_reads":0,"sources":{}}'::jsonb where id = $1`,
+			[turn, claim],
+		);
+		await db.query(
+			`update doc_turn set state = 'answered', claim_id = null, claim_until = null, claim_state = null,
+				answer = '{"kind":"answer","text":"Example","sources":[],"proposal":null}'::jsonb where id = $1`,
+			[turn],
+		);
+		await db.query(
+			"insert into doc_knowledge_revision (turn_id, item_id, version) values ($1, $2, $3)",
+			[turn, item, version],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	return turn;
+}
+
+async function refresh(user: "joe" | "dell" = "dell") {
+	return read(refreshRead, await request(`${knowledge}/refresh`, user));
+}
+
+test("refresh groups due shared facts by dated source, asks a recheck question per kind, and lists the drafts and workflows they touch", async () => {
+	const sheet = "Example Refresh Lender Sheet";
+	const handbook = "Example Refresh Office Handbook";
+	const workflow = await workflowId();
+	const email = await joeOnlyEmail();
+	const limit = await term({
+		title: "Example refresh loan limit",
+		state: "approved",
+		locator: sheet,
+	});
+	const fee = await term({
+		title: "Example refresh loan fee",
+		state: "approved",
+		locator: sheet,
+		observed: 150,
+	});
+	const rate = await term({
+		title: "Example refresh loan rate",
+		state: "approved",
+		locator: sheet,
+	});
+	const rule = await term({
+		title: "Example refresh office rule",
+		kind: "company_rule",
+		notes: "Example office notes",
+		state: "approved",
+		checked: 400,
+		locator: handbook,
+		workflow: workflow.id,
+	});
+	await term({
+		item: limit.item,
+		version: 2,
+		title: "Example refresh loan limit correction",
+		locator: "Example Refresh Rate Sheet Update",
+		observed: 3,
+	});
+	await term({
+		item: fee.item,
+		version: 2,
+		title: "Example refresh loan fee correction",
+		observed: null,
+	});
+	await term({
+		item: rate.item,
+		version: 2,
+		title: "Example refresh loan rate correction",
+		activity: email,
+		observed: 3,
+	});
+	const successor = await term({
+		title: "Example refresh office rule replacement",
+		kind: "company_rule",
+		notes: "Example office notes",
+		locator: "Example Refresh Replacement Source",
+		observed: 3,
+		supersedes: rule.item,
+	});
+
+	const { groups } = await refresh("joe");
+	const keys = groups.map((group) => group.source.key);
+	assert.deepEqual(
+		keys,
+		keys.toSorted((a, b) => a.localeCompare(b)),
+	);
+	const lender = groups.find((group) => group.source.locator === sheet);
+	assert.ok(lender);
+	assert.deepEqual(
+		lender.facts.map((fact) => fact.item_id).sort(),
+		[limit.item, fee.item, rate.item].sort(),
+	);
+	assert.equal(
+		lender.source.observed_on,
+		(
+			await db.query<{ day: string }>(
+				"select (knowledge_business_day() - 150)::text as day",
+			)
+		).rows[0]?.day,
+	);
+	const first = lender.facts.find((fact) => fact.item_id === limit.item);
+	assert.ok(first);
+	assert.equal(first.focus, "lender");
+	assert.match(first.question, /Example refresh loan limit/);
+	assert.match(first.question, new RegExp(sheet));
+	assert.deepEqual(first.stale_reasons, ["check_due"]);
+	const corrections = (item: string) =>
+		lender.facts
+			.find((fact) => fact.item_id === item)
+			?.corrections.map(({ version, status, source_observed_on }) => ({
+				version,
+				status,
+				dated: source_observed_on !== null,
+			}));
+	assert.deepEqual(corrections(limit.item), [
+		{ version: 2, status: "proposed", dated: true },
+	]);
+	assert.deepEqual(corrections(fee.item), [
+		{ version: 2, status: "proposed", dated: false },
+	]);
+	assert.deepEqual(corrections(rate.item), [
+		{ version: 2, status: "proposed", dated: true },
+	]);
+
+	const office = groups.find((group) => group.source.locator === handbook);
+	assert.deepEqual(
+		office?.facts.map(({ item_id, focus, corrections, workflows }) => ({
+			item_id,
+			focus,
+			corrections: corrections.map(({ item_id }) => item_id),
+			workflows,
+		})),
+		[
+			{
+				item_id: rule.item,
+				focus: "office",
+				corrections: [successor.item],
+				workflows: [{ workflow_id: workflow.id, title: workflow.title }],
+			},
+		],
+	);
+});
+
+test("a due fact backed by a private email shows its owner the group without the email's title and hides it from the other partner", async () => {
+	const email = await joeOnlyEmail();
+	const { item } = await approveOnSharedMail(db, email, () =>
+		term({
+			title: "Example evidence-only-for-one term",
+			state: "approved",
+			activity: email,
+		}),
+	);
+	const mine = await refresh("joe");
+	const group = mine.groups.find((row) =>
+		row.facts.some((fact) => fact.item_id === item),
+	);
+	assert.partialDeepStrictEqual(group?.source, {
+		kind: "email",
+		locator: null,
+	});
+	assert.equal(
+		JSON.stringify(mine).includes("Example private email title"),
+		false,
+	);
+	assert.equal(JSON.stringify(await refresh("dell")).includes(item), false);
+});
+
+test("a newer approved term supersedes the old one for new drafts while an earlier answer keeps its pinned source", async () => {
+	const old = await term({
+		title: "Example superseded loan limit",
+		state: "approved",
+		locator: "Example Superseded Sheet",
+	});
+	const turn = await pinAnswer(old.item, 1);
+	const before = await read(
+		detailRead,
+		await request(`${knowledge}/${old.item}/1`),
+	);
+	const fresh = await term({
+		title: "Example newer loan limit",
+		locator: "Example Newer Sheet",
+		observed: 5,
+		supersedes: old.item,
+	});
+	const today = await businessDay();
+	await answer(
+		await request(`${knowledge}/${fresh.item}/1/decision`, "dell", {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		}),
+	);
+
+	const { groups, superseded } = await refresh("joe");
+	assert.ok(
+		groups.every((group) =>
+			group.facts.every((fact) => fact.item_id !== old.item),
+		),
+	);
+	const retained = superseded.find((row) => row.item_id === old.item);
+	assert.ok(retained);
+	assert.equal(retained.version, 1);
+	assert.equal(retained.superseded_by.item_id, fresh.item);
+	assert.deepEqual(retained.sources, before.revision.sources);
+
+	const live = await db.query<{ item_id: string }>(
+		`select item_id from live_knowledge_revision($1)
+		union all select item_id from live_knowledge_revision($2)`,
+		[old.item, fresh.item],
+	);
+	assert.deepEqual(
+		live.rows.map((row) => row.item_id),
+		[fresh.item],
+	);
+	const pin = await db.query(
+		"select item_id, version from doc_knowledge_revision where turn_id = $1",
+		[turn],
+	);
+	assert.deepEqual(pin.rows, [{ item_id: old.item, version: 1 }]);
+	const after = await read(
+		detailRead,
+		await request(`${knowledge}/${old.item}/1`),
+	);
+	assert.deepEqual(after.revision.sources, before.revision.sources);
+});
+
+test("a shared revision cannot be approved until both partners can see its evidence", async () => {
+	const email = await joeOnlyEmail();
+	const { item } = await term({
+		title: "Example evidence-gated loan limit",
+		activity: email,
+	});
+	const today = await businessDay();
+	const approve = (user: "joe" | "dell") =>
+		request(`${knowledge}/${item}/1/decision`, user, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		});
+	for (const user of ["joe", "dell"] as const)
+		assert.partialDeepStrictEqual(await answer(await approve(user), 422), {
+			error: "knowledge_source_unavailable",
+		});
+	for (const statement of [
+		`select decide_knowledge_revision($1, 1, 'proposed', 'approved',
+			knowledge_business_day(), knowledge_business_day())`,
+		`update knowledge_revision set status = 'approved',
+			effective_on = knowledge_business_day(), last_checked_on = knowledge_business_day()
+		where (item_id, version) = ($1, 1)`,
+	]) {
+		await db.query("begin");
+		try {
+			await db.query("set local role engine");
+			await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+			await assert.rejects(db.query(statement, [item]), {
+				code: "23514",
+				constraint: "knowledge_shared_evidence",
+			});
+		} finally {
+			await db.query("rollback");
+		}
+	}
+	const waiting = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(waiting.revision.status, "proposed");
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
+		commit;
+	`);
+	await answer(await approve("joe"));
+	const approved = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(approved.revision.status, "approved");
+});
+
+test("a shared revision with one shared locator and one Joe-only email is refused for Dell until the email is shared", async () => {
+	const email = await joeOnlyEmail();
+	const { item } = await term({
+		title: "Example mixed evidence loan limit",
+		alsoActivity: email,
+	});
+	const today = await businessDay();
+	const approve = (user: "joe" | "dell") =>
+		request(`${knowledge}/${item}/1/decision`, user, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		});
+	for (const user of ["dell", "joe"] as const)
+		assert.partialDeepStrictEqual(await answer(await approve(user), 422), {
+			error: "knowledge_source_unavailable",
+		});
+	const waiting = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(waiting.revision.status, "proposed");
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
+		commit;
+	`);
+	await answer(await approve("dell"));
+});
+
+test("a shared Marketing proposal with mixed evidence is refused by the Knowledge and Marketing approval routes until both partners can see it", async () => {
+	const email = await joeOnlyEmail();
+	const { item } = await term({
+		title: "Example mixed evidence Marketing playbook",
+		notes: "Example notes",
+		kind: "company_rule",
+		topic: "marketing_playbook",
+		alsoActivity: email,
+	});
+	const today = await businessDay();
+	const approveInKnowledge = (user: "joe" | "dell") =>
+		request(`${knowledge}/${item}/1/decision`, user, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		});
+	const approveInMarketing = (user: "joe" | "dell") =>
+		request(`marketing/brain/${item}/1/decision`, user, {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+		});
+	for (const approve of [approveInKnowledge, approveInMarketing])
+		for (const user of ["dell", "joe"] as const)
+			assert.partialDeepStrictEqual(await answer(await approve(user), 422), {
+				error: "knowledge_source_unavailable",
+			});
+	const waiting = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(waiting.revision.status, "proposed");
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
+		commit;
+	`);
+	await answer(await approveInMarketing("dell"));
+	const approved = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	assert.equal(approved.revision.status, "approved");
+});
+
+test("the shared evidence check installs the same on an upgraded database and replays", async () => {
+	const migration = await readSchema("add-knowledge-shared-evidence-check.sql");
+	const definition = async () => {
+		const { rows } = await db.query<{ definition: string }>(
+			`select pg_get_functiondef(fn) as definition from unnest(array[
+				'knowledge_shared_evidence_missing(uuid,integer)'::regprocedure,
+				'require_shared_knowledge_evidence()'::regprocedure]) fn
+			union all
+			select pg_get_triggerdef(oid) from pg_trigger
+			where tgname = 'require_shared_knowledge_evidence'`,
+		);
+		return rows;
+	};
+	const fresh = await definition();
+	assert.equal(fresh.length, 3);
+	await db.query(`
+		drop trigger require_shared_knowledge_evidence on knowledge_revision;
+		drop function require_shared_knowledge_evidence();
+		drop function knowledge_shared_evidence_missing(uuid, integer);
+	`);
+	await db.query(migration);
+	await db.query(migration);
+	assert.deepEqual(await definition(), fresh);
+});
+
+test("private facts, their source titles, and a private lesson stay out of the shared refresh and its corrections", async () => {
+	const privateTitle = "Example Private Source Title";
+	const hidden = await term({
+		title: "Example private due term",
+		visibility: "private",
+		state: "approved",
+		locator: privateTitle,
+	});
+	const shared = await term({
+		title: "Example shared due term",
+		state: "approved",
+		locator: "Example Shared Source Title",
+	});
+	const lesson = await term({
+		title: "Example private reference lesson",
+		kind: "lesson",
+		state: "draft",
+		notes: "Example lesson notes",
+		visibility: "private",
+		locator: "Example Private Lesson Source",
+	});
+	const sharedLesson = await term({
+		title: "Example shared lesson naming the rule",
+		kind: "lesson",
+		state: "draft",
+		notes: "Example lesson notes",
+		locator: "Example Shared Lesson Source",
+		supersedes: shared.item,
+	});
+
+	for (const user of ["joe", "dell"] as const) {
+		const text = JSON.stringify(await refresh(user));
+		for (const secret of [
+			privateTitle,
+			hidden.item,
+			"Example private due term",
+			lesson.item,
+			"Example Private Lesson Source",
+			sharedLesson.item,
+		])
+			assert.equal(text.includes(secret), false, `${user} saw ${secret}`);
+		assert.ok(text.includes("Example Shared Source Title"));
+	}
+	await answer(
+		await request(`${knowledge}/drafts`, "joe", {
+			idempotency_key: randomUUID(),
+			kind: "company_rule",
+			revision: { title: "Example promoted rule", notes: "Example notes" },
+			sources: [{ locator: "Example Promotion Source" }],
+			scopes: [{ phase: "negotiation" }],
+			topics: ["negotiation"],
+			supersedes_item_ids: [lesson.item],
+		}),
+		422,
+	);
+});
+
+test("each kind of due guidance gets its own recheck question that names the source and its date", () => {
+	const cases = [
+		[{ kind: "lender_term", loan_program: "Example Program" }, "lender"],
+		[{ topics: topics("vendor_relationships") }, "vendor"],
+		[{ kind: "market_observation", measure: "asking_rent" }, "market"],
+		[
+			{
+				kind: "market_observation",
+				measure: "asking_rent",
+				topics: topics("financing"),
+			},
+			"market",
+		],
+		[
+			{
+				kind: "market_observation",
+				measure: "asking_rent",
+				topics: topics("vendor_relationships"),
+			},
+			"market",
+		],
+		[
+			{
+				kind: "market_observation",
+				measure: "practice_count",
+				scopes: [{ practice_type: "dental" }],
+			},
+			"market",
+		],
+		[
+			{
+				kind: "market_observation",
+				measure: "asking_rent",
+				topics: topics("site_selection"),
+			},
+			"market",
+		],
+		[{ kind: "rule_of_thumb", measure: "space_per_operatory" }, "term"],
+		[{ kind: "company_rule" }, "office"],
+	] as const;
+	const source = {
+		kind: "locator",
+		locator: "Example Source",
+		observed_on: "2026-01-02",
+	} as const;
+	const questions = new Set<string>();
+	for (const [fields, focus] of cases) {
+		assert.equal(recheckFocus({ ...uncategorized, ...fields }), focus);
+		const question = recheckQuestion(
+			{ title: "Example title", focus, loan_program: "Example Program" },
+			source,
+		);
+		assert.match(question, /Example title/);
+		assert.match(question, /"Example Source", last observed 2026-01-02/);
+		questions.add(question);
+	}
+	assert.equal(questions.size, new Set(cases.map(([, focus]) => focus)).size);
+	assert.match(
+		recheckQuestion(
+			{ title: "Example title", focus: "office", loan_program: null },
+			{ kind: "email", locator: null, observed_on: null },
+		),
+		/the linked email, with no observation date/,
+	);
 });

@@ -15,7 +15,6 @@ import {
 	type DealLeaseProperty,
 	type FieldValue,
 	leaseCandidateFromSources,
-	leaseCandidateOf,
 	leaseReading,
 	leaseReadingsOf,
 	leaseTargetOf,
@@ -275,13 +274,7 @@ async function saveExtraction(tx: Tx, request: Extraction) {
 	if (method === "structured_extraction") {
 		const source = pdfSource(rows, text_format_version);
 		if (!source) fail(409, "pdf_text_missing");
-		if (
-			leaseCandidateOf({
-				...document,
-				pages: source.pages,
-				readings: leaseReadingsOf(source.pages),
-			}).savable
-		)
+		if (storedCandidate(document, [source]).savable)
 			fail(409, "parsing_sufficient");
 		if (
 			rows.some(
@@ -493,7 +486,10 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 			)
 			.execute();
 
-	await sql`select propose_critical_dates(${deal_id}::uuid)`.execute(tx);
+	await sql`select propose_critical_dates(id) from deal
+		where id = ${deal_id}::uuid or renews_lease_id = ${lease_id}::uuid`.execute(
+		tx,
+	);
 	const proposed = await tx
 		.selectFrom("critical_date")
 		.select(["kind", sql<string>`due_on::text`.as("due_on")])

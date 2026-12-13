@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	type ActionChannel,
@@ -14,7 +14,12 @@ import {
 	leadVerticalSchema,
 	leaseBucketSchema,
 } from "../../shared/lead-management.ts";
-import type { LeadEnrolledBy } from "../../shared/lead-management-wire.ts";
+import {
+	type LEAD_HUB_CATEGORIES_V2_VERSION,
+	LEASE_RENEWAL_WINDOW,
+	type LeadEnrolledBy,
+	type LeadHubCategoriesV2,
+} from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	candidateFields,
@@ -31,7 +36,9 @@ export const candidateQuery = z.strictObject({
 	email_status: emailCheckStatusSchema.optional(),
 	county: z.string().trim().toLowerCase().optional(),
 	state: z.string().trim().toUpperCase().optional(),
-	lease_window: z.union([leaseBucketSchema, z.literal("24m")]).optional(),
+	lease_window: z
+		.union([leaseBucketSchema, z.literal(LEASE_RENEWAL_WINDOW)])
+		.optional(),
 	q: z.string().trim().toLowerCase().max(200).optional(),
 	cursor: z.uuid().optional(),
 	limit: z.coerce.number().int().min(1).max(50).default(50),
@@ -62,12 +69,19 @@ export type CandidateRow = StoredClassification & {
 
 export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
 
-function sourceField(keys: string[]) {
+// Every character String.prototype.trim strips; btrim alone strips only spaces.
+const jsWhitespace =
+	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+export const trimmed = (value: RawBuilder<unknown>) =>
+	sql<string>`btrim(${value}, ${sql.lit(jsWhitespace)})`;
+
+export function sourceField(keys: string[]) {
+	const value = trimmed(sql`facts ->> key`);
 	return sql`(
-		select btrim(facts ->> key)
+		select ${value}
 		from (values (1, c.source_row), (2, c.source_row->'pool'), (3, c.source_row->'row')) source(priority, facts)
 		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
-		where jsonb_typeof(facts -> key) = 'string' and btrim(facts ->> key) <> ''
+		where jsonb_typeof(facts -> key) = 'string' and ${value} <> ''
 		order by source.priority, alias.priority limit 1
 	)`;
 }
@@ -79,7 +93,7 @@ export const sourcePractice = sql`coalesce(
 export const reservoirEmailStatus = sql`coalesce(ch.status, 'unverified')`;
 export const reservoirRows = sql`
 	from candidate c
-	left join candidate_email_check ch on ch.email = btrim(${sourceEmail})
+	left join candidate_email_check ch on ch.email = ${trimmed(sourceEmail)}
 `;
 const activeSequence = sql`exists (
 	select from lead_sequence_enrollment e where e.candidate_id = c.id and e.status = 'active'
@@ -121,41 +135,52 @@ function leaseFilter(
 			return sql`c.estimated_lease_on >= ${endYearOne}::date and c.estimated_lease_on < ${endYearTwo}::date`;
 		case "24_36m":
 			return sql`c.estimated_lease_on >= ${endYearTwo}::date and c.estimated_lease_on < ${endYearThree}::date`;
-		case "24m":
+		case LEASE_RENEWAL_WINDOW:
 			return sql`c.estimated_lease_on >= ${start}::date and c.estimated_lease_on < ${endYearTwo}::date`;
 		default:
 			return sql`true`;
 	}
 }
 
+export function categories(tx: Transaction<DB>): Promise<LeadHubCategories>;
+export function categories(
+	tx: Transaction<DB>,
+	contract: typeof LEAD_HUB_CATEGORIES_V2_VERSION,
+): Promise<LeadHubCategoriesV2>;
 export async function categories(
 	tx: Transaction<DB>,
-): Promise<LeadHubCategories> {
+	contract?: typeof LEAD_HUB_CATEGORIES_V2_VERSION,
+): Promise<LeadHubCategories | LeadHubCategoriesV2> {
+	const withinRenewalWindow = leaseFilter(LEASE_RENEWAL_WINDOW, new Date());
 	const { rows } = await sql<
 		ReturnType<typeof blankCounts> & {
 			play_category: LeadPlayCategory;
 			vertical: LeadVertical | null;
+			renewal_window: boolean;
 		}
 	>`
-		select c.play_category, c.vertical, count(*)::int as total,
+		select c.play_category, c.vertical, scope.renewal_window, count(*)::int as total,
 			count(*) filter (where c.action_channel = 'email' and ch.status in ('verified', 'mx_ok'))::int as email_ready,
 			count(*) filter (where c.action_channel = 'email' and ch.status = 'verified')::int as verified_email,
 			count(*) filter (where c.action_channel = 'walk_in')::int as walk_in,
 			count(*) filter (where ${activeSequence})::int as in_sequence,
-			count(*) filter (where ${leaseFilter("24m", new Date())})::int as lease_24m
+			count(*) filter (where ${withinRenewalWindow})::int as lease_24m
 		${reservoirRows}
+		cross join lateral (
+			select false as renewal_window
+			${contract ? sql`union all select true where c.play_category = 'lease_renewal' and (${withinRenewalWindow})` : sql``}
+		) scope
 		where c.status = 'unreviewed'
-		group by grouping sets ((c.play_category), (c.play_category, c.vertical))
-		limit ${LEAD_PLAY_CATEGORIES.length * (1 + LEAD_VERTICALS.length)}
+		group by scope.renewal_window, grouping sets ((c.play_category), (c.play_category, c.vertical))
+		having not scope.renewal_window or grouping(c.vertical) = 1
 	`.execute(tx);
-	const lookup = new Map(
-		rows.map(({ play_category, vertical, ...counts }) => [
-			`${play_category}:${vertical ?? ""}`,
-			counts,
-		]),
-	);
-	return {
-		schema_version: LEAD_HUB_CATEGORIES_VERSION,
+	const lookup = new Map<string, ReturnType<typeof blankCounts>>();
+	let renewalCounts = blankCounts();
+	for (const { play_category, vertical, renewal_window, ...counts } of rows) {
+		if (renewal_window) renewalCounts = counts;
+		else lookup.set(`${play_category}:${vertical ?? ""}`, counts);
+	}
+	const tiles = {
 		categories: LEAD_PLAY_CATEGORIES.map((play_category) => ({
 			play_category,
 			...(lookup.get(`${play_category}:`) ?? blankCounts()),
@@ -165,6 +190,9 @@ export async function categories(
 			...(lookup.get(`associate:${vertical}`) ?? blankCounts()),
 		})),
 	};
+	return contract
+		? { ...tiles, schema_version: contract, lease_renewal_24m: renewalCounts }
+		: { ...tiles, schema_version: LEAD_HUB_CATEGORIES_VERSION };
 }
 
 export async function candidates(
@@ -194,7 +222,7 @@ export async function candidates(
 		select c.id, c.name, c.source, c.source_row, c.qualification, c.created_at, c.status, c.reason,
 			c.promoted_party_id, c.estimated_lease_on::text, c.lease_estimate_source, ${classificationColumns},
 			${reservoirEmailStatus} as email_status, ${activeSequence} as in_sequence,
-			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = btrim(${sourceEmail})`)}) h) as enrolled_by
+			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = ${trimmed(sourceEmail)}`)}) h) as enrolled_by
 		${reservoirRows}
 		where c.status = 'unreviewed'
 			${play ? sql`and c.play_category = ${play}` : sql``}
@@ -209,6 +237,7 @@ export async function candidates(
 					? sql`and (
 				strpos(lower(c.name), ${q}) > 0 or strpos(lower(${sourcePractice}), ${q}) > 0
 				or strpos(lower(c.city), ${q}) > 0
+				or strpos(lower(c.county), ${q.replace(/ county$/, "")}) > 0
 				or (c.action_channel = 'email' and strpos(${sourceEmail}, ${q}) > 0)
 			)`
 					: sql``

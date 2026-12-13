@@ -1,7 +1,9 @@
 import type {
   HomeCardGroup,
+  HomeContact,
   HomeDashboardCard,
   HomeQuietFollowUp,
+  HomeTaskCategory,
   HomeWarmReply,
   MeetingPrepBrief,
 } from "../../../../shared/home.ts";
@@ -96,6 +98,36 @@ const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const contactKinds = ["meeting", "call", "email"] as const;
 const text = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim());
 const textOrNull = (value: unknown): value is string | null => value === null || text(value);
+function homeContact(value: unknown): HomeContact | null {
+  if (
+    !object(value) ||
+    !text(value.name) ||
+    (value.kind !== "person" && value.kind !== "company") ||
+    !textOrNull(value.company) ||
+    !textOrNull(value.vertical) ||
+    !textOrNull(value.location) ||
+    !textOrNull(value.email)
+  )
+    return null;
+  return {
+    name: value.name,
+    kind: value.kind,
+    company: value.company,
+    vertical: value.vertical,
+    location: value.location,
+    email: value.email,
+  };
+}
+
+const categories: readonly HomeTaskCategory[] = [
+  "Vendor Hunt",
+  "Vendor Nurture",
+  "Deals",
+  "Leads",
+  "Clients",
+  "Marketing",
+  "Knowledge",
+];
 const day = (value: unknown): value is string => typeof value === "string" && dayPattern.test(value);
 
 /** A quiet lead or vendor from the Engine, or null when the row is malformed. An unknown contact kind reads as none. */
@@ -121,6 +153,7 @@ function quietFollowUp(row: unknown): HomeQuietFollowUp | null {
     subject_id: row.subject_id,
     party_id: row.party_id,
     name: row.name,
+    ...(row.contact !== undefined && { contact: homeContact(row.contact) }),
     owner: row.owner,
     last_contact_on: row.last_contact_on,
     last_contact_kind: contactKinds.find((kind) => kind === row.last_contact_kind) ?? null,
@@ -158,6 +191,7 @@ function warmReply(row: unknown): HomeWarmReply | null {
     enrollment_id: row.enrollment_id,
     party_id: row.party_id,
     name: row.name,
+    ...(row.contact !== undefined && { contact: homeContact(row.contact) }),
     practice_name: row.practice_name,
     replied_at: row.replied_at,
     sequence_name: row.sequence_name,
@@ -196,6 +230,14 @@ function isMeetingPrep(row: unknown): row is MeetingPrepBrief {
     textOrNull(row.phase) &&
     textOrNull(row.client_name) &&
     text(row.summary) &&
+    (row.checks === undefined || (Array.isArray(row.checks) && row.checks.every(text))) &&
+    (row.deadlines === undefined ||
+      allRows(row.deadlines, ({ id, label, due_on }) => text(id) && text(label) && calendarDay(due_on))) &&
+    (row.meeting_outcomes === undefined ||
+      allRows(
+        row.meeting_outcomes,
+        ({ activity_id, at, text: note }) => text(activity_id) && instant(at) && text(note),
+      )) &&
     allRows(
       row.recent_events,
       ({ kind, title, at }) =>
@@ -222,18 +264,51 @@ function isMeetingPrep(row: unknown): row is MeetingPrepBrief {
 
 const meetingPreps = (rows: unknown): MeetingPrepBrief[] => (Array.isArray(rows) ? rows.filter(isMeetingPrep) : []);
 
+// Keep the action visible if the proposed replacement is absent, malformed or only covers one copy.
+function reconcilePrep(card: InboxItem, preps: readonly MeetingPrepBrief[]): InboxItem {
+  const { covered_by_meeting: meeting, ...uncovered } = card;
+  if (!meeting || !card.action_id) return card;
+  const id = meeting.key ?? `${meeting.start}|${meeting.title}`;
+  const prep = preps.find(
+    (row) =>
+      row.meeting_id === id &&
+      row.deal_id === card.deal_id &&
+      row.start_at === meeting.start &&
+      row.end_at === meeting.end,
+  );
+  if (!prep) return uncovered;
+  const steps = new Set(prep.talking_points.map((point) => point.step_id));
+  return steps.has(card.action_id) && card.merged_source_ids.every((step) => steps.has(step)) ? card : uncovered;
+}
+
 export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
   const [groups, automatic] = await Promise.all([
     readDashboardGroups(signal),
     readAutomaticCompletions(signal).catch((error: unknown) => {
       if (!signal.aborted) reportAppFailure("Could not read Home automatic completions.", error);
-      return [];
+      return null;
     }),
   ]);
+  const incomplete: string[] = [];
+  if (!automatic || automatic.incomplete) incomplete.push("Automatic completions");
+  function optionalRows<T>(raw: unknown, rows: T[], label: string) {
+    if (raw !== undefined && (!Array.isArray(raw) || rows.length !== raw.length)) incomplete.push(label);
+    return rows;
+  }
+  const preps = optionalRows(groups.meeting_preps, meetingPreps(groups.meeting_preps), "Meeting prep");
   const items = dashboardTiles.flatMap((tile) =>
     groups[tile].map((item): InboxItem => {
       const parsed = parseEngineDashboardCard(item, groups);
-      return { ...parsed, dashboard_tile: tile };
+      const taskCategory = parsed.action_id && categories.find((category) => category === item.task_category);
+      return {
+        ...reconcilePrep(parsed, preps),
+        dashboard_tile: tile,
+        ...(taskCategory && {
+          taskCategory,
+          contact: homeContact(item.contact),
+          ...(text(item.why) && { taskWhy: item.why }),
+        }),
+      };
     }),
   );
   return {
@@ -242,10 +317,11 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       groups.inquiry_count > 0 && { inquiry_count: groups.inquiry_count }),
     grouped: true,
     engine_marks: true,
-    items: [...items, ...automatic],
-    quiet_follow_ups: quietFollowUps(groups.quiet_follow_ups),
-    warm_replies: warmReplies(groups.warm_replies),
-    meeting_preps: meetingPreps(groups.meeting_preps),
+    items: [...items, ...(automatic?.items ?? [])],
+    quiet_follow_ups: optionalRows(groups.quiet_follow_ups, quietFollowUps(groups.quiet_follow_ups), "Follow-ups"),
+    warm_replies: optionalRows(groups.warm_replies, warmReplies(groups.warm_replies), "Warm replies"),
+    meeting_preps: preps,
+    incomplete,
   };
 }
 
@@ -255,8 +331,9 @@ async function readAutomaticCompletions(signal: AbortSignal) {
   const response = await request("/api/engine/home/held-steps", { signal });
   if (!response.ok) throw Object.assign(Error("Home automatic completions unavailable."), { status: response.status });
   const answer: unknown = await response.json();
-  if (!object(answer) || !Array.isArray(answer.automatic_resolutions)) return [];
+  if (!object(answer) || !Array.isArray(answer.automatic_resolutions)) return null;
   const items = new Map<string, InboxItem>();
+  let incomplete = false;
   for (const row of answer.automatic_resolutions) {
     if (
       !object(row) ||
@@ -272,8 +349,10 @@ async function readAutomaticCompletions(signal: AbortSignal) {
       typeof row.deal_name !== "string" ||
       typeof row.done_at !== "string" ||
       !Number.isFinite(Date.parse(row.done_at))
-    )
+    ) {
+      incomplete = true;
       continue;
+    }
     const item_id = `automatic_completion:${row.next_step_id}:${row.change_id}`;
     items.set(item_id, {
       item_id,
@@ -304,7 +383,7 @@ async function readAutomaticCompletions(signal: AbortSignal) {
       automaticResolution: { next_step_id: row.next_step_id, change_id: row.change_id },
     });
   }
-  return [...items.values()];
+  return { items: [...items.values()], incomplete };
 }
 
 export async function undoAutomaticCompletion(resolution: AutomaticResolution, idempotencyKey: string) {

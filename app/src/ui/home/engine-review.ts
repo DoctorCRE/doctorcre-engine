@@ -3,7 +3,8 @@ import { parseCallSuggestionStep } from "../call-suggestion-step.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { sendOutcome } from "../send-outcome.ts";
 import { type EmailThread, emailThread } from "./email-thread.ts";
-import { type CardReview, type InboxItem, object, type ReviewItem, type ReviewRequest } from "./inbox.tsx";
+import type { CardReview, InboxItem, ReviewItem, ReviewRequest } from "./inbox.tsx";
+import { isRecord } from "./record.ts";
 import { deriveScheduleState, parseReplyRelease } from "./reply-schedule.ts";
 
 type Rpc = (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>;
@@ -45,11 +46,11 @@ type ProposalReference = { id: string; emailId: string | null };
 
 function proposalReferences(item: ReviewItem): ProposalReference[] {
   const review = "completion_review" in item ? item.completion_review : null;
-  if (object(review) && typeof review.proposal_id === "string") return [{ id: review.proposal_id, emailId: null }];
+  if (isRecord(review) && typeof review.proposal_id === "string") return [{ id: review.proposal_id, emailId: null }];
   const suggestions = "suggestions" in item ? item.suggestions : null;
   return Array.isArray(suggestions)
     ? suggestions.flatMap((row: unknown) =>
-        object(row) && typeof row.id === "string"
+        isRecord(row) && typeof row.id === "string"
           ? [{ id: row.id, emailId: row.activity_kind === "email" ? string(row.activity_id) : null }]
           : [],
       )
@@ -76,7 +77,7 @@ export function draftReference(item: ReviewItem) {
     };
   const fallback = "fallback_reply_draft" in item ? item.fallback_reply_draft : null;
   if (
-    object(fallback) &&
+    isRecord(fallback) &&
     typeof fallback.id === "string" &&
     typeof fallback.version === "string" &&
     ["approved", "failed", "sent"].includes(String(fallback.status))
@@ -118,12 +119,12 @@ function combineThreads(threads: EmailThread[]): EmailThread {
   const messages = new Map(threads.flatMap(({ messages }) => messages.map((message) => [message.id, message])));
   return {
     subject: threads.find(({ subject }) => subject)?.subject ?? null,
-    messages: [...messages.values()].sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt)),
+    messages: [...messages.values()].sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt)).reverse(),
   };
 }
 
 function source(value: unknown) {
-  if (!object(value)) return null;
+  if (!isRecord(value)) return null;
   const happened = string(value.happened_at);
   const sender = string(value.sender_name) || string(value.sender) || string(value.contact);
   const from =
@@ -145,10 +146,10 @@ function source(value: unknown) {
 
 async function answer(rpc: Rpc, name: string, args: unknown, signal?: AbortSignal) {
   const value = await rpc(name, args, signal).catch((error: unknown) => {
-    if (object(error) && object(error.payload)) return error.payload;
+    if (isRecord(error) && isRecord(error.payload)) return error.payload;
     throw error;
   });
-  if (object(value) && (typeof value.error === "string" || typeof value.http_status === "number")) {
+  if (isRecord(value) && (typeof value.error === "string" || typeof value.http_status === "number")) {
     const error = string(value.error) ?? "suggestion_refused";
     if (name === "decide-engine-home-proposal" && error === "already_decided" && value.http_status === 409)
       return value;
@@ -157,7 +158,7 @@ async function answer(rpc: Rpc, name: string, args: unknown, signal?: AbortSigna
     const code = resolved ? "home_review_resolved" : error === "not_mailbox_owner" ? "email_draft_not_owner" : error;
     throw Object.assign(Error(code), { payload: { ...value, error: code } });
   }
-  if (!object(value)) throw unreadable();
+  if (!isRecord(value)) throw unreadable();
   return value;
 }
 export const openStepRefusal =
@@ -181,7 +182,7 @@ export async function readDealFilingReason(
 }
 
 export function filingReasonRefusal(error: unknown, dealId: string): FilingReasonRefusal | null {
-  const payload = object(error) && object(error.payload) ? error.payload : null;
+  const payload = isRecord(error) && isRecord(error.payload) ? error.payload : null;
   return payload?.http_status === 422 &&
     payload.error === "database_refused_the_statement" &&
     payload.rule === "proposal_filing_reason"
@@ -190,7 +191,7 @@ export function filingReasonRefusal(error: unknown, dealId: string): FilingReaso
 }
 
 export function proposalRefusal(error: unknown) {
-  const payload = object(error) && object(error.payload) ? error.payload : null;
+  const payload = isRecord(error) && isRecord(error.payload) ? error.payload : null;
   const status = payload?.http_status;
   if (payload?.error === "home_routing_changed") return "Home changed. Refresh the inbox and try again.";
   if (!payload || typeof status !== "number" || status < 400 || status >= 500) return null;
@@ -216,7 +217,7 @@ function filingChoices(value: unknown): FilingChoice[] | undefined {
   if (!Array.isArray(value)) throw unreadable();
   const choices = new Map<FilingChoice["kind"], FilingChoice>();
   for (const choice of value) {
-    if (!object(choice) || (choice.kind !== "deal" && choice.kind !== "vendor") || typeof choice.label !== "string")
+    if (!isRecord(choice) || (choice.kind !== "deal" && choice.kind !== "vendor") || typeof choice.label !== "string")
       throw unreadable();
     choices.set(choice.kind, { kind: choice.kind, label: choice.label });
   }
@@ -237,7 +238,7 @@ async function stepOwners({ read }: StepOwnerRead, signal?: AbortSignal) {
   const partners = new Map<"joe" | "dell", StepOwner>();
   if (!Array.isArray(value)) return partners;
   for (const row of value) {
-    if (!object(row) || (row.slug !== "joe" && row.slug !== "dell")) continue;
+    if (!isRecord(row) || (row.slug !== "joe" && row.slug !== "dell")) continue;
     const id = string(row.owner_party_id);
     if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
       partners.set(row.slug, { id, label: row.slug === "joe" ? "Joe" : "Dell" });
@@ -281,7 +282,7 @@ function parseProposal(value: Record<string, unknown>, { id, emailId }: Proposal
   const label = kinds.get(kind);
   if (value.proposal_id !== id || typeof value.evidence !== "string" || !label) throw unreadable();
   const change = string(value.to_phase) || string(value.to_stage);
-  const activity = object(value.source_activity) ? value.source_activity : null;
+  const activity = isRecord(value.source_activity) ? value.source_activity : null;
   const leadCandidate = value.kind === "email_lead" && activity?.id === null && !Array.isArray(value.thread);
   const thread =
     !leadCandidate && (Array.isArray(value.thread) || activity?.kind === "email") ? emailThread(value) : null;
@@ -322,7 +323,7 @@ export async function loadEngineReview(
   const draft = draftReference(item);
   const references = proposalReferences(item);
   if (!draft && !references.length) throw unreadable();
-  const completion = "completion_review" in item && object(item.completion_review) ? item.completion_review : null;
+  const completion = "completion_review" in item && isRecord(item.completion_review) ? item.completion_review : null;
   const [reply, details] = await Promise.all([
     draft && loadDraft(rpc, item.item_id, draft, signal),
     Promise.all(
@@ -373,7 +374,7 @@ function replyEvidence(value: Record<string, unknown>, id: unknown): ReplyEviden
 }
 
 export function refusedReplyEvidence(error: unknown, version: unknown): ReplyEvidence | null {
-  if (!object(error) || !object(error.payload)) return null;
+  if (!isRecord(error) || !isRecord(error.payload)) return null;
   const value = error.payload;
   if (value.error !== "draft_changed" || value.version !== version) return null;
   const evidence = replyEvidence(value, typeof value.review_body === "string" ? value.review_activity_id : null);
@@ -412,7 +413,7 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
   )
     throw unreadable();
   const attachments = value.attachments.map((row: unknown) => {
-    if (!object(row) || typeof row.document_id !== "string" || typeof row.name !== "string") throw unreadable();
+    if (!isRecord(row) || typeof row.document_id !== "string" || typeof row.name !== "string") throw unreadable();
     return { id: row.document_id, name: row.name };
   });
   const args = { proposal_id: id, base_version: version };
@@ -422,7 +423,7 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
   const schedule = deriveScheduleState(parseReplyRelease(value.release));
   const evidence =
     value.review_required === true
-      ? replyEvidence(object(value.review_block) ? value.review_block : {}, value.review_activity_id)
+      ? replyEvidence(isRecord(value.review_block) ? value.review_block : {}, value.review_activity_id)
       : null;
   const failure = string(value.failure_reason);
   const correctRecipients = !exactDelivery && status === "failed" && failure === "submission_recipients_invalid";
@@ -454,7 +455,7 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
       ? null
       : draftStatus(status, failure);
   const thread = emailThread(value);
-  const sourceActivityId = object(value.source_activity) ? string(value.source_activity.id) : null;
+  const sourceActivityId = isRecord(value.source_activity) ? string(value.source_activity.id) : null;
   return {
     kind: "reply_draft",
     reference: {
