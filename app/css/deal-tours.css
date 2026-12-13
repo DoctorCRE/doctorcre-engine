@@ -76,6 +76,10 @@
   font-weight: var(--font-weight-regular);
   line-height: var(--line-height-small);
 }
+#workspace-tours .deal-tour-stop {
+  display: inline-block;
+  max-inline-size: 100%;
+}
 #workspace-tours .deal-tour-status {
   flex: none;
   padding: 1px var(--space-2);
@@ -203,7 +207,7 @@
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button { min-inline-size: 24px; inline-size: 24px; color: var(--fg-3); }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child > button:is(:hover, :focus-visible) { color: var(--fg-1); }
   #workspace-tours .deal-tours:not(.deal-tour-plans) { row-gap: 0; }
-  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { box-sizing: border-box; block-size: 48px; min-block-size: 48px; }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { box-sizing: border-box; block-size: 47px; min-block-size: 47px; }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child time { position: static; order: 1; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions { padding-inline-end: 10.5rem; }
   #panelBody > #workspace-tours:not([hidden]):has(> #dealToursContent) {
@@ -229,11 +233,15 @@
   #workspace-tours .deal-tours:not(.deal-tour-plans) > [aria-live] { border-block-start: 1px solid var(--line-1); }
   #workspace-tours .deal-tour-list { max-inline-size: 52rem; padding-block-start: var(--space-1); border-block-start: 0; }
   #workspace-tours .deal-tour-list > li { padding-block: 4px; }
-  #workspace-tours .deal-tour-list > li > .deal-tour-open { padding: var(--space-2) 0; }
-  #workspace-tours .deal-tour-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); }
+  #workspace-tours .deal-tour-list > li > .deal-tour-open { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-3); row-gap: 4px; padding: var(--space-2) 0; }
+  #workspace-tours .deal-tour-main,
+  #workspace-tours .deal-tour-heading { display: contents; }
+  #workspace-tours .deal-tour-name { grid-column: 1; grid-row: 1; }
+  #workspace-tours .deal-tour-summary { grid-column: 1; grid-row: 2; }
+  #workspace-tours .deal-tour-meta { grid-column: 2; grid-row: 1 / -1; align-self: center; }
   #workspace-tours .deal-tour-date { min-inline-size: 3.25rem; text-align: end; }
   #workspace-tours .deal-tour-status { min-inline-size: 5.5rem; text-align: center; }
-  #workspace-tours .deal-tour-chevron { margin-inline-start: var(--space-2); }
+  #workspace-tours .deal-tour-chevron { grid-column: 3; grid-row: 1 / -1; align-self: center; margin-inline-start: 0; }
   #workspace-tours > #dealToursContent:has(> .deal-tour-plans) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
   .deal-tour-plans { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   #workspace-tours .deal-tour-plans > .deal-tours-bar { flex: none; flex-wrap: nowrap; min-height: 48px; padding-block: var(--space-1); padding-inline-start: 0; border-block-end: 1px solid var(--line-1); }

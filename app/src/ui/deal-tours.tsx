@@ -321,7 +321,36 @@ export function mountDealTours(
                                   </span>
                                 </span>
                               </span>
-                              {tour.summary && <span className="deal-tour-summary">{tour.summary}</span>}
+                              {tour.summary && (
+                                <span className="deal-tour-summary">
+                                  {(() => {
+                                    const sepIndex = tour.summary.indexOf(" · ");
+                                    if (sepIndex === -1) return tour.summary;
+                                    const prefix = tour.summary.slice(0, sepIndex + 3);
+                                    const stops = tour.summary.slice(sepIndex + 3).split(", ");
+                                    if (stops.length < 2) return tour.summary;
+                                    const seen = new Map<string, number>();
+                                    return (
+                                      <>
+                                        {prefix}
+                                        {stops.map((stop, index) => {
+                                          const count = (seen.get(stop) ?? 0) + 1;
+                                          seen.set(stop, count);
+                                          return (
+                                            <span key={`${stop}#${count}`}>
+                                              <span className="deal-tour-stop">
+                                                {stop}
+                                                {index < stops.length - 1 ? "," : ""}
+                                              </span>
+                                              {index < stops.length - 1 ? " " : ""}
+                                            </span>
+                                          );
+                                        })}
+                                      </>
+                                    );
+                                  })()}
+                                </span>
+                              )}
                             </span>
                             <span className="deal-tour-chevron" aria-hidden="true">
                               ›

@@ -184,7 +184,7 @@
   #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
     flex: 1;
-    grid-template: 48px auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
+    grid-template: 47px auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
     align-items: stretch;
     min-height: 0;
     margin: 0;
@@ -198,6 +198,7 @@
   #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) 0; color: var(--fg-3); }
   #workspace-activity:has(> .deal-activity:not([data-open])) > .workspace-tab-heading > .deal-freshness { margin-inline-start: var(--space-3); padding-inline: 0; }
   #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-self: center; justify-self: start; max-inline-size: 100%; }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar > .chip { min-height: calc(var(--touch) - 4px); }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-area: 1 / 3; align-self: center; max-inline-size: none; padding-inline: var(--space-3) var(--space-2); }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { align-self: stretch; align-content: center; padding-block: 0; border-inline-start: 1px solid var(--line-1); }
   #workspace-activity > .deal-activity:not([data-open]) > .activity-side > .activity-note { max-inline-size: 26rem; margin-inline-start: var(--space-3); padding-inline: 0; border-inline-start-color: transparent; }
@@ -272,7 +273,7 @@
   #workspace-activity .chip-bar::-webkit-scrollbar { display: none; }
   #workspace-activity .chip-bar > .chip { gap: 4px; padding-inline: 5px; font-size: var(--font-size-small); scroll-snap-align: start; }
   @media (max-width: 420px) {
-    #workspace-activity > .deal-activity > .activity-side > .chip-bar > .chip { gap: 6px; padding-inline: 20px; }
+    #workspace-activity > .deal-activity > .activity-side > .chip-bar > .chip { gap: 6px; padding-inline: 19px; }
   }
   #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 3; min-inline-size: 44px; min-block-size: 44px; justify-content: center; padding-inline: 0; }
   #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 4; }

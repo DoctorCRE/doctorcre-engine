@@ -499,14 +499,18 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .deal-plan-list :is(ul, p) { flex: none; display: flex; gap: var(--space-1); margin: 0; }
 #workspace-plan .deal-plan-list button { width: auto; min-height: 28px; padding-inline: var(--space-2); border: 1px solid var(--line-2); border-radius: var(--radius-round); white-space: nowrap; }
 #workspace-plan .deal-plan-list button span { flex: none; overflow: visible; }
-/* The corner names what the chart holds and keys its two bar styles. */
-#workspace-plan .deal-plan-count { display: grid; gap: 2px; padding-inline: 0 var(--space-2); }
+/* The corner names what the chart holds and keys its styles on two rows aligned with the date axis. */
+#workspace-plan .deal-plan-count { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 3px var(--space-2); inline-size: 100%; padding-inline: 0 var(--space-2); }
 #workspace-plan .timeline .timeline-group .timeline-label { padding-inline-start: 0; }
 #workspace-plan .timeline-group-meta:not(:has(.timeline-glyph-check)) { padding-inline-end: 18px; }
-#workspace-plan .deal-plan-corner-head { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
-#workspace-plan .deal-plan-legend { display: flex; flex-wrap: wrap; gap: 2px var(--space-2); white-space: nowrap; }
-#workspace-plan .deal-plan-chart .timeline { --head: 56px; }
+#workspace-plan .deal-plan-corner-head { display: inline-flex; align-items: center; order: 0; margin-inline-end: var(--space-1); white-space: nowrap; }
+#workspace-plan .deal-plan-legend { display: contents; }
+#workspace-plan .deal-plan-legend > span { display: inline-flex; align-items: center; order: 3; white-space: nowrap; }
+#workspace-plan .deal-plan-legend > [data-key="soon"] { order: 1; }
+#workspace-plan .deal-plan-legend > [data-key="late"] { order: 2; margin-inline-end: 64px; }
+#workspace-plan .deal-plan-chart .timeline { --head: 52px; }
 #workspace-plan .deal-plan-legend > span::before { width: 14px; margin-right: 4px; }
+#workspace-plan .deal-plan-legend > span:first-child::before { background: color-mix(in oklab, var(--fg-2) 28%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--fg-2); }
 #workspace-plan .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 5px; border-radius: 0; }
 #workspace-plan .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
 #workspace-plan > .deal-plan > .deal-plan-chart { grid-area: 1 / 1; border-radius: 0; }

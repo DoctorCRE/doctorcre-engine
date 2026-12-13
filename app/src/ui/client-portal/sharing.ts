@@ -166,8 +166,12 @@ function itemRow(
 ) {
   const baseLabel = `${kindLabels[item.kind] ?? "Item"}: ${item.label}`;
   const labelNodes = item.due
-    ? [baseLabel, " ", el("span", { class: "deal-client-portal-date-suffix" }, `· ${item.due}`)]
-    : [baseLabel];
+    ? [
+        el("span", { class: "deal-client-portal-item-name" }, baseLabel),
+        " ",
+        el("span", { class: "deal-client-portal-date-suffix" }, `· ${item.due}`),
+      ]
+    : [el("span", { class: "deal-client-portal-item-name" }, baseLabel)];
   const href = sharedFileHref(deal, item.kind, item.subject);
   if (release)
     return el(
