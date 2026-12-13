@@ -1097,11 +1097,36 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     if (selected && detail.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [selected, detail.state]);
 
-  // A revision opened from a link centers its row in the list beside it so surrounding rows remain visible.
+  // A revision opened from a link centers its row on a whole-row boundary below sticky headers.
   const openId = selected && revisionId(selected);
   useEffect(() => {
-    if (!phone && openId && list.state === "ready")
-      rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "center" });
+    if (phone || !openId || list.state !== "ready") return;
+    const scroller = rows.current;
+    const row = scroller?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!scroller || !row) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const crumbs = scroller.querySelector<HTMLElement>(".knowledge-crumbs");
+    const groupHeading = row.closest(".knowledge-group")?.querySelector<HTMLElement>(".knowledge-group-heading");
+    const stickyHeight = (crumbs?.offsetHeight ?? 0) + (groupHeading?.offsetHeight ?? 0);
+    const rowTop = rowRect.top - scrollerRect.top + scroller.scrollTop;
+    const visible = Math.max(0, scroller.clientHeight - stickyHeight);
+    const ideal = Math.max(0, rowTop - stickyHeight - (visible - row.offsetHeight) / 2);
+    const minScroll = Math.max(0, rowTop + row.offsetHeight - scroller.clientHeight);
+    const maxScroll = Math.max(0, rowTop - stickyHeight);
+    let snapped = Math.min(Math.max(ideal, minScroll), maxScroll);
+    let bestDist = Infinity;
+    for (const item of scroller.querySelectorAll<HTMLElement>(".knowledge-list > li")) {
+      const top = item.getBoundingClientRect().top - scrollerRect.top + scroller.scrollTop;
+      const candidate = Math.max(0, top - stickyHeight);
+      if (candidate < minScroll || candidate > maxScroll) continue;
+      const dist = Math.abs(candidate - ideal);
+      if (dist < bestDist) {
+        bestDist = dist;
+        snapped = candidate;
+      }
+    }
+    scroller.scrollTop = Math.round(snapped);
   }, [phone, openId, list.state]);
 
   // Closing a revision returns focus to its row.
