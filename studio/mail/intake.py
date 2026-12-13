@@ -6,6 +6,7 @@ from html import unescape
 import io
 from itertools import islice
 import json
+from os.path import splitext
 import re
 import subprocess
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -31,6 +32,14 @@ PAYMENT_RECEIPT_LABEL = re.compile(
 
 def message_id(mail):
     return (mail.get("message_id") or "").strip().strip("<>")
+
+
+def attachment_display_name(filename: str) -> str:
+    original = filename.strip()
+    stem, extension = splitext(original)
+    stem = re.sub(r"\s+-\s*|-\s+", " - ", stem.replace("_", " "))
+    stem = " ".join(re.sub(r"\.{2,}", ".", stem).split())
+    return stem + extension if stem else original
 
 
 def full_text(mail):
@@ -493,7 +502,7 @@ class Intake:
             self.files[ident] = {"sent": mail["sent_unix"], "content_type": "application/pdf" if is_pdf else None,
                                  "request": {
                                      "idempotency_key": self.identity("attachment", mid, attachment_key, digest),
-                                     "sha256": digest, "name": attachment["name"], "kind": "other",
+                                     "sha256": digest, "name": attachment_display_name(attachment["name"]), "kind": "other",
                                      "message_id": mid, "attachment_key": attachment_key, "bytes": len(data),
                                  }}
             self.save()

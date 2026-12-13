@@ -9,15 +9,18 @@
 CREATE VIEW commission_split AS (
  WITH closed AS (
          SELECT d.id AS deal_id,
-            row_number() OVER (PARTITION BY d.owner_user_id ORDER BY last.happened_at, d.id) AS number
-           FROM (deal d
-             CROSS JOIN LATERAL ( SELECT deal_phase_change.phase,
-                    deal_phase_change.happened_at
+            row_number() OVER (PARTITION BY d.owner_user_id ORDER BY closure.happened_at, d.id) AS number
+           FROM ((deal d
+             LEFT JOIN LATERAL ( SELECT deal_phase_change.happened_at
                    FROM deal_phase_change
-                  WHERE (deal_phase_change.deal_id = d.id)
+                  WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase <> 'closed'::text))
                   ORDER BY deal_phase_change.happened_at DESC
-                 LIMIT 1) last)
-          WHERE (last.phase = 'closed'::text)
+                 LIMIT 1) last_nonclosed ON (true))
+             CROSS JOIN LATERAL ( SELECT deal_phase_change.happened_at
+                   FROM deal_phase_change
+                  WHERE ((deal_phase_change.deal_id = d.id) AND (deal_phase_change.phase = 'closed'::text) AND ((last_nonclosed.happened_at IS NULL) OR (deal_phase_change.happened_at > last_nonclosed.happened_at)))
+                  ORDER BY deal_phase_change.happened_at
+                 LIMIT 1) closure)
         ), users AS (
          SELECT m_1.deal_id,
             d.owner_user_id,

@@ -1,6 +1,7 @@
 # Native Mac call companion
 
 The recorder owns consent, audio, transcription, and extraction. The native companion claims the recording, files its extracted report through the [Engine capture contract](../../docs/new-database.md#native-deal-call-capture), and checks approval before creating an Outlook draft.
+Before Start, confirm that every participant agreed to recording and a recap. The companion records that confirmation for the returned session only. Uploading candidates and filing the report require confirmation. A legacy recording without it stays local. Use manual notes for permitted follow-up. Update the App, companion and Engine together.
 
 At cutover, run `python3 companion.py <recordings-dir>` on the recorder's Mac. It binds to `127.0.0.1:4682` and accepts the App origins listed in `companion.py`. Point `--recorder-port` at the local recorder control listener on a separate loopback port. The companion sends only state, start, and stop requests to that listener. Configure the local extraction process to stop after writing its report, and disable the legacy capture publisher for the recordings handed to this companion.
 

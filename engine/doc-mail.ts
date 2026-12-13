@@ -70,7 +70,49 @@ export async function readDocMailPriorities(
 	db: Transaction<DB>,
 	userId: string,
 ) {
-	const items = await readDocPriorityReviews(db, userId);
+	const items: Omit<
+		Awaited<ReturnType<typeof readDocPriorityReviews>>[number],
+		"home_group"
+	>[] = await readDocPriorityReviews(db, userId);
+	// Only authorized, unfiled or ambiguous mail lacks a deal Home reminder.
+	// Recheck the mailbox at read time and stop after a partner prepares a reply.
+	if (items.length < 10) {
+		const { rows } = await sql<{
+			review_activity_id: string;
+			review_happened_at: string;
+			subject: string;
+			sender: string;
+		}>`
+			select e.activity_id as review_activity_id, a.happened_at as review_happened_at,
+				coalesce(nullif(btrim(e.subject), ''), 'No subject') as subject, ${senderLabel("e")} as sender
+			from email_mailbox mailbox join email e using (activity_id)
+			join activity a on a.id = e.activity_id
+			where mailbox.user_id = ${userId}::uuid and mailbox.user_id = knowledge_partner()
+				and exists (
+					select from save_receipt r where r.verb in ('reply-draft', 'proposal-store')
+						and r.created_at >= now() - interval '7 days'
+						and r.answer ->> 'status' = 'review_in_doc'
+						and r.answer ->> 'review_owner' = mailbox.user_id::text
+						and r.answer ->> 'review_email' = mailbox.activity_id::text
+				) and not exists (select from reply_draft d
+					where d.email_activity_id = e.activity_id and d.owner_user_id = mailbox.user_id)
+			order by a.happened_at desc, e.activity_id limit 10
+		`.execute(db);
+		for (const row of rows) {
+			if (items.length >= 10) break;
+			if (
+				!items.some(
+					(item) => item.review_activity_id === row.review_activity_id,
+				)
+			)
+				items.push({
+					...row,
+					item_id: "",
+					suggestion: "Review email with Doc",
+					due_on: null,
+				});
+		}
+	}
 	return items.map(
 		({
 			item_id,

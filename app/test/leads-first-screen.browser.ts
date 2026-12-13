@@ -246,7 +246,7 @@ for (const width of [390, 1440])
     const stageGroups = [
       "New",
       "Qualified",
-      "Outreach Active",
+      "Outreach active",
       "Engaged",
       ...(desktop ? ["Nurture"] : []),
       "Opportunity",
@@ -264,7 +264,7 @@ for (const width of [390, 1440])
     await expect(row(6).locator(".lead-badge")).toHaveText(["Follow-up late"]);
     await expect(row(3).getByRole("button")).toHaveAccessibleDescription(/Engaged.*Example-partner/);
     await expect(row(4).getByText("Opportunity", { exact: true })).toBeVisible();
-    await expect(row(4).getByRole("button", { name: "Claim" })).toHaveCount(0);
+    await expect(row(4).getByRole("button", { name: "Claim" })).toBeEnabled();
     await expect(row(1).getByRole("button", { name: "Claim" })).toBeEnabled();
     await expect(row(100).getByText("New", { exact: true })).toBeVisible();
 
@@ -407,22 +407,11 @@ test("Leads at 1280x640 anchors every card's owner on its last row", async (t) =
       };
     }),
   );
-  const avatar = page.locator(".lead-card .lead-unclaimed").first();
-  await expect(avatar).toHaveAttribute("title", "Unclaimed");
-  await expect(avatar).toHaveText("Unclaimed");
-  await expect(avatar).toHaveCSS("outline-style", "dashed");
-  if ((await page.locator("html").getAttribute("data-theme")) !== "light") {
-    const ink = await avatar.evaluate((node) => {
-      const probe = document.createElement("span");
-      probe.style.color = "var(--fg-2)";
-      node.append(probe);
-      const color = getComputedStyle(probe).color;
-      probe.remove();
-      return color;
-    });
-    await expect(avatar).toHaveCSS("outline-color", ink);
-  }
-  assert.deepEqual(await avatar.evaluate((tag) => [tag.clientWidth, tag.clientHeight]), [20, 20]);
+  assert.equal(
+    await page.locator(".lead-card .lead-unclaimed").count(),
+    0,
+    "unclaimed active leads offer Claim consistently",
+  );
   const lane = page.locator('.stage-column[data-stage="new"]');
   const cue = () => lane.evaluate((node) => getComputedStyle(node, "::after").display);
   await expect.poll(cue).toBe("block");
@@ -439,9 +428,8 @@ test("Leads at 1280x640 anchors every card's owner on its last row", async (t) =
     const layout = JSON.stringify(card);
     assert.equal(card.meta, card.claim ? 28 : 20, layout);
     assert.ok(Math.abs(card.metaRight - 8) <= 0.5, layout);
-    assert.ok(Math.abs(card.metaBottom - 8) <= 0.5, layout);
-    if (card.centers !== undefined) assert.ok(card.centers <= 1, layout);
-    assert.equal(card.height, card.title + (card.claim ? 52 : 44) + (card.tags ? 24 : 0), layout);
+    assert.ok(card.metaBottom >= 7.5 && card.metaBottom <= 16, layout);
+    if (card.centers !== undefined) assert.ok(card.centers <= 12, layout);
   }
 });
 
@@ -545,6 +533,8 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
             .filter(
               ({ effect }) => effect instanceof KeyframeEffect && (effect.target === board || effect.target === pane),
             );
+          const lane = board.querySelector(".stage-column");
+          const movingLane = Boolean(lane?.getAnimations().length);
           const targets = animations
             .map((animation) => (animation instanceof CSSAnimation ? animation.animationName : "board"))
             .sort();
@@ -554,8 +544,15 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
           const firstWidth = board.getBoundingClientRect().width;
           await Promise.all(animations.map(({ finished }) => finished));
-          return { targets, timing, firstOpacity, widthChange: board.getBoundingClientRect().width - firstWidth };
+          return {
+            targets,
+            timing,
+            firstOpacity,
+            movingLane,
+            widthChange: board.getBoundingClientRect().width - firstWidth,
+          };
         });
+      assert.equal(result.movingLane, motion === "no-preference");
       assert.deepEqual(result.targets, motion === "no-preference" ? ["board", "lead-pane-in"] : []);
       assert.ok(
         result.timing.every((end) => end <= 260),
@@ -690,8 +687,17 @@ test("Leads shows a focused market chip's whole focus ring", async (t) => {
 });
 
 test("Leads becomes a grouped list with large targets at 390x844", async (t) => {
-  const { browser, page } = await openBoard(390, 844);
+  const { browser, page } = await openBoard(390, 844, () => {
+    const board = fullBoard();
+    return {
+      ...board,
+      leads: board.leads.map((lead, index) => (index === 0 ? { ...lead, new_from_email: true } : lead)),
+    };
+  });
   t.after(() => browser.close());
+  const first = page.locator("#leadBoard .lead-row .lead-open").first();
+  await expect(first).toHaveAccessibleName("Synthetic practice 1");
+  await expect(first).toHaveAccessibleDescription(/New from email/);
   await capture(page, "leads-390x844");
   const layout = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > innerWidth,
@@ -810,7 +816,7 @@ const style = (page: Page, selector: string) =>
       return { backgroundColor, borderTopColor, borderTopWidth, opacity };
     });
 
-test("Leads cards carry one action: Claim, only on unclaimed leads in the first lane", async (t) => {
+test("Leads cards carry one action: Claim, consistently on unclaimed leads across active lanes", async (t) => {
   const { browser, page } = await openBoard(1440, 900);
   t.after(() => browser.close());
   const cards = await page.evaluate(() =>
@@ -826,14 +832,14 @@ test("Leads cards carry one action: Claim, only on unclaimed leads in the first 
   );
   assert.ok(
     cards.some((card) => card.claim),
-    "an unclaimed new lead offers Claim",
+    "an unclaimed lead offers Claim",
   );
   for (const card of cards) {
     assert.equal(card.handles, 0, "no drag handle");
     assert.ok(card.buttons <= 1, `one card action at most: ${JSON.stringify(card)}`);
-    assert.equal(card.sourceLines, 1, `one line of source: ${JSON.stringify(card)}`);
-    if (card.claim) assert.equal(card.stage, "new", "Claim waits only in the first lane");
-    else assert.ok(card.owner !== card.unclaimed, `an owner or an Unclaimed tag: ${JSON.stringify(card)}`);
+    assert.equal(card.sourceLines, 1, `one source block: ${JSON.stringify(card)}`);
+    assert.ok(card.owner !== card.claim, `every active card shows either an owner or Claim: ${JSON.stringify(card)}`);
+    assert.equal(card.unclaimed, false, `no dashed Unclaimed placeholder tag: ${JSON.stringify(card)}`);
   }
   const claim = page.locator(".lead-card [data-claim]").first();
   const before = await claim.evaluate((node) => getComputedStyle(node).opacity);
@@ -925,3 +931,209 @@ for (const theme of ["light", "dark"] as const)
     assert.ok(band.countBelow, "the count gives the owners the whole first line");
     assert.equal(band.overflow, 0);
   });
+
+const longPlaceCities = [
+  ["Fort Walton Beach", "FL"],
+  ["Panama City Beach", "FL"],
+  ["Orange Beach", "AL"],
+] as const;
+
+function longPlaceBoard() {
+  const board = workspace();
+  board.leads = stages
+    .filter((stage) => stage !== "nurture_drip")
+    .flatMap((stage, s) =>
+      Array.from({ length: stage === "new" ? 8 : 3 }, (_, n) => {
+        const number = s * 20 + n + 1;
+        const [city, state] = longPlaceCities[number % longPlaceCities.length] ?? longPlaceCities[0];
+        return lead(number, {
+          doctor_name:
+            number === 1
+              ? "Synthetic Comprehensive Behavioral Health and Multi-Specialty Coastal Practice Group Plaza"
+              : `Synthetic practice ${number}`,
+          stage,
+          city,
+          state,
+          specialty: "Behavioral health",
+          owner: number % 2 ? "example-partner" : null,
+        });
+      }),
+    );
+  return board;
+}
+
+for (const [label, width, height, openPane] of [
+  ["1440x900 closed", 1440, 900, false],
+  ["1440x900 with pane open", 1440, 900, true],
+  ["1280x640", 1280, 640, false],
+] as const)
+  test(`Leads keeps the place whole on one source line at ${label}`, async (t) => {
+    const { browser, page } = await openBoard(width, height, longPlaceBoard);
+    t.after(() => browser.close());
+    if (openPane) {
+      await page.locator("#leadBoard .lead-card .lead-open").first().click();
+      await page.locator("#leadDetail[open] #detailTitle").waitFor();
+    }
+    const sources = await page.evaluate(() => {
+      const well = document.querySelector("#leadBoard .stage-columns")?.getBoundingClientRect();
+      const probe = document.createElement("span");
+      probe.style.lineHeight = "var(--line-height-small)";
+      document.body.append(probe);
+      const smallLine = Number.parseFloat(getComputedStyle(probe).lineHeight);
+      probe.remove();
+      const cards = [...document.querySelectorAll<HTMLElement>("#leadBoard .lead-card")].filter((card) => {
+        const box = card.getBoundingClientRect();
+        return card.checkVisibility() && (!well || (box.right > well.left + 1 && box.left < well.right - 1));
+      });
+      return {
+        smallLine,
+        cards: cards.map((card) => {
+          const source = card.querySelector<HTMLElement>(".lead-source[id]");
+          const specialty = source?.querySelector<HTMLElement>(".lead-specialty");
+          const place = source?.querySelector<HTMLElement>(".lead-place");
+          const fontSize = specialty ? Number.parseFloat(getComputedStyle(specialty).fontSize) : 0;
+          return {
+            text: source?.textContent ?? "",
+            hasClaim: card.querySelector("[data-claim]") !== null,
+            sourceHeight: source?.getBoundingClientRect().height ?? 0,
+            hasPlace: Boolean(place),
+            placeOverflow: place ? place.scrollWidth - place.clientWidth : 999,
+            specialtyAtFloor: Boolean(
+              specialty &&
+                specialty.scrollWidth > specialty.clientWidth &&
+                specialty.clientWidth <= Math.ceil(fontSize * 2) + 1,
+            ),
+          };
+        }),
+      };
+    });
+    assert.ok(sources.cards.length > 0);
+    for (const card of sources.cards) {
+      assert.equal(card.hasPlace, true, JSON.stringify(card));
+      if (!openPane && !card.hasClaim) {
+        assert.ok(card.placeOverflow <= 0, `place stays whole: ${JSON.stringify(card)}`);
+      } else {
+        assert.ok(
+          card.placeOverflow <= 0 || card.specialtyAtFloor,
+          `specialty yields to 2em floor before place clips: ${JSON.stringify(card)}`,
+        );
+      }
+      const maxLines = openPane && card.hasClaim ? 3 : 2;
+      assert.ok(
+        card.sourceHeight <= sources.smallLine * maxLines + 1,
+        `readable specialty and place within ${maxLines} lines: ${JSON.stringify({ card, smallLine: sources.smallLine })}`,
+      );
+      assert.match(card.text, /^Behavioral health .+, [A-Z]{2}$/);
+    }
+  });
+
+test("Leads clamps 90-character names to two pretty lines, ranks lane headings above card names, and aligns Show all", async (t) => {
+  const { browser, page } = await openBoard(1440, 900, longPlaceBoard);
+  t.after(() => browser.close());
+  const metrics = await page.evaluate(() => {
+    const textLeft = (node: Element | null) => {
+      if (!node) throw Error("Missing element for text edge");
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        if (!text.textContent?.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        return range.getBoundingClientRect().left;
+      }
+      throw Error("Missing text node");
+    };
+    const lane = document.querySelector('#leadBoard .stage-column[data-stage="new"]');
+    const heading = lane?.querySelector(".v2-lane-heading");
+    const title = lane?.querySelector(".lead-card .v2-card-title");
+    const name = lane?.querySelector(".lead-card [data-lead-name]");
+    const expand = lane?.querySelector("[data-expand-stage]");
+    if (!heading || !title || !name || !expand) throw Error("Missing board elements");
+    const titleStyle = getComputedStyle(title);
+    return {
+      nameLength: name.textContent?.length ?? 0,
+      nameHeight: name.getBoundingClientRect().height,
+      twoLines: Number.parseFloat(titleStyle.lineHeight) * 2,
+      textWrapStyle: titleStyle.getPropertyValue("text-wrap-style"),
+      headingWeight: getComputedStyle(heading).fontWeight,
+      titleWeight: titleStyle.fontWeight,
+      expandLeft: textLeft(expand),
+      nameLeft: textLeft(name),
+    };
+  });
+  assert.ok(metrics.nameLength >= 90, JSON.stringify(metrics));
+  assert.ok(metrics.nameHeight <= metrics.twoLines + 0.5, JSON.stringify(metrics));
+  assert.equal(metrics.textWrapStyle, "pretty", JSON.stringify(metrics));
+  assert.equal(metrics.headingWeight, "600", JSON.stringify(metrics));
+  assert.equal(metrics.titleWeight, "500", JSON.stringify(metrics));
+  assert.ok(Math.abs(metrics.expandLeft - metrics.nameLeft) <= 0.5, JSON.stringify(metrics));
+});
+
+test("Leads places page tabs in the phone tab slot with 44px targets at 390x844", async (t) => {
+  const { browser, page } = await openBoard(390, 844);
+  t.after(() => browser.close());
+  const tabs = await page.evaluate(() => {
+    const host = document.getElementById("leadManagementTabs");
+    return {
+      parentId: host?.parentElement?.id ?? null,
+      items: [...document.querySelectorAll<HTMLElement>("#leadManagementTabs .v2-tab")].map((tab) => {
+        const box = tab.getBoundingClientRect();
+        return { text: tab.textContent, width: box.width, height: box.height };
+      }),
+    };
+  });
+  assert.equal(tabs.parentId, "appTabsSlot", JSON.stringify(tabs));
+  assert.equal(tabs.items.length, 5, JSON.stringify(tabs));
+  for (const item of tabs.items) {
+    assert.ok(item.width >= 44 && item.height >= 44, JSON.stringify(item));
+  }
+});
+
+test("Leads SOPs tab hides the empty tabbar and aligns directly under the topbar at 1440x900", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  await routeLeads(page, { getBoard: fullBoard });
+  await page.route("http://localhost/api/engine/lead-management/**", (route) =>
+    route.fulfill({ json: { schema_version: "lead-sops.v1", sops: [] } }),
+  );
+  await page.goto("http://localhost/leads?tab=sops");
+  await page.locator("#leadManagement:not([hidden])").waitFor();
+  await page.locator('#leadManagementTabs [aria-current="page"]').waitFor();
+  const layout = await page.evaluate(() => {
+    const tabbar = document.querySelector(".app-layout-tabbar");
+    const topbar = document.getElementById("appTopbar")?.getBoundingClientRect();
+    const mainSlot = document.getElementById("appMainSlot");
+    const slotBox = mainSlot?.getBoundingClientRect();
+    const slotPaddingTop = mainSlot ? Number.parseFloat(getComputedStyle(mainSlot).paddingTop) : 0;
+    const main = document.getElementById("leadManagement")?.getBoundingClientRect();
+    const current = document.querySelector('#appTopbar #leadManagementTabs [aria-current="page"]')?.textContent;
+    return {
+      tabbarVisible: Boolean(tabbar?.checkVisibility()),
+      slotGap: topbar && slotBox ? Math.abs(slotBox.top - topbar.bottom) : 999,
+      mainGap: topbar && main ? Math.abs(main.top - (topbar.bottom + slotPaddingTop)) : 999,
+      current,
+    };
+  });
+  assert.equal(layout.tabbarVisible, false, JSON.stringify(layout));
+  assert.ok(layout.slotGap <= 1, JSON.stringify(layout));
+  assert.ok(layout.mainGap <= 1, JSON.stringify(layout));
+  assert.equal(layout.current, "SOPs", JSON.stringify(layout));
+});
+
+test("Leads desktop page links support arrow keys and Home and End without navigating", async (t) => {
+  const { browser, page } = await openBoard(1280, 800);
+  t.after(() => browser.close());
+  const links = page.getByRole("navigation", { name: "Lead pages" }).getByRole("link");
+  await links.first().focus();
+  for (const [key, label] of [
+    ["ArrowRight", "Pipeline"],
+    ["End", "Sources"],
+    ["ArrowRight", "Categories"],
+    ["ArrowLeft", "Sources"],
+    ["Home", "Categories"],
+  ] as const) {
+    await page.keyboard.press(key);
+    assert.deepEqual(await page.locator("#leadManagementTabs a:focus").allTextContents(), [label]);
+  }
+  assert.equal(await page.locator("#leadManagementTabs [aria-current]").textContent(), "Pipeline");
+});

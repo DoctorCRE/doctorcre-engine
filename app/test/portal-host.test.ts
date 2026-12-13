@@ -443,3 +443,64 @@ test("the partner Deals document permits a top-level form to the exact portal or
   assert.equal(response.headers.get("referrer-policy"), "strict-origin");
   assert.equal(calls.portal.length, 0);
 });
+
+test("deal navigation works from the single-deal landing and stays in the selected scope on every page", async () => {
+  const { env } = environment();
+  // PostgreSQL identifiers on imported deals need not have RFC version or variant bits.
+  const id = "00000000-0000-c000-d000-0000000000d1";
+  const deal = { id, name: "Example <Clinic>", has_website: true };
+  const sections = ["", "/documents", "/properties", "/tours", "/website", "/messages"];
+  for (const preview of [true, false]) {
+    const prefix = preview ? "/preview" : "";
+    const base = `${prefix}/deals/${id}`;
+    for (const suffix of sections) {
+      env.CLIENT_PORTAL.fetch = async () =>
+        Response.json({
+          viewer: { name: "Example", preview, app_origin: partner, deals: [deal] },
+          deal: suffix === "" || suffix === "/messages" ? deal : id,
+          preview,
+          writable: !preview,
+          csrf: preview ? null : "proof",
+          deal_id: id,
+          release_id: id,
+          properties: [],
+          documents: [],
+          requests: [],
+          tours: [],
+          messages: [],
+        });
+      const response = await handleDoctorcreRequest(
+        request(suffix ? base + suffix : prefix || "/", { headers: { accept: "text/html" } }),
+        env,
+      );
+      const { window } = new JSDOM(await response.text());
+      try {
+        const { document } = window;
+        const nav = document.querySelector('nav[aria-label="Deal sections"]');
+        assert.ok(nav, suffix);
+        for (const target of sections) assert.ok(nav.querySelector(`a[href="${base}${target}"]`), target);
+        assert.equal(nav.querySelector('[aria-current="page"]')?.getAttribute("href"), base + suffix);
+        assert.equal(document.querySelectorAll("h1").length, 1);
+        assert.doesNotMatch(document.querySelector("h1")?.textContent ?? "", /isn’t available/);
+        assert.equal(document.querySelectorAll(".portal-preview-banner").length, Number(preview));
+        assert.equal(document.querySelectorAll("clinic").length, 0);
+        if (preview) assert.equal(document.querySelectorAll('[href^="/deals"], [action^="/deals"]').length, 0);
+      } finally {
+        window.close();
+      }
+    }
+  }
+});
+
+test("an expired preview shows a way back without entering a client session", async () => {
+  const { env } = environment();
+  env.CLIENT_PORTAL.fetch = async () => Response.json({ error: "link_expired" }, { status: 410 });
+  const response = await handleDoctorcreRequest(
+    request("/preview/exchange", { method: "POST", headers: { accept: "text/html" } }),
+    env,
+  );
+  const html = await response.text();
+  assert.equal(response.status, 410);
+  assert.match(html, /Open a new preview from the deal/);
+  assert.doesNotMatch(html, /link_expired|href="\/"|href="\/sign-in"/);
+});

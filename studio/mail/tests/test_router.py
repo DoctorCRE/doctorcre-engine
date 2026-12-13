@@ -59,6 +59,30 @@ class AdmissionTests(unittest.TestCase):
     def test_owned_deal_addressed_to_the_partner_earns_a_step_and_reply(self):
         self.assertEqual(kinds(writes(email(deal=DEAL), owned())), ["next_step", "reply-drafts"])
 
+    def test_ambiguous_mail_keeps_evidence_work_but_never_proposes_an_action(self):
+        mail = {**email(), "several_deals": True}
+        self.assertEqual(writes(mail, owned()), [])
+
+    def test_confirm_filing_before_checking_guidance_even_if_the_model_returned_a_reply_first(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        mail = {**email(), "mailbox_user": CONFIG.owner}
+        for reply in (Reply(200, {"about": [{"deal_id": DEAL}]}), Reply(409)):
+            door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())},
+                             ABOUT_PATH: lambda _: reply, "/jobs/reply-drafts": {}})
+            self.assertTrue(route(CONFIG, {}, lambda: None, door,
+                                  lambda *_: {"proposals": [REPLY_ROW, FILE_ROW]}, NOW))
+            expected = [queue, ABOUT_PATH] + (["/jobs/reply-drafts"] if reply.ok else [])
+            self.assertEqual([path for _, path, _ in door.calls], expected)
+
+    def test_retry_on_a_changed_email_does_not_post_obsolete_drafts_or_steps(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        mail = {**email(deal=DEAL), "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+        state = {"studio_pending": {DRAFT: writes(mail, owned())}}
+        mail["body"] = "This request has been withdrawn."
+        door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())}})
+        self.assertTrue(route(CONFIG, state, lambda: None, door, self.fail, NOW))
+        self.assertEqual([path for _, path, _ in door.calls], [queue])
+
     def test_copied_partner_on_a_broadcast_gets_neither_step_nor_reply(self):
         for mail in (email(to=("agent@outside.test", "other@outside.test"), cc=(ACCOUNT,), deal=DEAL),
                      email(to=(PARTNER,), cc=(ACCOUNT,), deal=DEAL),

@@ -537,7 +537,7 @@ async function storeJobDraft(activity_id: string) {
 				evidence: "When can you meet?",
 			}),
 		},
-		{ DATABASE_WRITER: { connectionString } },
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
 	);
 	const body = await response.json<{ draft_id: string }>();
 	assert.ok(response.ok, JSON.stringify(body));

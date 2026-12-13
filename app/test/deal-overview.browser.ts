@@ -526,12 +526,14 @@ for (const [width, height] of laptops)
       const past = page.getByRole("region", { name: "Past tours" });
       await past.getByRole("heading", { name: "November 20, 2026", exact: true }).waitFor();
       await page.screenshot({ path: `${shots}/tours-${plans.length}-planned-${width}.png` });
-      assert.deepEqual(await past.getByRole("listitem").allTextContents(), [
-        "November 20, 2026Example Plaza, 100 Example Way200 Sample Road",
+      assert.deepEqual(await past.locator("ol").getByRole("listitem").allTextContents(), [
         "Example Plaza, 100 Example Way",
         "200 Sample Road",
       ]);
-      assert.equal(await past.getByRole("button").count(), 0, "past tours are read-only");
+      const buttons = past.getByRole("button");
+      const debrief = /^Tour debrief$/;
+      assert.equal(await buttons.filter({ hasText: debrief }).count(), 1);
+      assert.equal(await buttons.filter({ hasNotText: debrief }).count(), 0, "past tours are read-only");
       // The planned pane names its own emptiness beside the past tours.
       assert.equal(await page.getByText("No planned tours.").count(), plans.length ? 0 : 1);
       const plan = await box(page.getByRole("button", { name: "Plan tour" }));

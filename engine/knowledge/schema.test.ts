@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { checklistOf, checklistType } from "../deals/checklist.ts";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { approveOnSharedMail, copyTest, readSchema } from "../test-copy.ts";
 import { blockedBy } from "../test-lock.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -1252,7 +1252,9 @@ test("mailbox evidence is visible to its partner and refused on a job draft", ()
 			[item, activity],
 		);
 		await decide(actor, item, 1, "draft", "proposed");
-		await decide(actor, item, 1, "proposed", "approved", CHECKED);
+		await approveOnSharedMail(db, activity, () =>
+			decide(actor, item, 1, "proposed", "approved", CHECKED),
+		);
 		const teammate = await as(DELL, "engine_reader");
 		try {
 			assert.equal((await current(actor, item)).length, 1);
@@ -2704,13 +2706,8 @@ test("BK-3: live_knowledge_revision supersession, lesson reference RLS, and shar
 				[mailBackedRule],
 			);
 			await decide(joeActor, mailBackedRule, 1, "draft", "proposed");
-			await decide(
-				joeActor,
-				mailBackedRule,
-				1,
-				"proposed",
-				"approved",
-				CHECKED,
+			await approveOnSharedMail(db, joeOnlyEmail, () =>
+				decide(joeActor, mailBackedRule, 1, "proposed", "approved", CHECKED),
 			);
 
 			const { rows: lessonSrcRows } = await joeActor.query<{ id: string }>(

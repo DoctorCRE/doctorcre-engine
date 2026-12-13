@@ -1619,7 +1619,7 @@ test("B3 Deal Activity keeps the chosen filter in view when an item opens and cl
     const chosen = document.querySelector('#workspace-activity .chip[aria-pressed="true"]');
     const box = chosen?.getBoundingClientRect();
     return {
-      chosen: chosen?.textContent?.trim() ?? null,
+      chosen: chosen?.firstChild?.textContent?.trim() ?? null,
       inside: Boolean(bar && box && box.left >= bar.left - 1 && box.right <= bar.right + 1),
     };
   });

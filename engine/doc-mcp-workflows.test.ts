@@ -9,7 +9,7 @@ import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readDocFiling } from "./doc-mail.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import { readSchema } from "./test-copy.ts";
+import { approveOnSharedMail, readSchema } from "./test-copy.ts";
 import {
 	claim,
 	cleanup,
@@ -387,10 +387,9 @@ test("an exact-email topic surfaces only accessible approved playbooks and asks 
 	const { credential } = await issue(owner);
 	const first = await knowledgeRevision({ title: "Example alpha" });
 	const second = await knowledgeRevision({ title: "Example beta" });
-	const hidden = await knowledgeRevision({
-		title: "Hidden source",
-		activity: foreignMail,
-	});
+	const hidden = await approveOnSharedMail(db, foreignMail, () =>
+		knowledgeRevision({ title: "Hidden source", activity: foreignMail }),
+	);
 	await knowledgeRevision({ title: "Unapproved choice", approved: false });
 	await knowledgeRevision({ title: "Other topic", topic: "deal_follow_up" });
 	const request = send(credential, await claim(owner));
@@ -1557,7 +1556,9 @@ test("filing resolves the exact pending review and previews the selected open de
 
 test("knowledge search records delivered cards while the exact read creates the citation and version pin", async () => {
 	const title = "Synthetic continuity reference";
-	const item = await knowledgeRevision({ title, activity: mail });
+	const item = await approveOnSharedMail(db, mail, () =>
+		knowledgeRevision({ title, activity: mail }),
+	);
 	const { credential } = await issue(owner);
 	const id = await claim(owner);
 	await db.query(
@@ -1712,9 +1713,21 @@ test("a deal email skill drafts from a company template and hands the draft to t
 	const input = { template_key: "testimonial_request" };
 	await tool(request, "draft_from_template", input, true);
 	await tool(request, "read", { source: `deal:${deal}` });
+	const filing = (
+		key: string,
+		version: number,
+		supersedes: string,
+	) => `begin; set local engine.job = 'old_system';
+		insert into document_kind values ('representation_agreement', 'Representation agreement') on conflict do nothing;
+		insert into document (deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${deal}', 'Example agreement.pdf', 'deal_documents', 'example/${key}', 'application/pdf',
+			repeat('a', 64), 10, 'representation_agreement', ${version}, ${supersedes});
+		commit;`;
+	await db.query(filing("sent", 1, "null"));
 	const drafted = await tool(request, "draft_from_template", input);
 	assert.partialDeepStrictEqual(drafted, {
 		status: "drafted",
+		agreement: { status: "sent" },
 		subject: "Example thanks for Example Cedar Lease",
 		body: "Hi Example, example closing words on [[FILL: Closing date]].",
 		unfilled: [{ kind: "fill", field: "body", label: "Closing date" }],
@@ -1737,6 +1750,33 @@ test("a deal email skill drafts from a company template and hands the draft to t
 				label: "Example Cedar Lease",
 				href: `/deals?deal=${deal}`,
 			},
+		},
+	);
+	const { rows } = await db.query<{ id: string }>(
+		"select id from document where deal_id = $1 and kind = 'representation_agreement'",
+		[deal],
+	);
+	await db.query(filing("replacement", 2, `'${rows[0]?.id}'`));
+	assert.deepEqual(
+		JSON.parse(
+			await tool(
+				request,
+				"propose_save",
+				{
+					kind: "new_email",
+					source: `deal:${deal}`,
+					recipients: ["client@example.test"],
+					subject: drafted.subject,
+					body: drafted.body,
+				},
+				true,
+			),
+		),
+		{
+			status: 422,
+			error: "template_scope_replaced",
+			template_key: "testimonial_request",
+			template_name: "Testimonial request",
 		},
 	);
 });

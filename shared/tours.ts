@@ -67,3 +67,22 @@ export type CompleteTourPlan = CancelTourPlan & {
 	visited_stops: TourStop[];
 	party_ids?: string[];
 };
+
+type TourNote = { respondent: string | null; note: string };
+
+export type TourDebrief = {
+	packet_notes: string | null;
+	stops: (VisitedProperty & {
+		notes: TourNote[];
+		reactions: {
+			respondent: string | null;
+			reaction: "love" | "maybe" | "pass";
+			note: string | null;
+			tags: string[];
+		}[];
+		fit: "Mixed feedback" | "Favorite" | "Maybe" | "Pass" | "Unrated";
+		follow_up: string;
+		broker_question: string;
+		next_round: "shortlist" | "rfp" | "drop";
+	})[];
+};
