@@ -37,7 +37,7 @@ import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 import {
   DATASET_LABEL, DATASET_ROUTE, DATASET_SINGULAR, MAX_QUERY_LENGTH,
   SOURCE_LABEL, acceptsResponse, cachedPayload, clientNoteText, createBusinessState, datasetForPath, defaultQuery,
-  CLIENT_STAGE_WORDS, CLIENT_TILE_LABEL, clientTiles, echoesQuery, emptyCopy, isPracticeTile, practiceTileAnswer, practiceTileTypes, expireSession, filterChips, freshnessSignature, hasActiveFilters, splitClientTiles,
+  CLIENT_STAGE_WORDS, CLIENT_TILE_LABEL, clientTile, clientTiles, echoesQuery, emptyCopy, isPracticeTile, practiceTileAnswer, practiceTileTypes, expireSession, filterChips, freshnessSignature, hasActiveFilters, splitClientTiles,
   isSessionExpiry, listPhase, listRequestUrl, ownerPresentation, pageSummary,
   parseViewState, partyKindText, recordRequestUrl, recordSections, recordedCode, recordedValue, refusalCopy,
   accountCountsUrl, accountsFrom, chosenRelationships, groupRows, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, defaultSort, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsTiles, showsVendorTiles, sourceIsFresh,
@@ -1061,18 +1061,19 @@ async function readPlaceCounts(key) {
   const previous = view.tiles.key === key ? view.tiles.payload : null;
   Object.assign(view.tiles, { key, status: "loading", payload: previous });
   let payload = null;
+  let bodies;
   try {
     const responses = await Promise.all(tilesRequestUrls({ dataset, owner: query.owner }).map((url) =>
       fetchRead(url, { headers: { accept: "application/json" }, cache: "no-store" })));
     if (responses.some((response) => response.status === 401)) return expireNow();
-    const bodies = responses.every((response) => response.ok) ? await Promise.all(responses.map((response) => response.json())) : null;
+    bodies = responses.every((response) => response.ok) ? await Promise.all(responses.map((response) => response.json())) : null;
     payload = bodies && tilesFrom(dataset, ...bodies);
-    // An empty practice tile still answers as a list; the counts' own read is the one it answers with.
-    if (payload && dataset === "clients") view.tiles.base = bodies[0];
   } catch {
     payload = null;
   }
   if (sequence !== view.tiles.sequence) return;
+  // Keep recent rows and the empty practice list on the same owner scope as the counts.
+  if (payload && dataset === "clients") view.tiles.base = bodies[0];
   Object.assign(view.tiles, { status: payload ? "ready" : "error", payload: payload ?? previous, ...(payload && { at: new Date().toISOString() }) });
   if (dataset !== view.dataset) return;
   // The new and edit forms list the categories; a vendor tab may open before the list that usually carries them.
@@ -1250,6 +1251,18 @@ function tileMixHtml(tile) {
   ];
 }
 
+function recentClients(rows) {
+  return el("section", { class: "recent-clients", "aria-labelledby": "recentClientsTitle" },
+    el("h2", { id: "recentClientsTitle" }, "Recently updated clients"),
+    rows.slice(0, 8).map(row => {
+      const category = CLIENT_TILE_LABEL[clientTile(row)] ?? row.vertical;
+      const location = [row.city, row.state].filter(Boolean).join(", ");
+      return el("a", { href: viewHref(view.query, row.id) },
+        el("span", { class: "row-name" }, row.name),
+        el("span", null, [category, location, row.recorded_status_label].filter(Boolean).join(" · ")));
+    }));
+}
+
 function renderTiles() {
   const vendors = view.dataset === "vendors";
   const summary = directoryTileCounts();
@@ -1287,6 +1300,7 @@ function renderTiles() {
   if (empty.length) {
     content.append(el("ul", { "class": "client-tiles-empty", "aria-label": "Empty categories" }, empty.map(tileItem)));
   }
+  if (!vendors && view.tiles.base.rows.length) content.append(recentClients(view.tiles.base.rows));
   if (vendors && vendorsInSeveralCategories(summary)) {
     content.append(el("p", { "class": "vendor-tiles-note" }, "Some vendors are in more than one category."));
   }

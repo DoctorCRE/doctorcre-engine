@@ -533,7 +533,7 @@ test("Closing anniversaries fits phones and touch screens with 44px targets", {
   }
 });
 
-test("A short closing anniversary on a touch phone is two 44px lines tall", {
+test("A phone anniversary gives the deal and date their own full lines", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -546,9 +546,17 @@ test("A short closing anniversary on a touch phone is two 44px lines tall", {
   await open(app, browser);
   await touchRules(browser);
   await settled(browser);
-  const rowHeight = await browser.evaluate(
-    (selector) => document.querySelector(`${selector} tbody tr`)?.getBoundingClientRect().height ?? 0,
-    panel,
-  );
-  expect(rowHeight).toBe(92);
+  const { client, deal, date, when } = await browser.evaluate((selector) => {
+    const bounds = (column: number) => {
+      const cell = document.querySelector(`${selector} tbody tr:first-child td:nth-child(${column})`);
+      if (!cell) throw Error(`Missing anniversary column ${column}`);
+      const { left, right, top, bottom } = cell.getBoundingClientRect();
+      return { left, right, top, bottom };
+    };
+    return { client: bounds(1), deal: bounds(2), date: bounds(3), when: bounds(4) };
+  }, panel);
+  expect(deal.left).toBe(client.left);
+  expect(deal.right).toBe(when.right);
+  expect(date.left).toBe(deal.left);
+  expect(date.top).toBeGreaterThanOrEqual(deal.bottom);
 });

@@ -159,9 +159,9 @@ async function readNextAnniversary(signal: AbortSignal) {
 }
 
 const howFarOff = (days: number) => (days === 0 ? "Today" : days === 1 ? "Tomorrow" : `In ${days} days`);
-const longDate = (day: string) =>
+const longDate = (day: string, month: "long" | "short" = "long") =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
-    month: "long",
+    month,
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",
@@ -323,7 +323,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                           </a>
                         </td>
                         <td>
-                          <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on)}</time>
+                          <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on, "short")}</time>
                           <span className="anniversary-years">
                             {" · "}
                             {r.years} {r.years === 1 ? "year" : "years"}

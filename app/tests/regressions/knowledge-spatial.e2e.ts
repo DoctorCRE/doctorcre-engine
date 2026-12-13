@@ -261,10 +261,24 @@ test(
           return { rowY: Math.round(rowBox?.top ?? 0), tiles };
         });
       const before = await measure();
+      expect(Math.max(...before.tiles.map((tile) => tile.h))).toBeLessThanOrEqual(110);
       await browser.locator("#knowledgeDue + .knowledge-list button").first().click();
       await expect(browser.locator(".knowledge-detail h2")).toBeVisible();
       await settled(browser);
       const after = await measure();
+      const ask = await browser.evaluate(() => {
+        const input = document.querySelector(".knowledge-ask input")?.getBoundingClientRect();
+        const footer = document.querySelector(".knowledge-decide")?.getBoundingClientRect();
+        const button = document.querySelector(".knowledge-pane-toggle")?.getBoundingClientRect();
+        const count = document.querySelector(".knowledge-count")?.getBoundingClientRect();
+        return (
+          input !== undefined &&
+          input.height > 0 &&
+          input.bottom <= (footer?.top ?? innerHeight) &&
+          button?.right === count?.right
+        );
+      });
+      expect(ask).toBe(true);
       const report = `${viewport.width}x${viewport.height}: ${JSON.stringify({ before, after })}`;
       expect(Math.abs(after.rowY - before.rowY), report).toBeLessThanOrEqual(1);
       expect(

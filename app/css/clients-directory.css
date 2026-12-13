@@ -181,6 +181,16 @@ body[data-directory-tab="anniversaries"] :is(.directory-band, #recordPaneToggle)
 body[data-directory-tab="anniversaries"] #appSheet > .app-layout-tabbar:not(:has(#directoryTabs)) { display: none; }
 body[data-directory-tab="anniversaries"] #appLayout > #appSheet:not(:has(.app-layout-tabbar #directoryTabs)) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
 
+body[data-directory="vendors"] #addRecord:disabled { opacity: 1; color: var(--fg-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); cursor: not-allowed; }
+body[data-directory="vendors"] .vendor-tile:has(.vendor-tile-held) { grid-template-rows: none; }
+body[data-directory="vendors"] .vendor-tile .vendor-tile-held { margin-block-start: calc(var(--space-1) - var(--space-3)); }
+
+.recent-clients { margin-block-start: var(--space-5); }
+.recent-clients h2 { margin: 0 0 var(--space-1); font-size: var(--font-size-body); }
+.recent-clients a { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: center; gap: var(--space-3); min-block-size: max(36px, var(--touch)); padding-inline: var(--space-2); border-radius: var(--radius-2); color: var(--fg-2); text-decoration: none; }
+.recent-clients a:hover { background-color: var(--hover); }
+.recent-clients a > :last-child { font-size: var(--font-size-small); overflow-wrap: anywhere; }
+
 /* A client tile's strip and words: open deals, past clients, then the rest; each word's mark repeats its segment's fill. */
 [data-client-stage="open_deal"] { --rel: var(--ok); }
 [data-client-stage="past_client"] { --rel: var(--info); }
@@ -216,15 +226,13 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table :is(th, td) { box-sizing: border-box; block-size: 36px; padding: 0; padding-inline-end: var(--space-3); text-align: start; vertical-align: middle; white-space: nowrap; }
 .anniversary-table th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); block-size: 32px; background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .anniversary-table th:nth-child(3) { inline-size: 14rem; }
-/* Wide enough that "▲ Tomorrow" ends inside the table's right edge. */
 .anniversary-table th:nth-child(4) { inline-size: 6rem; }
 .anniversary-table :is(th, td):last-child { padding-inline-end: 0; text-align: end; }
 .anniversary-table td { color: var(--fg-2); }
-.anniversary-table td[data-soon] { color: var(--warn-ink); font-weight: var(--font-weight-medium); }
-/* Today and Tomorrow carry a shape as well as the amber, so the urgency never rests on colour alone. */
-.anniversary-table td[data-soon]::before { content: "▲" / ""; margin-inline-end: var(--space-1); font-size: var(--font-size-small); }
+.anniversary-table td[data-soon] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .anniversary-years { color: var(--fg-3); font-size: var(--font-size-small); }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  .anniversary-table time { display: inline-block; inline-size: 8em; }
   .anniversary-table tbody tr:not(:last-child) td { box-shadow: inset 0 -1px 0 var(--line-1); }
   /* A long client or deal name keeps a clear gutter before the column beside it; both names keep equal room. */
   .anniversary-table :is(th, td):is(:first-child, :nth-child(2)) { padding-inline-end: var(--space-6); }
@@ -365,15 +373,16 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   #recordSheet .v2-pane-actions:not([hidden]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .anniversary-table, .anniversary-table tbody { display: block; }
   .anniversary-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Two lines of whole targets: the client and how far off, then the deal and its date. */
-  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "client when" "deal date"; column-gap: var(--space-3); margin-inline: var(--space-2); padding-block-end: var(--space-1); box-shadow: inset 0 -1px 0 var(--line-1); }
+  .recent-clients a { grid-template-columns: minmax(0, 1fr); gap: 0; min-block-size: 44px; padding-block: var(--space-1); }
+  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "client when" "deal deal" "date date"; column-gap: var(--space-3); margin-inline: var(--space-2); padding-block-end: var(--space-1); box-shadow: inset 0 -1px 0 var(--line-1); }
   .anniversary-table td { block-size: auto; padding: 0; white-space: normal; }
   .anniversary-table td:first-child { grid-area: client; }
   .anniversary-table td { align-self: baseline; }
   .anniversary-table td:last-child { grid-area: when; }
   .anniversary-table td a { display: flex; align-items: center; box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; overflow: visible; padding-block: 0; line-height: inherit; }
   .anniversary-table td:nth-child(2) { grid-area: deal; }
-  .anniversary-table td:nth-child(3) { grid-area: date; text-align: end; }
+  .anniversary-table td:nth-child(2) a { display: block; overflow: hidden; white-space: nowrap; line-height: 44px; }
+  .anniversary-table td:nth-child(3) { grid-area: date; text-align: start; padding-block-end: var(--space-1); }
   .anniversary-table :is(td:nth-child(3), td:last-child) { font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 }
 

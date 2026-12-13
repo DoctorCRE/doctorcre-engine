@@ -579,6 +579,7 @@ test("National accounts reads every account location, and the engine never hears
   assert.equal(filterChips(national).length, 0, "the scope bar names the tile, so no chip repeats it");
   const [counted, locations] = tilesRequestUrls(clients("?owner=dell")).map((url) => new URL(url, "http://demo.example").searchParams);
   assert.equal(counted.get("tiles"), "true");
+  assert.equal(counted.get("sort"), "recent");
   assert.equal(counted.get("owner"), "dell");
   assert.equal(counted.has("national_account"), false);
   assert.equal(locations.get("national_account"), "any", "the second read counts national account locations by practice type");
@@ -631,7 +632,7 @@ test("Client tiles lead with All, give each kind of practice less its national a
   assert.deepEqual(
     clientTiles(counts).map(({ key, label, count, mix, place }) => [key, label, count, mix, place]),
     [
-      ["all", "All", 40, { open_deal: 6, past_client: 10, no_deal_yet: 24 }, { all: "true" }],
+      ["all", "All clients", 40, { open_deal: 6, past_client: 10, no_deal_yet: 24 }, { all: "true" }],
       ["chiropractic", "Chiropractic", 0, { open_deal: 0, past_client: 0, no_deal_yet: 0 }, { tile: "chiropractic" }],
       ["dental", "Dental", 11, { open_deal: 2, past_client: 4, no_deal_yet: 5 }, { tile: "dental" }],
       ["medical", "Medical", 9, { open_deal: 1, past_client: 3, no_deal_yet: 5 }, { tile: "medical" }],

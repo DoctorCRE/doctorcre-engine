@@ -153,6 +153,7 @@ test("Vendors tiles keep each relationship in the same place", tags, async ({ ap
       expect(Math.abs(core.top - established.top), key).toBeLessThanOrEqual(1);
       expect(Math.abs(building.top - prospective.top), key).toBeLessThanOrEqual(1);
       expect(building.top, key).toBeGreaterThan(core.top);
+      if (wide && held[0]) expect(held[0].top - building.top, key).toBe(building.top - core.top);
       if (wide) {
         expect(Math.abs(core.left - building.left), key).toBeLessThanOrEqual(1);
         expect(Math.abs(established.left - prospective.left), key).toBeLessThanOrEqual(1);
@@ -211,6 +212,12 @@ test("Vendors reserve a secondary Add vendor action", tags, async ({ app, browse
   await expect(add).toBeVisible();
   await expect(add).toHaveText("Add vendor");
   await expect(add).toHaveAttribute("title", "Vendor saves are unavailable on this page.");
+  expect(
+    await browser.evaluate(() => {
+      const button = document.querySelector<HTMLButtonElement>("#addRecord");
+      return button && getComputedStyle(button).opacity === "1" && (!button.disabled || Boolean(button.title));
+    }),
+  ).toBe(true);
   await expect(browser.locator("#appActionsSlot .v2-btn--primary")).toHaveCount(0);
 });
 

@@ -120,7 +120,7 @@ test("Closing anniversaries aligns full dates and year counts across months", as
         range.setEnd(node, (number.index ?? 0) + number[0].length);
         return {
           dateStart,
-          gap: range.getBoundingClientRect().left - time.getBoundingClientRect().right,
+          yearStart: range.getBoundingClientRect().left,
           iso: time.dateTime,
           text: cell.textContent,
         };
@@ -131,12 +131,11 @@ test("Closing anniversaries aligns full dates and year counts across months", as
   const [december, january] = alignment;
   assert.ok(december && january);
   assert.equal(december.iso, "2026-12-31");
-  assert.equal(december.text, "December 31, 2026 · 6 years");
+  assert.equal(december.text, "Dec 31, 2026 · 6 years");
   assert.equal(january.iso, "2027-01-01");
-  assert.equal(january.text, "January 1, 2027 · 12 years");
+  assert.equal(january.text, "Jan 1, 2027 · 12 years");
   assert.ok(Math.abs(december.dateStart - january.dateStart) <= 1, JSON.stringify(alignment));
-  // The years follow the date at a word's distance, never across an empty gap.
-  for (const row of alignment) assert.ok(row.gap > 0 && row.gap <= 24, JSON.stringify(alignment));
+  assert.ok(Math.abs(december.yearStart - january.yearStart) <= 1, JSON.stringify(alignment));
 });
 
 test("Closing anniversaries gives names equal room, underlines them only under the pointer and fits September 28", async (t) => {
@@ -174,7 +173,7 @@ test("Closing anniversaries gives names equal room, underlines them only under t
   }
 });
 
-test("On a phone an anniversary reads in two lines with its date beside the deal, outside both full-size links", async (t) => {
+test("On a phone an anniversary gives the date its own line below the deal, outside both full-size links", async (t) => {
   const clientTitle = "Example Pediatric Dental and Orthodontics Group of North County";
   const dealTitle = "Example clinic relocation and expansion to a second practice location";
   const rows = [
@@ -203,12 +202,9 @@ test("On a phone an anniversary reads in two lines with its date beside the deal
   assert.ok(client && deal && date && when);
   for (const box of [client, deal]) assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
   assert.ok(client.y + client.height <= deal.y + 0.5, "client and deal targets do not overlap");
-  // The date shares the deal's line at the right edge, under how far off, so the row stays two lines.
-  assert.ok(
-    date.y >= deal.y - 0.5 && date.y + date.height <= deal.y + deal.height + 0.5,
-    "the date sits on the deal's line",
-  );
-  assert.ok(date.x >= deal.x + deal.width, "the date follows the deal link");
+  assert.ok(date.y >= deal.y + deal.height - 0.5);
+  assert.equal(date.x, deal.x);
+  assert.equal(date.width, deal.width);
   assert.ok(
     Math.abs(date.x + date.width - (when.x + when.width)) <= 1,
     "the date and how far off share the right edge",
@@ -233,7 +229,8 @@ test("On a phone an anniversary reads in two lines with its date beside the deal
     });
     assert.equal(fontSize, bodySize);
     assert.equal(underline, "none", "names read as a list, not running links");
-    assert.ok(lines > 1, "the name wraps");
+    if (link === clientLink) assert.ok(lines > 1, "the client wraps");
+    else assert.equal(await link.evaluate((a) => getComputedStyle(a).whiteSpace), "nowrap");
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

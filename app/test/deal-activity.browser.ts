@@ -306,6 +306,15 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       ] as const) {
         await chips.getByRole("button", { name: category, exact: true }).click();
         assert.deepEqual(await titles(), expected);
+        if (category === "Notes") {
+          const preview = activity.locator(".activity-row:not([hidden]) .activity-title").first();
+          const measure = await preview.evaluate((node) => ({
+            width: node.closest("button")?.getBoundingClientRect().width ?? Infinity,
+            clamp: getComputedStyle(node).webkitLineClamp,
+          }));
+          if (width >= 1024) assert.ok(measure.width <= 832, JSON.stringify(measure));
+          else assert.equal(measure.clamp, "2");
+        }
       }
       await chips.getByRole("button", { name: "Changes", exact: true }).click();
       assert.deepEqual((await titles()).slice(0, 2), [

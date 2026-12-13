@@ -822,6 +822,24 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
  if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
+ if(touch) {
+  const group=chart.locator('[data-group="d14"]');
+  assert.match(await group.innerText(),/Send\s*·\s*Oct 4/);
+  assert.equal(await group.locator('.timeline-track').isVisible(),false);
+  assert.equal(await chart.locator('.timeline-head').isVisible(),false);
+  assert.equal(await group.evaluate(row=>{
+   const center=node=>node.getBoundingClientRect().top+node.getBoundingClientRect().height/2;
+   return Math.abs(center(row)-center(row.querySelector('.timeline-owner')))<=1;
+  }),true);
+  if(width===390) {
+   const sort=await page.locator('#boardTimelineTools select').boundingBox();
+   const tabs=await page.locator('#appTabsSlot .deals-tabs').boundingBox();
+   assert.ok(Math.abs(sort.y-tabs.y)<=1 && tabs.x+tabs.width<=sort.x,JSON.stringify({tabs,sort}));
+  }
+  const expand=chart.getByRole('button',{name:'Show rows for Example deal 20',exact:true});
+  await expand.tap();
+  await chart.locator('.timeline-scroll').evaluate(node=>{node.scrollTop=0;});
+ }
  assert.equal(await chart.locator('.deal-plan-legend [data-key="milestone"]').isVisible(),true);
  const expected=chart.locator('.deal-plan-legend').getByText('Expected',{exact:true});
  const keys=await chart.locator('.deal-plan-legend > span').allTextContents();
@@ -1082,6 +1100,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,
   }
  }
  assert.equal(await chart.locator('.timeline-scroll').evaluate(node=>node.scrollWidth>node.clientWidth),true);
+ if(touch) await chart.getByRole('button',{name:'Show rows for Example deal 20',exact:true}).tap();
  assert.equal(await chart.getByRole('button',{name:'Sign the lease',exact:true}).count(),0);
  const disclosure=chart.getByRole('button',{name:/Show rows for Example active deal/});
  assert.match(await disclosure.getAttribute('aria-describedby'),/-dates-d14$/);
@@ -1093,13 +1112,13 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[1920,1080,
   await page.keyboard.press('Enter');
  }
  await chart.getByRole('button',{name:'Sign the lease',exact:true}).first().waitFor();
- await disclosure.click();
  const zoom=page.getByRole('button',{name:touch?'Week':'Month',exact:true});
  await zoom.click();
  assert.equal(await zoom.getAttribute('aria-pressed'),'true');
  await page.setViewportSize({width:width-8,height});
  assert.deepEqual((await captions()).problems,[]);
  await page.setViewportSize({width,height});
+ await disclosure.click();
  await mkdir(new URL('out/test-artifacts/',root),{recursive:true});
  await page.screenshot({path:new URL(`out/test-artifacts/deals-timeline-${width}-${theme}.png`,root).pathname});
  if(touch) {

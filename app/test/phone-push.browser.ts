@@ -65,7 +65,11 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
           Reflect.set(window, "pushView", view);
         }, theme);
         assert.equal(await page.evaluate(() => Reflect.get(window, "pushCalls").length), 0);
-        await page.getByText("Device push in Notifications must be on too.", { exact: true }).waitFor();
+        await page
+          .getByText("For this phone to receive alerts, turn on Device push in Notifications and save preferences.", {
+            exact: true,
+          })
+          .waitFor();
         const turnOn = page.getByRole("button", { name: "Turn on", exact: true });
         assert.equal(await turnOn.getAttribute("aria-describedby"), "browserNotificationsName");
         assert.equal(await page.locator("#browserNotificationsName").textContent(), "Alerts on this device");

@@ -93,7 +93,7 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await openingPage.waitFor();
       const devicePush = page.getByRole("switch", { name: "Device push" });
       await devicePush.waitFor();
-      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Alerts for me");
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Account alerts. Save preferences to apply.");
       assert.equal(await devicePush.getAttribute("aria-describedby"), "deviceOptInHint");
       assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
       await page.getByText("Applies now on this device", { exact: true }).waitFor();
@@ -211,7 +211,7 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.locator("#openingPageHint").textContent(), "Applies now on this device");
       assert.equal(await page.locator("#singleKeySettingHint").textContent(), "Use J or K alone on this device");
-      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Alerts for me");
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Account alerts. Save preferences to apply.");
       assert.equal(await page.locator("#quietHoursHint").textContent(), "Hold alerts, e.g. 10:00 PM–7:00 AM");
       assert.equal(await page.getByLabel("Quiet hours start").getAttribute("placeholder"), "Start");
       assert.equal(await page.getByLabel("Quiet hours end").getAttribute("placeholder"), "End");
@@ -222,6 +222,16 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
             Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight)),
           );
       assert.equal(await lines("#deviceOptInHint"), 1, "Device push hint uses one line");
+      await page.locator('.settings-nav a[href="#phonePush"]').waitFor();
+      const navFit = await page.locator(".settings-nav").evaluate((bar) =>
+        [...bar.querySelectorAll("a")]
+          .filter((item) => item.checkVisibility())
+          .map((item) => {
+            const { right, height, width } = item.getBoundingClientRect();
+            return right <= bar.getBoundingClientRect().right && height >= 44 && width >= 44;
+          }),
+      );
+      assert.deepEqual(navFit, [true, true, true, true]);
       assert.equal(await lines("#quietHoursHint"), 1, "Quiet hours hint uses one line");
       const save = await page.getByRole("button", { name: "Save preferences" }).boundingBox();
       const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
@@ -310,15 +320,16 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
         const panes = page.locator(".settings-panes");
         await panes.waitFor();
         const alignment = await panes.evaluate((node) => {
-          const { left, right } = node.getBoundingClientRect();
-          const sheet = document.querySelector("#appSheet")?.getBoundingClientRect() ?? new DOMRect();
+          const { left } = node.getBoundingClientRect();
+          const sheet =
+            document.querySelector("#appTopbar .app-layout-title")?.getBoundingClientRect() ?? new DOMRect();
           return {
-            imbalance: Math.abs(left - sheet.left - (sheet.right - right)),
+            offset: Math.abs(left - sheet.left),
             overflow: document.documentElement.scrollWidth - innerWidth,
           };
         });
         assert.equal(alignment.overflow, 0);
-        if (width === 1440) assert.ok(alignment.imbalance <= 2, JSON.stringify(alignment));
+        if (width === 1440) assert.ok(alignment.offset <= 2, JSON.stringify(alignment));
         const shortcuts = page.locator("#openOn > .setting-row").nth(1);
         await shortcuts.getByRole("switch", { name: "Single-key shortcuts" }).waitFor();
         assert.equal(await shortcuts.evaluate((row) => getComputedStyle(row).borderTopWidth), "1px");

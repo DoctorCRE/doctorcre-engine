@@ -62,7 +62,11 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
             <span className="setting-hint" role="status" aria-live="polite">
               {messages[state.kind]}
             </span>
-            {state.kind === "off" && <span className="setting-hint">Device push in Notifications must be on too.</span>}
+            {state.kind === "off" && (
+              <span className="setting-hint">
+                For this phone to receive alerts, turn on Device push in Notifications and save preferences.
+              </span>
+            )}
           </div>
           <button
             type="button"
