@@ -23,6 +23,7 @@ import {
   parseAskReceipt,
   parseCoveredCard,
   parseEngineDashboardCard,
+  validHomeStakeAmounts,
 } from "./inbox.tsx";
 
 const dashboardTiles: readonly HomeTileName[] = ["reminders", "inbox", "waiting"];
@@ -228,6 +229,7 @@ function isMeetingPrep(row: unknown): row is MeetingPrepBrief {
     text(row.deal_id) &&
     text(row.deal_name) &&
     textOrNull(row.phase) &&
+    validHomeStakeAmounts(row) &&
     textOrNull(row.client_name) &&
     text(row.summary) &&
     (row.checks === undefined || (Array.isArray(row.checks) && row.checks.every(text))) &&

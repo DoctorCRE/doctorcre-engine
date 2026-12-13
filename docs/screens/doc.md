@@ -109,3 +109,5 @@ Open **Watch this** from the companion beside a record or from Your Moves. Revie
 - **Lease notice** compares the option number and kind with the prior recorded version. Show possible dates and terms for verification against the executed documents. A watch does not interpret an unrecorded amendment.
 
 Review a private draft, edit it and save it separately from business records. A source change invalidates old wording. The history keeps the last twelve changes. Pause stops preparation, snooze hides the suggestion for one hour, and Doc only keeps it off Home. Ending the watch keeps saved private drafts. Source selection includes the next week of matched meetings, recent mailbox threads and current lease options ordered by notice date.
+
+The watch read includes structured comparisons for Home. Date deltas count calendar days. Allowance rates are cents per square foot, and the gap is total cents at the confirmed area. Comparisons are available only while the watch is active and its source is accessible.

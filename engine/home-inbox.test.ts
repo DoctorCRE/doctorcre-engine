@@ -189,6 +189,13 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			('${lead}', 'client', null);
 		insert into deal (id, name, owner_user_id) values ('${dashboardDeal}', 'Example Dashboard Deal', '${viewer}');
 		insert into deal_party (deal_id, party_id, role) values ('${dashboardDeal}', '${lead}', 'client');
+		insert into phase (slug, label) values ('touring', 'Touring');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dashboardDeal}', '2026-01-02', 'touring');
+		insert into commission (deal_id, expected) values ('${dashboardDeal}', 18500.25), ('${deal}', 42000);
+		insert into space_need (id, deal_id, name, created_at, min_sf, max_sf) values
+			('00000000-0000-4000-8000-000000000001', '${dashboardDeal}', 'Earlier tie', '2026-01-01', 1500, 2500),
+			('00000000-0000-4000-8000-000000000002', '${dashboardDeal}', 'Selected range', '2026-01-01', 2000.5, null),
+			('00000000-0000-4000-8000-000000000003', '${dashboardDeal}', 'Unspecified size', '2026-01-02', null, null);
 		with day as (select (now() at time zone 'America/Chicago')::date as today)
 		insert into next_step (id, owner_party_id, deal_id, party_id, what, due_on, hold_until, item_title, source_ref, resolution, done_at)
 		select v.id::uuid, '${viewer}', v.deal_id::uuid, v.party_id::uuid,
@@ -319,7 +326,28 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 		new Set([open, dueToday, vendorStep, buildingTask, checklist]),
 	);
 	assert.deepEqual(new Set(split.inbox?.keys()), new Set([review, feedback]));
+	const stakes = {
+		deal_phase: "Touring",
+		estimated_fee: 18500.25,
+		target_size_min_sf: 2000.5,
+		target_size_max_sf: null,
+	};
+	assert.partialDeepStrictEqual(split.reminders.get(open), stakes);
+	assert.partialDeepStrictEqual(split.reminders.get(checklist), {
+		estimated_fee: 42000,
+	});
+	assert.partialDeepStrictEqual(split.waiting.get(held), {
+		deal_phase: null,
+		estimated_fee: null,
+		target_size_min_sf: null,
+		target_size_max_sf: null,
+	});
+	assert.equal(
+		Object.hasOwn(split.reminders.get(vendorStep) ?? {}, "estimated_fee"),
+		false,
+	);
 	assert.partialDeepStrictEqual(split.inbox?.get(review), {
+		...stakes,
 		item_id: `next_action:${reviewedStep}`,
 		kind_label: "Task",
 		tile: "inbox",
@@ -1280,6 +1308,7 @@ test("covered Home names the other partner and exposes only exact ordinary share
 			('${firstDeal}', 'Example First Deal', '${partnerB}'),
 			('${secondDeal}', 'Example Second Deal', '${partnerB}'),
 			('${thirdDeal}', 'Example Third Deal', '${partnerB}');
+		insert into commission (deal_id, expected) values ('${firstDeal}', 24000);
 		insert into activity (id, kind, happened_at) values
 			('${meeting}', 'meeting', '2026-01-02T12:00Z'),
 			('${call}', 'call', '2026-01-02T12:00Z'),
@@ -1400,6 +1429,10 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	assert.partialDeepStrictEqual(await exactResult.json(), {
 		action_id: ordinary,
 		covers: [exact],
+		deal_phase: null,
+		estimated_fee: 24000,
+		target_size_min_sf: null,
+		target_size_max_sf: null,
 	});
 	for (const route of [
 		`home/cards/capture_post_call_action:${followUp}?cover=other`,

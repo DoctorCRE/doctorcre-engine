@@ -1,6 +1,7 @@
 import type {
   CoveredByMeeting,
   HomeContact,
+  HomeDealStakes,
   HomeInbox,
   HomeMarkReceipt,
   HomeQuietFollowUp,
@@ -80,6 +81,7 @@ type BaseItem = Readonly<{
 export type AutomaticResolution = Readonly<{ next_step_id: string; change_id: number }>;
 export type HomeTileName = "reminders" | "inbox" | "waiting";
 export type InboxItem = BaseItem &
+  Partial<HomeDealStakes> &
   Readonly<{
     waiting_version?: number;
     partnerAsk?: PartnerAsk;
@@ -418,6 +420,12 @@ function itemCapabilities(version: ItemVersion) {
   return version;
 }
 
+export function validHomeStakeAmounts(value: Record<string, unknown>) {
+  return [value.estimated_fee, value.target_size_min_sf, value.target_size_max_sf].every(
+    (amount) => amount === undefined || amount === null || (typeof amount === "number" && Number.isFinite(amount)),
+  );
+}
+
 export function parseItem(value: unknown, version: ItemVersion): InboxItem {
   const engineMarks = version === "engine";
   const { settlement, completion } = itemCapabilities(version);
@@ -442,6 +450,8 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
     !Array.isArray(value.merged_source_ids) ||
     !value.merged_source_ids.every(uuid) ||
     !(value.deal_id === null || uuid(value.deal_id)) ||
+    !validHomeStakeAmounts(value) ||
+    !(value.deal_phase === undefined || value.deal_phase === null || text(value.deal_phase)) ||
     (["capture_session", "email_proposal"].includes(legacy.source_type) && value.deal_id !== null)
   )
     throw Error("Inbox returned unreadable card context. Refresh to try again.");

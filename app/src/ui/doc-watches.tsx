@@ -1,7 +1,13 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { type WatchChoice, type WatchItem, watchKinds, watchStates } from "../../../shared/doc-watches.ts";
+import {
+  type WatchChoice,
+  type WatchComparison,
+  type WatchItem,
+  watchKinds,
+  watchStates,
+} from "../../../shared/doc-watches.ts";
 import { openDoc } from "./doc-companion.ts";
 import type { DocLinkRequest } from "./doc-link.ts";
 
@@ -17,6 +23,23 @@ const watchChoice = z.object({
   href: z.string().regex(/^\/(?:deals|clients|doc-chats|calendar)\?/),
 }) satisfies z.ZodType<WatchChoice>;
 const watchState = z.enum(watchStates);
+const watchComparison = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("date"),
+    label: z.enum(["Notice date", "Follow-up due"]),
+    previous: z.string(),
+    observed: z.string(),
+    deltaDays: z.int(),
+  }),
+  z.object({
+    kind: z.literal("amount"),
+    label: z.literal("Allowance gap"),
+    expectedCents: z.number(),
+    observedCents: z.number(),
+    areaSqft: z.number(),
+    deltaCents: z.number(),
+  }),
+]) satisfies z.ZodType<WatchComparison>;
 const watchItem = z.object({
   id: z.guid(),
   version: z.number(),
@@ -24,6 +47,7 @@ const watchItem = z.object({
   choice: watchChoice.nullable(),
   summary: z.string(),
   draft: z.string().nullable(),
+  comparison: watchComparison.nullable().optional(),
   note: z.string().nullable(),
   stale: z.boolean(),
   checked: z.string().nullable(),

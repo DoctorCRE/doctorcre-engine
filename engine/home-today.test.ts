@@ -56,6 +56,8 @@ before(async () => {
 		insert into deal (id, name, owner_user_id) values ('${id(7)}', 'Example Dental, Springfield', '${id(1)}'),
 			('${id(8)}', 'Other Clinic, Austin', '${id(2)}'), ('${id(9)}', 'Closed Clinic', '${id(1)}');
 		insert into deal_party (deal_id, party_id, role) values ('${id(7)}', '${id(3)}', 'client'), ('${id(9)}', '${id(3)}', 'client');
+		insert into commission (deal_id, expected) values ('${id(7)}', 12000.75);
+		insert into space_need (deal_id, name, min_sf, max_sf) values ('${id(7)}', 'Suite range', 1500, 3000);
 		insert into deal_phase_change (deal_id, happened_at, phase, reason) values ('${id(9)}', now() - interval '10 days', 'dead', 'Client withdrew');
 		insert into property (id, address) values ('${id(10)}', '100 Example Way');
 		insert into deal_property (deal_id, property_id) values ('${id(7)}', '${id(10)}');
@@ -176,6 +178,24 @@ test("Today shows plain reminder titles and flags ended deals for Deals", async 
 	);
 	assert.equal(body.reminders?.late.find((i) => i.id === id(33))?.why, null);
 	assert.equal(body.reminders?.late.find((i) => i.id === id(21))?.why, null);
+	assert.partialDeepStrictEqual(
+		body.reminders?.late.find((i) => i.id === id(21)),
+		{
+			estimated_fee: 12000.75,
+			target_size_min_sf: 1500,
+			target_size_max_sf: 3000,
+			deal_phase: null,
+		},
+	);
+	assert.partialDeepStrictEqual(
+		body.reminders?.late.find((i) => i.id === id(32)),
+		{
+			estimated_fee: null,
+			target_size_min_sf: null,
+			target_size_max_sf: null,
+			deal_phase: "Dead",
+		},
+	);
 	const inboxRes = await request(joe, "home/inbox", get, reader);
 	const inbox = (await inboxRes.json()) as { items: Row[] };
 	const buildingCard = inbox.items.find(

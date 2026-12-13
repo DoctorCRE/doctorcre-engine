@@ -19,6 +19,24 @@ export type WatchChoice = {
 	scope: string[];
 	href: string;
 };
+
+export type WatchComparison =
+	| {
+			kind: "date";
+			label: "Notice date" | "Follow-up due";
+			previous: string;
+			observed: string;
+			deltaDays: number;
+	  }
+	| {
+			kind: "amount";
+			label: "Allowance gap";
+			expectedCents: number;
+			observedCents: number;
+			areaSqft: number;
+			deltaCents: number;
+	  };
+
 export type WatchItem = {
 	id: string;
 	version: number;
@@ -26,6 +44,7 @@ export type WatchItem = {
 	choice: WatchChoice | null;
 	summary: string;
 	draft: string | null;
+	comparison?: WatchComparison | null | undefined;
 	note: string | null;
 	stale: boolean;
 	checked: string | null;
