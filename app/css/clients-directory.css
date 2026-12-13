@@ -199,9 +199,10 @@ body[data-directory="clients"] .vendor-tile-strip > [data-client-stage="no_deal_
 body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 
 /* Closing anniversaries: one table with a sticky heading and one-line rows, on the same 24px edge. */
-.directory-anniversaries:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; padding: 0 var(--space-3); }
+.directory-anniversaries:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; padding: 0 var(--space-3) var(--space-2); }
 .anniversaries, .anniversary-body { display: flex; flex: 1; flex-direction: column; min-block-size: 0; min-inline-size: 0; overflow-wrap: anywhere; }
-.anniversary-scroll { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--space-3) var(--space-3); scroll-padding-block-start: 36px; }
+/* The list ends a full step above the foot, so a short screen never slices the last row against it. */
+.anniversary-scroll { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--space-3) var(--space-6); scroll-padding-block: 36px var(--space-6); }
 .anniversary-note { margin: 0; padding: var(--space-2) var(--space-3); color: var(--fg-3); font-size: var(--font-size-small); }
 .anniversary-skeleton { display: grid; gap: var(--space-4); max-inline-size: 40rem; padding: var(--space-3); }
 .anniversary-skeleton > div { display: grid; gap: var(--space-2); }
@@ -209,7 +210,9 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-empty { margin: 0; padding: var(--space-6) var(--space-3); color: var(--fg-2); text-align: center; }
 .anniversary-state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3); }
 .anniversary-state p { margin: 0; }
-.anniversary-table { inline-size: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--font-size-body); font-variant-numeric: tabular-nums; }
+.anniversary-table { inline-size: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--font-size-body); }
+/* Only the dates and counts take even-width figures; in a name the same setting spaces a hyphen out ("Ground - floor"). */
+.anniversary-table :is(td:nth-child(n+3), .v2-count) { font-variant-numeric: tabular-nums; }
 .anniversary-table :is(th, td) { box-sizing: border-box; block-size: 36px; padding: 0; padding-inline-end: var(--space-3); text-align: start; vertical-align: middle; white-space: nowrap; }
 .anniversary-table th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); block-size: 32px; background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .anniversary-table th:nth-child(3) { inline-size: 14rem; }
@@ -217,22 +220,24 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table :is(th, td):last-child { padding-inline-end: 0; text-align: end; }
 .anniversary-table td { color: var(--fg-2); }
 .anniversary-table td[data-soon] { color: var(--warn-ink); font-weight: var(--font-weight-medium); }
-.anniversary-table time { display: inline-block; inline-size: 9.25rem; }
+/* Today and Tomorrow carry a shape as well as the amber, so the urgency never rests on colour alone. */
+.anniversary-table td[data-soon]::before { content: "▲" / ""; margin-inline-end: var(--space-1); font-size: var(--font-size-small); }
 .anniversary-years { color: var(--fg-3); font-size: var(--font-size-small); }
-.anniversary-years > span { display: inline-block; min-inline-size: 2ch; text-align: end; }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .anniversary-table tbody tr:not(:last-child) td { box-shadow: inset 0 -1px 0 var(--line-1); }
+  /* A long client or deal name keeps a clear gutter before the column beside it; both names keep equal room. */
+  .anniversary-table :is(th, td):is(:first-child, :nth-child(2)) { padding-inline-end: var(--space-6); }
 }
 .anniversary-table td:first-child a { color: var(--fg-1); }
-.anniversary-table td a { display: block; overflow: hidden; color: inherit; font-weight: var(--font-weight-medium); text-overflow: ellipsis; text-decoration: underline; text-decoration-color: var(--fg-3); text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-skip-ink: auto; }
+/* Names read as a list, not as running links: the row's hover fill is the cue and a line shows only under the pointer or focus. */
+.anniversary-table td a { display: block; overflow: hidden; color: inherit; font-weight: var(--font-weight-medium); text-overflow: ellipsis; text-decoration: none; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 /* Outranks the shell's outside ring for layout links, which a phone's unpadded cell would clip. */
 .app-layout .anniversary-table td a:focus-visible { outline-offset: -2px; }
-.anniversary-table td a:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
+.anniversary-table td a:is(:hover, :focus-visible) { color: var(--fg-1); text-decoration-line: underline; }
 .anniversary-table tbody tr:hover td { background-color: var(--hover); }
 @media (pointer: coarse) {
   .anniversary-table th:nth-child(3) { inline-size: 16rem; }
   .anniversary-table th:nth-child(4) { inline-size: 6rem; }
-  .anniversary-table time { inline-size: 10.5rem; }
   .anniversary-table td a { line-height: 44px; }
 }
 
@@ -364,12 +369,11 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .anniversary-table td:first-child { grid-area: client; }
   .anniversary-table :is(td:first-child, td:last-child) { align-self: baseline; }
   .anniversary-table td:last-child { grid-area: when; }
-  .anniversary-table td a { display: flex; align-items: center; box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; overflow: visible; padding-block: var(--space-2); line-height: inherit; }
+  .anniversary-table td a { display: flex; align-items: center; box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; overflow: visible; padding-block: 0; line-height: inherit; }
   .anniversary-table td:nth-child(2) { grid-area: deal; }
   .anniversary-table td:nth-child(2) a { position: relative; padding-inline-end: var(--space-5); }
   .anniversary-table td:nth-child(3) { grid-area: date; margin-block: var(--space-1) var(--space-2); }
   .anniversary-table :is(td:nth-child(3), td:last-child) { font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
-  .anniversary-table time { inline-size: 8.75rem; }
   .anniversary-table td:nth-child(2) a::after { content: "›" / ""; position: absolute; inset-block: 0; inset-inline-end: 0; display: grid; place-items: center; color: var(--fg-3); font-size: var(--font-size-body); }
 }
 

@@ -118,7 +118,12 @@ test("Closing anniversaries aligns full dates and year counts across months", as
         if (!number || time.contains(node)) continue;
         range.setStart(node, number.index ?? 0);
         range.setEnd(node, (number.index ?? 0) + number[0].length);
-        return { dateStart, yearEnd: range.getBoundingClientRect().right, iso: time.dateTime, text: cell.textContent };
+        return {
+          dateStart,
+          gap: range.getBoundingClientRect().left - time.getBoundingClientRect().right,
+          iso: time.dateTime,
+          text: cell.textContent,
+        };
       }
       throw Error("No anniversary year count");
     }),
@@ -130,10 +135,11 @@ test("Closing anniversaries aligns full dates and year counts across months", as
   assert.equal(january.iso, "2027-01-01");
   assert.equal(january.text, "January 1, 2027 · 12 years");
   assert.ok(Math.abs(december.dateStart - january.dateStart) <= 1, JSON.stringify(alignment));
-  assert.ok(Math.abs(december.yearEnd - january.yearEnd) <= 1, JSON.stringify(alignment));
+  // The years follow the date at a word's distance, never across an empty gap.
+  for (const row of alignment) assert.ok(row.gap > 0 && row.gap <= 24, JSON.stringify(alignment));
 });
 
-test("Closing anniversaries gives underlined names equal room and fits September 28", async (t) => {
+test("Closing anniversaries gives names equal room, underlines them only under the pointer and fits September 28", async (t) => {
   const row = { ...closing, closed_on: "2014-09-28", anniversary_on: "2026-09-28", years: 12 };
   const { page, panel } = await openLeases(t, 1440, (route) => route.fulfill({ json: [row] }));
   const table = panel.getByRole("table");
@@ -162,6 +168,8 @@ test("Closing anniversaries gives underlined names equal room and fits September
   for (const name of [row.client_name, row.deal_name]) {
     const link = table.getByRole("link", { name });
     assert.equal(await link.getAttribute("title"), name);
+    assert.equal(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), "none");
+    await link.hover();
     assert.equal(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), "underline");
   }
 });
@@ -214,7 +222,7 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
       return { fontSize: style.fontSize, underline: style.textDecorationLine, lines: range.getClientRects().length };
     });
     assert.equal(fontSize, bodySize);
-    assert.equal(underline, "underline");
+    assert.equal(underline, "none", "names read as a list, not running links");
     assert.ok(lines > 1, "the name wraps");
   }
   assert.match(await dealLink.evaluate((a) => getComputedStyle(a, "::after").content), /›/u);

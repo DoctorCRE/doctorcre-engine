@@ -15,6 +15,7 @@ import {
 	type NextLeadWorkspace,
 	type NextLeadWorkspaceRow,
 } from "../../shared/leads.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import type { Reader } from "../reader.ts";
 import { leadGroupFilter } from "./counts.ts";
@@ -245,7 +246,7 @@ export function nextLeadBoardRows(
 			join stage s on s.role = r.role and s.slug = r.stage
 			left join app_user u on u.id = r.owner_user_id
 			left join party owner on owner.id = u.id
-			left join active_do_not_contact dnc on dnc.party_id = p.id
+			left join (${heldParties}) dnc on dnc.party_id = p.id
 			left join (${recordedContactDates(partyId)}) recorded on recorded.party_id = p.id
 			left join (
 				select party_id, min(due_on) as next_action_date

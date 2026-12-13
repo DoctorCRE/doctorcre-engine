@@ -4112,7 +4112,6 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await show.click();
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const [index, status] of ["Needs answer", "Ready", "Working", "Working", "Queued"].entries()) {
-    await expect(rows.nth(index)).toContainText(`#${index + 1}`);
     await expect(rows.nth(index)).toContainText(status);
     await expect(rows.nth(index).getByRole("link", { name: "Open lead" })).toHaveAttribute(
       "href",
@@ -4163,15 +4162,21 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   }
   for (const index of [0, 2]) {
     const delta = await rows.nth(index).evaluate((row) => {
-      const number = row.querySelector(".doc-chat__job-number");
       const label = row.querySelector(".doc-chat__job-cancel")?.firstChild;
-      if (!number || !(label instanceof Text)) throw Error("Missing the job number or Cancel label");
+      if (!(label instanceof Text)) throw Error("Missing the Cancel label");
       const text = document.createRange();
       text.selectNodeContents(label);
-      return text.getBoundingClientRect().right - number.getBoundingClientRect().right;
+      const contentRight = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+      return text.getBoundingClientRect().right - contentRight;
     });
-    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s Cancel label meets its number: ${delta}px`);
+    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s Cancel label meets its card edge: ${delta}px`);
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await rows.nth(4).getByRole("button", { name: "Details" }).click();
+  const queuedJob = queue.getByRole("region", { name: "Job #5" });
+  await expect(queuedJob.getByText("Review this lead")).toBeInViewport();
+  await queuedJob.getByRole("button", { name: "Close job" }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await rows.nth(1).getByRole("button", { name: "View result" }).click();
   await expect(queue.getByText("The southern example result.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Conversation" }).getByText(answeredTurn.answer.text)).toBeVisible();

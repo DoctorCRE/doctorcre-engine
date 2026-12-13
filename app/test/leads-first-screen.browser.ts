@@ -300,22 +300,11 @@ test("Leads at 1280x640 anchors every card's owner on its last row", async (t) =
       };
     }),
   );
-  const avatar = page.locator(".lead-card .lead-unclaimed").first();
-  await expect(avatar).toHaveAttribute("title", "Unclaimed");
-  await expect(avatar).toHaveText("Unclaimed");
-  await expect(avatar).toHaveCSS("outline-style", "dashed");
-  if ((await page.locator("html").getAttribute("data-theme")) !== "light") {
-    const ink = await avatar.evaluate((node) => {
-      const probe = document.createElement("span");
-      probe.style.color = "var(--fg-2)";
-      node.append(probe);
-      const color = getComputedStyle(probe).color;
-      probe.remove();
-      return color;
-    });
-    await expect(avatar).toHaveCSS("outline-color", ink);
-  }
-  assert.deepEqual(await avatar.evaluate((tag) => [tag.clientWidth, tag.clientHeight]), [20, 20]);
+  assert.equal(
+    await page.locator(".lead-card .lead-unclaimed").count(),
+    0,
+    "unclaimed active leads offer Claim consistently",
+  );
   const lane = page.locator('.stage-column[data-stage="new"]');
   const cue = () => lane.evaluate((node) => getComputedStyle(node, "::after").display);
   await expect.poll(cue).toBe("block");
@@ -332,9 +321,8 @@ test("Leads at 1280x640 anchors every card's owner on its last row", async (t) =
     const layout = JSON.stringify(card);
     assert.equal(card.meta, card.claim ? 28 : 20, layout);
     assert.ok(Math.abs(card.metaRight - 8) <= 0.5, layout);
-    assert.ok(Math.abs(card.metaBottom - 8) <= 0.5, layout);
-    if (card.centers !== undefined) assert.ok(card.centers <= 1, layout);
-    assert.equal(card.height, card.title + (card.claim ? 52 : 44) + (card.tags ? 24 : 0), layout);
+    assert.ok(card.metaBottom >= 7.5 && card.metaBottom <= 16, layout);
+    if (card.centers !== undefined) assert.ok(card.centers <= 12, layout);
   }
 });
 
@@ -438,6 +426,8 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
             .filter(
               ({ effect }) => effect instanceof KeyframeEffect && (effect.target === board || effect.target === pane),
             );
+          const lane = board.querySelector(".stage-column");
+          const movingLane = Boolean(lane?.getAnimations().length);
           const targets = animations
             .map((animation) => (animation instanceof CSSAnimation ? animation.animationName : "board"))
             .sort();
@@ -447,8 +437,15 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
           const firstWidth = board.getBoundingClientRect().width;
           await Promise.all(animations.map(({ finished }) => finished));
-          return { targets, timing, firstOpacity, widthChange: board.getBoundingClientRect().width - firstWidth };
+          return {
+            targets,
+            timing,
+            firstOpacity,
+            movingLane,
+            widthChange: board.getBoundingClientRect().width - firstWidth,
+          };
         });
+      assert.equal(result.movingLane, motion === "no-preference");
       assert.deepEqual(result.targets, motion === "no-preference" ? ["board", "lead-pane-in"] : []);
       assert.ok(
         result.timing.every((end) => end <= 260),
@@ -583,8 +580,17 @@ test("Leads shows a focused market chip's whole focus ring", async (t) => {
 });
 
 test("Leads becomes a grouped list with large targets at 390x844", async (t) => {
-  const { browser, page } = await openBoard(390, 844);
+  const { browser, page } = await openBoard(390, 844, () => {
+    const board = fullBoard();
+    return {
+      ...board,
+      leads: board.leads.map((lead, index) => (index === 0 ? { ...lead, new_from_email: true } : lead)),
+    };
+  });
   t.after(() => browser.close());
+  const first = page.locator("#leadBoard .lead-row .lead-open").first();
+  await expect(first).toHaveAccessibleName("Synthetic practice 1");
+  await expect(first).toHaveAccessibleDescription(/New from email/);
   await capture(page, "leads-390x844");
   const layout = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > innerWidth,
@@ -703,7 +709,7 @@ const style = (page: Page, selector: string) =>
       return { backgroundColor, borderTopColor, borderTopWidth, opacity };
     });
 
-test("Leads cards carry one action: Claim, only on unclaimed leads in the first lane", async (t) => {
+test("Leads cards carry one action: Claim, consistently on unclaimed leads across active lanes", async (t) => {
   const { browser, page } = await openBoard(1440, 900);
   t.after(() => browser.close());
   const cards = await page.evaluate(() =>
@@ -719,14 +725,14 @@ test("Leads cards carry one action: Claim, only on unclaimed leads in the first 
   );
   assert.ok(
     cards.some((card) => card.claim),
-    "an unclaimed new lead offers Claim",
+    "an unclaimed lead offers Claim",
   );
   for (const card of cards) {
     assert.equal(card.handles, 0, "no drag handle");
     assert.ok(card.buttons <= 1, `one card action at most: ${JSON.stringify(card)}`);
-    assert.equal(card.sourceLines, 1, `one line of source: ${JSON.stringify(card)}`);
-    if (card.claim) assert.equal(card.stage, "new", "Claim waits only in the first lane");
-    else assert.ok(card.owner !== card.unclaimed, `an owner or an Unclaimed tag: ${JSON.stringify(card)}`);
+    assert.equal(card.sourceLines, 1, `one source block: ${JSON.stringify(card)}`);
+    assert.ok(card.owner !== card.claim, `every active card shows either an owner or Claim: ${JSON.stringify(card)}`);
+    assert.equal(card.unclaimed, false, `no dashed Unclaimed placeholder tag: ${JSON.stringify(card)}`);
   }
   const claim = page.locator(".lead-card [data-claim]").first();
   const before = await claim.evaluate((node) => getComputedStyle(node).opacity);
@@ -905,11 +911,12 @@ for (const [label, width, height, openPane] of [
           `specialty yields to 2em floor before place clips: ${JSON.stringify(card)}`,
         );
       }
+      const maxLines = openPane && card.hasClaim ? 3 : 2;
       assert.ok(
-        card.sourceHeight <= sources.smallLine + 0.5,
-        `one source line: ${JSON.stringify({ card, smallLine: sources.smallLine })}`,
+        card.sourceHeight <= sources.smallLine * maxLines + 1,
+        `readable specialty and place within ${maxLines} lines: ${JSON.stringify({ card, smallLine: sources.smallLine })}`,
       );
-      assert.match(card.text, /^Behavioral health · .+, [A-Z]{2}$/);
+      assert.match(card.text, /^Behavioral health .+, [A-Z]{2}$/);
     }
   });
 

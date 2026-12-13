@@ -64,7 +64,7 @@ test("V5 the account menu's Status opens Settings at App status", options, async
   await expect(status).toHaveAttribute("href", "/settings#app-status");
 });
 
-test("V5 App status shows the release's update time apart from the check time", options, async ({ app, browser }) => {
+test("V5 App status keeps the build and update time behind Release details", options, async ({ app, browser }) => {
   const release = {
     service: "doctorcre-app",
     environment: "production",
@@ -73,14 +73,17 @@ test("V5 App status shows the release's update time apart from the check time", 
     provider_version_tag: "v2031",
     route_contract: { schema: "app-routes", version: 1 },
   };
-  const facts = browser.locator("#appStatusDetail > span");
+  const facts = browser.locator("#app-status .app-release > p");
+  const checked = browser.locator("#appStatusDetail");
   const mark = browser.locator("#appStatusHeadline .v2-status-glyph");
   const answered = browser.locator('#appStatusHeadline[data-status="ok"] .v2-status-glyph');
   await stubJson(app, browser, "/app-release", { ...release, provider_version_created_at: "2026-12-03T11:45:00Z" });
   await app.open("/settings");
+  await expect(checked).toContainText("Checked ");
+  await expect(facts.nth(0)).toBeHidden();
+  await browser.locator("#app-status .app-release > summary").click();
   await expect(facts.nth(0)).toHaveText("App build v2031 · production");
   await expect(facts.nth(1)).toHaveText("Updated Thu, Dec 3, 2026, 5:45 AM");
-  await expect(facts.nth(2)).toContainText("Checked ");
   await expect(answered).toBeVisible();
   await expect(mark).toHaveAttribute("aria-hidden", "true");
 
@@ -94,19 +97,19 @@ test("V5 App status shows the release's update time apart from the check time", 
   await browser.locator("#appStatusRefresh").click();
   await expect(facts.nth(0)).toHaveText(`App build ${longTag} · production`);
   await expect(facts.nth(1)).toHaveText("Release time unavailable");
-  await expect(facts.nth(2)).toContainText("Checked ");
+  await expect(checked).toContainText("Checked ");
   await expect(answered).toBeVisible();
   const fit = await browser.evaluate(() => {
-    const detail = document.getElementById("appStatusDetail");
+    const detail = document.querySelector("#app-status .app-release");
     if (!detail) throw Error("Settings status details are missing");
     const bounds = detail.getBoundingClientRect();
     return {
       overflow: detail.scrollWidth - detail.clientWidth,
-      groups: [...detail.children].map((node) => node.getBoundingClientRect().right <= bounds.right + 0.5),
+      groups: [...detail.querySelectorAll("p")].map((node) => node.getBoundingClientRect().right <= bounds.right + 0.5),
     };
   });
   expect(fit.overflow).toBe(0);
-  expect(fit.groups).toEqual([true, true, true]);
+  expect(fit.groups).toEqual([true, true]);
 
   const url = new URL("/app-release", app.baseUrl);
   const failure = Promise.withResolvers<void>();

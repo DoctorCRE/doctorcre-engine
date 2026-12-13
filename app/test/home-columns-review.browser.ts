@@ -72,6 +72,7 @@ for (const { label, rowId, detailSource, hasJump } of [
     assert.equal(await jump.count(), hasJump ? 1 : 0, "the jump requires the answered message");
     if (hasJump) {
       const messages = review.getByRole("region", { name: "Email thread" }).getByRole("article");
+      assert.equal(await messages.count(), 1);
       const heading = messages.nth(1).getByRole("heading");
       await jump.click();
       assert.equal(await heading.and(page.locator(":focus")).count(), 1, "the jump focuses the answered message");
@@ -167,6 +168,7 @@ for (const [width, height] of [
         assert.equal(await page.locator("button.inbox-primary:visible").count(), 1);
         const email = review.getByRole("region", { name: "Email thread" });
         const messages = email.getByRole("article");
+        await email.getByRole("button", { name: /Show earlier emails/ }).click();
         assert.equal(await messages.count(), 3);
         const sourceMessage = messages.nth(1);
         assert.equal(await sourceMessage.locator("p").first().textContent(), authoredParagraphs);

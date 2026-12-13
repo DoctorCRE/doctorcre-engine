@@ -467,6 +467,9 @@ function renderControls({ syncSearch = false } = {}) {
   dom.addRecord.textContent = dataset === "clients" ? "Add client" : "Add vendor";
   dom.addRecord.hidden = !partyEditor && dataset !== "vendors";
   dom.addRecord.disabled = !partyEditor;
+  if (dataset === "vendors" && !partyEditor) {
+    dom.addRecord.title = partySavesOn() ? "Waiting for vendor saves to load." : "Vendor saves are unavailable on this page.";
+  } else dom.addRecord.removeAttribute("title");
   for (const [buttons, key, value] of [[scopeButtons, "owner", query.owner], [groupButtons, "group", query.group]]) {
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset[key] === value));
   }

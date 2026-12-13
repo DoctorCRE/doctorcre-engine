@@ -15,7 +15,7 @@ test("QA-007 disabling initially pressed Leads retains the other scopes", {
   await leads.tap();
   await expect(leads).toHaveAttribute("aria-pressed", "false");
   await expect(browser.locator("#searchCount")).toHaveText(`${initial - count} results`);
-  await expect(screen.getByRole("button", /^Organizations \d+$/)).toHaveAttribute("aria-pressed", "true");
+  await expect(screen.getByRole("button", /^Companies \d+$/)).toHaveAttribute("aria-pressed", "true");
   for (const chip of await browser.locator("#searchChips button").all()) {
     if ((await chip.getAttribute("aria-pressed")) === "true") await chip.tap();
   }

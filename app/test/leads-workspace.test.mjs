@@ -155,7 +155,7 @@ test('a remounted workspace reveals territory without starting the disposed work
 });
 test('board renders five bounded lanes, no duplicate ranking, names and owners; filter-only archive',async()=>{
  const s=await setup();try{assert.equal(s.d.querySelectorAll('[data-stage]').length,5);assert.equal(s.d.querySelectorAll('.hot-row').length,0);assert.equal(s.d.querySelectorAll('.lead-card').length,9);
- assert.match(s.d.getElementById('searchUpdated').textContent,/Oct 1/);assert.equal(s.d.querySelector('.lead-card [data-claim]').textContent,'Claim');assert.equal(s.d.querySelector('[data-stage="qualified"] .lead-card .v2-tag').textContent,'Unclaimed');assert.equal(s.d.querySelector('.lead-card .party-id'),null);assert.match(s.d.querySelector('.stage-column[data-stage="opportunity"]').textContent,/Opportunity/);assert.equal(s.d.querySelector('.lead-card .auto-move'),null);
+ assert.match(s.d.getElementById('searchUpdated').textContent,/Oct 1/);assert.equal(s.d.querySelector('.lead-card [data-claim]').textContent,'Claim');assert.equal(s.d.querySelector('[data-stage="qualified"] .lead-card [data-claim]').textContent,'Claim');assert.equal(s.d.querySelector('.lead-card .party-id'),null);assert.match(s.d.querySelector('.stage-column[data-stage="opportunity"]').textContent,/Opportunity/);assert.equal(s.d.querySelector('.lead-card .auto-move'),null);
  const select=s.d.getElementById('stageFilter');select.value='archived';select.dispatchEvent(new s.w.Event('change'));assert.equal(s.d.querySelectorAll('.lead-card').length,0,'one stage reads as a list');assert.equal(s.d.querySelectorAll('.lead-row').length,1);
  }finally{s.close()}
 });
@@ -1250,7 +1250,7 @@ test('card source splits specialty and place while inquiry offers stay whole', a
   );
   assert.equal(marketSource.querySelector('.lead-specialty').textContent, 'Dental');
   assert.equal(marketSource.querySelector('.lead-place').textContent, 'Pensacola, FL');
-  assert.equal(marketSource.textContent, 'Dental · Pensacola, FL');
+  assert.equal(marketSource.textContent, 'Dental Pensacola, FL');
   const inquirySource = s.d.querySelector(`[data-lead-id="${id(2)}"] .lead-source[id]`);
   assert.ok(inquirySource);
   assert.equal(inquirySource.querySelector('.lead-place'), null);

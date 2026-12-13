@@ -275,6 +275,7 @@ const emptyBrief = () => ({
   posts: [],
   day_7: { accounts: [], ideas: [], templates: [] },
   lessons: { ...brief.lessons, revisions: [] },
+  demand: { ...brief.demand, inquiries: [] },
 });
 const knowledgeRow = (sequence: number, topic: string, title: string, is_private = false, kind = "playbook") => ({
   item_id: id(sequence),
@@ -420,6 +421,7 @@ const featuredPost = {
   published_at: "2026-12-01T15:00:00Z",
   text: "Example workspace post.",
 } as const;
+const featuredOffer = { slug: "lease_timeline_audit", label: "Lease timeline audit" };
 const adVersion: AdVersion = {
   headline: "Workspace near Example City",
   call_to_action: "LEARN_MORE",
@@ -465,7 +467,7 @@ type Engine = {
   posts: (ReturnType<typeof post> & Partial<Pick<QueuePost, "paused_at" | "approved_latest" | "visual_revisions">>)[];
   linkedin: ReturnType<typeof linkedInPost>[];
   syncs: ReturnType<typeof sync>[];
-  brief: typeof brief;
+  brief: typeof brief & { demand: { inquiries?: Inquiry[] } };
   brain: typeof brain;
   templates: typeof templates;
   socialAccounts: typeof socialAccounts;
@@ -479,6 +481,14 @@ type Engine = {
   failAds?: boolean;
   legacyBrain?: boolean;
   writes: { path: string; body: Record<string, unknown>; csrf: string | undefined }[];
+};
+
+type Inquiry = {
+  link_code: string;
+  post_id: string;
+  ad_id: string | null;
+  received_at: string;
+  outcome: "new_lead" | "known_contact" | "needs_review";
 };
 
 function freshEngine(): Engine {
@@ -675,7 +685,6 @@ async function answer(engine: Engine, route: Route) {
     if (url.pathname === "/api/engine/marketing/templates")
       return route.fulfill({ json: { as_of: "2026-12-02", templates: engine.templates } });
     if (url.pathname === brainPath) {
-      assert.equal(url.searchParams.get("week"), week);
       if (engine.legacyBrain) {
         const { pending: _pending, ...legacy } = engine.brain;
         return route.fulfill({ json: legacy });
@@ -1456,7 +1465,7 @@ for (const layout of viewports) {
     await card(page, /Example post 5 for/).waitFor();
 
     await choosePartner(page, ownerB.name);
-    await band(page).getByText("LinkedIn sync needs sign-in", { exact: true }).waitFor();
+    await band(page).getByText("Sign in to LinkedIn", { exact: true }).waitFor();
     await openView(page, "LinkedIn day 7");
     await page
       .getByText(`${ownerB.name}'s LinkedIn sync needs a sign-in on the office Mac.`, { exact: true })
@@ -1941,7 +1950,7 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
   ]);
   assert.ok(summaryBox && bodyBox && actionsAfter);
   assert.ok(
-    summaryBox.y >= bodyBox.y - 1 && summaryBox.y + summaryBox.height <= bodyBox.y + bodyBox.height + 1,
+    summaryBox.y >= bodyBox.y + bodyBox.height - 1 && summaryBox.y + summaryBox.height <= actionsAfter.y,
     JSON.stringify({ summaryBox, bodyBox }),
   );
   assert.ok(
@@ -2025,7 +2034,7 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       assert.equal(captionFit.clamp, "3");
       assert.equal(captionFit.overflowing, true);
       await body.getByRole("button", { name: "Show more", exact: true }).waitFor();
-      assert.ok(image.height <= 240.5);
+      assert.ok(image.height >= 200 && image.height <= 240.5, JSON.stringify(image));
       const artwork = await slide.evaluate((img) => {
         if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
         return {
@@ -2149,7 +2158,7 @@ test("at 1280×640 the preview keeps full slide width, whole horizontal thumbnai
         };
       });
       assert.ok(metrics.imgWidth >= 0.85 * metrics.previewContentWidth, JSON.stringify(metrics));
-      assert.ok(metrics.imgHeight <= 240.5, JSON.stringify(metrics));
+      assert.ok(metrics.imgHeight >= 200 && metrics.imgHeight <= 240.5, JSON.stringify(metrics));
       assert.equal(metrics.flexDirection, "row");
       assert.ok(metrics.thumbsTop >= metrics.imgBottom - 0.5, JSON.stringify(metrics));
       assert.equal(metrics.thumbsWidth % 52, 0, JSON.stringify(metrics));
@@ -2171,7 +2180,7 @@ test("at 1280×640 the preview keeps full slide width, whole horizontal thumbnai
         actionsBar.boundingBox(),
       ]);
       assert.ok(qualityBox && bodyBox && actionsBefore && actionsAfter);
-      assert.ok(qualityBox.y >= bodyBox.y - 1 && qualityBox.y + qualityBox.height <= bodyBox.y + bodyBox.height + 1);
+      assert.ok(qualityBox.y >= bodyBox.y + bodyBox.height - 1 && qualityBox.y + qualityBox.height <= actionsAfter.y);
       assert.ok(Math.abs(actionsAfter.y - actionsBefore.y) <= 0.5);
     });
   }
@@ -2234,9 +2243,9 @@ for (const viewport of [
       assert.ok(box);
       const ring = await tokenRgb(page, "--ring");
       const edgePixels: [number, number][] = [
-        [box.x + 1, box.y + box.height / 2],
-        [box.x + box.width - 2, box.y + box.height / 2],
-        [box.x + box.width / 2, box.y + 1],
+        [box.x, box.y + box.height / 2],
+        [box.x + box.width - 1, box.y + box.height / 2],
+        [box.x + box.width / 2, box.y],
       ];
       for (const [x, y] of edgePixels) assert.ok(near(await pixelAt(page, x, y), ring), `ring pixel at ${x},${y}`);
       const other = await workspace(page)
@@ -2971,8 +2980,39 @@ test("Paid ads says the list is unavailable when its first read fails and recove
   await page.getByRole("region", { name: "Monthly ad spending" }).waitFor();
 });
 
+test("New ad saves the selected inquiry offer as its only destination", async (t) => {
+  const engine = freshEngine();
+  engine.paidAds.inquiry_offers = [featuredOffer];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads");
+  await button(page, "New ad").click();
+  const form = page.getByRole("form", { name: "New ad" });
+  const destination = form.getByRole("combobox", { name: "Destination", exact: true });
+  await destination.selectOption({ label: "External URL" });
+  await form.getByLabel("Destination URL").fill("https://www.example.test/workspace");
+  await destination.selectOption({ label: "Lease timeline audit" });
+  assert.equal(await form.getByLabel("Destination URL").count(), 0);
+
+  await form.getByLabel("Published Facebook post").selectOption(featuredPost.id);
+  await form.getByLabel("Ad name").fill("Example inquiry ad");
+  await form.getByLabel("Headline").fill("Example lease review");
+  await form.getByLabel("Start (Central)").fill("2026-12-07T08:00");
+  await form.getByLabel("End (Central)").fill("2026-12-21T08:00");
+  await form.getByLabel("Daily cap ($)").fill("50.00");
+  await form.getByLabel("Total cap ($)").fill("500.00");
+  await form.getByLabel("Place name").fill("Example City");
+  await form.getByLabel("Meta place key").fill("2400001");
+  await button(form, "Save draft").click();
+  await adCard(page, "Example inquiry ad").waitFor();
+  const write = engine.writes.at(0);
+  assert.ok(write);
+  assert.equal(write.path, adsPath);
+  const { idempotency_key: _key, version: _version, ...draft } = write.body;
+  assert.deepEqual(draft, { post_id: featuredPost.id, name: "Example inquiry ad", offer: "lease_timeline_audit" });
+});
+
 test("Paid ads drafts Housing by default, edits targeting, and confirms the exact saved version", async (t) => {
   const engine = freshEngine();
+  engine.paidAds.inquiry_offers = [featuredOffer];
   engine.paidAds.promotable_posts.push({ ...featuredPost, id: id(202), format: "video", text: "Example video post" });
   const page = await openMarketing(t, viewports[1], engine, "tab=ads");
   await button(page, "New ad").click();
@@ -2993,6 +3033,7 @@ test("Paid ads drafts Housing by default, edits targeting, and confirms the exac
 
   await form.getByLabel("Published Facebook post").selectOption(featuredPost.id);
   await form.getByLabel("Ad name").fill("Example workspace campaign");
+  await form.getByRole("combobox", { name: "Destination", exact: true }).selectOption({ label: "External URL" });
   await form.getByLabel("Destination URL").fill("https://www.example.test/workspace");
   await form.getByLabel("Headline").fill(adVersion.headline);
   await form.getByLabel("Start (Central)").fill("2026-12-07T08:00");
@@ -3217,8 +3258,8 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
     "Leads",
     "Cost per lead",
     "Page views",
-    "Qualified conversations",
-    "Cost per qualified conversation",
+    "People by stage (estimate)",
+    "Cost per person (estimate)",
   ]);
   assert.deepEqual(await facts.allTextContents(), [
     "$150.00",
@@ -3263,10 +3304,10 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   assert.deepEqual((await cells(draft.name)).slice(1, 7), [
     `Example draft ${adVersion.headline} · ${featuredPost.handle} Housing`,
     "$50.00/day $500.00 total",
-    "$0.00",
-    "0",
-    "0 —",
-    "0 —",
+    "—",
+    "—",
+    "— —",
+    "— —",
   ]);
   const boxes = await adRow(page, live.name)
     .getByRole("cell")
@@ -3281,6 +3322,8 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   assert.deepEqual(await rowNames(), [live.name]);
   const liveCard = await inspect(page, live.name);
   await liveCard.getByText("Change only the landing page.", { exact: true }).waitFor();
+  await liveCard.getByRole("term").filter({ hasText: "People by stage (estimate)" }).waitFor();
+  await liveCard.getByText(/existing clients and leads past New/).waitFor();
   await liveCard.getByText("$75.00", { exact: true }).waitFor();
   await page.getByRole("button", { name: `Close ${live.name}` }).click();
   await filter("Needs approval").click();
@@ -3316,7 +3359,45 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   assert.ok(engine.paidReads.includes(`${adsPath}/scorecard?month=2026-11`));
 });
 
-test("Scorecard shows paid and organic results for the current Central month below Last week", async (t) => {
+test("Scorecard counts submissions for the selected week across partner views", async (t) => {
+  const engine = freshEngine();
+  const outcomes = ["new_lead", "known_contact", "known_contact", "needs_review"] as const;
+  engine.brief.demand.inquiries = outcomes.map((outcome, index) => ({
+    link_code: "abc1234",
+    post_id: id(80),
+    ad_id: index === 2 ? id(301) : null,
+    received_at: `2026-12-01T17:0${index}:00Z`,
+    outcome,
+  }));
+  const page = await openMarketing(t, viewports[0], engine, "tab=scorecard");
+  const summary = page.getByRole("region", { name: "Results", exact: true });
+  const expected = "4 submissions · 1 new · 2 known · 1 needs review";
+  await summary.getByText(expected, { exact: true }).waitFor();
+  for (const label of [
+    "Team inquiries · Nov 30 – Dec 6",
+    "Day-7 coverage · Nov 23 – 29",
+    "Best format · Nov 23 – 29",
+    "Attributed leads · all time",
+    "Link clicks · past 30 days",
+  ])
+    await summary.getByRole("term").filter({ hasText: label }).waitFor();
+  await summary.getByText("1 of 2 published posts", { exact: true }).waitFor();
+  await choosePartner(page, ownerB.name);
+  await summary.getByText("0 of 0 published posts", { exact: true }).waitFor();
+  await summary.getByText(expected, { exact: true }).waitFor();
+
+  await page.getByRole("button", { name: "Next week" }).click();
+  await summary.getByText("Team inquiries · Dec 7 – 13", { exact: true }).waitFor();
+  await summary.getByText("No submissions", { exact: true }).waitFor();
+  await summary.getByText("Day-7 coverage · Nov 30 – Dec 6", { exact: true }).waitFor();
+
+  delete engine.brief.demand.inquiries;
+  await page.getByRole("button", { name: "Previous week" }).click();
+  await summary.getByText("Team inquiries · Nov 30 – Dec 6", { exact: true }).waitFor();
+  await summary.getByText("Submission counts unavailable", { exact: true }).waitFor();
+});
+
+test("Scorecard shows paid and organic results for the current Central month below Results", async (t) => {
   const engine = freshEngine();
   const page = await openMarketing(t, viewports[0], engine, "tab=accounts");
   await page.getByRole("list", { name: "Social accounts" }).waitFor();
@@ -3326,12 +3407,12 @@ test("Scorecard shows paid and organic results for the current Central month bel
   const results = page.getByRole("region", { name: "Paid ads this month" });
   const paid = results.getByLabel("Paid results");
   const organic = results.getByLabel("Organic results");
-  const lastWeek = page.getByRole("region", { name: "Last week" });
+  const summary = page.getByRole("region", { name: "Results", exact: true });
   await Promise.all([
     page.waitForResponse((response) => response.url().includes(`${adsPath}/scorecard`)),
     openScorecard(),
   ]);
-  await lastWeek.waitFor();
+  await summary.waitFor();
   assert.deepEqual(engine.paidReads, [`${adsPath}/scorecard?month=2026-12`]);
   assert.equal(await results.count(), 0, "no ads and no ceiling");
 
@@ -3373,6 +3454,8 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await results.getByText("$150.00 of $1,000.00", { exact: true }).waitFor();
   await results.getByText("Inquiries: 4 new leads, 1 already known, 0 to review", { exact: true }).waitFor();
   await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
+  await results.getByText(/existing clients and leads past New/).waitFor();
+  assert.equal(await results.getByRole("term").filter({ hasText: "People by stage (estimate)" }).count(), 4);
   for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3", "135", "$75.00", "162"]) {
     await results.getByText(number, { exact: true }).first().waitFor();
   }
@@ -3384,9 +3467,8 @@ test("Scorecard shows paid and organic results for the current Central month bel
   assert.equal(await rows.count(), 2);
   await rows.filter({ hasText: "Example workspace ad" }).getByText("$37.50", { exact: true }).waitFor();
   await rows.filter({ hasText: "Example second ad" }).getByText("No leads yet", { exact: true }).waitFor();
-  const left = await lastWeek.boundingBox();
+  const left = await summary.boundingBox();
   const right = await results.boundingBox();
-  // Last week spans the top as one row of numbers, so every other section starts below it.
   assert.ok(left && right && right.y >= left.y + left.height && left.width >= right.width);
 
   engine.paidScorecard.ceiling_cents = null;
@@ -3403,6 +3485,53 @@ test("Scorecard shows paid and organic results for the current Central month bel
   assert.ok(await noOverflow(page));
   assert.equal(await organic.evaluate((dl) => getComputedStyle(dl).display), "grid");
 });
+
+for (const width of [320, 390])
+  test(`Paid ads keeps every status visible and tappable at ${width}px`, async (t) => {
+    const engine = freshEngine();
+    engine.paidAds.ads = [sampleAd(301, "Example running ad", "live"), sampleAd(302, "Example stopped ad", "stopped")];
+    engine.paidScorecard.paid = { ...paidResults, spend_cents: 100000 };
+    const phone = viewports[1];
+    const page = await openMarketing(t, { ...phone, viewport: { ...phone.viewport, width } }, engine, "tab=ads");
+    const filters = page.getByRole("group", { name: "Ad status" });
+    const targets = filters.getByRole("button");
+    await targets.first().waitFor();
+    const clipped = await targets.evaluateAll((buttons) =>
+      buttons.flatMap((target) => {
+        const bounds = target.getBoundingClientRect();
+        const group = target.parentElement?.getBoundingClientRect();
+        const label = document.createRange();
+        label.selectNodeContents(target);
+        const text = label.getBoundingClientRect();
+        return group &&
+          bounds.width >= 44 &&
+          bounds.height >= 44 &&
+          bounds.left >= group.left &&
+          bounds.right <= Math.min(group.right, window.innerWidth) &&
+          text.left >= bounds.left &&
+          text.right <= bounds.right
+          ? []
+          : [target.textContent];
+      }),
+    );
+    assert.deepEqual(clipped, [], "every status label fits inside a visible 44px touch target");
+    const summary = page.getByRole("region", { name: "Monthly ad spending" });
+    await summary.getByText("$1,000.00", { exact: true }).waitFor();
+    const wrappedValues = await summary.getByRole("definition").evaluateAll((values) =>
+      values.flatMap((value) => {
+        const text = document.createRange();
+        text.selectNodeContents(value);
+        return text.getClientRects().length > 1 ? [value.textContent] : [];
+      }),
+    );
+    assert.deepEqual(wrappedValues, [], "month figures fit on one line");
+    const stopped = filters.getByRole("button", { name: "Paused / Stopped" });
+    await stopped.tap();
+    assert.equal(await stopped.getAttribute("aria-pressed"), "true");
+    assert.equal(await filters.getByRole("button", { pressed: true }).count(), 1);
+    await adRow(page, "Example stopped ad").waitFor();
+    assert.equal(await adRow(page, "Example running ad").count(), 0);
+  });
 
 for (const theme of ["light", "dark"] as const)
   test(`Paid ads fits 390px in ${theme} with at least 4.5:1 text contrast`, async (t) => {
@@ -4209,6 +4338,19 @@ test("week day columns use a 1px grid gap divider with no uneven borders or offs
   assert.equal(report.offsetShadows, 0);
 });
 
+test("pressing a light tile keeps its raised surface and adds a soft wash over hover", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "", [], "light");
+  const tile = card(page, /Example post 5 for/);
+  await tile.hover();
+  const box = await tile.boundingBox();
+  assert.ok(box);
+  const sample = () => pixelAt(page, box.x + 4, box.y + box.height / 2);
+  const hover = await sample();
+  await page.mouse.down();
+  const pressed = await sample();
+  assert.ok(near(hover, pressed, 14) && !near(hover, pressed, 0), JSON.stringify({ hover, pressed }));
+});
+
 test("selected tile ring differs from hovered tile and shows focus ring on keyboard focus", async (t) => {
   const page = await openMarketing(t, viewports[0], controlRoomEngine(), "");
   const selected = card(page, /Example post 6 for/);
@@ -4219,8 +4361,8 @@ test("selected tile ring differs from hovered tile and shows focus ring on keybo
   const [fg2, focusColor] = await Promise.all([tokenColor(page, "--fg-2"), tokenColor(page, "--focus")]);
   const selectedShadow = await selected.evaluate((node) => getComputedStyle(node).boxShadow);
   assert.ok(
-    selectedShadow.startsWith(`${fg2} 0px 0px 0px 2px inset`),
-    `expected 2px ${fg2} inset shadow, got: ${selectedShadow}`,
+    selectedShadow.startsWith(`${fg2} 0px 0px 0px 1px inset`),
+    `expected 1px ${fg2} inset shadow, got: ${selectedShadow}`,
   );
   await other.hover();
   const hoveredShadow = await other.evaluate((node) => getComputedStyle(node).boxShadow);
@@ -4371,7 +4513,7 @@ test("desktop owner filter keeps All and Mine in the band and named owners in Fi
   await page.keyboard.press("Escape");
 });
 
-test("mobile warning shows its short label beside Filter without wrapping or overflow", async (t) => {
+test("mobile warning shows the sign-in action beside Filter without wrapping or overflow", async (t) => {
   const engine = controlRoomEngine();
   engine.socialAccounts = engine.socialAccounts.filter(({ connection }) => connection.state !== "expired");
   engine.syncs = [sync("linkedin_chrome", "needs_sign_in"), sync("meta_insights", "ok")];
@@ -4380,10 +4522,9 @@ test("mobile warning shows its short label beside Filter without wrapping or ove
   await warning.waitFor();
   const report = await page.evaluate(() => {
     const button = document.querySelector("#marketingBand .marketing-warning");
-    const short = button?.querySelector(".marketing-band-short");
     const full = button?.querySelector(".marketing-band-label");
     const strip = document.querySelector("#marketingBand .marketing-strip");
-    if (!button || !short || !full || !strip) throw Error("Missing mobile warning elements");
+    if (!button || !full || !strip) throw Error("Missing mobile warning elements");
     const box = button.getBoundingClientRect();
     const bandRows = [...(document.getElementById("marketingBand")?.children ?? [])]
       .filter((node) => node.checkVisibility())
@@ -4394,8 +4535,7 @@ test("mobile warning shows its short label beside Filter without wrapping or ove
         bottom: Number.NEGATIVE_INFINITY,
       }).count;
     return {
-      shortVisible: short.checkVisibility(),
-      shortText: short.textContent,
+      label: full.textContent,
       fullClipPath: getComputedStyle(full).clipPath,
       title: button.getAttribute("title"),
       width: box.width,
@@ -4404,10 +4544,9 @@ test("mobile warning shows its short label beside Filter without wrapping or ove
       bandRows,
     };
   });
-  assert.equal(report.shortVisible, true);
-  assert.equal(report.shortText, "LinkedIn sign-in");
-  assert.equal(report.fullClipPath, "inset(50%)");
-  assert.equal(report.title, "LinkedIn sync needs sign-in");
+  assert.equal(report.label, "Sign in to LinkedIn");
+  assert.equal(report.fullClipPath, "none");
+  assert.equal(report.title, "Sign in to LinkedIn");
   assert.ok(report.width >= 44 && report.height >= 44, JSON.stringify(report));
   assert.ok(report.stripOverflow <= 0, JSON.stringify(report));
   assert.ok(report.bandRows <= 3, JSON.stringify(report));

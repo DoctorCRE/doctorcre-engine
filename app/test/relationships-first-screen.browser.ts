@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
-import { chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
 const shots = "out/test-artifacts/relationships-first-screen";
@@ -56,6 +56,7 @@ function outboundNetwork(network: Network) {
   if (!offer) throw Error("Missing introduction fixture");
   network.edges = [
     offer,
+    { ...offer, id: "demo-to-deal", from: centre, to: "deal:demo-won", kind: "referred" },
     ...["party:demo-client", "party:demo-build"].map((to) => ({
       ...offer,
       id: `demo-to-${to}`,
@@ -179,6 +180,9 @@ for (const [width, height] of [
     await expect(lens).toBeVisible();
     const outgoing = lens.locator("[data-side=out]");
     await expect(outgoing.locator(".rel-node")).toHaveCount(3);
+    await expect(lens.locator("[data-side=in]")).toHaveCount(0);
+    await expect(lens.locator(".rel-lens-focus")).toContainText("+1 deal");
+    await expect(page.locator("#relationshipConnections")).toHaveText("Connections 4");
     await expect(outgoing.getByText("Introduction on offer", { exact: true })).toBeVisible();
     if (width === 1280) {
       const list = await outgoing.locator(".rel-lens-list").evaluate((node) => ({
@@ -187,7 +191,6 @@ for (const [width, height] of [
       }));
       assert.ok(list.content <= list.viewport, `all three outbound cards fit: ${JSON.stringify(list)}`);
     } else {
-      await expect(lens.locator("[data-side=in] .rel-lens-none")).toHaveText("None yet", { timeout: 2000 });
       const gaps = await lens.evaluate((node) => {
         const bounds = (selector: string) => {
           const element = node.querySelector(selector);
@@ -198,13 +201,10 @@ for (const [width, height] of [
         return {
           heading: bounds("[data-side=out] .rel-node").top - bounds("#lensOut").bottom,
           above: grid.top - node.getBoundingClientRect().top,
-          headings: Math.abs(bounds("#lensIn").top - bounds("#lensOut").top),
-          lists: Math.abs(bounds("[data-side=in] .rel-lens-none").top - bounds("[data-side=out] .rel-lens-list").top),
         };
       });
       assert.ok(gaps.heading <= 8, `heading gap: ${gaps.heading}px`);
       assert.ok(gaps.above <= 1, `the columns start at the top of the lens: ${JSON.stringify(gaps)}`);
-      assert.ok(gaps.headings <= 0.5 && gaps.lists <= 1, `the columns align: ${JSON.stringify(gaps)}`);
       await expect(lens.locator(".rel-lens-focus")).not.toContainText(/\bconnections?\b/);
     }
     assert.equal(
@@ -406,7 +406,8 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
     translate.every((delta) => Math.abs(delta) <= 24),
     `first focus translation: ${translate}`,
   );
-  assert.equal(sideOpacity.length, 2);
+  assert.equal(sideOpacity.length, 1);
+  await expect(lens.locator("[data-side=out]")).toHaveCount(0);
   assert.ok(
     sideOpacity.every((opacity) => opacity >= 0.4),
     `first side opacity: ${sideOpacity}`,
@@ -428,6 +429,7 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
   await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", "party:demo-lead");
   const wires = lens.locator(".rel-lens-wires");
   await expect(wires.locator(".rel-edge")).toHaveCount(2);
+  await animationsSettled(page);
   const geometry = await wires.evaluate((svg) => {
     const frame = svg.getBoundingClientRect();
     const column = svg.parentElement?.querySelector("[data-side=in]")?.getBoundingClientRect();
@@ -546,7 +548,8 @@ for (const theme of ["light", "dark"]) {
     const selected = lens.locator('.rel-lens-focus[data-node="party:demo-build"]');
     await expect(selected).toHaveClass(/is-selected/);
     const accent = await selected.evaluate((node) => getComputedStyle(node).borderTopColor);
-    assert.ok((await selected.evaluate((node) => getComputedStyle(node).boxShadow)).includes(accent));
+    await expect(selected).toHaveCSS("border-top-width", "1px");
+    assert.ok(!(await selected.evaluate((node) => getComputedStyle(node).boxShadow)).includes(accent));
   });
 }
 
@@ -688,35 +691,32 @@ test("default load opens the detail pane at 1440 without writing node and keeps 
   await expect(narrow.locator("#networkDetail")).toHaveCount(0);
 });
 
-test("empty inbound side shrinks, channels widen, focus card fits its text, and warm paths stay compact", async (t) => {
+test("empty inbound side collapses, focus stays centered in its column, and warm paths stay compact", async (t) => {
   const wide = await openRelationships(t, 1440, 900, 0, "", outboundNetwork, "party:demo-lender");
   await expect(wide.locator("#networkDetail")).toBeVisible();
   const wideMetrics = await wide.locator(".rel-lens").evaluate((lens) => {
-    const inSide = lens.querySelector("[data-side=in]")?.getBoundingClientRect();
     const outSide = lens.querySelector("[data-side=out]")?.getBoundingClientRect();
     const grid = lens.querySelector(".rel-lens-grid")?.getBoundingClientRect();
     const paths = lens.querySelector(".rel-paths")?.getBoundingClientRect();
     const centre = lens.querySelector(".rel-lens-centre")?.getBoundingClientRect();
     const focus = lens.querySelector<HTMLElement>(".rel-lens-focus");
-    if (!inSide || !outSide || !grid || !paths || !centre || !focus) throw Error("Missing lens parts");
+    if (!outSide || !grid || !paths || !centre || !focus) throw Error("Missing lens parts");
     const focusBox = focus.getBoundingClientRect();
     const widestChild = Math.max(...[...focus.children].map((child) => child.getBoundingClientRect().right));
     const padEnd = parseFloat(getComputedStyle(focus).paddingInlineEnd);
     return {
-      inWidth: inSide.width,
       pathsGap: paths.top - grid.bottom,
       outChannel: outSide.left - focusBox.right,
-      inChannel: focusBox.left - inSide.right,
+      leftGap: focusBox.left - grid.left,
       focusWidth: focusBox.width,
       centreWidth: centre.width,
       focusSlack: focusBox.right - widestChild,
       padEnd,
     };
   });
-  assert.ok(wideMetrics.inWidth <= 160, `empty in-side width: ${wideMetrics.inWidth}`);
   assert.ok(wideMetrics.pathsGap <= 24, `warm paths gap: ${wideMetrics.pathsGap}`);
   assert.ok(wideMetrics.outChannel >= 56, `out channel at 1440: ${wideMetrics.outChannel}`);
-  assert.ok(wideMetrics.inChannel >= 56, `in channel at 1440: ${wideMetrics.inChannel}`);
+  assert.ok(Math.abs(wideMetrics.leftGap - (wideMetrics.centreWidth - wideMetrics.focusWidth) / 2) < 1);
   if (wideMetrics.focusWidth > 200) {
     assert.ok(
       wideMetrics.focusSlack <= wideMetrics.padEnd + 1,
@@ -749,14 +749,14 @@ test("empty inbound side shrinks, channels widen, focus card fits its text, and 
   const laptop = await openRelationships(t, 1280, 640, 0, "", outboundNetwork, "party:demo-lender");
   await expect(laptop.locator("#networkDetail")).toBeVisible();
   const laptopChannels = await laptop.locator(".rel-lens-grid").evaluate((grid) => {
-    const inSide = grid.querySelector("[data-side=in]")?.getBoundingClientRect();
     const outSide = grid.querySelector("[data-side=out]")?.getBoundingClientRect();
     const focus = grid.querySelector(".rel-lens-focus")?.getBoundingClientRect();
-    if (!inSide || !outSide || !focus) throw Error("Missing lens columns");
-    return { inChannel: focus.left - inSide.right, outChannel: outSide.left - focus.right };
+    if (!outSide || !focus) throw Error("Missing lens columns");
+    return { leftGap: focus.left - grid.getBoundingClientRect().left, outChannel: outSide.left - focus.right };
   });
   assert.ok(laptopChannels.outChannel >= 48, `out channel at 1280: ${laptopChannels.outChannel}`);
-  assert.ok(laptopChannels.inChannel >= 48, `in channel at 1280: ${laptopChannels.inChannel}`);
+  await expect(laptop.locator(".rel-lens-grid [data-side=in]")).toHaveCount(0);
+  assert.ok(laptopChannels.leftGap < laptopChannels.outChannel);
 });
 
 test("wires fan from distinct points with directional arrowheads, dots for knows, and active accent", async (t) => {
@@ -848,27 +848,13 @@ test("warm paths show glyphs, keep tags beside the destination, hold 36px height
     return rows.map((row) => {
       const nodes = [...row.querySelectorAll<HTMLElement>(".rel-path-node")];
       const tag = row.querySelector<HTMLElement>(".rel-path-tag");
-      const start = row.querySelector<HTMLElement>(".rel-path-start");
-      const arrows = [...row.querySelectorAll<HTMLElement>(':scope > span[aria-hidden="true"]')];
       const lastNode = nodes.at(-1);
-      const [firstArrow, secondArrow] = arrows;
-      const [firstNode] = nodes;
-      if (!tag || !start || !lastNode || !firstArrow || !secondArrow || !firstNode)
-        throw Error("Missing warm path parts");
-      const textRight = (element: Element | null) => {
-        const text = element?.firstChild;
-        if (!text) throw Error("Missing warm path text");
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        return range.getBoundingClientRect().right;
-      };
-      const startGap = firstArrow.getBoundingClientRect().left - textRight(start);
-      const nodeGap = secondArrow.getBoundingClientRect().left - textRight(firstNode.querySelector("span"));
+      if (!tag || !lastNode) throw Error("Missing warm path parts");
       return {
         allGlyphs: nodes.every((node) => Boolean(node.querySelector("svg.rel-glyph"))),
         tagGap: tag.getBoundingClientRect().left - lastNode.getBoundingClientRect().right,
         height: row.getBoundingClientRect().height,
-        gapDiff: Math.abs(startGap - nodeGap),
+        repeated: row.textContent?.includes("Demo Healthcare Lending"),
       };
     });
   });
@@ -877,19 +863,35 @@ test("warm paths show glyphs, keep tags beside the destination, hold 36px height
     assert.equal(row.allGlyphs, true);
     assert.ok(row.tagGap <= 12, `tag gap: ${row.tagGap}`);
     assert.ok(row.height >= 36, `row height: ${row.height}`);
-    assert.ok(row.gapDiff <= 1, `arrow spacing diff: ${row.gapDiff}`);
+    assert.equal(row.repeated, false);
   }
 
-  const laptop = await openRelationships(t, 1280, 640, 0, "", outboundNetwork, "party:demo-lender");
+  const destination =
+    "Demo Center for Specialty Care and Community Health Education at the Example Regional Medical Campus";
+  const laptop = await openRelationships(
+    t,
+    1280,
+    640,
+    0,
+    "",
+    (network) => {
+      const target = network.nodes.find((node) => node.id === "party:demo-coded");
+      if (!target) throw Error("Missing destination");
+      target.name = destination;
+      return outboundNetwork(network);
+    },
+    "party:demo-lender",
+  );
   await expect(laptop.locator("#networkDetail")).toBeVisible();
+  await expect(laptop.locator(".rel-path-node").getByText(destination)).toBeVisible();
   const overflows = await laptop.locator(".rel-path").evaluateAll((rows) =>
     rows.flatMap((row) => {
       const box = row.getBoundingClientRect();
-      return [...row.children]
+      return [...row.querySelectorAll(":scope > *, .rel-path-node > span")]
         .filter((child) => !child.classList.contains("sr-only"))
         .filter((child) => {
           const rect = child.getBoundingClientRect();
-          return rect.right > box.right + 1 || rect.left < box.left - 1;
+          return rect.right > box.right + 1 || rect.left < box.left - 1 || child.scrollWidth > child.clientWidth + 1;
         })
         .map((child) => child.textContent?.trim() ?? child.className);
     }),

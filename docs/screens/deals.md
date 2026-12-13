@@ -64,6 +64,8 @@ The details pane holds Ask Doc, Contacts and, once it applies, Invoice. **New em
 
 On a computer the Overview is the Command Center and never scrolls the page. Where we stand highlights open steps outside the selected playbook, the last note and any brief context. An overdue issue that repeats the playbook’s visible overdue lead is omitted. When Last note comes from the thread, Touchpoints uses that space for the next most recent entry. The phase track above Where we stand names the phase. Overview has no Since your last visit banner. The playbook heading, its +N more, and the current phase on the track each open every phase's steps in a sheet that scrolls inside itself. Properties and offers shows every property, live offers first. Each card shows the property name and rent when available, then its address on its own line. Extra contacts open downward in place. Call and Email icons open the phone or mail app and never replace the app's tab.
 
+Open **Market survey** in Properties and offers and choose the property to exclude from pricing. Add an approved listing CSV or start with linked inventory. Refresh after requirements change, or select a replacement file and build again. The dated shortlist keeps date preferences separate from requirements. Call the listing broker about unknown restrictions and availability last checked more than 30 days ago. The survey does not save the file.
+
 The Ask Doc box holds a question that fits where the deal stands and grows to show up to four lines. Enter asks and Shift+Enter starts a new line. Asking it opens Doc beside the deal, or over it on a phone, with the deal attached. Next move and Call prep open the same panel with their question typed in, waiting for Enter. Doc continues the deal's last chat on this device, New chat starts another, and Open full Ask Doc opens the full screen with any typed question kept. Skills such as Compare LOIs and Update portal still open the full Ask Doc screen.
 
 As in Plan, open preparation counts as checked when its milestone is checked or proved. The playbook meter counts completed to-dos among those that apply. Skipped to-dos keep their reasons, and next actions stay in the step list. Plan’s phase count includes skipped to-dos in its total. After a loss, the track marks a phase Done when it has a recorded end and all its applicable to-dos are complete. Unfinished steps remain visible.
@@ -92,7 +94,7 @@ The filter row slides sideways when space runs out. Typical lengths groups steps
 
 ### Activity
 
-Activity answers what happened and what the evidence supports. Keep exact links to the file, offer, call, mail or person. Multiple records can share one event. The mail thread remains inside the viewer's mailbox authority. The partner can correct an attributed event without changing who originally said or did something. Activity opens on Emails and also has Notes, Calls and meetings, Files and Changes. Plain notes appear in Notes. Calls and meetings show the local date and time. A call with notes opens their full text in Notes. An item opened from Overview’s Communication list selects its own tab.
+Activity answers what happened and what the evidence supports. Keep exact links to the file, offer, call, mail or person. Multiple records can share one event. The mail thread remains inside the viewer's mailbox authority. Reply opens the email reply workflow in Ask Doc for the exact message. Use this when a rule, template or playbook requires review before a draft can be prepared. The partner can correct an attributed event without changing who originally said or did something. Activity opens on Emails and also has Notes, Calls and meetings, Files and Changes. Plain notes appear in Notes. Calls and meetings show the local date and time. A call with notes opens their full text in Notes. An item opened from Overview’s Communication list selects its own tab.
 
 On a computer from 1024px wide, Activity is one flush surface and the page never scrolls (owner, 2026-12-04). One bar holds the filters, note box, Find in Activity and the update time. It stays put when an item opens. The list sits under the filters, grouped by date. An opened item takes the side under the note box, and each scrolls itself. On a narrower screen, the filters slide sideways in one row. The note box docks above the bottom menu or sits above the list on a turned phone. An opened item replaces the list until Back.
 
@@ -101,6 +103,8 @@ On a computer from 1024px wide, Activity is one flush surface and the page never
 A planned route is work in preparation. A confirmed meeting belongs in the calendar for its real day. A visit made is evidence on the activity timeline. Keep route changes and visit outcomes distinguishable. Select a supported property before linking a stop.
 
 A tour shows its date, optional start time, ordered stops and packet notes. A blank time saves as no time; stops can be reordered by drag, keyboard or touch, or removed, and show their address and known property name.
+
+Open **Tour debrief** under Past tours to compare each respondent’s feedback. The shortlist keeps every visited property until you choose **Drop from draft**. Closing the debrief clears those choices. The draft leaves the visit history and client portal unchanged.
 
 ### Documents
 
@@ -123,6 +127,8 @@ On a phone the website starts with the site line; the tab strip names it.
 ### Deal workflow playbook
 
 The deal page opens the Workflow playbook tab with that deal’s progress and a link back. The shared approved playbook advises, including why a phase may need more evidence. A partner can proceed with open proof and provide a reason. A post-close follow-up remains client work outside the deal phases. [Knowledge playbook](knowledge.md#deal-workflow-playbook)
+
+The Representation step separates a sent agreement from a signed one. Only a signed file completes it from mail. Doc refuses a draft to a listing agent, landlord or landlord's broker until a signed agreement is filed or a partner skips the step with a reason, and a replacement agreement on file refuses a template proposal Doc made under the earlier one in the same chat turn; drafts already saved stay as they are.
 
 <a name="wiring-1"></a>
 

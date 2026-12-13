@@ -2368,10 +2368,10 @@ create trigger settle_filing_proposals after update of status on proposal
 -- A call's resolution can keep the current date until a new ordinary step takes its place.
 create view deal_next_date with (security_invoker = true) as
 	select distinct on (s.deal_id) s.deal_id, s.due_on from next_step s
-	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
-		select from proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
+	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or (
+		(s.id, s.done_at) in (select p.next_step_id, p.decided_at from proposal p where p.keeps_deal_date)
 		and not exists (select from next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at
+			and newer.item_title is null and newer.created_at > s.done_at
 			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
 	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
@@ -3787,14 +3787,20 @@ create constraint trigger commission_ladder_holds after update of owner_user_id 
 	initially deferred for each row execute function commission_ladder_holds();
 
 -- Everyone's share of each deal's commission and its amount. The users' come from here, never typed.
--- A user's count of closed deals is lifetime, so it never resets.
+-- A user's lifetime count orders currently closed deals by the start of their current closure.
 create view commission_split as
 with closed as (
-	select d.id as deal_id, row_number() over (partition by d.owner_user_id order by last.happened_at, d.id) as number
-	from deal d cross join lateral (
-		select phase, happened_at from deal_phase_change where deal_id = d.id order by happened_at desc limit 1
-	) last
-	where last.phase = 'closed'
+	select d.id as deal_id, row_number() over (partition by d.owner_user_id order by closure.happened_at, d.id) as number
+	from deal d
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase <> 'closed'
+		order by happened_at desc limit 1
+	) last_nonclosed on true
+	cross join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase = 'closed'
+			and (last_nonclosed.happened_at is null or happened_at > last_nonclosed.happened_at)
+		order by happened_at limit 1
+	) closure
 ),
 users as (
 	select m.deal_id, d.owner_user_id, ladder.partner_user_id,
@@ -6100,10 +6106,10 @@ create view next_partner.deal_imported_history as
 
 create view next_partner.deal_next_date as
 	select distinct on (s.deal_id) s.deal_id, s.due_on from next_partner.next_step s
-	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
-		select from next_partner.proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
+	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or (
+		(s.id, s.done_at) in (select p.next_step_id, p.decided_at from next_partner.proposal p where p.keeps_deal_date)
 		and not exists (select from next_partner.next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at
+			and newer.item_title is null and newer.created_at > s.done_at
 			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
 	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
@@ -6701,6 +6707,38 @@ $$;
 
 revoke execute on function lock_knowledge_draft_sources(jsonb) from public;
 grant execute on function lock_knowledge_draft_sources(jsonb) to engine;
+
+create or replace function knowledge_shared_evidence_missing(wanted_item uuid, wanted_version integer) returns boolean
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	select knowledge_partner() is not null
+		and exists (select from knowledge_item item where item.id = wanted_item and item.private_to_user_id is null)
+		and (
+			not exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version))
+			or exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version) and exists (
+					select from app_user u where u.is_account_partner and not knowledge_source_accessible_to(
+						u.id, source.activity_id, source.document_id, source.deal_id)))
+		);
+$$;
+
+revoke execute on function knowledge_shared_evidence_missing(uuid, integer) from public;
+
+create or replace function require_shared_knowledge_evidence() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if knowledge_shared_evidence_missing(new.item_id, new.version) then
+		raise exception 'Shared knowledge needs evidence both partners can open'
+			using errcode = 'check_violation', constraint = 'knowledge_shared_evidence';
+	end if;
+	return new;
+end $$;
+
+revoke execute on function require_shared_knowledge_evidence() from public;
+
+create or replace trigger require_shared_knowledge_evidence before update on knowledge_revision
+	for each row when (new.status = 'approved' and old.status <> 'approved')
+	execute function require_shared_knowledge_evidence();
 
 create function current_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())
 returns setof knowledge_revision
@@ -7901,7 +7939,7 @@ with history as (
 	from deal_phase_change pc
 ), phases as (
 	select deal_id, array_agg(event order by happened_at desc) as events,
-		max(happened_at) filter (where phase = 'closed') as last_closed_at,
+		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
 		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
 		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
 		count(*) = 1 as only_event
@@ -7940,6 +7978,9 @@ cross join lateral (
 		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
 			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
 		case when basis.overlay then imported.closed_on
+			when latest.phase = 'closed' and imported.phase = 'closed'
+				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
+				then imported.closed_on
 			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
 			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
 		end as closed_on
@@ -8370,12 +8411,13 @@ begin
 			using errcode = 'check_violation', constraint = 'proposal_withdrawal_actor';
 	end if;
 	new.decided_at := clock_timestamp();
-	new.withdrawn_reason := 'To-do is no longer eligible for this deal';
+	new.withdrawn_reason := coalesce(new.withdrawn_reason, 'To-do is no longer eligible for this deal');
 	return new;
 end $$;
 
-create trigger withdraw_workflow_suggestion before insert or update of status on proposal
+create trigger withdraw_workflow_suggestion before insert or update of status, withdrawn_reason on proposal
 	for each row when (new.status = 'withdrawn') execute function withdraw_workflow_suggestion();
+grant update (withdrawn_reason) on proposal to engine;
 
 create view workflow_suggestion as
 	select id, deal_id, todo_key, status, what, evidence, due_on, created_at

@@ -35,6 +35,8 @@ const phoneSizes = [
   { width: 844, height: 390 },
 ];
 
+const instructions = "Compare the example sites and summarize the differences. ".repeat(6).trim();
+
 async function stubChats(app: App, browser: Browser, chats = fullChats) {
   await stubJson(app, browser, /\/api\/engine\/doc\/conversations(\?.*)?$/, {
     conversations: chats,
@@ -52,7 +54,7 @@ async function stubChats(app: App, browser: Browser, chats = fullChats) {
   await stubJson(app, browser, new RegExp(`/api/engine/doc/conversations/${fullChat.id}(\\?.*)?$`), {
     conversation: fullChat,
     turns: fullTurns,
-    child_jobs: leadJobs,
+    child_jobs: leadJobs.map((job, index) => (index === 0 ? { ...job, prompt: instructions } : job)),
   });
 }
 /** Resolves once every finite animation has finished; a working chat's spinner turns for as long as Doc works. */
@@ -211,10 +213,13 @@ for (const state of ["new", "full"] as const)
       expect(fit.headerRow, report).toBe(true);
       expect(fit.chrome, report).toBeLessThanOrEqual(49);
       expect(fit.columnTops, report).toHaveLength(1);
-      // From 1280px the rail is 280px, and the thread reads at 720px wherever it has room.
+      // From 1280px the rail stays between 280px and 352px, and the thread reads at 720px wherever it has room.
       expect(fit.toolbarInBand, report).toBe(true);
       expect(fit.measure, report).toBeLessThanOrEqual(720);
-      if (viewport.width >= 1280) expect(fit.rail, report).toBe(280);
+      if (viewport.width >= 1280) {
+        expect(fit.rail, report).toBeGreaterThanOrEqual(280);
+        expect(fit.rail, report).toBeLessThanOrEqual(352);
+      }
       if (fit.thread >= 720 + 2 * 24) expect(fit.measure, report).toBe(720);
       expect(fit.composerBottom, report).toBeGreaterThanOrEqual(viewport.height - 120);
       expect(fit.composerClear, report).toBe(true);
@@ -255,6 +260,19 @@ test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a compute
     }
     await browser.locator(".doc-chat__job-queue .doc-chat__job-main").first().click();
     await expect(browser.locator(".doc-chat__job-detail")).toBeVisible();
+    await expect(browser.locator(".doc-chat__job-detail > p")).toHaveText(instructions);
+    const layout = await browser.evaluate(() => {
+      const card = document.querySelector(".doc-chat__job-queue li > p");
+      const search = document.querySelector(".doc-chat__search input");
+      const title = document.querySelector("#docTitle");
+      if (!card || !search || !title) throw Error("Missing job, chat search or title");
+      return {
+        lines: card.clientHeight / parseFloat(getComputedStyle(card).lineHeight),
+        offset: search.getBoundingClientRect().left - title.getBoundingClientRect().left,
+      };
+    });
+    expect(layout.lines).toBeLessThanOrEqual(2.1);
+    expect(Math.abs(layout.offset)).toBeLessThanOrEqual(1);
     fits["open job"] = await docFit(browser);
     // A long question grows the box a few lines at most, never the page.
     await browser.locator("#docQuestion").fill(Array.from({ length: 40 }, (_, line) => `Demo line ${line}`).join("\n"));

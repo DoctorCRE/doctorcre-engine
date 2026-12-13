@@ -1828,7 +1828,10 @@ function TurnStatus({
 function MacStatus({ status: link }: { status: DocLink }) {
   const { status, backend, resetsAt } = link;
   return (
-    <p className="doc-chat__mac" data-ready={status === "ready" || undefined}>
+    <p
+      className={status === "ready" && !link.reason ? "doc-chat__mac sr-only" : "doc-chat__mac"}
+      data-ready={status === "ready" || undefined}
+    >
       <span>
         {link.reason ?? docLinkMessage(status, backend, resetsAt)}
         {status === "not_set_up" && (
@@ -4994,8 +4997,13 @@ function LeadJobs({
   const batch = useRef<{ signature: string; jobs: { idempotency_key: string; lead_id: string; prompt: string }[] }>(
     null,
   );
+  const detail = useRef<HTMLElement>(null);
   const opened = jobs.find(({ id }) => id === selected);
   const retried = new Set(jobs.map((job) => job.retry_of));
+
+  useLayoutEffect(() => {
+    if (opened?.id) detail.current?.scrollIntoView({ block: "start" });
+  }, [opened?.id]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -5160,14 +5168,15 @@ function LeadJobs({
           onPick={(record) => setLeads((rows) => [...rows, record])}
         />
       )}
-      {opened && (opened.question || opened.result) && (
-        <section className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
+      {opened && (
+        <section ref={detail} className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
           <div className="doc-chat__job-heading">
             <h3>Job #{opened.queue_position}</h3>
             <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setSelected(undefined)}>
               Close job
             </button>
           </div>
+          <p>{opened.prompt}</p>
           {opened.question && (
             <LeadJobAnswer
               key={opened.question.id}
@@ -5191,20 +5200,17 @@ function LeadJobs({
                   {job.state === "working" && <Icon path={icons.spinner} />}
                   {childStatus[job.state]}
                 </span>
-                <small className="doc-chat__job-number">#{job.queue_position}</small>
               </div>
               <p>{job.prompt.replace(/\.\s*$/, "")}</p>
               <div className="doc-chat__job-actions">
-                {(job.question || job.result) && (
-                  <button
-                    className="v2-btn v2-btn--secondary doc-chat__job-main"
-                    type="button"
-                    aria-expanded={opened === job}
-                    onClick={() => setSelected(opened === job ? undefined : job.id)}
-                  >
-                    {job.question ? "Open question" : "View result"}
-                  </button>
-                )}
+                <button
+                  className="v2-btn v2-btn--secondary doc-chat__job-main"
+                  type="button"
+                  aria-expanded={opened === job}
+                  onClick={() => setSelected(opened === job ? undefined : job.id)}
+                >
+                  {job.question ? "Open question" : job.result ? "View result" : "Details"}
+                </button>
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button
                     className="v2-btn v2-btn--secondary doc-chat__job-main"

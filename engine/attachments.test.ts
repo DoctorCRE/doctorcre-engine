@@ -1332,6 +1332,7 @@ test("outbox attachment bytes require the exact mailbox, live claim and manifest
 		httpMetadata: { contentType: "application/pdf" },
 	});
 	await db.query(`begin; set local engine.job = 'old_system';
+		update app_user set is_account_partner = true where id = '${id(1)}';
 		insert into activity (id, kind, happened_at) values ('${activity}', 'email', now());
 		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
 			values ('${activity}', 'Outbox@example.test', 'Outbox sample', 'sender@example.test', 'Example', 'Example body');

@@ -2,7 +2,7 @@
  *
  * A computer shows the map in a well on the ground tone beside the docked 400px pane, which opens on the centred record, and the page never scrolls.
  * List and Referrals are grouped tables in the same place. A phone opens on List and shows a record in a bottom sheet.
- * Node and edge kinds differ by shape and dash, never by hue, so Color Assist needs nothing extra here.
+ * Shapes and dashes keep relationship kinds distinct without color.
  */
 
 .relationships-page #appMainSlot { display: flex; flex-direction: column; padding: 0; scroll-padding: 0; }
@@ -19,13 +19,15 @@
 .rel-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
 .rel-views { display: flex; align-items: center; gap: 2px; padding: 2px 0; }
 .rel-views .v2-tab { flex: none; white-space: nowrap; }
+#teamsTab { display: block; text-transform: lowercase; }
+#teamsTab::first-letter { text-transform: uppercase; }
 .rel-views .v2-tab:focus-visible { outline-offset: -2px; }
 #networkPaneToggle { margin-inline-start: auto; }
 
 /* Band: what the map is centered on, owner scope, Filter and its chips, then zoom at the trailing edge. */
 #appToolsSlot > .rel-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
 .rel-band > * { flex: none; }
-#networkCentre { gap: 6px; min-inline-size: 0; max-inline-size: 360px; flex: 0 1 auto; white-space: nowrap; }
+#networkCentre { gap: 6px; min-inline-size: 0; flex: 0 1 auto; white-space: nowrap; }
 .rel-centre-label { flex: none; color: var(--fg-3); }
 .rel-centre-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rel-centre-hint { flex: none; color: var(--fg-3); }
@@ -73,7 +75,8 @@
   background-color: var(--bg-app);
 }
 .rel-canvas { min-block-size: 0; min-inline-size: 0; overflow: hidden; padding: var(--space-3); }
-.rel-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rel-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rel-legend :is(.rel-glyph, .rel-line) { stroke: currentColor; }
 .rel-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 
 .rel-glyph { flex: none; inline-size: 12px; block-size: 12px; fill: none; stroke: var(--fg-2); stroke-width: 1.5; stroke-linejoin: round; }
@@ -105,15 +108,13 @@
   grid-template-columns: minmax(0, 1fr) minmax(var(--space-7), .3fr) minmax(0, 1.1fr) minmax(var(--space-7), .3fr) minmax(0, 1fr);
 }
 .rel-trail + .rel-lens-grid { margin-block-start: var(--space-2); }
-.rel-lens-grid:where(:has(> [data-side="in"] > .rel-lens-none)) {
-  grid-template-columns: max-content minmax(var(--space-7), .3fr) minmax(0, 1fr) minmax(var(--space-7), .3fr) minmax(0, 1.4fr);
+.rel-lens-grid:where(:not(:has(> [data-side="in"]))) {
+  grid-template-columns: 0 0 minmax(0, 1fr) minmax(var(--space-7), .25fr) minmax(0, 1fr);
 }
-.rel-lens-grid:where(:has(> [data-side="out"] > .rel-lens-none)) {
-  grid-template-columns: minmax(0, 1.4fr) minmax(var(--space-7), .3fr) minmax(0, 1fr) minmax(var(--space-7), .3fr) max-content;
+.rel-lens-grid:where(:not(:has(> [data-side="out"]))) {
+  grid-template-columns: minmax(0, 1fr) minmax(var(--space-7), .25fr) minmax(0, 1fr) 0 0;
 }
-.rel-lens-grid:where(:has(> [data-side="in"] > .rel-lens-none):has(> [data-side="out"] > .rel-lens-none)) {
-  grid-template-columns: max-content minmax(var(--space-7), .3fr) minmax(0, 1fr) minmax(var(--space-7), .3fr) max-content;
-}
+.rel-lens-grid:where(:not(:has(> .rel-lens-side))) { grid-template-columns: 0 0 minmax(0, 1fr) 0 0; }
 .rel-lens-side[data-side="in"] { grid-column: 1; }
 .rel-lens-centre { grid-column: 3; align-self: center; display: grid; justify-items: center; }
 .rel-lens-side[data-side="out"] { grid-column: 5; }
@@ -140,6 +141,8 @@
 .rel-edge { fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
 .rel-edge[data-edge="referred"] { stroke-width: 3; }
 .rel-edge[data-edge="can_introduce"] { stroke-dasharray: 6 4; }
+.rel-edge[data-edge="referred"], .rel-legend .rel-line[data-edge="referred"] { stroke: color-mix(in oklab, var(--fg-2), var(--info-ink) 55%); }
+.rel-edge[data-edge="can_introduce"], .rel-legend .rel-line[data-edge="can_introduce"] { stroke: color-mix(in oklab, var(--fg-2), var(--ok-ink) 55%); }
 .rel-edge.is-active { stroke: var(--accent); }
 .rel-edge-end { fill: var(--fg-2); stroke: none; }
 .rel-edge-end.is-active { fill: var(--accent); }
@@ -171,22 +174,26 @@
   line-height: var(--line-height-body);
   font-weight: var(--font-weight-medium);
 }
-.rel-card-meta, .rel-card-link, .rel-card-stat, .rel-card-owner, .rel-path-empty, .rel-lens-none {
+.rel-card-meta, .rel-card-link, .rel-card-stat, .rel-card-owner, .rel-path-empty {
   color: var(--fg-2);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-.rel-lens-none { align-self: start; padding: 4px; }
 .rel-card-name::after, .rel-card-meta::after { content: ","; color: transparent; }
 .rel-card-meta, .rel-card-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .rel-card:hover:not(.is-selected, .rel-lens-focus) {
   border-color: var(--ring-on-state);
-  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 3%);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%);
 }
 .rel-card.is-near { border-color: var(--ring); }
-.rel-card.is-selected, .rel-lens-focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.rel-lens-focus { inline-size: auto; min-inline-size: min(100%, 200px); max-inline-size: 100%; padding: var(--space-3); border-radius: var(--radius-3); }
+.rel-card.is-selected, .rel-lens-focus {
+  border-color: var(--ring-on-state);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 6%);
+}
+.rel-card:active, .rel-path-node:active { box-shadow: inset 0 0 0 99px var(--pressed); }
+.rel-lens-anchor { min-inline-size: min(100%, 200px); max-inline-size: 100%; }
+.rel-lens-focus { padding: var(--space-3); border-radius: var(--radius-3); }
 .rel-card-offer { justify-self: start; margin-block-start: var(--space-1); }
 
 :is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more):focus-visible {
@@ -218,13 +225,14 @@
 }
 :is(.rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip):hover {
   border-color: var(--ring-on-state);
-  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 3%);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%);
 }
 .rel-crumb[aria-current] { box-shadow: none; border-color: var(--ring); background-color: var(--fill); font-weight: var(--font-weight-medium); }
 .rel-crumb-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rel-paths ol { display: grid; gap: var(--space-1); }
 .rel-path {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   min-block-size: 32px;
@@ -236,13 +244,12 @@
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-.rel-path.is-active { box-shadow: inset 0 0 0 1px var(--accent); }
-.rel-path-start, .rel-path-node > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-path.is-active { border-color: var(--accent); }
 .rel-path-node { display: inline-grid; grid-template-columns: 12px minmax(0, auto); column-gap: 6px; align-items: center; }
-.rel-path-node > span { min-inline-size: 0; }
-.rel-path-start { min-inline-size: 0; padding-inline: var(--space-2); }
+.rel-path-node > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: start; }
 .rel-path-fork {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
   align-items: center;
   min-inline-size: 0;
@@ -273,9 +280,8 @@
   .rel-lens-grid { grid-template-rows: auto; }
   .rel-lens-grid, .rel-map .rel-camps { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .rel-lens-grid > :is(.rel-lens-side, .rel-lens-centre) { grid-column: 1; }
-  .rel-lens-focus { inline-size: 100%; }
+  .rel-lens-anchor { inline-size: 100%; }
   .rel-lens-wires, .rel-camp-bridges { display: none; }
-  .rel-path { flex-wrap: wrap; }
 }
 
 @media (min-width: 761px) and (max-height: 700px) {
@@ -428,9 +434,8 @@ body.relationships-page > dialog.introduction-review {
   .rel-lens, .rel-teams { block-size: auto; grid-template-rows: auto; }
   .rel-lens-grid, .rel-map .rel-camps { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .rel-lens-grid > :is(.rel-lens-side, .rel-lens-centre) { grid-column: 1; }
-  .rel-lens-focus { inline-size: 100%; }
+  .rel-lens-anchor { inline-size: 100%; }
   .rel-lens-wires, .rel-camp-bridges { display: none; }
-  .rel-path { flex-wrap: wrap; }
   :is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more) {
     min-inline-size: var(--touch);
     min-block-size: var(--touch);

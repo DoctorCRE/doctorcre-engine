@@ -52,7 +52,7 @@
 
 **Owners may remove retained personal wording when the underlying record is removed.** Preserve audit meaning where possible while honoring the authorized removal of sensitive content.
 
-**Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct.
+**Record gross commission once.** Calculate a partner's take from the applicable ladder. Keep the gross agreement, partner allocation and evidence of payment distinct. The ladder ranks each currently closed deal from the start of its current closure. [Commission rules](new-database.md#commissions)
 
 **Use the full deal name on its board card.** The name identifies the actual deal the partner is choosing. Keep a separate compact label only where the specific surface has an approved need.
 
@@ -147,3 +147,5 @@
 **Start with one sending mailbox.** Keep Joe's Studio outbox active for the first week. Both partners can prepare batches and hold recipients. Dell can enable his own Studio outbox after the first week. [Batch 2 decisions](lead-management-batch2/decisions.md)
 
 **Check Florida formations each business morning.** Run Sunbiz capture at 7 a.m. Central from Monday through Saturday alongside practice website enrichment and enrolled mailbox checks. [Batch 2 decisions](lead-management-batch2/decisions.md)
+
+**Interpret evidence once, where it enters the system.** Use explicit records and exact calculations whenever they answer the question. Interpret free text in an authorized background job and keep the source revision and supporting passage. A missing match never proves absence, completion, consent or a change. Reads show current permitted results and keep unresolved work visible. A partner's correction governs the same decision across reprocessing. New evidence can raise a new question without overwriting the prior decision. Keep private replay cases outside the public repository and test the failure with invented examples.

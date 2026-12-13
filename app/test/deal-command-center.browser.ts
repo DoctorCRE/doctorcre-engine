@@ -2050,3 +2050,62 @@ test("Documents shows filed files as picture cards by default, with a List choic
       assert.deepEqual(errors, []);
     });
 });
+
+test("market survey refreshes from the selected subject and approved listing file", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, errors } = await openDeal(t, browser, siteDeal, { width: 1280, height: 800 });
+  const requests: unknown[] = [];
+  const row = {
+    address: "200 Sample Road",
+    suite: "B",
+    area_sf: 2100,
+    rate_sf_yr: 28,
+    available_on: today,
+    source: "Example.csv",
+    checked_on: today,
+    brokers: [],
+    need: "Example office",
+    use_restriction: "allowed",
+    preference: null,
+    failed: [],
+    unresolved: [],
+  };
+  await page.route(`**/api/engine/deals/${siteDeal}/market-survey`, async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({
+      json: {
+        as_of: today,
+        shortlist: [row],
+        rejected: [],
+        verification_queue: [{ ...row, suite: "A", unresolved: ["Stale availability"] }],
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Market survey" }).click();
+  await page.getByLabel("Property being priced").selectOption(id(0xf401));
+  const csv = "Address,Suite\n200 Sample Road,B";
+  await page.getByLabel("Approved listing CSV").setInputFiles({
+    name: "Example.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv),
+  });
+  await page.getByRole("button", { name: "Build survey" }).click();
+  await expect(page.getByText(`Shortlist · ${today}`)).toBeVisible();
+  await expect(page.getByText(/Suite B.*28/)).toBeVisible();
+  await expect(page.getByText(/Suite A.*Stale availability/)).toBeVisible();
+  assert.partialDeepStrictEqual(requests, [
+    { subject_property_id: id(0xf401), as_of: today, file: { name: "Example.csv", csv } },
+  ]);
+  await page.getByLabel("Property being priced").selectOption(id(0xf403));
+  await expect(page.getByText(`Shortlist · ${today}`)).toHaveCount(0);
+  await page.getByRole("button", { name: "Build survey" }).click();
+  await expect(page.getByText(`Shortlist · ${today}`)).toBeVisible();
+  assert.partialDeepStrictEqual(requests[1], { subject_property_id: id(0xf403) });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal((await overflow(page)).horizontal, 0);
+  await page.getByRole("button", { name: "Refresh survey" }).click();
+  await expect.poll(() => requests.length).toBe(3);
+  assert.deepEqual(requests[2], requests[1]);
+  assert.deepEqual(errors, []);
+});

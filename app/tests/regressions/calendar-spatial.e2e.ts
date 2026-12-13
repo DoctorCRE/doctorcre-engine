@@ -141,7 +141,7 @@ test("B8 Calendar fills a computer screen without scrolling, with a day docked b
       expect(open.pane?.modal, report).toBe(false);
       expect(open.pane?.corner ?? Number.POSITIVE_INFINITY, report).toBeLessThanOrEqual(1.5);
       expect(open.pane?.seam ?? 0, report).toBe(1);
-      expect(open.pane?.width ?? 0, report).toBe(328);
+      expect(open.pane?.width ?? 0, report).toBe(296);
       if (viewport.width === 1440) expect(open.board?.[2] ?? 0, report).toBeGreaterThanOrEqual(840);
       // The calendar keeps the larger share beside the pane.
       expect(open.board?.[2] ?? 0, report).toBeGreaterThan(open.pane?.width ?? 0);

@@ -269,7 +269,8 @@
 .deal-plan-proof ul { padding-inline-start: var(--space-4); color: var(--fg-2); }
 :is(.deal-plan-item-meta, .deal-plan-proof) [data-tone="soon"] { color: var(--warn-ink); }
 .timeline-label a { color: inherit; text-decoration: none; }
-.timeline-attention { display: inline-flex; flex: none; color: var(--fg-2); }
+/* Needs attention is a warning, so its mark takes the warning ink rather than a neutral grey. */
+.timeline-attention { display: inline-flex; flex: none; color: var(--warn-ink); }
 .timeline-group [aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
 .timeline-group-signing { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 5px; transform: translateX(-4px); white-space: nowrap; color: var(--fg-2); font-size: var(--font-size-small); }
 .timeline-group-signing[data-flip] { flex-direction: row-reverse; transform: translateX(calc(-100% + 5px)); }
@@ -506,6 +507,8 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar[data-label-pos="beside"] .timeline-bar-name { max-inline-size: 22rem; overflow: hidden; text-overflow: ellipsis; }
 /* A hairline fold marks rows below the chart's frame; the date header separates once rows pass under it. */
 .timeline-scroll { container-type: scroll-state; scroll-padding-block-start: var(--head); }
+/* The board's last row ends a step above the legend, so a short screen never slices it against the foot. */
+@media (min-width: 1024px) { .deal-plan[data-board] .timeline-scroll { padding-block-end: var(--space-4); scroll-padding-block-end: var(--space-4); } }
 .timeline-scroll::after {
   content: "";
   position: sticky;

@@ -8,7 +8,8 @@
 
 body:has(#main.settings) { --settings-column-width: 720px; }
 body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: var(--space-4); }
-.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: var(--settings-column-width); margin-inline: auto; }
+/* The column ends a full step above the foot, so a short screen never slices its last row against it. */
+.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: var(--settings-column-width); margin-inline: auto; padding-block-end: var(--space-6); }
 .settings-pane { display: grid; align-content: start; min-inline-size: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
 /* An island that could not load leaves a bare sentence; it keeps the sections' inset. */
@@ -38,7 +39,7 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
   align-items: center;
   block-size: 28px;
   padding-inline: var(--space-2);
-  border-radius: var(--radius-round);
+  border-radius: var(--radius-2);
   background-color: var(--settings-link-state, transparent);
   transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out);
 }
@@ -73,6 +74,14 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
   scroll-margin-block-start: var(--space-4);
 }
 .settings #app-status { padding-block-start: 0; border-block-start: 0; }
+/* The first link already says App status, so the section's own heading stays for screen readers only. */
+#app-status > h2 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.app-release { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.app-release > summary { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: var(--touch); cursor: pointer; }
+.app-release > summary::before { content: "›" / ""; inline-size: 1ch; color: var(--fg-3); transition: rotate var(--duration-hover) var(--ease-out); }
+.app-release[open] > summary::before { rotate: 90deg; }
+.app-release > summary:hover { color: var(--fg-1); }
+.app-release > p { margin: 0; overflow-wrap: anywhere; }
 #app-status .setting-row { flex-wrap: nowrap; }
 #appStatusHeadline { display: flex; align-items: center; gap: var(--space-2); }
 #appStatusDetail { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); overflow-wrap: anywhere; }
@@ -118,13 +127,13 @@ label.setting-row { cursor: pointer; }
 .settings :is(input, select, textarea):disabled { border-color: var(--line-2); background-color: transparent; color: var(--fg-4); }
 .settings [aria-invalid="true"] { border-color: var(--danger); }
 
-/* A switch: neutral when off, primary text colour when on. The orange stays with the decision button. The control is
+/* A switch: a quiet track when off, the primary text colour when on in every theme. The orange stays with the decision button. The control is
  * the tap target; its track is drawn inside it, so a touch screen gets a 44px target around a switch of the same shape. */
 .setting-switch {
   --switch-width: 36px;
   --switch-height: 20px;
   --thumb: 14px;
-  --switch-on: var(--fg-2);
+  --switch-on: var(--fg-1);
   --reach-inline: 0px;
   --reach-block: 0px;
   appearance: none;
@@ -163,7 +172,6 @@ label.setting-row { cursor: pointer; }
   background-color: var(--bg-raised);
   transition: transform var(--duration-hover) var(--ease-out);
 }
-:root[data-theme="light"] .setting-switch { --switch-on: var(--fg-1); }
 .setting-switch:checked::before { background-color: var(--switch-on); }
 .setting-switch:checked::after { transform: translateX(calc(var(--switch-width) - var(--switch-height))); }
 /* The ring follows the drawn track, not the wider tap target around it. */
@@ -174,7 +182,7 @@ label.setting-row { cursor: pointer; }
 .setting-switch:disabled::after { background-color: var(--fg-4); }
 
 .quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
-.quiet-range input { inline-size: 7.5em; }
+.quiet-range input { inline-size: 9.5rem; font-size: var(--font-size-body); }
 
 /* One column the pane's width: a sized field such as the sweep times never widens the form. */
 .pref-form { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -229,6 +237,9 @@ label.setting-row { cursor: pointer; }
   .setting-row[for="deviceOptIn"] { column-gap: var(--space-2); }
   .settings :is(.settings-group, .card) { padding-block: var(--space-3); }
   #prefForm .pref-summary { flex-basis: 100%; }
+  /* Quiet hours take the full line on a phone: Start and End share it evenly around "to". */
+  .quiet-range { display: flex; flex: 1 1 100%; min-inline-size: 0; }
+  .quiet-range input { flex: 1 1 0; inline-size: 0; min-inline-size: 0; }
   /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
   #appActionsSlot:has(> .settings-nav) {
     flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));

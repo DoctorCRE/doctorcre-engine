@@ -126,7 +126,7 @@ test("the band shows one warning: broken accounts, then LinkedIn sign-in, then a
   assert.equal(warn(null, "needs_sign_in", allStale), null, "nothing shows while the accounts load");
   assert.equal(warn([expired, healthy], "needs_sign_in", allStale), "1 account needs sign-in");
   assert.equal(warn([expired, expired], "page_changed", allStale), "2 accounts need sign-in");
-  assert.equal(warn([healthy], "needs_sign_in", allStale), "LinkedIn sync needs sign-in");
+  assert.equal(warn([healthy], "needs_sign_in", allStale), "Sign in to LinkedIn");
   assert.equal(warn([healthy], "page_changed", allStale), "LinkedIn sync stopped");
   assert.equal(warn([healthy], "none", ["linkedin_chrome"]), "Numbers stopped syncing");
   assert.equal(warn([], "none", ["meta_insights"]), "Numbers stopped syncing");
@@ -138,7 +138,7 @@ test("the band shows one warning: broken accounts, then LinkedIn sign-in, then a
       warning([healthy], "page_changed", allStale),
       warning([healthy], "none", allStale),
     ].map((shown) => shown?.short),
-    ["Sign-in needed", "LinkedIn sign-in", "Sync stopped", "Sync stopped"],
+    ["Sign-in needed", "Sign in to LinkedIn", "Sync stopped", "Sync stopped"],
   );
 });
 
