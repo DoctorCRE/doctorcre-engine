@@ -121,7 +121,7 @@ function MoveDoc({
           onChange={(event) => setQuestion(event.currentTarget.value)}
         />
         <button
-          className={`v2-btn ${question.trim() ? "v2-btn--primary" : "v2-btn--secondary"}`}
+          className="v2-btn v2-btn--secondary"
           type="submit"
           disabled={!question.trim() || answer.isPending}
         >

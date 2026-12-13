@@ -397,12 +397,12 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-next time { flex: none; color: var(--fg-1); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
   .home-queue, .home-focus { border-inline-end: 0; }
   .home-queue .home-band { flex-wrap: wrap; gap: var(--space-1) var(--space-2); min-block-size: 0; padding: 4px var(--space-4); }
-  .home-queue .home-band .v2-segmented { position: relative; isolation: isolate; display: flex; max-inline-size: 100%; padding: 0 3px; background: none; border-radius: calc(var(--radius-1) + 3px); overflow-x: auto; scrollbar-width: none; }
-  .home-queue .home-band .v2-segmented::before { content: ""; position: absolute; inset: 4px 0; z-index: 0; border-radius: calc(var(--radius-1) + 3px); background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); pointer-events: none; }
+  .home-queue .home-band .v2-segmented { position: relative; isolation: isolate; display: flex; max-inline-size: 100%; padding: 0 2px; background: none; border-radius: calc(var(--radius-1) + 2px); overflow-x: auto; scrollbar-width: none; }
+  .home-queue .home-band .v2-segmented::before { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: calc(var(--radius-1) + 2px); background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); pointer-events: none; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { position: relative; z-index: 1; min-block-size: 44px; background: none; box-shadow: none; }
   .home-queue .v2-segment[aria-pressed="true"] { background: none; box-shadow: none; }
-  .home-queue .v2-segment[aria-pressed="true"]::before { content: ""; position: absolute; inset: 7px 0; z-index: -1; border-radius: var(--radius-1); background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); pointer-events: none; }
+  .home-queue .v2-segment[aria-pressed="true"]::before { content: ""; position: absolute; inset: 2px 0; z-index: -1; border-radius: var(--radius-1); background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); pointer-events: none; }
   :root[data-theme="light"] .home-queue .v2-segment[aria-pressed="true"]::before { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
   @media (min-width: 360px) { .home-queue .v2-segment { padding-inline: 14px; font-size: 14px; } }
   .home-move-list { overflow: visible; padding: var(--space-1) var(--space-2) var(--space-2); }
