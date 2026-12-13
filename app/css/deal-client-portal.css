@@ -23,6 +23,7 @@ deal-client-portal-website-parity:empty, .deal-client-portal-status:empty, #work
 :is(.deal-client-portal, .deal-client-portal-pane > section) :is(h2, h3, h4) { margin: 0; font-size: var(--font-size-body); line-height: 1.35; }
 :is(.deal-client-portal, .deal-client-portal-pane > section) :is(h3, h4) { font-weight: var(--font-weight-strong); }
 #workspace-client-portal :is(p, ul, ol) { margin: 0; }
+.deal-client-portal li[data-shared] > span { text-wrap: balance; }
 .deal-client-portal-none, .deal-client-portal-audience, .deal-client-portal-warning { color: var(--fg-2); }
 .deal-client-portal-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 .deal-client-portal button:disabled { cursor: wait; }

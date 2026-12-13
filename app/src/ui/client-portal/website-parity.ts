@@ -77,7 +77,7 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
       ? `Compare revision ${draft.revision} with the legacy website above, then confirm it matches to publish in the client portal.`
       : draft.properties.length
         ? `No published website yet. Review imported revision ${draft.revision} before publishing it in the client portal.`
-        : `Revision ${draft.revision} contains no properties. Publishing it will create a client website with an empty property list.`;
+        : `Publishing revision ${draft.revision} will show clients an empty property list.`;
     const body = draft.properties.length
       ? reviewProperty(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`)
       : hasWebsite

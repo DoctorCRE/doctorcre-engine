@@ -479,7 +479,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .deal-plan-details > button:first-child { display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); padding: 0; }
 #workspace-plan .deal-plan-details > h3 { margin-block-start: 0; }
 /* Names get a quarter of the screen, with room for the corner legend and trailing gutter at 1280px. */
-#workspace-plan .timeline { --list: clamp(356px, 29.5vw, 444px); border-radius: 0; }
+#workspace-plan .timeline { --list: clamp(392px, 33vw, 496px); border-radius: 0; }
 #workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; gap: var(--space-1); border-block-start: 1px solid var(--line-1); }
 /* The filters keep one line and slide sideways when the screen is narrow; zoom and Today stay put. */
 #workspace-plan .timeline-filters { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
@@ -591,6 +591,8 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-bar:is([data-mark="todo-done"], [data-mark="todo-stale"], [data-mark="step-done"]) { background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); }
 #workspace-plan .timeline-bar-fill { inset-block: 1.5px; left: 1.5px; border-radius: var(--radius-1) 0 0 var(--radius-1); background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); }
 #workspace-plan .timeline-bar-fill[data-full] { right: 1.5px; border-radius: var(--radius-1); }
+#workspace-plan .timeline-bar[data-partial] { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
+#workspace-plan .timeline-bar[data-partial] > .timeline-bar-fill { inset-block: 0; left: 0; border-radius: var(--radius-2) 0 0 var(--radius-2); box-shadow: inset 0 0 0 1.5px var(--edge); }
 #workspace-plan .timeline-bar:is([data-mark="todo-expected"], [data-mark="step-undated"]) { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
 #workspace-plan .timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--danger-ink); }
 #workspace-plan .timeline-phase-bar { top: 14px; height: 6px; background: color-mix(in oklab, var(--tone) 12%, var(--bg-sheet)); border: 1px dashed var(--edge); }

@@ -871,11 +871,13 @@ function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
   }
   const { row, spec } = box;
   const fullFill = spec.spent !== undefined && spec.spent >= spec.width - 1;
+  const partialFill = spec.spent !== undefined && spec.spent > 0 && !fullFill;
   return (
     <button
       type="button"
       className={spec.step ? "timeline-bar timeline-step" : "timeline-bar"}
       data-mark={spec.mark}
+      data-partial={partialFill ? "" : undefined}
       data-label-pos={spec.outside ? "beside" : "inside"}
       {...events}
       style={{ left: spec.left, width: spec.width }}
