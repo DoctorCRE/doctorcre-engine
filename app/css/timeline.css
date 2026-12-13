@@ -477,8 +477,8 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 }
 #workspace-plan .deal-plan-details > button:first-child { display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); padding: 0; }
 #workspace-plan .deal-plan-details > h3 { margin-block-start: 0; }
-/* Names get a quarter of the screen, so a step reads whole beside its date. */
-#workspace-plan .timeline { --list: clamp(256px, 25vw, 420px); border-radius: 0; }
+/* Names get a quarter of the screen, with room for the corner legend and trailing gutter at 1280px. */
+#workspace-plan .timeline { --list: clamp(348px, 27vw, 420px); border-radius: 0; }
 #workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; gap: var(--space-1); border-block-start: 1px solid var(--line-1); }
 /* The filters keep one line and slide sideways when the screen is narrow; zoom and Today stay put. */
 #workspace-plan .timeline-filters { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow: auto hidden; scrollbar-width: none; }

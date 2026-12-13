@@ -1654,7 +1654,7 @@ export function Timeline({
                                 className="timeline-when"
                                 data-tone={optTone(row.kind === "todo" && row.proofConflict ? "soon" : tone)}
                               >
-                                {when}
+                                {row.kind === "step" && tone === "late" ? `Late · ${when}` : when}
                               </span>
                             )}
                           </div>

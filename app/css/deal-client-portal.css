@@ -147,6 +147,10 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 #workspace-client-portal form > :is(p, ol, details, fieldset, h3, h4) { flex-basis: 100%; }
 #workspace-client-portal form label:has(> :is(input:not([type="checkbox"]), select)) { display: grid; flex: 1 1 10rem; gap: var(--space-1); min-width: 0; color: var(--fg-2); font-size: var(--font-size-small); }
 #workspace-client-portal form[data-enroll] > span { flex: 1 1 100%; }
+#workspace-client-portal form[data-enroll] > label:has(> select) { flex: 1 1 100%; }
+#workspace-client-portal form[data-enroll] > label:has(> select) > select { inline-size: 100%; }
+#workspace-client-portal fieldset[data-stop] > label:has(> input[name="suite"]) { flex: 0 1 8rem; }
+#workspace-client-portal fieldset[data-stop] > label:has(> input[name="note"]) { flex: 3 1 16rem; }
 #workspace-client-portal form[data-client-message] { display: grid; }
 #workspace-client-portal form[data-client-message] > button { justify-self: start; }
 #workspace-client-portal fieldset { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -339,8 +343,6 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   .deal-client-portal-actions { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
   .deal-client-portal-actions > .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .deal-client-portal-line [data-copy-client-link] { min-width: calc(14ch + 2 * var(--space-4)); }
-  #workspace-client-portal form[data-enroll] > label:has(> select) { flex: 1 1 100%; }
-  #workspace-client-portal form[data-enroll] > label:has(> select) > select { inline-size: 100%; }
 }
 /* A turned phone is too short for a pinned deal header; it scrolls away so the controls stay in reach. */
 @media (width < 1024px) and (height <= 500px) {

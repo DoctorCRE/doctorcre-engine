@@ -33,7 +33,7 @@
 
 /* Embedded deal tours library list */
 #workspace-tours .deal-tours:not(.deal-tour-plans) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: start; gap: var(--space-2) var(--space-3); min-width: 0; }
-#workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { grid-column: 1; margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+#workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { grid-column: 1; display: flex; align-items: center; min-block-size: var(--touch); margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
 #workspace-tours .deal-tours:not(.deal-tour-plans) > p { grid-column: 1 / -1; margin: 0; color: var(--fg-2); }
 #workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding-inline-end: calc(var(--touch) + var(--space-3)); }
 #workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions > .btn-quiet { padding-inline: var(--space-2); border: 1px solid var(--line-2); color: var(--fg-2); }
@@ -171,7 +171,8 @@
   #workspace-tours { --tours-ground: var(--bg-sheet); }
   .app-layout-main:has(#workspace-tours:not([hidden]) > #dealToursContent) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-tours:not([hidden]) > #dealToursContent) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: calc(var(--space-2) + 1px); inset-inline-end: var(--space-2); inline-size: auto; block-size: 48px; gap: var(--space-1); padding-inline-start: var(--space-3); border-inline-start: 1px solid var(--line-1); color: var(--fg-3); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: calc(var(--space-2) + var(--space-2)); inset-inline-end: var(--space-3); inline-size: auto; block-size: 40px; gap: var(--space-1); color: var(--fg-3); }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 40px; }
   #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child time { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
   #workspace-tours .deal-tours:not(.deal-tour-plans) > .deal-tour-actions { padding-inline-end: 10.5rem; }
   #panelBody > #workspace-tours:not([hidden]):has(> #dealToursContent) {
@@ -285,7 +286,8 @@
 /* Phone and small touch screen: the page scrolls, the bar keeps Plan tour beside the heading, and Save docks at the bottom. */
 @media (width < 1024px) {
   #appLayout > #appSheet:has(#workspace-tours:not([hidden])) { min-block-size: calc(100dvh - var(--layout-bottom, 0px)); }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { padding-inline-start: var(--space-2); border-inline-start: 1px solid var(--line-1); }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { min-block-size: var(--touch); }
+  #workspace-tours .deal-tours:not(.deal-tour-plans) > h2 { min-block-size: 44px; }
   .deal-tour-plans > .deal-tours-bar { min-height: var(--touch); margin-block-end: var(--space-2); }
   .deal-tour-plans .tour-plan > summary { padding-inline: var(--space-1); }
   .deal-tour-plans .tour-plan > div { padding-inline: var(--space-1); }
