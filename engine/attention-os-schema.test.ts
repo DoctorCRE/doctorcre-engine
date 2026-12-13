@@ -396,7 +396,7 @@ const referenceRoutes = `select p.id as proposal_id, p.deal_id, p.ball_user_id, 
 async function routedLabels(routes: string) {
 	return (
 		await rows(`select p.evidence, r.* from (${routes}) r join proposal p on p.id = r.proposal_id
-			order by p.evidence`)
+			order by p.evidence collate "C"`)
 	).map(({ evidence, ...route }) => ({ evidence, ...route }));
 }
 
@@ -427,6 +427,7 @@ test("routes match both partners' route checks across every source, step and han
 	}
 	assert.deepEqual(routed, {
 		a: [
+			"Example evidence",
 			"call / ball a",
 			"call / ball b",
 			"email a by mail_capture for a / ball a",
@@ -439,7 +440,6 @@ test("routes match both partners' route checks across every source, step and han
 			"email both by old_system for b / ball a",
 			"email both by old_system for b / ball b",
 			"email none by old_system for a / ball a",
-			"Example evidence",
 			"lead a in mailbox a / ball a",
 			"lead a without mail / ball a",
 			"meeting byA for a / ball a",
@@ -452,6 +452,7 @@ test("routes match both partners' route checks across every source, step and han
 			"step a note / ball a",
 		],
 		b: [
+			"Example evidence",
 			"call / ball a",
 			"call / ball b",
 			"email b by mail_capture for a / ball b",
@@ -464,7 +465,6 @@ test("routes match both partners' route checks across every source, step and han
 			"email both by old_system for b / ball a",
 			"email both by old_system for b / ball b",
 			"email none by old_system for b / ball b",
-			"Example evidence",
 			"lead b in both mailboxes / ball b",
 			"meeting byA for b / ball a",
 			"meeting byA for b / ball b",

@@ -172,7 +172,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${viewer}', 'person', 'Example Reviewer'), ('${other}', 'person', 'Other Reviewer'), ('${partnerB}', 'person', 'Wayne Example'),
 			('${sharedPartners[0]}', 'person', 'Shared One'), ('${sharedPartners[1]}', 'person', 'Shared Two');
-		insert into app_user (id, slug, is_account_partner) values ('${viewer}', 'partner_a', true), ('${other}', 'other-reviewer', default), ('${partnerB}', 'partner_b', true),
+		insert into app_user (id, slug, is_account_partner) values ('${viewer}', 'partner_a', true), ('${other}', 'other-reviewer', default), ('${partnerB}', 'mara', true),
 			('${sharedPartners[0]}', 'shared-one', default), ('${sharedPartners[1]}', 'shared-two', default);
 		insert into party_email (party_id, address, label) values
 			('${sharedPartners[0]}', 'shared@example.test', 'work'), ('${sharedPartners[1]}', 'shared@example.test', 'work');
@@ -334,7 +334,7 @@ test("names a message from a partner's mailbox address by the partner, not its d
 	const names = (await thread(`proposals/${partnerProposal}`)).map(
 		({ sender_name }) => sender_name,
 	);
-	assert.deepEqual(names, [null, "Partner_B"]);
+	assert.deepEqual(names, [null, "Mara"]);
 });
 
 test("reads a thread when one address belongs to two partners, naming no partner", async () => {
