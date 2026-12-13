@@ -263,7 +263,7 @@ const shortRailMeetings = [
   { title: "Example Dermatology buildout check-in", start: "2026-11-25T21:30:00Z", end: "2026-11-25T22:00:00Z" },
 ].map((meeting) => ({ ...meeting, context_label: "Example practice" }));
 
-test("Home highlights the next meeting and keeps its status beside the time when the title wraps", async (t) => {
+test("Home highlights the next meeting and groups its status beneath the time when the title wraps", async (t) => {
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, { meetings: shortRailMeetings });
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
   const next = schedule.locator(".home-today-row[data-next] > summary");
@@ -279,23 +279,28 @@ test("Home highlights the next meeting and keeps its status beside the time when
       const { top, height } = node.getBoundingClientRect();
       return top + height / 2;
     };
+    const timeBox = time.getBoundingClientRect();
+    const tagBox = tag.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect();
     const probe = document.createElement("span");
     probe.style.backgroundColor = "var(--fill)";
     summary.append(probe);
     const fill = getComputedStyle(probe).backgroundColor;
     probe.remove();
     return {
-      wrapped: title.getBoundingClientRect().height > Number.parseFloat(getComputedStyle(title).lineHeight),
-      timeOffset: Math.abs(center(time) - center(tag)),
+      wrapped: titleBox.height > Number.parseFloat(getComputedStyle(title).lineHeight),
+      statusBelowTime: tagBox.top >= timeBox.bottom - 2 && tagBox.right <= titleBox.left,
       chevronOffset: Math.abs(center(summary) - center(chevron)),
       background: getComputedStyle(summary).backgroundColor,
+      boxShadow: getComputedStyle(summary).boxShadow,
       fill,
     };
   });
   assert.ok(layout.wrapped, JSON.stringify(layout));
-  assert.ok(layout.timeOffset <= 3, JSON.stringify(layout));
+  assert.ok(layout.statusBelowTime, JSON.stringify(layout));
   assert.ok(layout.chevronOffset <= 1, JSON.stringify(layout));
   assert.equal(layout.background, layout.fill);
+  assert.equal(layout.boxShadow, "none");
 });
 
 test("Home separates moves with hairlines and uses quiet styling for empty filters and Ask Doc", async (t) => {

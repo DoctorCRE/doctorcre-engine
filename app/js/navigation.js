@@ -78,6 +78,8 @@ function icon(svg, path, content = null) {
 
 const phoneDestinations = new Set(["/", "/deals", "/leads", "/doc-chats"]);
 const phoneOrder = ["/", "/deals", "/leads", "/doc-chats"];
+const sidebarCloseIcon = "M3 4h18v16H3zM9 4v16m7.5-11-3 3 3 3";
+const sidebarOpenIcon = "M3 4h18v16H3zM9 4v16m4.5-11 3 3-3 3";
 const closeIcon = "m6 6 12 12M18 6 6 18";
 // Lucide circle-help, settings, activity, mic and log-out, one path each, for the account menu's icon column.
 const accountIcons = {
@@ -131,7 +133,7 @@ function appShell(api, pathname, search, items) {
             svg("path", { class: "app-shell-flow", d: "M7 21h9l6-9h9M16 21l6 9h9" }),
             [[7,21],[22,12],[31,12],[22,30],[31,30]].map(([cx,cy]) => svg("circle", { cx, cy, r: 3 }))),
           el("span", { class: "app-shell-brand-name" }, "DoctorCRE")),
-        shellButton("Toggle sidebar", "M3 4h18v16H3zM9 4v16", {
+        shellButton("Toggle sidebar", sidebarCloseIcon, {
           id: "appShellCollapse", "aria-controls": "appShellNavigation", "aria-keyshortcuts": "Meta+Backslash Control+Backslash",
         })),
       el("div", { class: "app-shell-phone-title", "aria-hidden": "true" }, text(title)),
@@ -231,10 +233,12 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
   const phone = win.matchMedia?.(TOUCH_LAYOUT) ?? { matches: false, addEventListener() {} };
   const expanded = () => html.dataset.sidebarMode ? html.dataset.sidebarMode === "expanded" : !rail.matches;
   const paint = () => {
-    const label = expanded() ? "Collapse sidebar" : "Expand sidebar";
-    collapse.setAttribute("aria-expanded", String(expanded()));
+    const isExpanded = expanded();
+    const label = isExpanded ? "Collapse sidebar" : "Expand sidebar";
+    collapse.setAttribute("aria-expanded", String(isExpanded));
     collapse.setAttribute("aria-label", label);
     collapse.title = label;
+    collapse.querySelector("path")?.setAttribute("d", isExpanded ? sidebarCloseIcon : sidebarOpenIcon);
   };
   const toggle = () => {
     html.dataset.sidebarMode = expanded() ? "rail" : "expanded";
