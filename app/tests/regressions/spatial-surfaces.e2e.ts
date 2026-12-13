@@ -320,6 +320,8 @@ test("Keyboard focus on a phone scrolls clear of the pinned header", spatial, as
   await app.open("/leads");
   await expect(browser.locator(".app-layout-topbar").first()).toBeVisible();
   await expect(browser.locator("main [data-lead-id], main .v2-row").first()).toBeVisible();
+  const expand = browser.locator("main button[data-expand-stage]").first();
+  if (await expand.isVisible()) await expand.click();
   await settled(browser);
   // A control already inside the window does not scroll on focus unless the header is cut out of the window, so the
   // control above starts just under the header, where reverse Tab would leave it hidden.

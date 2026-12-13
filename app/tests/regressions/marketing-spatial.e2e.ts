@@ -653,9 +653,9 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
             const tabs = document.querySelector(".marketing-tabs");
             const strip = document.querySelector(".marketing-strip");
             if (!tabs || !strip) throw Error("Missing Marketing's phone controls");
-            return { tabs: tabs.scrollWidth - tabs.clientWidth, tools: strip.scrollWidth - strip.clientWidth };
+            return { tabs: getComputedStyle(tabs).overflowX, tools: strip.scrollWidth - strip.clientWidth };
           });
-          expect(fit, report).toEqual({ tabs: 0, tools: 0 });
+          expect(fit, report).toEqual({ tabs: "auto", tools: 0 });
         }
       }
       // Week and view, one strip of review and Filter, and a warning only when a sync broke;

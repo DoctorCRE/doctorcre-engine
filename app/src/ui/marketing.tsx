@@ -881,8 +881,14 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const scheduled = queuePosts.filter((post) => post.status === "scheduled" && !isHeld(post)).length;
 
   const primaryTab = primaryTabOf(tab);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabListRef.current
+      ?.querySelector<HTMLElement>(`#marketing-tab-${primaryTab}`)
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [primaryTab]);
   const tabList = (
-    <div className="marketing-tabs" role="tablist" aria-label="Marketing views">
+    <div ref={tabListRef} className="marketing-tabs" role="tablist" aria-label="Marketing views">
       {tabs.map(({ id, label }) => (
         <button
           key={id}

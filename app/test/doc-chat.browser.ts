@@ -90,6 +90,16 @@ test("On a computer a record chat's row shows its whole topic above the record",
   await expect(recordLabel).toHaveText(record);
   await expect(topicLabel).toHaveText(topic);
   assert.equal(await row.locator(".doc-chat__chat-name").textContent(), title);
+  // Owner ruling 2026-12-12: the open chat is a fill and a heavier name, with no resting ring.
+  const selected = row.locator(".v2-row.is-selected");
+  await page.mouse.move(0, 0);
+  await expect(selected).toHaveCSS("box-shadow", "none");
+  await expect(selected).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(row.locator(".doc-chat__chat-name")).toHaveCSS("font-weight", "600");
+  await page.keyboard.press("Shift");
+  await selected.focus();
+  await expect(selected).toHaveCSS("outline-style", "solid");
+  await selected.blur();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const labels = await row.evaluate((element) => {
     const box = (selector: string) => {
@@ -4118,7 +4128,14 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
       `/leads?lead=${leads[index]?.ref.id}`,
     );
   }
-  await expect(rows.nth(0).locator(".doc-chat__job-actions > *")).toHaveText(["Open question", "Open lead", "Cancel"]);
+  await expect(rows.nth(0).locator(".doc-chat__job-actions > *")).toHaveText(["Answer", "Open lead", "Cancel"]);
+  for (const index of [0, 2]) {
+    const tops = await rows
+      .nth(index)
+      .locator(".doc-chat__job-actions > *")
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+    assert.equal(new Set(tops).size, 1, `Job ${index + 1}'s actions share one row: ${tops.join(", ")}`);
+  }
   await expect(rows.nth(1).locator(".doc-chat__job-actions > *").first()).toHaveText("View result");
   await page.mouse.move(0, 0);
   const fg2 = await queue.evaluate((node) => {
@@ -4180,7 +4197,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await rows.nth(1).getByRole("button", { name: "View result" }).click();
   await expect(queue.getByText("The southern example result.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Conversation" }).getByText(answeredTurn.answer.text)).toBeVisible();
-  await rows.nth(0).getByRole("button", { name: "Open question" }).click();
+  await rows.nth(0).getByRole("button", { name: "Answer", exact: true }).click();
   await expect(queue.getByText(answer.text)).toBeVisible();
   await queue.getByRole("textbox", { name: "Answer for Doc" }).fill("North");
   await queue.getByRole("button", { name: "Send answer" }).click();

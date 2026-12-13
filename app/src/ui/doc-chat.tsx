@@ -5209,7 +5209,7 @@ function LeadJobs({
                   aria-expanded={opened === job}
                   onClick={() => setSelected(opened === job ? undefined : job.id)}
                 >
-                  {job.question ? "Open question" : job.result ? "View result" : "Details"}
+                  {job.question ? "Answer" : job.result ? "View result" : "Details"}
                 </button>
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button

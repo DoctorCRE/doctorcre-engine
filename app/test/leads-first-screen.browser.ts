@@ -163,7 +163,9 @@ for (const width of [1440, 390])
       await expect(rows).toHaveText([...prioritized, ...ordinary, "Nurture Practice"]);
       await page.locator("#leadView").getByRole("button", { name: "Board" }).click();
     } else {
-      await expect(rows).toHaveText([...prioritized, ...ordinary]);
+      // A phone keeps each stage to five rows, as the board's lanes do.
+      await expect(rows).toHaveText(prioritized);
+      await expect(page.getByRole("button", { name: "Show all 10 New leads", exact: true })).toBeVisible();
     }
     await attention.click();
     await expect(page.locator("#leadCount")).toHaveText("6 leads");
@@ -287,7 +289,9 @@ for (const width of [390, 1440])
 
     await filter.click();
     await expect(board.getByRole("heading")).toHaveText(stageGroups.map((stage) => new RegExp(`^${stage} `)));
-    await expect(rows).toHaveText(names([1, ...routine, 8, 2, 5, 6, 3, ...(desktop ? [7] : []), 4]));
+    await expect(rows).toHaveText(
+      names(desktop ? [1, ...routine, 8, 2, 5, 6, 3, 7, 4] : [1, ...routine.slice(0, 4), 2, 5, 6, 3, 4]),
+    );
   });
 
 test("Needs attention keeps keyboard focus and the reading pane through quiet follow-up refreshes", async (t) => {
@@ -463,6 +467,9 @@ for (const width of [1280, 1440])
       },
     );
     assert.ok(start.boardRight > width - 400, `the board takes the whole width: ${start.boardRight}`);
+    const closedWidths = await page
+      .locator("#leadBoard .stage-column")
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)));
     const lanes = await page
       .locator("#leadBoard .stage-columns, #leadBoard .stage-column")
       .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).scrollbarWidth));
@@ -484,13 +491,17 @@ for (const width of [1280, 1440])
     assert.equal(opened.selected, 1);
     assert.ok(opened.boardRight <= start.boardRight - 399, `the pane sits beside the board: ${opened.boardRight}`);
     if (width === 1440) {
+      const well = page.locator("#leadBoard .stage-columns");
       const whole = await page.locator("#leadBoard .stage-columns").evaluate((well) => {
         const edge = well.getBoundingClientRect().right;
         return [...well.querySelectorAll(".stage-column")].filter((lane) => lane.getBoundingClientRect().right <= edge)
           .length;
       });
-      assert.equal(whole, 4, "four whole lanes share the width beside the pane");
-      const well = page.locator("#leadBoard .stage-columns");
+      assert.ok(whole >= 3, `whole lanes keep their width beside the pane: ${whole}`);
+      const widths = await well.evaluate((node) =>
+        [...node.querySelectorAll(".stage-column")].map((lane) => Math.round(lane.getBoundingClientRect().width)),
+      );
+      assert.deepEqual(widths, closedWidths, "opening a lead never squeezes the lanes");
       const cue = () => well.evaluate((node) => getComputedStyle(node, "::after").display);
       await expect.poll(cue).toBe("grid");
       await well.evaluate((node) => {
@@ -552,7 +563,7 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
             widthChange: board.getBoundingClientRect().width - firstWidth,
           };
         });
-      assert.equal(result.movingLane, motion === "no-preference");
+      assert.equal(result.movingLane, false, "the lanes hold their width while the pane opens");
       assert.deepEqual(result.targets, motion === "no-preference" ? ["board", "lead-pane-in"] : []);
       assert.ok(
         result.timing.every((end) => end <= 260),
@@ -1136,4 +1147,53 @@ test("Leads desktop page links support arrow keys and Home and End without navig
     assert.deepEqual(await page.locator("#leadManagementTabs a:focus").allTextContents(), [label]);
   }
   assert.equal(await page.locator("#leadManagementTabs [aria-current]").textContent(), "Pipeline");
+});
+
+test("opening an Opportunity lead beside the desktop board scrolls its lane into view", async (t) => {
+  const { browser, page } = await openBoard(1280, 800);
+  t.after(() => browser.close());
+  const card = page.locator('.stage-column[data-stage="opportunity"] .lead-card').first();
+  await card.getByRole("button").first().click();
+  await page.locator("#leadDetail[open]").waitFor();
+  const visible = await card.evaluate((node) => {
+    const columns = node.closest(".stage-columns")?.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    const detail = document.getElementById("leadDetail")?.getBoundingClientRect();
+    if (!columns || !detail) throw Error("Missing board columns or detail pane");
+    return {
+      left: box.left,
+      right: box.right,
+      columnsLeft: columns.left,
+      columnsRight: columns.right,
+      detailLeft: detail.left,
+    };
+  });
+  assert.ok(
+    visible.left >= visible.columnsLeft - 1 && visible.right <= Math.min(visible.columnsRight, visible.detailLeft) + 1,
+    `selected Opportunity card stays visible beside the detail pane: ${JSON.stringify(visible)}`,
+  );
+});
+
+test("activating Show all with Enter on a phone focuses the first newly revealed lead", async (t) => {
+  const { browser, page } = await openBoard(390, 844);
+  t.after(() => browser.close());
+  const showAll = page.locator('.lead-group[data-stage="new"] [data-expand-stage="new"]');
+  await showAll.focus();
+  await page.keyboard.press("Enter");
+  const focus = await page.evaluate(() => {
+    const active = document.activeElement;
+    const sixth = document.querySelector("#leads-new > li:nth-child(6) [data-open]");
+    const box = active?.getBoundingClientRect();
+    return {
+      isSixth: active === sixth,
+      top: box?.top ?? -1,
+      bottom: box?.bottom ?? 9999,
+      height: window.innerHeight,
+    };
+  });
+  assert.equal(focus.isSixth, true, `focus moves to the first revealed lead: ${JSON.stringify(focus)}`);
+  assert.ok(
+    focus.top >= 0 && focus.bottom <= focus.height,
+    `revealed lead stays in viewport: ${JSON.stringify(focus)}`,
+  );
 });
