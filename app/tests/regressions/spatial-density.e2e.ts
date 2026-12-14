@@ -100,11 +100,13 @@ const budgets: Budget[] = [
   {
     id: "B1 Home",
     path: "/",
-    first: ".home-move-row",
-    // Today's Schedule rows are data too, and so is the selected move's record in the focus column (master spec 3.2).
-    records: ".home-workspace :is([data-inbox-row], .home-today-row, .home-tour, .home-focus .v2-pane-body)",
+    first: ".home-day-ribbon",
+    // Day Ribbon schedule/stakes, Doc's read, moves, board counts, and the open focus card are all Home data.
+    records:
+      ".home-workspace :is([data-inbox-row], .home-schedule-chip, .home-next-meeting, .home-stakes, .home-docs-read, .home-board-figures, .home-focus .v2-pane-body)",
     firstRecord: contentTop + headingRow,
-    data: 35,
+    // Two-zone Desk centers the 680px Decision Workbench with calm outer margin that becomes the Doc docking bay.
+    data: 25,
     phoneChrome: 25,
     prepare: stubHome,
   },
@@ -398,17 +400,6 @@ for (const [state, prepare] of [
       expect(fit.gutter, report).toBeLessThanOrEqual(1);
     }
   });
-
-/** A sheet narrower than the day rail's room tucks Today's Schedule behind a header button. */
-async function showSchedule(browser: Browser) {
-  await expect(browser.locator(".home-move-row").first()).toBeVisible();
-  const toggle = browser.locator('.home-schedule-toggle[aria-expanded="false"]');
-  const tucked = await browser.evaluate(() => {
-    const button = document.querySelector<HTMLElement>('.home-schedule-toggle[aria-expanded="false"]');
-    return Boolean(button?.getClientRects().length);
-  });
-  if (tucked) await toggle.click();
-}
 
 type HomeFit = Awaited<ReturnType<typeof homeFit>>;
 function homeFit(browser: Browser) {
@@ -2248,17 +2239,9 @@ test("ended Home appointments remain readable in every theme", {
   // A phone shows only the next meeting, in its Next strip (master spec 3.2), so ended appointments are a computer's.
   if (await isPhone(browser)) return;
   await app.open("/");
-  const row = ".home-day-rail .home-today-row[data-ended]";
-  await showSchedule(browser);
-  await expect(browser.locator(`${row} .v2-row-title`).first()).toBeVisible();
+  const row = ".home-day-ribbon .home-schedule-chip[data-ended]";
+  await expect(browser.locator(row).first()).toBeVisible();
   await settled(browser);
-  const point = await browser.evaluate((selector) => {
-    const summary = document.querySelector(`${selector} summary`);
-    if (!summary) throw Error("Ended appointment missing");
-    summary.scrollIntoView({ block: "center" });
-    const box = summary.getBoundingClientRect();
-    return { x: box.x + 10, y: box.y + box.height / 2 };
-  }, row);
 
   for (const theme of ["light", "dark"]) {
     for (const assist of [false, true]) {
@@ -2271,28 +2254,17 @@ test("ended Home appointments remain readable in every theme", {
         },
         { theme, assist },
       );
-      for (const state of ["default", "hover", "active"]) {
-        await browser.mouse.move(state === "default" ? 0 : point.x, state === "default" ? 0 : point.y);
-        if (state === "active") await browser.mouse.down();
-        await settled(browser);
-        const label = `${theme} assist=${assist} ${state}`;
-        const matched = await browser.evaluate(
-          ({ selector, state }) =>
-            state === "default" || Boolean(document.querySelector(`${selector} summary:${state}`)),
-          { selector: row, state },
-        );
-        expect(matched, label).toBe(true);
-        const opacity = await browser.evaluate((selector) => {
-          const element = document.querySelector(selector);
-          if (!element) throw Error("Ended appointment missing");
-          return getComputedStyle(element).opacity;
-        }, row);
-        expect(opacity, label).toBe("1");
-        for (const part of [".home-today-time", ".v2-row-title", ".home-event-record"]) {
-          const contrast = await textContrast(browser, `${row} ${part}`);
-          expect(contrast.ratio, `${label} ${part} ${JSON.stringify(contrast)}`).toBeGreaterThanOrEqual(4.5);
-        }
-        if (state === "active") await browser.mouse.up();
+      await settled(browser);
+      const label = `${theme} assist=${assist}`;
+      const opacity = await browser.evaluate((selector) => {
+        const element = document.querySelector(selector);
+        if (!element) throw Error("Ended appointment missing");
+        return getComputedStyle(element).opacity;
+      }, row);
+      expect(opacity, label).toBe("1");
+      for (const part of ["time", "span"]) {
+        const contrast = await textContrast(browser, `${row} ${part}`);
+        expect(contrast.ratio, `${label} ${part} ${JSON.stringify(contrast)}`).toBeGreaterThanOrEqual(4.5);
       }
     }
   }
@@ -2322,9 +2294,8 @@ test("Home appointment summaries draw a 3:1 focus ring in every theme", {
   ]) {
     await browser.setViewport(viewport);
     await app.open("/");
-    await showSchedule(browser);
-    const summaries = browser.locator(".home-day-rail .home-today-row > summary");
-    await expect(summaries.first()).toBeVisible();
+    const controls = browser.locator(".home-day-ribbon .home-ribbon-calendar, .home-view-switch .v2-segment");
+    await expect(controls.first()).toBeVisible();
     await settled(browser);
     for (const [theme, assist] of [
       ["dark", "off"],
@@ -2340,16 +2311,18 @@ test("Home appointment summaries draw a 3:1 focus ring in every theme", {
         },
         [theme, assist] as const,
       );
-      for (let index = 0; index < (await summaries.count()); index++) {
+      for (let index = 0; index < (await controls.count()); index++) {
         await browser.evaluate((index) => {
-          document.querySelectorAll<HTMLElement>(".home-day-rail .home-today-row > summary")[index]?.focus();
+          document
+            .querySelectorAll<HTMLElement>(".home-day-ribbon .home-ribbon-calendar, .home-view-switch .v2-segment")
+            [index]?.focus();
           return null;
         }, index);
         await browser.keyboard.press("Shift+Tab");
         await browser.keyboard.press("Tab");
         await settled(browser);
         const ring = await focusRingContrast(browser);
-        const label = `${viewport.width}x${viewport.height} ${theme} assist ${assist} row ${index}: ${JSON.stringify(ring)}`;
+        const label = `${viewport.width}x${viewport.height} ${theme} assist ${assist} control ${index}: ${JSON.stringify(ring)}`;
         expect(ring?.visible, label).toBe(true);
         expect(ring?.ratio, label).toBeGreaterThanOrEqual(3);
       }

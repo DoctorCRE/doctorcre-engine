@@ -248,7 +248,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   border-radius: var(--radius-2);
 }
 .home-schedule-chip[data-next] { border-color: var(--ring); background: var(--fill); color: var(--fg-1); }
-.home-schedule-chip[data-ended] { color: var(--fg-3); }
+.home-schedule-chip[data-ended] { color: var(--fg-2); }
 .home-schedule-next { font-weight: var(--font-weight-strong); }
 .home-stakes {
   display: flex;
@@ -387,6 +387,10 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-topbar-slot { font-size: var(--font-size-small); }
   .home-topbar-slot { min-inline-size: 0; }
   .home-topbar-slot time { overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 480px) {
+    .home-topbar-slot { justify-content: flex-end; }
+    .home-topbar-slot time { display: none; }
+  }
   .home-view-switch .v2-segment { min-block-size: var(--touch); }
   .home-day-ribbon { flex-direction: column; }
   .home-ribbon-watch { max-inline-size: none; border: 0; }
