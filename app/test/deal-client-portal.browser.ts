@@ -615,6 +615,14 @@ test("a deal with no client website says so in one line", async (t) => {
   const panel = page.getByRole("tabpanel", { name: "Client portal" });
   await panel.getByText("No client website yet.", { exact: true }).waitFor();
   assert.equal(await panel.getByRole("link", { name: "Build client portal" }).count(), 1);
+  const shortlist = panel.getByRole("link", { name: "Prepare shortlist" });
+  const launch = new URL((await shortlist.getAttribute("href")) ?? "", "https://app.example.test");
+  assert.equal(launch.pathname, "/doc-chats");
+  assert.equal(launch.searchParams.get("deal"), dealId);
+  assert.equal(launch.searchParams.get("skill"), "client_website");
+  assert.equal(launch.searchParams.get("mode"), new URL(page.url()).searchParams.get("mode"));
+  assert.match(new URLSearchParams(launch.hash.slice(1)).get("question") ?? "", /client-safe website shortlist/);
+
   assert.equal(await panel.getByRole("button", { name: "Open as client" }).count(), 0);
 });
 

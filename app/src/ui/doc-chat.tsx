@@ -536,6 +536,7 @@ const skillProposal = z.discriminatedUnion("kind", [
     kind: z.literal("website_publish"),
     ...artifactFields,
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+    shortlist: z.literal(true).optional(),
   }),
   fileArtifact.extend({ kind: z.literal("loi_comparison") }),
   fileArtifact.extend({
@@ -3575,7 +3576,9 @@ function matchesArtifactReceipt(result: SkillReceipt, artifact: SkillArtifact) {
   );
 }
 
-type WebsitePreview = { kind: "closed" } | { kind: "loading" } | { kind: "failed" } | { kind: "ready"; html: string };
+type WebsitePreview =
+  | { kind: "closed" | "loading" | "failed" }
+  | { kind: "ready"; html: string; review?: { digest: string; photos: boolean } };
 
 // A srcdoc frame does not receive the artifact response's security headers.
 const websitePreviewPolicy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">`;
@@ -3826,6 +3829,7 @@ function SkillResultCard({
 }) {
   const primary = usePrimaryClass();
   const [preview, setPreview] = useState<WebsitePreview>({ kind: "closed" });
+  const [photosApproved, setPhotosApproved] = useState(false);
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -3841,9 +3845,13 @@ function SkillResultCard({
   const namedDeal = template?.deal_name ?? dealLabel;
   const dealName = namedDeal ?? legacyDealName;
   const publication = kind === "website_publish";
+  const shortlist = publication && artifact.shortlist === true;
+  const review = preview.kind === "ready" ? preview.review : undefined;
   const combinedKey = z.object({ id: z.guid(), approval: z.guid() }).safeParse(readDraftJson(decision)).data;
   const pendingKey = z.guid().safeParse(decision).data;
-  const canConfirm = template ? Boolean(dealName && (reviewed || pendingKey)) : reviewed;
+  const canConfirm = template
+    ? Boolean(dealName && (reviewed || pendingKey))
+    : reviewed && (!shortlist || Boolean(review && (!review.photos || photosApproved)));
   const confirmLabel = template
     ? pendingKey
       ? "Retry filing"
@@ -3881,6 +3889,7 @@ function SkillResultCard({
     const controller = new AbortController();
     request.current = controller;
     setReviewed(false);
+    setPhotosApproved(false);
     setPreview({ kind: "loading" });
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
@@ -3889,12 +3898,26 @@ function SkillResultCard({
         throw Error("Website preview unavailable");
       const bytes = await response.arrayBuffer();
       const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-      if (Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("") !== sha256)
+      const actual = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const bound = response.headers.get("X-Website-Artifact-Sha256") === sha256;
+      const renderedDigest = response.headers.get("X-Website-Preview-Sha256");
+      if (actual !== (publication && bound ? renderedDigest : sha256))
         throw Error("Website preview does not match the proposal");
+      const reviewDigest = artifactFields.sha256.safeParse(response.headers.get("X-Shortlist-Review")).data;
+      const photoDecision = response.headers.get("X-Shortlist-Photos");
+      const review =
+        bound && reviewDigest && (photoDecision === "required" || photoDecision === "none")
+          ? { digest: reviewDigest, photos: photoDecision === "required" }
+          : undefined;
+      if (shortlist && !review) throw Error("Shortlist review unavailable");
       const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trimStart();
       if (!html.startsWith("<") || html.includes("\0")) throw Error("Invalid website preview");
       signal.throwIfAborted();
-      setPreview({ kind: "ready", html: websitePreviewPolicy + html.replace(/^<!doctype html\s*>/i, "") });
+      setPreview({
+        kind: "ready",
+        html: websitePreviewPolicy + html.replace(/^<!doctype html\s*>/i, ""),
+        ...(review && { review }),
+      });
     } catch {
       if (!controller.signal.aborted) setPreview({ kind: "failed" });
     } finally {
@@ -3963,7 +3986,13 @@ function SkillResultCard({
     storage.write(key);
     try {
       const edits = publication
-        ? { kind, deal_id, sha256, slug: artifact.slug }
+        ? {
+            kind,
+            deal_id,
+            sha256,
+            slug: artifact.slug,
+            ...(review && { shortlist_review: { digest: review.digest, approve_photos: photosApproved } }),
+          }
         : { kind, deal_id, sha256, ...(approval && { mode: "both", approval_id: approval }) };
       const { result } = await docFetch(confirmationPath(turnId), skillResult, {
         body: { edits, idempotency_key },
@@ -3982,10 +4011,12 @@ function SkillResultCard({
       ) {
         setNotice(saveUncertain);
       } else {
-        if (template) {
+        if (template || (shortlist && error.status === 409)) {
           storage.write("");
           setDecision("");
           setReviewed(false);
+          setPhotosApproved(false);
+          setPreview({ kind: "closed" });
         }
         const code = template && docRefusal.safeParse(error.payload).data?.error;
         if (approval) {
@@ -4113,6 +4144,17 @@ function SkillResultCard({
               srcDoc={preview.html}
               onLoad={() => setReviewed(true)}
             />
+          )}
+          {review?.photos && (
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              disabled={!reviewed || busy}
+              aria-pressed={photosApproved}
+              onClick={() => setPhotosApproved((approved) => !approved)}
+            >
+              {photosApproved ? "Photos approved" : "Approve these photos"}
+            </button>
           )}
           {kind !== "website_preview" && (
             <form
@@ -6712,6 +6754,12 @@ function DocChat({ panel }: { panel?: DocPanel }) {
         recent.find((row) => !row.archived_at && row.unseen && row.state !== "working"))
       : undefined;
   function renderOwnedChat() {
+    const latestWebsite = turns
+      .filter(
+        ({ state, answer }) =>
+          state === "answered" && answer?.kind === "answer" && answer.proposal?.kind === "website_publish",
+      )
+      .at(-1);
     return (
       <>
         <section aria-label="Conversation">
@@ -6887,6 +6935,12 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                   candidate?.kind === "loi_comparison" ||
                   candidate?.kind === "document_template";
                 const artifact = answer?.artifact ?? (skill ? candidate : null);
+                const shortlistReplaced =
+                  artifact?.kind === "website_publish" &&
+                  artifact.shortlist &&
+                  !turn.confirmation &&
+                  latestWebsite &&
+                  latestWebsite.position > turn.position;
                 const suggestion = skill || candidate?.kind === "knowledge_draft" ? null : candidate;
                 const storage = ready && privateDraft.current?.("doc-proposal", turn.id);
                 function saveConfirmation(result: Confirmation) {
@@ -7079,25 +7133,30 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                           }}
                         />
                       )}
-                      {artifact && storage && (
-                        <SkillResultCard
-                          key={artifact.sha256}
-                          turnId={turn.id}
-                          artifact={artifact}
-                          receipt={turn.confirmation}
-                          dealLabel={
-                            answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)?.label
-                          }
-                          storage={storage}
-                          onSaved={saveConfirmation}
-                          macFolder={
-                            macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
-                              ? undefined
-                              : macStatus?.localFolder
-                          }
-                          localFilingId={turn.local_filing_id}
-                        />
-                      )}
+                      {artifact &&
+                        storage &&
+                        (shortlistReplaced ? (
+                          <p className="doc-chat__note">A newer website draft is ready to review.</p>
+                        ) : (
+                          <SkillResultCard
+                            key={artifact.sha256}
+                            turnId={turn.id}
+                            artifact={artifact}
+                            receipt={turn.confirmation}
+                            dealLabel={
+                              answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)
+                                ?.label
+                            }
+                            storage={storage}
+                            onSaved={saveConfirmation}
+                            macFolder={
+                              macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
+                                ? undefined
+                                : macStatus?.localFolder
+                            }
+                            localFilingId={turn.local_filing_id}
+                          />
+                        ))}
                       {!artifact && turn.local_filing_id && (
                         <LocalFilingCard
                           key={turn.local_filing_id}

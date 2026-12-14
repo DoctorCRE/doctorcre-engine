@@ -18,7 +18,11 @@ import { copyTest, readSchema } from "../test-copy.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
-import { memoryBucket } from "./uploads.test-support.ts";
+import {
+	laneCFixture,
+	memoryBucket,
+	samplePng,
+} from "./uploads.test-support.ts";
 import { disabledWebsiteHash, websiteRedirect } from "./websites.ts";
 
 test("legacy parity is exact, private to partners, and releases only after Matches", async (t) => {
@@ -425,4 +429,64 @@ test("legacy parity is exact, private to partners, and releases only after Match
 		[slug],
 	);
 	assert.equal(await websiteRedirect(portalLogin.href, slug), "unavailable");
+});
+
+test("revoking one contact removes access to the exact shortlist, link and photo for that contact only", async (t) => {
+	const f = await laneCFixture(t);
+	const [release, link] = [randomUUID(), randomUUID()];
+	const slug = "example-private-shortlist";
+	const key = `website-assets/${slug}/1/${f.property}/example.png`;
+	await f.db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		update party set how_found = 'referral' where id = '${f.member}';
+		insert into party_role (party_id, role) values ('${f.member}', 'client');
+		insert into client (party_id, owner_user_id) values ('${f.member}', '${f.owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${f.deal}', '${f.member}', 'client'), ('${f.siblingDeal}', '${f.other}', 'client_contact');
+		insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
+			values ('${f.siblingDeal}', '${f.other}', 'client_contact', '${f.owner}');
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at)
+			values ('${slug}', '${f.deal}', '${f.member}', '${disabledWebsiteHash}', now());
+		insert into deal_client_website_revision (slug, revision) values ('${slug}', 1);
+		insert into deal_client_website_property (slug, revision, property_id, position, name, address, rate)
+			values ('${slug}', 1, '${f.property}', 1, 'Example property', '1 Example Way', 'Quoted 2026-12-01');
+		insert into deal_client_website_photo_approval (slug, revision, property_id, photo_url, approval_ref)
+			values ('${slug}', 1, '${f.property}', '/${key}', 'example-approval');
+		update deal_client_website_revision set published_at = now() where slug = '${slug}';
+		insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by)
+			values ('${release}', '${f.deal}', 'website_revision', '${slug}', 1, '${f.owner}');
+		insert into portal_website_redirect (id, deal_id) values ('${link}', '${f.deal}');
+		insert into portal_property_reaction (deal_id, property_id, party_id, reaction, note)
+			values ('${f.deal}', '${f.property}', '${f.other}', 'love', 'Example private contact comment');
+		commit;
+	`);
+	f.r2.objects.set(key, { data: samplePng, mime: "image/png" });
+	const website = `/deals/${f.deal}/website`;
+	const photo = `${website}/photos/${f.property}?release=${release}`;
+	for (const who of ["member", "other"] as const) {
+		assert.equal((await f.client(`/w/${link}`, {}, who)).status, 303);
+		const site = await f.client(website, {}, who);
+		assert.equal(site.status, 200);
+		assert.doesNotMatch(await site.text(), /Example private contact comment/);
+		assert.equal((await f.client(photo, {}, who)).status, 200);
+	}
+	assert.equal(
+		(
+			await f.partner("sharing/unenroll", {
+				method: "POST",
+				body: JSON.stringify({ party: f.other }),
+			})
+		).status,
+		204,
+	);
+	for (const [path, allowed] of [
+		[website, 200],
+		[`/w/${link}`, 303],
+		[photo, 200],
+	] as const) {
+		assert.equal((await f.client(path, {}, "other")).status, 404);
+		assert.equal((await f.client(path, {}, "member")).status, allowed);
+	}
 });
