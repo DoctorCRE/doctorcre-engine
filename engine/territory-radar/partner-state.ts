@@ -60,17 +60,21 @@ export async function saveRadarState(
 			state: stored.state,
 			updated_at: stored.updated_at && radarTimestamp(stored.updated_at),
 		};
+	const clearState = sql`
+		delete from territory_radar_partner_state s using territory_radar_item i
+		where s.user_id = ${ACTING_USER} and i.id = s.item_id and i.story_key = ${stored.story_key}`;
+	if (requested === null) {
+		await clearState.execute(tx);
+		return { item_id: itemId, state: null, updated_at: null };
+	}
 	const {
 		rows: [saved],
 	} = await sql<{ updated_at: string }>`
 		with cleared as (
-			delete from territory_radar_partner_state s using territory_radar_item i
-			where s.user_id = ${ACTING_USER} and i.id = s.item_id and i.story_key = ${stored.story_key}
-				and (${requested}::text is null or i.id <> ${itemId}::uuid)
+			${clearState} and i.id <> ${itemId}::uuid
 		)
-		insert into territory_radar_partner_state (item_id, user_id, state, updated_at)
-		select ${itemId}::uuid, ${ACTING_USER}, ${requested}::text, statement_timestamp()
-		where ${requested}::text is not null
+		insert into territory_radar_partner_state (item_id, user_id, is_account_partner, state, updated_at)
+		values (${itemId}::uuid, ${ACTING_USER}, default, ${requested}, statement_timestamp())
 		on conflict (item_id, user_id) do update set state = excluded.state, updated_at = excluded.updated_at
 		returning updated_at`.execute(tx);
 	return {
