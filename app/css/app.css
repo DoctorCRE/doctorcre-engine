@@ -303,6 +303,7 @@ tr.parked .park-button { border-color: var(--line-2); color: var(--fg-1); }
   #appMainSlot:has(#accountKanban:not([hidden])),
   #main:has(#accountKanban:not([hidden])),
   #boardSection:has(> #accountKanban:not([hidden])) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  #boardSection:has(> #accountKanban:not([hidden])) { overflow-y: auto; }
   .account-grid { flex: none; }
   .account-kanban { flex: 1; grid-auto-flow: column; grid-auto-columns: minmax(9rem, 1fr); overflow: auto hidden; }
   .account-kanban-parked { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
@@ -486,9 +487,9 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 /* ------------------------------------------------------------ phone */
 /* QA batch 1: at phone width the strips scroll inside their own regions, never the page. */
 .shell, .toolbar, .board-sticky, #boardSection { min-width: 0; max-width: 100%; }
-.focus, .table-frame, .app-section-tabs { max-width: 100%; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.focus, .table-frame, .app-section-tabs { max-width: 100%; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
 .focus::-webkit-scrollbar, .table-frame::-webkit-scrollbar { height: 8px; background: transparent; }
-.focus::-webkit-scrollbar-thumb, .table-frame::-webkit-scrollbar-thumb { border-radius: var(--radius-2); background: var(--line-2); }
+.focus::-webkit-scrollbar-thumb, .table-frame::-webkit-scrollbar-thumb { border-radius: var(--radius-2); background: var(--hairline-strong); }
 
 /* A phone keeps the back arrow and gives its toolbar row to the owner and the filter. */
 @media (max-width: 480px) {

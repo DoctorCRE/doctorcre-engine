@@ -251,7 +251,11 @@ async function dealsPage(
   t: TestContext,
   { width, height }: { width: number; height: number },
   answer: () => NationalAccountRollup,
-  { deals = [], clock = false }: { deals?: BoardDeal[]; clock?: boolean } = {},
+  {
+    deals = [],
+    clock = false,
+    accountName = today.name,
+  }: { deals?: (BoardDeal & { operating_state?: string })[]; clock?: boolean; accountName?: string } = {},
 ) {
   const server = await ownedFixtureServer();
   t.after(() => server.close());
@@ -264,9 +268,8 @@ async function dealsPage(
       value: { writeText: async (value: string) => void window.copied.push(value) },
     });
   });
-  const account = { account_client_id: ACCOUNT, account_name: today.name, account_owner: "joe" };
+  const account = { account_client_id: ACCOUNT, account_name: accountName, account_owner: "joe" };
   const boardDeals = deals.map((deal) => ({
-    ...deal,
     owner: "joe",
     operating_state: "active",
     account_client_id: ACCOUNT,
@@ -274,6 +277,7 @@ async function dealsPage(
     next_step: "Send the lease comments",
     next_date: "2026-12-18",
     attention: null,
+    ...deal,
   }));
   const board = { actor: "joe", board_from_engine: true, accounts: [account], deals: boardDeals, closed_deals: [] };
   const rollups: string[] = [];
@@ -297,7 +301,7 @@ async function dealsPage(
   });
   if (clock) await page.clock.install();
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
-  const openAccount = () => page.getByRole("button", { name: new RegExp(today.name) }).click();
+  const openAccount = () => page.getByRole("button", { name: new RegExp(accountName) }).click();
   return { page, rollups, held, openAccount, rollup: page.locator("#accountRollup") };
 }
 
@@ -440,6 +444,29 @@ test("at 1440 by 900 an account with 12 locations keeps its open deal card visib
   await rollup.getByRole("heading", { name: "Example Location 12" }).scrollIntoViewIfNeeded();
   const locations = await rollup.boundingBox();
   assert.ok(locations && locations.height >= 200, `Locations keeps ${locations?.height}px to scroll through`);
+});
+
+test("at 1280 by 640 with three parked deals and a two-line account name, Locations stays reachable", async (t) => {
+  const parkedDeals = [
+    { id: "parked-1", name: "Example Parked North", phase: "Legal", operating_state: "parked" },
+    { id: "parked-2", name: "Example Parked Central", phase: "Legal", operating_state: "parked" },
+    { id: "parked-3", name: "Example Parked South", phase: "Legal", operating_state: "parked" },
+  ];
+  const { page, openAccount, rollup } = await dealsPage(t, { width: 1280, height: 640 }, () => today, {
+    deals: parkedDeals,
+    accountName: "Example Multi-Market Dental Partners Group",
+  });
+  await openAccount();
+  await page.getByLabel("Deal filter", { exact: true }).selectOption("parked");
+  await page.locator("#accountKanban .account-deal-card").nth(2).waitFor();
+  await rollup.getByRole("button", { name: "Copy brand update" }).waitFor();
+  assert.equal(await pageScrolls(page), false, "the page itself does not scroll");
+  const box = await rollup.boundingBox();
+  assert.ok(box && box.height >= 150, `Locations keeps ${box?.height}px of usable height`);
+  const copy = rollup.getByRole("button", { name: "Copy brand update" });
+  await copy.scrollIntoViewIfNeeded();
+  await copy.click();
+  await rollup.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
 });
 
 test("the demo board keeps Locations hidden and never reads the engine rollup", async (t) => {
