@@ -178,7 +178,9 @@ export function mountDocumentUploads() {
               ? "Choose a file up to 25 MB."
               : xhr.status === 415
                 ? "Please upload a PDF, JPEG or PNG"
-                : "Upload unavailable. Try again.";
+                : xhr.status === 409
+                  ? "This file was already returned for changes. Upload an updated file."
+                  : "Upload unavailable. Try again.";
         }
       });
       xhr.send(staged ? null : file);

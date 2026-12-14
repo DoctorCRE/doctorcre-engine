@@ -3,6 +3,7 @@ import { defineSection, esc, fields, list, portalRequest, text } from "./sharing
 
 type Thread = {
   visibleTo: string[];
+  awaitingReply: string[];
   messages: { author: string; broker: boolean; body: string; sentAt: string }[];
 };
 
@@ -10,6 +11,7 @@ async function readThread(deal: string): Promise<Thread> {
   const thread = fields(await portalRequest(deal, "messages/thread"));
   return {
     visibleTo: Array.isArray(thread.visible_to) ? thread.visible_to.map(text).filter(Boolean) : [],
+    awaitingReply: Array.isArray(thread.awaiting_reply) ? thread.awaiting_reply.map(text).filter(Boolean) : [],
     messages: list(thread.messages).map((message) => ({
       author: text(message.author),
       broker: message.author_kind === "broker",
@@ -32,7 +34,7 @@ const when = (value: string) => {
 };
 
 /** MS-1. Its own form, endpoint and verb, apart from the deal's internal notes. */
-export function threadHtml({ visibleTo, messages }: Thread) {
+export function threadHtml({ visibleTo, awaitingReply, messages }: Thread) {
   const items = messages
     .map(
       ({ author, broker, body, sentAt: at }) =>
@@ -43,6 +45,7 @@ export function threadHtml({ visibleTo, messages }: Thread) {
   return `<section class="deal-client-portal" aria-labelledby="deal-portal-messages">
     <h2 id="deal-portal-messages">Client messages</h2>
     ${items ? `<ol class="deal-client-portal-list">${items}</ol>` : '<p class="deal-client-portal-none">No client messages yet.</p>'}
+    ${awaitingReply.length ? `<p class="deal-client-portal-awaiting">Needs a reply: ${awaitingReply.map(esc).join(", ")}</p>` : ""}
     <form data-client-message>
       <label for="deal-portal-message-body">Send client message</label>
       <p class="deal-client-portal-audience">Visible to: ${audience}</p>

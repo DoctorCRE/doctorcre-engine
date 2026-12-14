@@ -29,6 +29,19 @@ const typeRefused = () =>
 		{ status: 415 },
 	);
 
+const alreadyReturned = () =>
+	Response.json(
+		{
+			error: "file_already_returned",
+			message:
+				"This file was already returned for changes. Upload an updated file.",
+		},
+		{ status: 409 },
+	);
+
+const digest = (bytes: Buffer) =>
+	createHash("sha256").update(bytes).digest("hex");
+
 const PART_SIZE = 5 * 1024 * 1024;
 
 async function quarantine(
@@ -95,14 +108,34 @@ type ScanVerdict = (file: {
 const invalid = () =>
 	Response.json({ error: "invalid_request" }, { status: 400 });
 
-function priorUpload(db: PortalDatabaseTransaction, key: string, id: string) {
+function requestUploads(db: PortalDatabaseTransaction, id: string) {
 	return db
 		.selectFrom("portal_files")
 		.innerJoin("portal_uploads", "portal_uploads.id", "portal_files.id")
-		.select(["portal_files.id", "portal_uploads.state"])
-		.where("portal_files.r2_key", "=", key)
+		.select([
+			"portal_files.id",
+			"portal_files.r2_key",
+			"portal_uploads.state",
+			"portal_uploads.bytes",
+		])
 		.where("portal_uploads.request_id", "=", id)
-		.executeTakeFirst();
+		.execute();
+}
+type RequestUpload = Awaited<ReturnType<typeof requestUploads>>[number];
+
+/** Reads the returned files from R2 only when the size matches, and never inside a transaction. */
+async function wasReturned(
+	bucket: R2Bucket,
+	returned: RequestUpload[],
+	{ bytes, sha256 }: { bytes: Buffer; sha256: string },
+) {
+	for (const upload of returned) {
+		if (upload.bytes !== bytes.length || !upload.r2_key) continue;
+		const object = await bucket.get(upload.r2_key);
+		if (object && digest(Buffer.from(await object.arrayBuffer())) === sha256)
+			return true;
+	}
+	return false;
 }
 
 async function hasIdentity(db: PortalDatabaseTransaction) {
@@ -138,7 +171,7 @@ async function inspectUpload(
 	const bytes = Buffer.from(await object.arrayBuffer());
 	if (bytes.length !== object.size || !checkFile(bytes, mime))
 		throw new FileIncomplete();
-	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const sha256 = digest(bytes);
 	const verdict = scan_verdict
 		? await scan_verdict({ key, mime, sha256 }).catch(() => "checking" as const)
 		: "clean";
@@ -189,13 +222,15 @@ export async function portalUpload(
 				.executeTakeFirst();
 			if (!target) return portalNotFound();
 			if (!target.accepted_types?.includes(mime)) return typeRefused();
-			const prior = await priorUpload(db, key, id);
+			const uploads = await requestUploads(db, id);
+			const prior = uploads.find(({ r2_key }) => r2_key === key);
 			if (prior)
 				return Response.json({ upload_id: prior.id, state: prior.state });
 			if (target.state !== "requested") return portalNotFound();
+			return uploads.filter(({ state }) => state === "needs_reupload");
 		},
 	);
-	if (preflight) return preflight;
+	if (preflight instanceof Response) return preflight;
 
 	const body = request.body;
 	const stageKey = body ? `portal-quarantine/${randomUUID()}` : null;
@@ -206,6 +241,7 @@ export async function portalUpload(
 			await quarantine(bucket, stageKey, body, mime, declared);
 		let file = await inspectUpload(bucket, stageKey ?? key, mime, scan_verdict);
 		if (file.verdict === "refused") return typeRefused();
+		if (await wasReturned(bucket, preflight, file)) return alreadyReturned();
 		if (stageKey) {
 			placed =
 				(await bucket.put(key, file.bytes, {
@@ -228,7 +264,9 @@ export async function portalUpload(
 					db,
 				);
 				if (!(await hasIdentity(db))) return portalNotFound();
-				const prior = await priorUpload(db, key, id);
+				const prior = (await requestUploads(db, id)).find(
+					({ r2_key }) => r2_key === key,
+				);
 				if (prior)
 					return {
 						response: Response.json({

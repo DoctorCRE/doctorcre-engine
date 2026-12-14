@@ -9,6 +9,27 @@ import {
 	unavailable,
 } from "./access.ts";
 
+type ThreadMessage = {
+	id: string;
+	author: string | null;
+	author_party_id: string | null;
+	author_kind: "client" | "broker";
+	body: string;
+	sent_at: string;
+};
+
+/** Each contact who wrote since the last partner message, once, so differing replies all get an answer. */
+function awaitingReply(messages: ThreadMessage[]) {
+	const answered = messages.findLastIndex(
+		({ author_kind }) => author_kind === "broker",
+	);
+	const waiting = new Map<string, string>();
+	for (const { author_party_id, author } of messages.slice(answered + 1))
+		if (author_party_id && !waiting.has(author_party_id))
+			waiting.set(author_party_id, author ?? "");
+	return [...waiting.values()];
+}
+
 /** MS-1. The client thread and the names the "Visible to" line shows. */
 export function partnerThread(connection: string, deal: string) {
 	return nextTransaction(connection, "save", async (tx) => {
@@ -18,20 +39,18 @@ export function partnerThread(connection: string, deal: string) {
 			join party p on p.id = e.party_id
 			where e.deal_id = ${deal} and e.revoked_at is null
 			order by p.name, p.id`.execute(tx);
-		const { rows: messages } = await sql<{
-			id: string;
-			author: string | null;
-			author_kind: "client" | "broker";
-			body: string;
-			sent_at: string;
-		}>`
-			select m.id, p.name as author,
+		const { rows: messages } = await sql<ThreadMessage>`
+			select m.id, p.name as author, m.author_party_id,
 				case when m.author_user_id is null then 'client' else 'broker' end as author_kind,
 				m.body, m.sent_at
 			from portal_message m left join party p on p.id = coalesce(m.author_party_id, m.author_user_id)
 			where m.deal_id = ${deal}
 			order by m.sent_at, m.id`.execute(tx);
-		return { visible_to: visibleTo.map(({ name }) => name), messages };
+		return {
+			visible_to: visibleTo.map(({ name }) => name),
+			messages,
+			awaiting_reply: awaitingReply(messages),
+		};
 	});
 }
 
