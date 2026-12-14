@@ -206,24 +206,25 @@ async function saveOutcomeLesson(
 		if (!(await knowledgeDraftSourcesAvailable(tx, [{ deal_id }])))
 			throw new SaveRefusal(new Refusal(422, "knowledge_source_unavailable"));
 	}
-	const item = await tx
-		.insertInto("knowledge_item")
-		.values({
-			kind: "lesson",
-			private_to_user_id:
-				visibility === "private" ? sql<string>`knowledge_partner()` : null,
-		})
-		.returning("id")
-		.executeTakeFirstOrThrow();
-	const saved = await tx
-		.insertInto("knowledge_revision")
-		.values({ item_id: item.id, title, notes })
-		.returning(["item_id", "version"])
-		.executeTakeFirstOrThrow();
-	await tx
-		.insertInto("knowledge_source")
-		.values({ ...saved, deal_id })
-		.execute();
+	const {
+		rows: [item],
+	} = await sql<{ id: string }>`
+		insert into knowledge_item (kind, private_to_user_id)
+		values ('lesson', case when ${visibility} = 'private' then knowledge_partner() end)
+		returning id
+	`.execute(tx);
+	if (!item) throw new Error("Outcome lesson was not saved");
+	const {
+		rows: [saved],
+	} = await sql<{ item_id: string; version: number }>`
+		insert into knowledge_revision (item_id, title, notes)
+		values (${item.id}::uuid, ${title}, ${notes}) returning item_id, version
+	`.execute(tx);
+	if (!saved) throw new Error("Outcome lesson was not saved");
+	await sql`
+		insert into knowledge_source (item_id, version, deal_id)
+		values (${saved.item_id}::uuid, ${saved.version}, ${deal_id}::uuid)
+	`.execute(tx);
 	return { ...saved, status: "draft", visibility };
 }
 
