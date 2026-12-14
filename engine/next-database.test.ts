@@ -3108,6 +3108,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"updated_at",
 	],
 	territory_radar_partner_state: ["state", "updated_at"],
+	territory_radar_snapshot: ["payload"],
 	territory_radar_source: [
 		"items_last_run",
 		"last_error_kind",
