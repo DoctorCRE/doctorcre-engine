@@ -236,12 +236,14 @@ export const workflowForRead = (deal: Expression<string>) =>
 
 // An explicit kind decides; an unclassified file counts only when its name says the agreement was signed.
 // ERA is matched case-sensitively so a name like "New Era Dental" is not read as an agreement.
+// Pending or negated signing ("not yet executed", "for signature") and non-representation agreements never count.
 const signedAgreement = sql`(era_file.kind = 'signed_representation_agreement'
 	or coalesce(era_file.kind, 'other') = 'other'
 		and (era_file.name ~ '(^|[^A-Za-z])ERA([^A-Za-z]|$)'
-			or era_file.name ~* '(^|[^a-z])representation[^a-z]+agreement')
+			or era_file.name ~* '(^|[^a-z])representation[^a-z]+agreement'
+			or era_file.name ~* '(^|[^a-z])exclusive[^a-z]+representation')
 		and era_file.name ~* '(^|[^a-z])(signed|executed|countersigned|completed)'
-		and era_file.name !~* '(^|[^a-z])((not|to[^a-z]+be)[^a-z]+signed|unsigned|draft|template)')`;
+		and era_file.name !~* '(^|[^a-z])((not([^a-z]+yet)?|to[^a-z]+be|pending|needs?|for)[^a-z]+(fully[^a-z]+)?(sign|execut|countersign|complet)|un(sign|execut|countersign|complet)|draft|template|non[^a-z]*representation)')`;
 
 // A signed agreement filed to the deal, or one a partner received on the deal's mail, secures representation.
 // Aliases stay distinct from the caller's, which supplies the deal as a column reference.
