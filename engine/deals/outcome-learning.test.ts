@@ -24,6 +24,7 @@ const rejected = randomUUID();
 const lostBid = randomUUID();
 const offerFile = randomUUID();
 const lenderCall = randomUUID();
+const lostLenderCall = randomUUID();
 const town = "Example Oak";
 
 const learn = async (deal: string, user = "joe") => {
@@ -101,8 +102,10 @@ before(async () => {
 		insert into document (id, name, r2_key) values ('${offerFile}', 'Example signed offer.pdf', 'example-signed-offer');
 		insert into offer_document (offer_id, document_id) values ('${accepted}', '${offerFile}');
 		insert into activity (id, kind, happened_at, from_party_id, summary) values
-			('${lenderCall}', 'call', '2000-02-15T12:00:00Z', '${lender}', 'Example lender approval');
-		insert into activity_about (activity_id, deal_id) values ('${lenderCall}', '${won}');
+			('${lenderCall}', 'call', '2000-02-15T12:00:00Z', '${lender}', 'Example lender approval'),
+			('${lostLenderCall}', 'call', '2000-02-16T12:00:00Z', '${lender}', 'Example lender decline');
+		insert into activity_about (activity_id, deal_id) values
+			('${lenderCall}', '${won}'), ('${lostLenderCall}', '${lost}');
 		set engine.job = '';
 		set engine.user_id = '${joe}';
 		select confirm_deal_town('${won}', '${signedSuite}', '${metro}', '${town}', '01001',

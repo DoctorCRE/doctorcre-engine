@@ -1,14 +1,14 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import {
-	type DealOutcomeLearning,
-	type OutcomeLessonReceipt,
-	type OutcomeLessonRequest,
-	type ParkingReason,
-	reasonPrompt,
-	revisitTrigger,
-	type SignedComp,
-	type VendorHistoryEntry,
+import type {
+	DealOutcomeLearning,
+	OutcomeLessonReceipt,
+	OutcomeLessonRequest,
+	ParkingReason,
+	ReasonPrompt,
+	RevisitTrigger,
+	SignedComp,
+	VendorHistoryEntry,
 } from "../../shared/deal-outcome.ts";
 import { answerNextRead, Refusal, refuse } from "../answer.ts";
 import { knowledgeDraftSourcesAvailable } from "../doc-knowledge-draft.ts";
@@ -17,6 +17,41 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { fit, isOneOf, isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+
+const revisitAfter: Record<ParkingReason, { days: number; ask: string }> = {
+	client_paused: {
+		days: 90,
+		ask: "Ask the client whether the pause has ended",
+	},
+	prospect_never_active: {
+		days: 180,
+		ask: "Check whether the prospect is ready to start",
+	},
+	other: { days: 60, ask: "Check whether the reason for parking still holds" },
+};
+
+function revisitTrigger(
+	parking_reason: ParkingReason,
+	parked_on: string,
+): RevisitTrigger {
+	const { days, ask } = revisitAfter[parking_reason];
+	const on = new Date(`${parked_on}T00:00:00Z`);
+	on.setUTCDate(on.getUTCDate() + days);
+	return { on: on.toISOString().slice(0, 10), ask };
+}
+
+// "Other" with no note says nothing about why the deal stopped.
+function reasonPrompt(
+	outcome:
+		| { state: "lost"; reason: string | null }
+		| { state: "parked"; parking_reason: ParkingReason; note: string | null },
+): ReasonPrompt | null {
+	if (outcome.state === "lost")
+		return outcome.reason === null ? { field: "loss_reason" } : null;
+	return outcome.parking_reason === "other" && outcome.note === null
+		? { field: "parking_note" }
+		: null;
+}
 
 type Outcome = {
 	deal_id: string;
@@ -107,7 +142,7 @@ async function vendorHistoryOf(tx: Transaction<DB>, deal_id: string) {
 	return rows;
 }
 
-export async function readOutcomeLearning(
+async function readOutcomeLearning(
 	tx: Transaction<DB>,
 	deal_id: string,
 ): Promise<DealOutcomeLearning | Refusal> {
@@ -121,7 +156,6 @@ export async function readOutcomeLearning(
 		comps: won ? await signedCompsOf(tx, deal_id) : [],
 		vendor_history: won ? await vendorHistoryOf(tx, deal_id) : [],
 		revisit: null,
-		lesson_sources: [{ deal_id }],
 	};
 	if (outcome.cohort === "lost") {
 		const lost = { state: "lost", reason: outcome.loss_reason } as const;
@@ -227,11 +261,12 @@ export const dealOutcomeLearning = new Hono<DatabaseEnv & NextSaveEnv>()
 			c,
 			"save-outcome-lesson",
 			(body) => {
-				const lesson = fit(
-					body,
-					LESSON,
-					Object.keys(LESSON) as (keyof typeof LESSON)[],
-				);
+				const lesson = fit(body, LESSON, [
+					"idempotency_key",
+					"title",
+					"notes",
+					"visibility",
+				]);
 				return lesson instanceof Refusal ? lesson : { ...lesson, deal_id };
 			},
 			saveOutcomeLesson,

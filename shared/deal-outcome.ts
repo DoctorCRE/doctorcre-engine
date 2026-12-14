@@ -33,7 +33,6 @@ export type DealOutcomeLearning = {
 	comps: SignedComp[];
 	vendor_history: VendorHistoryEntry[];
 	revisit: RevisitTrigger | null;
-	lesson_sources: { deal_id: string }[];
 } & (
 	| { state: "won" | "open" }
 	| { state: "lost"; reason: string | null }
@@ -53,38 +52,3 @@ export type OutcomeLessonReceipt = {
 	status: "draft";
 	visibility: OutcomeLessonRequest["visibility"];
 };
-
-const revisitAfter: Record<ParkingReason, { days: number; ask: string }> = {
-	client_paused: {
-		days: 90,
-		ask: "Ask the client whether the pause has ended",
-	},
-	prospect_never_active: {
-		days: 180,
-		ask: "Check whether the prospect is ready to start",
-	},
-	other: { days: 60, ask: "Check whether the reason for parking still holds" },
-};
-
-export function revisitTrigger(
-	parking_reason: ParkingReason,
-	parked_on: string,
-): RevisitTrigger {
-	const { days, ask } = revisitAfter[parking_reason];
-	const on = new Date(`${parked_on}T00:00:00Z`);
-	on.setUTCDate(on.getUTCDate() + days);
-	return { on: on.toISOString().slice(0, 10), ask };
-}
-
-// "Other" with no note says nothing about why the deal stopped.
-export function reasonPrompt(
-	outcome:
-		| { state: "lost"; reason: string | null }
-		| { state: "parked"; parking_reason: ParkingReason; note: string | null },
-): ReasonPrompt | null {
-	if (outcome.state === "lost")
-		return outcome.reason === null ? { field: "loss_reason" } : null;
-	return outcome.parking_reason === "other" && outcome.note === null
-		? { field: "parking_note" }
-		: null;
-}
