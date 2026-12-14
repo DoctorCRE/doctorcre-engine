@@ -390,6 +390,53 @@ test("won deals release only date reminders to Updates and immediate attention",
 	);
 });
 
+test("date reminders leave Home at Central midnight after their date while a late step stays late", async (t) => {
+	const fx = await warningFixture(t);
+	const loi = await fx.addConfirmedDate(deal, "loi_expiry", "2026-12-05");
+	const rentStart = await fx.addConfirmedDate(
+		closedDeal,
+		"rent_start",
+		"2026-12-04",
+	);
+	const step = randomUUID();
+	await fx.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into next_step (id, deal_id, owner_party_id, what, due_on)
+			values ('${step}', '${deal}', '${partnerA}', 'Send the survey', '2026-12-03');
+		commit;`);
+	await fx.runAt("2026-12-02T14:00:00Z");
+	const dateRefs = [
+		`contract-date-warning:${loi}:3`,
+		`critical-date:${rentStart}`,
+	];
+	const readAt = async (iso: string) => {
+		t.mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
+		try {
+			return await fx.readHomeReminders();
+		} finally {
+			t.mock.timers.reset();
+		}
+	};
+	const onDueDay = await readAt("2026-12-06T05:59:59Z");
+	assert.deepEqual(
+		onDueDay
+			.filter((item) => dateRefs.includes(String(item.checklist_item_ref)))
+			.map((item) => [item.checklist_item_ref, item.days_late]),
+		[[dateRefs[0], null]],
+	);
+	const afterMidnight = await readAt("2026-12-06T06:00:00Z");
+	assert.deepEqual(
+		afterMidnight.filter((item) =>
+			dateRefs.includes(String(item.checklist_item_ref)),
+		),
+		[],
+	);
+	assert.partialDeepStrictEqual(
+		afterMidnight.find((item) => item.item_id === `next_action:${step}`),
+		{ days_late: 3, late_label: "3 days late" },
+	);
+});
+
 test("G02 respects DST spring-forward and fall-back 8 AM Central boundaries cleanly", async (t) => {
 	const fx = await warningFixture(t);
 	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });

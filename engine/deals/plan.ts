@@ -472,8 +472,10 @@ export function planOf(facts: PlanFacts) {
 		.map((date) => {
 			const before = todo(FOLLOWS.get(date.kind) ?? "");
 			const end = expectedEnd(before);
+			// A passed date has simply passed, so only a date still ahead can be missed.
 			const at_risk = Boolean(
-				date.status !== "cleared" &&
+				date.due_on >= today &&
+					date.status !== "cleared" &&
 					!(
 						date.status === "proposed" && date.review_reason === "superseded"
 					) &&

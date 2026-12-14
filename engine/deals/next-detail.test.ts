@@ -1138,6 +1138,12 @@ test("the renewal checklist tracks confirmed deadlines and a saved receipt", asy
 					id: "legal",
 					items: [
 						{
+							id: `critical-date:${id(82)}`,
+							status: "complete",
+							finished_on: "2000-01-03",
+							label: "Option notice",
+						},
+						{
 							id: `critical-date:${id(86)}`,
 							status: "upcoming",
 							label: "Phase effective date",
@@ -1153,15 +1159,7 @@ test("the renewal checklist tracks confirmed deadlines and a saved receipt", asy
 					items: [{ id: "commission_received", status: "complete" }],
 				},
 			],
-			due_items: [
-				{
-					id: `critical-date:${id(82)}`,
-					status: "overdue",
-					due_on: "2000-01-03",
-					owner: "partner_two",
-					evidence_ref: "Example option",
-				},
-			],
+			due_items: [],
 		},
 	});
 });

@@ -902,27 +902,29 @@ test("a forecast that runs past four-digit years gives later to-dos no expected 
 	assert.equal(plan.expected_signing_on, null);
 });
 
-test("forecast attention starts the first day the current phase overruns enough to miss a date", () => {
-	const risk = date("loi_expiry", "2030-06-27");
-	const initial = facts({ today: "2030-06-28", critical_dates: [risk] });
+test("forecast attention starts when the forecast first misses a date still ahead", () => {
+	const risk = date("loi_expiry", "2030-06-20");
+	const initial = facts({ critical_dates: [risk] });
 	const hit = forecastAttention(null, initial, planOf(initial));
 	assert.deepEqual(hit, {
-		reason: "On pace to miss Example loi_expiry (Jun 27, 2030).",
-		since: "2030-06-28",
+		reason: "On pace to miss Example loi_expiry (Jun 20, 2030).",
+		since: "2030-06-01",
 	});
-	const next = { ...initial, today: "2030-06-29" };
+	const next = { ...initial, today: "2030-06-16" };
 	assert.deepEqual(forecastAttention(null, next, planOf(next)), hit);
 	const moved = {
 		...next,
 		phase_spans: [
 			...next.phase_spans,
-			{ phase: "negotiation", from_on: "2030-06-29", to_on: null },
+			{ phase: "negotiation", from_on: "2030-06-16", to_on: null },
 		],
 	};
 	assert.equal(
 		forecastAttention(null, moved, planOf(moved))?.since,
-		"2030-06-29",
+		"2030-06-16",
 	);
+	const dueToday = { ...initial, today: "2030-06-20" };
+	assert.deepEqual(forecastAttention(null, dueToday, planOf(dueToday)), hit);
 	for (const reason of [
 		"Late step",
 		"Date due within 7d",
@@ -936,6 +938,21 @@ test("forecast attention starts the first day the current phase overruns enough 
 			forecastAttention(concrete, initial, planOf(initial)),
 			concrete,
 		);
+	}
+});
+
+test("a date that has passed is never at risk and raises no forecast attention", () => {
+	for (const today of ["2030-06-21", "2030-06-28"]) {
+		const passed = facts({
+			today,
+			critical_dates: [date("loi_expiry", "2030-06-20")],
+		});
+		const plan = planOf(passed);
+		assert.equal(
+			plan.rows.find((r) => r.kind === "critical_date")?.at_risk,
+			false,
+		);
+		assert.equal(forecastAttention(null, passed, plan), null);
 	}
 });
 

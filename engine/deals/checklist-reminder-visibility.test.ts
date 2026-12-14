@@ -46,7 +46,7 @@ test("Home and Updates show open date reminders on active and won deals only", a
 		apis: ["Date"],
 		now: Date.parse("2026-03-07T15:00:00Z"),
 	});
-	const date = await queue("2000-01-01");
+	const date = await queue("2026-03-07");
 	const ref = `critical-date:${date}`;
 	const expectReminders = async (refs: string[]) => {
 		const response = await request(
@@ -81,7 +81,7 @@ test("Home and Updates show open date reminders on active and won deals only", a
 	assert.equal(resolved, 200);
 	await expectReminders([]);
 
-	const nextDate = await queue("2000-01-02");
+	const nextDate = await queue("2026-03-07");
 	const nextRef = `critical-date:${nextDate}`;
 	await expectReminders([nextRef]);
 	await db.query("select set_config('engine.user_id', $1, false)", [user]);
