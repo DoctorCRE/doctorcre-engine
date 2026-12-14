@@ -20,6 +20,7 @@ import { portalTransaction } from "./transaction.ts";
 
 class FileTooLarge extends Error {}
 class FileIncomplete extends Error {}
+class ReturnedFileUnchecked extends Error {}
 
 const tooLarge = () =>
 	Response.json({ error: "file_too_large" }, { status: 413 });
@@ -123,19 +124,35 @@ function requestUploads(db: PortalDatabaseTransaction, id: string) {
 }
 type RequestUpload = Awaited<ReturnType<typeof requestUploads>>[number];
 
-/** Reads the returned files from R2 only when the size matches, and never inside a transaction. */
+/** Reads each returned file of the same size from R2, outside any transaction; one it cannot read fails closed. */
 async function wasReturned(
 	bucket: R2Bucket,
 	returned: RequestUpload[],
 	{ bytes, sha256 }: { bytes: Buffer; sha256: string },
 ) {
 	for (const upload of returned) {
-		if (upload.bytes !== bytes.length || !upload.r2_key) continue;
-		const object = await bucket.get(upload.r2_key);
-		if (object && digest(Buffer.from(await object.arrayBuffer())) === sha256)
-			return true;
+		if (upload.bytes !== bytes.length) continue;
+		const object = upload.r2_key ? await bucket.get(upload.r2_key) : null;
+		if (!object) throw new ReturnedFileUnchecked();
+		if (digest(Buffer.from(await object.arrayBuffer())) === sha256) return true;
 	}
 	return false;
+}
+
+/** Under the request lock: a file returned of the same size since the R2 comparison was never compared. */
+async function returnedSinceCompared(
+	db: PortalDatabaseTransaction,
+	id: string,
+	compared: RequestUpload[],
+	bytes: number,
+) {
+	const checked = new Set(compared.map((upload) => upload.id));
+	return (await requestUploads(db, id)).some(
+		(upload) =>
+			upload.state === "needs_reupload" &&
+			upload.bytes === bytes &&
+			!checked.has(upload.id),
+	);
 }
 
 async function hasIdentity(db: PortalDatabaseTransaction) {
@@ -241,7 +258,6 @@ export async function portalUpload(
 			await quarantine(bucket, stageKey, body, mime, declared);
 		let file = await inspectUpload(bucket, stageKey ?? key, mime, scan_verdict);
 		if (file.verdict === "refused") return typeRefused();
-		if (await wasReturned(bucket, preflight, file)) return alreadyReturned();
 		if (stageKey) {
 			placed =
 				(await bucket.put(key, file.bytes, {
@@ -253,6 +269,7 @@ export async function portalUpload(
 				if (file.verdict === "refused") return typeRefused();
 			}
 		}
+		if (await wasReturned(bucket, preflight, file)) return alreadyReturned();
 
 		const { bytes, sha256, verdict } = file;
 		const result = await portalTransaction(
@@ -295,6 +312,11 @@ export async function portalUpload(
 					${key}, ${bytes.length}, ${sha256}, ${mime}) limit 1
 			`.execute(db);
 				if (!saved) return portalNotFound();
+				if (
+					saved.created &&
+					(await returnedSinceCompared(db, id, preflight, bytes.length))
+				)
+					throw new ReturnedFileUnchecked();
 				return {
 					response: Response.json(
 						{ upload_id: saved.upload_id, state: "in_review" },
@@ -317,6 +339,8 @@ export async function portalUpload(
 	} catch (error) {
 		if (error instanceof FileTooLarge) return tooLarge();
 		if (error instanceof FileIncomplete) return typeRefused();
+		if (error instanceof ReturnedFileUnchecked)
+			return Response.json({ error: "portal_unavailable" }, { status: 503 });
 		throw error;
 	} finally {
 		const discard = stageKey ? [stageKey] : [];

@@ -475,3 +475,134 @@ test("DC-5 admits one generic owner push after commit and honors quiet hours", a
 	});
 	assert.equal(sent, 1);
 });
+
+const reviewBody = (decision: "needs_reupload") => ({
+	method: "POST",
+	headers: { "Content-Type": "application/json" },
+	body: JSON.stringify({ decision, note: "Example page 2 is missing" }),
+});
+const uploadRows = async (f: Awaited<ReturnType<typeof laneCFixture>>) =>
+	(
+		await f.db.query<{ state: string }>(
+			"select state from portal_upload order by created_at, id",
+		)
+	).rows.map(({ state }) => state);
+
+test("S03 a file returned while a slow upload of the same bytes is in flight leaves the request open", async (t) => {
+	const f = await laneCFixture(t);
+	const release = Promise.withResolvers<void>();
+	const reading = Promise.withResolvers<void>();
+	const stream = new ReadableStream(
+		{
+			async pull(controller) {
+				reading.resolve();
+				await release.promise;
+				controller.enqueue(Uint8Array.from(samplePdf()));
+				controller.close();
+			},
+		},
+		{ highWaterMark: 0 },
+	);
+	const slow = f.client(path(f, "pdf"), {
+		method: "POST",
+		headers: { "content-type": "application/pdf" },
+		body: stream,
+		...{ duplex: "half" },
+	});
+	await reading.promise;
+	let fast: Response;
+	try {
+		fast = await f.client(
+			path(f, "pdf"),
+			withBytes(samplePdf(), "application/pdf"),
+		);
+		assert.equal(fast.status, 201);
+		const { upload_id } = await fast.json<{ upload_id: string }>();
+		assert.equal(
+			(
+				await f.partner(
+					`requests/${upload_id}/review`,
+					reviewBody("needs_reupload"),
+				)
+			).status,
+			200,
+		);
+	} finally {
+		release.resolve();
+	}
+	assert.equal((await slow).status, 503);
+	await f.pending();
+	assert.deepEqual(await uploadRows(f), ["needs_reupload"]);
+	assert.equal(
+		(await f.client(path(f, "pdf"), withBytes(samplePdf(), "application/pdf")))
+			.status,
+		409,
+	);
+	assert.deepEqual(await uploadRows(f), ["needs_reupload"]);
+});
+
+test("S03 a returned file missing from storage cannot be compared, so the same size is refused and the request stays open", async (t) => {
+	const f = await laneCFixture(t);
+	const first = await f.client(
+		path(f, "pdf"),
+		withBytes(samplePdf(), "application/pdf"),
+	);
+	const { upload_id } = await first.json<{ upload_id: string }>();
+	await f.pending();
+	await f.partner(`requests/${upload_id}/review`, reviewBody("needs_reupload"));
+	const {
+		rows: [returned],
+	} = await f.db.query<{ quarantine_key: string }>(
+		"select quarantine_key from portal_upload where id = $1",
+		[upload_id],
+	);
+	assert.ok(returned);
+	f.r2.objects.delete(returned.quarantine_key);
+	const again = await f.client(
+		path(f, "pdf"),
+		withBytes(samplePdf(), "application/pdf"),
+	);
+	assert.equal(again.status, 503);
+	assert.deepEqual(await uploadRows(f), ["needs_reupload"]);
+	assert.equal(
+		(
+			await f.client(
+				path(f, "pdf"),
+				withBytes(samplePdf("/Example true"), "application/pdf"),
+			)
+		).status,
+		201,
+	);
+});
+
+test("S03 a retried staged attempt is compared as the file it records, not the retry body", async (t) => {
+	const f = await laneCFixture(t);
+	const staged = randomUUID();
+	const held = await portalUpload(
+		await f.context(
+			path(f, "pdf", staged),
+			withBytes(samplePdf(), "application/pdf"),
+		),
+		portalNotFound,
+		async () => "checking",
+	);
+	assert.equal(held.status, 202);
+	const copy = await f.client(
+		path(f, "pdf"),
+		withBytes(samplePdf(), "application/pdf"),
+	);
+	assert.equal(copy.status, 201);
+	const { upload_id } = await copy.json<{ upload_id: string }>();
+	await f.pending();
+	await f.partner(`requests/${upload_id}/review`, reviewBody("needs_reupload"));
+	const retry = await portalUpload(
+		await f.context(
+			path(f, "pdf", staged),
+			withBytes(samplePdf("/Example true"), "application/pdf"),
+		),
+		portalNotFound,
+		async () => "clean",
+	);
+	assert.equal(retry.status, 409);
+	assert.deepEqual(await uploadRows(f), ["needs_reupload"]);
+});
