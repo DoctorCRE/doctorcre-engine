@@ -8,7 +8,7 @@ import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium, componentDocument } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
-declare const window: Window & { reads: string[]; copied: string[] };
+declare const window: Window & { reads: string[]; copied: string[]; failNext: boolean };
 
 const shots = "out/test-artifacts/national-accounts";
 await mkdir(shots, { recursive: true });
@@ -74,7 +74,7 @@ const earlier: NationalAccountRollup = {
   territory_overlaps: [],
 };
 
-async function open(t: TestContext, width: number) {
+async function open(t: TestContext, width: number, { failFirst = false } = {}) {
   const server = await startWorkerFixture({ routes: assets });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -85,8 +85,9 @@ async function open(t: TestContext, width: number) {
     dispose: () => mounted.evaluate((rollup: { dispose(): void }) => rollup.dispose()),
   });
   const mounted = await page.evaluateHandle(
-    async ({ account, answers }) => {
+    async ({ account, current, past, failFirst }) => {
       window.reads = [];
+      window.failNext = failFirst;
       window.copied = [];
       Object.defineProperty(navigator, "clipboard", {
         value: { writeText: async (value: string) => void window.copied.push(value) },
@@ -98,13 +99,17 @@ async function open(t: TestContext, width: number) {
         accountId: account,
         read: async (path: string) => {
           window.reads.push(path);
-          return new URL(path, location.origin).searchParams.get("on") === answers[1].on ? answers[1] : answers[0];
+          if (window.failNext) {
+            window.failNext = false;
+            throw new Error("synthetic read failure");
+          }
+          return new URL(path, location.origin).searchParams.get("on") === past.on ? past : current;
         },
       });
     },
-    { account: ACCOUNT, answers: [today, earlier] },
+    { account: ACCOUNT, current: today, past: earlier, failFirst },
   );
-  await page.getByRole("heading", { name: /Locations/ }).waitFor();
+  if (!failFirst) await page.getByRole("heading", { name: /Locations/ }).waitFor();
   return page;
 }
 
@@ -167,6 +172,16 @@ test("choosing an earlier day reads the account as it stood then", async (t) => 
   assert.equal(await page.getByRole("list", { name: "Duplicate territory" }).count(), 0);
 });
 
+test("a failed read offers Try again, which reads the same day again", async (t) => {
+  const page = await open(t, 1280, { failFirst: true });
+  await page.getByText("Couldn't load locations.").waitFor();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("heading", { name: /Locations/ }).waitFor();
+  const reads = await page.evaluate(() => window.reads);
+  assert.equal(reads.length, 2);
+  assert.equal(reads[0], reads[1]);
+});
+
 for (const width of [320, 390]) {
   test(`the locations fit a ${width}px phone without sideways scrolling`, async (t) => {
     const page = await open(t, width);
@@ -176,9 +191,9 @@ for (const width of [320, 390]) {
   });
 }
 
-for (const [width, height] of [
-  [390, 844],
-  [1440, 900],
+for (const { width, height } of [
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
 ]) {
   test(`the Deals page account view reads its locations from the engine at ${width}px`, async (t) => {
     const server = await ownedFixtureServer();

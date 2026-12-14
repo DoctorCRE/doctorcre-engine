@@ -55,11 +55,15 @@ const COPY_STATUS: Record<Copy, string> = {
   failed: "Couldn't copy. Open the preview and select the text.",
 };
 
-function useRollup({ accountId, read }: AccountRollupProps, on: string | null, attempt: number) {
+// A new request object reads again, so Try again repeats the same day.
+type Request = { on: string | null };
+
+function useRollup({ accountId, read }: AccountRollupProps, request: Request) {
   const [answer, setAnswer] = useState<Read>({ state: "loading" });
   const readEngine = useEffectEvent(read);
   useEffect(() => {
     const controller = new AbortController();
+    const { on } = request;
     const query = new URLSearchParams({ checks: BRAND_PROGRAM_CHECKS.join(","), ...(on && { on }) });
     readEngine(`national-accounts/${encodeURIComponent(accountId)}/rollup?${query}`, controller.signal)
       .then((body) => rollupAnswer.parse(body))
@@ -68,7 +72,7 @@ function useRollup({ accountId, read }: AccountRollupProps, on: string | null, a
         () => controller.signal.aborted || setAnswer({ state: "failed" }),
       );
     return () => controller.abort();
-  }, [accountId, on, attempt]);
+  }, [accountId, request]);
   return answer;
 }
 
@@ -146,17 +150,16 @@ function Rollup({ rollup, choose }: { rollup: NationalAccountRollup; choose: (on
 }
 
 function AccountRollup(props: AccountRollupProps) {
-  const [on, setOn] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const answer = useRollup(props, on, attempt);
+  const [request, setRequest] = useState<Request>({ on: null });
+  const answer = useRollup(props, request);
   return (
     <section className="account-rollup" aria-label="Locations and brand update">
       <link rel="stylesheet" href="/css/national-accounts.css" />
-      {answer.state === "ready" && <Rollup rollup={answer.rollup} choose={setOn} />}
+      {answer.state === "ready" && <Rollup rollup={answer.rollup} choose={(on) => setRequest({ on })} />}
       {answer.state === "failed" && (
         <p className="record-note">
           Couldn't load locations.{" "}
-          <button type="button" className="btn" onClick={() => setAttempt((count) => count + 1)}>
+          <button type="button" className="btn" onClick={() => setRequest({ ...request })}>
             Try again
           </button>
         </p>
