@@ -417,3 +417,202 @@ test("missing-bid and estoppel requests are drafts that ask for pricing and fact
 	]);
 	assert.ok(!filed.drafts.some(({ kind }) => kind === "estoppel"));
 });
+
+const only = (id: string, name: string, pages: string[] | null) => ({
+	files: [{ id, name, pages }],
+});
+
+test("a trade named without a price stays open even when no other bid names it", () => {
+	const buildout = buildoutOf(
+		facts(only("tbd", "TBD bid.pdf", ["Electrical $11,000\nHVAC TBD"])),
+	);
+	const tbd = bid(buildout, "tbd");
+	assert.deepEqual(tbd.answers.HVAC, { state: "open" });
+	assert.deepEqual(tbd.open_trades, ["HVAC"]);
+	assert.match(
+		buildout.drafts.find(({ kind }) => kind === "missing_bid")?.body ?? "",
+		/HVAC/,
+	);
+});
+
+test("a $0 exclusion leaves the trade excluded and open, not priced", () => {
+	const zero = bid(
+		buildoutOf(
+			facts(
+				only("zero", "Zero bid.pdf", ["Electrical $10,000\nHVAC excluded $0"]),
+			),
+		),
+		"zero",
+	);
+	assert.deepEqual(zero.answers.HVAC, { state: "excluded" });
+	assert.deepEqual(zero.open_trades, ["HVAC"]);
+	assert.equal(zero.total_cents, 1_000_000);
+});
+
+test("a blank page keeps the bid's overage a floor", () => {
+	const blank = buildoutOf(
+		facts({
+			lease: { ...lease, ti_per_sf: 10 },
+			...only("blank", "Blank page bid.pdf", [
+				"Electrical $30,000\nTotal $30,000",
+				" ",
+			]),
+		}),
+	);
+	assert.deepEqual(bid(blank, "blank").overage, {
+		state: "over",
+		cents: 500_000,
+		at_least: true,
+	});
+});
+
+test("several lines for one trade add up instead of the last replacing the rest", () => {
+	const split = bid(
+		buildoutOf(
+			facts(
+				only("split", "Split bid.pdf", [
+					"Electrical rough-in $6,000\nElectrical trim $5,000\nExclusions: electrical permits",
+				]),
+			),
+		),
+		"split",
+	);
+	assert.deepEqual(split.answers.Electrical, {
+		state: "priced",
+		cents: 1_100_000,
+	});
+	assert.deepEqual(split.answers.Permits, { state: "excluded" });
+	assert.equal(split.total_cents, 1_100_000);
+});
+
+test("a change-order credit lowers exposure and a multi-amount order stays unread", () => {
+	const buildout = buildoutOf(
+		facts({
+			lease: { ...lease, ti_per_sf: 20 },
+			files: [
+				{
+					id: "only",
+					name: "Only bid.pdf",
+					pages: ["Electrical $30,000\nPainting $10,000"],
+				},
+				{
+					id: "credit",
+					name: "Change order 1.pdf",
+					pages: ["Credit: -$2,000"],
+				},
+				{
+					id: "deduct",
+					name: "Change order 2.pdf",
+					pages: ["Deduct ($1,000)"],
+				},
+				{
+					id: "many",
+					name: "Change order 3.pdf",
+					pages: [
+						"Original contract sum $11,000\nThis change order $500\nNew contract sum $11,500",
+					],
+				},
+			],
+		}),
+	);
+	assert.deepEqual(
+		buildout.change_orders.map(({ file, cents }) => [file.id, cents]),
+		[
+			["credit", -200_000],
+			["deduct", -100_000],
+			["many", null],
+		],
+	);
+	// $40,000 less $3,000 of credits against $50,000, with one order unread.
+	assert.deepEqual(bid(buildout, "only").overage, {
+		state: "within",
+		remaining_cents: 1_300_000,
+		complete: false,
+	});
+});
+
+test("an abbreviated per-square-foot unit survives sentence splitting", () => {
+	for (const unit of ["sq. ft.", "s.f.", "r.s.f."]) {
+		const buildout = buildoutOf(
+			facts({
+				lease: {
+					...lease,
+					ti_per_sf: null,
+					other_terms: `Tenant improvement allowance of $45 per ${unit} Landlord shall install HVAC.`,
+				},
+			}),
+		);
+		assert.equal(buildout.allowance?.unit, "per_sf", unit);
+		assert.equal(buildout.allowance?.total_cents, 11_250_000, unit);
+		assert.match(
+			buildout.drafts.find(({ kind }) => kind === "estoppel")?.body ?? "",
+			/\$112,500\.00/,
+		);
+	}
+});
+
+test("an estimated delivery and an unissued certificate are not evidence", () => {
+	const buildout = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "schedule",
+					name: "Delivery schedule.pdf",
+					pages: ["Estimated delivery: 2027-04-01"],
+				},
+				{
+					id: "co",
+					name: "Certificate of occupancy.pdf",
+					pages: ["Dated 2027-03-15\nStatus: Not issued"],
+				},
+				{
+					id: "co-app",
+					name: "Certificate of occupancy application.pdf",
+					pages: ["Submitted 2027-03-20"],
+				},
+			],
+		}),
+	);
+	assert.equal(buildout.delivery, null);
+	assert.equal(buildout.rent_start.basis, "after_delivery");
+	assert.deepEqual(buildout.occupancy, { state: "unknown" });
+	assert.match(
+		buildout.drafts.find(({ kind }) => kind === "estoppel")?.body ?? "",
+		/Rent start: 90 days after delivery/,
+	);
+});
+
+test("draw requests, pay applications and unpaid invoices are not proof of payment", () => {
+	const { proof } = buildoutOf(
+		facts({
+			files: [
+				{ id: "unpaid", name: "Unpaid invoice.pdf", pages: null },
+				{ id: "not-paid", name: "Invoice_not_paid.pdf", pages: null },
+				{ id: "draw", name: "Draw request 1.pdf", pages: null },
+				{ id: "app", name: "Pay application 2.pdf", pages: null },
+				{ id: "paid", name: "Paid_invoice_3.pdf", pages: null },
+				{ id: "receipt", name: "Payment receipt.pdf", pages: null },
+			],
+		}),
+	);
+	assert.deepEqual(
+		proof[0]?.files.map(({ id }) => id),
+		["paid", "receipt"],
+	);
+});
+
+test("a negated duty assigns no one the trade", () => {
+	const { trades } = buildoutOf(
+		facts({
+			lease: {
+				...lease,
+				other_terms:
+					"Tenant shall not perform electrical work. Landlord shall install HVAC at Landlord's cost, not to exceed $5,000.",
+			},
+		}),
+	);
+	const of = (name: string) =>
+		trades.find(({ trade }) => trade === name)?.responsibility;
+	assert.equal(of("Electrical"), "unassigned");
+	assert.equal(of("HVAC"), "landlord");
+});

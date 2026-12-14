@@ -71,8 +71,8 @@ const TRADES: [string, RegExp][] = [
 const FILE_CLASSES = {
 	estoppel: /estoppel/i,
 	change_order: /change\s+order/i,
-	paid_invoices:
-		/paid\s+invoice|contractor\s+invoice|receipt|proof\s+of\s+payment|pay\s+app(?:lication)?|draw\s+request/i,
+	// Invoices, pay applications and draw requests ask for money; only a paid invoice or a receipt shows it changed hands.
+	paid_invoices: /(?<!\bnot\s)\bpaid\b|\breceipts?\b|proof\s+of\s+payment/i,
 	lien_waivers: /lien\s+waiver|lien\s+release/i,
 	certificate_of_occupancy: /certificate\s+of\s+occupancy|occupancy\s+permit/i,
 	delivery: /deliver|substantial\s+completion|possession/i,
@@ -82,9 +82,10 @@ type FileClass = keyof typeof FILE_CLASSES;
 // The partners file their own commission invoices beside the deal's build-out records.
 const COMMISSION = /commission/i;
 // A loose PostgreSQL prefilter on file names; FILE_CLASSES decides what each file is.
+// Each keyword keeps its own newest files, so a run of invoices cannot crowd out the bids.
 const FILE_NAMES =
-	"estoppel|change order|invoice|receipt|payment|pay app|draw request|lien|occupancy|deliver|completion|possession|bid|quote|estimate|pricing";
-const FILE_CAP = 24;
+	"(estoppel|change order|paid|receipt|payment|lien|occupancy|deliver|completion|possession|bid|quote|estimate|pricing)";
+const FILES_PER_NAME = 24;
 
 const words = (name: string) => name.replace(/[_.-]+/g, " ");
 const classOf = ({ name }: Filed): FileClass | null =>
@@ -95,16 +96,30 @@ const classOf = ({ name }: Filed): FileClass | null =>
 			) ?? null);
 const textOf = ({ pages }: Filed) => (pages ?? []).join("\n");
 const readable = (file: Filed) => /\S/.test(textOf(file));
+const everyPageRead = ({ pages }: Filed) =>
+	Boolean(pages?.length) && (pages ?? []).every((page) => /\S/.test(page));
 const fileOf = ({ id, name }: Filed): BuildoutFile => ({ id, name });
 
-const MONEY = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?/;
-const centsOf = (text: string) => {
-	const found = MONEY.exec(text);
-	if (!found?.[1]) return null;
-	return (
-		Number(found[1].replaceAll(",", "")) * 100 +
-		Number((found[2] ?? "0").padEnd(2, "0"))
+// A minus touching the dollar sign or accounting parentheses mark a credit.
+const MONEY =
+	/(?:(\()\s*|([-−]))?\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(\s*\))?/g;
+const amountsIn = (text: string) =>
+	[...text.matchAll(MONEY)].map((found) => {
+		const [whole, open, minus, units = "", fraction = ""] = found;
+		const cents =
+			Number(units.replaceAll(",", "")) * 100 + Number(fraction.padEnd(2, "0"));
+		return {
+			cents: (open && found[5]) || minus ? -cents : cents,
+			end: found.index + whole.length,
+		};
+	});
+const centsOf = (text: string) => amountsIn(text)[0]?.cents ?? null;
+// An order that also states contract sums is left unread rather than guessed.
+const changeOf = (file: Filed) => {
+	const [only, ...others] = new Set(
+		amountsIn(textOf(file)).map(({ cents }) => cents),
 	);
+	return only !== undefined && !others.length ? only : null;
 };
 
 const EXCLUDED =
@@ -114,33 +129,71 @@ const TOTAL = /\b(?:total|base\s+bid|lump\s+sum)\b/i;
 const tradesIn = (line: string) =>
 	TRADES.flatMap(([trade, pattern]) => (pattern.test(line) ? [trade] : []));
 
+// A price outranks a note that the trade is included, which outranks an exclusion or a bare mention.
+const RANK: Record<TradeAnswer["state"], number> = {
+	open: 0,
+	excluded: 1,
+	included: 2,
+	priced: 3,
+};
+function answer(
+	answers: Map<string, TradeAnswer>,
+	trade: string,
+	next: TradeAnswer,
+) {
+	const now = answers.get(trade);
+	if (now?.state === "priced" && next.state === "priced")
+		answers.set(trade, { state: "priced", cents: now.cents + next.cents });
+	else if (!now || RANK[next.state] > RANK[now.state]) answers.set(trade, next);
+}
+
+const stateOf = (line: string) =>
+	EXCLUDED.test(line)
+		? ("excluded" as const)
+		: INCLUDED.test(line)
+			? ("included" as const)
+			: ("open" as const);
+function answerLine(
+	answers: Map<string, TradeAnswer>,
+	line: string,
+	[first, ...rest]: [string, ...string[]],
+	cents: number | null,
+) {
+	const state = stateOf(line);
+	// A priced line keeps its price even when it notes what the price leaves out.
+	answer(
+		answers,
+		first,
+		cents === null ? { state } : { state: "priced", cents },
+	);
+	for (const trade of rest) answer(answers, trade, { state });
+}
+const pricedSum = (answers: Map<string, TradeAnswer>) => {
+	const priced = [...answers.values()].flatMap((found) =>
+		found.state === "priced" ? [found.cents] : [],
+	);
+	return priced.length ? priced.reduce((sum, cents) => sum + cents) : null;
+};
+
 function readBid(file: Filed) {
 	const answers = new Map<string, TradeAnswer>();
-	const exclusions: string[] = [];
+	const lines = textOf(file)
+		.split("\n")
+		.map((line) => line.trim());
 	let stated: number | null = null;
-	for (const raw of textOf(file).split("\n")) {
-		const line = raw.trim();
+	for (const line of lines) {
 		const trades = tradesIn(line);
-		const cents = centsOf(line);
-		const excluded = EXCLUDED.test(line);
-		if (excluded) exclusions.push(line);
-		// A priced line keeps its price even when it notes what the price leaves out.
-		if (trades[0] && cents !== null)
-			answers.set(trades[0], { state: "priced", cents });
-		else if (excluded)
-			for (const trade of trades) answers.set(trade, { state: "excluded" });
-		else if (trades.length && INCLUDED.test(line))
-			for (const trade of trades) answers.set(trade, { state: "included" });
-		else if (!trades.length && cents !== null && TOTAL.test(line))
-			stated = cents;
+		// $0 is never a price; the trade stays open or excluded.
+		const cents = centsOf(line) || null;
+		if (trades[0])
+			answerLine(answers, line, [trades[0], ...trades.slice(1)], cents);
+		else if (cents !== null && TOTAL.test(line)) stated = cents;
 	}
-	const priced = [...answers.values()].flatMap((answer) =>
-		answer.state === "priced" ? [answer.cents] : [],
-	);
-	const total =
-		stated ??
-		(priced.length ? priced.reduce((sum, cents) => sum + cents) : null);
-	return { answers, exclusions, total };
+	return {
+		answers,
+		exclusions: lines.filter((line) => EXCLUDED.test(line)),
+		total: stated ?? pricedSum(answers),
+	};
 }
 
 const MONTHS = [
@@ -185,11 +238,18 @@ function dateIn(text: string) {
 }
 
 const DELIVERED_LINE = /deliver|possession|substantial\s+completion/i;
+// Estimates, promises and applications date a plan, not a finished milestone.
+const TENTATIVE =
+	/\b(?:estimated?|anticipated|expected|projected|target(?:ed)?|scheduled|planned|tentative|proposed|pending|appl(?:ied|ication)|will|shall|to\s+be)\b/i;
+const UNDONE = /\bnot\s+(?:yet\s+)?(?:issued|delivered|complete[d]?)\b/i;
 function evidence(files: Filed[], onLine: RegExp | null): DatedEvidence | null {
 	for (const file of files) {
+		if (TENTATIVE.test(words(file.name)) || UNDONE.test(textOf(file))) continue;
 		const lines = textOf(file)
 			.split("\n")
-			.filter((line) => !onLine || onLine.test(line));
+			.filter(
+				(line) => (!onLine || onLine.test(line)) && !TENTATIVE.test(line),
+			);
 		const on = dateIn(lines.join("\n"));
 		if (on) return { on, source: file.name };
 	}
@@ -223,18 +283,21 @@ function timing(
 		: { basis: "after_delivery", days, source };
 }
 
+// A period ends a sentence only before a capital, so "sq. ft." and "s.f." stay whole.
+const sentencesOf = (text: string | null) =>
+	text?.split(/(?<=;)\s+|(?<=\.)\s+(?=[A-Z])|\n+/) ?? [];
 const PER_SF =
-	/^\s*(?:\/|per)\s*(?:rentable\s+|usable\s+)?(?:sq(?:uare)?\.?\s*(?:ft|feet|foot)|[ru]?sf)\b/i;
+	/^\s*(?:\/|per)\s*(?:rentable\s+|usable\s+)?(?:sq(?:uare)?\.?\s*(?:ft|feet|foot)|[ru]?\.?s\.?\s?f)\b/i;
 function statedAllowance(text: string | null) {
-	const sentence = text
-		?.split(/(?<=[.;])\s+|\n+/)
-		.find((part) => /allowance/i.test(part) && MONEY.test(part));
-	if (!sentence) return null;
-	const match = MONEY.exec(sentence);
-	const cents = centsOf(sentence);
-	if (!match || cents === null) return null;
-	const after = sentence.slice(match.index + match[0].length);
-	return { per_sf: PER_SF.test(after), cents };
+	for (const sentence of sentencesOf(text)) {
+		const [amount] = amountsIn(sentence);
+		if (!amount || !/allowance/i.test(sentence)) continue;
+		return {
+			per_sf: PER_SF.test(sentence.slice(amount.end)),
+			cents: amount.cents,
+		};
+	}
+	return null;
 }
 
 function allowanceOf(
@@ -281,9 +344,12 @@ const LANDLORD_WORK =
 	/\blandlord(?:'s|’s)?\s+work\b|\blandlord\s+(?:shall|will)\b|\bat\s+landlord(?:'s|’s)\s+(?:sole\s+)?(?:cost|expense)|\bturn-?key\b/i;
 const TENANT_WORK =
 	/\btenant(?:'s|’s)?\s+work\b|\btenant\s+(?:shall|will)\b|\bat\s+tenant(?:'s|’s)\s+(?:sole\s+)?(?:cost|expense)/i;
+// "Not to exceed" caps a cost; any other "not" denies a duty, so that sentence assigns no one.
+const NEGATED = /\bnot\b(?!\s+to\s+exceed)|n['’]t\b|\bnever\b/i;
 function responsibilities(text: string | null, trades: string[]) {
 	const found = new Map<string, Set<Responsibility>>();
-	for (const sentence of text?.split(/(?<=[.;])\s+|\n+/) ?? []) {
+	for (const sentence of sentencesOf(text)) {
+		if (NEGATED.test(sentence)) continue;
 		const landlord = LANDLORD_WORK.test(sentence);
 		if (landlord === TENANT_WORK.test(sentence)) continue;
 		for (const trade of tradesIn(sentence))
@@ -427,7 +493,7 @@ function compareBids(
 			overage: overageOf(
 				total,
 				allowance,
-				!open_trades.length && changeOrdersRead,
+				!open_trades.length && changeOrdersRead && everyPageRead(file),
 				changeOrderCents,
 			),
 		};
@@ -571,7 +637,7 @@ export function buildoutOf(facts: BuildoutFacts): DealBuildout {
 	);
 	const change_orders = filesOf("change_order").map((file) => ({
 		file: fileOf(file),
-		cents: centsOf(textOf(file)),
+		cents: changeOf(file),
 	}));
 	const bids = compareBids(
 		filesOf("bid"),
@@ -636,14 +702,16 @@ async function readBuildoutFacts(
 			(select target_on::text from deal_plan_date where deal_id = d.id and todo = 'move_in') as move_in_on,
 			(select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'pages', t.pages)
 				order by f.created_at desc, f.id desc), '[]')
-				from (select f.id, f.name, f.created_at from document f
+				from (select f.id, f.name, f.created_at, row_number() over (
+						partition by substring(n.words from ${FILE_NAMES}) order by f.created_at desc, f.id desc) as nth
+					from document f cross join lateral (select lower(regexp_replace(f.name, '[_.-]+', ' ', 'g')) as words) n
 					where f.deal_id = d.id
 						and not exists (select from document newer where newer.supersedes_id = f.id)
-						and regexp_replace(f.name, '[_.-]+', ' ', 'g') ~* ${FILE_NAMES}
-					order by f.created_at desc, f.id desc limit ${FILE_CAP}) f
+						and n.words ~ ${FILE_NAMES}) f
 				left join lateral (select e.pages from document_extraction e
 					where e.document_id = f.id and e.status = 'produced'
-					order by e.extracted_at desc, e.id desc limit 1) t on true) as files
+					order by e.extracted_at desc, e.id desc limit 1) t on true
+				where f.nth <= ${FILES_PER_NAME}) as files
 		from deal d where d.id = ${deal}::uuid
 	`.execute(db);
 	return facts;

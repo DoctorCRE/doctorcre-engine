@@ -20,6 +20,10 @@ const oldBid = randomUUID();
 const newBid = randomUUID();
 const otherBid = randomUUID();
 const commission = randomUUID();
+const invoices = Array.from({ length: 24 }, (_, n) => ({
+	id: randomUUID(),
+	filed: `2026-11-${String(6 + n).padStart(2, "0")}T15:00Z`,
+}));
 
 // Distinct filing times keep the newest-first order independent of random ids.
 const file = (
@@ -58,7 +62,8 @@ before(async () => {
 			${file(leaseFile, "Example lease.pdf", "2026-11-01T15:00Z")},
 			${file(oldBid, "Example Builders bid.pdf", "2026-11-02T15:00Z")},
 			${file(otherBid, "Other quote.pdf", "2026-11-03T15:00Z")},
-			${file(commission, "Commission invoice.pdf", "2026-11-04T15:00Z")};
+			${file(commission, "Commission invoice.pdf", "2026-11-04T15:00Z")},
+			${invoices.map(({ id, filed }, n) => file(id, `Paid invoice ${n + 1}.pdf`, filed)).join(",\n")};
 		insert into document (id, deal_id, kind, name, r2_bucket, r2_key, content_type, sha256, bytes, version, supersedes_id, created_at) values
 			${file(newBid, "Example Builders bid.pdf", "2026-11-05T15:00Z", 2, `'${oldBid}'`)};
 		insert into document_extraction (document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages) values
@@ -77,7 +82,7 @@ after(cleanup);
 
 const read = async (path: string) => save(user, path, {}, "GET");
 
-test("reads the deal's current bids, leased area and parties without changing a record", async () => {
+test("reads the deal's current bids, leased area and parties without changing a record, past newer paid invoices", async () => {
 	const changes = async () =>
 		Number(
 			(await db.query("select count(*) as n from change")).rows[0]?.n ?? 0,
@@ -119,7 +124,7 @@ test("reads the deal's current bids, leased area and parties without changing a 
 			["estoppel", "Example Landlord LLC", ["lease@example.test"]],
 		],
 	);
-	assert.deepEqual(buildout.proof[0], { need: "paid_invoices", files: [] });
+	assert.equal(buildout.proof[0]?.files.length, invoices.length);
 	assert.equal(await changes(), before, "reading the build-out writes nothing");
 });
 

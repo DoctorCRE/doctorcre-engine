@@ -65,7 +65,7 @@ test("allowance words show the unit, the area and the source", () => {
 test("overage says when open items make it a floor", () => {
   assert.equal(
     overageText(bid({ state: "over", cents: 300_000, at_least: true })),
-    "Over the allowance by at least $3,000.00, paid by the tenant",
+    "Over the allowance by at least $3,000.00",
   );
   assert.equal(
     overageText(bid({ state: "within", remaining_cents: 50_000, complete: false })),
@@ -115,4 +115,10 @@ test("an unread change order keeps the change-order total open", () => {
     ]),
     "Filed change orders · 2 unread",
   );
+});
+
+test("overage copy names no payer the lease does not support", () => {
+  const over = flagText({ kind: "over_allowance", bid: "Example bid.pdf", cents: 300_000, at_least: false });
+  assert.equal(over, "Example bid.pdf runs $3,000.00 over the allowance.");
+  assert.doesNotMatch(`${over} ${overageText(bid({ state: "over", cents: 300_000, at_least: false }))}`, /tenant/i);
 });

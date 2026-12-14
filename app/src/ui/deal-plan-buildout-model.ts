@@ -62,7 +62,7 @@ export function overageText({ overage }: Bid) {
     case "within":
       return `Within the allowance by ${dollars(overage.remaining_cents)}${overage.complete ? "" : " before open items"}`;
     case "over":
-      return `Over the allowance by ${overage.at_least ? "at least " : ""}${dollars(overage.cents)}, paid by the tenant`;
+      return `Over the allowance by ${overage.at_least ? "at least " : ""}${dollars(overage.cents)}`;
     case "unknown":
       return overage.missing === "allowance"
         ? "Overage unknown until the allowance total is known"
@@ -108,7 +108,7 @@ export function flagText(flag: BuildoutFlag) {
     case "unpriced_trades":
       return `Not priced in ${flag.bid}: ${names(flag.trades)}. These stay open, never $0.`;
     case "over_allowance":
-      return `${flag.bid} runs ${flag.at_least ? "at least " : ""}${dollars(flag.cents)} over the allowance. The tenant pays the overage.`;
+      return `${flag.bid} runs ${flag.at_least ? "at least " : ""}${dollars(flag.cents)} over the allowance.`;
     case "tenant_work":
       return `Tenant work under the lease: ${names(flag.trades)}.`;
     case "unassigned_work":
