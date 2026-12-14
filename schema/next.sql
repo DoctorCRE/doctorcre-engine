@@ -8147,15 +8147,17 @@ begin atomic
 			when exists (select from knowledge_revision past where past.item_id = w.id
 				and past.status in ('approved', 'retired') and past.effective_on <= knowledge_business_day())
 			then 'unavailable' else 'approval_pending' end,
-		'steps', case when r.version is null then '[]'::jsonb else (select coalesce(jsonb_agg(jsonb_build_object(
+		'steps', case when r.version is null then '[]'::jsonb else (
+			with viewer as materialized (select knowledge_partner() as partner)
+			select coalesce(jsonb_agg(jsonb_build_object(
 			'todo_key', s.todo_key, 'phase', s.phase, 'position', s.position, 'label', s.label,
 			'completion_mode', todo.completion_mode,
 			'track', s.track,
-			'notes', case when knowledge_partner() is not null then s.notes end,
+			'notes', case when viewer.partner is not null then s.notes end,
 			'skipped', p.skip_reason is not null,
-			'skip_reason', case when knowledge_partner() is not null then p.skip_reason end,
-			'result_summary', case when knowledge_partner() is not null then p.result_summary end,
-			'result_detail', case when knowledge_partner() is not null then p.result_detail end,
+			'skip_reason', case when viewer.partner is not null then p.skip_reason end,
+			'result_summary', case when viewer.partner is not null then p.result_summary end,
+			'result_detail', case when viewer.partner is not null then p.result_detail end,
 			'result_by', attribution.result_by,
 			'result_at', attribution.result_at,
 			'finished_on', (p.completed_at at time zone 'America/Chicago')::date,
@@ -8166,11 +8168,12 @@ begin atomic
 			order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
 				'due_diligence', 'closing', 'closed'], s.phase), s.position), '[]')
 		from workflow_steps_for_deal(wanted_deal) selected
+		cross join viewer
 		join playbook_step s on (s.workflow_id, s.version, s.todo_key) =
 			(selected.workflow_id, selected.version, selected.todo_key)
 		join todo on todo.key = s.todo_key
 		left join deal_todo_progress p on (p.deal_id, p.todo_key) = (wanted_deal, s.todo_key)
-		left join playbook_completion completion on knowledge_partner() is not null and
+		left join playbook_completion completion on viewer.partner is not null and
 			(completion.deal_id, completion.todo_key, completion.completed_at) = (p.deal_id, p.todo_key, p.completed_at)
 		left join app_user checker on checker.id = completion.changed_by_user_id
 		left join lateral (
@@ -8178,14 +8181,14 @@ begin atomic
 				(array_agg(coalesce(u.slug, c.changed_by_job) order by c.id desc)
 					filter (where (c.new_value ->> 'completed_at')::timestamptz = p.completed_at))[1] as checked_by
 			from change c left join app_user u on u.id = c.changed_by_user_id
-			where knowledge_partner() is not null and (p.skip_reason is not null or p.completed_at is not null)
+			where viewer.partner is not null and (p.skip_reason is not null or p.completed_at is not null)
 				and c.table_name = 'deal_todo_progress'
 				and c.record = jsonb_build_object('deal_id', p.deal_id, 'todo_key', p.todo_key)
 		) checks on true
 		left join lateral (
 			select coalesce(u.slug, c.changed_by_job) as result_by, c.changed_at as result_at
 			from change c left join app_user u on u.id = c.changed_by_user_id
-			where knowledge_partner() is not null and (p.result_summary is not null or p.result_detail is not null)
+			where viewer.partner is not null and (p.result_summary is not null or p.result_detail is not null)
 				and c.table_name = 'deal_todo_progress'
 				and c.record = jsonb_build_object('deal_id', p.deal_id, 'todo_key', p.todo_key)
 				and (c.new_value ->> 'result_summary' is not null or c.new_value ->> 'result_detail' is not null)
