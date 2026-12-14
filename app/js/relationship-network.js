@@ -195,6 +195,9 @@ export function mountRelationshipNetwork({
   $("networkPaneToggle").append(icon("pane"));
   $("networkFilter").prepend(icon("filter"));
   $("networkRefresh").append(icon("refresh"));
+  const centreChevron = icon("chevron", 14);
+  centreChevron.classList.add("rel-centre-chevron");
+  $("networkCentre").append(centreChevron);
 
   const address = () => {
     const url = new URL(window.location.href);

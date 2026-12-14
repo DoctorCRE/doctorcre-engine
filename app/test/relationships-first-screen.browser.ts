@@ -929,21 +929,22 @@ test("the default pane follows the filtered centre and closes when no records ma
   assert.equal(new URL(page.url()).searchParams.has("node"), false);
 });
 
-test("switching away from Details to Doc and selecting another record keeps pane identity synced", async (t) => {
+test("pane omits empty Doc tab, selects whole connection rows, exposes accessible kinds, and syncs map center", async (t) => {
   const page = await openRelationships(t, 1440, 900, 0);
-  await page.locator("#listTab").click();
-  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Coastal Dental");
-  await page.locator('#networkDetail [role="group"][aria-label="Record view"] button', { hasText: "Doc" }).click();
-  await page.locator('#networkNodes [data-node="party:demo-build"]').click();
-  await page.locator('#networkDetail [role="group"][aria-label="Record view"] button', { hasText: "Details" }).click();
-  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Practice Builders");
+  await expect(page.locator('#networkDetail [role="group"][aria-label="Record view"]')).toHaveCount(0);
+  const firstExcerpt = page.locator("#networkDetail .rel-connection-excerpt").first();
+  if ((await firstExcerpt.count()) > 0) {
+    const targetName =
+      (await page.locator("#networkDetail .rel-connection-btn .v2-row-title").first().textContent())?.trim() ?? "";
+    await firstExcerpt.click();
+    await expect(page.locator("#relationshipTitle")).toHaveText(targetName);
+  }
   await page.locator("#referralsTab").click();
   const referrer = page.locator("#networkReferrals .rel-row").first();
   await expect(referrer.locator(".sr-only")).toHaveText("Vendor, ");
   await page.locator("#mapTab").click();
   const pathButton = page.locator(".rel-path-node").first();
   await expect(pathButton).toHaveAttribute("aria-label", /, (Vendor|Client|Lead|Contact|Deal)$/);
-  // Selecting a deal connection in the pane keeps the people-only map's Centered on label synced with the drawn focus card.
   const drawnCenter = (await page.locator(".rel-lens-focus .rel-card-name").textContent())?.trim() ?? "";
   const dealConnection = page.locator('#networkDetail [data-open-node^="deal:"]').first();
   if ((await dealConnection.count()) > 0) {

@@ -69,6 +69,7 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
   function mount() {
     const view = (touch ? sheet : pane)({
       record: { eyebrow: "", title: "", facts: [], renderDetails: (body) => body.append(content) },
+      docTab: false,
       onClose: () => {
         if (shown === view) close();
       },
@@ -103,13 +104,18 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
       { class: "rel-connection" },
       el(
         "button",
-        { type: "button", class: "v2-row", "data-open-node": item.id, "data-card-key": `connection:${item.id}` },
+        {
+          type: "button",
+          class: "v2-row rel-connection-btn",
+          "data-open-node": item.id,
+          "data-card-key": `connection:${item.id}`,
+        },
         el("span", { class: "v2-row-title" }, item.name),
         el("span", { class: "v2-row-meta" }, item.meta),
+        item.date ? el("time", { datetime: item.date.iso }, item.date.text) : "",
+        item.evidence.map(({ excerpt }) => (excerpt ? el("span", { class: "rel-connection-excerpt" }, excerpt) : "")),
       ),
-      item.date ? el("time", { datetime: item.date.iso }, item.date.text) : "",
-      item.evidence.map(({ id, excerpt, detail }) => [
-        excerpt ? el("p", null, excerpt) : "",
+      item.evidence.map(({ id, detail }) =>
         detail
           ? el(
               "details",
@@ -118,7 +124,7 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
               el("p", null, detail),
             )
           : "",
-      ]),
+      ),
     );
   }
 

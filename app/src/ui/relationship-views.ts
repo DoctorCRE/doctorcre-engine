@@ -349,12 +349,7 @@ export function renderTeams(
         ? el(
             "li",
             { class: "rel-provenance-owner" },
-            referrer || client
-              ? [
-                  el("span", { class: "rel-provenance-sep", "aria-hidden": "true" }, "· "),
-                  el("span", { class: "sr-only" }, "deal owned by "),
-                ]
-              : null,
+            referrer || client ? el("span", { class: "rel-provenance-sep", "aria-hidden": "true" }, "· ") : null,
             `Owner ${ownerName(deal.owner)}`,
           )
         : null,

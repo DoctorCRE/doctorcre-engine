@@ -34,7 +34,7 @@
 #appToolsSlot > .rel-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
 .rel-band > * { flex: none; }
 #networkCentre { gap: 6px; min-inline-size: 0; flex: 0 1 auto; white-space: nowrap; }
-#networkCentre::after { content: "▾" / ""; margin-inline-start: 2px; color: var(--fg-3); }
+.rel-centre-chevron { color: var(--fg-3); margin-inline-start: 2px; }
 .rel-centre-label { flex: none; color: var(--fg-3); }
 .rel-centre-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rel-centre-hint { flex: none; color: var(--fg-3); }
@@ -231,7 +231,7 @@
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 9%);
 }
 :root:not([data-theme="light"]) .rel-card:active .rel-card-offer { color: var(--fg-1); }
-.rel-card:focus-visible { position: relative; z-index: 2; }
+.rel-card:focus-visible { position: relative; z-index: 2; outline-offset: -2px; }
 .rel-lens-anchor { min-inline-size: min(100%, 200px); max-inline-size: 100%; }
 .rel-lens-focus { padding: var(--space-3); border-radius: var(--radius-3); }
 .rel-card-offer { justify-self: start; margin-block-start: var(--space-1); }
@@ -302,7 +302,7 @@
 
 .rel-provenance > li { min-inline-size: 0; }
 .rel-provenance-chip { overflow-wrap: anywhere; }
-.rel-provenance-phase { margin-inline-start: auto; }
+.rel-provenance-owner + .rel-provenance-phase::before { content: "· " / ""; color: var(--fg-3); }
 .rel-camps { gap: var(--space-5); }
 .rel-camps[data-camps="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .rel-camps[data-camps="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -435,6 +435,8 @@
 .rel-connection + .rel-connection { border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-1); }
 .rel-connection > :not(.v2-row) { margin-inline: var(--space-3); }
 .rel-connections .v2-row { min-block-size: 0; padding-block: var(--space-1); text-align: start; }
+.rel-connection-btn.v2-row { display: grid; gap: 2px; }
+.rel-connection-excerpt { display: block; color: var(--fg-2); font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: pre-wrap; }
 .rel-connections .v2-row-meta { white-space: normal; }
 .rel-offer-row .v2-row-meta { display: block; }
 .rel-offers { margin-inline: 0; }
@@ -532,7 +534,7 @@ body.relationships-page > dialog.introduction-review {
   #appToolsSlot > .rel-band { flex-wrap: wrap; gap: var(--space-1); }
   #appToolsSlot > .rel-band > #networkCentre { margin-inline-start: 0; }
   #networkCentre { flex: 1 0 100%; justify-content: flex-start; min-inline-size: var(--touch); max-inline-size: none; padding-inline: var(--space-3); border: 1px solid var(--line-2); background-color: var(--bg-raised); }
-  #networkCentre::after { content: "▾" / ""; margin-inline-start: auto; color: var(--fg-3); }
+  .rel-centre-chevron { margin-inline-start: auto; }
   .rel-centre-label { display: inline; }
   /* Centering and the deal choice belong to the drawn views, so a phone's List and Referrals leave the band to Owner and Filter. */
   body:has(:is(#listTab, #referralsTab)[aria-selected="true"]) #networkCentre { display: none; }
@@ -545,8 +547,6 @@ body.relationships-page > dialog.introduction-review {
   .rel-provenance { column-gap: var(--space-1); }
   .rel-provenance-chip { padding-inline: 6px; }
   .rel-provenance-sep { display: none; }
-  .rel-provenance-phase { margin-inline-start: 0; }
-  .rel-provenance-owner + .rel-provenance-phase::before { content: "· " / ""; color: var(--fg-3); }
   .rel-legend { padding-inline: var(--space-4); }
   .rel-legend li:has(.rel-line) { display: none; }
   .rel-lens, .rel-teams { block-size: auto; grid-template-rows: auto; }
