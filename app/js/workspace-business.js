@@ -1388,6 +1388,17 @@ function clientScopeCount() {
   return payload ? el("span", { "class": "v2-count" }, payload.total) : "";
 }
 
+/** Keep the stage chip bar's scroll position across DOM replacement and reveal the active chip when selection changes. */
+function syncStageChipScroll(bar, unchanged, prevScroll, focus) {
+  if (!bar || unchanged) return;
+  bar.scrollLeft = prevScroll;
+  const focusTarget = focus ? dom.vendorScope.querySelector(focus) : null;
+  const activeChip = focusTarget?.closest(".stage-chips") === bar
+    ? focusTarget
+    : bar.querySelector('.stage-chip[aria-pressed="true"]');
+  if (activeChip) revealHorizontalChild(bar, activeChip, 8);
+}
+
 /** The open list's scope: back to the tiles, its name and count, and a vendor list's stage chips once every vendor in it is read. */
 function renderScope() {
   const vendors = view.dataset === "vendors";
@@ -1398,25 +1409,17 @@ function renderScope() {
   const chosen = chosenRelationships(view.query);
   const shown = rows && rows.filter((row) => !chosen.length || chosen.includes(vendorRelationship(row).key)).length;
   const focus = scopeFocus();
+  const count = vendors ? (rows ? el("span", { "class": "v2-count" }, shown) : "") : clientScopeCount();
   const content = fragment([
     el("div", { "class": "vendor-scope-head" },
       el("a", { "class": "v2-btn v2-btn--quiet vendor-scope-back", "href": viewHref(tilesPlace()), "data-tiles-back": "" }, icon("left"), "Categories"),
-      el("h2", { "class": "vendor-scope-title", "id": "vendorScopeTitle", "tabindex": "-1" }, scopeTitle(view.query),
-        vendors ? (rows ? el("span", { "class": "v2-count" }, shown) : "") : clientScopeCount())),
+      el("h2", { "class": "vendor-scope-title", "id": "vendorScopeTitle", "tabindex": "-1" }, scopeTitle(view.query), count)),
     rows ? stageChipsHtml(rows, chosen) : "",
   ]);
   const prevScroll = dom.vendorScope.querySelector(".stage-chips")?.scrollLeft ?? 0;
   const unchanged = sameChildren(dom.vendorScope, content);
   if (!unchanged) dom.vendorScope.replaceChildren(content);
-  const bar = dom.vendorScope.querySelector(".stage-chips");
-  if (bar) {
-    if (!unchanged) bar.scrollLeft = prevScroll;
-    const focusTarget = focus ? dom.vendorScope.querySelector(focus) : null;
-    const activeChip = focusTarget?.closest(".stage-chips") === bar
-      ? focusTarget
-      : bar.querySelector('.stage-chip[aria-pressed="true"]');
-    if (activeChip) revealHorizontalChild(bar, activeChip, 8);
-  }
+  syncStageChipScroll(dom.vendorScope.querySelector(".stage-chips"), unchanged, prevScroll, focus);
   if (!unchanged && focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
 }
 
