@@ -79,8 +79,8 @@ for (const theme of ["light", "dark"] as const)
       const edge = await chip.boundingBox();
       assert.ok(edge, meeting.title);
       assert.ok(Math.abs((await at(edge.x)) - share(meeting.start)) < 0.003, `${meeting.title} starts at its time`);
-      const span = (share(meeting.end) - share(meeting.start)) * box.width;
-      assert.ok(edge.width >= span - 1, `${meeting.title} covers its ${span}px duration, not ${edge.width}px`);
+      const length: number = (share(meeting.end) - share(meeting.start)) * box.width;
+      assert.ok(edge.width >= length - 1, `${meeting.title} covers its ${length}px duration, not ${edge.width}px`);
       assert.match((await chip.locator("a").getAttribute("title")) ?? "", new RegExp(meeting.title));
     }
 
@@ -102,7 +102,11 @@ for (const theme of ["light", "dark"] as const)
       return violations.flatMap(({ nodes }) => nodes.map(({ target }) => target));
     });
     assert.deepEqual(violations, []);
-    assert.ok(await ribbon.evaluate((node) => node.scrollWidth <= node.clientWidth && node.offsetHeight === 48));
+    assert.ok(
+      await ribbon.evaluate(
+        (node) => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height === 48,
+      ),
+    );
   });
 
 test("Tomorrow's ribbon places meetings on the same scale, all-day ones before it, without a current-time mark", async (t) => {
