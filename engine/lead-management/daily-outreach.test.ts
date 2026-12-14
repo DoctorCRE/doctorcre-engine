@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import {
-	type LeadCampaignRosters,
-	type LeadDailyOutreach,
 	leadCampaignRostersSchema,
 	leadDailyOutreachSchema,
 } from "../../shared/lead-management.ts";
+import type {
+	LeadCampaignRosters,
+	LeadDailyOutreach,
+} from "../../shared/lead-management-wire.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
 import { partnerApi } from "../worker.ts";
@@ -243,7 +245,7 @@ async function setup(t: TestContext) {
 			{ "Engine-Job": as, "Engine-For-User": "example_partner" },
 			body,
 		);
-	const daily = async (response: Promise<Response>) =>
+	const daily = async (response: Response | Promise<Response>) =>
 		leadDailyOutreachSchema.parse(await expectJson(await response));
 	return { ...database, partner, job, daily };
 }
