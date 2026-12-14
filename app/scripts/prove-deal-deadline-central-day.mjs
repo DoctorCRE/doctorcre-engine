@@ -10,17 +10,17 @@ export const zones = ['UTC', 'America/Chicago', 'America/Los_Angeles', 'Asia/Tok
 export const cases = [
   ['reproduced-evening', '2026-11-06T02:00:00Z', '2026-11-05', 'Due today'],
   ['before-central-midnight', '2026-11-06T05:59:59Z', '2026-11-05', 'Due today'],
-  ['after-central-midnight', '2026-11-06T06:00:00Z', '2026-11-05', '1 day late'],
+  ['after-central-midnight', '2026-11-06T06:00:00Z', '2026-11-05', '1 day ago'],
   ['before-spring-midnight', '2026-03-08T05:59:59Z', '2026-03-08', 'in 1 day'],
   ['after-spring-midnight', '2026-03-08T06:00:00Z', '2026-03-08', 'Due today'],
   ['before-spring-jump', '2026-03-08T07:59:59Z', '2026-03-09', 'in 1 day'],
   ['after-spring-jump', '2026-03-08T08:00:00Z', '2026-03-09', 'in 1 day'],
-  ['after-spring-short-day', '2026-03-09T05:00:00Z', '2026-03-08', '1 day late'],
+  ['after-spring-short-day', '2026-03-09T05:00:00Z', '2026-03-08', '1 day ago'],
   ['before-fall-midnight', '2026-11-01T04:59:59Z', '2026-11-01', 'in 1 day'],
   ['after-fall-midnight', '2026-11-01T05:00:00Z', '2026-11-01', 'Due today'],
   ['before-fall-repeat', '2026-11-01T06:59:59Z', '2026-11-02', 'in 1 day'],
   ['after-fall-repeat', '2026-11-01T07:00:00Z', '2026-11-02', 'in 1 day'],
-  ['after-fall-long-day', '2026-11-02T06:00:00Z', '2026-11-01', '1 day late'],
+  ['after-fall-long-day', '2026-11-02T06:00:00Z', '2026-11-01', '1 day ago'],
 ];
 
 export function options(args) {

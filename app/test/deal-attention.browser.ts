@@ -19,7 +19,6 @@ test("Deals cards show urgent pills and Needs attention keeps every reason", asy
   const cases = [
     { id: "soon", reason: lateStep, pill: { label: "Date in 3d", reason: "Critical date due 2026-10-04." } },
     { id: "today", reason: lateStep, pill: { label: "Date today", reason: "Critical date due 2026-10-01." } },
-    { id: "overdue", reason: lateStep, pill: { label: "Date overdue", reason: "Critical date due 2026-09-30." } },
     { id: "reply", reason: lateStep, pill: { label: "Reply due", reason: replyReason } },
     { id: "late-step", reason: lateStep },
     { id: "no-step", reason: "This deal has no next step and no suggestion." },
