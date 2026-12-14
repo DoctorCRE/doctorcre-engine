@@ -319,10 +319,13 @@ test("the integrated fixture projects hydrated facts through mounted partner rea
 		after.candidates.filter((entry) => entry.state === "insert").length,
 		0,
 	);
+	const changes = () => door.db.query("select max(id) as head from change");
+	const saved = (await changes()).rows;
 	assert.deepEqual(
 		(await applyReviewed(db, build, before)).map(({ status }) => status),
 		["already_committed", "already_committed"],
 	);
+	assert.deepEqual((await changes()).rows, saved);
 
 	t.mock.timers.enable({
 		apis: ["Date"],

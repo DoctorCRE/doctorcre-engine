@@ -365,6 +365,7 @@ export type Verb =
 	| "read-calendar-meetings-v1"
 	| "read-call-outcomes"
 	| "read-changes"
+	| "read-practice-diagnostics"
 	| "read-source-health"
 	| "read-client-deals"
 	| "read-client-leases"

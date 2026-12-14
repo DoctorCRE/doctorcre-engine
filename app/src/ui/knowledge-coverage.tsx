@@ -124,7 +124,7 @@ export function Coverage({ client }: { client: { getKnowledgeCoverage: () => Pro
     };
   }, [client, report]);
   return (
-    <section className="knowledge-rows" aria-label="Shared coverage">
+    <section aria-label="Shared coverage">
       {!report ? (
         <p role="status">Reading shared coverage…</p>
       ) : report === "failed" ? (

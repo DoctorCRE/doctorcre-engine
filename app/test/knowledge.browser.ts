@@ -6,12 +6,12 @@ import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { ownedServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
-async function openApp(t: TestContext, colorScheme: "light" | "dark" = "light", width = 390) {
+async function openApp(t: TestContext, colorScheme: "light" | "dark" = "light", width = 390, hasTouch = false) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: width < 800 ? 844 : 900 }, colorScheme });
+  const page = await browser.newPage({ viewport: { width, height: width < 800 ? 844 : 900 }, colorScheme, hasTouch });
   page.setDefaultTimeout(4500);
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme, walkthroughSeen: { joe: true } }));
@@ -1377,6 +1377,87 @@ test("shared coverage retries the live read and disappears on sign-out", async (
   });
   await area.waitFor({ state: "detached" });
 });
+
+for (const width of [320, 390, 1440]) {
+  test(`practice diagnostics opens on demand and fits a ${width}px touch viewport`, async (t) => {
+    const { page, origin } = await openApp(t, "light", width, true);
+    const deal = clientId(971);
+    const proposal = clientId(972);
+    const destination = `/deals?deal=${deal}&proposal=${proposal}`;
+    let reads = 0;
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+    );
+    await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) => route.fulfill({ json: { revisions: [] } }));
+    await page.route("**/api/engine/knowledge/coverage", (route) => route.fulfill({ json: {} }));
+    await page.route("**/api/engine/job-runs/practice-diagnostics", (route) => {
+      reads++;
+      return route.fulfill({
+        json: {
+          counts: {
+            missing_links: 0,
+            incomplete_deals: 0,
+            conflicting_assignments: 1,
+            proof_gaps: 0,
+            pending_reviews: 1,
+            duplicate_effects: 0,
+            overridden: 1,
+            decided: 2,
+          },
+          oldest_pending: {
+            created_at: "2020-02-02T00:00:00.000Z",
+            age_days: 2,
+            label: "Example Deal",
+            href: destination,
+          },
+          sources: {
+            mail: { status: "unknown", last_success_at: null },
+            calendar: { status: "behind", last_success_at: "2020-02-02T00:00:00.000Z" },
+            calls: { status: "unknown", last_success_at: null },
+          },
+          repairs: [
+            {
+              kind: "assignment_conflict",
+              key: proposal,
+              label: "Example Deal · Confirm sample drawings",
+              href: destination,
+            },
+          ],
+        },
+      });
+    });
+    await page.goto(`${origin}/knowledge?mode=live`);
+    await page.getByRole("button", { name: "Coverage", exact: true }).click();
+    const open = page.getByRole("button", { name: "Practice diagnostics", exact: true });
+    await open.waitFor();
+    assert.equal(reads, 0);
+    assert.ok(await open.evaluate((node) => node.getBoundingClientRect().height >= 44));
+    await open.click();
+    const panel = page.getByRole("region", { name: "Practice diagnostics", exact: true });
+    await expect(panel.getByRole("heading", { name: "Capture activity · 1 behind · 2 unknown" })).toBeVisible();
+    await expect(panel.getByText("Unknown", { exact: true })).toHaveCount(2);
+    await expect(panel.getByText("50%", { exact: true })).toBeVisible();
+    const repair = panel.getByRole("link", { name: /Confirm sample drawings/ });
+    await expect(repair).toHaveCount(1);
+    await expect(repair).toHaveAttribute("href", destination);
+    assert.equal(reads, 1);
+    assert.equal(await panel.locator("[style]").count(), 0);
+    assert.ok(
+      await panel.getByRole("link").evaluateAll(
+        (links) =>
+          matchMedia("(pointer: coarse)").matches &&
+          links.every((link) => {
+            const { height, width } = link.getBoundingClientRect();
+            return height >= 44 && width >= 44;
+          }),
+      ),
+    );
+    assert.ok(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    assert.ok(await page.locator("body").evaluate((node) => node.scrollWidth <= innerWidth));
+    await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
+    await panel.waitFor({ state: "detached" });
+  });
+}
 
 test("clicking a visible row preserves scroll while an off-screen deep link snaps below sticky headers", async (t) => {
   const { page, origin } = await openApp(t, "dark", 1440);

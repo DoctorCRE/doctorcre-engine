@@ -21,6 +21,7 @@ import type {
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { openDoc, setDocFocus } from "./doc-companion.ts";
 import { Coverage } from "./knowledge-coverage.tsx";
+import { PracticeDiagnostics } from "./knowledge-diagnostics.tsx";
 import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
 import { PlaybookResourceItem } from "./playbook-resource.tsx";
 import { type IconName, icon } from "./primitives/icons.ts";
@@ -216,6 +217,7 @@ type Client = {
   listKnowledge: (filters: Record<string, string>) => Promise<unknown>;
   getKnowledge: (itemId: string, version: number) => Promise<unknown>;
   getKnowledgeCoverage: () => Promise<unknown>;
+  getPracticeDiagnostics?: (signal: AbortSignal) => Promise<unknown>;
   getStaleKnowledge: () => Promise<unknown>;
   getTownConfirmation: (id: string) => Promise<TownReviewCard>;
   decideKnowledge: (itemId: string, version: number, args: object) => Promise<unknown>;
@@ -1333,7 +1335,10 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     return (
       <div className="knowledge-review">
         {scopeBar}
-        <Coverage client={client} />
+        <div className="knowledge-rows">
+          {client.getPracticeDiagnostics && <PracticeDiagnostics read={client.getPracticeDiagnostics} />}
+          <Coverage client={client} />
+        </div>
       </div>
     );
   const paneToggle = (
