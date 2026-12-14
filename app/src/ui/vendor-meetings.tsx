@@ -66,10 +66,26 @@ function VendorMeetings({ options }: { options: Options }) {
     <section aria-label="People worth meeting">
       <h2>Research</h2>
       <label className="field">
-        Search people and offices
+        <span className="visually-hidden">Search people and offices</span>
+        <svg
+          className="v2-icon vendor-meetings-search-icon"
+          viewBox="0 0 24 24"
+          width="16"
+          height="16"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.25"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
         <input
           type="search"
           maxLength={80}
+          placeholder="Search people and offices"
           value={query.q}
           onChange={(event) => change({ q: event.currentTarget.value, limit: 5 })}
         />
@@ -88,7 +104,27 @@ function VendorMeetings({ options }: { options: Options }) {
         )}
         {state.kind === "ready" && (
           <>
-            {state.page.calendar.state === "partial" && <p role="status">Calendar incomplete</p>}
+            {state.page.calendar.state === "partial" && (
+              <p role="status" data-calendar-status="partial">
+                <svg
+                  className="v2-icon"
+                  viewBox="0 0 24 24"
+                  width="14"
+                  height="14"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 8v4" />
+                  <path d="M12 16h.01" />
+                </svg>
+                Calendar incomplete
+              </p>
+            )}
             {state.page.items.length === 0 && <p>No people need research</p>}
             <ul className="vendor-meetings-list">
               {state.page.items.map((row, index) => (
@@ -109,6 +145,13 @@ function VendorMeetings({ options }: { options: Options }) {
                     {options.nameLabel(row.contact?.name || row.company?.name || "Open vendor")}
                   </a>
                   {row.contact && row.company && <p>{options.nameLabel(row.company.name)}</p>}
+                  {row.missing.length > 0 && (
+                    <ul aria-label="Research needed">
+                      {row.missing.map((reason) => (
+                        <li key={reason}>{researchReason(reason)}</li>
+                      ))}
+                    </ul>
+                  )}
                   {(row.office ||
                     row.reason ||
                     row.contact?.email ||
@@ -147,13 +190,6 @@ function VendorMeetings({ options }: { options: Options }) {
                         </>
                       )}
                     </div>
-                  )}
-                  {row.missing.length > 0 && (
-                    <ul aria-label="Research needed">
-                      {row.missing.map((reason) => (
-                        <li key={reason}>{researchReason(reason)}</li>
-                      ))}
-                    </ul>
                   )}
                 </li>
               ))}

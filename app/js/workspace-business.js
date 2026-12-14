@@ -1,5 +1,5 @@
 import { openDoc } from "./ui-doc-companion.generated.js";
-import { dom as createDom, sameChildren } from "./ui-dom.generated.js";
+import { dom as createDom, revealHorizontalChild, sameChildren } from "./ui-dom.generated.js";
 import { mountPartyStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspace-app.js";
 import { quickAddParty } from "./ui-quick-add.generated.js";
@@ -1401,8 +1401,18 @@ function renderScope() {
         vendors ? (rows ? el("span", { "class": "v2-count" }, shown) : "") : clientScopeCount())),
     rows ? stageChipsHtml(rows, chosen) : "",
   ]);
+  const prevScroll = dom.vendorScope.querySelector(".stage-chips")?.scrollLeft ?? 0;
   if (sameChildren(dom.vendorScope, content)) return;
   dom.vendorScope.replaceChildren(content);
+  const bar = dom.vendorScope.querySelector(".stage-chips");
+  if (bar) {
+    bar.scrollLeft = prevScroll;
+    const focusTarget = focus ? dom.vendorScope.querySelector(focus) : null;
+    const activeChip = focusTarget?.closest(".stage-chips") === bar
+      ? focusTarget
+      : bar.querySelector('.stage-chip[aria-pressed="true"]');
+    if (activeChip) revealHorizontalChild(bar, activeChip, 8);
+  }
   if (focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
 }
 

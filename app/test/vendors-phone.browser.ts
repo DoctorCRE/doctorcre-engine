@@ -72,7 +72,28 @@ test("on a phone each vendor is two lines: its name, then category, owner and la
       names.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
     );
   assert.deepEqual(clipped, [], "short names show whole beside a Want to meet tag");
+  const overlaps = await page.locator(".record-item").evaluateAll((items) =>
+    items
+      .map((item) => {
+        const row = item.querySelector(".record-row")?.getBoundingClientRect();
+        const menu = item.querySelector("[data-quick-menu]")?.getBoundingClientRect();
+        return row && menu && row.right > menu.left + 0.5 ? Math.round(row.right - menu.left) : 0;
+      })
+      .filter((px) => px > 0),
+  );
+  assert.deepEqual(overlaps, [], "mobile row hit box does not overlap Quick actions");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+
+  const avoid = page.locator('#vendorScope button[data-stage="avoid"]');
+  await avoid.scrollIntoViewIfNeeded();
+  await avoid.click();
+  await page.waitForURL((url) => url.searchParams.get("relationship") === "avoid");
+  const visibleInBar = await page.evaluate(() => {
+    const bar = document.querySelector("#vendorScope .stage-chips")?.getBoundingClientRect();
+    const chip = document.querySelector('#vendorScope button[data-stage="avoid"]')?.getBoundingClientRect();
+    return Boolean(bar && chip && chip.left >= bar.left - 1 && chip.right <= bar.right + 1);
+  });
+  assert.equal(visibleInBar, true, "selecting an offscreen stage chip keeps it scrolled into view");
 });
 
 test("a vendor never contacted says No contact yet with no day count", async (t) => {

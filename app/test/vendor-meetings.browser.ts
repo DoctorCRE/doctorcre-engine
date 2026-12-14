@@ -330,11 +330,18 @@ test("possible meetings show Central times and a short partial-calendar warning"
   });
   await section.getByRole("searchbox").fill("meeting");
   await section.getByText("Synthetic office visit", { exact: false }).waitFor();
-  assert.deepEqual(await section.locator("h3 + ul time").allTextContents(), [
-    "Nov 10, 2026, 6:50 PM",
-    "7:50 PM",
-  ]);
+  assert.deepEqual(await section.locator("h3 + ul time").allTextContents(), ["Nov 10, 2026, 6:50 PM", "7:50 PM"]);
   assert.equal(await section.getByText("Calendar incomplete", { exact: true }).count(), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const order = await section.locator(".vendor-meetings-list > li").evaluateAll((rows) =>
+    rows
+      .filter((row) => row.querySelector('ul[aria-label="Research needed"]') && row.querySelector("h3"))
+      .map((row) => ({
+        warning: row.querySelector('ul[aria-label="Research needed"]')?.getBoundingClientRect().top ?? 0,
+        meetings: row.querySelector("h3")?.getBoundingClientRect().top ?? 0,
+      })),
+  );
+  assert.ok(order.length > 0 && order.every(({ warning, meetings }) => warning < meetings));
   for (const note of ready.research.calendar.notes)
     assert.equal(await section.getByText(note, { exact: true }).count(), 0);
 });
