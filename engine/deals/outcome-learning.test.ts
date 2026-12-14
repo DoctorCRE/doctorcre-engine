@@ -19,6 +19,10 @@ const lost = randomUUID();
 const unexplained = randomUUID();
 const parked = randomUUID();
 const revived = randomUUID();
+const renoted = randomUUID();
+const importedLoss = randomUUID();
+const relost = randomUUID();
+const active = randomUUID();
 const accepted = randomUUID();
 const rejected = randomUUID();
 const lostBid = randomUUID();
@@ -77,7 +81,11 @@ before(async () => {
 			('${lost}', 'Example Lost', '${metro}', '${joe}'),
 			('${unexplained}', 'Example Unexplained', '${metro}', '${joe}'),
 			('${parked}', 'Example Parked', '${metro}', '${joe}'),
-			('${revived}', 'Example Revived', '${metro}', '${joe}');
+			('${revived}', 'Example Revived', '${metro}', '${joe}'),
+			('${renoted}', 'Example Renoted', '${metro}', '${joe}'),
+			('${importedLoss}', 'Example Imported Loss', '${metro}', '${joe}'),
+			('${relost}', 'Example Lost Again', '${metro}', '${joe}'),
+			('${active}', 'Example Active', '${metro}', '${joe}');
 		insert into deal_property (deal_id, property_id) values
 			('${won}', '${signedSuite}'), ('${won}', '${rejectedSuite}'), ('${lost}', '${signedSuite}');
 		insert into deal_party (deal_id, party_id, role) values
@@ -88,9 +96,15 @@ before(async () => {
 			('${won}', 'closed', null, '2000-03-01T12:00:00Z'),
 			('${lost}', 'dead', 'Example tenant chose a cheaper suite', '2000-03-01T12:00:00Z'),
 			('${unexplained}', 'research', null, '2000-03-01T12:00:00Z'),
-			('${revived}', 'negotiation', null, '2000-01-01T12:00:00Z');
+			('${revived}', 'negotiation', null, '2000-01-01T12:00:00Z'),
+			('${renoted}', 'negotiation', null, '2000-01-01T12:00:00Z'),
+			('${importedLoss}', 'dead', 'not recorded before this system', '2000-03-01T12:00:00Z'),
+			('${relost}', 'dead', 'Example earlier loss cause', '2000-01-01T12:00:00Z'),
+			('${relost}', 'research', 'Example client reopened the search', '2000-02-01T12:00:00Z'),
+			('${active}', 'research', null, '2000-01-01T12:00:00Z');
 		insert into imported_deal_board (deal_id, phase, outcome, phase_at) values
-			('${unexplained}', 'dead', 'lost', '2000-03-01T12:00:00Z');
+			('${unexplained}', 'dead', 'lost', '2000-03-01T12:00:00Z'),
+			('${relost}', 'dead', 'lost', '2000-02-01T12:00:00Z');
 		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status,
 			rent_per_sf_yr, term_months) values
 			('${accepted}', '${won}', '${signedSuite}', 1, '${landlord}', 'landlord', '2000-02-01T12:00:00Z',
@@ -111,11 +125,12 @@ before(async () => {
 		select confirm_deal_town('${won}', '${signedSuite}', '${metro}', '${town}', '01001',
 			'2000-03-01', '2000-03-01T12:00:00Z', null, 'example-signed-offer', null,
 			'[{"party_id":"${agent}","evidence_locators":["Example closing statement"]}]');
-		update deal set parking_reason = 'other' where id in ('${parked}', '${revived}');
+		update deal set parking_reason = 'other' where id in ('${parked}', '${revived}', '${renoted}');
 		reset engine.user_id;
 		set engine.job = 'old_system';
-		update deal set parked_at = '2000-01-10T12:00:00Z' where id = '${revived}';
+		update deal set parked_at = '2000-01-10T12:00:00Z' where id in ('${revived}', '${renoted}');
 		insert into next_step (deal_id, what, due_on) values
+			('${renoted}', 'Example call due before the note', '2000-02-01'),
 			('${revived}', 'Example call while parked', '2000-02-01'),
 			('${revived}', 'Example step after revival', '2999-01-01'),
 			('${revived}', 'Example undated step', null),
@@ -189,6 +204,17 @@ test("outcome reasons are asked only when unresolved", async () => {
 	assert.equal((await learn(parked)).reason_prompt, null);
 });
 
+test("a loss reason comes from the current loss and an imported placeholder still asks", async () => {
+	for (const deal of [importedLoss, relost]) {
+		const learning = await learn(deal);
+		assert.partialDeepStrictEqual(learning, {
+			state: "lost",
+			reason: null,
+			reason_prompt: { field: "loss_reason" },
+		});
+	}
+});
+
 test("a parked deal suggests when to revisit it", async () => {
 	const learning = await learn(parked);
 	assert.equal(learning.state, "parked");
@@ -200,22 +226,22 @@ test("a parked deal suggests when to revisit it", async () => {
 	});
 });
 
-test("a revived parked deal keeps its phase and drops reminders that came due while parked", async () => {
+const changeDeal = async (deal: string, fields: Record<string, unknown>) => {
 	const {
 		rows: [seen],
 	} = await db.query<{ id: number }>(
 		"select coalesce(max(id), 0)::int as id from change",
 	);
-	const [status, body] = await save(
-		{ user: "joe" },
-		`deals/${revived}/changes`,
-		{
-			idempotency_key: randomUUID(),
-			seen_change_id: seen?.id,
-			fields: { parking_reason: null },
-		},
-	);
+	const [status, body] = await save({ user: "joe" }, `deals/${deal}/changes`, {
+		idempotency_key: randomUUID(),
+		seen_change_id: seen?.id,
+		fields,
+	});
 	assert.equal(status, 200, JSON.stringify(body));
+};
+
+test("a revived parked deal keeps its phase and drops reminders that came due while parked", async () => {
+	await changeDeal(revived, { parking_reason: null });
 	const learning = await learn(revived);
 	assert.equal(learning.state, "open");
 	assert.equal(learning.phase, "negotiation");
@@ -228,6 +254,27 @@ test("a revived parked deal keeps its phase and drops reminders that came due wh
 		{ what: "Example step after revival", status: "open" },
 		{ what: "Example step due before parking", status: "open" },
 		{ what: "Example undated step", status: "open" },
+	]);
+});
+
+test("a parking reason or note written later keeps reminders from the start of the parked period", async () => {
+	await changeDeal(renoted, {
+		parking_reason: "client_paused",
+		parking_note: "Example landlord sale pending",
+	});
+	await changeDeal(renoted, { parking_reason: null, parking_note: null });
+	await db.query(
+		`set engine.job = 'old_system'; insert into next_step (deal_id, what, due_on) values ('${renoted}', 'Example call due between parkings', '2000-03-01'); reset engine.job;`,
+	);
+	await changeDeal(renoted, { parking_reason: "client_paused" });
+	await changeDeal(renoted, { parking_reason: null });
+	const { rows } = await db.query<{ what: string; status: string }>(
+		"select what, status from next_step where deal_id = $1 order by what",
+		[renoted],
+	);
+	assert.deepEqual(rows, [
+		{ what: "Example call due before the note", status: "cancelled" },
+		{ what: "Example call due between parkings", status: "open" },
 	]);
 });
 
@@ -271,6 +318,6 @@ test("an outcome lesson waits in draft for partner review and is never promoted"
 		"select distinct status from knowledge_revision r join knowledge_item i on i.id = r.item_id where i.kind = 'lesson'",
 	);
 	assert.deepEqual(rows, [{ status: "draft" }]);
-	const [openStatus, openBody] = await writeLesson(revived, "shared");
+	const [openStatus, openBody] = await writeLesson(active, "shared");
 	assert.deepEqual([openStatus, openBody.error], [409, "deal_outcome_open"]);
 });

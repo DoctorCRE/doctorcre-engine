@@ -67,9 +67,10 @@ async function outcomeOf(tx: Transaction<DB>, deal_id: string) {
 	const { rows } = await sql<Outcome>`
 		select d.id as deal_id, state.phase, state.cohort, d.parking_reason, d.parking_note,
 			(d.parked_at at time zone 'America/Chicago')::date::text as parked_on,
-			(select c.reason from deal_phase_change c where c.deal_id = d.id and c.phase = 'dead'
-				order by c.happened_at desc limit 1) as loss_reason
+			nullif(case when current.phase = 'dead' then current.reason end,
+				'not recorded before this system') as loss_reason
 		from deal d join deal_state state on state.deal_id = d.id
+		left join lateral (select (state.phase_events[1]).*) current on true
 		where d.id = ${deal_id}::uuid
 	`.execute(tx);
 	return rows[0] ?? null;
@@ -229,18 +230,27 @@ async function saveOutcomeLesson(
 }
 
 // Reviving keeps the phase, since parking never touches it; reminders that came due while parked go.
-// Run before the revival clears the deal's parking stamp.
+// Run before the revival clears the deal's parking stamp. Editing a parked deal's reason or note
+// stamps it again, so the period starts at the earliest stamp since the deal was last revived.
 export async function dropRemindersDueWhileParked(
 	tx: Transaction<DB>,
 	deal_id: string,
 ) {
 	await sql`
+		with history as (
+			select c.id, c.new_value from change c
+			where c.table_name = 'deal' and c.record = jsonb_build_object('id', ${deal_id}::uuid)
+		), parked as (
+			select min((h.new_value ->> 'parked_at')::timestamptz) as since from history h
+			where h.id > coalesce((select max(revival.id) from history revival
+				where revival.new_value -> 'parking_reason' = 'null'), 0)
+		)
 		update next_step s set resolution = 'cancelled', resolved_at = clock_timestamp(),
 			resolution_reason = 'Came due while the deal was parked'
-		from deal d
+		from deal d, parked
 		where d.id = ${deal_id}::uuid and d.parking_reason is not null
 			and s.deal_id = d.id and s.status = 'open'
-			and s.due_on >= (d.parked_at at time zone 'America/Chicago')::date
+			and s.due_on >= (parked.since at time zone 'America/Chicago')::date
 			and s.due_on < (now() at time zone 'America/Chicago')::date
 	`.execute(tx);
 }
