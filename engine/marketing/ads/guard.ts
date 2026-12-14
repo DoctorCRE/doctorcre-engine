@@ -148,7 +148,7 @@ export async function spendFigures(
 		left join ad_spend_ceiling ceiling on ceiling.month = m.first_day
 		left join ad_control ctrl on ctrl.ad_id = a.id and ctrl.outcome = 'pending'
 		left join ad_handoff activated on activated.ad_id = a.id and activated.step = 'activated'
-		cross join lateral (select ${deliveryEnd("a")} as at) ended
+		cross join lateral (select ${deliveryEnd("a", "v")} as at) ended
 		cross join lateral (
 			select coalesce(sum(r.spend_cents), 0) as total_cents,
 				coalesce(sum(r.spend_cents) filter (where r.day = m.day), 0) as today_cents,

@@ -3,10 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import { z } from "zod";
-import {
-	type SpendMeasure,
-	spendMeasure,
-} from "../../../shared/marketing-ads.ts";
+import { spendKnown, spendMeasure } from "../../../shared/marketing-ads.ts";
 import type { JsonObject } from "../../database.d.ts";
 import { nextPartnerRead } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
@@ -247,17 +244,10 @@ function requireAdRules(version: unknown, format: string) {
 	if (codes.length) throw new AdRefusal("ad_rules", codes);
 }
 
-const flightMonths = (ad_id: string, version: number) => sql`
-	select m::date as month
-	from ad_version v
-	cross join lateral generate_series(
-		date_trunc('month', v.starts_at at time zone 'America/Chicago'),
-		date_trunc('month', v.ends_at at time zone 'America/Chicago'), interval '1 month') m
-	where (v.ad_id, v.version) = (${ad_id}, ${version})
-		and m < v.ends_at at time zone 'America/Chicago'
-	order by m
-	-- A flight lasts at most 90 days, so it touches at most four months.
-	limit 4`;
+/** The first instant of each Central calendar month the flight of version `v` touches. */
+const flightMonths = sql`generate_series(
+	date_trunc('month', v.starts_at at time zone 'America/Chicago'),
+	(v.ends_at - interval '1 microsecond') at time zone 'America/Chicago', interval '1 month')`;
 
 // The ceiling trigger releases a stopped ad's whole cap, so the rest of an unread one is
 // counted here. A month lock taken first makes a competing approval count this one.
@@ -268,19 +258,22 @@ async function requireCeilingRoom(
 	version: number,
 ) {
 	await sql`
-		select pg_advisory_xact_lock(hashtextextended('ad_spend_ceiling ' || f.month, 0))
-		from (${flightMonths(ad_id, version)}) f order by f.month limit 4
+		select pg_advisory_xact_lock(hashtextextended('ad_spend_ceiling ' || m::date, 0))
+		from ad_version v cross join lateral ${flightMonths} m
+		where v.ad_id = ${ad_id} and v.version = ${version}
+		order by m
 	`.execute(db);
 	const { rows } = await sql<{ month: string }>`
 		with flight as (
-			select f.month, ceiling.ceiling_cents
-			from (${flightMonths(ad_id, version)}) f
-			left join ad_spend_ceiling ceiling on ceiling.month = f.month
+			select m::date as month, ceiling.ceiling_cents
+			from ad_version v cross join lateral ${flightMonths} m
+			left join ad_spend_ceiling ceiling on ceiling.month = m::date
+			where v.ad_id = ${ad_id} and v.version = ${version}
 		)
 		select to_char(f.month, 'YYYY-MM') as month from flight f
 		where not exists (select from flight where ceiling_cents is null)
 			and ${monthCommitment(sql.ref("f.month"))} > f.ceiling_cents
-		order by f.month limit 4
+		order by f.month
 	`.execute(db);
 	if (rows.length)
 		throw new AdRefusal(
@@ -648,7 +641,7 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 			left join ad_control ctrl on ctrl.ad_id = a.id and ctrl.outcome = 'pending'
 			left join ad_handoff activated on activated.ad_id = a.id and activated.step = 'activated'
 			cross join calendar c
-			cross join lateral (select ${deliveryEnd("a")} as at) ended
+			cross join lateral (select ${deliveryEnd("a", "v")} as at) ended
 			cross join lateral (
 				select coalesce(sum(r.spend_cents) filter (where r.day = c.day), 0) as today_cents,
 					coalesce(sum(r.spend_cents), 0) as total_cents, max(r.read_at) as read_at,
@@ -750,14 +743,13 @@ const scorecardHeardAbout = sql`
 		'unanswered', (select count(*) from answers where answer is null)
 	)`;
 
-type Coverage = { ad_id: string } & Omit<
+type Coverage = { ad_id: string; month_ended_at: string | null } & Omit<
 	Parameters<typeof spendMeasure>[0],
 	"now"
 >;
 
 const scorecardRows = (firstDay: string) => sql<{
 	ceiling_cents: string | null;
-	month_ends_at: string;
 	coverage: Coverage[];
 	hub_views: string;
 	paid: Results & { inquiries: InquiryCounts };
@@ -837,15 +829,22 @@ const scorecardRows = (firstDay: string) => sql<{
 			select ad_id, count(*) as submits from month_inquiries where ad_id is not null group by ad_id
 		), coverage as (
 			select a.id as ad_id, h.recorded_at as activated_at, a.final_at, ended.at as ended_at,
-				spend.read_at, spend.day_read_at
-			from ad a join ad_handoff h on h.ad_id = a.id and h.step = 'activated' cross join bounds b
-			cross join lateral (select ${deliveryEnd("a")} as at) ended
+				in_month.ended_at as month_ended_at, spend.read_at, spend.day_read_at
+			from ad a join ad_handoff h on h.ad_id = a.id and h.step = 'activated'
+			join ad_approval ap on ap.ad_id = a.id
+			join ad_version v on (v.ad_id, v.version) = (ap.ad_id, ap.version)
+			cross join bounds b
+			cross join lateral (select ${deliveryEnd("a", "v")} as at) ended
+			-- Delivery in the month is over once Meta confirmed its end in the month, or once the month has passed.
+			cross join lateral (
+				select case when ended.at <= b.ends_at then ended.at when b.ends_at <= now() then b.ends_at end as ended_at
+			) in_month
 			cross join lateral (
 				select max(r.read_at) as read_at,
-					max(r.read_at) filter (where r.day = ${coveredDay(sql.ref("ended.at"), sql`(now() at time zone 'America/Chicago')::date`)}) as day_read_at
+					max(r.read_at) filter (where r.day = ${coveredDay(sql.ref("in_month.ended_at"), sql`(now() at time zone 'America/Chicago')::date`)}) as day_read_at
 				from ad_spend_reading r where r.ad_id = a.id
 			) spend
-			where h.recorded_at < b.ends_at and (a.final_at is null or a.final_at > b.starts_at)
+			where greatest(h.recorded_at, v.starts_at) < b.ends_at and (ended.at is null or ended.at > b.starts_at)
 		), shown_ads as (
 			select a.id as ad_id, a.name, a.status,
 				coalesce(s.spend_cents, 0) as spend_cents, coalesce(s.impressions, 0) as impressions,
@@ -877,7 +876,7 @@ const scorecardRows = (firstDay: string) => sql<{
 			left join qualified q on q.ad_id = a.id and q.by_channel = 0
 			order by spend_cents desc, a.name, a.id limit 200
 		)
-		select ceiling.ceiling_cents, to_jsonb(b.ends_at)#>>'{}' as month_ends_at,
+		select ceiling.ceiling_cents,
 			(select coalesce(jsonb_agg(coverage), '[]') from coverage) as coverage,
 			(select count(*) from inquiry_page_view v
 				where v.link_code is null and not v.is_bot and v.viewed_at >= b.starts_at and v.viewed_at < b.ends_at
@@ -904,27 +903,22 @@ const scorecardRows = (firstDay: string) => sql<{
 		from bounds b left join ad_spend_ceiling ceiling on ceiling.month = b.first_day
 	`;
 
-function unknownSince(measure: SpendMeasure) {
-	switch (measure.state) {
-		case "first_read_due":
-			return measure.activated_at;
-		case "unavailable":
-			return measure.since;
-		default:
-			return null;
-	}
-}
-
-/** Ads whose spend in the month is not fully read, so their spend and costs are lower bounds. */
-function unreadInMonth(coverage: Coverage[], monthEndsAt: string) {
+/**
+ * Ads whose spend in the month is not fully read, so their spend and costs are lower bounds.
+ * Once delivery in the month is over, its last day must be read after that end; before then
+ * the ad's spend must be measured now.
+ */
+function unreadInMonth(coverage: Coverage[]) {
 	const now = new Date();
 	return new Set(
-		coverage.flatMap(({ ad_id, ...times }) => {
-			const since = unknownSince(spendMeasure({ ...times, now }));
-			return since !== null && Date.parse(since) < Date.parse(monthEndsAt)
-				? [ad_id]
-				: [];
-		}),
+		coverage
+			.filter(({ month_ended_at, ...times }) =>
+				month_ended_at === null
+					? !spendKnown(spendMeasure({ ...times, now }))
+					: times.day_read_at === null ||
+						Date.parse(times.day_read_at) < Date.parse(month_ended_at),
+			)
+			.map(({ ad_id }) => ad_id),
 	);
 }
 
@@ -936,7 +930,7 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 		rows: [scorecard],
 	} = await scorecardRows(firstDay).execute(db);
 	if (!scorecard) throw new Error("Paid ads scorecard is missing");
-	const unread = unreadInMonth(scorecard.coverage, scorecard.month_ends_at);
+	const unread = unreadInMonth(scorecard.coverage);
 	return {
 		month,
 		ceiling_cents:

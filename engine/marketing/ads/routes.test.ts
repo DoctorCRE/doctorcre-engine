@@ -10,6 +10,7 @@ import state from "../../../docs/marketing-paid-ads/replay-starting-state.json" 
 };
 import { copyTest } from "../../test-copy.ts";
 import { recordInquiry } from "../inquiries/record.ts";
+import { runGuard } from "./guard.ts";
 import { paidAds } from "./routes.ts";
 
 type Bindings = {
@@ -1164,6 +1165,16 @@ test("an ad stopped before any reading keeps its total cap committed until a rea
 		);
 	}));
 
+// Activity statistics are a snapshot per transaction, so each look clears it first.
+async function lockWaiters(db: ReturnType<typeof copyTest>["db"]) {
+	await db.query("select pg_stat_clear_snapshot()");
+	const { rows } = await db.query<{ count: string }>(
+		`select count(*) from pg_stat_activity
+		where datname = current_database() and wait_event_type = 'Lock'`,
+	);
+	return Number(rows[0]?.count);
+}
+
 test("two approvals at once count each other and a stopped ad's unread cap", () =>
 	withDatabase(async ({ db }, env) => {
 		const stopped = id(81);
@@ -1213,16 +1224,7 @@ test("two approvals at once count each other and a stopped ad's unread cap", () 
 		const approvals = drafts.map((ad, n) =>
 			call(`/${ad}/approval`, { ...key(10 + n), version: 1 }, env),
 		);
-		// Activity statistics are a snapshot per transaction, so each look clears it first.
-		const waiting = async () => {
-			await db.query("select pg_stat_clear_snapshot()");
-			const { rows } = await db.query<{ count: string }>(
-				`select count(*) from pg_stat_activity
-				where datname = current_database() and wait_event_type = 'Lock'`,
-			);
-			return Number(rows[0]?.count);
-		};
-		while ((await waiting()) < 2);
+		while ((await lockWaiters(db)) < 2);
 		await db.query("commit");
 		const statuses = (await Promise.all(approvals)).map(({ status }) => status);
 		assert.deepEqual(statuses.toSorted(), [200, 422]);
@@ -1230,6 +1232,270 @@ test("two approvals at once count each other and a stopped ad's unread cap", () 
 			.object({ month: z.object({ committed_cents: z.number() }) })
 			.parse(await (await call("", undefined, env)).json());
 		assert.ok(board.month.committed_cents <= 100000);
+	}));
+
+// The instant of a Central wall-clock time `offset` after the first of the month `months` from now's month.
+const central = (months: number, offset = "0 days") =>
+	`(date_trunc('month', now() at time zone 'America/Chicago') + interval '${months} months' + interval '${offset}') at time zone 'America/Chicago'`;
+
+// An ad Meta has delivered since its flight started; times are SQL expressions.
+async function activatedAd(
+	db: ReturnType<typeof copyTest>["db"],
+	ad: string,
+	flight: {
+		starts_at: string;
+		ends_at: string;
+		cap_cents: number;
+		activated_at?: string;
+	},
+) {
+	await db.query(`
+		insert into ad_spend_ceiling
+		select month::date, 1000000
+		from generate_series(date_trunc('month', (${flight.starts_at}) at time zone 'America/Chicago'),
+			(${flight.ends_at}) at time zone 'America/Chicago', interval '1 month') month
+		on conflict do nothing;
+		insert into ad (id, created_by_user_id, post_id, name)
+		values ('${ad}', '${id(1)}', '${postId}', 'Example ' || '${ad}');
+		insert into ad_version (ad_id, version, created_by_user_id, post_id, text_version, headline,
+			call_to_action, audience, placements, starts_at, ends_at, daily_cap_cents, lifetime_cap_cents)
+		values ('${ad}', 1, '${id(1)}', '${postId}', 2, 'Example headline', 'LEARN_MORE',
+			'${JSON.stringify(state.version.audience)}', array['facebook'], ${flight.starts_at}, ${flight.ends_at},
+			${flight.cap_cents / 10}, ${flight.cap_cents});
+		insert into ad_approval (ad_id, version, approved_by_user_id, approved_at)
+		values ('${ad}', 1, '${id(1)}', least(now(), ${flight.activated_at ?? flight.starts_at}) - interval '1 day');
+		update ad set status = 'approved' where id = '${ad}';
+		update ad set status = 'launching' where id = '${ad}';
+		update ad set status = 'live' where id = '${ad}';
+		insert into tracked_link (code, post_id, destination, ad_id)
+		values ('exam' || right('${ad}', 3), '${postId}', 'https://example.test', '${ad}');
+		insert into ad_handoff (ad_id, step, external_id, recorded_at)
+		values ('${ad}', 'activated', right('${ad}', 4), ${flight.activated_at ?? flight.starts_at});
+	`);
+}
+
+async function monthComplete(
+	db: ReturnType<typeof copyTest>["db"],
+	env: Bindings,
+	months: number,
+	ad: string,
+) {
+	const {
+		rows: [month],
+	} = await db.query<{ at: string }>(
+		`select to_char(${central(months)} at time zone 'America/Chicago', 'YYYY-MM') as at`,
+	);
+	const scorecard = z
+		.object({
+			paid: z.object({ spend_complete: z.boolean() }),
+			ads: z.array(
+				z.object({ ad_id: z.string(), spend_complete: z.boolean() }),
+			),
+		})
+		.parse(
+			await (
+				await call(`/scorecard?month=${month?.at}`, undefined, env)
+			).json(),
+		);
+	const shown = scorecard.ads.find(({ ad_id }) => ad_id === ad);
+	assert.ok(shown, "the ad has spend in the month");
+	assert.equal(scorecard.paid.spend_complete, shown.spend_complete);
+	return shown.spend_complete;
+}
+
+test("a flight across five months locks and checks the fifth month's ceiling", () =>
+	withDatabase(async ({ db }, env) => {
+		const year = new Date().getUTCFullYear() + 1;
+		// Jan 31 to May 1 at noon Central is 90 days less the daylight-saving hour only outside a leap year.
+		const flightYear = year % 4 ? year : year + 1;
+		const flight = {
+			starts_at: `${flightYear}-01-31T18:00:00Z`,
+			ends_at: `${flightYear}-05-01T17:00:00Z`,
+		};
+		const stopping = id(82);
+		await db.query(`
+			insert into ad_spend_ceiling
+			select month::date, case when extract(month from month) = 5 then 100000 else 200000 end
+			from generate_series('${flightYear}-01-01'::date, '${flightYear}-05-01'::date, interval '1 month') month;
+		`);
+		await activatedAd(db, stopping, {
+			starts_at: `'${flight.starts_at}'::timestamptz`,
+			ends_at: `'${flight.ends_at}'::timestamptz`,
+			cap_cents: 50000,
+		});
+		await db.query(`
+			update ad set status = 'stopped', reason = 'partner_stop', final_at = now() where id = '${stopping}';
+			insert into ad_control (ad_id, action, requested_by_user_id) values ('${stopping}', 'stop', '${id(1)}');
+		`);
+		const drafts: string[] = [];
+		for (const n of [1, 2]) {
+			const drafted = await call(
+				"",
+				{
+					...key(20 + n),
+					post_id: postId,
+					name: `Example five-month ad ${n}`,
+					destination: "https://example.test/inquire/lease-review",
+					version: {
+						...state.version,
+						...flight,
+						daily_cap_cents: 5000,
+						lifetime_cap_cents: 50000,
+					},
+				},
+				env,
+			);
+			assert.equal(drafted.status, 201);
+			drafts.push(draftResponse.parse(await drafted.json()).ad_id);
+		}
+		await db.query("begin; select from ad_spend_ceiling for update");
+		const approvals = drafts.map((ad, n) =>
+			call(`/${ad}/approval`, { ...key(30 + n), version: 1 }, env),
+		);
+		while ((await lockWaiters(db)) < 2);
+		await db.query("commit");
+		const answers = await Promise.all(
+			(await Promise.all(approvals)).map(async (response) => ({
+				status: response.status,
+				body: await response.json(),
+			})),
+		);
+		assert.deepEqual(
+			answers.map(({ status }) => status).toSorted(),
+			[200, 422],
+		);
+		assert.deepEqual(answers.find(({ status }) => status === 422)?.body, {
+			error: "over_monthly_ceiling",
+			months: [`${flightYear}-05`],
+		});
+	}));
+
+test("an ad the guard ends after its flight is measured by its last delivery day", () =>
+	withDatabase(async ({ db }, env) => {
+		const ended = id(83);
+		const starts_at = central(2, "1 day 12 hours");
+		const ends_at = central(2, "5 days 12 hours");
+		await db.query(`
+			insert into ad_spend_ceiling values ((${central(2)} at time zone 'America/Chicago')::date, 50000);
+		`);
+		await activatedAd(db, ended, { starts_at, ends_at, cap_cents: 50000 });
+		const {
+			rows: [end],
+		} = await db.query<{ at: string }>(
+			`select to_jsonb(${ends_at})#>>'{}' as at`,
+		);
+		const guardAt = new Date(Date.parse(String(end?.at)) + 25 * 3600_000);
+		await db.query(
+			`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+			values ($1, ((${ends_at}) at time zone 'America/Chicago')::date, $2, 1000, 400, 4)`,
+			[ended, guardAt.toISOString()],
+		);
+		await runGuard(env, guardAt, new Map(), () =>
+			Promise.reject(new Error("Ending an ad sends nothing to Meta")),
+		);
+
+		const listed = z
+			.object({
+				ads: z.array(
+					z.object({
+						id: z.string(),
+						status: z.string(),
+						spend: z.object({
+							total_cents: z.int(),
+							measure: z.looseObject({ state: z.string() }),
+						}),
+					}),
+				),
+			})
+			.parse(await (await call("", undefined, env)).json());
+		const card = listed.ads.find((ad) => ad.id === ended);
+		assert.equal(card?.status, "ended");
+		assert.equal(card?.spend.total_cents, 1000);
+		assert.equal(card?.spend.measure.state, "measured");
+
+		const {
+			rows: [next],
+		} = await db.query<{ starts_at: string; ends_at: string }>(
+			`select to_jsonb(${central(2, "10 days 12 hours")})#>>'{}' as starts_at,
+				to_jsonb(${central(2, "12 days 12 hours")})#>>'{}' as ends_at`,
+		);
+		const drafted = await call(
+			"",
+			{
+				...key(40),
+				post_id: postId,
+				name: "Example next month ad",
+				destination: "https://example.test/inquire/lease-review",
+				version: {
+					...state.version,
+					starts_at: new Date(String(next?.starts_at)).toISOString(),
+					ends_at: new Date(String(next?.ends_at)).toISOString(),
+					daily_cap_cents: 5000,
+					lifetime_cap_cents: 40000,
+				},
+			},
+			env,
+		);
+		const ad = draftResponse.parse(await drafted.json()).ad_id;
+		await answer(
+			await call(`/${ad}/approval`, { ...key(41), version: 1 }, env),
+			200,
+			{ ad_id: ad, status: "approved", version: 1 },
+		);
+	}));
+
+test("a stop Meta confirms after midnight leaves both months unread until each last day is read after it", () =>
+	withDatabase(async ({ db }, env) => {
+		const stopped = id(84);
+		await activatedAd(db, stopped, {
+			starts_at: central(-2, "10 days"),
+			ends_at: central(-1, "20 days"),
+			cap_cents: 50000,
+		});
+		const reading = (day: string, read_at: string, cents: number) => `
+			insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+			values ('${stopped}', (${day} at time zone 'America/Chicago')::date, ${read_at}, ${cents}, 10, 1);`;
+		await db.query(`
+			update ad set status = 'stopped', reason = 'partner_stop', final_at = ${central(-1, "-2 minutes")}
+			where id = '${stopped}';
+			insert into ad_control (ad_id, action, requested_by_user_id, requested_at, outcome, settled_at)
+			values ('${stopped}', 'stop', '${id(1)}', ${central(-1, "-2 minutes")}, 'applied', ${central(-1, "3 minutes")});
+			${reading(central(-1, "-1 day"), central(-1, "-1 hour"), 500)}
+			${reading(central(-1), central(-1), 0)}
+		`);
+		assert.equal(await monthComplete(db, env, -2, stopped), false);
+		assert.equal(await monthComplete(db, env, -1, stopped), false);
+
+		await db.query(`
+			${reading(central(-1, "-1 day"), central(-1, "5 minutes"), 500)}
+			${reading(central(-1), central(-1, "5 minutes"), 0)}
+		`);
+		assert.equal(await monthComplete(db, env, -2, stopped), true);
+		assert.equal(await monthComplete(db, env, -1, stopped), true);
+	}));
+
+test("a closed month needs its last day read after it ends, whichever day a later fetch covered", () =>
+	withDatabase(async ({ db }, env) => {
+		const running = id(85);
+		await activatedAd(db, running, {
+			starts_at: central(-2, "20 days"),
+			ends_at: "now() + interval '1 day'",
+			cap_cents: 50000,
+		});
+		await activatedAd(db, id(86), {
+			activated_at: central(-1, "-3 days"),
+			starts_at: central(-1, "2 days"),
+			ends_at: "now() + interval '1 day'",
+			cap_cents: 50000,
+		});
+		const reading = (day: string) => `
+			insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+			values ('${running}', (${day} at time zone 'America/Chicago')::date, ${central(-1, "30 minutes")}, 0, 0, 0);`;
+		await db.query(reading(central(-1, "-2 days")));
+		assert.equal(await monthComplete(db, env, -2, running), false);
+
+		await db.query(reading(central(-1, "-1 day")));
+		assert.equal(await monthComplete(db, env, -2, running), true);
 	}));
 
 test("the Scorecard totals how inquiries heard about us inside the Central month", () =>
