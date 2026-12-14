@@ -622,7 +622,8 @@ async function readEngine(path, signal) {
 }
 
 // The open account's locations, deal owners, territory flags and brand update come from the engine.
-function syncAccountRollup(accountId) {
+function syncAccountRollup(accountDetail) {
+  const accountId = accountDetail && state.boardFromEngine ? state.accountId : null;
   const host = $('#accountRollup');
   host.hidden = !accountId;
   if (!accountId) return;
@@ -640,7 +641,7 @@ function renderBoardOnly() {
   const closed = !$('#closedDealsView').hidden;
   const accountDetail = Boolean(state.accountId) && !state.query && !closed;
   $('#accountKanban').hidden = !accountDetail;
-  syncAccountRollup(accountDetail && state.boardFromEngine ? state.accountId : null);
+  syncAccountRollup(accountDetail);
   $('#tableFrame').hidden = accountDetail || closed;
   $('.sticky-table-header').hidden = accountDetail || closed;
   if (closed) { renderNationalClosedDeals(); return; }
