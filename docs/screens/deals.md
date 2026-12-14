@@ -114,6 +114,8 @@ Keep versions and source evidence so a file or lease-term correction can be revi
 
 Filed documents precede the drop zone. They show as picture cards by default, each with its name underneath. A card shows the Engine's thumbnail when it sends one, and otherwise a drawn page marked with the file's type. List shows compact rows.
 
+Use **Prepare package** to preview an RFP or LOI for one counterparty and one property. To copy the email draft or download the Word draft to your device, the package needs all mandatory clauses and verified details. Release also requires partner review and any applicable professional review. If the client entity or other verified details change, preview and review the package again. Send the package yourself, then record submission separately in the deal plan.
+
 From 1024px Documents is one flush surface and the page never scrolls. One bar holds the heading and the update time. Filed files scroll above a slim drop zone. Filed offer rounds sit beside them on a seam and scroll on their own. With nothing filed, the drop zone takes the room. Searchable files, with an open file's quoted lines, fill the same surface and scroll inside it. A file's text opens at screen height, with its pages and its comments side by side, each scrolling. Offer rounds compare side by side, one term per line, with changed terms marked. Try terms opens the working copy in view below the rounds.
 
 Below 1024px the page scrolls in the same order, every control is a 44px touch target, and a turned phone's deal header scrolls away.
