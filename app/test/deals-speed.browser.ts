@@ -1,0 +1,400 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
+import type { Page, WebSocketRoute } from "playwright";
+import { routeContract } from "../js/routes.js";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { chromium } from "./browser-harness.mjs";
+
+const dealId = "00000000-0000-4000-8000-00000000e301";
+const otherDealId = "00000000-0000-4000-8000-00000000e302";
+const joeDeal = "Example Dental Relocation";
+const dellDeal = "Example Vision Expansion";
+// Deal-pane code the board itself never runs.
+const dealPaneScripts = [
+  "/js/ui-deal-plan.generated.js",
+  "/js/ui-deal-command-center.generated.js",
+  "/js/ui-deal-activity.generated.js",
+  "/js/ui-deal-client-portal.generated.js",
+  "/js/ui-deal-overview-side.generated.js",
+  "/js/ui-deal-suggestion-email.generated.js",
+  "/js/ui-commission-installment.generated.js",
+  "/js/ui-step-repeat.generated.js",
+  "/js/leads-workspace-app.js",
+  "/js/deal-item-sheet.js",
+  "/tours/day-store.js",
+];
+
+type Gate = PromiseWithResolvers<void>;
+
+async function openDeals(t: TestContext) {
+  const data = { actor: "joe", csrf: "synthetic-joe", name: joeDeal, phase: "negotiation", signedIn: true };
+  const counts = { board: 0, writes: 0 };
+  const gates: { board: Gate | null; write: Gate | null } = { board: null, write: null };
+  const deal = () => ({
+    id: data.actor === "joe" ? dealId : otherDealId,
+    name: data.actor === "joe" ? data.name : dellDeal,
+    owner: data.actor,
+    phase: data.phase,
+    operating_state: "active",
+    seen: 7 + counts.writes,
+    open_actions: [],
+  });
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      PARTNER_SIGN_IN: "engine",
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const { pathname } = new URL(request.url);
+          if (!data.signedIn) return Response.json({ error: "authentication_required" }, { status: 401 });
+          if (pathname === "/auth/session")
+            return Response.json({ actor: { slug: data.actor }, csrf_token: data.csrf });
+          if (pathname === "/api/engine/deals") {
+            counts.board++;
+            await gates.board?.promise;
+            return Response.json({
+              schema_version: "local-deals-board.v2",
+              actor: data.actor,
+              deals: [deal()],
+              closed_deals: [],
+              lost_deals: [],
+              accounts: [],
+            });
+          }
+          if (request.method === "POST" && pathname === `/api/engine/deals/${dealId}/changes`) {
+            const body = await request.json();
+            await gates.write?.promise;
+            counts.writes++;
+            if (typeof body.phase?.to === "string") data.phase = body.phase.to;
+            return Response.json({ deal_id: dealId, change_id: 7 + counts.writes });
+          }
+          if (pathname === `/api/engine/deals/${dealId}`) {
+            return Response.json({
+              ...deal(),
+              deal_id: dealId,
+              email_follow_ups: [],
+              correspondence: [],
+              activities: [
+                {
+                  id: "example-call",
+                  kind: "call",
+                  summary: "Reviewed the example lease",
+                  occurred_at: "2026-11-20T12:00:00Z",
+                },
+              ],
+            });
+          }
+          if (pathname.endsWith("/workflow-playbook")) return Response.json({ gates: [], deal: { advisories: [] } });
+          if (pathname.endsWith("/prospects")) return Response.json({ count: 0, prospects: [] });
+          if (pathname.endsWith("/client-portal/sharing/state")) return Response.json({ website_parity_revision: 1 });
+          if (pathname.endsWith("/client-portal/websites/1"))
+            return Response.json({ revision: 1, properties: [], reactions: [] });
+          if (pathname.endsWith("/client-portal/requests/list")) return Response.json({ contacts: [], requests: [] });
+          if (pathname.endsWith("/client-portal/tours/list"))
+            return Response.json({ contacts: [], tours: [], reactions: [] });
+          return Response.json({});
+        },
+      },
+    },
+  });
+  t.after(async () => {
+    gates.board?.resolve();
+    gates.write?.resolve();
+    await server.close();
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const scripts: string[] = [];
+  const painted = new Set<string>();
+  const pageErrors: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "script") scripts.push(new URL(request.url()).pathname);
+  });
+  const pages: { path: string }[] = [];
+  page.on("request", (request) => {
+    if (!["script", "document"].includes(request.resourceType())) pages.push({ path: new URL(request.url()).pathname });
+  });
+  const violations: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  t.after(() => assert.deepEqual({ pageErrors, violations }, { pageErrors: [], violations: [] }));
+  await page.exposeFunction("recordPaintedDeal", (name: string) => painted.add(name));
+  await page.exposeFunction("recordCspViolation", (violation: string) => violations.push(violation));
+  await page.addInitScript(() => {
+    if (location.protocol === "about:") return;
+    document.addEventListener("securitypolicyviolation", (event) =>
+      Reflect.get(
+        window,
+        "recordCspViolation",
+      )(`${event.effectiveDirective} ${event.sourceFile}:${event.columnNumber}`),
+    );
+    localStorage.setItem(
+      "doctorcre.visual-preferences",
+      JSON.stringify({ walkthroughSeen: { joe: true, dell: true } }),
+    );
+    new MutationObserver(() => {
+      for (const card of document.querySelectorAll(".kanban-card .card-open"))
+        Reflect.get(window, "recordPaintedDeal")(card.textContent ?? "");
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  });
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, (socket) => {
+    sockets.push(socket);
+  });
+  const boardUrl = `${server.origin}/deals?mode=live`;
+  return {
+    page,
+    data,
+    counts,
+    scripts,
+    pages,
+    painted,
+    origin: server.origin,
+    async visit(query = "") {
+      await page.goto(boardUrl + query);
+    },
+    async leave() {
+      await page.goto("about:blank");
+    },
+    hold(kind: "board" | "write") {
+      const gate = Promise.withResolvers<void>();
+      gates[kind] = gate;
+      return () => {
+        if (gates[kind] === gate) gates[kind] = null;
+        gate.resolve();
+      };
+    },
+    notice() {
+      const socket = sockets.at(-1);
+      socket?.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
+      socket?.send(JSON.stringify({ type: "notice", topic: "deal", id: dealId, seq: 1, version: 2 }));
+    },
+  };
+}
+
+const card = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const savedBoards = (page: Page) =>
+  page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.includes('"deals-board"')).length);
+
+test("a return visit paints the saved board before the live read, which then replaces it", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  assert.equal(deals.counts.board, 1, "the first visit reads the board once");
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  await deals.leave();
+
+  // A phone often finishes the shell's session check before the Deals script arrives.
+  await deals.page.route("**/js/pipeline.js", async (route) => {
+    await expect
+      .poll(() =>
+        route
+          .request()
+          .frame()
+          .evaluate(() => document.querySelector("#selfAvatarName")?.textContent),
+      )
+      .toBe("Joe");
+    await route.continue();
+  });
+  const release = deals.hold("board");
+  deals.data.name = "Example Dental Relocation Renamed";
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  assert.equal(deals.counts.board, 2, "the saved board paints while its live read is still open");
+  release();
+  await card(deals.page, deals.data.name).waitFor();
+  await expect(card(deals.page, joeDeal)).toHaveCount(0);
+  assert.equal(deals.counts.board, 2, "the return visit reads the board once");
+});
+
+test("a saved board never paints for another partner", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  await deals.leave();
+
+  Object.assign(deals.data, { actor: "dell", csrf: "synthetic-dell" });
+  deals.painted.clear();
+  const release = deals.hold("board");
+  const board = deals.counts.board;
+  await deals.visit();
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board);
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  release();
+  await card(deals.page, dellDeal).waitFor();
+  assert.deepEqual([...deals.painted], [dellDeal]);
+});
+
+test("ending the session erases the saved board", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  deals.data.signedIn = false;
+  await deals.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await deals.page.waitForURL(/session-ended/);
+  assert.equal(await savedBoards(deals.page), 0);
+});
+
+test("a live notice retires the saved board until its fresh read lands", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  const release = deals.hold("board");
+  const board = deals.counts.board;
+  deals.notice();
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board);
+  assert.equal(await savedBoards(deals.page), 0, "the board behind the notice is no longer saved");
+  await deals.leave();
+  deals.painted.clear();
+  await deals.visit();
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board + 1);
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.deepEqual([...deals.painted], [], "the retired board does not paint on return");
+  release();
+  await card(deals.page, joeDeal).waitFor();
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+});
+
+test("a deal move retires the saved board while the write is open", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  const moved = deals.page.locator(`.kanban-card[data-id="${dealId}"]`);
+  await moved.waitFor();
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  const release = deals.hold("write");
+  await moved.focus();
+  await deals.page.keyboard.press("Enter");
+  await deals.page.keyboard.press("ArrowRight");
+  await deals.page.keyboard.press("Enter");
+  const question = deals.page.getByRole("dialog", { name: "Move this deal to Legal?" });
+  await question.waitFor();
+  await deals.page.keyboard.press("Enter");
+  await expect.poll(() => savedBoards(deals.page)).toBe(0);
+  const board = deals.counts.board;
+  deals.notice();
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board);
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.equal(await savedBoards(deals.page), 0, "a board read during the open write is not kept");
+  release();
+  await question.waitFor({ state: "hidden" });
+  await deals.page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`).waitFor();
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+});
+
+test("the board loads without deal-pane code, and opening a deal loads it for every tab", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await deals.page.waitForLoadState("networkidle");
+  assert.deepEqual(
+    dealPaneScripts.filter((path) => deals.scripts.includes(path)),
+    [],
+  );
+
+  const first = "/js/ui-deal-command-center.generated.js";
+  const order: string[] = [];
+  deals.page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (dealPaneScripts.includes(pathname) && pathname !== first) order.push(pathname);
+  });
+  deals.page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname === first) order.push(first);
+  });
+  await card(deals.page, joeDeal).click();
+  const tabs = deals.page.getByRole("tablist", { name: "Deal workspace tabs" });
+  await expect(tabs.getByRole("tab")).toHaveText(["Overview", "Plan", "Documents", "Client portal"]);
+  for (const name of ["Plan", "Documents", "Client portal", "Overview"]) {
+    await tabs.getByRole("tab", { name, exact: true }).click();
+    await expect(deals.page.getByRole("tabpanel", { name })).toBeVisible();
+  }
+  assert.equal(order[0], first, "Zod's jitless setting loads with Command Center, before any other deal-pane schema");
+
+  for (const [tab, name] of [
+    ["plan", "Plan"],
+    ["documents", "Documents"],
+    ["client-portal", "Client portal"],
+    ["overview", "Overview"],
+  ] as const) {
+    await deals.visit(`&deal=${dealId}&tab=${tab}`);
+    await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(deals.page.getByRole("tabpanel", { name })).toBeVisible();
+  }
+});
+
+test("Timeline loads its plan code before it draws", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit("&view=timeline");
+  await expect(deals.page.locator("#boardTimeline")).toBeVisible();
+  await expect(deals.page.locator("#boardTimeline > *").first()).toBeAttached();
+  assert.ok(deals.scripts.includes("/js/ui-deal-plan.generated.js"));
+});
+
+test("hovering or focusing a nav link prefetches that page's module once, never this page's or with Save-Data", async (t) => {
+  const deals = await openDeals(t);
+  await deals.page.clock.install();
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  const nav = (href: string) => deals.page.locator(`.app-shell-nav-row[data-app-nav-item][href="${href}"]`);
+  const hints = () =>
+    deals.page.evaluate(() =>
+      [...document.querySelectorAll('link[rel="prefetch"]')].map((link) => link.getAttribute("href")),
+    );
+  const fetched = (path: string) => deals.pages.filter((entry) => entry.path === path).length;
+
+  await nav("/calendar").hover();
+  await nav("/deals").hover();
+  await nav("/calendar").hover();
+  await nav("/leads").focus();
+  await nav("/clients").hover();
+  await nav("/vendors").hover();
+  await nav("/doc-chats").hover();
+  await nav("/").hover();
+  const [calendar, leads, business, home] = [
+    "/js/calendar.js",
+    "/js/ui-lead-management.generated.js",
+    "/js/workspace-business.js",
+    "/js/ui-inbox.generated.js",
+  ] as const;
+  const modules = [calendar, leads, business, home];
+  assert.deepEqual(await hints(), modules);
+  await expect.poll(() => modules.map(fetched)).toEqual([1, 1, 1, 1]);
+  for (const [route, module] of [
+    ["/", home],
+    ["/calendar", calendar],
+    ["/clients", business],
+    ["/leads", leads],
+    ["/vendors", business],
+  ] as const) {
+    const page = await readFile(new URL(`../${routeContract.routes[route] ?? "missing"}`, import.meta.url), "utf8");
+    assert.ok(page.includes(`<script type="module" src="${module}"`), `${route} loads ${module}`);
+  }
+
+  await deals.page.clock.runFor(5 * 60_000);
+  await deals.page.mouse.move(0, 0);
+  await nav("/calendar").hover();
+  assert.deepEqual(await hints(), [leads, business, home, calendar]);
+  await expect.poll(() => fetched(calendar)).toBe(2);
+
+  await deals.page.addInitScript(() =>
+    Object.defineProperty(navigator, "connection", { value: { saveData: true }, configurable: true }),
+  );
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await nav("/vendors").hover();
+  assert.deepEqual(await hints(), []);
+});

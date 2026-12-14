@@ -77,6 +77,7 @@ export const UI_ENTRIES = {
   'ui-call': 'call-review',
   'ui-board': 'deal-room-board',
   'ui-deals-board-controls': 'deals-board-controls',
+  'ui-deals-snapshot': 'deals-snapshot',
   'ui-automatic-phase-undo': 'automatic-phase-undo',
   'ui-agenda': 'deal-room-agenda',
   'ui-monday-review-page': 'monday-review-page',
