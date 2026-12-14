@@ -4,6 +4,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -1097,9 +1098,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     if (selected && detail.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [selected, detail.state]);
 
-  // A revision opened from a link centers its row on a whole-row boundary below sticky headers.
   const openId = selected && revisionId(selected);
-  useEffect(() => {
+  // Snap before the reveal scan translates rows below the fold.
+  useLayoutEffect(() => {
     if (phone || !openId || list.state !== "ready") return;
     const scroller = rows.current;
     const row = scroller?.querySelector<HTMLElement>('[aria-current="true"]');
