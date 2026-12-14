@@ -36,7 +36,7 @@ const rehearsal = z.object({
       }),
       z.object({
         locator: z.string(),
-        outcome: z.enum(["blocked", "missing"]),
+        outcome: z.literal("blocked"),
         reason: z.string(),
         units: z.tuple([]),
       }),
@@ -56,7 +56,6 @@ const outcomeLabels = {
   new: "New file",
   changed: "Changed since the last manifest",
   blocked: "Blocked until obtained legitimately",
-  missing: "Left out of this manifest",
 } as const;
 function checkError(error: unknown) {
   if (error instanceof SyntaxError) return "This file is not a JSON manifest.";
@@ -128,7 +127,7 @@ function Report({ result }: { result: KnowledgeManifestRehearsal }) {
     <>
       <h2 className="knowledge-group-heading">
         Manifest dated {knowledgeDate(result.manifest_on)} · {count("new")} new · {count("changed")} changed ·{" "}
-        {count("unchanged")} unchanged and skipped · {count("blocked") + count("missing")} unresolved
+        {count("unchanged")} unchanged and skipped · {count("blocked")} unresolved
       </h2>
       {changes.map((file) => (
         <section key={file.locator} className="knowledge-coverage-block" aria-label={file.locator}>

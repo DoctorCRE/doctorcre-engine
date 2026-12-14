@@ -14,7 +14,7 @@ Each live workflow shows its version, all steps including scoped additions, and 
 
 ## Source changes
 
-Choose Source changes in Revisions to check a dated manifest of authorized training and source files. The check writes nothing. It counts new, changed, unchanged and unresolved files and lists each new or changed file's lessons, preferences and rules with their actions, applicability, timing, exceptions and sources. A blocked file or one left out of the manifest stays unresolved. A conflict with a live approved rule links to that exact version. Save new advice as drafts creates drafts only, each with a link to review that exact draft. Nothing changes until a partner approves it.
+Choose Source changes in Revisions to check a dated manifest of authorized training and source files. The check writes nothing. It counts new, changed, unchanged and unresolved files and lists each new or changed file's lessons, preferences and rules with their actions, applicability, timing, exceptions and sources. A blocked file stays unresolved until a later manifest lists it as obtained. A conflict with a live approved rule links to that exact version. Save new advice as drafts creates drafts only, each with a link to review that exact draft. Nothing changes until a partner approves it.
 
 ## Deal workflow playbook
 

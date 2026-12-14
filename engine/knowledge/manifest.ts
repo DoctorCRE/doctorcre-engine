@@ -153,21 +153,29 @@ async function liveRuleConflicts(
 	return rows;
 }
 
-async function citedFileVersions(db: Transaction<DB>) {
-	const { rows } = await sql<{ locator: string; fingerprint: string }>`
-		select distinct substring(s.locator from '^(.+) sha256:[0-9a-f]{64}$') as locator,
-			substring(s.locator from ' sha256:([0-9a-f]{64})$') as fingerprint
-		from knowledge_source s where s.locator ~ ' sha256:[0-9a-f]{64}$'
-		order by locator, fingerprint
+async function citedFileVersions(db: Transaction<DB>, manifest: Manifest) {
+	const locators = manifest.files.map((entry) => entry.locator);
+	const fingerprints = manifest.files.flatMap((entry) =>
+		entry.access === "obtained" ? [entry.fingerprint] : [],
+	);
+	const { rows } = await sql<{
+		versions: { locator: string; fingerprint: string }[] | null;
+	}>`
+		select jsonb_agg(distinct jsonb_build_object('locator', cited.locator, 'fingerprint', cited.fingerprint)) as versions
+		from knowledge_source s
+		cross join lateral (select substring(s.locator from '^(.+) sha256:[0-9a-f]{64}$') as locator,
+			substring(s.locator from ' sha256:([0-9a-f]{64})$') as fingerprint) cited
+		where s.locator ~ ' sha256:[0-9a-f]{64}$'
+			and (cited.locator = any(${locators}::text[]) or cited.fingerprint = any(${fingerprints}::text[]))
 	`.execute(db);
-	return rows;
+	return rows[0]?.versions ?? [];
 }
 
 export async function rehearseManifest(
 	db: Transaction<DB>,
 	manifest: Manifest,
 ): Promise<KnowledgeManifestRehearsal> {
-	const cited = await citedFileVersions(db);
+	const cited = await citedFileVersions(db, manifest);
 	const known = new Set(cited.map((version) => version.fingerprint));
 	const fresh = manifest.files.flatMap((entry) =>
 		entry.access === "obtained" && !known.has(entry.fingerprint)
@@ -175,7 +183,6 @@ export async function rehearseManifest(
 			: [],
 	);
 	const conflicts = await liveRuleConflicts(db, fresh);
-	const listed = new Set(manifest.files.map((entry) => entry.locator));
 	const files = manifest.files.map((entry): KnowledgeRehearsedFile => {
 		if (entry.access === "blocked")
 			return {
@@ -206,22 +213,7 @@ export async function rehearseManifest(
 					})),
 		};
 	});
-	const missing = [...new Set(cited.map((version) => version.locator))]
-		.filter((earlier) => !listed.has(earlier))
-		.map(
-			(earlier): KnowledgeRehearsedFile => ({
-				locator: earlier,
-				outcome: "missing",
-				reason:
-					"An earlier manifest included this file. Its drafts and approvals stay as they are.",
-				units: [],
-			}),
-		);
-	return {
-		manifest_on: manifest.manifest_on,
-		committed: false,
-		files: [...files, ...missing],
-	};
+	return { manifest_on: manifest.manifest_on, committed: false, files };
 }
 
 type Obtained = Extract<Manifest["files"][number], { access: "obtained" }>;

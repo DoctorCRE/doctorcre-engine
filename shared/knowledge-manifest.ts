@@ -64,7 +64,7 @@ export type KnowledgeRehearsedFile =
 	  }
 	| {
 			locator: string;
-			outcome: "blocked" | "missing";
+			outcome: "blocked";
 			reason: string;
 			units: [];
 	  };

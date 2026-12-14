@@ -180,15 +180,6 @@ test("replaying the same dated manifest skips unchanged files and adds no duplic
 		})),
 		[{ outcome: "changed", prior: [fingerprint("a")] }],
 	);
-	const dropped = await rehearse({
-		manifest_on: "2026-12-10",
-		files: [obtained("Example other call.m4a", "c", [distilled("other")])],
-	});
-	assert.equal(
-		dropped.files.find(({ locator }) => locator === "Example replay call.m4a")
-			?.outcome,
-		"missing",
-	);
 });
 
 test("a blocked file stays unresolved, adds nothing, and is distilled only once it is obtained", async () => {
@@ -250,7 +241,7 @@ test("newer advice that conflicts with an approved local rule is routed to exact
 					applies_to: { deal_kind: "lease" },
 				}),
 				distilled("counter_rule", {
-					topic: "lease_terms",
+					topic: "negotiation",
 					supersedes_item_ids: [rule],
 					applies_to: { deal_kind: "lease", practice_type: "dental" },
 				}),
@@ -346,6 +337,18 @@ test("newer advice that conflicts with an approved local rule is routed to exact
 		assert.equal(response.status, 200, await response.text());
 	}
 	assert.deepEqual(await live(rule), []);
+	const later = await rehearse({
+		manifest_on: "2026-12-03",
+		files: [
+			obtained("Example later seminar.m4a", "9", [
+				distilled("later_preference", {
+					lesson_class: "preference",
+					topic: "lease_terms",
+				}),
+			]),
+		],
+	});
+	assert.deepEqual(later.files[0]?.units[0]?.conflicts, []);
 });
 
 test("lessons, preferences and rules stay separate and keep their actions, applicability, timing, exceptions and citations", async () => {
@@ -483,6 +486,13 @@ test("a manifest that would blur lessons into policy or reuse a file version is 
 			files: [obtained("Example a", "1", [distilled("x", { applies_to: {} })])],
 		},
 	];
+	refused.push({
+		manifest_on: "2026-12-04",
+		files: [
+			obtained("Example a", "1", [distilled("x")]),
+			obtained("Example a", "2", [distilled("y")]),
+		],
+	});
 	for (const manifest of refused) {
 		const response = await post("rehearsal", manifest);
 		assert.equal(response.status, 400, JSON.stringify(manifest));
