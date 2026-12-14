@@ -1,10 +1,27 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 
-import { noteText } from "../js/pipeline-model.js";
+type PipelineModel = {
+  noteText: (note: unknown) => string;
+};
+function isPipelineModel(value: unknown): value is PipelineModel {
+  return typeof value === "object" && value !== null && "noteText" in value && typeof value.noteText === "function";
+}
+const pipelineModel: unknown = await import(import.meta.resolve("../js/pipeline-model.js"));
+if (!isPipelineModel(pipelineModel)) throw new Error("Missing expected exports from ../js/pipeline-model.js");
+const { noteText } = pipelineModel;
 
-import { noteEntries } from '../js/local-deals-model.js';
-
+type LocalDealsModel = {
+  noteEntries: (deal: unknown) => { summary: string; original: string }[];
+};
+function isLocalDealsModel(value: unknown): value is LocalDealsModel {
+  return (
+    typeof value === "object" && value !== null && "noteEntries" in value && typeof value.noteEntries === "function"
+  );
+}
+const localDealsModel: unknown = await import(import.meta.resolve("../js/local-deals-model.js"));
+if (!isLocalDealsModel(localDealsModel)) throw new Error("Missing expected exports from ../js/local-deals-model.js");
+const { noteEntries } = localDealsModel;
 
 test("a plain sentence passes through unchanged", () => {
   assert.equal(noteText("Send the redlines to counsel"), "Send the redlines to counsel");
@@ -12,8 +29,14 @@ test("a plain sentence passes through unchanged", () => {
 });
 
 test("a Python dict repr yields its sentence", () => {
-  assert.equal(noteText("{'text': 'Send the redlines to counsel', 'at': '2026-09-28T14:00:00Z'}"), "Send the redlines to counsel");
-  assert.equal(noteText(`{'text': "Landlord's counsel has the lease", 'by': 'joe'}`), "Landlord's counsel has the lease");
+  assert.equal(
+    noteText("{'text': 'Send the redlines to counsel', 'at': '2026-09-28T14:00:00Z'}"),
+    "Send the redlines to counsel",
+  );
+  assert.equal(
+    noteText(`{'text': "Landlord's counsel has the lease", 'by': 'joe'}`),
+    "Landlord's counsel has the lease",
+  );
   assert.equal(noteText("{'at': '2026-09-28', 'text': 'It\\'s with legal'}"), "It's with legal");
 });
 
@@ -43,7 +66,10 @@ test("an empty list, as a value or as text, carries no sentence", () => {
 });
 
 test("a list of notes, as a value or as text, reads as its sentences", () => {
-  assert.equal(noteText("[{'date': '2026-07-31', 'text': 'Sent the survey'}, {'date': '2026-08-02', 'text': 'Client replied'}]"), "Sent the survey; Client replied");
+  assert.equal(
+    noteText("[{'date': '2026-07-31', 'text': 'Sent the survey'}, {'date': '2026-08-02', 'text': 'Client replied'}]"),
+    "Sent the survey; Client replied",
+  );
   assert.equal(noteText('[{"text": "Sent the survey"}]'), "Sent the survey");
   assert.equal(noteText([{ text: "Sent the survey" }, "Client replied"]), "Sent the survey; Client replied");
 });
@@ -58,7 +84,10 @@ test("a bracketed note it cannot fully read prints as written", () => {
   assert.equal(noteText("['a'] then more]"), "['a'] then more]");
   assert.equal(noteText("[{'date': '2026-07-31'}, 'loose']"), "[{'date': '2026-07-31'}, 'loose']");
   assert.equal(noteText('[{"date": "2026-07-31"}]'), '[{"date": "2026-07-31"}]');
-  assert.equal(noteText("[{'text': 'Sent the survey'}, {'text': 'Client rep"), "[{'text': 'Sent the survey'}, {'text': 'Client rep");
+  assert.equal(
+    noteText("[{'text': 'Sent the survey'}, {'text': 'Client rep"),
+    "[{'text': 'Sent the survey'}, {'text': 'Client rep",
+  );
 });
 
 test("a braced note that is not one flat dict prints as written", () => {
@@ -93,8 +122,10 @@ test("braces inside an ordinary sentence are left alone", () => {
 });
 
 test("editable deal detail preserves normalized note summaries and originals", () => {
-  const entries = noteEntries({ thread: [{ id: 'demo-note', actor: 'dell', text: "{'text': 'Counsel replied'}" }] });
-  assert.equal(entries[0].summary, 'Counsel replied');
-  assert.equal(entries[0].original, 'Counsel replied');
-  assert.deepEqual(noteEntries({ thread: [{ text: '{}' }] }), []);
+  const entries = noteEntries({ thread: [{ id: "demo-note", actor: "dell", text: "{'text': 'Counsel replied'}" }] });
+  const [entry] = entries;
+  if (!entry) throw new Error("Expected a note entry");
+  assert.equal(entry.summary, "Counsel replied");
+  assert.equal(entry.original, "Counsel replied");
+  assert.deepEqual(noteEntries({ thread: [{ text: "{}" }] }), []);
 });

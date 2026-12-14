@@ -5,39 +5,301 @@
 // `limit`, and each row carries a per-channel `delivery` list. A test written
 // against a recomputed count, or against a single delivery state, would pass
 // here and let the page print a number nobody recorded.
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import test from "node:test";
 
-import {
-  APP_ROUTE_PATHS, BASE_VERSION_REFUSAL, DEVICE_OFF,
-  FEED_STATES, NO_PAGE_SENTENCE, PREFERENCE_OPERATION_KEY,
-  PREFERENCE_REFUSALS, QUIET_NOW_BANNER,
-  QUIET_SUPPRESSED_MARK, SEVERITIES, SEVERITY_LABELS, TIME_REFUSAL,
-  acknowledgeArgs, acknowledgeOperationKey, activityRows, assistantRunLine, dayHeading, foldChanges, groupRecords, groupByDay, preferenceTimeLabel, classifyPreferenceFailure,
-  classifyPreferenceReadFailure, classifyReadFailure, changeRows, parseChangesPage, parseUpdates, deepLinkView, deliveryPhrases, feedState,
-  notificationCards, unreadCards, preferenceState, preferenceSummary,
-  preferenceView, quietNowBanner, setPreferenceArgs, toInputTime, unreadLine,
-  validFeedPayload, validPreferencePayload,
-} from "../js/notifications-model.js";
-import { classifyCommandOutcome } from "../js/command-feedback.mjs";
-import { createFixtureClient } from "../js/fixture-client.js";
+import syntheticExamples from "./fixtures/notification-preferences-synthetic.json" with { type: "json" };
+
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error("Expected a value");
+  return value;
+}
+function failurePayload(error: unknown) {
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("payload" in error) ||
+    typeof error.payload !== "object" ||
+    error.payload === null ||
+    !("error" in error.payload)
+  ) {
+    throw new Error("Expected a notification refusal");
+  }
+  return error.payload;
+}
+type Link = { path: string | null; href: string | null; routed: boolean; label?: string; sentence: string | null };
+type Delivery = { channel: string; state: string; phrase: string };
+type Card = {
+  id: string;
+  severity: string;
+  severityLabel: string;
+  delivery: Delivery[];
+  read: boolean;
+  quietSuppressed: boolean;
+  link: Link;
+};
+type Activity = {
+  id: string;
+  actor: string;
+  verb: string;
+  subject: string;
+  clock: string;
+  details: { actor: string; verb: string };
+};
+type Change = { id: string; actor: string; verb: string; subject: string; at: string };
+type ReadState = { state?: string; payload?: unknown; observed_at?: string; refreshing?: boolean };
+type ViewState = { state: string; sentence: string };
+type Preference = {
+  ok: boolean;
+  exists: boolean;
+  version: number;
+  device_opt_in: boolean;
+  quiet_now?: boolean;
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+  timezone: string;
+};
+type PreferenceView = {
+  exists: boolean;
+  version: number;
+  deviceOptIn: boolean;
+  timezone: string;
+  quietHoursSet: boolean;
+  quietNow: boolean;
+};
+type PreferenceForm = {
+  device_opt_in?: boolean;
+  quiet_hours_start?: string;
+  quiet_hours_end?: string;
+  clear_quiet_hours?: boolean;
+  timezone?: string;
+};
+type PreferenceRequest = PreferenceForm & { base_version?: number };
+type Built<T> = { ok: true; args: T; message?: undefined } | { ok: false; args?: undefined; message: string };
+type NoticeRow = { id: string; read_at: string | null; quiet_suppressed?: boolean };
+type Feed = { unread_count: number; notifications: NoticeRow[]; quiet_now: boolean };
+type FixtureOptions = { seedUrl?: string; outage?: string };
+type FixtureClient = {
+  notificationFeed(options: { limit: number; after?: string }): Promise<Feed>;
+  acknowledgeNotification(options: {
+    idempotency_key: string;
+    notification_id: string;
+  }): Promise<{ deduplicated: boolean; read_at: string }>;
+  getChanges(cursor: string | null): Promise<unknown>;
+  notificationPreferences(): Promise<Preference>;
+  setNotificationPreference(request: PreferenceRequest & { idempotency_key: string }): Promise<Preference>;
+};
+type FixtureModule = { createFixtureClient(options: FixtureOptions): FixtureClient };
+type CommandFeedback = {
+  classifyCommandOutcome(input: { error: unknown }): { status: string; reason?: string; code?: string };
+};
+type NotificationModel = {
+  APP_ROUTE_PATHS: readonly string[];
+  FEED_STATES: Record<
+    "loading" | "empty" | "no_match" | "stale" | "unavailable" | "refused" | "unknown" | "partial",
+    string
+  >;
+  PREFERENCE_REFUSALS: Record<
+    "version_conflict" | "notification_preference_quiet_hours_incomplete" | "notification_preference_timezone_unknown",
+    string
+  >;
+  SEVERITIES: readonly string[];
+  SEVERITY_LABELS: Record<string, string>;
+  BASE_VERSION_REFUSAL: string;
+  DEVICE_OFF: string;
+  NO_PAGE_SENTENCE: string;
+  PREFERENCE_OPERATION_KEY: string;
+  QUIET_NOW_BANNER: string;
+  QUIET_SUPPRESSED_MARK: string;
+  TIME_REFUSAL: string;
+  acknowledgeArgs(id: string): Built<{ notification_id: string }>;
+  acknowledgeOperationKey(id: string): string;
+  activityRows(events: unknown, zone?: string): Activity[];
+  assistantRunLine(group: readonly { actor: string; verb: string }[] | undefined): string | null;
+  dayHeading(date: string, zone: string, now: Date): string;
+  foldChanges<T extends { actor: string; verb: string }>(rows: T[]): T[][];
+  groupRecords(group: readonly { subject: string }[] | undefined): string;
+  groupByDay<T extends { at: string }>(rows: T[], zone: string, now?: Date): { day: string; rows: T[] }[];
+  preferenceTimeLabel(time: string): string;
+  classifyPreferenceFailure(error: unknown): { conflict: boolean; currentVersion?: number; message: string };
+  classifyPreferenceReadFailure(error: unknown): ViewState;
+  classifyReadFailure(error: unknown): ViewState;
+  changeRows(changes: Change[], zone?: string): { clock: string }[];
+  parseChangesPage(page: unknown): { changes: Change[] };
+  parseUpdates(payload: unknown, options?: { tier: number }): { updates: { link: Link; reading: { kind: string } }[] };
+  deepLinkView(path: string | null, routes?: readonly string[]): Link;
+  deliveryPhrases(delivery: unknown): Delivery[];
+  feedState(read: ReadState, options?: { limit?: number; after?: string; unreadOnly?: boolean }): ViewState;
+  notificationCards(payload: unknown): Card[];
+  unreadCards(cards: Card[], unreadOnly: boolean): Card[];
+  preferenceState(read: ReadState): ViewState;
+  preferenceSummary(view: PreferenceView | null): string;
+  preferenceView(payload: unknown): PreferenceView | null;
+  quietNowBanner(feed: unknown, prefs: unknown): string | null;
+  setPreferenceArgs(form: PreferenceForm, view: { version: number } | null): Built<PreferenceRequest>;
+  toInputTime(value: string | null): string | null;
+  unreadLine(payload: unknown): string;
+  validFeedPayload(payload: unknown): boolean;
+  validPreferencePayload(payload: unknown): boolean;
+};
+
+function isFixtureModule(value: unknown): value is FixtureModule {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "createFixtureClient" in value &&
+    typeof value.createFixtureClient === "function"
+  );
+}
+const fixtureModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+if (!isFixtureModule(fixtureModule)) throw new Error("Missing createFixtureClient");
+const { createFixtureClient } = fixtureModule;
+
+function isCommandFeedback(value: unknown): value is CommandFeedback {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "classifyCommandOutcome" in value &&
+    typeof value.classifyCommandOutcome === "function"
+  );
+}
+const commandFeedback: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+if (!isCommandFeedback(commandFeedback)) throw new Error("Missing classifyCommandOutcome");
+const { classifyCommandOutcome } = commandFeedback;
+
+const modelFunctions: readonly (keyof NotificationModel)[] = [
+  "acknowledgeArgs",
+  "acknowledgeOperationKey",
+  "activityRows",
+  "assistantRunLine",
+  "dayHeading",
+  "foldChanges",
+  "groupRecords",
+  "groupByDay",
+  "preferenceTimeLabel",
+  "classifyPreferenceFailure",
+  "classifyPreferenceReadFailure",
+  "classifyReadFailure",
+  "changeRows",
+  "parseChangesPage",
+  "parseUpdates",
+  "deepLinkView",
+  "deliveryPhrases",
+  "feedState",
+  "notificationCards",
+  "unreadCards",
+  "preferenceState",
+  "preferenceSummary",
+  "preferenceView",
+  "quietNowBanner",
+  "setPreferenceArgs",
+  "toInputTime",
+  "unreadLine",
+  "validFeedPayload",
+  "validPreferencePayload",
+];
+const modelStrings: readonly (keyof NotificationModel)[] = [
+  "BASE_VERSION_REFUSAL",
+  "DEVICE_OFF",
+  "NO_PAGE_SENTENCE",
+  "PREFERENCE_OPERATION_KEY",
+  "QUIET_NOW_BANNER",
+  "QUIET_SUPPRESSED_MARK",
+  "TIME_REFUSAL",
+];
+function isNotificationModel(value: unknown): value is NotificationModel {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    modelFunctions.every((name) => typeof Reflect.get(value, name) === "function") &&
+    modelStrings.every((name) => typeof Reflect.get(value, name) === "string") &&
+    "APP_ROUTE_PATHS" in value &&
+    Array.isArray(value.APP_ROUTE_PATHS) &&
+    "SEVERITIES" in value &&
+    Array.isArray(value.SEVERITIES) &&
+    "FEED_STATES" in value &&
+    typeof value.FEED_STATES === "object" &&
+    value.FEED_STATES !== null &&
+    "PREFERENCE_REFUSALS" in value &&
+    typeof value.PREFERENCE_REFUSALS === "object" &&
+    value.PREFERENCE_REFUSALS !== null &&
+    "SEVERITY_LABELS" in value &&
+    typeof value.SEVERITY_LABELS === "object" &&
+    value.SEVERITY_LABELS !== null
+  );
+}
+const notificationModel: unknown = await import(import.meta.resolve("../js/notifications-model.js"));
+if (!isNotificationModel(notificationModel)) throw new Error("Missing notification model exports");
+const {
+  APP_ROUTE_PATHS,
+  BASE_VERSION_REFUSAL,
+  DEVICE_OFF,
+  FEED_STATES,
+  NO_PAGE_SENTENCE,
+  PREFERENCE_OPERATION_KEY,
+  PREFERENCE_REFUSALS,
+  QUIET_NOW_BANNER,
+  QUIET_SUPPRESSED_MARK,
+  SEVERITIES,
+  SEVERITY_LABELS,
+  TIME_REFUSAL,
+  acknowledgeArgs,
+  acknowledgeOperationKey,
+  activityRows,
+  assistantRunLine,
+  dayHeading,
+  foldChanges,
+  groupRecords,
+  groupByDay,
+  preferenceTimeLabel,
+  classifyPreferenceFailure,
+  classifyPreferenceReadFailure,
+  classifyReadFailure,
+  changeRows,
+  parseChangesPage,
+  parseUpdates,
+  deepLinkView,
+  deliveryPhrases,
+  feedState,
+  notificationCards,
+  unreadCards,
+  preferenceState,
+  preferenceSummary,
+  preferenceView,
+  quietNowBanner,
+  setPreferenceArgs,
+  toInputTime,
+  unreadLine,
+  validFeedPayload,
+  validPreferencePayload,
+} = notificationModel;
 
 const root = new URL("..", import.meta.url);
-const read = (file) => readFile(new URL(file, root), "utf8");
+const read = (file: string) => readFile(new URL(file, root), "utf8");
 
-const routes = (await import("../js/routes.js")).routeContract;
+const routes: typeof import("../js/routes.js").routeContract & { redirects?: unknown } = (
+  await import("../js/routes.js")
+).routeContract;
+const redirects = routes.redirects;
+if (typeof redirects !== "object" || redirects === null || !("/updates" in redirects)) {
+  throw new Error("Missing the Updates redirect");
+}
 
-const fixture = async (options = {}) => {
+const fixture = async (options: Omit<FixtureOptions, "seedUrl"> = {}) => {
   const seed = await read("data/board-seed.json");
-  return createFixtureClient({ seedUrl: `data:application/json;base64,${Buffer.from(seed).toString("base64")}`, ...options });
+  return createFixtureClient({
+    seedUrl: `data:application/json;base64,${Buffer.from(seed).toString("base64")}`,
+    ...options,
+  });
 };
 
 const QUIET = "11111111-1111-4111-8111-111111111101";
 const DEVICE_OPT_OUT = "11111111-1111-4111-8111-111111111102";
 const ALREADY_READ = "11111111-1111-4111-8111-111111111103";
 const DOC_CONVERSATION = "11111111-1111-4111-8111-111111111105";
-const cardFor = (payload, id) => notificationCards(payload).find((card) => card.id === id);
+const cardFor = (payload: unknown, id: string) => required(notificationCards(payload).find((card) => card.id === id));
 
 /* ------------------------------------------------------------------ clause 1 */
 
@@ -59,7 +321,6 @@ test("clause 1: the unread count is printed from the payload and never recompute
   assert.equal(unreadLine({ ok: true, unread_count: 0, notifications: [] }), "", "the title has no count at zero");
   assert.equal(unreadLine({ ok: true, unread_count: 1, notifications: [] }), "1 unread");
   assert.equal(unreadLine(null), "");
-
 });
 
 /* ------------------------------------------------------------------ clause 2 */
@@ -80,9 +341,8 @@ test("clause 2: two severity chips exist, and the page's vocabulary has no third
   // so a chip for one would be a chip no row could ever carry.
   assert.equal(Object.keys(SEVERITY_LABELS).length, 2);
   for (const word of ["info", "informational", "progress", "notice"]) {
-    assert.equal(Object.prototype.hasOwnProperty.call(SEVERITY_LABELS, word), false, `${word} is in the page vocabulary`);
+    assert.equal(Object.hasOwn(SEVERITY_LABELS, word), false, `${word} is in the page vocabulary`);
   }
-
 });
 
 /* ------------------------------------------------------------------ clause 3 */
@@ -105,11 +365,17 @@ test("clause 3: quiet-hours suppression, device opt-out and an ordinary delivery
   assert.equal(ordinary.includes(DEVICE_OFF), false);
 
   assert.deepEqual(
-    deliveryPhrases([{ channel: "in_app", state: "pending" }, { channel: "device", state: "failed" }]).map((row) => row.phrase),
+    deliveryPhrases([
+      { channel: "in_app", state: "pending" },
+      { channel: "device", state: "failed" },
+    ]).map((row) => row.phrase),
     ["in-app, waiting", "device push failed"],
   );
   // A state this page has not been taught is still a state the ledger recorded.
-  assert.equal(deliveryPhrases([{ channel: "device", state: "queued" }])[0].phrase, "Delivery status unavailable");
+  assert.equal(
+    required(deliveryPhrases([{ channel: "device", state: "queued" }])[0]).phrase,
+    "Delivery status unavailable",
+  );
 });
 
 /* ------------------------------------------------------------------ clause 4 */
@@ -135,7 +401,6 @@ test("clause 5: an unroutable deep link is text plus a sentence, and a routable 
   assert.equal(routed.sentence, null);
   assert.equal(deepLinkView("/notifications").href, "/");
   assert.equal(deepLinkView(null).path, null);
-
 });
 
 /* -------------------------------------------------------------- clause 5, B12b */
@@ -178,7 +443,7 @@ test("B12b-4: /signals/<id> has no CARR read verb by signal id, so it stays the 
   const client = await fixture();
   const feed = await client.notificationFeed({ limit: 25 });
   const signalCard = cardFor(feed, QUIET);
-  assert.match(signalCard.link.path, /^\/signals\//);
+  assert.match(required(signalCard.link.path), /^\/signals\//);
   assert.equal(signalCard.link.routed, false);
   assert.equal(signalCard.link.href, null);
   assert.equal(signalCard.link.sentence, NO_PAGE_SENTENCE);
@@ -199,7 +464,10 @@ test("clause 6: one acknowledgement, one operation key, one idempotency key, rep
   const first = await client.acknowledgeNotification({ idempotency_key: key, notification_id: QUIET });
   const replay = await client.acknowledgeNotification({ idempotency_key: key, notification_id: QUIET });
   assert.deepEqual(replay, first, "the same key did not replay the stored answer");
-  const again = await client.acknowledgeNotification({ idempotency_key: "22222222-2222-4222-8222-222222222202", notification_id: QUIET });
+  const again = await client.acknowledgeNotification({
+    idempotency_key: "22222222-2222-4222-8222-222222222202",
+    notification_id: QUIET,
+  });
   assert.equal(again.deduplicated, true);
   assert.equal(again.read_at, first.read_at, "a second acknowledgement moved the first read_at");
 });
@@ -209,9 +477,13 @@ test("clause 6: one acknowledgement, one operation key, one idempotency key, rep
 test("clause 7: a refusal leaves the row unread and is settled; a 5xx is unknown and reconciles first", async () => {
   const client = await fixture();
   await assert.rejects(
-    () => client.acknowledgeNotification({ idempotency_key: "33333333-3333-4333-8333-333333333301", notification_id: "11111111-1111-4111-8111-1111111111ff" }),
+    () =>
+      client.acknowledgeNotification({
+        idempotency_key: "33333333-3333-4333-8333-333333333301",
+        notification_id: "11111111-1111-4111-8111-1111111111ff",
+      }),
     (error) => {
-      assert.equal(error.payload.error, "notification_not_found");
+      assert.equal(failurePayload(error).error, "notification_not_found");
       const outcome = classifyCommandOutcome({ error });
       assert.equal(outcome.status, "refused");
       assert.equal(outcome.code, "notification_not_found");
@@ -222,12 +494,13 @@ test("clause 7: a refusal leaves the row unread and is settled; a 5xx is unknown
   assert.equal(after.unread_count, 5, "a refused acknowledgement moved the unread count");
   assert.equal(cardFor(after, QUIET).read, false, "a refused acknowledgement marked a row read");
 
-  const unknown = classifyCommandOutcome({ error: Object.assign(new Error("live acknowledge-notification -> HTTP 502"), { status: 502 }) });
+  const unknown = classifyCommandOutcome({
+    error: Object.assign(new Error("live acknowledge-notification -> HTTP 502"), { status: 502 }),
+  });
   assert.equal(unknown.status, "unknown");
   assert.equal(unknown.reason, "server_error");
   // The dock's unknown path re-sends the SAME frozen request; it is not a
   // blind retry, and the page hands the retained arguments back unchanged.
-
 });
 
 /* ------------------------------------------------------------------ clause 8 */
@@ -237,16 +510,19 @@ test("clause 8: acknowledging changes only read_at and unread_count — nothing 
   const before = await client.notificationFeed({ limit: 25 });
   const dealsBefore = await client.getChanges(null);
 
-  await client.acknowledgeNotification({ idempotency_key: "44444444-4444-4444-8444-444444444401", notification_id: QUIET });
+  await client.acknowledgeNotification({
+    idempotency_key: "44444444-4444-4444-8444-444444444401",
+    notification_id: QUIET,
+  });
 
   const after = await client.notificationFeed({ limit: 25 });
   assert.equal(after.unread_count, before.unread_count - 1);
   assert.equal(after.notifications.length, before.notifications.length, "a row appeared or vanished");
 
-  const strip = (rows) => rows.map(({ read_at, ...rest }) => rest);
+  const strip = (rows: NoticeRow[]) => rows.map(({ read_at, ...rest }) => rest);
   assert.deepEqual(strip(after.notifications), strip(before.notifications), "something other than read_at moved");
   for (const row of before.notifications) {
-    const now = after.notifications.find((candidate) => candidate.id === row.id);
+    const now = required(after.notifications.find((candidate) => candidate.id === row.id));
     if (row.id === QUIET) assert.ok(now.read_at, "the acknowledged row is still unread");
     else assert.equal(now.read_at, row.read_at, `${row.id} changed its read state`);
   }
@@ -289,7 +565,9 @@ test("clause 9: each of the eight UX20 states renders its own evidence", async (
   assert.equal(feedState(refused).sentence, FEED_STATES.refused);
   assert.equal(classifyReadFailure(Object.assign(new Error("x"), { status: 401 })).state, "refused");
   // 7 unknown — the shaper's own refusal
-  const unknown = classifyReadFailure(Object.assign(new Error("x"), { payload: { error: "notification_feed_unavailable" } }));
+  const unknown = classifyReadFailure(
+    Object.assign(new Error("x"), { payload: { error: "notification_feed_unavailable" } }),
+  );
   assert.equal(unknown.state, "unknown");
   assert.equal(feedState(unknown).sentence, FEED_STATES.unknown);
   // 8 partial — the list is capped while the count is larger
@@ -306,36 +584,43 @@ test("clause 9: each of the eight UX20 states renders its own evidence", async (
   await assert.rejects(() => down.notificationFeed({ limit: 25 }), /fixture outage/);
 
   // The server's own words never reach the page: only a status and a code do.
-
 });
 
 /* ----------------------------------------------------------------- clause 10 */
 
 test("the notifications model and App agree on routes", () => {
-  assert.equal(routes.redirects["/updates"], "/");
+  assert.equal(redirects["/updates"], "/");
   // The model's route list is served to a browser with no build step, so it is
   // a COPY of the contract. This is what stops the copy drifting from it.
-  assert.deepEqual([...APP_ROUTE_PATHS], Object.keys(routes.routes), "the model's route list has drifted from the contract");
+  assert.deepEqual(
+    [...APP_ROUTE_PATHS],
+    Object.keys(routes.routes),
+    "the model's route list has drifted from the contract",
+  );
 });
 
 /* -------------------------------------------------------------- the shared shell */
 
 test("the page is the shared shell, the activity panel is its own thing, and 44px holds at 360px", async () => {
-
   // An event is not a notification, and the two are never merged.
 
   const rows = activityRows([
-    { actor: "joe", verb: "set-next-step", subject_type: "deal", subject_id: "d14", recorded_at: "2026-01-14T14:20:00.000Z" },
+    {
+      actor: "joe",
+      verb: "set-next-step",
+      subject_type: "deal",
+      subject_id: "d14",
+      recorded_at: "2026-01-14T14:20:00.000Z",
+    },
     { actor: null, verb: "add-deal-note", subject_id: "d05", recorded_at: "not a time" },
     { verb: "" },
   ]);
   assert.equal(rows.length, 2);
-  assert.equal(rows[0].actor, "Unattributed", "the newest event is not first");
-  assert.equal(rows[1].clock, "8:20 AM");
-  assert.equal(rows[1].subject, "Deal");
+  assert.equal(required(rows[0]).actor, "Unattributed", "the newest event is not first");
+  assert.equal(required(rows[1]).clock, "8:20 AM");
+  assert.equal(required(rows[1]).subject, "Deal");
 
   // Mobile first: one column, a full-width target, and the 44px floor.
-
 });
 
 /* ======================================================================== */
@@ -344,13 +629,13 @@ test("the page is the shared shell, the activity panel is its own thing, and 44p
 /* Synthetic contract examples for the two READ payloads.                   */
 /* ======================================================================== */
 
-const syntheticExamples = JSON.parse(await read("test/fixtures/notification-preferences-synthetic.json"));
-const examplePayload = (verb) => syntheticExamples.captures.find((entry) => entry.verb === verb).payload;
+const examplePayload = (verb: string) =>
+  required(syntheticExamples.captures.find((entry) => entry.verb === verb)).payload;
 
 /** A window that certainly covers this instant, in UTC, without a wrap gap. */
 function windowCoveringNow() {
   const now = new Date();
-  const pad = (value) => String(value).padStart(2, "0");
+  const pad = (value: number) => String(value).padStart(2, "0");
   const start = `${pad((now.getUTCHours() + 23) % 24)}:${pad(now.getUTCMinutes())}`;
   const end = `${pad((now.getUTCHours() + 1) % 24)}:${pad(now.getUTCMinutes())}`;
   return { start, end };
@@ -369,14 +654,13 @@ test("B12-1 defaults panel: with no row the page prints the record layer's docum
   assert.equal(prefs.timezone, "UTC");
   assert.equal(prefs.version, 1);
 
-  const model = preferenceView(prefs);
+  const model = required(preferenceView(prefs));
   assert.equal(model.quietHoursSet, false);
   assert.equal(model.version, 1);
   assert.equal(preferenceSummary(model), "No quiet hours set · device push off");
   assert.equal(preferenceSummary(null), "");
   assert.equal(preferenceState({ state: "read", payload: prefs }).state, "ready");
   assert.equal(preferenceState({ state: "pending" }).state, "loading");
-
 });
 
 /* ------------------------------------------------------------- behaviour 2 */
@@ -390,8 +674,10 @@ test("B12-2 save with CAS: base_version comes from the last READ, and a save mov
   );
   assert.equal(built.ok, true);
   assert.deepEqual(built.args, {
-    base_version: 1, device_opt_in: true,
-    quiet_hours_start: "22:00", quiet_hours_end: "06:00",
+    base_version: 1,
+    device_opt_in: true,
+    quiet_hours_start: "22:00",
+    quiet_hours_end: "06:00",
   });
 
   const saved = await client.setNotificationPreference({ idempotency_key: "b12-save-1", ...built.args });
@@ -409,7 +695,6 @@ test("B12-2 save with CAS: base_version comes from the last READ, and a save mov
   // There is no place a version could be invented: without a read there is none.
   assert.equal(setPreferenceArgs({ device_opt_in: true }, null).ok, false);
   assert.equal(setPreferenceArgs({ device_opt_in: true }, null).message, BASE_VERSION_REFUSAL);
-
 });
 
 /* ------------------------------------------------------------- behaviour 3 */
@@ -418,7 +703,9 @@ test("B12-3 version_conflict: a stale base_version is refused with the current v
   const client = await fixture();
   const first = await client.notificationPreferences();
   await client.setNotificationPreference({
-    idempotency_key: "b12-conflict-a", base_version: first.version, device_opt_in: true,
+    idempotency_key: "b12-conflict-a",
+    base_version: first.version,
+    device_opt_in: true,
   });
 
   // The page still holds version 1. The record layer holds 2.
@@ -426,8 +713,12 @@ test("B12-3 version_conflict: a stale base_version is refused with the current v
   await assert.rejects(
     () => client.setNotificationPreference({ idempotency_key: "b12-conflict-b", ...stale.args }),
     (error) => {
-      assert.equal(error.payload.error, "version_conflict");
-      assert.equal(error.payload.current_version, 2, "the refusal must name the version the store holds");
+      assert.equal(failurePayload(error).error, "version_conflict");
+      assert.equal(
+        Reflect.get(failurePayload(error), "current_version"),
+        2,
+        "the refusal must name the version the store holds",
+      );
       const refusal = classifyPreferenceFailure(error);
       assert.equal(refusal.conflict, true);
       assert.equal(refusal.currentVersion, 2);
@@ -444,7 +735,6 @@ test("B12-3 version_conflict: a stale base_version is refused with the current v
   const after = await client.notificationPreferences();
   assert.equal(after.version, 2);
   assert.equal(after.device_opt_in, true, "the refused save must not have applied");
-
 });
 
 /* ------------------------------------------------------------- behaviour 4 */
@@ -463,7 +753,7 @@ test("B12-4 the half pair is refused BY NAME by the record layer, and the page r
   await assert.rejects(
     () => client.setNotificationPreference({ idempotency_key: "b12-half", ...built.args }),
     (error) => {
-      assert.equal(error.payload.error, "notification_preference_quiet_hours_incomplete");
+      assert.equal(failurePayload(error).error, "notification_preference_quiet_hours_incomplete");
       assert.equal(
         classifyPreferenceFailure(error).message,
         PREFERENCE_REFUSALS.notification_preference_quiet_hours_incomplete,
@@ -475,22 +765,33 @@ test("B12-4 the half pair is refused BY NAME by the record layer, and the page r
 
   // The other two named refusals the store can issue reach a sentence too.
   await assert.rejects(
-    () => client.setNotificationPreference({
-      idempotency_key: "b12-tz", base_version: 1, quiet_hours_start: "22:00",
-      quiet_hours_end: "06:00", timezone: "Nowhere/Invented",
-    }),
+    () =>
+      client.setNotificationPreference({
+        idempotency_key: "b12-tz",
+        base_version: 1,
+        quiet_hours_start: "22:00",
+        quiet_hours_end: "06:00",
+        timezone: "Nowhere/Invented",
+      }),
     (error) => {
-      assert.equal(error.payload.error, "notification_preference_timezone_unknown");
-      assert.equal(classifyPreferenceFailure(error).message, PREFERENCE_REFUSALS.notification_preference_timezone_unknown);
+      assert.equal(failurePayload(error).error, "notification_preference_timezone_unknown");
+      assert.equal(
+        classifyPreferenceFailure(error).message,
+        PREFERENCE_REFUSALS.notification_preference_timezone_unknown,
+      );
       return true;
     },
   );
   await assert.rejects(
-    () => client.setNotificationPreference({
-      idempotency_key: "b12-both", base_version: 1, clear_quiet_hours: true, quiet_hours_start: "22:00",
-    }),
+    () =>
+      client.setNotificationPreference({
+        idempotency_key: "b12-both",
+        base_version: 1,
+        clear_quiet_hours: true,
+        quiet_hours_start: "22:00",
+      }),
     (error) => {
-      assert.equal(error.payload.error, "notification_preference_quiet_hours_conflicting_request");
+      assert.equal(failurePayload(error).error, "notification_preference_quiet_hours_conflicting_request");
       return true;
     },
   );
@@ -508,8 +809,12 @@ test("B12-5 clear: clearing sends clear_quiet_hours alone, nulls both times, and
   const client = await fixture();
   const start = await client.notificationPreferences();
   await client.setNotificationPreference({
-    idempotency_key: "b12-clear-set", base_version: start.version, device_opt_in: true,
-    quiet_hours_start: "22:00", quiet_hours_end: "06:00", timezone: "America/Chicago",
+    idempotency_key: "b12-clear-set",
+    base_version: start.version,
+    device_opt_in: true,
+    quiet_hours_start: "22:00",
+    quiet_hours_end: "06:00",
+    timezone: "America/Chicago",
   });
   const set = await client.notificationPreferences();
   assert.equal(set.quiet_hours_start, "22:00");
@@ -526,8 +831,7 @@ test("B12-5 clear: clearing sends clear_quiet_hours alone, nulls both times, and
   assert.equal(cleared.version, 3);
   assert.equal(cleared.device_opt_in, true, "clearing quiet hours must not touch the device opt-in");
   assert.equal(cleared.timezone, "America/Chicago", "clearing quiet hours must not touch the timezone");
-  assert.equal(preferenceView(cleared).quietHoursSet, false);
-
+  assert.equal(required(preferenceView(cleared)).quietHoursSet, false);
 });
 
 /* ------------------------------------------------------------- behaviour 6 */
@@ -549,21 +853,29 @@ test("B12-6 quiet_suppressed is a MARKER on the row, printed from the producer's
   const prefs = await client.notificationPreferences();
   const { start, end } = windowCoveringNow();
   await client.setNotificationPreference({
-    idempotency_key: "b12-quiet-window", base_version: prefs.version,
-    quiet_hours_start: start, quiet_hours_end: end, timezone: "UTC",
+    idempotency_key: "b12-quiet-window",
+    base_version: prefs.version,
+    quiet_hours_start: start,
+    quiet_hours_end: end,
+    timezone: "UTC",
   });
   const during = await client.notificationFeed({ limit: 25 });
   assert.equal(during.quiet_now, true);
   assert.equal(during.notifications.length, rows, "a suppressed row must be marked, never hidden");
-  assert.equal(during.notifications.every((row) => row.quiet_suppressed === true), true);
-  assert.equal(notificationCards(during).every((card) => card.quietSuppressed === true), true);
+  assert.equal(
+    during.notifications.every((row) => row.quiet_suppressed === true),
+    true,
+  );
+  assert.equal(
+    notificationCards(during).every((card) => card.quietSuppressed === true),
+    true,
+  );
 
   // The page prints the producer's field and holds no rule of its own.
   // The marker is drawn WHEN the producer's field is true and not otherwise:
   // the exact ternary, so a negated condition is a failure and not a pass.
 
   assert.match(QUIET_SUPPRESSED_MARK, /held by your quiet hours/);
-
 });
 
 /* ------------------------------------------------------------- behaviour 7 */
@@ -580,14 +892,16 @@ test("B12-7 the quiet_now banner is shown when EITHER door says so, and is hidde
   const prefs = await client.notificationPreferences();
   const { start, end } = windowCoveringNow();
   await client.setNotificationPreference({
-    idempotency_key: "b12-banner", base_version: prefs.version,
-    quiet_hours_start: start, quiet_hours_end: end, timezone: "UTC",
+    idempotency_key: "b12-banner",
+    base_version: prefs.version,
+    quiet_hours_start: start,
+    quiet_hours_end: end,
+    timezone: "UTC",
   });
   const feed = await client.notificationFeed({ limit: 25 });
   const now = await client.notificationPreferences();
   assert.equal(now.quiet_now, true, "the preference read must answer quiet_now too");
   assert.equal(quietNowBanner(feed, now), QUIET_NOW_BANNER);
-
 });
 
 /* ------------------------------------------------------------- behaviour 8 */
@@ -597,7 +911,7 @@ test("B12-8 both validators accept the synthetic contract examples, field for fi
 
   const prefs = examplePayload("read-notification-preferences");
   assert.equal(validPreferencePayload(prefs), true);
-  const model = preferenceView(prefs);
+  const model = required(preferenceView(prefs));
   assert.equal(model.exists, true);
   assert.equal(model.version, 3);
   assert.equal(model.timezone, "UTC");
@@ -631,23 +945,24 @@ test("B12-8 both validators accept the synthetic contract examples, field for fi
   // `quiet_now` is absent from the SET answer, so it can never be required.
   const { quiet_now, ...setShape } = prefs;
   assert.equal(validPreferencePayload({ ...setShape, deduplicated: false }), true);
-  assert.equal(preferenceView({ ...setShape, deduplicated: false }).quietNow, false);
+  assert.equal(required(preferenceView({ ...setShape, deduplicated: false })).quietNow, false);
 
   // A read that did not answer is one of the named states, from STATUS and CODE
   // alone — the server's own prose never crosses into a sentence.
   assert.equal(classifyPreferenceReadFailure({ status: 403 }).state, "refused");
   assert.equal(classifyPreferenceReadFailure({ status: 502 }).state, "unavailable");
-  assert.equal(classifyPreferenceReadFailure({ payload: { error: "notification_preferences_unavailable" } }).state, "unknown");
+  assert.equal(
+    classifyPreferenceReadFailure({ payload: { error: "notification_preferences_unavailable" } }).state,
+    "unknown",
+  );
   assert.equal(classifyPreferenceReadFailure({}).state, "unknown");
 });
 
 /* ------------------------------------------------------------- behaviour 9 */
 
 test("notification preferences keep one operation key", async () => {
-
   // One operation key for the whole form: two saves are the same operation.
   assert.equal(PREFERENCE_OPERATION_KEY, "notifications:preference");
-
 });
 
 /* ------------------------------------------------------------ behaviour 10 */
@@ -676,14 +991,18 @@ test("B12-10 reconcile-then-retry: a dispatched save keeps its VERB, so a later 
   // 4. The two payloads are disjoint, which is why the wrong verb is not a
   //    harmless no-op: a preference request carries no `notification_id`, and
   //    the live verb's UUID guard refuses it as `notification_not_found`.
-  assert.deepEqual(Object.keys(acknowledgeArgs(QUIET).args), ["notification_id"]);
-  const preferenceArgs = setPreferenceArgs(
-    { device_opt_in: true, quiet_hours_start: "22:00", quiet_hours_end: "06:00" },
-    { version: 3 },
-  ).args;
+  assert.deepEqual(Object.keys(required(acknowledgeArgs(QUIET).args)), ["notification_id"]);
+  const preferenceArgs = required(
+    setPreferenceArgs({ device_opt_in: true, quiet_hours_start: "22:00", quiet_hours_end: "06:00" }, { version: 3 })
+      .args,
+  );
   assert.equal("notification_id" in preferenceArgs, false, "a preference save carries no notification id");
-  assert.deepEqual(Object.keys(preferenceArgs).sort(),
-    ["base_version", "device_opt_in", "quiet_hours_end", "quiet_hours_start"]);
+  assert.deepEqual(Object.keys(preferenceArgs).sort(), [
+    "base_version",
+    "device_opt_in",
+    "quiet_hours_end",
+    "quiet_hours_start",
+  ]);
 });
 
 /* ------------------------------------------ review round 1, findings F2/F3 */
@@ -694,7 +1013,9 @@ test("B12-11 a version conflict reports unsaved changes while retaining version 
   const client = await fixture();
   const first = await client.notificationPreferences();
   await client.setNotificationPreference({
-    idempotency_key: "b12-11-a", base_version: first.version, device_opt_in: true,
+    idempotency_key: "b12-11-a",
+    base_version: first.version,
+    device_opt_in: true,
   });
   await assert.rejects(
     () => client.setNotificationPreference({ idempotency_key: "b12-11-b", base_version: first.version }),
@@ -708,20 +1029,24 @@ test("B12-11 a version conflict reports unsaved changes while retaining version 
 
   // F2: the discard is stated rather than silent. The typed values are NOT
   // preserved across the re-read, on purpose — see the comment on the constant.
-  assert.match(PREFERENCE_REFUSALS.version_conflict,
-    /Your changes were not saved/);
-
+  assert.match(PREFERENCE_REFUSALS.version_conflict, /Your changes were not saved/);
 });
 
 test("Updates house grammar: preference summaries use AM/PM", () => {
-  const model = preferenceView({ ok: true, exists: true, version: 7, device_opt_in: true,
-    quiet_hours_start: "22:00:00", quiet_hours_end: "07:30:00", timezone: "UTC" });
+  const model = preferenceView({
+    ok: true,
+    exists: true,
+    version: 7,
+    device_opt_in: true,
+    quiet_hours_start: "22:00:00",
+    quiet_hours_end: "07:30:00",
+    timezone: "UTC",
+  });
   assert.equal(preferenceSummary(model), "Quiet hours 10:00 PM to 7:30 AM · device push on");
   {
-
     const args = setPreferenceArgs({ quiet_hours_start: "10:00 PM", quiet_hours_end: "7:30 AM" }, model);
-    assert.equal(args.args.quiet_hours_start, "22:00");
-    assert.equal(args.args.quiet_hours_end, "07:30");
+    assert.equal(required(args.args).quiet_hours_start, "22:00");
+    assert.equal(required(args.args).quiet_hours_end, "07:30");
     assert.equal(toInputTime("12:00 AM"), "00:00");
     assert.equal(toInputTime("12:00 PM"), "12:00");
     assert.equal(toInputTime("13:00 PM"), null);
@@ -737,119 +1062,247 @@ test("Updates house grammar: preference summaries use AM/PM", () => {
 
 test("Updates activity labels come from the app's single actor and change-action homes", () => {
   const rows = activityRows([
-    { actor: "dell", verb: "patch-deal-field", field: "phase", subject_type: "deal", subject_id: "d14", recorded_at: "2026-01-14T14:20:00Z" },
-    { actor: "claude", verb: "add-deal-note", field: "note", subject_type: "deal", subject_id: "d15", recorded_at: "2026-01-14T14:21:00Z" },
-    { actor: "a1b2c3d4-0000-4000-8000-000000000000", verb: "set-next-step", subject_type: "lead", subject_id: "l1", recorded_at: "2026-01-14T14:22:00Z" },
+    {
+      actor: "dell",
+      verb: "patch-deal-field",
+      field: "phase",
+      subject_type: "deal",
+      subject_id: "d14",
+      recorded_at: "2026-01-14T14:20:00Z",
+    },
+    {
+      actor: "claude",
+      verb: "add-deal-note",
+      field: "note",
+      subject_type: "deal",
+      subject_id: "d15",
+      recorded_at: "2026-01-14T14:21:00Z",
+    },
+    {
+      actor: "a1b2c3d4-0000-4000-8000-000000000000",
+      verb: "set-next-step",
+      subject_type: "lead",
+      subject_id: "l1",
+      recorded_at: "2026-01-14T14:22:00Z",
+    },
   ]);
-  assert.deepEqual(rows.map((row) => `${row.actor} · ${row.verb} · ${row.subject}`), [
-    "Recorded actor · Set next step · Lead", "Claude · Note added · Deal", "Dell · Phase · Deal",
-  ]);
-  assert.equal(rows[0].details.actor, "a1b2c3d4-0000-4000-8000-000000000000");
-  assert.equal(rows[0].details.verb, "set-next-step");
-
+  assert.deepEqual(
+    rows.map((row) => `${row.actor} · ${row.verb} · ${row.subject}`),
+    ["Recorded actor · Set next step · Lead", "Claude · Note added · Deal", "Dell · Phase · Deal"],
+  );
+  assert.equal(required(rows[0]).details.actor, "a1b2c3d4-0000-4000-8000-000000000000");
+  assert.equal(required(rows[0]).details.verb, "set-next-step");
 });
 
-test('device delivery evidence distinguishes absence from unavailable without losing readable rows', async () => {
+test("device delivery evidence distinguishes absence from unavailable without losing readable rows", async () => {
   const feed = await (await fixture()).notificationFeed({ limit: 25 });
-  const source = feed.notifications.find(row => row.id === ALREADY_READ);
-  for (const delivery of [null, undefined, {}, 'unknown', [null], [{}], [{ channel: 'device', state: null }], [{ channel: 'device' }], [{ channel: 'device', state: 1 }], [{ channel: 'device', state: {} }], [{ channel: 'device', state: [] }], [{ channel: 'device', state: 'queued' }], [{ channel: 'other', state: 'delivered' }]]) {
-    const card = notificationCards({ ...feed, notifications: [{ ...source, delivery, quiet_suppressed: true }] })[0];
-    assert.ok(card.delivery.some(row => row.phrase === 'Delivery status unavailable'), JSON.stringify(delivery));
-    assert.ok(!card.delivery.some(row => row.phrase === DEVICE_OFF), JSON.stringify(delivery));
+  const source = required(feed.notifications.find((row) => row.id === ALREADY_READ));
+  for (const delivery of [
+    null,
+    undefined,
+    {},
+    "unknown",
+    [null],
+    [{}],
+    [{ channel: "device", state: null }],
+    [{ channel: "device" }],
+    [{ channel: "device", state: 1 }],
+    [{ channel: "device", state: {} }],
+    [{ channel: "device", state: [] }],
+    [{ channel: "device", state: "queued" }],
+    [{ channel: "other", state: "delivered" }],
+  ]) {
+    const card = required(
+      notificationCards({ ...feed, notifications: [{ ...source, delivery, quiet_suppressed: true }] })[0],
+    );
+    assert.ok(
+      card.delivery.some((row) => row.phrase === "Delivery status unavailable"),
+      JSON.stringify(delivery),
+    );
+    assert.ok(!card.delivery.some((row) => row.phrase === DEVICE_OFF), JSON.stringify(delivery));
     assert.equal(card.id, source.id);
     assert.equal(card.read, true);
     assert.equal(card.quietSuppressed, true);
     assert.deepEqual(acknowledgeArgs(card.id).args, { notification_id: source.id });
   }
-  for (const delivery of [[], [{ channel: 'in_app', state: 'delivered' }]]) {
-    assert.ok(deliveryPhrases(delivery).some(row => row.phrase === DEVICE_OFF));
+  for (const delivery of [[], [{ channel: "in_app", state: "delivered" }]]) {
+    assert.ok(deliveryPhrases(delivery).some((row) => row.phrase === DEVICE_OFF));
   }
-  const readable = { channel: 'in_app', state: 'delivered', phrase: 'delivered' };
-  assert.deepEqual(deliveryPhrases([{ channel: 'in_app', state: 'delivered' }, { channel: 'device', state: null }])[0], readable);
-  assert.ok(!deliveryPhrases([{ channel: 'in_app', state: 'future' }]).some(row => row.phrase === DEVICE_OFF));
-  assert.equal(deliveryPhrases([{ channel: 'device', state: 'constructor' }])[0].phrase, 'Delivery status unavailable');
+  const readable = { channel: "in_app", state: "delivered", phrase: "delivered" };
+  assert.deepEqual(
+    deliveryPhrases([
+      { channel: "in_app", state: "delivered" },
+      { channel: "device", state: null },
+    ])[0],
+    readable,
+  );
+  assert.ok(!deliveryPhrases([{ channel: "in_app", state: "future" }]).some((row) => row.phrase === DEVICE_OFF));
+  assert.equal(
+    required(deliveryPhrases([{ channel: "device", state: "constructor" }])[0]).phrase,
+    "Delivery status unavailable",
+  );
 });
 
-test('Updates folds a run of one actor making one change, and keys old events by their id', () => {
-  const row = (id, actor, verb) => ({ id, actor, verb });
-  const groups = foldChanges([row('a', 'Joe', 'added a note'), row('b', 'Joe', 'added a note'), row('c', 'Dell', 'added a note'), row('d', 'Joe', 'added a note')]);
-  assert.deepEqual(groups.map(group => group.map(one => one.id)), [['a', 'b'], ['c'], ['d']]);
-  const events = [{ id: 'e1', actor: 'joe', verb: 'set-next-step', recorded_at: '2026-01-14T14:20:00Z' }, { id: 'e2', actor: 'joe', verb: 'add-deal-note', recorded_at: '2026-01-14T14:21:00Z' }];
-  assert.deepEqual(activityRows(events).map(one => one.id), ['e2', 'e1']);
+test("Updates folds a run of one actor making one change, and keys old events by their id", () => {
+  const row = (id: string, actor: string, verb: string) => ({ id, actor, verb });
+  const groups = foldChanges([
+    row("a", "Joe", "added a note"),
+    row("b", "Joe", "added a note"),
+    row("c", "Dell", "added a note"),
+    row("d", "Joe", "added a note"),
+  ]);
+  assert.deepEqual(
+    groups.map((group) => group.map((one) => one.id)),
+    [["a", "b"], ["c"], ["d"]],
+  );
+  const events = [
+    { id: "e1", actor: "joe", verb: "set-next-step", recorded_at: "2026-01-14T14:20:00Z" },
+    { id: "e2", actor: "joe", verb: "add-deal-note", recorded_at: "2026-01-14T14:21:00Z" },
+  ];
+  assert.deepEqual(
+    activityRows(events).map((one) => one.id),
+    ["e2", "e1"],
+  );
 });
 
-test('a run of the assistant\'s work folds into one line that counts each kind', () => {
-  const change = (id, who, job, what, record) => ({ id, who, job, what, record,
-    changed_at: '2026-01-15T18:30:00Z', open_url: '/deals?deal=example' });
-  const { changes } = parseChangesPage({ next_before: null, changes: [
-    change('1', null, 'agent', 'added a next step: Call the clinic', 'Example Dental'),
-    change('2', null, 'agent', 'moved the deal to LOI', 'Example Vision'),
-    change('3', null, 'agent', 'added a next step: Send the tour list', 'Example Dental'),
-    change('4', 'joe', null, 'added a next step: Call back', 'Example Dental'),
-    change('5', null, 'agent', 'renamed the deal to Example Ortho', 'Example Ortho'),
-  ] });
+test("a run of the assistant's work folds into one line that counts each kind", () => {
+  const change = (id: string, who: string | null, job: string | null, what: string, record: string) => ({
+    id,
+    who,
+    job,
+    what,
+    record,
+    changed_at: "2026-01-15T18:30:00Z",
+    open_url: "/deals?deal=example",
+  });
+  const { changes } = parseChangesPage({
+    next_before: null,
+    changes: [
+      change("1", null, "agent", "added a next step: Call the clinic", "Example Dental"),
+      change("2", null, "agent", "moved the deal to LOI", "Example Vision"),
+      change("3", null, "agent", "added a next step: Send the tour list", "Example Dental"),
+      change("4", "joe", null, "added a next step: Call back", "Example Dental"),
+      change("5", null, "agent", "renamed the deal to Example Ortho", "Example Ortho"),
+    ],
+  });
   const groups = foldChanges(changes);
-  assert.deepEqual(groups.map(group => group.map(row => row.id)), [['1', '2', '3'], ['4'], ['5']],
-    "Joe's row splits the assistant's work, and the assistant's last change stands alone");
-  assert.equal(assistantRunLine(groups[0]), 'The assistant added 2 next steps and moved 1 deal');
-  assert.equal(groupRecords(groups[0]), 'Example Dental and Example Vision');
+  assert.deepEqual(
+    groups.map((group) => group.map((row) => row.id)),
+    [["1", "2", "3"], ["4"], ["5"]],
+    "Joe's row splits the assistant's work, and the assistant's last change stands alone",
+  );
+  assert.equal(assistantRunLine(groups[0]), "The assistant added 2 next steps and moved 1 deal");
+  assert.equal(groupRecords(groups[0]), "Example Dental and Example Vision");
   assert.equal(assistantRunLine(groups[1]), null, "a partner's row is never an assistant run");
-  assert.equal(assistantRunLine(groups[2]), null, 'one assistant row stays a normal row');
+  assert.equal(assistantRunLine(groups[2]), null, "one assistant row stays a normal row");
 });
 
-test('an assistant run names unfamiliar changes plainly and shortens a long record list', () => {
-  const rows = ['finished the next step: Call', 'set the market to Austin', 'added a note', 'cleared the market']
-    .map((verb, n) => ({ id: String(n), actor: 'Written by the assistant', verb, subject: `Clinic ${n + 1}` }));
-  assert.equal(assistantRunLine(rows), 'The assistant finished 1 next step, made 2 changes, and added 1 note');
-  assert.equal(groupRecords(rows), 'Clinic 1, Clinic 2, and 2 more');
+test("an assistant run names unfamiliar changes plainly and shortens a long record list", () => {
+  const rows = ["finished the next step: Call", "set the market to Austin", "added a note", "cleared the market"].map(
+    (verb, n) => ({ id: String(n), actor: "Written by the assistant", verb, subject: `Clinic ${n + 1}` }),
+  );
+  assert.equal(assistantRunLine(rows), "The assistant finished 1 next step, made 2 changes, and added 1 note");
+  assert.equal(groupRecords(rows), "Clinic 1, Clinic 2, and 2 more");
 });
 
-test('an Updates change names a job plainly and a partner by first name', () => {
-  const row = { id: '1', who: null, job: 'agent', what: 'moved the deal to LOI', record: 'Example Deal',
-    changed_at: '2026-01-15T18:30:00Z', open_url: '/deals?deal=example' };
-  const { changes } = parseChangesPage({ changes: [row, { ...row, id: '2', who: 'Alex Example', job: null },
-    { ...row, id: '3', job: 'call_capture' }, { ...row, id: '4', who: 'joe', job: null }], next_before: null });
-  assert.deepEqual(changes.map(change => change.actor), ['Written by the assistant', 'Alex Example', 'Automatically', 'Joe']);
-  assert.equal(activityRows([{ actor: 'agent', verb: 'add-deal-note', recorded_at: '2026-01-15T18:30:00Z' }])[0].actor,
-    'Written by the assistant');
+test("an Updates change names a job plainly and a partner by first name", () => {
+  const row = {
+    id: "1",
+    who: null,
+    job: "agent",
+    what: "moved the deal to LOI",
+    record: "Example Deal",
+    changed_at: "2026-01-15T18:30:00Z",
+    open_url: "/deals?deal=example",
+  };
+  const { changes } = parseChangesPage({
+    changes: [
+      row,
+      { ...row, id: "2", who: "Alex Example", job: null },
+      { ...row, id: "3", job: "call_capture" },
+      { ...row, id: "4", who: "joe", job: null },
+    ],
+    next_before: null,
+  });
+  assert.deepEqual(
+    changes.map((change) => change.actor),
+    ["Written by the assistant", "Alex Example", "Automatically", "Joe"],
+  );
+  assert.equal(
+    required(activityRows([{ actor: "agent", verb: "add-deal-note", recorded_at: "2026-01-15T18:30:00Z" }])[0]).actor,
+    "Written by the assistant",
+  );
 });
 
-test('update times name only a zone other than Central', () => {
-  const row = { id: '1', who: 'Partner', what: 'Updated', record: 'Example Deal',
-    changed_at: '2026-01-15T18:30:00Z', open_url: '/deals?deal=example' };
+test("update times name only a zone other than Central", () => {
+  const row = {
+    id: "1",
+    who: "Partner",
+    what: "Updated",
+    record: "Example Deal",
+    changed_at: "2026-01-15T18:30:00Z",
+    open_url: "/deals?deal=example",
+  };
   const { changes } = parseChangesPage({ changes: [row], next_before: null });
-  assert.equal(changeRows(changes)[0].clock, '12:30 PM');
-  assert.equal(changeRows(changes, 'America/New_York')[0].clock, '1:30 PM EST');
+  assert.equal(required(changeRows(changes)[0]).clock, "12:30 PM");
+  assert.equal(required(changeRows(changes, "America/New_York")[0]).clock, "1:30 PM EST");
 });
 
-test('a day heading follows the calendar day in the partner\'s zone', () => {
-  const day = (value, now, zone = 'America/Chicago') => dayHeading(value, zone, new Date(now));
-  const wednesdayNoon = '2026-11-25T18:00:00Z';
-  assert.equal(day('2026-11-25T06:00:00Z', wednesdayNoon), 'Today', 'midnight Central starts today');
-  assert.equal(day('2026-11-25T05:59:00Z', wednesdayNoon), 'Yesterday', 'a minute before midnight Central is yesterday');
-  assert.equal(day('2026-11-25T04:00:00Z', '2026-11-25T05:30:00Z'), 'Today', 'late evening Central is still today after UTC midnight');
-  assert.equal(day('2026-11-19T18:00:00Z', wednesdayNoon), 'Thursday', 'six days ago is its weekday');
-  assert.equal(day('2026-11-18T18:00:00Z', wednesdayNoon), 'Nov 18', 'seven days ago is its date');
-  assert.equal(day('2026-10-31T18:00:00Z', '2026-11-02T18:00:00Z'), 'Saturday', 'the clock change does not shift a day');
-  assert.equal(day('2025-11-25T18:00:00Z', wednesdayNoon), 'Nov 25, 2025', 'a prior year names the year');
+test("a day heading follows the calendar day in the partner's zone", () => {
+  const day = (value: string, now: string, zone = "America/Chicago") => dayHeading(value, zone, new Date(now));
+  const wednesdayNoon = "2026-11-25T18:00:00Z";
+  assert.equal(day("2026-11-25T06:00:00Z", wednesdayNoon), "Today", "midnight Central starts today");
+  assert.equal(
+    day("2026-11-25T05:59:00Z", wednesdayNoon),
+    "Yesterday",
+    "a minute before midnight Central is yesterday",
+  );
+  assert.equal(
+    day("2026-11-25T04:00:00Z", "2026-11-25T05:30:00Z"),
+    "Today",
+    "late evening Central is still today after UTC midnight",
+  );
+  assert.equal(day("2026-11-19T18:00:00Z", wednesdayNoon), "Thursday", "six days ago is its weekday");
+  assert.equal(day("2026-11-18T18:00:00Z", wednesdayNoon), "Nov 18", "seven days ago is its date");
+  assert.equal(
+    day("2026-10-31T18:00:00Z", "2026-11-02T18:00:00Z"),
+    "Saturday",
+    "the clock change does not shift a day",
+  );
+  assert.equal(day("2025-11-25T18:00:00Z", wednesdayNoon), "Nov 25, 2025", "a prior year names the year");
 
-  const newYearNoon = '2027-01-01T18:00:00Z';
-  assert.equal(day('2026-12-31T18:00:00Z', newYearNoon), 'Yesterday', 'Dec 31 is yesterday on Jan 1');
-  assert.equal(day('2026-12-26T18:00:00Z', newYearNoon), 'Saturday', 'last week reads as a weekday across the year');
-  assert.equal(day('2026-12-25T18:00:00Z', newYearNoon), 'Dec 25, 2026', 'last year\'s date names its year');
+  const newYearNoon = "2027-01-01T18:00:00Z";
+  assert.equal(day("2026-12-31T18:00:00Z", newYearNoon), "Yesterday", "Dec 31 is yesterday on Jan 1");
+  assert.equal(day("2026-12-26T18:00:00Z", newYearNoon), "Saturday", "last week reads as a weekday across the year");
+  assert.equal(day("2026-12-25T18:00:00Z", newYearNoon), "Dec 25, 2026", "last year's date names its year");
 
-  assert.equal(day('2026-11-25T10:00:00Z', wednesdayNoon), 'Today', 'Central');
-  assert.equal(day('2026-11-25T10:00:00Z', wednesdayNoon, 'Pacific/Auckland'), 'Yesterday', 'Auckland is already on Nov 26');
-  assert.equal(day('not a date', wednesdayNoon), 'Date not recorded');
+  assert.equal(day("2026-11-25T10:00:00Z", wednesdayNoon), "Today", "Central");
+  assert.equal(
+    day("2026-11-25T10:00:00Z", wednesdayNoon, "Pacific/Auckland"),
+    "Yesterday",
+    "Auckland is already on Nov 26",
+  );
+  assert.equal(day("not a date", wednesdayNoon), "Date not recorded");
 });
 
-test('rows group into runs that share a Central day, newest first', () => {
-  const rows = ['2026-11-25T06:30:00Z', '2026-11-25T06:00:00Z', '2026-11-25T05:59:00Z', '2026-11-24T06:00:00Z',
-    '2025-12-31T18:00:00Z'].map((at, n) => ({ id: String(n), at }));
-  const groups = groupByDay(rows, 'America/Chicago', new Date('2026-11-25T18:00:00Z'));
-  assert.deepEqual(groups.map(({ day, rows: dayRows }) => [day, dayRows.map(row => row.id)]),
-    [['Today', ['0', '1']], ['Yesterday', ['2', '3']], ['Dec 31, 2025', ['4']]]);
-  assert.deepEqual(groupByDay([], 'America/Chicago'), []);
+test("rows group into runs that share a Central day, newest first", () => {
+  const rows = [
+    "2026-11-25T06:30:00Z",
+    "2026-11-25T06:00:00Z",
+    "2026-11-25T05:59:00Z",
+    "2026-11-24T06:00:00Z",
+    "2025-12-31T18:00:00Z",
+  ].map((at, n) => ({ id: String(n), at }));
+  const groups = groupByDay(rows, "America/Chicago", new Date("2026-11-25T18:00:00Z"));
+  assert.deepEqual(
+    groups.map(({ day, rows: dayRows }) => [day, dayRows.map((row) => row.id)]),
+    [
+      ["Today", ["0", "1"]],
+      ["Yesterday", ["2", "3"]],
+      ["Dec 31, 2025", ["4"]],
+    ],
+  );
+  assert.deepEqual(groupByDay([], "America/Chicago"), []);
 });
 
 test("Unread only hides already-read rows and keeps the payload unread count", () => {
@@ -857,14 +1310,33 @@ test("Unread only hides already-read rows and keeps the payload unread count", (
     ok: true,
     unread_count: 7,
     notifications: [
-      { id: "n-unread", reason: "Call the clinic", created_at: "2026-11-26T16:00:00Z", subject_type: "deal", subject_ref: "deal-1" },
-      { id: "n-read", reason: "Note added", created_at: "2026-11-26T15:00:00Z", read_at: "2026-11-26T15:30:00Z", subject_type: "deal", subject_ref: "deal-2" },
+      {
+        id: "n-unread",
+        reason: "Call the clinic",
+        created_at: "2026-11-26T16:00:00Z",
+        subject_type: "deal",
+        subject_ref: "deal-1",
+      },
+      {
+        id: "n-read",
+        reason: "Note added",
+        created_at: "2026-11-26T15:00:00Z",
+        read_at: "2026-11-26T15:30:00Z",
+        subject_type: "deal",
+        subject_ref: "deal-2",
+      },
     ],
   };
   const cards = notificationCards(mixed);
-  assert.deepEqual(unreadCards(cards, false).map((card) => card.id), ["n-unread", "n-read"]);
+  assert.deepEqual(
+    unreadCards(cards, false).map((card) => card.id),
+    ["n-unread", "n-read"],
+  );
   const unread = unreadCards(cards, true);
-  assert.deepEqual(unread.map((card) => card.id), ["n-unread"]);
+  assert.deepEqual(
+    unread.map((card) => card.id),
+    ["n-unread"],
+  );
   assert.equal(unreadLine(mixed), "7 unread");
 
   const engine = {
@@ -872,26 +1344,51 @@ test("Unread only hides already-read rows and keeps the payload unread count", (
     unread_count: 7,
     updates: [
       {
-        id: "u-unread", title: "Proposal sent", why: "Example deal", label: "Update",
-        at: "2026-11-26T16:00:00Z", reading: { kind: "unread" },
+        id: "u-unread",
+        title: "Proposal sent",
+        why: "Example deal",
+        label: "Update",
+        at: "2026-11-26T16:00:00Z",
+        reading: { kind: "unread" },
         link: { href: "/deals?deal=example", path: "/deals", label: "Open deal", routed: true },
       },
       {
-        id: "u-read", title: "Note added", why: "Example deal", label: "Update",
-        at: "2026-11-26T15:00:00Z", reading: { kind: "read", at: "2026-11-26T15:30:00Z" },
+        id: "u-read",
+        title: "Note added",
+        why: "Example deal",
+        label: "Update",
+        at: "2026-11-26T15:00:00Z",
+        reading: { kind: "read", at: "2026-11-26T15:30:00Z" },
         link: { href: "/deals?deal=example", path: "/deals", label: "Open deal", routed: true },
       },
     ],
   };
-  assert.deepEqual(unreadCards(notificationCards(engine), true).map((card) => card.id), ["u-unread"]);
+  assert.deepEqual(
+    unreadCards(notificationCards(engine), true).map((card) => card.id),
+    ["u-unread"],
+  );
   assert.equal(unreadLine(engine), "7 unread");
 
   const allRead = {
     ok: true,
     unread_count: 3,
     notifications: [
-      { id: "r1", reason: "Old note", created_at: "2026-11-25T16:00:00Z", read_at: "2026-11-25T17:00:00Z", subject_type: "deal", subject_ref: "deal-3" },
-      { id: "r2", reason: "Older note", created_at: "2026-11-24T16:00:00Z", read_at: "2026-11-24T17:00:00Z", subject_type: "deal", subject_ref: "deal-4" },
+      {
+        id: "r1",
+        reason: "Old note",
+        created_at: "2026-11-25T16:00:00Z",
+        read_at: "2026-11-25T17:00:00Z",
+        subject_type: "deal",
+        subject_ref: "deal-3",
+      },
+      {
+        id: "r2",
+        reason: "Older note",
+        created_at: "2026-11-24T16:00:00Z",
+        read_at: "2026-11-24T17:00:00Z",
+        subject_type: "deal",
+        subject_ref: "deal-4",
+      },
     ],
   };
   assert.deepEqual(unreadCards(notificationCards(allRead), true), []);
@@ -901,28 +1398,35 @@ test("Unread only hides already-read rows and keeps the payload unread count", (
   assert.equal(filteredEmpty.sentence, "No unread updates");
   assert.equal(feedState({ state: "read", payload: allRead }).state, "ready");
   assert.equal(
-    feedState({ state: "read", payload: { ok: true, unread_count: 0, notifications: [] } }, { unreadOnly: true }).sentence,
+    feedState({ state: "read", payload: { ok: true, unread_count: 0, notifications: [] } }, { unreadOnly: true })
+      .sentence,
     FEED_STATES.empty,
   );
-
 });
 
 test("Doc skill Updates accept only their typed same-origin chat destinations", () => {
   const chat = "00000000-0000-4000-8000-000000000061";
   const turn = "00000000-0000-4000-8000-000000000062";
   const base = `/doc-chats?chat=${chat}`;
-  const parse = (open_url, kind = "doc_skill_result") => parseUpdates({
-    unread_count: 1,
-    updates: [{ source_id: turn, kind, open_url, activity_at: "2026-11-20T15:00:00Z", read_at: null }],
-  });
-  assert.equal(parse(base).updates[0].link.href, base);
+  const parse = (open_url: string, kind = "doc_skill_result") =>
+    parseUpdates({
+      unread_count: 1,
+      updates: [{ source_id: turn, kind, open_url, activity_at: "2026-11-20T15:00:00Z", read_at: null }],
+    });
+  assert.equal(required(parse(base).updates[0]).link.href, base);
   const child = "00000000-0000-4000-8000-000000000063";
   const target = `${base}&turn=${turn}&child_job=${child}&question=${turn}`;
-  assert.equal(parse(target, "doc_skill_question").updates[0].link.href, target);
+  assert.equal(required(parse(target, "doc_skill_question").updates[0]).link.href, target);
   for (const href of [
-    `//example.com${base}`, `https://example.com${base}`, `/deals?deal=${chat}`,
-    `${base}&turn=garbage`, `${base}&turn=${turn}#outside`, `${base}&chat=${turn}`,
-    `${base}&child_job=${turn}`, `${base}&turn=${turn}&question=${turn}`, `${base}&mode=live`,
+    `//example.com${base}`,
+    `https://example.com${base}`,
+    `/deals?deal=${chat}`,
+    `${base}&turn=garbage`,
+    `${base}&turn=${turn}#outside`,
+    `${base}&chat=${turn}`,
+    `${base}&child_job=${turn}`,
+    `${base}&turn=${turn}&question=${turn}`,
+    `${base}&mode=live`,
   ]) {
     assert.throws(() => parse(href), /Invalid update/, href);
   }
@@ -934,12 +1438,24 @@ test("Asks honors a settled proposal's unseen flag when no read timestamp exists
   const proposal_id = "00000000-0000-4000-8000-000000000072";
   const open_url = `/api/engine/proposals/${proposal_id}`;
   const row = {
-    source_id, proposal_id, open_url, unseen: false, activity_at: "2026-11-20T15:00:00Z", kind: "partner_ask",
-    partner_ask: { id: source_id, first_read_at: null, source: { kind: "proposal", proposal_id },
-      destination: { target: null, proposal_id, open_url } },
+    source_id,
+    proposal_id,
+    open_url,
+    unseen: false,
+    activity_at: "2026-11-20T15:00:00Z",
+    kind: "partner_ask",
+    partner_ask: {
+      id: source_id,
+      first_read_at: null,
+      source: { kind: "proposal", proposal_id },
+      destination: { target: null, proposal_id, open_url },
+    },
   };
-  assert.equal(parseUpdates({ unread_count: 0, updates: [row] }).updates[0].reading.kind, "read");
-  assert.equal(parseUpdates({ unread_count: 1, updates: [{ ...row, unseen: undefined }] }).updates[0].reading.kind, "unread");
+  assert.equal(required(parseUpdates({ unread_count: 0, updates: [row] }).updates[0]).reading.kind, "read");
+  assert.equal(
+    required(parseUpdates({ unread_count: 1, updates: [{ ...row, unseen: undefined }] }).updates[0]).reading.kind,
+    "unread",
+  );
 });
 
 test("Decide now opens the exact review for a proposal handoff with a deal target", () => {
@@ -948,11 +1464,22 @@ test("Decide now opens the exact review for a proposal handoff with a deal targe
   const target = { kind: "deal", id: "00000000-0000-4000-8000-000000000073" };
   const open_url = `/api/engine/proposals/${proposal_id}`;
   const row = {
-    source_id, proposal_id, open_url, unseen: true, activity_at: "2026-11-20T15:00:00Z", kind: "partner_ask",
-    partner_ask: { id: source_id, target, first_read_at: null, source: { kind: "proposal", proposal_id },
-      destination: { target, proposal_id, open_url } },
+    source_id,
+    proposal_id,
+    open_url,
+    unseen: true,
+    activity_at: "2026-11-20T15:00:00Z",
+    kind: "partner_ask",
+    partner_ask: {
+      id: source_id,
+      target,
+      first_read_at: null,
+      source: { kind: "proposal", proposal_id },
+      destination: { target, proposal_id, open_url },
+    },
   };
-  const [card] = parseUpdates({ unread_count: 1, updates: [row] }, { tier: 1 }).updates;
+  const [first] = parseUpdates({ unread_count: 1, updates: [row] }, { tier: 1 }).updates;
+  const card = required(first);
   assert.equal(card.link.label, "Open proposal");
   assert.equal(card.link.href, `/inbox/card/suggestion%3A${proposal_id}?exact=1`);
 });
