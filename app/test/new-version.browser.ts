@@ -138,3 +138,47 @@ test("waits for a known navigation release before comparing resource releases", 
   assert.equal(await hide(page), false);
   assert.equal(navigations(), 1);
 });
+
+async function addControls(page: Page) {
+  await page.evaluate(() => {
+    const form = document.createElement("form");
+    form.innerHTML =
+      "<textarea id=draft></textarea><select id=schedule><option>Daily<option>Weekly</select><input id=time type=time>";
+    document.body.append(form);
+    // A controlled field, like Home's draft email, copies each edited value into its default.
+    const draft = form.querySelector("textarea");
+    draft?.addEventListener("blur", () => (draft.defaultValue = draft.value));
+  });
+}
+
+test("a draft in a controlled field keeps the page until it is reverted", async (t) => {
+  const { page, navigations } = await open(t);
+  await addControls(page);
+  const draft = page.locator("#draft");
+  await draft.fill("Hi Example, following up on the lease");
+  await draft.blur();
+  await observeVersion(page, "release-two");
+  assert.equal(await hide(page), false);
+  assert.equal(await draft.inputValue(), "Hi Example, following up on the lease");
+
+  await show(page);
+  await draft.fill("");
+  await draft.blur();
+  await hideAndReload(page);
+  assert.equal(navigations(), 2);
+});
+
+test("a focused select or time field keeps the page until it is left", async (t) => {
+  const { page, navigations } = await open(t);
+  await addControls(page);
+  await observeVersion(page, "release-two");
+  for (const id of ["#schedule", "#time"]) {
+    await page.locator(id).focus();
+    assert.equal(await hide(page), false, id);
+    await show(page);
+  }
+  await page.locator("#time").blur();
+  assert.equal(navigations(), 1);
+  await hideAndReload(page);
+  assert.equal(navigations(), 2);
+});

@@ -5,7 +5,7 @@ import { mountReleaseRefresh } from "../src/ui/new-version.ts";
 
 function setup(t: TestContext, loaded: string | null = "release-one") {
   const { window } = new JSDOM(
-    "<input id=search><input id=pinned type=checkbox><textarea id=note></textarea><div id=memo contenteditable></div><dialog></dialog>",
+    "<input id=search><input id=pinned type=checkbox><input id=time type=time><select id=schedule><option>Daily<option>Weekly</select><textarea id=note></textarea><form id=compose><textarea id=body></textarea></form><div id=memo contenteditable></div><dialog></dialog>",
     {
       url: "https://app.example.test",
       pretendToBeVisual: true,
@@ -44,6 +44,10 @@ function setup(t: TestContext, loaded: string | null = "release-one") {
     reload,
     search: () => field<HTMLInputElement>("#search"),
     pinned: () => field<HTMLInputElement>("#pinned"),
+    time: () => field<HTMLInputElement>("#time"),
+    schedule: () => field<HTMLSelectElement>("#schedule"),
+    compose: () => field<HTMLFormElement>("#compose"),
+    body: () => field<HTMLTextAreaElement>("#body"),
     note: () => field<HTMLTextAreaElement>("#note"),
     memo: () => field<HTMLElement>("#memo"),
     dialog: () => field<HTMLDialogElement>("dialog"),
@@ -140,12 +144,115 @@ test("a focused editable area holds the release", (t) => {
   assert.equal(reload.mock.callCount(), 0);
 });
 
-test("a ticked and focused checkbox does not hold the release", (t) => {
-  const { reload, mount, receive, show, pinned } = setup(t);
+test("every focused field holds the release until it is left alone", (t) => {
+  const { reload, mount, receive, show, search, pinned, time, schedule, note, memo } = setup(t);
   mount();
   receive("release-two");
-  pinned().focus();
-  pinned().click();
+  const fields = [search(), pinned(), time(), schedule(), note(), memo()];
+  for (const field of fields) {
+    field.focus();
+    show("hidden");
+    assert.equal(reload.mock.callCount(), 0, field.id);
+    show("visible");
+    field.blur();
+  }
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("a draft in a field whose default value follows its value holds the release until it is reverted", (t) => {
+  const { reload, mount, receive, show, note, type } = setup(t);
+  mount();
+  receive("release-two");
+  note().focus();
+  type(note(), "Hi Example, following up on the lease");
+  note().defaultValue = note().value;
+  note().blur();
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 0);
+
+  show("visible");
+  type(note(), "");
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("a draft in a field that mirrors its value holds the release until the field is gone", (t) => {
+  const { reload, mount, receive, show, note, type } = setup(t);
+  mount();
+  receive("release-two");
+  note().focus();
+  type(note(), "Hi Example");
+  note().defaultValue = note().value;
+  note().blur();
+  note().remove();
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("a draft is measured against the value the partner started from, and refocusing does not reset it", (t) => {
+  const { reload, mount, receive, show, search, type } = setup(t);
+  search().value = "restored filter";
+  mount();
+  receive("release-two");
+  search().focus();
+  type(search(), "restored filter plus more");
+  search().blur();
+  search().focus();
+  search().blur();
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 0);
+
+  show("visible");
+  type(search(), "restored filter");
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("a reverted draft stops counting, so a value the page fills in later does not hold a release", (t) => {
+  const { reload, mount, receive, show, search, type } = setup(t);
+  mount();
+  receive("release-two");
+  search().focus();
+  type(search(), "a");
+  type(search(), "");
+  search().blur();
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+
+  show("visible");
+  receive("release-three");
+  search().value = "restored filter";
+  search().focus();
+  search().blur();
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 2);
+});
+
+test("a time chosen and left does not hold the release", (t) => {
+  const { reload, mount, receive, show, time, type } = setup(t);
+  mount();
+  receive("release-two");
+  time().focus();
+  type(time(), "09:30");
+  time().blur();
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("resetting the form releases a draft whose default value follows its value", (t) => {
+  const { window, reload, mount, receive, show, body, compose, type } = setup(t);
+  mount();
+  receive("release-two");
+  body().focus();
+  type(body(), "Hi Example");
+  body().defaultValue = body().value;
+  body().blur();
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 0);
+
+  show("visible");
+  compose().dispatchEvent(new window.Event("reset", { bubbles: true }));
   show("hidden");
   assert.equal(reload.mock.callCount(), 1);
 });
