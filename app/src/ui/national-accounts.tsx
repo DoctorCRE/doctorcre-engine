@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -6,6 +6,7 @@ import {
   BRAND_PROGRAM_CHECKS,
   brandUpdate,
   type DealCohort,
+  membershipCutoff,
   type NationalAccountRollup,
   territoryConflict,
 } from "../../../shared/national-accounts.ts";
@@ -44,6 +45,8 @@ interface AccountRollupProps {
   accountId: string;
   // An engine read by path, such as national-accounts/<id>/rollup?on=2026-01-01.
   read: (path: string, signal: AbortSignal) => Promise<unknown>;
+  // Counts the board snapshots applied, so each fresh board reads the locations again.
+  boardSnapshot: number;
 }
 type Read = { state: "loading" } | { state: "failed" } | { state: "ready"; rollup: NationalAccountRollup };
 type Copy = "idle" | "copied" | "failed";
@@ -55,25 +58,28 @@ const COPY_STATUS: Record<Copy, string> = {
   failed: "Couldn't copy. Open the preview and select the text.",
 };
 
-// A new request object reads again, so Try again repeats the same day.
-type Request = { on: string | null };
+// A new choice object reads again, so Try again repeats the same day.
+type Chosen = { on: string | null };
+type Request = Chosen & { board: number };
+type Answer = { to: Request; read: Read };
 
-function useRollup({ accountId, read }: AccountRollupProps, request: Request) {
-  const [answer, setAnswer] = useState<Read>({ state: "loading" });
+function useRollup(accountId: string, read: AccountRollupProps["read"], request: Request) {
+  const [answer, setAnswer] = useState<Answer>({ to: request, read: { state: "loading" } });
   const readEngine = useEffectEvent(read);
   useEffect(() => {
     const controller = new AbortController();
     const { on } = request;
     const query = new URLSearchParams({ checks: BRAND_PROGRAM_CHECKS.join(","), ...(on && { on }) });
+    const settle = (read: Read) => controller.signal.aborted || setAnswer({ to: request, read });
     readEngine(`national-accounts/${encodeURIComponent(accountId)}/rollup?${query}`, controller.signal)
       .then((body) => rollupAnswer.parse(body))
       .then(
-        (rollup) => controller.signal.aborted || setAnswer({ state: "ready", rollup }),
-        () => controller.signal.aborted || setAnswer({ state: "failed" }),
+        (rollup) => settle({ state: "ready", rollup }),
+        () => settle({ state: "failed" }),
       );
     return () => controller.abort();
   }, [accountId, request]);
-  return answer;
+  return { ...answer.read, current: answer.to === request };
 }
 
 function Deal({ deal }: { deal: NationalAccountRollup["locations"][number]["deals"][number] }) {
@@ -90,15 +96,25 @@ function Deal({ deal }: { deal: NationalAccountRollup["locations"][number]["deal
   );
 }
 
-function Rollup({ rollup, choose }: { rollup: NationalAccountRollup; choose: (on: string | null) => void }) {
-  const [copy, setCopy] = useState<Copy>("idle");
+interface RollupProps {
+  rollup: NationalAccountRollup;
+  // False while a newer day or board is being read, so the shown draft is not the one asked for.
+  current: boolean;
+  on: string;
+  choose: (on: string | null) => void;
+}
+
+function Rollup({ rollup, current, on, choose }: RollupProps) {
+  // Each copy outcome belongs to the answer it copied; a newer answer starts without one.
+  const [copy, setCopy] = useState<{ of: NationalAccountRollup; status: Copy }>();
+  const status = current && copy?.of === rollup ? copy.status : "idle";
   const draft = brandUpdate(rollup);
   async function copyDraft() {
     try {
       await navigator.clipboard.writeText(draft);
-      setCopy("copied");
+      setCopy({ of: rollup, status: "copied" });
     } catch {
-      setCopy("failed");
+      setCopy({ of: rollup, status: "failed" });
     }
   }
   return (
@@ -108,14 +124,16 @@ function Rollup({ rollup, choose }: { rollup: NationalAccountRollup; choose: (on
           Locations <small>{rollup.locations.length}</small>
         </h3>
         <label>
-          As of <input type="date" value={rollup.on} onChange={(event) => choose(event.currentTarget.value || null)} />
+          Locations as of{" "}
+          <input type="date" value={on} onChange={(event) => choose(event.currentTarget.value || null)} />
         </label>
-        <button type="button" className="btn" onClick={copyDraft}>
+        <button type="button" className="btn" onClick={copyDraft} disabled={!current}>
           Copy brand update
         </button>
       </header>
+      <p className="account-rollup-cutoff">{membershipCutoff(rollup.on)}</p>
       <p className="account-rollup-status" role="status">
-        {COPY_STATUS[copy]}
+        {COPY_STATUS[status]}
       </p>
       {rollup.territory_overlaps.length > 0 && (
         <ul className="account-rollup-flags" aria-label="Duplicate territory">
@@ -149,17 +167,25 @@ function Rollup({ rollup, choose }: { rollup: NationalAccountRollup; choose: (on
   );
 }
 
-function AccountRollup(props: AccountRollupProps) {
-  const [request, setRequest] = useState<Request>({ on: null });
-  const answer = useRollup(props, request);
+function AccountRollup({ accountId, read, boardSnapshot }: AccountRollupProps) {
+  const [chosen, setChosen] = useState<Chosen>({ on: null });
+  const request = useMemo(() => ({ on: chosen.on, board: boardSnapshot }), [chosen, boardSnapshot]);
+  const answer = useRollup(accountId, read, request);
   return (
     <section className="account-rollup" aria-label="Locations and brand update">
       <link rel="stylesheet" href="/css/national-accounts.css" />
-      {answer.state === "ready" && <Rollup rollup={answer.rollup} choose={(on) => setRequest({ on })} />}
+      {answer.state === "ready" && (
+        <Rollup
+          rollup={answer.rollup}
+          current={answer.current}
+          on={chosen.on ?? answer.rollup.on}
+          choose={(on) => setChosen({ on })}
+        />
+      )}
       {answer.state === "failed" && (
         <p className="record-note">
           Couldn't load locations.{" "}
-          <button type="button" className="btn" onClick={() => setRequest({ ...request })}>
+          <button type="button" className="btn" onClick={() => setChosen({ ...chosen })}>
             Try again
           </button>
         </p>

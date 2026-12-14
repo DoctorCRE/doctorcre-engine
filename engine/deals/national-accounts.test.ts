@@ -260,7 +260,7 @@ const REPLACED_FILE = randomUUID();
 const earlierFile = "Example Earlier Lease.pdf";
 const privateFile = "Example Private Plan.pdf";
 
-async function rollupFixture() {
+before(async function rollupFixture() {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into how_found values ('referral', 'Referral') on conflict do nothing;
 		insert into party (id, kind, name, how_found) values
@@ -318,7 +318,7 @@ async function rollupFixture() {
 		select decide_knowledge_revision(id, 1, 'draft', 'proposed'),
 			decide_knowledge_revision(id, 1, 'proposed', 'approved', '2020-01-01', '2020-01-01')
 		from workflow; commit;`);
-}
+});
 
 type Rollup = NationalAccountRollup;
 
@@ -336,7 +336,6 @@ const location = (view: Rollup, id: string) =>
 	view.locations.find((row) => row.location_id === id);
 
 test("a franchise transfer moves the current rollup and leaves earlier referrals with the former account", async () => {
-	await rollupFixture();
 	const current = await rollup(NEW_BRAND);
 	assert.deepEqual(
 		current.locations.map((row) => row.location_id).sort(),
@@ -393,9 +392,10 @@ test("each location's update holds only its own deals and files", async () => {
 
 test("a brand update names each location's own deals and owners and leaves files and other brands out", async () => {
 	const draft = brandUpdate(await rollup(NEW_BRAND, "?on=2025-06-01"));
-	assert.match(
-		draft,
-		/^Example New System location update as of Jun 1, 2025\n/,
+	assert.ok(
+		draft.startsWith(
+			"Example New System location update\nLocations as of Jun 1, 2025, with each deal's current status and open requirements.\n\n",
+		),
 	);
 	assert.match(
 		draft,

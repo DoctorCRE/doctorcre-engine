@@ -72,6 +72,10 @@ function dealLine({ name, owner, phase_label, cohort, missing }: UpdateDeal) {
 	return `- ${name}: ${phase_label ?? "In progress"}. ${capitalize(owner)} is leading it.${needed}`;
 }
 
+/** The chosen day bounds which locations and referrals count; each deal's state and missing steps are today's. */
+export const membershipCutoff = (on: string) =>
+	`Locations as of ${DAY.format(new Date(on))}, with each deal's current status and open requirements.`;
+
 /** A copyable update for one brand, built only from its own locations' deal states. */
 export function brandUpdate({ on, name, locations }: BrandUpdateSource) {
 	const sections = locations.map(({ name: place, deals }) =>
@@ -80,7 +84,7 @@ export function brandUpdate({ on, name, locations }: BrandUpdateSource) {
 		),
 	);
 	return [
-		`${name} location update as of ${DAY.format(new Date(on))}`,
+		`${name} location update\n${membershipCutoff(on)}`,
 		...sections,
 	].join("\n\n");
 }

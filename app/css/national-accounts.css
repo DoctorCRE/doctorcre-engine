@@ -23,11 +23,18 @@
 .account-rollup-since, .account-rollup-empty { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 .account-rollup-deal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding-block: var(--space-1); border-top: var(--hairline-width) solid var(--hairline); font-size: var(--font-size-1); }
 .account-rollup-deal a { flex: 1 1 100%; min-width: 0; color: var(--fg); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
+.account-rollup-cutoff { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 .account-rollup-owner { color: var(--fg-muted); }
 .account-rollup-missing { flex: 1 1 100%; margin: 0; color: var(--fg-muted); overflow-wrap: anywhere; }
 .account-rollup-draft summary { min-height: var(--touch); display: flex; align-items: center; cursor: pointer; }
 .account-rollup-draft pre { margin: 0; padding: var(--space-2); max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-2); background: var(--surface-2); font-size: var(--font-size-1); }
 
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .account-rollup-deal a { display: flex; align-items: center; min-height: var(--touch); }
+}
+
+/* The phases keep room for their deal cards; when Locations does not fit below them, the main area scrolls. */
 @media (min-width: 761px) {
   .account-rollup-host { max-height: 45vh; overflow-y: auto; border-top: var(--hairline-width) solid var(--hairline); }
+  #accountKanban:has(~ .account-rollup-host:not([hidden])) { min-height: min(18rem, 40vh); }
 }

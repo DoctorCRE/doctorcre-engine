@@ -47,6 +47,8 @@ const state = {
   // the changes feed drives receipts, presence and capture, and asks for a new
   // snapshot, but never writes a value. See board-sync.mjs.
   boardSync: null,
+  // Which applied snapshot is on screen; the account's locations read again on each new one.
+  boardSnapshot: 0,
   mode: 'fixture',
   accountId: null, filter: 'active', query: '',
   changed: new Set(),
@@ -613,7 +615,9 @@ function renderAccountKanban(deals) {
 }
 
 let boardRows;
-let accountRollup = null;
+// Props for the open account's rollup, or null; each queued step brings the island to the latest.
+let rollupWanted = null;
+let accountRollup = Promise.resolve(null);
 
 async function readEngine(path, signal) {
   const response = await fetchRead(`/api/engine/${path}`, { headers: { accept: 'application/json' }, cache: 'no-store', signal });
@@ -621,17 +625,22 @@ async function readEngine(path, signal) {
   return response.json();
 }
 
+async function settleAccountRollup(handle) {
+  if (!rollupWanted) { handle?.dispose(); return null; }
+  if (handle) { handle.update(rollupWanted); return handle; }
+  const { mountNationalAccountRollup } = await import('./ui-client-deals.generated.js');
+  // Leaving the account while the bundle loaded means there is nothing to mount.
+  return rollupWanted && mountNationalAccountRollup($('#accountRollup'), rollupWanted);
+}
+
 // The open account's locations, deal owners, territory flags and brand update come from the engine.
 function syncAccountRollup(accountDetail) {
   const accountId = accountDetail && state.boardFromEngine ? state.accountId : null;
   const host = $('#accountRollup');
   host.hidden = !accountId;
-  if (!accountId) return;
-  const props = { accountId, read: readEngine };
-  accountRollup = accountRollup
-    ? accountRollup.then(handle => { handle?.update(props); return handle; })
-    : import('./ui-client-deals.generated.js').then(({ mountNationalAccountRollup }) => mountNationalAccountRollup(host, props),
-      () => { host.textContent = "Couldn't load locations."; return null; });
+  rollupWanted = accountId && { accountId, read: readEngine, boardSnapshot: state.boardSnapshot };
+  accountRollup = accountRollup.then(settleAccountRollup)
+    .catch(() => { host.textContent = "Couldn't load locations."; return null; });
 }
 
 function renderBoardOnly() {
@@ -2244,7 +2253,11 @@ async function boot() {
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client.changeFeedEnabled !== false,
     // Only a snapshot that is still current reaches this callback, and it
     // already carries any value a confirmed local write is holding.
-    applyBoard: (board) => { applyBoardSnapshot(board); if (!userIsEditing()) renderPreservingFocus(); },
+    applyBoard: (board, { snapshot }) => {
+      state.boardSnapshot = snapshot;
+      applyBoardSnapshot(board);
+      if (!userIsEditing()) renderPreservingFocus();
+    },
     onStatus: setSync,
   });
   installCallMode();
