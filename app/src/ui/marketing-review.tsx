@@ -23,6 +23,19 @@ const reasonLabels: Record<string, string> = {
   quality_warning: "quality warning",
   ai_detector_warning: "AI writing check",
 };
+
+function approvalReasonsSummary(reasons: readonly string[]): string {
+  const items = reasons.map((reason) => reasonLabels[reason] ?? words(reason).toLowerCase());
+  const first = items[0];
+  if (!first) return "";
+  const list =
+    items.length === 1
+      ? first
+      : items.length === 2
+        ? `${first} and ${items[1] ?? ""}`
+        : `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
+  return `${list.charAt(0).toUpperCase()}${list.slice(1)} ${items.length === 1 ? "requires" : "require"} approval.`;
+}
 const checkLabels: Record<string, string> = {
   compliance_firewall: "Firewall",
   writing_lint: "Writing",
@@ -912,16 +925,13 @@ export function Review({
         </p>
       )}
       {post.status === "drafted" && !blocked && post.approval_reasons.length > 0 && (
-        <p className="marketing-muted">
-          Approval required for{" "}
-          {post.approval_reasons.map((reason) => reasonLabels[reason] ?? words(reason).toLowerCase()).join(", ")}.
-        </p>
+        <p className="marketing-muted">{approvalReasonsSummary(post.approval_reasons)}</p>
       )}
       {idea && <Angle idea={idea} />}
       <section className="marketing-section" aria-label="Schedule">
         <h3>Schedule</h3>
         <dl className="v2-pane-facts marketing-facts">
-          <dt>Posts</dt>
+          <dt>{post.status === "published" ? "Posted" : "Posts"}</dt>
           <dd>
             {centralDay(post.scheduled_at)} at {centralTime(post.scheduled_at)} Central
           </dd>
