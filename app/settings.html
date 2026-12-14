@@ -45,12 +45,14 @@
           <div class="setting-row">
             <div class="setting-text">
               <span class="setting-name" id="appStatusHeadline" role="status">Updating…</span>
-              <span class="setting-hint" id="appStatusDetail">App build unknown</span>
+              <div class="app-status-meta">
+                <span class="setting-hint" id="appStatusDetail">App build unknown</span>
+                <details class="app-release" id="appReleaseDetails"><summary>Release details</summary></details>
+              </div>
             </div>
             <button class="v2-btn v2-btn--secondary" type="button" id="appStatusRefresh">Refresh</button>
           </div>
           <div class="setting-hint" id="outlookReplyStatus" role="status">Checking Outlook sender…</div>
-          <details class="app-release" id="appReleaseDetails"><summary>Release details</summary></details>
         </section>
         <section class="settings-group" id="openOn" aria-labelledby="openOnTitle">
           <h2 id="openOnTitle">General</h2>
