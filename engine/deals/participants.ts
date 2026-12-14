@@ -7,6 +7,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit, isText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { brokerRequests } from "./broker-requests.ts";
 
 function parseParticipant(
 	deal_id: string,
@@ -69,6 +70,7 @@ export async function removeDealParty(
 }
 
 export const dealParticipants = new Hono<NextSaveEnv>()
+	.route("/", brokerRequests)
 	.post("/deals/:deal/parties", (c) =>
 		answerNextSave(
 			c,

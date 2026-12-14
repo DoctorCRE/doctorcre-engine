@@ -8,6 +8,7 @@ import type {
   NextDealChangeEvent,
   NextDealTimeline,
 } from "../../../shared/deals.ts";
+import { type BrokerRequestSource, brokerRequestsPanel } from "./deal-broker-requests.ts";
 import { disclosureChevron } from "./deal-path.ts";
 import { type Child as DomChild, dom, revealHorizontalChild } from "./dom.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote } from "./home/email-quote.ts";
@@ -766,6 +767,24 @@ function activityEmptyLine(
   );
 }
 
+function activityBrokerRequests(document: Document, detail: unknown) {
+  const source = record(detail);
+  const deal = text(record(source?.deal)?.id);
+  if (!deal || source?.next_deal_saves !== true) return null;
+  const sources: BrokerRequestSource[] = [];
+  for (const item of rows<DealCorrespondence>(source.correspondence)) {
+    const id = text(item.activity_id);
+    const name = text(item.subject);
+    if (item.kind === "email" && id && name) sources.push({ id, name, kind: "reply" });
+  }
+  for (const item of rows(source.documents)) {
+    const id = text(item.id);
+    const name = text(item.name);
+    if (id && name) sources.push({ id, name, kind: "document" });
+  }
+  return brokerRequestsPanel(document, deal, sources);
+}
+
 export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
   const { el } = dom(document);
   const now = options.now ?? new Date();
@@ -808,6 +827,7 @@ export function renderDealActivity(document: Document, detail: unknown, options:
       el(
         "div",
         { class: "activity-list" },
+        activityBrokerRequests(document, detail),
         activityRows(document, items, { now, today: ports.businessDay(now), ports, selected, open, targets }),
         activityEmptyLine(el, { source, known, items, selected }),
       ),
