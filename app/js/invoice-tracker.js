@@ -145,9 +145,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const confirm = field('markInvoicePaid');
   const cancelPayment = field('cancelInvoicePayment');
   const docQuestion = element('input', { class: 'v2-field', 'aria-label': 'Ask Doc about this invoice',
-    placeholder: 'Ask about this invoice', autocomplete: 'off' });
+    autocomplete: 'off' });
   const askDoc = element('form', { id: 'invoiceAskDoc', 'aria-label': 'Ask Doc' }, docQuestion,
-    element('button', { class: 'v2-btn v2-btn--secondary', type: 'submit' }, 'Ask Doc'));
+    element('button', { class: 'v2-btn v2-btn--secondary', type: 'submit' }, icon('spark'), 'Ask Doc'));
   let pickedInvoice = false;
   let clearDocFocus;
   let invoiceSubject;
@@ -468,6 +468,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       const previousDeal = selectedRow()?.deal_id;
       selected = lastSelected = key;
       const row = selectedRow();
+      docQuestion.placeholder = `Ask about ${row.name}`;
       paymentForm.hidden = paymentNotice.hidden = true;
       paymentDate.value = today();
       if (row.deal_id !== previousDeal) readClient(row.deal_id);

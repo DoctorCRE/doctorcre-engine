@@ -42,6 +42,8 @@
 /* At rest the search box is a quiet hairline; the pointer and focus bring back its full edge. */
 #invoiceSearch:not(:hover, :focus-visible) { border-color: var(--line-2); }
 #invoiceFilter, #clearInvoiceFilters { white-space: nowrap; }
+/* Clear takes the same quiet edge as the pane's secondary buttons. */
+#clearInvoiceFilters { border: 1px solid var(--line-2); }
 #appToolsSlot #invoiceFiltered {
   flex: 0 1 auto;
   flex-wrap: nowrap;
@@ -50,7 +52,7 @@
   scrollbar-width: none;
   padding: 2px;
 }
-#invoiceFiltered:empty { display: none; }
+#appToolsSlot #invoiceFiltered:empty { display: none; }
 #invoiceFiltered .v2-chip { flex: none; white-space: nowrap; }
 #invoiceCount {
   margin-inline-start: auto;
@@ -151,10 +153,9 @@
   overflow: hidden;
   block-size: 8px;
   border-radius: var(--radius-1);
-  background-color: var(--bg-sheet);
+  /* Opaque, so the unfilled track stays visible on hovered and pressed cards in both themes. */
+  background-color: color-mix(in srgb, var(--fg-1) 12%, var(--bg-raised));
 }
-/* A white card hides the light sheet tone, so the light track takes the app ground instead. */
-:root[data-theme="light"] .invoice-age-bar { background-color: var(--bg-app); }
 .invoice-age-bar::before {
   content: "";
   position: absolute;
@@ -184,6 +185,8 @@
 }
 @media (min-width: 761px) {
   .invoices-page #appToolsSlot > .invoice-controls { gap: var(--space-3); }
+  /* Clear sits one 8px step after Filter or the last chip. */
+  #appToolsSlot #clearInvoiceFilters { margin-inline-start: calc(var(--space-2) - var(--space-3)); }
   .invoice-header-actions > .invoice-tabs > .v2-tab { min-block-size: 24px; }
 }
 /* Status reads as the same segmented control as Local and National: one frame, the chosen segment lifted inside it. */
@@ -256,7 +259,11 @@
   text-align: start;
   border-radius: 0;
 }
+.invoice-row.v2-row { transition: background-color 100ms var(--ease-out), box-shadow 100ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .invoice-row.v2-row { transition: none; } }
+:root[data-motion="reduced"] .invoice-row.v2-row { transition: none; }
 .invoice-row.v2-row:is(:hover, [data-preview-state="hover"]):not(.is-selected, :active) { background-color: var(--card-hover); }
+:root[data-theme="light"] .invoice-row.v2-row:is(:hover, [data-preview-state="hover"]):not(.is-selected, :active) { background-color: color-mix(in srgb, var(--fg-1) 5%, transparent); }
 /* The open invoice keeps an accent wash, so a hovered neighbour never reads as the selection. */
 .invoice-row.v2-row.is-selected {
   background-color: color-mix(in srgb, var(--accent) 9%, var(--bg-sheet));
@@ -310,6 +317,9 @@
   }
 }
 #invoiceDetail { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+/* The docked pane's header joins the ledger's summary without a hairline of its own. */
+#invoiceDetail.v2-pane:not(.v2-sheet) .v2-pane-band { border-block-end: 0; }
+#invoiceAskDoc .v2-btn { gap: var(--space-1); }
 #invoiceAskDoc {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -356,6 +366,8 @@
   background-color: var(--line-2);
 }
 #invoiceTimeline dt { display: flex; align-items: center; gap: var(--space-2); }
+#invoiceTimeline dt[data-step="done"] { color: var(--fg-1); }
+#invoiceTimeline dt[data-step="pending"] { color: var(--fg-3); }
 #invoiceTimeline dt::before { content: ""; position: relative; flex: none; inline-size: 8px; block-size: 8px; border-radius: var(--radius-round); }
 #invoiceTimeline dt[data-step="done"]::before { background-color: var(--fg-1); }
 #invoiceTimeline dt[data-step="pending"]::before { background-color: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--fg-3); }
@@ -466,7 +478,6 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   .invoices-page .invoice-controls:has(> #clearInvoiceFilters:not([hidden])) > .invoice-search { grid-column: 1; }
   .invoices-page .invoice-controls:has(> #clearInvoiceFilters:not([hidden])) > #invoiceFilter { grid-column: 2; }
   #clearInvoiceFilters { grid-row: 2; grid-column: 3; }
-  #appToolsSlot #invoiceFiltered:empty { display: none; }
   #appToolsSlot #invoiceFiltered:not(:empty) {
     grid-row: 3;
     grid-column: 1 / -1;
@@ -477,12 +488,14 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   #invoiceFiltered .v2-chip button { inline-size: 44px; min-block-size: 44px; }
   /* Leave room for the Color Assist ring between the hairlines. */
   #invoicePhoneTabs { padding-inline: var(--space-4); border-block-end: 1px solid var(--line-1); }
+  /* The four statuses share the full track, so no blank rail trails Paid. */
+  #invoicePhoneTabs .invoice-tabs > .v2-tab { flex: 1 1 auto; }
   .invoice-workspace { block-size: auto; }
   .invoice-ledger { display: block; }
-  #invoiceOrder { margin: var(--space-2) var(--space-4); }
+  #invoiceOrder { margin: var(--space-2) var(--space-4) var(--space-5); }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }
   .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: var(--space-1) var(--space-4) var(--space-2); }
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); padding: var(--space-2) var(--space-4); }
   #invoiceTotals { grid-template-columns: minmax(0, max-content) minmax(min-content, 1fr); align-items: baseline; column-gap: var(--space-2); }
   #invoiceOwedLabel { grid-column: 1 / -1; }
   #invoiceOwed { line-height: 1; }
