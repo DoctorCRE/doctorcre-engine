@@ -112,26 +112,35 @@ const inputRows = (rows: ReturnType<typeof captureRows>) => sql`
 const sourceAddress = (row: ReturnType<typeof sql.ref>) =>
 	sql`lower(${candidateField(row, ["street_address", "practice_address", "property_address", "address"])})`;
 
-const candidateMatch = (sourceId: string) => {
+const candidateMatches = (
+	rows: ReturnType<typeof captureRows>,
+	sourceId: string,
+) => {
 	const incoming = sql.ref("i.source_row");
 	const stored = sql.ref("c.source_row");
-	const address = sourceAddress(incoming);
 	return sql`
-	select target.id as existing_id, exact.id is not distinct from target.id as same_source
-	from (values ((
-		select c.id from candidate c where c.source = ${sourceId} and c.source_key = i.source_key
-	))) exact(id)
-	cross join lateral (values (coalesce(exact.id, (
-		select case when count(*) = 1 then any_value(c.id) end from candidate c
-		where ${candidateField(stored, ["npi"])} = ${candidateField(incoming, ["npi"])}
-	), (
-		select case when count(*) = 1 then any_value(c.id) end from candidate c
-		where c.source <> ${sourceId} and lower(btrim(c.name)) = lower(btrim(i.name))
-			and ${address} not like '%@%'
-			and ${sourceAddress(stored)} = ${address}
-	)))) target(id)
-	where target.id is not null
-	limit 1`;
+		candidate_keys as materialized (
+			select c.id, c.source, ${candidateField(stored, ["npi"])} as npi,
+				lower(btrim(c.name)) as name, ${sourceAddress(stored)} as address
+			from candidate c
+		), npi_matches as (
+			select npi, case when count(*) = 1 then any_value(id) end as id
+			from candidate_keys where npi is not null group by npi
+		), address_matches as (
+			select name, address, case when count(*) = 1 then any_value(id) end as id
+			from candidate_keys
+			where source <> ${sourceId} and address not like '%@%'
+			group by name, address
+		), matched as (
+			select i.*, coalesce(exact.id, npi.id, address.id) as existing_id,
+				case when exact.id is not null then true
+					when coalesce(npi.id, address.id) is not null then false end as same_source
+			from ${inputRows(rows)}
+			left join candidate exact on exact.source = ${sourceId} and exact.source_key = i.source_key
+			left join npi_matches npi on npi.npi = ${candidateField(incoming, ["npi"])}
+			left join address_matches address on address.name = lower(btrim(i.name))
+				and address.address = ${sourceAddress(incoming)}
+		)`;
 };
 
 export async function ingestLeadRadar(
@@ -157,8 +166,9 @@ export async function ingestLeadRadar(
 		const {
 			rows: [unmatched],
 		} = await sql<{ items_unmatched: number }>`
-			select count(*)::int as items_unmatched from ${inputRows(rows)}
-			where i.match_only and not exists (${candidateMatch(batch.source_id)})
+			with ${candidateMatches(rows, batch.source_id)}
+			select count(*)::int as items_unmatched from matched
+			where match_only and existing_id is null
 		`.execute(tx);
 		return {
 			...receipt,
@@ -179,14 +189,12 @@ export async function ingestLeadRadar(
 		await sql<
 			Omit<Run, "run_id" | "request_sha256"> & { items_unmatched: number }
 		>`
-		with facts as (
-			select i.*, match.match_reason as reason, dup.existing_id, dup.same_source
-			from ${inputRows(rows)}
-			cross join lateral (select ${prospectBlock({
+		with ${candidateMatches(rows, batch.source_id)}, facts as (
+			select i.*, ${prospectBlock({
 				party: sql`null`,
 				...candidateIdentity(sql.ref("i.source_row")),
-			})} as match_reason) match
-			left join lateral (${candidateMatch(batch.source_id)}) dup on true
+			})} as reason
+			from matched i
 		), inserted as (
 			insert into candidate (source, source_key, source_row, name, qualification,
 				estimated_lease_on, lease_estimate_source, status, reason)

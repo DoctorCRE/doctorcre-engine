@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { LEAD_RADAR_INGEST_VERSION } from "../../shared/lead-management.ts";
+import { sql } from "kysely";
+import {
+	LEAD_RADAR_INGEST_VERSION,
+	leadRadarIngestSchema,
+} from "../../shared/lead-management.ts";
+import { nextTransaction } from "../next-connection.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
+import { ingestLeadRadar } from "./ingest.ts";
 import { leadManagementJobs } from "./jobs.ts";
 
 const payload = {
@@ -410,4 +416,162 @@ test("match-only evidence joins by NPI without replacing saved facts or insertin
 			},
 		],
 	);
+});
+
+test("candidate matches honor priority, ambiguity and replay counts", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	await database.db.query(`
+		set engine.job = 'lead_radar';
+		insert into candidate (source, source_key, source_row, name, qualification) values
+			('nppes-weekly', 'exact', '{}', 'Old Exact', 'Example'),
+			('fixture-pool', 'npi', '{"row":{"npi":" 1234567893 "}}', 'NPI Target', 'Example'),
+			('fixture-pool', 'npi-address', '{"address":"1 Example Way"}', 'Shared Name', 'Example'),
+			('fixture-pool', 'npi-duplicate-1', '{"npi":"1234567894"}', 'Other Name', 'Example'),
+			('nppes-weekly', 'npi-duplicate-2', '{"npi":"1234567894"}', 'Other Name', 'Example'),
+			('fixture-pool', 'address-duplicate-1', '{"address":"2 Example Way"}', 'Shared Name', 'Example'),
+			('pecos-quarterly', 'address-duplicate-2', '{"address":"2 Example Way"}', 'Shared Name', 'Example'),
+			('nppes-weekly', 'same-source-address', '{"address":"3 Example Way"}', 'Shared Name', 'Example'),
+			('nppes-weekly', 'same-source-unmatched', '{"address":"4 Example Way"}', 'Shared Name', 'Example'),
+			('fixture-pool', 'address', '{"pool":{"practice_address":" 3 Example Way "}}', ' Shared Name ', 'Example'),
+			('fixture-pool', 'email-address', '{"address":"clinic@example.test"}', 'Shared Name', 'Example');
+	`);
+	const app = new Hono<NextSaveEnv>()
+		.use("*", jobStamp)
+		.route("/jobs", leadManagementJobs);
+	const [item] = payload.items;
+	assert.ok(item);
+	const capture = (source_key: string, source_row: Record<string, string>) => ({
+		...item,
+		source_key,
+		source_row,
+		name: "SHARED NAME",
+		match_only: source_key !== "exact",
+		signals: item.signals.map((signal) => ({
+			...signal,
+			signal_kind: source_key,
+		})),
+	});
+	const post = async () => {
+		const response = await app.request(
+			"/jobs/lead-radar/ingest",
+			{
+				method: "POST",
+				headers: {
+					"Engine-Job": "lead_radar",
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					...payload,
+					items: [
+						capture("exact", { npi: "1234567893", address: "1 Example Way" }),
+						capture("npi-priority", {
+							npi: "1234567893",
+							address: "1 Example Way",
+						}),
+						capture("ambiguous-npi", { npi: "1234567894" }),
+						capture("ambiguous-address", { address: "2 Example Way" }),
+						capture("address-fallback", {
+							npi: "1234567894",
+							address: "3 example way",
+						}),
+						capture("unique-address", { address: "3 Example Way" }),
+						capture("email-as-address", { address: "CLINIC@example.test" }),
+						capture("same-source-only", {
+							address: "1 Example Way",
+							street_address: "4 Example Way",
+						}),
+					],
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString: database.connectionString } },
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		return response.json<Record<string, unknown>>();
+	};
+
+	const receipt = await post();
+	assert.partialDeepStrictEqual(receipt, {
+		items_new: 0,
+		items_updated: 1,
+		signals_added: 4,
+		items_unmatched: 4,
+		replayed: false,
+	});
+	assert.deepEqual(await post(), { ...receipt, replayed: true });
+	assert.deepEqual(
+		(
+			await database.db.query(`
+				select s.signal_kind, c.source_key, c.name from candidate_signal s
+				join candidate c on c.id = s.candidate_id
+				where s.signal_kind not like 'source_capture:%'
+				order by s.signal_kind
+			`)
+		).rows,
+		[
+			{
+				signal_kind: "address-fallback",
+				source_key: "address",
+				name: " Shared Name ",
+			},
+			{ signal_kind: "exact", source_key: "exact", name: "SHARED NAME" },
+			{ signal_kind: "npi-priority", source_key: "npi", name: "NPI Target" },
+			{
+				signal_kind: "unique-address",
+				source_key: "address",
+				name: " Shared Name ",
+			},
+		],
+	);
+});
+
+test("large batches match candidates without reading the reservoir per capture", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	await database.db.query(`
+		set engine.job = 'lead_radar';
+		insert into candidate (source, source_key, source_row, name, qualification)
+		select 'fixture-pool', 'stored-' || n,
+			jsonb_build_object('npi', (1000000000 + n)::text, 'address', n || ' Example Way'),
+			'Example Clinic ' || n, 'Example'
+		from generate_series(1, 10000) n;
+		analyze candidate;
+	`);
+	const batch = leadRadarIngestSchema.parse({
+		...payload,
+		items: Array.from({ length: 2000 }, (_, index) => ({
+			source_key: `incoming-${index}`,
+			name: `Example Incoming ${index}`,
+			source_row: {
+				npi: String(2000000000 + index),
+				address: `${index} Sample Way`,
+			},
+			qualification: "Example",
+			estimated_lease_on: null,
+			lease_estimate_source: null,
+			signals: [],
+		})),
+	});
+	await nextTransaction(database.connectionString, "save", async (tx) => {
+		await sql`set local engine.job = 'lead_radar'`.execute(tx);
+		const ingest = await ingestLeadRadar(tx, batch, "a".repeat(64));
+		assert.partialDeepStrictEqual(ingest, {
+			items_new: 2000,
+			items_updated: 0,
+			items_unmatched: 0,
+		});
+		const {
+			rows: [work],
+		} = await sql<{ candidate_reads: number }>`
+			select (seq_tup_read + idx_tup_fetch)::int as candidate_reads
+			from pg_stat_xact_user_tables where relid = 'candidate'::regclass
+		`.execute(tx);
+		assert.ok(work);
+		assert.ok(
+			work.candidate_reads < 100_000,
+			`Read ${work.candidate_reads} candidate rows`,
+		);
+	});
 });
