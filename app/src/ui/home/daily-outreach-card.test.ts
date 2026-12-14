@@ -179,7 +179,7 @@ test("Home shows today's drafts with previews, skips one, then approves the rest
   assert.doesNotMatch(home.text(), /Blair Example/);
 
   await home.click(".home-outreach-approve");
-  assert.match(home.text(), /1 approved\. Touch 1 goes out through Outlook across today’s send window/);
+  assert.match(home.text(), /1 approved\. Touch 1 starts today through Outlook; Touch 2 and 3 follow automatically\./);
   assert.equal(home.all(".home-outreach-approve").length, 0);
   assert.equal(home.all("a[href='/leads?tab=campaigns']").length, 1);
   assert.deepEqual(
@@ -244,6 +244,29 @@ test("Home shows nothing for a settled, paused or unavailable batch and keeps a 
   );
   assert.equal(changed.all(".home-outreach-approve").length, 1);
   await changed.unmount();
+});
+
+test("a late same-day approval says Touch 1 starts today without promising the whole batch goes out today", async () => {
+  const home = await mount(({ method }) =>
+    method === "GET"
+      ? { status: 200, body: batch() }
+      : {
+          status: 200,
+          // 4:01 PM Central approval; one Touch 1 goes today and the rest spill into the next day.
+          body: {
+            batch_id: draft(9, "").enrollment_id,
+            approved: 5,
+            sends_queued: 15,
+            first_scheduled_at: "2026-12-15T22:01:00Z",
+            excluded: [],
+          },
+        },
+  );
+  await home.click(".home-outreach-approve");
+  assert.match(home.text(), /5 approved\. Touch 1 starts today through Outlook;/);
+  assert.doesNotMatch(home.text(), /across today[’']s send window/);
+  assert.doesNotMatch(home.text(), /next send window/);
+  await home.unmount();
 });
 
 test("a late approval names the next send window and a new day's batch replaces yesterday's confirmation", async () => {

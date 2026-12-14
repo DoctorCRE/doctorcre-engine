@@ -23,9 +23,9 @@ const sendDay = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-function sendWindow({ date, firstAt }: Approval) {
-  if (!firstAt || centralDate.format(new Date(firstAt)) === date) return "across today’s send window";
-  return `in the next send window, ${sendDay.format(new Date(firstAt))}`;
+function touchOneTiming({ date, firstAt }: Approval) {
+  if (!firstAt || centralDate.format(new Date(firstAt)) === date) return "Touch 1 starts today through Outlook";
+  return `Touch 1 goes out through Outlook in the next send window, ${sendDay.format(new Date(firstAt))}`;
 }
 
 // Home asks the Engine to draft at most once a session per day; a read-only session cannot draft and shows nothing.
@@ -97,8 +97,7 @@ export function DailyOutreachCard({
       <section className="home-snapshot home-outreach" aria-label="Today’s outreach">
         <h2 className="home-outreach-title">Today’s outreach</h2>
         <p className="home-read-message" role="status">
-          {approved.count} approved. Touch 1 goes out through Outlook {sendWindow(approved)}; Touch 2 and 3 follow
-          automatically.
+          {approved.count} approved. {touchOneTiming(approved)}; Touch 2 and 3 follow automatically.
         </p>
         <a className="v2-btn v2-btn--quiet home-outreach-link" href="/leads?tab=campaigns">
           Follow campaigns
