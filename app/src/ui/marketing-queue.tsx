@@ -12,6 +12,7 @@ import {
   queueShortcut,
 } from "./marketing-calendar-model.ts";
 import { centralDay, centralTime, useMedia } from "./marketing-display.tsx";
+import { WeeklyContentPlan } from "./marketing-queue-plan.tsx";
 import {
   announce,
   BadgeView,
@@ -215,6 +216,7 @@ export function Queue({
   return (
     <div className="marketing-queue">
       <div className="marketing-week-scroll">
+        {mine && <WeeklyContentPlan week={week} />}
         {mode === "calendar" ? (
           <Calendar
             week={week}

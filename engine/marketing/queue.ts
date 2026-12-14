@@ -5,11 +5,13 @@ import {
 	jsonBuildObject,
 	jsonObjectFrom,
 } from "kysely/helpers/postgres";
+import { z } from "zod";
 import { isCalendarDate } from "../calendar-date.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { asText, DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
+import { readWeeklyContentPlan } from "./brain-plan.ts";
 
 type ByteRange = { offset: number; length: number };
 type QueueEnv = DatabaseEnv & {
@@ -443,6 +445,51 @@ export const partnerMarketingQueue = new Hono<QueueEnv>().get(
 		return queue ? c.json(queue) : c.json({ error: "unknown_owner" }, 400);
 	},
 );
+
+partnerMarketingQueue.get("/marketing/queue/plan", async (c) => {
+	c.header("Cache-Control", "private, no-store");
+	const week = c.req.query("week");
+	if (!isMonday(week)) return c.json({ error: "invalid_week" }, 400);
+	const requestedVoice = z
+		.literal("company")
+		.optional()
+		.safeParse(c.req.query("voice"));
+	if (!requestedVoice.success)
+		return c.json({ error: "voice_not_approved" }, 422);
+	const slug = c.get("partner").slug;
+	const partnerVoice = slug === "joe" ? "Joe" : slug === "dell" ? "Dell" : null;
+	if (!partnerVoice) return c.json({ error: "unknown_owner" }, 400);
+	const database = c.env.DATABASE;
+	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
+	const result = await nextPartnerRead(
+		database.connectionString,
+		slug,
+		async (db, owner) => {
+			const partner =
+				owner &&
+				(await db
+					.selectFrom("app_user")
+					.select("id")
+					.where("id", "=", owner)
+					.where("is_account_partner", "=", true)
+					.executeTakeFirst());
+			return (
+				partner && {
+					plan: await readWeeklyContentPlan(
+						db,
+						partner.id,
+						week,
+						requestedVoice.data ? "Company" : partnerVoice,
+					),
+				}
+			);
+		},
+	);
+	if (!result) return c.json({ error: "unknown_owner" }, 400);
+	return result.plan
+		? c.json(result.plan)
+		: c.json({ error: "voice_not_approved" }, 422);
+});
 
 partnerMarketingQueue.get("/marketing/media/:documentId", async (c) => {
 	const id = c.req.param("documentId");

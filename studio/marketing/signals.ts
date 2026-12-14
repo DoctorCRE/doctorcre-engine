@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
 import { platform } from "../../shared/marketing-guidance.ts";
+import { canDraftFromRadar } from "../../shared/marketing-plan.ts";
 import { centralDate } from "./intake.ts";
 
 const text = z.string().trim().min(1);
@@ -241,17 +242,19 @@ export function rankFreshSignals({
 	const weight = (category?: string) =>
 		categoryWeight.get(normalized(category ?? "")) ?? 0;
 	const candidates = [
-		...territory.map((signal) => ({
-			signal: { ...signal, source_type: "territory" } satisfies FreshSignal,
-			score:
-				signal.relevance +
-				confidenceWeight[signal.confidence] +
-				weight(signal.category) +
-				recency(signal.detected_at, clock),
-			title: signal.title,
-			source: signal.source_url,
-			story: signal.story_key,
-		})),
+		...territory
+			.filter(({ confidence, stage }) => canDraftFromRadar(confidence, stage))
+			.map((signal) => ({
+				signal: { ...signal, source_type: "territory" } satisfies FreshSignal,
+				score:
+					signal.relevance +
+					confidenceWeight[signal.confidence] +
+					weight(signal.category) +
+					recency(signal.detected_at, clock),
+				title: signal.title,
+				source: signal.source_url,
+				story: signal.story_key,
+			})),
 		...external.map((signal) => ({
 			signal: { ...signal, source_type: "external" } satisfies FreshSignal,
 			score: 45 + weight(signal.category) + recency(signal.published_at, clock),

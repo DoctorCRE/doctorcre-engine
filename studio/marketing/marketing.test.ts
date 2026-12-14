@@ -1078,6 +1078,8 @@ test("fresh signal ranking favors official and recent relevant news and summariz
 			category: "office",
 			stage: "Reported",
 		}),
+		row("official rumor", { stage: "rumored", relevance: 100 }),
+		row("withdrawn", { stage: "withdrawn", relevance: 100 }),
 		row("old official", { detected_at: "2026-10-01T12:30:00Z" }),
 		radarSignal,
 		row("already covered", { corridor: "Other Corridor" }),
@@ -1120,7 +1122,6 @@ test("fresh signal ranking favors official and recent relevant news and summariz
 			radarSignal.title,
 			"old official",
 			"mixed use",
-			"rumor",
 			"Example industry report",
 			spike.spike_key,
 		],
@@ -1128,10 +1129,10 @@ test("fresh signal ranking favors official and recent relevant news and summariz
 	assert.deepEqual(corridor_summary, [
 		{
 			corridor: "North Corridor",
-			count: 4,
+			count: 3,
 			top_category: "healthcare",
 			top_stage: "Permitting",
-			highest_relevance: 82,
+			highest_relevance: 80,
 		},
 	]);
 });
