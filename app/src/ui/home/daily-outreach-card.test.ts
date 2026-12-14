@@ -215,16 +215,14 @@ test("Home drafts today's batch once a day and stays quiet when a read-only sess
 });
 
 test("Home shows nothing for a settled, paused or unavailable batch and keeps a changed batch for review", async () => {
-  // eslint-disable-next-line no-restricted-syntax -- Bounded to the three quiet replies listed here.
-  for (const reply of [
-    { status: 200, body: batch({ state: "settled", preview_fingerprint: null, drafts: [], approved: 5 }) },
-    { status: 200, body: batch({ state: "paused", preview_fingerprint: null, drafts: [] }) },
-    { status: 503, body: { error: "database_unavailable" } },
-  ]) {
+  const quiet = async (reply: Reply) => {
     const home = await mount(() => reply);
     assert.equal(home.text(), "");
     await home.unmount();
-  }
+  };
+  await quiet({ status: 200, body: batch({ state: "settled", preview_fingerprint: null, drafts: [], approved: 5 }) });
+  await quiet({ status: 200, body: batch({ state: "paused", preview_fingerprint: null, drafts: [] }) });
+  await quiet({ status: 503, body: { error: "database_unavailable" } });
 
   const changed = await mount(({ method }) =>
     method === "GET" ? { status: 200, body: batch() } : { status: 409, body: { error: "batch_preview_changed" } },
