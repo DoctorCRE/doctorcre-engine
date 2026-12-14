@@ -11,7 +11,7 @@ import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
 import { mountAutoRefresh } from "./auto-refresh.mjs";
 import { mountNavigation } from "./navigation.js";
 import { mountLiveChannel } from "./ui-live-channel.generated.js";
-import { mountNewVersionNotice } from "./ui-new-version.generated.js";
+import { mountReleaseRefresh } from "./ui-new-version.generated.js";
 import { mountScrollMotion } from "./ui-scroll-motion.generated.js";
 
 function mountShellQuickAdd(root, pathname) {
@@ -216,7 +216,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     : Promise.resolve();
   mountAccount(root, host, pathname, ready);
   mountAppLayout(root, host, pathname);
-  mountNewVersionNotice(root);
+  mountReleaseRefresh(root);
   root.getElementById("accountWorkspaceControls").hidden = false;
   host.querySelector("[data-shell-add-placeholder]").replaceWith(plus);
   if (pathname === '/settings') mountSingleKeySetting(root);

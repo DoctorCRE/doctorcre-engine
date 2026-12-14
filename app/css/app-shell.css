@@ -801,11 +801,6 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
   max-inline-size: calc(100vw - var(--space-6));
   color: var(--fg-1);
 }
-.app-new-version { position: fixed; inset: auto var(--space-5) calc(var(--layout-bottom) + var(--space-6)) auto; margin: 0; max-inline-size: calc(100vw - var(--space-6)); gap: var(--space-1); padding-inline-end: var(--space-1); color: var(--fg-1); }
-.app-new-version button { min-block-size: var(--touch); min-inline-size: var(--touch); padding-inline: var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-strong); cursor: pointer; }
-.app-new-version button:last-child { color: var(--fg-2); font-weight: inherit; }
-.app-new-version button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
-@media (hover: hover) { .app-new-version button:hover { background: var(--hover); } }
 .toast[data-transient].is-leaving { opacity: 0; transition: opacity var(--duration-press) var(--ease-out); }
 body.has-app-layout:has(.toast) .receipt-dock { display: none; }
 
