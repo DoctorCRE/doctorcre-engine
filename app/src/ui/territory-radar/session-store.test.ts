@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type {
   RadarCard,
+  RadarEditionRead,
   RadarFeed,
   RadarItem,
   RadarPartnerState,
@@ -406,7 +407,7 @@ test("a choice shows at once on every Weekly Edition story that cites the signal
   const fake = fakeClient();
   const session = createRadarSession(fake.client, new EventTarget());
   const cited = card(SIGNAL_D);
-  const story = {
+  const story: RadarEditionRead["briefs"][number] = {
     headline: "Synthetic tract changes hands",
     kicker: "Orange Beach · Land sale",
     corridor: "south-baldwin",
@@ -414,7 +415,7 @@ test("a choice shows at once on every Weekly Edition story that cites the signal
     writeup: "A synthetic tract sold.",
     why_it_matters: "A land sale is often the first sign of what gets built.",
     sources: [cited],
-  } as const;
+  };
   await loaded(session, fake, {
     snapshot: {
       ...snapshot(),
