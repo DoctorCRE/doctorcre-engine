@@ -28,6 +28,7 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat__title .doc-chat__rename { inline-size: min(28rem, 60vw); }
 #appToolsSlot #docBand, #appToolsSlot #docBand > .doc-chat__toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; }
 #docBand { flex: 1; }
+#docWindowActions { display: flex; flex: none; align-items: center; white-space: nowrap; }
 .doc-chat__toolbar { flex: 1; justify-content: flex-end; }
 .doc-chat__toolbar > * { flex: none; white-space: nowrap; }
 .doc-chat__toolbar > :not(button) ~ button:first-of-type { margin-inline-start: auto; }
@@ -648,6 +649,23 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
   :is(.doc-chat__chat-mark, .doc-chat__job-state, .doc-chat__status) .app-shell-icon { animation: none; }
 }
 
+:root[data-doc-popout="true"] { --layout-rail: 0px; --layout-bottom: 0px; }
+:root[data-doc-popout="true"] :is(#appShell, #appLayout #appStatusLine, #appTopbar > :not(#docTopbar)) { display: none; }
+:root[data-doc-popout="true"] #appLayout { block-size: 100dvh; padding: 0; }
+:root[data-doc-popout="true"] #appLayout > #appSheet {
+  grid-template: var(--topbar-height) auto minmax(0, 1fr) / minmax(0, 1fr);
+  block-size: 100%;
+  border-radius: 0;
+}
+:root[data-doc-popout="true"] #appTopbar { padding-inline-end: var(--space-4); }
+:root[data-doc-popout="true"] #appSheet > .app-layout-tabbar { grid-area: 2 / 1; padding-inline: var(--space-3); }
+:root[data-doc-popout="true"] #appSheet > #appMainSlot { grid-area: 3 / 1; }
+:root[data-doc-popout="true"] .doc-chat__chats-toggle { display: inline-grid; }
+@media not ((max-width: 760px) or ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
+  :root[data-doc-popout="true"] .doc-chat-page:not(:has(.doc-chat__chats[data-open])) { grid-template-columns: 0 minmax(0, 1fr) auto; }
+  :root[data-doc-popout="true"] .doc-chat__chats:not([data-open]) { display: none; }
+}
+
 /* In the workspace, the same conversation occupies one column beside the sheet. */
 :root { --doc-width: clamp(364px, 30vw, 480px); }
 html[data-doc-open] #appLayout { padding-inline-end: calc(var(--doc-width) + var(--space-4)); }
@@ -681,7 +699,7 @@ html[data-doc-open] #appLayout { padding-inline-end: calc(var(--doc-width) + var
 }
 .doc-companion__head {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-columns: auto minmax(0, 1fr) repeat(4, auto);
   align-items: center;
   gap: var(--space-1);
   min-block-size: var(--topbar-height);
