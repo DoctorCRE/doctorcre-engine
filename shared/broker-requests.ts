@@ -51,18 +51,21 @@ type ContactResolution = BrokerContact | { kind: "missing" | "ambiguous" };
 export type BrokerDraft = { to: string | null; subject: string; body: string };
 export type BrokerPricing = "missing" | "unpriced" | "quoted";
 
-const amount = String.raw`(?:\$\s*)?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*USD)?`;
+const number = String.raw`\d+(?:,\d{3})*(?:\.\d+)?(?:\s*USD)?`;
+const amount = String.raw`(?:\$\s*)?${number}`;
 const period = "(?:year|yr|month|mo)";
 const area = "(?:sf|psf|square foot)";
 const unit = String.raw`(?:/\s*(?:${area}\s*/\s*)?${period}|per\s+(?:${area}\s+(?:per\s+)?)?${period}|monthly|annually)`;
-const quotedRent = new RegExp(String.raw`\b${amount}\s*${unit}\b`, "i");
-const quotedTotal = new RegExp(
-	String.raw`\b(?:monthly rent|annual rent|total purchase price)\s*[:=]?\s*${amount}\b`,
-	"i",
+const quotedPrice = new RegExp(
+	String.raw`\b(?:monthly rent|annual rent|total purchase price)\s*[:=]?\s*${amount}\b|(?:\$\s*|\b)${number}\s*${unit}\b`,
+	"gi",
 );
 
 export function quotePricing(quote: string): BrokerPricing {
-	return quotedRent.test(quote) || quotedTotal.test(quote)
+	const prices = quote.match(quotedPrice) ?? [];
+	const dollars = quote.match(/\$\s*(?=\d)/g) ?? [];
+	return prices.length > 0 &&
+		prices.filter((price) => price.includes("$")).length === dollars.length
 		? "quoted"
 		: "unpriced";
 }

@@ -66,7 +66,12 @@ export function brokerRequestsPanel(document: Document, deal: string, sources: B
   const { el } = dom(document);
   const path = `/api/engine/broker-requests/${encodeURIComponent(deal)}`;
   const content = el("div", null);
-  const panel = el("details", null, el("summary", null, disclosureChevron(document), "Broker requests"), content);
+  const panel = el(
+    "details",
+    { class: "activity-broker-requests" },
+    el("summary", null, disclosureChevron(document), "Broker requests"),
+    content,
+  );
   const status = el("p", { role: "status" });
   const retry = el("button", { type: "button", class: "btn" }, "Retry");
   async function load() {
@@ -144,7 +149,7 @@ function propertyRequest(ports: Ports, group: BrokerRequestGroup) {
 function copyable(document: Document, draft: NonNullable<BrokerRequestGroup["draft"]>) {
   const { el } = dom(document);
   const text = `${draft.to ? `To: ${draft.to}\n` : ""}Subject: ${draft.subject}\n\n${draft.body}`;
-  const value = el("textarea", { "aria-label": "Inquiry draft", rows: 6, readonly: "", style: "width: 100%" }, text);
+  const value = el("textarea", { "aria-label": "Inquiry draft", rows: 6, readonly: "" }, text);
   const button = el("button", { type: "button", class: "btn" }, "Copy draft");
   const status = el("span", { role: "status" });
   button.addEventListener("click", async () => {

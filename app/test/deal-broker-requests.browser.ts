@@ -7,6 +7,7 @@ import { chromium } from "./browser-harness.mjs";
 
 const deal = "00000000-0000-4000-8000-000000000001";
 const reply = "00000000-0000-4000-8000-000000000002";
+const file = "00000000-0000-4000-8000-000000000006";
 const propertyA = "00000000-0000-4000-8000-000000000003";
 const propertyB = "00000000-0000-0000-7000-000000000004";
 const broker = "00000000-0000-4000-8000-000000000005";
@@ -21,9 +22,14 @@ const detail = {
   next_deal_saves: true,
   email_follow_ups: [],
   correspondence: [
-    { kind: "email", activity_id: reply, subject: "Sample delivery reply", happened_at: "2026-11-17T21:00:00Z" },
+    {
+      kind: "email",
+      activity_id: reply,
+      subject: "Sample delivery reply about the condition and cost of the proposed improvements",
+      happened_at: "2026-11-17T21:00:00Z",
+    },
   ],
-  documents: [],
+  documents: [{ id: file, name: "ExampleFloorPlanAndIllustrativeDeliverySpecificationsForSuiteA.pdf" }],
   thread: [],
 };
 
@@ -114,4 +120,34 @@ test("Activity loads broker requests on demand, copies one draft, and asks befor
   assert.deepEqual(comparisons, [
     { property_id: propertyA, question: "delivery", incoming: { kind: "reply", id: reply, quote: "cold shell" } },
   ]);
+
+  await t.test("the broker panel fits at 320px and uses the page's style policy", async (mobile) => {
+    const phone = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
+    mobile.after(() => phone.close());
+    const page = await phone.newPage();
+    const cspErrors: string[] = [];
+    page.on("console", (entry) => {
+      if (entry.type() === "error" && /Content Security Policy/i.test(entry.text())) cspErrors.push(entry.text());
+    });
+    const navigation = await page.goto(`${server.origin}/deals?mode=live&deal=${deal}`);
+    assert.match(navigation?.headers()["content-security-policy"] ?? "", /style-src 'self'/);
+    await page.getByRole("tab", { name: "Activity" }).tap();
+    await page.getByText("Broker requests", { exact: true }).tap();
+    const property = page.getByRole("region", { name: "1 Sample A Road" });
+    await property.getByText("Compare an answer", { exact: true }).tap();
+    const source = property.getByLabel("Incoming source");
+    await source.selectOption(`document:${file}`);
+    const layout = await source.evaluate((select) => ({
+      pageWidth: document.documentElement.scrollWidth,
+      controlRight: Math.ceil(select.getBoundingClientRect().right),
+    }));
+    assert.deepEqual(
+      {
+        pageOverflow: Math.max(0, layout.pageWidth - 320),
+        controlOverflow: Math.max(0, layout.controlRight - 320),
+        cspErrors,
+      },
+      { pageOverflow: 0, controlOverflow: 0, cspErrors: [] },
+    );
+  });
 });

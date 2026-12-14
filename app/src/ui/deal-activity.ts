@@ -827,9 +827,9 @@ export function renderDealActivity(document: Document, detail: unknown, options:
       el(
         "div",
         { class: "activity-list" },
-        activityBrokerRequests(document, detail),
         activityRows(document, items, { now, today: ports.businessDay(now), ports, selected, open, targets }),
         activityEmptyLine(el, { source, known, items, selected }),
+        activityBrokerRequests(document, detail),
       ),
     ),
     opened ? openActivityItem(document, opened, options) : null,

@@ -60,7 +60,7 @@ before(async () => {
 			('${deal}', '${first}', '${client}', 'client', 2, '2026-10-06', 15, 'Confidential ceiling');
 		insert into activity (id, kind, happened_at, from_party_id) values ('${reply}', 'email', '2026-10-07', '${agentA}');
 		insert into email (activity_id, message_id, sender, subject, body)
-			values ('${reply}', '<example-reply@example.test>', 'a@example.test', 'Example reply', 'Delivery is a cold shell. Asking $38. Monthly utility reimbursement $4.');
+			values ('${reply}', '<example-reply@example.test>', 'a@example.test', 'Example reply', 'Delivery is a cold shell. Asking $38. Monthly utility reimbursement $4. Asking $38. Utilities are $4 per month. Asking $38/sf. Parking $75/mo. Annual rent: $38. Parking $75/mo.');
 		insert into activity_about (activity_id, deal_id) values ('${reply}', '${deal}');
 		insert into email_mailbox (activity_id, user_id) values ('${reply}', '${user}');
 		insert into document_kind (slug, label) values ('other', 'Other') on conflict do nothing;
@@ -168,6 +168,34 @@ test("keeps a naked amount unpriced and recognizes explicitly stated pricing wit
 		assert.equal(result.incoming.quote, quote);
 		assert.equal(result.pricing, state);
 	}
+});
+
+for (const quote of [
+	"Asking $38. Utilities are $4 per month.",
+	"Asking $38/sf. Parking $75/mo",
+]) {
+	test(`keeps the rate unpriced in ${quote}`, async () => {
+		const response = await review({
+			property_id: first,
+			question: "rate",
+			incoming: answer("reply", reply, quote),
+		});
+		assert.equal(response.status, 200);
+		const result: BrokerClaimReview = await response.json();
+		assert.equal(result.pricing, "unpriced");
+	});
+}
+
+test("prices several dollar amounts when each has a stated basis", async () => {
+	const quote = "Annual rent: $38. Parking $75/mo.";
+	const response = await review({
+		property_id: first,
+		question: "rate",
+		incoming: answer("reply", reply, quote),
+	});
+	assert.equal(response.status, 200);
+	const result: BrokerClaimReview = await response.json();
+	assert.equal(result.pricing, "quoted");
 });
 
 test("files and replies surface contradictory evidence while preserving the prior claim", async () => {
