@@ -10,7 +10,6 @@ import {
 	type DealBuildout,
 	dollars,
 	type Occupancy,
-	type ProofItem,
 	type Responsibility,
 	type Timing,
 	type TradeAnswer,
@@ -389,46 +388,35 @@ function estoppelRequest(
 	};
 }
 
-/** Lines up build-out and TI exposure from the deal's lease, accepted offer and filed records. */
-export function buildoutOf(facts: BuildoutFacts): DealBuildout {
-	const { lease, offer } = facts;
-	const byClass = Map.groupBy(facts.files, (file) => classOf(file) ?? "none");
-	const filesOf = (kind: FileClass) => byClass.get(kind) ?? [];
-	const area = lease?.area ?? null;
-	const leaseSource = lease && `Lease version ${lease.version}`;
-	const offerSource = offer && `Accepted round ${offer.round}`;
-	const allowance = allowanceOf(lease, leaseSource ?? "", area);
-	const offer_allowance = allowanceOf(offer, offerSource ?? "", area);
-	const current = allowance ?? offer_allowance;
+type Contractor = BuildoutFacts["parties"][number];
+type Comparison = Omit<DealBuildout, "flags" | "drafts">;
 
-	const read = filesOf("bid").map((file) => ({ file, ...readBid(file) }));
+function compareBids(
+	files: Filed[],
+	change_orders: Comparison["change_orders"],
+	allowance: Allowance | null,
+	contractors: Contractor[],
+): Bid[] {
+	const read = files.map((file) => ({ file, ...readBid(file) }));
 	const union = [
 		...new Set(read.flatMap(({ answers }) => [...answers.keys()])),
 	].sort((a, b) => a.localeCompare(b));
-	const change_orders = filesOf("change_order").map((file) => ({
-		file: fileOf(file),
-		cents: centsOf(textOf(file)),
-	}));
-	const change_order_cents = change_orders.reduce(
+	const changeOrderCents = change_orders.reduce(
 		(sum, { cents }) => sum + (cents ?? 0),
 		0,
 	);
-	const changeOrdersPriced = change_orders.every(({ cents }) => cents !== null);
-	const contractors = facts.parties.filter(({ role }) => role === "contractor");
-	const contractorOf = (file: Filed) =>
-		contractors.find(({ name }) =>
-			`${file.name}\n${textOf(file)}`
-				.toLowerCase()
-				.includes(name.toLowerCase()),
-		);
-	const bids = read.map(({ file, answers, exclusions, total }): Bid => {
+	const changeOrdersRead = change_orders.every(({ cents }) => cents !== null);
+	return read.map(({ file, answers, exclusions, total }) => {
 		const open_trades = union.filter((trade) => {
 			const state = answers.get(trade)?.state;
 			return state !== "priced" && state !== "included";
 		});
+		const named = `${file.name}\n${textOf(file)}`.toLowerCase();
 		return {
 			file: fileOf(file),
-			contractor: contractorOf(file)?.name ?? null,
+			contractor:
+				contractors.find(({ name }) => named.includes(name.toLowerCase()))
+					?.name ?? null,
 			readable: readable(file),
 			total_cents: total,
 			answers: Object.fromEntries(
@@ -438,51 +426,47 @@ export function buildoutOf(facts: BuildoutFacts): DealBuildout {
 			exclusions,
 			overage: overageOf(
 				total,
-				current,
-				!open_trades.length && changeOrdersPriced,
-				change_order_cents,
+				allowance,
+				!open_trades.length && changeOrdersRead,
+				changeOrderCents,
 			),
 		};
 	});
+}
 
+function datesOf(
+	{ lease, offer, move_in_on }: BuildoutFacts,
+	filesOf: (kind: FileClass) => Filed[],
+) {
 	const delivery = evidence(filesOf("delivery"), DELIVERED_LINE);
-	const rent_start = lease
+	const leaseSource = `Lease version ${lease?.version}`;
+	const rent_start: Timing = lease
 		? timing(
 				lease.rent_starts_on,
 				lease.rent_days_after_delivery,
-				leaseSource ?? "",
+				leaseSource,
 				delivery,
 			)
-		: ({ basis: "unknown" } as const);
+		: { basis: "unknown" };
 	const commencement =
 		lease?.commencement_on || !offer
-			? timing(
-					lease?.commencement_on ?? null,
-					null,
-					leaseSource ?? "",
-					delivery,
-				)
+			? timing(lease?.commencement_on ?? null, null, leaseSource, delivery)
 			: timing(
 					offer.commencement_on,
 					offer.commencement_days_after_delivery,
-					offerSource ?? "",
+					`Accepted round ${offer.round}`,
 					delivery,
 				);
 	const occupied = evidence(filesOf("certificate_of_occupancy"), null);
 	const occupancy: Occupancy = occupied
 		? { state: "evidenced", ...occupied }
-		: facts.move_in_on
-			? { state: "planned", on: facts.move_in_on }
+		: move_in_on
+			? { state: "planned", on: move_in_on }
 			: { state: "unknown" };
-	const proof: ProofItem[] = (
-		["paid_invoices", "lien_waivers", "certificate_of_occupancy"] as const
-	).map((need) => ({ need, files: filesOf(need).map(fileOf) }));
-	const trades = responsibilities(
-		lease?.other_terms ?? offer?.other_terms ?? null,
-		union,
-	);
-	const estoppels = filesOf("estoppel").map(fileOf);
+	return { delivery, rent_start, commencement, occupancy };
+}
 
+function allowanceFlags({ allowance, offer_allowance }: Comparison) {
 	const flags: BuildoutFlag[] = [];
 	if (
 		allowance &&
@@ -494,81 +478,131 @@ export function buildoutOf(facts: BuildoutFacts): DealBuildout {
 			lease: allowanceText(allowance),
 			offer: allowanceText(offer_allowance),
 		});
+	const current = allowance ?? offer_allowance;
 	if (current?.unit === "per_sf" && current.area_sf === null)
 		flags.push({ kind: "area_missing" });
-	for (const bid of bids) {
-		if (bid.open_trades.length)
-			flags.push({
-				kind: "unpriced_trades",
-				bid: bid.file.name,
-				trades: bid.open_trades,
-			});
-		if (bid.overage.state === "over")
-			flags.push({
-				kind: "over_allowance",
-				bid: bid.file.name,
-				cents: bid.overage.cents,
-				at_least: bid.overage.at_least,
-			});
-	}
-	for (const side of ["tenant", "unassigned"] as const) {
-		const named = trades.filter(
-			({ responsibility }) => responsibility === side,
-		);
-		if (named.length)
-			flags.push({
-				kind: side === "tenant" ? "tenant_work" : "unassigned_work",
-				trades: named.map(({ trade }) => trade),
-			});
-	}
-	if (rent_start.basis === "after_delivery")
-		flags.push({ kind: "rent_waits_on_delivery", days: rent_start.days });
-	const rentOn =
-		rent_start.basis === "fixed" || rent_start.basis === "delivered"
-			? rent_start.on
-			: null;
-	const occupiedOn = occupancy.state === "unknown" ? null : occupancy.on;
-	if (rentOn && occupiedOn && rentOn < occupiedOn)
-		flags.push({
-			kind: "rent_before_occupancy",
-			days: daysBetween(rentOn, occupiedOn),
-		});
+	return flags;
+}
 
-	const drafts = [
+const bidFlags = ({ bids }: Comparison) =>
+	bids.flatMap(({ file, open_trades, overage }): BuildoutFlag[] => [
+		...(open_trades.length
+			? [
+					{
+						kind: "unpriced_trades" as const,
+						bid: file.name,
+						trades: open_trades,
+					},
+				]
+			: []),
+		...(overage.state === "over"
+			? [
+					{
+						kind: "over_allowance" as const,
+						bid: file.name,
+						cents: overage.cents,
+						at_least: overage.at_least,
+					},
+				]
+			: []),
+	]);
+
+const workFlags = ({ trades }: Comparison) =>
+	(["tenant", "unassigned"] as const).flatMap((side): BuildoutFlag[] => {
+		const named = trades.flatMap(({ trade, responsibility }) =>
+			responsibility === side ? [trade] : [],
+		);
+		if (!named.length) return [];
+		return [
+			{
+				kind: side === "tenant" ? "tenant_work" : "unassigned_work",
+				trades: named,
+			},
+		];
+	});
+
+function rentFlags({ rent_start, occupancy }: Comparison): BuildoutFlag[] {
+	if (rent_start.basis === "after_delivery")
+		return [{ kind: "rent_waits_on_delivery", days: rent_start.days }];
+	if (rent_start.basis === "unknown" || occupancy.state === "unknown")
+		return [];
+	return rent_start.on < occupancy.on
+		? [
+				{
+					kind: "rent_before_occupancy",
+					days: daysBetween(rent_start.on, occupancy.on),
+				},
+			]
+		: [];
+}
+
+function draftsOf(facts: BuildoutFacts, comparison: Comparison) {
+	const { bids, estoppels, allowance, offer_allowance } = comparison;
+	const email = (contractor: string | null) =>
+		facts.parties.find(
+			({ role, name }) => role === "contractor" && name === contractor,
+		)?.email ?? null;
+	return [
 		...bids
 			.filter(({ open_trades }) => open_trades.length)
-			.map((bid) =>
-				bidRequest(
-					facts.deal,
-					bid,
-					contractors.find(({ name }) => name === bid.contractor)?.email ??
-						null,
-				),
-			),
-		...(lease && !estoppels.length
+			.map((bid) => bidRequest(facts.deal, bid, email(bid.contractor))),
+		...(facts.lease && !estoppels.length
 			? [
 					estoppelRequest(facts, {
-						allowance: current,
-						commencement,
-						rent_start,
+						...comparison,
+						allowance: allowance ?? offer_allowance,
 					}),
 				]
 			: []),
 	];
-	return {
+}
+
+/** Lines up build-out and TI exposure from the deal's lease, accepted offer and filed records. */
+export function buildoutOf(facts: BuildoutFacts): DealBuildout {
+	const { lease, offer } = facts;
+	const byClass = Map.groupBy(facts.files, (file) => classOf(file) ?? "none");
+	const filesOf = (kind: FileClass) => byClass.get(kind) ?? [];
+	const area = lease?.area ?? null;
+	const allowance = allowanceOf(lease, `Lease version ${lease?.version}`, area);
+	const offer_allowance = allowanceOf(
+		offer,
+		`Accepted round ${offer?.round}`,
+		area,
+	);
+	const change_orders = filesOf("change_order").map((file) => ({
+		file: fileOf(file),
+		cents: centsOf(textOf(file)),
+	}));
+	const bids = compareBids(
+		filesOf("bid"),
+		change_orders,
+		allowance ?? offer_allowance,
+		facts.parties.filter(({ role }) => role === "contractor"),
+	);
+	const comparison: Comparison = {
 		allowance,
 		offer_allowance,
-		trades,
+		trades: responsibilities(
+			lease?.other_terms ?? offer?.other_terms ?? null,
+			Object.keys(bids[0]?.answers ?? {}),
+		),
 		bids,
 		change_orders,
-		proof,
-		delivery,
-		rent_start,
-		commencement,
-		occupancy,
-		estoppels,
-		flags,
-		drafts,
+		proof: (
+			["paid_invoices", "lien_waivers", "certificate_of_occupancy"] as const
+		).map((need) => ({ need, files: filesOf(need).map(fileOf) })),
+		...datesOf(facts, filesOf),
+		estoppels: filesOf("estoppel").map(fileOf),
+	};
+	return {
+		...comparison,
+		flags: [
+			...allowanceFlags(comparison),
+			...bidFlags(comparison),
+			...workFlags(comparison),
+			...rentFlags(comparison),
+		],
+		drafts: draftsOf(facts, comparison),
 	};
 }
 
