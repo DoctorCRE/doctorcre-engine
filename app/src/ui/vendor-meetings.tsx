@@ -84,6 +84,7 @@ function VendorMeetings({ options }: { options: Options }) {
         </svg>
         <input
           type="search"
+          className="v2-field"
           maxLength={80}
           placeholder="Search people and offices"
           value={query.q}
