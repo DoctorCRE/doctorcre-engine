@@ -967,3 +967,79 @@ test("pane omits empty Doc tab, selects whole connection rows, exposes accessibl
     await expect(page.locator("#networkCentreName")).toHaveText(drawnCenter);
   }
 });
+
+test("singular closed deal wording, multi-offer selection continuity, paired details, and Deal Teams legend/tab centering", async (t) => {
+  const page = await openRelationships(
+    t,
+    1440,
+    900,
+    0,
+    "referrals",
+    (network) => {
+      const [offer] = network.suggestions;
+      const [edge] = network.edges;
+      if (offer && edge) {
+        network.edges.push(
+          {
+            ...edge,
+            id: "demo-offer-second",
+            from: "party:demo-build",
+            to: offer.to,
+            via: null,
+            kind: "can_introduce",
+            summary: "Second introducer reaching the same lead.",
+            detail: "Second introducer detail.",
+          },
+          {
+            ...edge,
+            id: "demo-pair-1",
+            from: "party:demo-lender",
+            to: "party:demo-build",
+            kind: "knows",
+            summary: "First shared note",
+            detail: "First full detail body for verification.",
+          },
+          {
+            ...edge,
+            id: "demo-pair-2",
+            from: "party:demo-lender",
+            to: "party:demo-build",
+            kind: "works_with",
+            summary: "Second shared note",
+            detail: "Second full detail body for verification.",
+          },
+        );
+        network.suggestions.push({
+          ...offer,
+          id: "demo-offer-second",
+          from: "party:demo-build",
+          via: null,
+          reason: "Second introducer reaching the same lead.",
+        });
+      }
+      return network;
+    },
+    "party:demo-lender",
+  );
+  await expect(page.locator("#networkDetail")).toContainText("100% · Won 1 of 1 closed deal");
+  await expect(page.locator("#networkDetail")).not.toContainText("1 closed deals");
+  const secondOffer = page.locator('#networkIntroductions [data-suggestion="demo-offer-second"]');
+  await secondOffer.click();
+  await expect(secondOffer).toHaveClass(/is-selected/);
+  await page.locator("#networkRefresh").click();
+  await expect(page.locator('#networkIntroductions [data-suggestion="demo-offer-second"]')).toHaveClass(/is-selected/);
+  await page.locator("#listTab").click();
+  await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
+  const paired = page
+    .locator("#networkDetail .rel-connection")
+    .filter({ has: page.locator('[data-open-node="party:demo-build"]') });
+  const childTags = await paired
+    .locator(":scope > *")
+    .evaluateAll((els) => els.map((el) => `${el.tagName}:${el.getAttribute("data-entry") ?? ""}`));
+  const firstNoteIdx = childTags.indexOf("P:");
+  const firstDetailsIdx = childTags.findIndex((tag) => tag.startsWith("DETAILS:demo-pair-"));
+  assert.ok(firstNoteIdx >= 0 && firstDetailsIdx === firstNoteIdx + 1, `paired details order: ${childTags.join(", ")}`);
+  await page.locator("#teamsTab").click();
+  assert.equal(await page.locator("#teamsTab").evaluate((el) => getComputedStyle(el).textAlign), "center");
+  await expect(page.locator("#networkLegend li:has(.rel-line)").first()).toBeHidden();
+});

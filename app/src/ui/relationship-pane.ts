@@ -99,6 +99,8 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
   }
 
   function connection(item: RelationshipConnectionView) {
+    const detailed = item.evidence.filter(({ detail }) => Boolean(detail));
+    const separateEvidence = detailed.length > 1 || (detailed.length === 1 && item.evidence.length > 1);
     return el(
       "li",
       { class: "rel-connection" },
@@ -113,18 +115,32 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
         el("span", { class: "v2-row-title" }, item.name),
         el("span", { class: "v2-row-meta" }, item.meta),
         item.date ? el("time", { datetime: item.date.iso }, item.date.text) : "",
-        item.evidence.map(({ excerpt }) => (excerpt ? el("span", { class: "rel-connection-excerpt" }, excerpt) : "")),
+        separateEvidence
+          ? ""
+          : item.evidence.map(({ excerpt }) =>
+              excerpt ? el("span", { class: "rel-connection-excerpt" }, excerpt) : "",
+            ),
       ),
-      item.evidence.map(({ id, detail }) =>
-        detail
-          ? el(
+      separateEvidence
+        ? item.evidence.map(({ id, excerpt, detail }) => [
+            excerpt ? el("p", null, excerpt) : "",
+            detail
+              ? el(
+                  "details",
+                  { "data-entry": id },
+                  el("summary", { "data-card-key": `detail:${id}` }, "Details"),
+                  el("p", null, detail),
+                )
+              : "",
+          ])
+        : detailed.map(({ id, detail }) =>
+            el(
               "details",
               { "data-entry": id },
               el("summary", { "data-card-key": `detail:${id}` }, "Details"),
               el("p", null, detail),
-            )
-          : "",
-      ),
+            ),
+          ),
     );
   }
 

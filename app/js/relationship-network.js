@@ -107,6 +107,7 @@ function recordView(snapshot, node) {
   const names = (id) => snapshot.nodes.find((n) => n.id === id)?.name;
   const linked = linkedView(snapshot, node);
   const short = node.summary ? shortSummary(node.summary) : "";
+  const closed = refs ? refs.won + refs.lost : 0;
   return {
     kind: nodeKindLabel(node) ?? "",
     name: node.name,
@@ -115,7 +116,7 @@ function recordView(snapshot, node) {
       ["Territory", node.territory],
       ["Owner", node.owner && partnerName(node.owner)],
       ["Deals sent", refs && String(refs.deals)],
-      ["Win rate", refs && refs.win_rate !== null && `${Math.round(refs.win_rate * 100)}% · Won ${refs.won} of ${refs.won + refs.lost} closed deals`],
+      ["Win rate", refs && refs.win_rate !== null && `${Math.round(refs.win_rate * 100)}% · Won ${refs.won} of ${closed} closed ${closed === 1 ? "deal" : "deals"}`],
     ].filter(([, value]) => value).map(([label, value]) => ({ label, value })),
     ...(linked ? { linked } : {}),
     hold: Boolean(node.contact_state && node.contact_state !== "active"),
@@ -217,7 +218,12 @@ export function mountRelationshipNetwork({
   /** A redraw replaces the map card or row that opened the pane, so the opener is found again by its record. */
   const openerElement = () => {
     if (!opener || opener.element.isConnected) return opener?.element;
-    return [...(document.getElementById(opener.surface)?.querySelectorAll("[data-node]") ?? [])].find((node) => node.dataset.node === opener.node);
+    const nodes = [...(document.getElementById(opener.surface)?.querySelectorAll("[data-node]") ?? [])];
+    if (opener.suggestion) {
+      const offer = nodes.find((node) => node.dataset.suggestion === opener.suggestion);
+      if (offer) return offer;
+    }
+    return nodes.find((node) => node.dataset.node === opener.node);
   };
   const mapNetwork = () => peopleNetwork(filterNetwork(snapshot, currentFilters));
   const defaultCentre = () => (!focus && snapshot && view !== "teams" ? egoLens(mapNetwork(), null)?.centre ?? null : null);
@@ -266,7 +272,9 @@ export function mountRelationshipNetwork({
       const rows = [...table.querySelectorAll("[data-node]")];
       const exact = opener?.element?.isConnected && table.contains(opener.element) && opener.element.dataset.node === active
         ? opener.element
-        : null;
+        : (opener?.suggestion && opener.node === active
+          ? rows.find((row) => row.dataset.suggestion === opener.suggestion) ?? null
+          : null);
       const chosen = active
         ? (exact
           ?? rows.find((row) => row.dataset.node === active && !row.classList.contains("rel-intro"))
@@ -286,7 +294,7 @@ export function mountRelationshipNetwork({
   const select = (id, trigger, { sheet = true } = {}) => {
     if (focus !== id) linkedEntry = null;
     focus = id;
-    if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: id };
+    if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: id, suggestion: trigger.dataset.suggestion };
     address();
     if ((phone.matches && sheet) || (!phone.matches && trigger)) paneOpen = true;
     if (paneOpen && (!phone.matches || sheet)) showDetail();
@@ -418,7 +426,7 @@ export function mountRelationshipNetwork({
       : String(allIntros.length);
     $("networkIntroductions").replaceChildren(intros.length
       ? el("ul", { role: "list" }, intros.map((s) => el("li", null,
-          el("button", { type: "button", class: "v2-row rel-row rel-intro", "data-node": s.to },
+          el("button", { type: "button", class: "v2-row rel-row rel-intro", "data-node": s.to, "data-suggestion": s.id },
             el("span", { class: "v2-row-title" }, ...routeHops(s.path)),
             el("span", { class: "rel-row-cell rel-intro-reason" }, s.reason),
             el("span", { class: "rel-row-cell rel-intro-status" }, "Introducer willingness unconfirmed"),
@@ -689,7 +697,7 @@ export function mountRelationshipNetwork({
     openPopover = popover($("networkFilter"), filterMenu, { align: "start" });
     field("networkSearch").focus();
   };
-  const centreMenu = el("div", { class: "rel-centre-menu", role: "group", "aria-label": "Centre the map on" },
+  const centreMenu = el("div", { class: "rel-centre-menu", role: "group", "aria-label": "Center the map on" },
     el("label", { for: "networkCentreSearch", class: "sr-only" }, "Find a record"),
     el("input", { id: "networkCentreSearch", class: "v2-field", type: "search", placeholder: "Find a record", autocomplete: "off", maxlength: "160" }),
     el("div", { id: "networkCentreChoices", class: "rel-centre-choices" }),
@@ -701,7 +709,7 @@ export function mountRelationshipNetwork({
     const teams = view === "teams";
     const choices = !snapshot ? [] : teams ? teamDeals(filterNetwork(snapshot, currentFilters)) : snapshot.nodes.filter((n) => n.kind !== "deal");
     const matches = choices.filter((n) => !q || n.name.toLocaleLowerCase().includes(q)).slice(0, CENTRE_CHOICES);
-    centreMenu.setAttribute("aria-label", teams ? "Choose a deal" : "Centre the map on");
+    centreMenu.setAttribute("aria-label", teams ? "Choose a deal" : "Center the map on");
     centreSearch.placeholder = teams ? "Find a deal" : "Find a record";
     centreMenu.querySelector("label").textContent = centreSearch.placeholder;
     centreMenu.querySelector("#networkCentreChoices").replaceChildren(

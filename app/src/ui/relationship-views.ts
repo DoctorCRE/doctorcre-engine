@@ -345,14 +345,7 @@ export function renderTeams(
       referrer ? chip(referrer) : null,
       referrer && client ? arrow("referred") : null,
       client ? chip(client) : null,
-      deal.owner
-        ? el(
-            "li",
-            { class: "rel-provenance-owner" },
-            referrer || client ? el("span", { class: "rel-provenance-sep", "aria-hidden": "true" }, "· ") : null,
-            `Owner ${ownerName(deal.owner)}`,
-          )
-        : null,
+      deal.owner ? el("li", { class: "rel-provenance-owner" }, `Owner ${ownerName(deal.owner)}`) : null,
       deal.summary ? el("li", { class: "rel-provenance-phase" }, deal.summary) : null,
     ),
     el(
@@ -442,6 +435,7 @@ export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
           svg("path", {
             d: edgeEnd(marker, directed),
             class: active ? "rel-edge-end is-active" : "rel-edge-end",
+            "data-edge": wire.node.dataset.wire ?? "connection",
             "data-edge-end": directed ? "arrow" : "dot",
           }),
         ];
