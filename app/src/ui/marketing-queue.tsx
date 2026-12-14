@@ -12,6 +12,7 @@ import {
   queueShortcut,
 } from "./marketing-calendar-model.ts";
 import { centralDay, centralTime, useMedia } from "./marketing-display.tsx";
+import { WeeklyContentPlan } from "./marketing-queue-plan.tsx";
 import {
   announce,
   BadgeView,
@@ -262,6 +263,7 @@ export function Queue({
             ))}
           </nav>
         )}
+        {mine && <WeeklyContentPlan week={week} />}
       </div>
       {docked ? (
         review ? (

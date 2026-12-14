@@ -8,6 +8,10 @@ Use a normal window in the partner’s signed-in Chrome. In that Chrome, enable 
 
 Replace the path placeholders in the [LinkedIn LaunchAgent](launchd/com.doctorcre.marketing-linkedin.plist) before installing it into the partner’s GUI launchd domain. macOS must use the America/Chicago system time zone for the 06:30 schedule. The job derives the Engine run date in America/Chicago, including across daylight saving changes. Run `runtime.ts linkedin <owner>` in that partner’s Chrome session, or add the slug after `linkedin` in the LaunchAgent arguments. Omitting the slug keeps the original collector behavior across all due LinkedIn posts.
 
+## Weekly content plan
+
+In Marketing → Queue, open **Weekly content plan** for the selected week. Use approved shared Knowledge with public source links to supply questions and claims. For example, add the `lease_terms` topic for renewal questions or `purchase_and_ground_up` for ownership questions. Use **Revise in Ask Doc** to work on a draft before handing a social post to Studio for normal queue review.
+
 ## Weekly drafts
 
 For an existing database apply [the guidance migration](../../schema/add-marketing-guidance.sql) before deploying Engine, then update Studio. Weekly drafts and slide redraws read the account's approved guidance from Engine on each run. This uses today's Central date, including for a future scheduled week. Overdue guidance is left out on its review date, after 90 days for lender terms, asking rents and vacant areas or 365 days for other rules. The plan can narrow platforms or jobs on a matching revision and supply its voice lint patterns when the text matches. A redraw applies the narrowing from the plan whose slot drafted the post, or else the plan whose slots name the post's account. Engine supplies the rule text. A missing guidance response stops the draft.
