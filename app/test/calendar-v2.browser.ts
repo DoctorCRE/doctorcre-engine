@@ -927,6 +927,48 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     assert.deepEqual(await pageFits(page), { width: true, height: true });
   });
 
+  await t.test(
+    "phone Month shows a 7-column dot grid over the month agenda, opens event sheets, and hides the agenda in Week or error",
+    async (t) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        reducedMotion: "reduce",
+      });
+      const page = await context.newPage();
+      t.after(() => closeCalendar(page));
+      await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+      await expect(page.locator("#calGrid .cal-weekdays")).toBeVisible();
+      await expect(page.locator("#calGrid .cal-weekday")).toHaveCount(7);
+      await expect(page.locator("#calAgenda")).toBeVisible();
+      const agendaDays = await page
+        .locator("#calAgenda .cal-agenda-group")
+        .evaluateAll((groups) => groups.map((group) => group.getAttribute("data-day")));
+      assert.ok(agendaDays.length > 0 && agendaDays.every((day) => day?.startsWith("2026-12-")));
+
+      await page.locator('#calAgenda .cal-agenda-row[data-day="2026-12-03"]').first().click();
+      const sheet = page.locator("dialog.v2-sheet#dayPanel");
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator(".v2-pane-title")).toHaveText("Example pipeline review");
+      await sheet.getByRole("button", { name: "Close day" }).click();
+      await expect(sheet).toHaveCount(0);
+
+      await page.locator('#calViewSwitch [data-view="week"]').click();
+      await expect(page.locator("#calAgenda")).toBeHidden();
+
+      await page.route("**/api/engine/calendar/critical-dates", (route) =>
+        route.fulfill({ status: 503, json: { error: "unavailable" } }),
+      );
+      await page.route("**/api/engine/deals", (route) =>
+        route.fulfill({ status: 503, json: { error: "unavailable" } }),
+      );
+      await page.goto(`${app}/calendar?view=month&d=2026-12-03`);
+      await expect(page.locator("#calState")).toContainText("Calendar unavailable. Refresh.");
+      await expect(page.locator("#calAgenda")).toBeHidden();
+    },
+  );
+
   for (const width of [375, 390, 414]) {
     await t.test(`the phone band has no horizontal overflow at ${width}px`, async (t) => {
       const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
