@@ -6,61 +6,144 @@
 // a scripted transport, so "the answer was lost after the write landed", "the
 // person clicked twice" and "the server broke on the way out" are real
 // sequences with real return values rather than descriptions of them.
-import test from "node:test";
+
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import test from "node:test";
 import { JSDOM } from "jsdom";
 
-import {
-  beginCommand, classifyCommandOutcome, commandDockHtml, commandMessage, commandReceiptView,
-  feedbackStateFor, pendingCommand, performCommand, sameCommandIntent, settleCommand,
+type VisualSystemModule = { FEEDBACK_STATES: readonly string[] };
+const visualSystemModule: unknown = await import(import.meta.resolve("../js/visual-system.js"));
+// The legacy visual-system.js module has no types for these exports.
+const { FEEDBACK_STATES } = visualSystemModule as VisualSystemModule;
+
+type CommandDockModule = {
+  DOCK_ENTRY_CAP: number;
+  createCommandDock: (options: { root: Element | null; onEvent?: (event: string, key: string) => unknown }) => {
+    entries: Map<string, { status: string; summary: string }>;
+    record: (key: string, entry: { status: string; summary: string }) => void;
+    mount: () => void;
+    render: () => void;
+  };
+};
+const commandDockModule: unknown = await import(import.meta.resolve("../js/command-dock.js"));
+// The legacy command-dock.js module has no types for these exports.
+const { DOCK_ENTRY_CAP, createCommandDock } = commandDockModule as CommandDockModule;
+
+type CommandFeedbackModule = {
+  beginCommand: (state: State, options: { operationKey: string; args: Args; newKey: () => string }) => { state: State };
+  classifyCommandOutcome: (outcome: { response?: unknown; error?: unknown; retry?: boolean }) => Outcome;
+  commandDockHtml: (views: unknown[], options?: { limit: number }) => string;
+  commandMessage: (outcome: unknown, subject?: string) => string | null;
+  commandReceiptView: (entry: object) => { detail: string };
+  feedbackStateFor: (status: { status: string; retry?: boolean }) => string;
+  pendingCommand: (state: State, operationKey: string) => Pending | null;
+  performCommand: (command: Command) => Promise<Outcome>;
+  sameCommandIntent: (left: Args, right: Args) => boolean;
+  settleCommand: (state: State, operationKey: string, outcome: { status: string; reason?: string }) => State;
+  unresolvedCommands: (state: State) => Pending[];
+};
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+// The legacy command-feedback.mjs module has no types for these exports.
+const commandFeedbackExports = commandFeedbackModule as CommandFeedbackModule;
+const {
+  beginCommand,
+  classifyCommandOutcome,
+  commandDockHtml,
+  commandMessage,
+  commandReceiptView,
+  feedbackStateFor,
+  pendingCommand,
+  performCommand,
+  sameCommandIntent,
+  settleCommand,
   unresolvedCommands,
-} from "../js/command-feedback.mjs";
-import { DOCK_ENTRY_CAP, createCommandDock } from "../js/command-dock.js";
-import { FEEDBACK_STATES } from "../js/visual-system.js";
+} = commandFeedbackExports;
+type Args = Record<string, unknown>;
+type CommandRequest = Args & { idempotency_key: string };
+type Transport = (request: CommandRequest) => unknown;
+type Outcome = {
+  status: string;
+  reason: string | null;
+  event_id: string | null;
+  request: CommandRequest | null;
+  message: string | null;
+  replayed: boolean;
+  superseded: boolean;
+  started: boolean;
+  sent: boolean;
+  http_status: number | null;
+  code: string | null;
+  hint: string | null;
+  conflict: unknown;
+  retry: boolean;
+  pending: Pending | null;
+};
+type Pending = { operationKey: string; idempotency_key: string; status: string; request: CommandRequest };
+type State = Record<string, Pending>;
+type Supersession = (request: CommandRequest, outcome: Outcome) => boolean;
+type Command = {
+  operationKey: string;
+  args: Args;
+  supersededBy?: Supersession | null;
+  getState: () => State;
+  setState: (state: State) => void;
+  newKey: () => string;
+  call: Transport;
+};
 
-
-function useDocument(t) {
-  const dom = new JSDOM("<!doctype html><body><div id=\"dock\"></div></body>");
+function useDocument(t: TestContext) {
+  const dom = new JSDOM('<!doctype html><body><div id="dock"></div></body>');
   const previous = globalThis.document;
   globalThis.document = dom.window.document;
   t.after(() => {
     dom.window.close();
-    if (previous === undefined) delete globalThis.document;
+    if (previous === undefined) Reflect.deleteProperty(globalThis, "document");
     else globalThis.document = previous;
   });
   return dom.window.document;
 }
 
 /** A surface that owns one command state and one scripted transport. */
-function surface(answers = []) {
-  let state = {};
-  const sent = [];
+function surface(answers: Transport[] = []) {
+  let state: State = {};
+  const sent: CommandRequest[] = [];
   let minted = 0;
   const queue = [...answers];
   return {
     sent,
     state: () => state,
     keys: () => minted,
-    send: (operationKey, args, { supersededBy = null } = {}) => performCommand({
-      operationKey, args, supersededBy,
-      getState: () => state,
-      setState: (next) => { state = next; },
-      newKey: () => `key-${++minted}`,
-      call: async (request) => {
-        sent.push(request);
-        const answer = queue.shift();
-        if (!answer) throw new Error("no scripted answer left");
-        return answer(request);
-      },
-    }),
+    send: (operationKey: string, args: Args, { supersededBy = null }: { supersededBy?: Supersession | null } = {}) =>
+      performCommand({
+        operationKey,
+        args,
+        supersededBy,
+        getState: () => state,
+        setState: (next) => {
+          state = next;
+        },
+        newKey: () => `key-${++minted}`,
+        call: async (request) => {
+          sent.push(request);
+          const answer = queue.shift();
+          if (!answer) throw new Error("no scripted answer left");
+          return answer(request);
+        },
+      }),
   };
 }
 
-const ok = (extra = {}) => () => ({ ok: true, ...extra });
-const dropped = (message = "connection dropped") => () => { throw new Error(message); };
-const refusal = (payload) => () => {
-  const error = new Error(`refused: ${payload.error}`);
-  error.payload = payload;
+const ok =
+  (extra = {}) =>
+  () => ({ ok: true, ...extra });
+const dropped =
+  (message = "connection dropped") =>
+  () => {
+    throw new Error(message);
+  };
+const refusal = (payload: { error: string; [key: string]: unknown }) => () => {
+  const error = Object.assign(new Error(`refused: ${payload.error}`), { payload });
   throw error;
 };
 
@@ -69,7 +152,9 @@ const refusal = (payload) => () => {
 test("every answer the record layer can give is a different state, and the ones that share a state do not share a sentence", () => {
   const cases = {
     accepted: classifyCommandOutcome({ response: { ok: true, event_id: "e1" } }),
-    declined: classifyCommandOutcome({ error: { payload: { error: "parking_reason_required", hint: "Say why it is parked." } } }),
+    declined: classifyCommandOutcome({
+      error: { payload: { error: "parking_reason_required", hint: "Say why it is parked." } },
+    }),
     version: classifyCommandOutcome({ error: { payload: { error: "version_conflict" } } }),
     confirm: classifyCommandOutcome({ error: { payload: { error: "needs_confirm" } } }),
     base: classifyCommandOutcome({ error: { payload: { error: "invalid_base_version" } } }),
@@ -82,24 +167,31 @@ test("every answer the record layer can give is a different state, and the ones 
   assert.deepEqual(
     Object.fromEntries(Object.entries(cases).map(([name, outcome]) => [name, `${outcome.status}/${outcome.reason}`])),
     {
-      accepted: "ok/null", declined: "refused/declined", version: "conflict/version_conflict",
-      confirm: "conflict/needs_confirm", base: "conflict/base_version", silence: "unknown/no_answer",
-      fault: "unknown/server_error", denied: "refused/unauthorized", gateway: "unknown/server_error",
+      accepted: "ok/null",
+      declined: "refused/declined",
+      version: "conflict/version_conflict",
+      confirm: "conflict/needs_confirm",
+      base: "conflict/base_version",
+      silence: "unknown/no_answer",
+      fault: "unknown/server_error",
+      denied: "refused/unauthorized",
+      gateway: "unknown/server_error",
       spent: "refused/key_reuse",
-    });
+    },
+  );
   // Nine of the ten are distinct pairs; the two that share `unknown/server_error`
   // are still told apart, because one names a status and the other a code.
   assert.equal(new Set(Object.values(cases).map((o) => `${o.status}/${o.reason}`)).size, 9);
   assert.notEqual(commandMessage(cases.fault), commandMessage(cases.gateway));
-  assert.match(commandMessage(cases.gateway), /\(HTTP 502\)$/);
+  assert.match(required(commandMessage(cases.gateway)), /\(HTTP 502\)$/);
   assert.equal(cases.gateway.http_status, 502);
   assert.equal(cases.denied.code, "http_401");
   assert.equal(cases.fault.hint, null, "a server stack is never carried to a person");
-  assert.match(commandMessage(cases.declined), /Say why it is parked\./, "the verb's own words come first");
+  assert.match(required(commandMessage(cases.declined)), /Say why it is parked\./, "the verb's own words come first");
   // The three conflict reasons are three different instructions.
-  assert.match(commandMessage(cases.version), /changed since you read it/);
-  assert.match(commandMessage(cases.confirm), /needs a confirmation/);
-  assert.match(commandMessage(cases.base), /version was missing or stale/);
+  assert.match(required(commandMessage(cases.version)), /changed since you read it/);
+  assert.match(required(commandMessage(cases.confirm)), /needs a confirmation/);
+  assert.match(required(commandMessage(cases.base)), /version was missing or stale/);
   // And a shape with no positive answer in it is an unknown, never a success.
   assert.equal(classifyCommandOutcome({ response: null }).status, "unknown");
   assert.equal(classifyCommandOutcome({ response: { ok: false } }).status, "unknown");
@@ -113,25 +205,32 @@ test("every answer the record layer can give is a different state, and the ones 
 // --------------------------------------------------------------- 2. one key
 
 test("a double click is one operation: the second send never leaves the page and no second key is minted", async () => {
-  let state = {};
-  const sent = [];
+  let state: State = {};
+  const sent: CommandRequest[] = [];
   let minted = 0;
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  const send = () => performCommand({
-    operationKey: "loop:612:close", args: { loop: 612, outcome: "closed" },
-    getState: () => state,
-    setState: (next) => { state = next; },
-    newKey: () => `key-${++minted}`,
-    call: async (request) => { sent.push(request); await gate; return { ok: true, event_id: "e1" }; },
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  const send = () =>
+    performCommand({
+      operationKey: "loop:612:close",
+      args: { loop: 612, outcome: "closed" },
+      getState: () => state,
+      setState: (next) => {
+        state = next;
+      },
+      newKey: () => `key-${++minted}`,
+      call: async (request) => {
+        sent.push(request);
+        await gate;
+        return { ok: true, event_id: "e1" };
+      },
+    });
 
   const first = send();
   const second = await send();
   assert.equal(second.started, false);
   assert.equal(second.status, "in_flight");
   assert.equal(second.sent, false);
-  assert.match(second.message, /still being sent/);
+  assert.match(required(second.message), /still being sent/);
   assert.equal(sent.length, 1, "one request left the page");
 
   release();
@@ -152,10 +251,13 @@ test("a lost answer is reconciled by re-sending the IDENTICAL frozen request, an
   assert.equal(lost.status, "unknown");
   assert.equal(lost.reason, "no_answer");
   assert.equal(lost.sent, true);
-  assert.match(lost.message, /nothing came back from the server/);
-  assert.equal(pendingCommand(s.state(), "action:complete:joe").status, "unknown");
-  assert.deepEqual(unresolvedCommands(s.state()).map((entry) => entry.operationKey), ["action:complete:joe"]);
-  assert.equal(unresolvedCommands(s.state())[0].idempotency_key, s.sent[0].idempotency_key);
+  assert.match(required(lost.message), /nothing came back from the server/);
+  assert.equal(required(pendingCommand(s.state(), "action:complete:joe")).status, "unknown");
+  assert.deepEqual(
+    unresolvedCommands(s.state()).map((entry) => entry.operationKey),
+    ["action:complete:joe"],
+  );
+  assert.equal(required(unresolvedCommands(s.state())[0]).idempotency_key, required(s.sent[0]).idempotency_key);
 
   // The same intent, rebuilt from the same inputs in a different order: still
   // the same operation, so the retained request goes out again unchanged.
@@ -183,11 +285,11 @@ test("a different intent cannot supersede an operation that is still unknown", a
   assert.equal(different.started, false);
   assert.equal(different.status, "blocked");
   assert.equal(different.sent, false);
-  assert.match(different.message, /earlier change that was never confirmed/);
+  assert.match(required(different.message), /earlier change that was never confirmed/);
   assert.equal(s.sent.length, 1, "nothing was sent");
   assert.equal(s.keys(), 1, "and nothing was minted over the top of it");
   assert.equal(s.state(), before, "the unresolved entry is untouched");
-  assert.equal(different.pending.request.idempotency_key, s.sent[0].idempotency_key);
+  assert.equal(required(different.pending).request.idempotency_key, required(s.sent[0]).idempotency_key);
 });
 
 // --------------------------------------------------------------- 5. conflict is terminal
@@ -199,30 +301,34 @@ test("a conflict is settled, not pending: nothing is retained to retry, and the 
   assert.equal(crossed.reason, "version_conflict");
   assert.equal(pendingCommand(s.state(), "deal:C-12|owner"), null, "a conflict leaves nothing to re-send");
   assert.deepEqual(s.state(), {});
-  assert.match(crossed.message, /Re-open it and decide from what it holds now\./);
-  assert.doesNotMatch(crossed.message, /send it again|try again/i, "a re-send would replay the same refusal");
+  assert.match(required(crossed.message), /Re-open it and decide from what it holds now\./);
+  assert.doesNotMatch(required(crossed.message), /send it again|try again/i, "a re-send would replay the same refusal");
   assert.equal(feedbackStateFor({ status: crossed.status }), "refused");
 
   // And the person is not blocked from deciding on that record again.
   const after = await s.send("deal:C-12|owner", { deal: "C-12", field: "owner", value: "dell" });
   assert.equal(after.status, "ok");
-  assert.notEqual(s.sent[1].idempotency_key, s.sent[0].idempotency_key);
+  assert.notEqual(required(s.sent[1]).idempotency_key, required(s.sent[0]).idempotency_key);
 });
 
 // --------------------------------------------------------------- 6. supersession
 
 test("supersession is the caller's own judgement, and is false when no caller supplies one", async () => {
   const withHook = surface([ok({ event_id: "e1" })]);
-  const overtaken = await withHook.send("deal:C-12|attention", { deal: "C-12", value: true }, {
-    supersededBy: (request, outcome) => {
-      assert.equal(outcome.event_id, "e1", "the hook sees the event the answer named");
-      assert.equal(request.idempotency_key, withHook.sent[0].idempotency_key);
-      return true;
+  const overtaken = await withHook.send(
+    "deal:C-12|attention",
+    { deal: "C-12", value: true },
+    {
+      supersededBy: (request, outcome) => {
+        assert.equal(outcome.event_id, "e1", "the hook sees the event the answer named");
+        assert.equal(request.idempotency_key, required(withHook.sent[0]).idempotency_key);
+        return true;
+      },
     },
-  });
+  );
   assert.equal(overtaken.status, "ok");
   assert.equal(overtaken.superseded, true);
-  assert.match(overtaken.message, /Something newer has since landed on this record/);
+  assert.match(required(overtaken.message), /Something newer has since landed on this record/);
 
   const plain = surface([ok({ event_id: "e1" })]);
   const quiet = await plain.send("loop:612:close", { loop: 612 });
@@ -234,20 +340,27 @@ test("supersession is the caller's own judgement, and is false when no caller su
 
 test("the kernel adds one field and no more, sends exactly the frozen request, and never edits the caller's arguments", async () => {
   const args = { loop: 612, outcome: "closed", detail: { by: "joe", tags: ["a"] } };
-  const snapshot = JSON.parse(JSON.stringify(args));
+  const snapshot: unknown = JSON.parse(JSON.stringify(args));
   const s = surface([dropped()]);
   const lost = await s.send("loop:612:close", args);
 
   assert.deepEqual(args, snapshot, "the caller's own object is untouched");
   assert.equal(Object.isFrozen(args), false, "and is not frozen out from under it");
-  assert.deepEqual(Object.keys(s.sent[0]).sort(), ["detail", "idempotency_key", "loop", "outcome"],
-    "one field added, and it is the key");
+  assert.deepEqual(
+    Object.keys(required(s.sent[0])).sort(),
+    ["detail", "idempotency_key", "loop", "outcome"],
+    "one field added, and it is the key",
+  );
   assert.equal(s.sent[0], lost.request, "`call` receives the request this operation IS");
   assert.ok(Object.isFrozen(lost.request));
-  assert.ok(Object.isFrozen(lost.request.detail), "nested arguments are frozen too");
-  assert.throws(() => { lost.request.outcome = "reopened"; }, TypeError);
-  assert.throws(() => { lost.request.idempotency_key = "other"; }, TypeError);
-  assert.equal(pendingCommand(s.state(), "loop:612:close").request.outcome, "closed");
+  assert.ok(Object.isFrozen(required(lost.request).detail), "nested arguments are frozen too");
+  assert.throws(() => {
+    required(lost.request).outcome = "reopened";
+  }, TypeError);
+  assert.throws(() => {
+    required(lost.request).idempotency_key = "other";
+  }, TypeError);
+  assert.equal(required(pendingCommand(s.state(), "loop:612:close")).request.outcome, "closed");
 
   // The key is never part of what makes two attempts the same intent.
   assert.equal(sameCommandIntent({ a: 1, idempotency_key: "k1" }, { a: 1, idempotency_key: "k2" }), true);
@@ -257,7 +370,10 @@ test("the kernel adds one field and no more, sends exactly the frozen request, a
   const claim = beginCommand(state, { operationKey: "x", args: { a: 1 }, newKey: () => "k" });
   assert.deepEqual(state, {}, "begin returns a new state instead of mutating one");
   assert.deepEqual(settleCommand(claim.state, "x", { status: "ok" }), {});
-  assert.equal(settleCommand(claim.state, "x", { status: "unknown", reason: "no_answer" }).x.status, "unknown");
+  assert.equal(
+    required(settleCommand(claim.state, "x", { status: "unknown", reason: "no_answer" }).x).status,
+    "unknown",
+  );
 });
 
 // --------------------------------------------------------------- 8. feedback states
@@ -275,20 +391,27 @@ test("every kernel status maps to a feedback state, and the retry of an unknown 
     undone: feedbackStateFor({ status: "undone" }),
   };
   assert.deepEqual(mapped, {
-    sending: "pending", reconcile: "checking", in_flight: "pending", blocked: "unknown",
-    ok: "confirmed", refused: "refused", conflict: "refused", unknown: "unknown", undone: "undone",
+    sending: "pending",
+    reconcile: "checking",
+    in_flight: "pending",
+    blocked: "unknown",
+    ok: "confirmed",
+    refused: "refused",
+    conflict: "refused",
+    unknown: "unknown",
+    undone: "undone",
   });
   for (const [status, state] of Object.entries(mapped)) {
     assert.ok(FEEDBACK_STATES.includes(state), `${status} mapped to ${state}, which is not a feedback state`);
   }
-  assert.notEqual(mapped.reconcile, mapped.sending,
-    "a reconcile is not a fresh save, and must not be badged as one");
+  assert.notEqual(mapped.reconcile, mapped.sending, "a reconcile is not a fresh save, and must not be badged as one");
 });
 
 // --------------------------------------------------------------- 9. the dock
 
 test("the dock renders one receipt per operation with the one action that state offers, escapes what a record is called, and shows the newest four", () => {
-  const entry = (operationKey, status, extra = {}) => commandReceiptView({ operationKey, summary: `Change ${operationKey}`, status, ...extra });
+  const entry = (operationKey: string, status: string, extra = {}) =>
+    commandReceiptView({ operationKey, summary: `Change ${operationKey}`, status, ...extra });
   const views = [
     entry("a", "sending"),
     entry("b", "ok", { undo: true }),
@@ -317,16 +440,25 @@ test("the dock renders one receipt per operation with the one action that state 
   assert.match(undoable, /<span class="receipt-badge">Confirmed<\/span>/);
 
   // A record's name is text, not markup.
-  const nasty = commandDockHtml([commandReceiptView({
-    operationKey: 'deal:"x"|phase', summary: '<img src=x onerror="alert(1)">', status: "ok",
-  })]);
+  const nasty = commandDockHtml([
+    commandReceiptView({
+      operationKey: 'deal:"x"|phase',
+      summary: '<img src=x onerror="alert(1)">',
+      status: "ok",
+    }),
+  ]);
   assert.ok(!nasty.includes("<img"), "a record name is escaped");
   assert.match(nasty, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
   assert.match(nasty, /data-op="deal:&quot;x&quot;\|phase"/);
 
   // With no reason to show, the receipt names the safety key this operation
   // carries — which is the thing a person would be asked for.
-  const keyed = commandReceiptView({ operationKey: "loop:612:close", summary: "Close loop 612", status: "sending", request: { idempotency_key: "k-9" } });
+  const keyed = commandReceiptView({
+    operationKey: "loop:612:close",
+    summary: "Close loop 612",
+    status: "sending",
+    request: { idempotency_key: "k-9" },
+  });
   assert.equal(keyed.detail, "safety key k-9");
   assert.equal(commandDockHtml([], { limit: 4 }), "");
   assert.equal((commandDockHtml(views, { limit: 2 }).match(/class="receipt"/g) || []).length, 2);
@@ -414,8 +546,8 @@ test("confirmed command feedback uses one transient toast instead of a dock rece
   dock.record("deal:1|phase", { summary: "Move deal", status: "ok" });
   const toast = doc.querySelector("#toast.toast[data-transient]");
   assert.ok(toast);
-  assert.match(toast.textContent, /Move deal/);
-  assert.equal(root.querySelectorAll(".receipt").length, 0, "confirmed commands leave the dock UI");
+  assert.match(required(toast.textContent), /Move deal/);
+  assert.equal(required(root).querySelectorAll(".receipt").length, 0, "confirmed commands leave the dock UI");
   assert.equal(dock.entries.has("deal:1|phase"), true, "the entry remains available to normal cap and eviction rules");
   t.mock.timers.tick(1000);
   dock.record("deal:1|phase", { summary: "Move deal", status: "ok" });
@@ -430,10 +562,10 @@ test("confirmed command feedback uses one transient toast instead of a dock rece
   assert.equal(doc.querySelector("#toast"), null);
 
   dock.record("deal:1|phase", { summary: "Move deal", status: "sending" });
-  assert.equal(root.querySelectorAll(".receipt").length, 1, "unresolved work remains in the dock");
+  assert.equal(required(root).querySelectorAll(".receipt").length, 1, "unresolved work remains in the dock");
   dock.record("deal:1|phase", { summary: "Move deal", status: "ok" });
   assert.ok(doc.querySelector("#toast[data-transient]"), "a transition from sending to confirmed shows a fresh toast");
-  assert.equal(root.querySelectorAll(".receipt").length, 0);
+  assert.equal(required(root).querySelectorAll(".receipt").length, 0);
 });
 
 test("dismissal hides only a refused or unknown dock notification and re-recording reopens it", (t) => {
@@ -444,51 +576,98 @@ test("dismissal hides only a refused or unknown dock notification and re-recordi
   dock.mount();
 
   dock.record("deal:1|owner", { summary: "Change owner", status: "unknown" });
-  const receipt = root.querySelector(".receipt");
-  const close = receipt.querySelector("button[data-dock-close]");
+  const receipt = required(root).querySelector(".receipt");
+  const close = required(receipt).querySelector<HTMLElement>("button[data-dock-close]");
   assert.ok(close, "unknown outcomes can be hidden with a close control");
   close.click();
-  assert.equal(root.querySelectorAll(".receipt").length, 0);
-  assert.equal(dock.entries.get("deal:1|owner").status, "unknown", "dismissal preserves the unresolved request");
+  assert.equal(required(root).querySelectorAll(".receipt").length, 0);
+  assert.equal(
+    required(dock.entries.get("deal:1|owner")).status,
+    "unknown",
+    "dismissal preserves the unresolved request",
+  );
 
   dock.record("deal:1|owner", { summary: "Change owner", status: "unknown" });
-  assert.equal(root.querySelectorAll(".receipt").length, 1, "recording the outcome again reopens it");
-  assert.ok(root.querySelector("button[data-dock-close]"));
+  assert.equal(required(root).querySelectorAll(".receipt").length, 1, "recording the outcome again reopens it");
+  assert.ok(required(root).querySelector("button[data-dock-close]"));
 
   dock.record("deal:1|owner", { summary: "Change owner", status: "sending" });
-  assert.equal(root.querySelector("button[data-dock-close]"), null, "an in-flight operation cannot be hidden");
+  assert.equal(
+    required(root).querySelector("button[data-dock-close]"),
+    null,
+    "an in-flight operation cannot be hidden",
+  );
   dock.record("deal:1|owner", { summary: "Change owner", status: "in_flight" });
-  assert.equal(root.querySelector("button[data-dock-close]"), null, "a command still awaiting an answer cannot be hidden");
+  assert.equal(
+    required(root).querySelector("button[data-dock-close]"),
+    null,
+    "a command still awaiting an answer cannot be hidden",
+  );
   dock.record("deal:1|owner", { summary: "Change owner", status: "refused" });
-  assert.ok(root.querySelector("button[data-dock-close]"), "a refusal can be dismissed");
+  assert.ok(required(root).querySelector("button[data-dock-close]"), "a refusal can be dismissed");
 });
 
-test('review 5: command deadline retains unknown intent and ignores late transport completion',async t=>{
- t.mock.timers.enable({apis:['setTimeout']});
- let finish;
- const ui=surface([()=>new Promise(resolve=>{finish=resolve;}),ok({replayed:true,event_id:'demo-event'})]);
- const operation='critical-date:demo:rent_start', args={deal:'demo',kind:'rent_start',due_on:'2026-12-01',source:'Demo clause 4'};
- const sending=ui.send(operation,args);
- t.mock.timers.tick(30_000);
- for(let i=0;i<8;i++)await Promise.resolve();
- assert.equal(pendingCommand(ui.state(),operation)?.status,'unknown');
- const outcome=await sending;assert.equal(outcome.status,'unknown');assert.equal(outcome.reason,'no_answer');
- assert.equal(ui.sent.length,1);assert.equal(ui.keys(),1);
- assert.equal((await ui.send(operation,{...args,due_on:'2026-12-02'})).status,'blocked');
- const checked=await ui.send(operation,args);assert.equal(checked.status,'ok');
- assert.equal(checked.replayed,true);assert.equal(ui.keys(),1);assert.strictEqual(ui.sent[1],ui.sent[0]);
- finish({ok:false});for(let i=0;i<8;i++)await Promise.resolve();
- assert.equal(pendingCommand(ui.state(),operation),null);
+test("review 5: command deadline retains unknown intent and ignores late transport completion", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { promise, resolve: finish } = Promise.withResolvers<{ ok: boolean }>();
+  const ui = surface([() => promise, ok({ replayed: true, event_id: "demo-event" })]);
+  const operation = "critical-date:demo:rent_start",
+    args = { deal: "demo", kind: "rent_start", due_on: "2026-12-01", source: "Demo clause 4" };
+  const sending = ui.send(operation, args);
+  t.mock.timers.tick(30_000);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.equal(pendingCommand(ui.state(), operation)?.status, "unknown");
+  const outcome = await sending;
+  assert.equal(outcome.status, "unknown");
+  assert.equal(outcome.reason, "no_answer");
+  assert.equal(ui.sent.length, 1);
+  assert.equal(ui.keys(), 1);
+  assert.equal((await ui.send(operation, { ...args, due_on: "2026-12-02" })).status, "blocked");
+  const checked = await ui.send(operation, args);
+  assert.equal(checked.status, "ok");
+  assert.equal(checked.replayed, true);
+  assert.equal(ui.keys(), 1);
+  assert.strictEqual(ui.sent[1], ui.sent[0]);
+  finish({ ok: false });
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.equal(pendingCommand(ui.state(), operation), null);
 });
 
-for(const error of [
- Object.assign(new Error('denied'),{status:401}),Object.assign(new Error('denied'),{status:403}),
- Object.assign(new Error('offline'),{payload:{error:'offline'}}),
- Object.assign(new Error('unavailable'),{status:503,payload:{error:'proxy_error'}}),
-])test(`S2 command reconciliation retains an earlier unknown operation after ${error.status||'offline'}`,async()=>{
- let state={},keys=0;const send=call=>performCommand({operationKey:'original',args:{base_version:1,text:'Original'},getState:()=>state,setState:value=>{state=value;},newKey:()=>`key-${++keys}`,call});
- await send(async()=>{throw new Error('timeout after commit');});const original=state.original.request;
- const outcome=await send(async()=>{throw error;});
- assert.equal(outcome.status,'unknown');assert.deepEqual(state.original.request,original);assert.equal(keys,1);
- assert.doesNotMatch(outcome.message,/was not saved|not sent/i);
-});
+const reconciliationErrors: (Error & { status?: number })[] = [
+  Object.assign(new Error("denied"), { status: 401 }),
+  Object.assign(new Error("denied"), { status: 403 }),
+  Object.assign(new Error("offline"), { payload: { error: "offline" } }),
+  Object.assign(new Error("unavailable"), { status: 503, payload: { error: "proxy_error" } }),
+];
+for (const error of reconciliationErrors)
+  test(`S2 command reconciliation retains an earlier unknown operation after ${error.status || "offline"}`, async () => {
+    let state: State = {},
+      keys = 0;
+    const send = (call: Transport) =>
+      performCommand({
+        operationKey: "original",
+        args: { base_version: 1, text: "Original" },
+        getState: () => state,
+        setState: (value) => {
+          state = value;
+        },
+        newKey: () => `key-${++keys}`,
+        call,
+      });
+    await send(async () => {
+      throw new Error("timeout after commit");
+    });
+    const original = required(state.original).request;
+    const outcome = await send(async () => {
+      throw error;
+    });
+    assert.equal(outcome.status, "unknown");
+    assert.deepEqual(required(state.original).request, original);
+    assert.equal(keys, 1);
+    assert.doesNotMatch(required(outcome.message), /was not saved|not sent/i);
+  });
+
+function required<T>(value: T): NonNullable<T> {
+  if (value === null || value === undefined) throw new Error("Expected a value in the test fixture");
+  return value;
+}
