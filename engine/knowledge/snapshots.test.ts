@@ -391,6 +391,174 @@ test("a client copy omits private, stale and internal material and keeps the exa
 	);
 });
 
+test("a client progress update shows only shared progress, refuses duplicates and confirms each channel against current sources", async () => {
+	const progressDeal = randomUUID();
+	const updates = `deals/${progressDeal}/playbook-snapshots`;
+	const [
+		contact,
+		openStep,
+		doneStep,
+		privateStep,
+		confirmed,
+		proposed,
+		unshared,
+	] = Array.from({ length: 7 }, () => randomUUID());
+	await db.query(`
+		insert into deal (id, kind, name, owner_user_id) values ('${progressDeal}', 'lease', 'Example progress deal', '${joe}');
+		insert into party (id, kind, name) values ('${contact}', 'person', 'Example contact');
+		insert into role (slug, label) values ('client_contact', 'Client contact');
+		insert into deal_party (deal_id, party_id, role) values
+			('${progressDeal}', '${client}', 'client'), ('${progressDeal}', '${contact}', 'client_contact');
+		insert into party_email (party_id, address, label) values ('${contact}', 'contact@example.test', 'work');
+		insert into portal_contact (party_id, email_id)
+			select party_id, id from party_email where party_id = '${contact}';
+		insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
+			values ('${progressDeal}', '${contact}', 'client_contact', '${joe}');
+		insert into next_step (id, deal_id, what, due_on) values
+			('${openStep}', '${progressDeal}', 'Example sign the tour plan', '2026-12-20');
+		insert into next_step (id, deal_id, what, resolution, done_at) values
+			('${doneStep}', '${progressDeal}', 'Example toured three suites', 'done', now()),
+			('${privateStep}', '${progressDeal}', 'INTERNAL partner note on the lender call', 'done', now());
+		insert into critical_date (id, deal_id, kind, due_on, source, note) values
+			('${confirmed}', '${progressDeal}', 'lease_commencement', '2027-02-01', 'INTERNAL lender source', 'INTERNAL lender note'),
+			('${unshared}', '${progressDeal}', 'lease_end', '2032-01-31', 'Example lease', null),
+			('${proposed}', '${progressDeal}', 'rent_start', '2027-03-01', 'INTERNAL proposal source', 'INTERNAL partner note');
+		update critical_date set status = 'open', confirmed_by_user_id = '${joe}', confirmed_at = now()
+			where id in ('${confirmed}', '${unshared}');
+		insert into portal_release (deal_id, kind, subject_id, released_by)
+			select '${progressDeal}', kind, subject, '${joe}' from (values
+				('next_step', '${openStep}'::uuid), ('next_step', '${doneStep}'),
+				('critical_date', '${confirmed}'), ('critical_date', '${proposed}')) shared(kind, subject);
+	`);
+	const update = z.object({
+		snapshot_id: z.uuid(),
+		content: z.string(),
+		since: z.iso.datetime().nullable(),
+		changes: z.array(
+			z.object({
+				section: z.string(),
+				added: z.array(z.string()),
+				removed: z.array(z.string()),
+			}),
+		),
+		plan_changed: z.boolean(),
+	});
+	const refusal = async (path: string, status: number) =>
+		(await post(path, key(), status)).error;
+	const channels = (snapshot: string) => ({
+		email: `${updates}/${snapshot}/email-draft`,
+		portal: `${updates}/${snapshot}/portal-release`,
+	});
+	const liveCopies = async () =>
+		(
+			await db.query<{ subject_id: string }>(
+				"select subject_id from portal_release where deal_id = $1 and kind = 'client_copy' and withdrawn_at is null",
+				[progressDeal],
+			)
+		).rows.map(({ subject_id }) => subject_id);
+
+	const first = update.parse(await post(updates, key(), 201));
+	assert.match(
+		first.content,
+		/^Completed\n- Example toured three suites\n\nYour next steps\n- Example sign the tour plan, due Dec 20, 2026\n\nOpen questions\n- Rent starts on Mar 1, 2027: to be confirmed\n\nConfirmed dates\n- Lease starts: Feb 1, 2027\n\n/,
+	);
+	assert.doesNotMatch(first.content, /INTERNAL|Lease ends/);
+	assert.equal(first.since, null);
+	assert.equal(first.plan_changed, true);
+	assert.deepEqual(
+		first.changes.map(({ section, removed }) => [section, removed]),
+		[
+			["achievements", []],
+			["next_actions", []],
+			["open_questions", []],
+			["confirmed_dates", []],
+		],
+	);
+	assert.equal(
+		(await post(channels(first.snapshot_id).email, key(), 404)).error,
+		"not_found",
+	);
+	assert.equal(
+		(await post(channels(first.snapshot_id).portal, key(), 404)).error,
+		"not_found",
+	);
+	await post(`${updates}/${first.snapshot_id}/release`, key(), 200);
+	assert.equal(await refusal(updates, 409), "no_material_change");
+
+	const email = z
+		.object({ snapshot_id: z.uuid(), subject: z.string(), body: z.string() })
+		.parse(await post(channels(first.snapshot_id).email, key(), 200));
+	assert.deepEqual(email, {
+		snapshot_id: first.snapshot_id,
+		subject: "Example progress deal: progress update",
+		body: first.content,
+	});
+	assert.deepEqual(await liveCopies(), []);
+	const shared = z
+		.object({ snapshot_id: z.uuid(), release_id: z.uuid() })
+		.parse(await post(channels(first.snapshot_id).portal, key(), 200));
+	assert.equal(shared.snapshot_id, first.snapshot_id);
+	assert.deepEqual(await liveCopies(), [first.snapshot_id]);
+	assert.equal(
+		(
+			await door.save(
+				{ job: "workflow_suggestions", for_user: "joe" },
+				channels(first.snapshot_id).portal,
+				key(),
+			)
+		)[0],
+		404,
+	);
+
+	await db.query(
+		"update next_step set resolution = 'done', done_at = now() where id = $1",
+		[openStep],
+	);
+	assert.equal(
+		await refusal(channels(first.snapshot_id).email, 409),
+		"preview_changed",
+	);
+	assert.equal(
+		await refusal(channels(first.snapshot_id).portal, 409),
+		"preview_changed",
+	);
+	const second = update.parse(await post(updates, key(), 201));
+	assert.ok(second.since);
+	assert.equal(second.plan_changed, false);
+	assert.deepEqual(second.changes, [
+		{
+			section: "achievements",
+			added: ["Example sign the tour plan"],
+			removed: [],
+		},
+		{
+			section: "next_actions",
+			added: [],
+			removed: ["Example sign the tour plan, due Dec 20, 2026"],
+		},
+	]);
+	const twin = update.parse(await post(updates, key(), 201));
+	await db.query(
+		"update portal_enrollment set revoked_at = now() where deal_id = $1",
+		[progressDeal],
+	);
+	assert.equal(
+		await refusal(`${updates}/${second.snapshot_id}/release`, 409),
+		"preview_changed",
+	);
+	await db.query(
+		"update portal_enrollment set revoked_at = null where deal_id = $1",
+		[progressDeal],
+	);
+	await post(`${updates}/${second.snapshot_id}/release`, key(), 200);
+	assert.equal(
+		await refusal(`${updates}/${twin.snapshot_id}/release`, 409),
+		"no_material_change",
+	);
+	await post(channels(second.snapshot_id).portal, key(), 200);
+	assert.deepEqual(await liveCopies(), [second.snapshot_id]);
+});
+
 describe("released client copies", () => {
 	const id = (n: number) =>
 		`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
