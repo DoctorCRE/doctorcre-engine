@@ -25,6 +25,11 @@ const section = z.object({
 });
 
 const savedUpload = z.object({ upload_id: uuid });
+const refusals = new Map([
+  [409, "This file was already returned for changes. Upload an updated file."],
+  [413, "Choose a file up to 25 MB."],
+  [415, "Please upload a PDF, JPEG or PNG"],
+]);
 
 export function documentsSection(data: unknown) {
   const result = section.safeParse(data);
@@ -173,14 +178,7 @@ export function mountDocumentUploads() {
         } else {
           staged = false;
           button.textContent = "Upload";
-          status.textContent =
-            xhr.status === 413
-              ? "Choose a file up to 25 MB."
-              : xhr.status === 415
-                ? "Please upload a PDF, JPEG or PNG"
-                : xhr.status === 409
-                  ? "This file was already returned for changes. Upload an updated file."
-                  : "Upload unavailable. Try again.";
+          status.textContent = refusals.get(xhr.status) ?? "Upload unavailable. Try again.";
         }
       });
       xhr.send(staged ? null : file);

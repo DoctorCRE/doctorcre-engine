@@ -31,8 +31,8 @@ function awaitingReply(messages: ThreadMessage[]) {
 }
 
 /** MS-1. The client thread and the names the "Visible to" line shows. */
-export function partnerThread(connection: string, deal: string) {
-	return nextTransaction(connection, "save", async (tx) => {
+export async function partnerThread(connection: string, deal: string) {
+	const thread = await nextTransaction(connection, "save", async (tx) => {
 		const { rows: visibleTo } = await sql<{ name: string }>`
 			select p.name from portal_enrollment e
 			join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
@@ -46,12 +46,9 @@ export function partnerThread(connection: string, deal: string) {
 			from portal_message m left join party p on p.id = coalesce(m.author_party_id, m.author_user_id)
 			where m.deal_id = ${deal}
 			order by m.sent_at, m.id`.execute(tx);
-		return {
-			visible_to: visibleTo.map(({ name }) => name),
-			messages,
-			awaiting_reply: awaitingReply(messages),
-		};
+		return { visible_to: visibleTo.map(({ name }) => name), messages };
 	});
+	return { ...thread, awaiting_reply: awaitingReply(thread.messages) };
 }
 
 /** MS-5. The message and its Activity row commit together; client notices follow the commit. */
