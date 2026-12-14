@@ -352,6 +352,18 @@ function useCoveredLabels(
   }, [scroller, cover]);
 }
 
+/** The continuation chevron's band at the chart's right edge while later dates lie beyond it (timeline.css). */
+const CONTINUATION_BAND = 12;
+
+// A diamond the right edge would slice reads as a stray bracket against the continuation chevron, so it waits until it is whole.
+function hideSlicedGlyphs(node: HTMLElement, right: number) {
+  const band = Math.ceil(node.scrollLeft + node.clientWidth) < node.scrollWidth ? CONTINUATION_BAND : 0;
+  for (const glyph of node.querySelectorAll<HTMLElement>(".timeline-group .timeline-track .timeline-glyph-diamond")) {
+    const box = glyph.getBoundingClientRect();
+    glyph.toggleAttribute("data-sliced", box.left < right && box.right > right - band);
+  }
+}
+
 function positionBoardCaptions(node: HTMLElement, left: number, right: number) {
   const today = node.querySelector(".timeline-now")?.getBoundingClientRect();
   const cue = right - scrollCueWidth(node);
@@ -370,19 +382,26 @@ function positionBoardCaptions(node: HTMLElement, left: number, right: number) {
       const glyph = mark.querySelector(".timeline-glyph-diamond");
       const caption = mark.querySelector<HTMLElement>(".timeline-group-date-label, .timeline-signing-date");
       return glyph && caption
-        ? [{ anchor: mark.getBoundingClientRect().left, glyph: glyph.getBoundingClientRect(), caption }]
+        ? [
+            {
+              anchor: mark.getBoundingClientRect().left,
+              glyph: glyph.getBoundingClientRect(),
+              caption,
+              sliced: glyph.hasAttribute("data-sliced"),
+            },
+          ]
         : [];
     });
     const occupied = marks.map(({ glyph }) => ({ left: glyph.left, right: glyph.right }));
     if (today) occupied.push(today);
-    for (const { anchor, glyph, caption } of marks) {
+    for (const { anchor, glyph, caption, sliced } of marks) {
       const width = caption.getBoundingClientRect().width;
       const fits = (x: number) =>
         x >= visibleLeft + edgeGap &&
         x + width <= visibleRight - edgeGap &&
         occupied.every((box) => x + width + gap <= box.left || x >= box.right + gap);
       const x =
-        glyph.left >= visibleLeft && glyph.right <= visibleRight
+        !sliced && glyph.left >= visibleLeft && glyph.right <= visibleRight
           ? [glyph.right + gap, glyph.left - gap - width].find(fits)
           : undefined;
       if (x !== undefined) occupied.push({ left: x, right: x + width });
@@ -407,6 +426,7 @@ function useSigningSides(
     const edge = corner.current?.getBoundingClientRect().right ?? box.left;
     const end = box.left + node.clientWidth;
     if (board) {
+      hideSlicedGlyphs(node, end);
       positionBoardCaptions(node, edge, end);
       return;
     }

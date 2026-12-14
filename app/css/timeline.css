@@ -104,6 +104,11 @@
 .timeline-bar[data-mark="todo-done"], .timeline-bar[data-mark="todo-stale"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); box-shadow: none; }
 .timeline-bar[data-mark="todo-expected"] { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--bg-sheet)); outline-offset: -1px; }
 .timeline-bar[data-mark="todo-expected"] .timeline-bar-name { color: var(--fg-2); }
+/* A name over a solid recorded fill sits on a sheet chip, so it reads in every phase colour and theme. */
+.deal-plan[data-board] .timeline-bar:is([data-mark="todo-done"], [data-mark="todo-stale"], :has(> .timeline-bar-fill[data-full]))[data-label-pos="inside"] .timeline-bar-name {
+  flex: 0 1 auto; margin-inline: 3px auto; padding-inline: var(--space-1); border-radius: var(--radius-1);
+  background: var(--bg-sheet); line-height: 16px; text-overflow: ellipsis;
+}
 
 .timeline-step { top: 8px; height: 18px; border-radius: var(--radius-round); background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); box-shadow: none; }
 .timeline-step[data-mark="step-done"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); }
@@ -152,6 +157,8 @@
   .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-column: 2; line-height: 20px; }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 16px; }
   .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; }
+  /* The name's line box carries more leading above its ink than the phase line below, so the pair rides up to sit centred. */
+  .deal-plan[data-board] .timeline-group :is(.timeline-group-title > .timeline-name, .timeline-group-meta) { translate: 0 -2px; }
 }
 @media (max-width: 760px), (min-width: 1024px) {
   .deal-plan[data-board] .timeline-group .timeline-label { display: grid; }
@@ -276,9 +283,12 @@
 .deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; margin-inline: 0; }
 .deal-plan[data-board] .deal-plan-legend > [data-key="attention"]::before { content: none; }
 .deal-plan[data-board] .deal-plan-legend > [data-key="expected"] i {
-  inline-size: 8px; block-size: 8px; transform: rotate(45deg);
+  inline-size: 8px; block-size: 8px; margin-inline: 2px; transform: rotate(45deg);
   outline: 1px dashed var(--fg-2); outline-offset: -1px;
 }
+/* A turned mark overhangs its box, so it keeps a margin that leaves the same gap as a flat swatch. */
+.deal-plan[data-board] .deal-plan-legend > [data-key="milestone"]::before { margin-inline: 2px; }
+.deal-plan[data-board] .deal-plan-legend > [data-key="late"]::before { margin-inline: var(--space-1); }
 .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 7px; background: var(--fg-1); transform: rotate(45deg); }
 #workspace-plan .deal-plan-legend > [data-key="milestone"]::before { background: var(--fg-1); }
 #workspace-plan :is(.deal-plan-list button i, .timeline-glyph-diamond):not([data-tone="soon"], [data-tone="late"]) { background: var(--tone, var(--fg-1)); }
@@ -295,8 +305,11 @@
 .deal-plan-legend > [data-key="late"]::before {
   background: var(--danger);
   border-radius: 0;
-  transform: rotate(45deg);
+  /* At risk reads by shape as well as colour (WCAG 1.4.1): a ringed diamond, unlike a milestone's solid one. */
+  transform: rotate(45deg) scale(0.7);
+  box-shadow: 0 0 0 2px var(--bg-sheet), 0 0 0 4px var(--danger);
 }
+.timeline-group-date > .timeline-glyph-diamond[data-tone="late"] { box-shadow: 0 0 0 2px var(--bg-sheet), 0 0 0 4px var(--danger), 0 0 0 6px var(--bg-sheet); }
 .deal-plan > .deal-plan-review { grid-column: 1 / -1; min-width: 0; }
 .deal-plan-details { min-width: 0; padding: var(--space-3); background: var(--bg-overlay); border: 1px solid var(--line-2); border-radius: var(--radius-3); }
 .deal-plan-details > button:first-child { float: right; }
@@ -350,6 +363,7 @@ button.deal-plan-part-status { cursor: pointer; }
 .timeline-group-date > .timeline-glyph-diamond { --tone: var(--fg-1); box-shadow: 0 0 0 2px var(--bg-sheet); }
 .timeline-group-date > .timeline-glyph-diamond[data-state="proposed"]:not([data-tone]) { background-color: var(--bg-sheet); box-shadow: 0 0 0 2px var(--bg-sheet), inset 0 0 0 1.5px var(--tone); }
 .timeline-group-date > .timeline-glyph-diamond[data-state="expected"]:not([data-tone]) { background-color: var(--bg-sheet); }
+.timeline-glyph-diamond[data-sliced] { visibility: hidden; }
 .timeline-group-date-label { padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--bg-sheet); box-shadow: var(--tail, 0px) 0 0 var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .deal-plan[data-board] .timeline { --head: 64px; }
 .deal-plan[data-board] .timeline-today { top: 42px; }
@@ -548,6 +562,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .deal-plan-legend > span:first-child::before { background: color-mix(in oklab, var(--fg-2) 28%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--fg-2); }
 #workspace-plan .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 5px; border-radius: 0; }
 #workspace-plan .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
+#workspace-plan .deal-plan-legend > [data-key="late"]::before { margin-inline: var(--space-1) var(--space-2); }
 #workspace-plan > .deal-plan > .deal-plan-chart { grid-area: 1 / 1; border-radius: 0; }
 /* An opened review scrolls in its own band under Milestones, so the chart keeps its height. */
 #workspace-plan > .deal-plan > .deal-plan-review {
@@ -638,6 +653,10 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     & .timeline-next time { white-space: pre; }
     & .timeline-next[data-tone="soon"] { color: var(--warn-ink); }
     & .timeline-next[data-tone="late"] { color: var(--danger-ink); }
+    & .timeline-next[data-tone="late"]::before {
+      content: ""; flex: none; align-self: center; inline-size: 8px; block-size: 8px; margin-inline: 4px 8px;
+      background: var(--danger); transform: rotate(45deg) scale(0.7); box-shadow: 0 0 0 2px var(--bg-sheet), 0 0 0 4px var(--danger);
+    }
   }
   body:has(#boardTimeline:not([hidden])):not(:has(#boardTimeline [data-row])) {
     & #boardTimelineTools { flex-basis: auto; }
