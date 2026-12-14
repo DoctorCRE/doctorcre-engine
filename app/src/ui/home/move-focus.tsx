@@ -338,7 +338,9 @@ export function MoveFocus({
           {fee !== undefined && (
             <p className="home-focus-meta">
               Est. fee <strong>{wholeDollars.format(fee)}</strong>
-              {move.due && <span data-tone={move.group === "Overdue" ? "danger" : undefined}> · {move.due}</span>}
+              {!(move.kind === "item" && move.item.stepDirection && !move.item.due_on) && move.due && (
+                <span data-tone={move.group === "Overdue" ? "danger" : undefined}> · {move.due}</span>
+              )}
             </p>
           )}
           {take && (

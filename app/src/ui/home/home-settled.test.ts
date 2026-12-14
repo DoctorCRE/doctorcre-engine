@@ -17,7 +17,7 @@ const hook = registerHooks({
     };
   },
 });
-const { docActivity, docsTake } = await import("./briefing.ts");
+const { docActivity, docsTake, docWork } = await import("./briefing.ts");
 const { parseEngineDashboardCard } = await import("./inbox.tsx");
 const { moveTone, queueMoves } = await import("./move-queue.ts");
 const { startsIn } = await import("./today-lines.ts");
@@ -71,6 +71,21 @@ test("Doc's activity counts the drafts, briefs and sends Doc prepared, and stays
   assert.equal(docActivity(feed([step], [pending, draft(4)], [], [])), "Doc prepared · 2 drafts");
   assert.equal(docActivity(feed([step], [], [], [])), null);
   assert.equal(docActivity(undefined), null);
+});
+
+test("Doc's work ignores failed, approved, and sent fallback reply drafts", () => {
+  const fallback = (n: number, status: "failed" | "approved" | "sent") =>
+    Object.assign(card(n, { context_label: "Brightwater Pediatrics", deal_id: uuid(40 + n) }), {
+      fallback_reply_draft: { id: uuid(n), version: "v1", status },
+    });
+  const moves = feed([step], [fallback(7, "failed"), fallback(8, "approved"), fallback(9, "sent")], [], []);
+  for (const id of [uuid(7), uuid(8), uuid(9)]) {
+    const move = moves.find((candidate) => candidate.id.includes(id));
+    assert.ok(move);
+    assert.equal(docWork(move), null);
+    assert.equal(docsTake(move, moves, today), null);
+  }
+  assert.equal(docActivity(moves), null);
 });
 
 test("Doc's take says what Doc did for the move and why it leads, and nothing for a plain step", () => {

@@ -36,7 +36,7 @@ export function stakesInPlay(moves: readonly QueueMove[] | undefined): Stakes | 
 function leadReason({ move, reason }: LeadMove): string {
   switch (reason.kind) {
     case "overdue":
-      return `${reason.days}\u00A0day${reason.days === 1 ? "" : "s"}\u00A0late`;
+      return `${reason.days} day${reason.days === 1 ? "" : "s"} late`;
     case "prep":
       return `${formatClock(new Date(reason.start))} prep`;
     case "date":
@@ -76,8 +76,12 @@ type DocWork = "draft" | "prep" | "in motion";
 /** What Doc already did for a move: a reply it drafted, one it is sending, or a meeting brief it built. */
 export function docWork(move: QueueMove): DocWork | null {
   if (move.kind === "prep") return "prep";
-  if (move.kind !== "item" || !draftReference(move.item)) return null;
-  return tileOf(move.item) === "waiting" ? "in motion" : "draft";
+  if (move.kind !== "item") return null;
+  const draft = draftReference(move.item);
+  if (!draft) return null;
+  if (tileOf(move.item) === "waiting") return "in motion";
+  if (draft.status && draft.status !== "pending") return null;
+  return draft.failureReason ? null : "draft";
 }
 
 const counted = (count: number, one: string, many = `${one}s`) =>

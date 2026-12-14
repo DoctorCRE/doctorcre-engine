@@ -947,7 +947,11 @@ test("Home Watch this starts from the email or lease behind the move", async (t)
 });
 
 test("A typed step says who owes it and never claims an unstated due date", async (t) => {
-  const owed = card(31, "Send the sample lease abstract", { purpose: "fulfill" });
+  const owed = card(31, "Send the sample lease abstract", {
+    purpose: "fulfill",
+    deal_id: id(31),
+    estimated_fee: 24_000,
+  });
   const chase = card(32, "Check on the sample survey", {
     purpose: "follow_up",
     draft_intent: "chase",
@@ -978,6 +982,7 @@ test("A typed step says who owes it and never claims an unstated due date", asyn
   const owedFacts = await facts(owed.title);
   assert.equal(owedFacts.Purpose, "Action owed");
   assert.equal(owedFacts.Due, undefined);
+  await expect(pane.locator(".home-focus-meta")).toHaveText("Est. fee $24,000");
   const chaseFacts = await facts(chase.title);
   assert.equal(chaseFacts.Purpose, "Follow up");
   assert.match(chaseFacts.Due ?? "", /^Nov 27/);
