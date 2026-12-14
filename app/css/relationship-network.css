@@ -544,7 +544,9 @@ body.relationships-page > dialog.introduction-review {
   .rel-lens-list, .rel-camp > ul { padding-inline: 0; margin-inline: 0; }
   .rel-provenance { column-gap: var(--space-1); }
   .rel-provenance-chip { padding-inline: 6px; }
-  .rel-provenance-phase { margin-inline-start: 0; flex-basis: 100%; }
+  .rel-provenance-sep { display: none; }
+  .rel-provenance-phase { margin-inline-start: 0; }
+  .rel-provenance-owner + .rel-provenance-phase::before { content: "· " / ""; color: var(--fg-3); }
   .rel-legend { padding-inline: var(--space-4); }
   .rel-legend li:has(.rel-line) { display: none; }
   .rel-lens, .rel-teams { block-size: auto; grid-template-rows: auto; }
