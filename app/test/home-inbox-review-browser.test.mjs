@@ -1075,6 +1075,39 @@ for (const width of [390, 1440]) test(`Home review shows the whole next-step ins
   ]), [true, true, true]);
 });
 
+test('Home shows suggestion validation below the form and in view at 390×844', async t => {
+  const { page, open, state } = await dashboard(t, 390, 'light');
+  await page.setViewportSize({ width: 390, height: 844 });
+  state.items = [mailCard];
+  await open('/?mode=live');
+  await page.getByRole('button', { name: mailCard.title }).click();
+  const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
+  const nextStep = review.getByRole('region', { name: 'Next step' });
+  await nextStep.getByRole('textbox', { name: 'Next step', exact: true }).fill('');
+  const accept = nextStep.getByRole('button', { name: 'Accept', exact: true });
+  await accept.click();
+
+  const validation = review.getByRole('status').filter({ hasText: 'Enter a next step before accepting.' });
+  const form = review.locator('form');
+  const thread = review.getByRole('region', { name: 'Email thread' });
+  await assertBefore(thread, form, 'the suggestion form follows the email thread');
+  assert.deepEqual(await validation.evaluate((node, form) => {
+    const { left, top, width, height } = node.getBoundingClientRect();
+    return {
+      belowForm: form.compareDocumentPosition(node) === Node.DOCUMENT_POSITION_FOLLOWING,
+      inView: node.contains(document.elementFromPoint(left + width / 2, top + height / 2)),
+    };
+  }, await form.elementHandle()), { belowForm: true, inView: true });
+
+  await page.route('**/mcp', route => route.request().postDataJSON().params.name === 'decide-engine-home-proposal'
+    ? route.abort('connectionreset') : route.fallback());
+  await nextStep.getByRole('textbox', { name: 'Next step', exact: true }).fill('Send the floor plan');
+  await accept.click();
+  const uncertain = review.getByRole('alert').filter({ hasText: 'The result is uncertain.' });
+  await assertBefore(form, uncertain, 'the uncertain result follows the suggestion form');
+  await assertBefore(uncertain, review.getByRole('button', { name: 'Retry same review request' }), 'the retry follows the uncertain result');
+});
+
 test('Home suggestion instructions submit on Enter and add a line on Shift+Enter', async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
   state.items = [mailCard];
@@ -1805,7 +1838,8 @@ for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home holds the o
   assert.equal(await review.locator('.inbox-guidance').count(), 0, 'no explainer under the review');
 
   await review.getByRole('region', { name: 'Next step' }).getByRole('button', { name: 'Accept', exact: true }).click();
-  await review.getByText('Waiting for server confirmation…', { exact: true }).waitFor();
+  const waiting = review.getByText('Waiting for server confirmation…', { exact: true });
+  await assertBefore(waiting, review.getByRole('region', { name: 'Email thread' }), 'the reply status precedes the email thread');
   const otherRow = moves.getByRole('button', { name: other.title });
   assert.equal(await otherRow.getAttribute('aria-disabled'), 'true', 'no other move replaces this review mid-save');
   await otherRow.click({ force: true });

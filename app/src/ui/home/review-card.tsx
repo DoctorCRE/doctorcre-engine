@@ -1283,6 +1283,27 @@ export function ReviewCard<Item extends ReviewItem>({
       />
     </Fragment>
   );
+  const reviewAlerts = (
+    <>
+      {state.phase === "conflict" && (
+        <>
+          <p role="alert">{state.message}</p>
+          <button type="button" onClick={() => void reload()}>
+            Review updated card
+          </button>
+        </>
+      )}
+      {state.phase === "uncertain" && (
+        <>
+          <p role="alert">The result is uncertain. Your exact request is kept. Nothing retries automatically.</p>
+          <button type="button" onClick={() => void run(state.request, state.review)}>
+            Retry same review request
+          </button>
+        </>
+      )}
+    </>
+  );
+  const reviewStatus = message && <p role="status">{message}</p>;
   return (
     <section
       className={embedded ? "home-inline-review home-embedded-review" : "home-inline-review"}
@@ -1313,23 +1334,8 @@ export function ReviewCard<Item extends ReviewItem>({
       {client && state.phase === "loading" && <p role="status">Loading current evidence…</p>}
       {(state.phase === "refused" || state.phase === "done") && <p role="status">{state.message}</p>}
       {state.phase === "proposal-refused" && !state.filing && <p role="alert">{state.message}</p>}
-      {state.phase === "conflict" && (
-        <>
-          <p role="alert">{state.message}</p>
-          <button type="button" onClick={() => void reload()}>
-            Review updated card
-          </button>
-        </>
-      )}
-      {state.phase === "uncertain" && (
-        <>
-          <p role="alert">The result is uncertain. Your exact request is kept. Nothing retries automatically.</p>
-          <button type="button" onClick={() => void run(state.request, state.review)}>
-            Retry same review request
-          </button>
-        </>
-      )}
-      {message && <p role="status">{message}</p>}
+      {savedDraft && reviewAlerts}
+      {savedDraft && reviewStatus}
       {!savedDraft && supportingDetails}
       {review && (
         <form
@@ -1698,6 +1704,7 @@ export function ReviewCard<Item extends ReviewItem>({
         </form>
       )}
       {savedDraft && supportingDetails}
+      {!savedDraft && reviewAlerts}
       {drop && (
         <DropReason
           title={drop.title}
@@ -1714,6 +1721,7 @@ export function ReviewCard<Item extends ReviewItem>({
           }}
         />
       )}
+      {!savedDraft && reviewStatus}
     </section>
   );
 }
