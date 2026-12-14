@@ -86,12 +86,12 @@ test("a revalidated hashed chunk stays immutable", async () => {
   assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
 });
 
-test("an immutable chunk never carries a release version, so a cached copy cannot name an old release", async () => {
+test("an immutable chunk replaces any cached release version with a non-version metric", async () => {
   const { get } = fixture();
   for (const headers of [{}, { "if-none-match": etag }]) {
     const response = await get(chunk, headers);
     assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
-    assert.equal(response.headers.get("server-timing"), null);
+    assert.equal(response.headers.get("server-timing"), "asset");
   }
 });
 

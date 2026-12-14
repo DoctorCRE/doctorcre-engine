@@ -1375,12 +1375,15 @@ export async function handleDoctorcreRequest(request, env) {
 }
 
 // Open tabs read this through Resource Timing, so noticing a release costs no request.
-// An immutable chunk stays in browser caches across releases, so it must not name one.
+// A cached immutable chunk outlives releases, so it names none. Setting a non-version
+// metric also replaces the version an older release left in a browser's cached copy.
 function stampVersion(response, env) {
   const version = env?.CF_VERSION_METADATA?.id;
-  if (!version || response.headers.get('cache-control') === IMMUTABLE) return response;
+  const immutable = response.headers.get('cache-control') === IMMUTABLE;
+  if (!version && !immutable) return response;
   const stamped = new Response(response.body, response);
-  stamped.headers.append('server-timing', `version;desc="${version}"`);
+  if (immutable) stamped.headers.set('server-timing', 'asset');
+  else stamped.headers.append('server-timing', `version;desc="${version}"`);
   return stamped;
 }
 
