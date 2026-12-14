@@ -1216,6 +1216,113 @@ function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: s
   );
 }
 
+function revealRowDay(row: TimelineRow, fallback: string) {
+  if (row.kind === "date") return row.day;
+  if ("end" in row) return row.end;
+  if ("due" in row) return row.due;
+  return fallback;
+}
+
+function resolveRevealTarget(
+  groups: readonly TimelineGroup[],
+  reveal: NonNullable<TimelineViewProps["reveal"]>,
+): { parent: TimelineGroup; itemId: string | undefined; day: string } | null {
+  const direct = groups.find((group) =>
+    reveal.row ? group.rows.some((item) => item.id === reveal.row) : group.id === reveal.group,
+  );
+  if (direct) return { parent: direct, itemId: reveal.row, day: reveal.day };
+  if (!reveal.focus) return null;
+  const visible = groups.flatMap((group) => group.rows.map((row) => ({ group, row })));
+  const next = visible[Math.min(reveal.fallbackIndex ?? 0, visible.length - 1)];
+  if (!next) return null;
+  return { parent: next.group, itemId: next.row.id, day: revealRowDay(next.row, reveal.day) };
+}
+
+function revealFitZoom(
+  fitKind: "item" | "milestone",
+  span: number,
+  center: number,
+  visible: number,
+  zoom: Zoom,
+  px: number,
+  toDay: number,
+): Zoom {
+  if (span * px > visible * 0.8) {
+    return ZOOMS.find((candidate) => (span + 2) * DAY_WIDTH[candidate] <= visible * 0.8) ?? "month";
+  }
+  const remaining = toDay - center;
+  if (fitKind === "milestone" && (zoom === "month" || remaining * px < visible / 2)) {
+    return remaining * DAY_WIDTH.week < visible / 2 ? "day" : "week";
+  }
+  return zoom;
+}
+
+function useRevealEffect(args: {
+  reveal: TimelineViewProps["reveal"];
+  handledReveal: RefObject<TimelineViewProps["reveal"]>;
+  scroller: RefObject<HTMLElement | null>;
+  corner: RefObject<HTMLDivElement | null>;
+  groups: readonly TimelineGroup[];
+  folds: Folds;
+  setFolds: (next: Folds) => void;
+  setView: (next: { zoom: Zoom; middle: number | null }) => void;
+  start: number;
+  px: number;
+  zoom: Zoom;
+  to: string;
+}) {
+  const { reveal, handledReveal, scroller, corner, groups, folds, setFolds, setView, start, px, zoom, to } = args;
+  useLayoutEffect(() => {
+    if (!reveal || reveal === handledReveal.current || !scroller.current) return;
+    const scroll = scroller.current;
+    const target = resolveRevealTarget(groups, reveal);
+    if (!target) {
+      if (reveal.focus) {
+        handledReveal.current = reveal;
+        scroll.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const { parent, itemId, day } = target;
+    if ((itemId || reveal.fit) && (folds[parent.id] ?? parent.startsFolded)) {
+      setFolds({ ...folds, [parent.id]: false });
+      return;
+    }
+    const row = [...scroll.querySelectorAll<HTMLElement>("[data-row], [data-group]")].find((item) =>
+      itemId ? item.dataset.row === itemId : item.dataset.group === parent.id,
+    );
+    if (!row) return;
+    const visible = visibleTrack(scroll, corner.current);
+    const item = parent.rows.find((candidate) => candidate.id === itemId);
+    const end = dayOf(day) + 0.5;
+    const first = reveal.fit === "item" && item && "start" in item ? dayOf(item.start) : end;
+    const span = Math.max(0, end - first);
+    const center = (first + end) / 2;
+    if (reveal.fit) {
+      const nextZoom = revealFitZoom(reveal.fit, span, center, visible, zoom, px, dayOf(to));
+      if (nextZoom !== zoom) {
+        setView({ zoom: nextZoom, middle: center });
+        return;
+      }
+    }
+    handledReveal.current = reveal;
+    scroll.scrollTo({
+      left: (center - start) * px - visible / 2,
+      behavior: reveal.fit && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
+      top:
+        scroll.scrollTop +
+        row.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top -
+        (corner.current?.offsetHeight ?? 0),
+    });
+    if (reveal.focus) {
+      const focusable =
+        row.querySelector<HTMLElement>(".timeline-grip") ?? row.querySelector<HTMLElement>("button.timeline-name");
+      (focusable ?? scroll).focus({ preventScroll: true });
+    }
+  }, [reveal, handledReveal, scroller, corner, folds, groups, start, px, setFolds, setView, zoom, to]);
+}
+
 export function Timeline({
   foldKey,
   phaseFolds,
@@ -1323,72 +1430,7 @@ export function Timeline({
   useSigningSides(scroller, corner, board);
   useCoveredLabels(scroller, corner, board);
 
-  useLayoutEffect(() => {
-    if (!reveal || reveal === handledReveal.current || !scroller.current) return;
-    const scroll = scroller.current;
-    let parent = groups.find((group) =>
-      reveal.row ? group.rows.some((item) => item.id === reveal.row) : group.id === reveal.group,
-    );
-    let itemId = reveal.row;
-    let day = reveal.day;
-    if (!parent && reveal.focus) {
-      const visible = groups.flatMap((group) => group.rows.map((row) => ({ group, row })));
-      const next = visible[Math.min(reveal.fallbackIndex ?? 0, visible.length - 1)];
-      if (!next) {
-        handledReveal.current = reveal;
-        scroll.focus({ preventScroll: true });
-        return;
-      }
-      parent = next.group;
-      itemId = next.row.id;
-      const row = next.row;
-      day = (row.kind === "date" ? row.day : "end" in row ? row.end : "due" in row ? row.due : null) ?? day;
-    }
-    if (!parent) return;
-    if ((itemId || reveal.fit) && (folds[parent.id] ?? parent.startsFolded)) {
-      setFolds({ ...folds, [parent.id]: false });
-      return;
-    }
-    const row = [...scroll.querySelectorAll<HTMLElement>("[data-row], [data-group]")].find((item) =>
-      itemId ? item.dataset.row === itemId : item.dataset.group === parent.id,
-    );
-    if (!row) return;
-    const visible = visibleTrack(scroll, corner.current);
-    const item = parent.rows.find((candidate) => candidate.id === itemId);
-    const end = dayOf(day) + 0.5;
-    const first = reveal.fit === "item" && item && "start" in item ? dayOf(item.start) : end;
-    const span = Math.max(0, end - first);
-    const center = (first + end) / 2;
-    if (reveal.fit) {
-      const fit = span * px > visible * 0.8;
-      const remaining = dayOf(to) - center;
-      const dateZoom = remaining * DAY_WIDTH.week < visible / 2 ? "day" : "week";
-      const nextZoom = fit
-        ? (ZOOMS.find((candidate) => (span + 2) * DAY_WIDTH[candidate] <= visible * 0.8) ?? "month")
-        : reveal.fit === "milestone" && (zoom === "month" || remaining * px < visible / 2)
-          ? dateZoom
-          : zoom;
-      if (nextZoom !== zoom) {
-        setView({ zoom: nextZoom, middle: center });
-        return;
-      }
-    }
-    handledReveal.current = reveal;
-    scroll.scrollTo({
-      left: (center - start) * px - visible / 2,
-      behavior: reveal.fit && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
-      top:
-        scroll.scrollTop +
-        row.getBoundingClientRect().top -
-        scroll.getBoundingClientRect().top -
-        (corner.current?.offsetHeight ?? 0),
-    });
-    if (reveal.focus) {
-      const target =
-        row.querySelector<HTMLElement>(".timeline-grip") ?? row.querySelector<HTMLElement>("button.timeline-name");
-      (target ?? scroll).focus({ preventScroll: true });
-    }
-  }, [reveal, folds, groups, start, px, setFolds, zoom, to]);
+  useRevealEffect({ reveal, handledReveal, scroller, corner, groups, folds, setFolds, setView, start, px, zoom, to });
 
   function changeZoom(next: Zoom) {
     const left = scroller.current?.scrollLeft ?? 0;
