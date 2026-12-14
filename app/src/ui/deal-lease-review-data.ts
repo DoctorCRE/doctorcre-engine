@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  leaseCalendarChanges,
+  leaseDocumentKinds,
+  savedLeaseTerms,
+  versionsExistingLease,
+} from "../../../shared/lease-review.ts";
 
 // Zod probes dynamic code support when compiling object schemas unless jitless is set.
 z.config({ jitless: true });
@@ -22,11 +28,14 @@ export type LeaseField = z.infer<typeof field>;
 
 const candidate = z.object({
   document_id: id,
-  document_type: z.enum(["lease", "loi", "other"]),
+  document_type: z.enum(leaseDocumentKinds),
   executed: z.boolean(),
+  problems: z.array(z.string()).default([]),
   terms: z.object({
     executed_on: field,
     commencement_on: field,
+    commencement_estimate_on: field.optional(),
+    delivery_on: field.optional(),
     expiration_on: field,
     rent_starts_on: field,
     rent_days_after_delivery: field,
@@ -36,14 +45,53 @@ const candidate = z.object({
     premises_address: field,
     suite_label: field,
   }),
-  options: z.array(z.object({ number: z.int(), kind: field, notice_on: field, terms: field })),
+  options: z.array(
+    z.object({
+      number: z.int(),
+      kind: field,
+      notice_on: field,
+      terms: field,
+      notice_days_before_expiration: field.optional(),
+      window_opens_on: field.optional(),
+      window_closes_on: field.optional(),
+    }),
+  ),
 });
 
-// Engines before saved-lease reopening omit observed, base_version, extraction_id and coverage.
+const valueTerms = z.record(z.enum(savedLeaseTerms), z.string().nullable());
+const leaseValues = z.object({
+  terms: valueTerms,
+  options: z.array(
+    z.object({
+      number: z.int(),
+      kind: z.string().nullable(),
+      notice_on: day.nullable(),
+      terms: z.string().nullable(),
+    }),
+  ),
+});
+const priorLease = leaseValues.extend({
+  version,
+  document_id: id,
+  evidence_ref: z.string(),
+  evidence: candidate.pick({ terms: true, options: true }).nullable().optional(),
+});
+
 export const candidateResponse = z.object({
   document_id: id,
   candidate,
   observed: candidate.optional(),
+  prior: priorLease.nullable().optional(),
+  proposed: leaseValues.optional(),
+  negotiated: z
+    .object({
+      round: version,
+      terms: z.partialRecord(z.enum([...savedLeaseTerms, "commencement_days_after_delivery"]), z.string().nullable()),
+    })
+    .nullable()
+    .optional(),
+  review_issues: z.array(z.string()).default([]),
+  commencement_locked: day.nullable().optional(),
   target: z.discriminatedUnion("status", [
     z.object({ status: z.literal("resolved"), property_id: id, suite_ids: z.array(id) }),
     z.object({ status: z.literal("property_unresolved"), choices: z.array(id) }),
@@ -58,7 +106,10 @@ export const incompleteText = (read: LeaseCandidateRead) =>
   read.coverage === "partial" || read.coverage === "no_text" || read.coverage === "unavailable";
 
 export const reviewEligible = (read: LeaseCandidateRead) =>
-  read.candidate.document_type === "lease" && read.candidate.executed && !incompleteText(read);
+  read.candidate.executed &&
+  !incompleteText(read) &&
+  (read.candidate.document_type === "lease" ||
+    (versionsExistingLease(read.candidate.document_type) && !read.review_issues.includes("lease_suite_mismatch")));
 
 export const dealResponse = z.object({
   deal_id: id,
@@ -87,7 +138,7 @@ export const saveRefusal = z.discriminatedUnion("error", [
   z.object({ error: z.literal("version_conflict"), current_version: version.nullable() }),
   z.object({ error: z.literal("target_changed") }),
   z.object({ error: z.literal("property_unresolved"), choices: z.array(id) }),
-  z.object({ error: z.literal("invalid_field_value") }),
+  z.object({ error: z.literal("invalid_field_value"), fields: z.array(z.string()).optional() }),
   z.object({ error: z.literal("document_not_executed") }),
   z.object({ error: z.literal("document_not_lease") }),
 ]);
@@ -119,6 +170,11 @@ export const termFields = {
   string,
   { label: string; type: string; required?: boolean; min?: number; max?: number; step?: number }
 >;
+const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+export const dateLabel = (value: string) => {
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? dateFormat.format(date) : value;
+};
 export const extractedValue = (source: LeaseField) => (source.status === "found" ? source.value : "");
 
 type DraftOption = { number: number; kind: string; notice_on: string; terms: string; omitted: boolean };
@@ -129,29 +185,55 @@ export type LeaseDraft = {
   options: DraftOption[];
 };
 
-export function leaseDraft({ candidate, target }: LeaseCandidateRead): LeaseDraft {
-  const terms = candidate.terms;
-  return {
-    propertyId: target.status === "resolved" ? target.property_id : "",
-    suiteIds: target.status === "resolved" ? target.suite_ids : null,
-    terms: {
-      executed_on: extractedValue(terms.executed_on),
-      commencement_on: extractedValue(terms.commencement_on),
-      expiration_on: extractedValue(terms.expiration_on),
-      rent_starts_on: extractedValue(terms.rent_starts_on),
-      rent_days_after_delivery: extractedValue(terms.rent_days_after_delivery),
-      term_months: extractedValue(terms.term_months),
-      rent_per_sf_yr: extractedValue(terms.rent_per_sf_yr),
-      nnn_per_sf_yr: extractedValue(terms.nnn_per_sf_yr),
-    },
-    options: candidate.options.map(({ number, kind, notice_on, terms }) => ({
+export function leaseDraft({ candidate, target, proposed, commencement_locked }: LeaseCandidateRead): LeaseDraft {
+  const term = (key: keyof LeaseDraft["terms"]) =>
+    proposed ? (proposed.terms[key] ?? "") : extractedValue(candidate.terms[key]);
+  const options =
+    proposed?.options ??
+    candidate.options.map(({ number, kind, notice_on, terms }) => ({
       number,
       kind: extractedValue(kind),
       notice_on: extractedValue(notice_on),
       terms: extractedValue(terms),
+    }));
+  return {
+    propertyId: target.status === "resolved" ? target.property_id : "",
+    suiteIds: target.status === "resolved" ? target.suite_ids : null,
+    terms: {
+      executed_on: term("executed_on"),
+      commencement_on: commencement_locked ?? term("commencement_on"),
+      expiration_on: term("expiration_on"),
+      rent_starts_on: term("rent_starts_on"),
+      rent_days_after_delivery: term("rent_days_after_delivery"),
+      term_months: term("term_months"),
+      rent_per_sf_yr: term("rent_per_sf_yr"),
+      nnn_per_sf_yr: term("nnn_per_sf_yr"),
+    },
+    options: options.map(({ number, kind, notice_on, terms }) => ({
+      number,
+      kind: kind ?? "",
+      notice_on: notice_on ?? "",
+      terms: terms ?? "",
       omitted: false,
     })),
   };
+}
+
+export function calendarPreview(prior: LeaseCandidateRead["prior"], draft: LeaseDraft) {
+  return leaseCalendarChanges(prior ?? null, {
+    terms: {
+      ...draft.terms,
+      commencement_on: day.safeParse(draft.terms.commencement_on).data ?? null,
+      rent_starts_on: day.safeParse(draft.terms.rent_starts_on).data ?? null,
+      expiration_on: day.safeParse(draft.terms.expiration_on).data ?? null,
+    },
+    options: draft.options
+      .filter(({ omitted }) => !omitted)
+      .map((option) => ({
+        ...option,
+        notice_on: day.safeParse(option.notice_on).data ?? null,
+      })),
+  });
 }
 
 const money = z.string().regex(/^\d{1,8}(?:\.\d{1,2})?$/);
