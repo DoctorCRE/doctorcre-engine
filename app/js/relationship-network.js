@@ -715,7 +715,7 @@ export function mountRelationshipNetwork({
   const paintCentreChoices = () => {
     const q = centreSearch.value.trim().toLocaleLowerCase();
     const teams = view === "teams";
-    const choices = !snapshot ? [] : teams ? teamDeals(filterNetwork(snapshot, currentFilters)) : snapshot.nodes.filter((n) => n.kind !== "deal");
+    const choices = !snapshot ? [] : teams ? teamDeals(filterNetwork(snapshot, currentFilters)) : mapNetwork().nodes;
     const matches = choices.filter((n) => !q || n.name.toLocaleLowerCase().includes(q)).slice(0, CENTRE_CHOICES);
     centreMenu.setAttribute("aria-label", teams ? "Choose a deal" : "Center the map on");
     centreSearch.placeholder = teams ? "Find a deal" : "Find a record";

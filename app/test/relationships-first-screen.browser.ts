@@ -1048,4 +1048,9 @@ test("singular closed deal wording, multi-offer selection continuity, paired det
   await page.locator("#teamsTab").click();
   assert.equal(await page.locator("#teamsTab").evaluate((el) => getComputedStyle(el).textAlign), "center");
   await expect(page.locator("#networkLegend li:has(.rel-line)").first()).toBeHidden();
+  await page.locator("#mapTab").click();
+  await page.locator("#networkOwner").getByRole("button", { name: "Dell" }).click();
+  await page.locator("#networkCentre").click();
+  await expect(page.locator('#networkCentreChoices [data-centre="party:demo-lender"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
 });

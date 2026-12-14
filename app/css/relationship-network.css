@@ -25,7 +25,7 @@
 body.relationships-page .app-layout .rel-views button.v2-tab:focus-visible { outline-offset: -2px; }
 /* A dark press on the chosen view adds subtle depth on top of primitives' --pressed inset layer without overshooting. */
 :root:not([data-theme="light"]) .rel-views .v2-tab[aria-selected="true"]:active {
-  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 6%);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 11%);
 }
 #networkPaneToggle { margin-inline-start: auto; }
 
@@ -35,7 +35,7 @@ body.relationships-page .app-layout .rel-views button.v2-tab:focus-visible { out
 #networkCentre { gap: 6px; min-inline-size: 0; flex: 0 1 auto; white-space: nowrap; }
 .rel-centre-chevron { color: var(--fg-3); margin-inline-start: 2px; }
 .rel-centre-label { flex: none; color: var(--fg-3); }
-.rel-centre-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-centre-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
 .rel-centre-hint { flex: none; color: var(--fg-3); }
 .rel-centre-hint[hidden] { display: none; }
 #networkFilterCount:empty { display: none; }
@@ -578,6 +578,7 @@ body.relationships-page > dialog.introduction-review {
   .rel-provenance { column-gap: var(--space-1); }
   .rel-provenance-chip { padding-inline: 6px; }
   .rel-provenance > li:has(.rel-provenance-chip) + .rel-provenance-owner { margin-inline-start: 0; }
+  .rel-provenance-owner + .rel-provenance-phase::before { margin-inline-end: var(--space-1); }
   .rel-legend { padding-inline: var(--space-4); }
   .rel-legend li:has(.rel-line) { display: none; }
   .rel-lens, .rel-teams { block-size: auto; grid-template-rows: auto; }
