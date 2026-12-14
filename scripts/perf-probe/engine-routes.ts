@@ -43,8 +43,31 @@ const routes = {
 		},
 	},
 	deals: {
-		list: { path: "/deals", reads: /\b(deal|deal_phase_change)\b/ },
-		detail: { path: `/deals/${deal}`, reads: /\b(deal|activity|next_step)\b/ },
+		list: {
+			path: "/deals",
+			reads: /\b(deal|deal_phase_change)\b/,
+			verify: (body: Buffer) => {
+				const { deals }: { deals: { timeline: Plan | null }[] } = JSON.parse(
+					body.toString(),
+				);
+				assert(
+					deals.length > 0 &&
+						deals.every(({ timeline }) => hasWorkflowPlan(timeline)),
+					"Expected approved workflow to-dos on every deals.list row",
+				);
+			},
+		},
+		detail: {
+			path: `/deals/${deal}`,
+			reads: /\b(deal|activity|next_step)\b/,
+			verify: (body: Buffer) => {
+				const { plan }: { plan: Plan } = JSON.parse(body.toString());
+				assert(
+					hasWorkflowPlan(plan),
+					"Expected approved workflow to-dos in deals.detail",
+				);
+			},
+		},
 	},
 	clients: {
 		list: { path: "/clients", reads: /\b(client|party_role)\b/ },
@@ -94,9 +117,17 @@ const routes = {
 };
 
 type Group = keyof typeof routes;
-type Route = { path: string; reads: RegExp };
+type Route = { path: string; reads: RegExp; verify?: (body: Buffer) => void };
+type Plan = { workflow?: { state: string }; rows: { kind: string }[] };
 type Login = "auth" | "read" | "writer" | "portal";
 type Logins = Map<string, Login>;
+
+function hasWorkflowPlan(plan: Plan | null | undefined) {
+	return (
+		plan?.workflow?.state === "current" &&
+		plan.rows.some(({ kind }) => kind === "todo")
+	);
+}
 
 function isGroup(value: string): value is Group {
 	return Object.hasOwn(routes, value);
@@ -132,6 +163,7 @@ async function seed(url: string) {
 		);
 		assert(version.jit, "Expected a PostgreSQL build with JIT support");
 		await db.query(await readSchema("partner-auth.sql"));
+		await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 		await db.query(
 			await readFile(new URL("engine-fixture.sql", import.meta.url), "utf8"),
 		);
@@ -252,6 +284,7 @@ async function trace(
 		});
 		assert(!explainFailed, "EXPLAIN failed in the route transaction");
 		const bytes = Buffer.from(await response.arrayBuffer());
+		if (response.ok) route.verify?.(bytes);
 		return {
 			status: response.status,
 			driverCalls: Object.values(callsByLogin).reduce(
