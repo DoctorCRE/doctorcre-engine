@@ -1,0 +1,413 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type BuildoutFacts, buildoutOf } from "./plan-buildout.ts";
+
+const lease: NonNullable<BuildoutFacts["lease"]> = {
+	version: 2,
+	ti_per_sf: 40,
+	commencement_on: "2027-03-01",
+	rent_starts_on: null,
+	rent_days_after_delivery: 90,
+	other_terms:
+		"Landlord's Work: Landlord shall deliver the HVAC and electrical service to the premises at Landlord's cost. Tenant's Work: Tenant shall install plumbing and flooring at Tenant's expense.",
+	area: { sf: 2500, basis: "rentable" },
+};
+const offer: NonNullable<BuildoutFacts["offer"]> = {
+	round: 3,
+	ti_per_sf: 40,
+	commencement_on: null,
+	commencement_days_after_delivery: 90,
+	other_terms: null,
+};
+
+const facts = (overrides: Partial<BuildoutFacts> = {}): BuildoutFacts => ({
+	deal: "Example Dental Lease",
+	lease,
+	offer,
+	parties: [
+		{
+			role: "contractor",
+			name: "Example Builders",
+			email: "bids@example.test",
+		},
+		{
+			role: "landlord",
+			name: "Example Landlord LLC",
+			email: "lease@example.test",
+		},
+	],
+	move_in_on: null,
+	files: [
+		{
+			id: "bid-a",
+			name: "Example Builders bid.pdf",
+			pages: [
+				"Example Builders proposal\nElectrical ..... $30,000\nPlumbing: $12,500\nFlooring $8,000\nTotal $50,500",
+			],
+		},
+		{
+			id: "bid-b",
+			name: "Other Contractor quote.pdf",
+			pages: [
+				"Electrical $28,000\nHVAC $22,000.50\nPlumbing - excluded\nExclusions: medical gas, low voltage\nBase bid total $50,000.50",
+			],
+		},
+	],
+	...overrides,
+});
+
+const bid = (buildout: ReturnType<typeof buildoutOf>, id: string) => {
+	const found = buildout.bids.find(({ file }) => file.id === id);
+	assert.ok(found, `bid ${id} is compared`);
+	return found;
+};
+
+test("two bids covering different trades keep each other's missing trades open, never $0", () => {
+	const buildout = buildoutOf(facts());
+	const a = bid(buildout, "bid-a");
+	const b = bid(buildout, "bid-b");
+	assert.deepEqual(a.answers.HVAC, { state: "open" });
+	assert.deepEqual(a.answers["Medical gas"], { state: "open" });
+	assert.deepEqual(b.answers.Flooring, { state: "open" });
+	assert.deepEqual(b.answers.Plumbing, { state: "excluded" });
+	assert.deepEqual(a.open_trades, ["HVAC", "Low voltage", "Medical gas"]);
+	assert.deepEqual(b.open_trades, [
+		"Flooring",
+		"Low voltage",
+		"Medical gas",
+		"Plumbing",
+	]);
+	for (const each of buildout.bids)
+		for (const trade of each.open_trades)
+			assert.notDeepEqual(each.answers[trade], { state: "priced", cents: 0 });
+	assert.deepEqual(b.exclusions, [
+		"Plumbing - excluded",
+		"Exclusions: medical gas, low voltage",
+	]);
+	assert.ok(
+		buildout.flags.some(
+			(flag) =>
+				flag.kind === "unpriced_trades" &&
+				flag.bid === "Other Contractor quote.pdf" &&
+				flag.trades.includes("Flooring"),
+		),
+	);
+});
+
+test("a stated total wins; without one the priced lines are summed", () => {
+	const buildout = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "bid-c",
+					name: "Bid C.pdf",
+					pages: ["Electrical $1,000.25", "Painting $2,000"],
+				},
+			],
+		}),
+	);
+	assert.equal(bid(buildout, "bid-c").total_cents, 300_025);
+	assert.equal(bid(buildoutOf(facts()), "bid-b").total_cents, 5_000_050);
+});
+
+test("a per-square-foot allowance multiplies by the leased area; a lump sum stands alone", () => {
+	const perSf = buildoutOf(facts()).allowance;
+	assert.deepEqual(perSf, {
+		unit: "per_sf",
+		per_sf_cents: 4000,
+		area_sf: 2500,
+		area_basis: "rentable",
+		total_cents: 10_000_000,
+		source: "Lease version 2",
+	});
+	const lump = buildoutOf(
+		facts({
+			lease: {
+				...lease,
+				ti_per_sf: null,
+				other_terms:
+					"Landlord provides a tenant improvement allowance of $75,000.",
+			},
+		}),
+	).allowance;
+	assert.deepEqual(lump, {
+		unit: "lump_sum",
+		total_cents: 7_500_000,
+		source: "Lease version 2",
+	});
+	const unknownArea = buildoutOf(facts({ lease: { ...lease, area: null } }));
+	assert.equal(
+		unknownArea.allowance?.unit === "per_sf" &&
+			unknownArea.allowance.total_cents,
+		null,
+	);
+	assert.ok(unknownArea.flags.some(({ kind }) => kind === "area_missing"));
+	assert.deepEqual(bid(unknownArea, "bid-a").overage, {
+		state: "unknown",
+		missing: "allowance",
+	});
+});
+
+test("an allowance stated per square foot in the terms is not read as a lump sum", () => {
+	const { allowance } = buildoutOf(
+		facts({
+			lease: {
+				...lease,
+				ti_per_sf: null,
+				other_terms:
+					"Tenant improvement allowance of $45.50 per rentable square foot.",
+			},
+		}),
+	);
+	assert.equal(allowance?.unit, "per_sf");
+	assert.equal(
+		allowance?.unit === "per_sf" && allowance.total_cents,
+		11_375_000,
+	);
+});
+
+test("change orders add to each bid's cost and overage counts open trades as a floor", () => {
+	const buildout = buildoutOf(
+		facts({
+			lease: { ...lease, ti_per_sf: 20 },
+			files: [
+				...facts().files,
+				{
+					id: "co-1",
+					name: "Change order 1.pdf",
+					pages: ["Change order amount: $2,500"],
+				},
+				{ id: "co-2", name: "Change order 2.pdf", pages: null },
+			],
+		}),
+	);
+	assert.deepEqual(
+		buildout.change_orders.map(({ file, cents }) => [file.id, cents]),
+		[
+			["co-1", 250_000],
+			["co-2", null],
+		],
+	);
+	// $50,500 + $2,500 against 2,500 sf at $20 ($50,000).
+	assert.deepEqual(bid(buildout, "bid-a").overage, {
+		state: "over",
+		cents: 300_000,
+		at_least: true,
+	});
+	assert.ok(
+		buildout.flags.some(
+			(flag) =>
+				flag.kind === "over_allowance" &&
+				flag.bid === "Example Builders bid.pdf" &&
+				flag.cents === 300_000 &&
+				flag.at_least,
+		),
+	);
+});
+
+test("a complete bid inside the allowance says so exactly", () => {
+	const buildout = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "only",
+					name: "Only bid.pdf",
+					pages: ["Electrical $30,000\nPainting $10,000"],
+				},
+			],
+		}),
+	);
+	assert.deepEqual(bid(buildout, "only").overage, {
+		state: "within",
+		remaining_cents: 6_000_000,
+		complete: true,
+	});
+});
+
+test("reimbursement proof lists what is on file and what is still needed", () => {
+	const buildout = buildoutOf(
+		facts({
+			files: [
+				...facts().files,
+				{ id: "waiver", name: "Final lien waiver.pdf", pages: null },
+				{ id: "commission", name: "Commission invoice.pdf", pages: null },
+			],
+		}),
+	);
+	assert.deepEqual(
+		buildout.proof.map(({ need, files }) => [need, files.map(({ id }) => id)]),
+		[
+			["paid_invoices", []],
+			["lien_waivers", ["waiver"]],
+			["certificate_of_occupancy", []],
+		],
+	);
+});
+
+test("landlord and tenant work come from the lease terms; unnamed trades stay unassigned", () => {
+	const { trades, flags } = buildoutOf(facts());
+	const of = (name: string) => trades.find(({ trade }) => trade === name);
+	assert.equal(of("HVAC")?.responsibility, "landlord");
+	assert.equal(of("Electrical")?.responsibility, "landlord");
+	assert.equal(of("Plumbing")?.responsibility, "tenant");
+	assert.equal(of("Medical gas")?.responsibility, "unassigned");
+	assert.ok(
+		flags.some(
+			(flag) =>
+				flag.kind === "tenant_work" &&
+				flag.trades.join() === "Flooring,Plumbing",
+		),
+	);
+	assert.ok(
+		flags.some(
+			(flag) =>
+				flag.kind === "unassigned_work" &&
+				flag.trades.join() === "Low voltage,Medical gas",
+		),
+	);
+});
+
+test("delivery-based rent start stays relative until a filed record evidences delivery", () => {
+	const relative = buildoutOf(facts());
+	assert.deepEqual(relative.rent_start, {
+		basis: "after_delivery",
+		days: 90,
+		source: "Lease version 2",
+	});
+	assert.equal(relative.delivery, null);
+	assert.ok(
+		relative.flags.some(
+			(flag) => flag.kind === "rent_waits_on_delivery" && flag.days === 90,
+		),
+	);
+	const undated = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "notice",
+					name: "Delivery notice.pdf",
+					pages: ["Premises ready soon."],
+				},
+			],
+		}),
+	);
+	assert.equal(undated.rent_start.basis, "after_delivery");
+	const delivered = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "notice",
+					name: "Delivery notice.pdf",
+					pages: ["Landlord delivered the premises on January 15, 2027."],
+				},
+			],
+		}),
+	);
+	assert.deepEqual(delivered.rent_start, {
+		basis: "delivered",
+		days: 90,
+		on: "2027-04-15",
+		source: "Lease version 2",
+		delivery: { on: "2027-01-15", source: "Delivery notice.pdf" },
+	});
+});
+
+test("occupancy stays distinct from rent start and commencement", () => {
+	const planned = buildoutOf(
+		facts({
+			move_in_on: "2027-06-01",
+			lease: {
+				...lease,
+				rent_starts_on: "2027-05-01",
+				rent_days_after_delivery: null,
+			},
+		}),
+	);
+	assert.deepEqual(planned.occupancy, { state: "planned", on: "2027-06-01" });
+	assert.deepEqual(planned.rent_start, {
+		basis: "fixed",
+		on: "2027-05-01",
+		source: "Lease version 2",
+	});
+	assert.deepEqual(planned.commencement, {
+		basis: "fixed",
+		on: "2027-03-01",
+		source: "Lease version 2",
+	});
+	assert.ok(
+		planned.flags.some(
+			(flag) => flag.kind === "rent_before_occupancy" && flag.days === 31,
+		),
+	);
+	const evidenced = buildoutOf(
+		facts({
+			move_in_on: "2027-06-01",
+			files: [
+				{
+					id: "co",
+					name: "Certificate of occupancy.pdf",
+					pages: ["Issued 05/20/2027"],
+				},
+			],
+		}),
+	);
+	assert.deepEqual(evidenced.occupancy, {
+		state: "evidenced",
+		on: "2027-05-20",
+		source: "Certificate of occupancy.pdf",
+	});
+	assert.equal(evidenced.rent_start.basis, "after_delivery");
+	const offerOnly = buildoutOf(facts({ lease: null }));
+	assert.deepEqual(offerOnly.commencement, {
+		basis: "after_delivery",
+		days: 90,
+		source: "Accepted round 3",
+	});
+	assert.deepEqual(offerOnly.rent_start, { basis: "unknown" });
+});
+
+test("lease and offer allowances that differ are flagged for reconciling", () => {
+	const { flags, offer_allowance } = buildoutOf(
+		facts({ offer: { ...offer, ti_per_sf: 35 } }),
+	);
+	assert.equal(
+		offer_allowance?.unit === "per_sf" && offer_allowance.per_sf_cents,
+		3500,
+	);
+	assert.ok(flags.some(({ kind }) => kind === "allowance_mismatch"));
+	assert.ok(
+		!buildoutOf(facts()).flags.some(
+			({ kind }) => kind === "allowance_mismatch",
+		),
+	);
+});
+
+test("missing-bid and estoppel requests are drafts that ask for pricing and facts only", () => {
+	const { drafts } = buildoutOf(facts());
+	const missing = drafts.filter(({ kind }) => kind === "missing_bid");
+	assert.deepEqual(
+		missing.map(({ to, emails }) => [to, emails]),
+		[
+			["Example Builders", ["bids@example.test"]],
+			["Contractor", []],
+		],
+	);
+	assert.match(missing[0]?.body ?? "", /HVAC/);
+	assert.match(missing[1]?.body ?? "", /Flooring/);
+	const estoppel = drafts.find(({ kind }) => kind === "estoppel");
+	assert.equal(estoppel?.to, "Example Landlord LLC");
+	assert.deepEqual(estoppel?.emails, ["lease@example.test"]);
+	assert.match(estoppel?.body ?? "", /\$100,000\.00/);
+	for (const draft of drafts)
+		assert.doesNotMatch(
+			`${draft.subject}\n${draft.body}`,
+			/\b(?:approv\w*|award\w*|authoriz\w*|release\w*|disburs\w*|proceed)\b/i,
+		);
+	const filed = buildoutOf(
+		facts({ files: [{ id: "est", name: "Signed estoppel.pdf", pages: null }] }),
+	);
+	assert.deepEqual(filed.estoppels, [
+		{ id: "est", name: "Signed estoppel.pdf" },
+	]);
+	assert.ok(!filed.drafts.some(({ kind }) => kind === "estoppel"));
+});

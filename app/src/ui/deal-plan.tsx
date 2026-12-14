@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { ClosingRoomSection } from "./closing-room.tsx";
 import { ContractReview } from "./contract-review.tsx";
 import { IntakePrepSection } from "./deal-intake-prep.tsx";
+import { BuildoutSection } from "./deal-plan-buildout.tsx";
 import { savePlanChange, TypicalLengths } from "./deal-plan-lengths.tsx";
 import {
   chartLinks,
@@ -1109,11 +1110,13 @@ function PlanScreen(props: Inputs) {
     </span>
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";
+  const buildout = props.mode === "plan" && props.active && props.kind === "lease";
   const review = props.mode === "plan" &&
-    (props.plan.contract_review || props.plan.closing_room || props.plan.intake_prep) && (
+    (props.plan.contract_review || props.plan.closing_room || props.plan.intake_prep || buildout) && (
       <>
         <IntakePrepSection prep={props.plan.intake_prep} />
         {props.plan.contract_review && <ContractReview review={props.plan.contract_review} />}
+        {buildout && <BuildoutSection deal={props.deal} request={props.request} />}
         <ClosingRoomSection room={props.plan.closing_room} />
       </>
     );

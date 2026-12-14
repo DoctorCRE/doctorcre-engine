@@ -669,3 +669,12 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .timeline-phase-bar[data-recorded="full"] > .timeline-phase-spent { inset: 0; border-radius: var(--radius-1); }
 /* The filter and Typical lengths fields' edges hold 3:1 in every theme; the shell's hairline would not. */
 :root #recordPanel #workspace-plan :is(.timeline-filters, .deal-plan-details) input { border: 1px solid var(--ring); }
+/* Build-out and TI: long file names wrap inside the band, and every control keeps a 44px touch target. */
+.deal-plan-buildout { min-inline-size: 0; overflow-wrap: anywhere; }
+.deal-plan-buildout textarea { box-sizing: border-box; inline-size: 100%; }
+.deal-plan-buildout-answer { display: block; padding-inline-start: var(--space-3); }
+.deal-plan-buildout-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+@media (pointer: coarse) {
+  .deal-plan-buildout > summary { box-sizing: border-box; min-block-size: var(--touch); padding-block: var(--space-2); }
+  .deal-plan-buildout :is(button, .deal-plan-buildout-actions a) { display: inline-flex; align-items: center; min-block-size: var(--touch); }
+}
