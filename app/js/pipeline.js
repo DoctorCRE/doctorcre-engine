@@ -3589,7 +3589,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       ),
     ),
   ), el("section", { "id": "workspace-documents", "role": "tabpanel", "aria-labelledby": "tab-documents", "hidden": "" },
-    fromEngine ? [el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents"), documentViewToggle(document, 'deal-documents')), el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)), detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '', el("div", { "id": "dealOfferRounds" })] : '',
+    fromEngine ? [el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents"), documentViewToggle(document, 'deal-documents'), el("div", { id: "dealRfpLoi" })), el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)), detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '', el("div", { "id": "dealOfferRounds" })] : '',
   ), el("section", { "id": "workspace-client-portal", "role": "tabpanel", "aria-labelledby": "tab-client-portal", "hidden": "" },
     fromEngine ? [el("div", { "data-detail-read": "client-website" }, templateNode(clientPortalNodes(document, { deal: d.id, url: d.client_portal_url, clientName: d.client_name }))), engineMode ? el("div", { "id": "dealPortalWebsiteSkill" }) : '', el("div", { "id": "deal-client-copy" })] : '',
   ), el("section", { "id": "workspace-tours", "role": "tabpanel", "aria-labelledby": "tab-tours", "hidden": "" },
@@ -4234,7 +4234,7 @@ function paintPanel(detail) {
     confirmLeave() { return toursMounted?.confirmLeave() ?? Promise.resolve(true); },
     dispose() { toursDisposed = true; propertyRead.abort(); toursMounted?.dispose(); },
   };
-  let documentsDisposed = false, documentsLoading = false, documentsMounted, offerRoundsMounted, documentsModule = null;
+  let documentsDisposed = false, documentsLoading = false, documentsMounted, offerRoundsMounted, rfpLoiMounted, documentsModule = null;
   const fromEngine = isEngineDealDetail(detail);
   const currentOffersMeta = () => ({
     propertyLabels: new Map((state.panelDetail?.properties || []).map(prop => [prop.id, prop.name || prop.address || ''])),
@@ -4276,7 +4276,8 @@ function paintPanel(detail) {
       const needsUpload = !fromEngine || Boolean(detail.next_deal_saves);
       const hasOffersNow = fromEngine && Array.isArray(state.panelDetail?.offers) && state.panelDetail.offers.length > 0;
       if (documentsDisposed || documentsLoading) return;
-      if ((!needsUpload || documentsMounted) && (!hasOffersNow || offerRoundsMounted)) return;
+      const packageRoot = fromEngine ? $('dealRfpLoi') : null;
+      if ((!needsUpload || documentsMounted) && (!hasOffersNow || offerRoundsMounted) && (!packageRoot || rfpLoiMounted)) return;
       documentsLoading = true;
       const root = fromEngine ? $('deal-document-upload') : $('workspace-documents');
       const offersRoot = fromEngine ? $('dealOfferRounds') : null;
@@ -4296,6 +4297,7 @@ function paintPanel(detail) {
             },
           }) : documentsModule.mountDealDocuments(root, { dealId: detail.deal.id, client: state.client });
         }
+        if (packageRoot && !rfpLoiMounted) rfpLoiMounted = documentsModule.mountDealRfpLoi(packageRoot, { dealId: detail.deal.id, request: sessionFetch, revision: state.panelDetail.deal.seen });
         syncOfferRounds();
       } catch {
         const errorHost = root && !documentsMounted ? root : offersRoot && !offerRoundsMounted ? offersRoot : null;
@@ -4311,6 +4313,7 @@ function paintPanel(detail) {
     refresh() {
       if (fromEngine) {
         documentsMounted?.update(state.panelDetail.documents);
+        rfpLoiMounted?.refresh(state.panelDetail.deal.seen);
         if (offerRoundsMounted || documentsModule) syncOfferRounds();
         else if (workspaceTab === 'documents' && Array.isArray(state.panelDetail?.offers) && state.panelDetail.offers.length > 0) {
           void dealDocumentsPanel?.load();
@@ -4320,7 +4323,7 @@ function paintPanel(detail) {
     },
     hasUnsavedChanges() { return documentsMounted?.hasUnsavedChanges?.() || false; },
     confirmLeave() { return documentsMounted?.confirmLeave?.() ?? true; },
-    dispose() { documentsDisposed = true; documentsMounted?.dispose(); offerRoundsMounted?.dispose(); },
+    dispose() { documentsDisposed = true; documentsMounted?.dispose(); offerRoundsMounted?.dispose(); rfpLoiMounted?.dispose(); },
   };
   selectWorkspaceTab(pendingWorkspaceTab ?? workspaceTab);
   // Focus the deep-linked activity pane on first paint so a racing board refresh cannot delay it.

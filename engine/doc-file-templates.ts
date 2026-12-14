@@ -441,7 +441,7 @@ function populateWordPart(xml: string, population: WordPopulation) {
 	return { edits, heading };
 }
 
-async function populateWordDocument(
+async function prepareWordDocument(
 	bytes: Buffer,
 	fill: WordPopulation["fill"],
 	clauses: ReadonlyMap<string, string>,
@@ -501,9 +501,59 @@ async function populateWordDocument(
 				: entry,
 		);
 	}
+	return { output, unfilled };
+}
+
+async function populateWordDocument(
+	...args: Parameters<typeof prepareWordDocument>
+) {
+	const { output, unfilled } = await prepareWordDocument(...args);
 	const populated = packOpenXml(output);
 	if (!(await isCompleteWordDocument(populated))) invalidWord();
 	return { bytes: populated, unfilled_slots: unfilled };
+}
+
+export async function preparePackageWord(
+	bytes: Buffer,
+	values: ReadonlyMap<string, string>,
+	clauses: ReadonlyMap<string, string>,
+	section: string | undefined,
+) {
+	const { output } = await prepareWordDocument(
+		bytes,
+		(_label, source) => values.get(source),
+		clauses,
+		section,
+	);
+	const missing = new Map<string, "missing_slot" | "missing_clause">();
+	for (const [name, entry] of output) {
+		if (!wordParts.test(name)) continue;
+		let text = "";
+		scanOpenXml(
+			xmlText(Buffer.isBuffer(entry) ? entry : await openXmlPart(entry)),
+			{
+				text(value) {
+					text += value;
+				},
+				close(tag) {
+					if (!isWord(tag) || tag.local !== "p") return;
+					for (const match of text.matchAll(marker)) {
+						const label = match[2]?.split("=", 1)[0]?.trim();
+						if (label)
+							missing.set(
+								label,
+								match[1] === "CLAUSE" ? "missing_clause" : "missing_slot",
+							);
+					}
+					text = "";
+				},
+			},
+		);
+	}
+	return {
+		blockers: [...missing].map(([label, code]) => ({ code, label })),
+		render: () => packOpenXml(output),
+	};
 }
 
 const templateKey = z.string().regex(/^[a-z][a-z0-9_]*$/);
@@ -671,24 +721,37 @@ async function readTemplateFacts(
 
 const maxTemplateClauses = 50;
 
-async function readTemplateClauses(
+export async function readTemplateClauseSources(
 	db: Transaction<DB>,
 	dealId: string,
 	templateConcepts: string[],
 	explicit: string[],
 	todoKey: string | null,
+	packageConcepts?: string[],
 ) {
-	const { rows } = await sql<{ concept: string; notes: string }>`
+	const { rows } = await sql<{
+		concept: string;
+		text: string;
+		item_id: string;
+		version: number;
+		title: string;
+	}>`
 		with concepts as (
-			select concept from deal_active_concepts(${dealId}::uuid)
+			${
+				packageConcepts === undefined
+					? sql`select concept from deal_active_concepts(${dealId}::uuid)`
+					: sql`select unnest(${packageConcepts}::text[]) as concept`
+			}
 			union select unnest(${templateConcepts}::text[])
 		)
-		select distinct on (l.concept) l.concept, r.notes
+		select distinct on (l.concept) l.concept, r.notes as text, r.item_id, r.version, r.title
 		from knowledge_concept_link l
 		join knowledge_concept c on c.slug = l.concept and c.kind = 'clause'
 		join knowledge_item i on i.id = l.knowledge_item_id and i.kind in ('company_rule', 'playbook')
 		cross join lateral live_knowledge_revision(i.id) r
-		where r.notes is not null and (l.concept = any(${explicit}::text[]) or exists (
+		where r.notes is not null
+			and (${packageConcepts === undefined} or (i.private_to_user_id is null and btrim(r.notes) <> ''))
+			and (l.concept = any(${explicit}::text[]) or exists (
 			select from knowledge_concept_link gate
 			where gate.knowledge_item_id = i.id and gate.concept in (select concept from concepts)
 			and (('document_draft' = any(r.gate_on)) or
@@ -714,7 +777,15 @@ async function readTemplateClauses(
 	`.execute(db);
 	if (rows.length > maxTemplateClauses)
 		throw new Error(`Use at most ${maxTemplateClauses} template clauses`);
-	const clauses = new Map(rows.map(({ concept, notes }) => [concept, notes]));
+	return rows;
+}
+
+async function readTemplateClauses(
+	...args: Parameters<typeof readTemplateClauseSources>
+) {
+	const rows = await readTemplateClauseSources(...args);
+	const clauses = new Map(rows.map(({ concept, text }) => [concept, text]));
+	const [, , , explicit] = args;
 	if (explicit.some((slug) => !clauses.has(slug)))
 		throw new Error("A required or requested template clause is unavailable");
 	return clauses;

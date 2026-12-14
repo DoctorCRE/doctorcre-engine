@@ -521,3 +521,34 @@ export async function checkMandatoryEmailTemplate(
 	}
 	return null;
 }
+
+export async function draftRfpLoiEmail(
+	db: Transaction<DB>,
+	facts: DealFacts,
+	space: NonNullable<VariantFacts["space"]>,
+) {
+	const variants = await db
+		.selectFrom("email_template_variant")
+		.select(["id", "space", "property_type", "financing", "tone"])
+		.where("template_key", "=", "rfp_loi")
+		.execute();
+	const pick = pickVariant(
+		variants
+			.map(variantFromRow)
+			.filter(
+				({ property_type, financing, tone }) =>
+					property_type === null && financing === null && tone === null,
+			),
+		{ space },
+	);
+	if (pick.kind !== "picked") return null;
+	const rows = await db
+		.selectFrom("email_template_part")
+		.select(["field", "kind", "text", "label", "fills_from", "options"])
+		.where("variant_id", "=", pick.variant.id)
+		.orderBy("field", "desc")
+		.orderBy("position")
+		.execute();
+	const draft = fillTemplate(rows.map(partFromRow), facts);
+	return { ...draft, variant_id: pick.variant.id };
+}

@@ -34,6 +34,8 @@ import {
   TERM_FIELD_ROWS,
 } from "./offer-rounds.ts";
 
+export { mountDealRfpLoi } from "./deal-rfp-loi";
+
 export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumentUploadProps) {
   const root = createRoot(element);
   const controller = new AbortController();
