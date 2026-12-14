@@ -18,7 +18,7 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 
 /* The index shares the title row, which starts on the same edge as every other screen's; the links scroll when they
  * exceed the available width. */
-#appTopbar:has(.settings-nav) { border-block-end: 1px solid var(--line-1); }
+#appTopbar:has(.settings-nav) { box-shadow: inset 0 -1px 0 var(--line-1); }
 #appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
 @media (min-width: 761px) {
   #appActionsSlot:has(> .settings-nav) { margin-inline-start: var(--space-2); }
@@ -81,7 +81,10 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 .app-release { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .app-release[open] { flex-basis: 100%; }
 .app-release > summary { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: var(--touch); cursor: pointer; }
-@media (pointer: fine) { .app-release > summary { min-block-size: 22px; } }
+@media (pointer: fine) {
+  .app-release:not([open]) > summary { margin-block: -3px; }
+  .app-release[open] > summary { margin-block: -3px 0; }
+}
 @media (pointer: coarse) {
   .app-release:not([open]) > summary { margin-block: -10px; }
   .app-release[open] > summary { margin-block: -10px 0; }
