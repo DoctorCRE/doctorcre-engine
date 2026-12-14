@@ -676,6 +676,52 @@ test("FL DOH upload skips out-of-territory rows and batches a full import", asyn
 	);
 });
 
+test("campaign audiences preview email prospects ahead of research prospects", async (t) => {
+	const { partner, db } = await setup(t);
+	await db.query(`
+		insert into candidate (id, source, source_key, source_row, name, qualification)
+		select ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+			'nppes-weekly', n,
+			jsonb_strip_nulls(jsonb_build_object('play', 'associate', 'vertical', 'dental',
+				'county', 'Example', 'email', case when n > 500 then 'prospect-' || n || '@example.test' end)),
+			'Example Prospect', 'Example'
+		from generate_series(1, 550) as n;
+		insert into candidate_email_check (email, status, provider, checked_at)
+		select 'prospect-' || n || '@example.test', 'mx_ok', 'local-mx', now()
+		from generate_series(501, 550) as n;
+	`);
+	await expectJson(await partner("/outreach/control", { daily_cap: 10 }));
+	const batch = await expectJson<{
+		previews: {
+			recipient_email: string;
+			step_order: number;
+			email_status: string;
+		}[];
+		excluded: unknown[];
+	}>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			play: "associate",
+			verticals: ["dental"],
+			counties: ["Example County"],
+		}),
+	);
+	assert.equal(batch.previews.length, 100);
+	assert.deepEqual(
+		batch.previews
+			.filter(({ step_order }) => step_order === 1)
+			.map(({ recipient_email, email_status }) => [
+				recipient_email,
+				email_status,
+			]),
+		Array.from({ length: 50 }, (_, i) => [
+			`prospect-${501 + i}@example.test`,
+			"mx_ok",
+		]),
+	);
+	assert.deepEqual(batch.excluded, []);
+});
+
 test("campaign approval queues the reviewed touches and rejects edits from another session", async (t) => {
 	const { partner, db } = await setup(t);
 	const candidates = await db.query<{ id: string }>(`
@@ -826,11 +872,19 @@ test("due outreach uses the current MX setting and rechecks email eligibility", 
 	});
 	await db.query(`insert into candidate_email_check (email, status, provider, checked_at)
 		values ('worked@example.test', 'mx_ok', 'local-mx', now())`);
+	await expectJson(await partner("/outreach/control", { daily_cap: 15 }));
+	const selection = { sequence_id: sequence, party_ids: [lead] };
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await partner("/campaigns/enroll", {
+				...selection,
+				allow_mx_only: false,
+			}),
+		),
+		{ previews: [], excluded: [{ candidate_id: lead, reason: "mx_ok" }] },
+	);
 	const batch = await expectJson<{ batch_id: string }>(
-		await partner("/campaigns/enroll", {
-			sequence_id: sequence,
-			party_ids: [lead],
-		}),
+		await partner("/campaigns/enroll", selection),
 	);
 	assert.partialDeepStrictEqual(
 		await expectJson(

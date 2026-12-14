@@ -404,13 +404,14 @@ test("SOP decisions reveal the next step and allow backtracking", async (t) => {
 test("campaign outreach stays a draft until approval and can be paused", async (t) => {
   const control: NonNullable<LeadCampaigns["control"]> = {
     owner_user_id: ownerId,
-    daily_cap: 5,
+    daily_cap: 10,
     paused: false,
     allow_mx_only: false,
     pause_reason: null,
     updated_at: timestamp,
   };
   const writes: string[] = [];
+  const selections: unknown[] = [];
   const totals = { enrolled: 6, sent: 6, replied: 1, positive: 1, bounced: 1, promoted: 1, deals_opened: 1 };
   const view = await hub(t, `mode=live&tab=campaigns&candidate=${candidateId}`, (path, init) => {
     if (init.method === "POST") writes.push(path);
@@ -475,15 +476,12 @@ test("campaign outreach stays a draft until approval and can be paused", async (
         by_county: [{ ...totals, county: "Escambia" }],
       } satisfies LeadCampaignScorecard;
     if (path === "/campaigns/enroll") {
-      assert.deepEqual(JSON.parse(String(init.body)), {
-        sequence_id: sequenceId,
-        candidate_ids: [candidateId],
-        allow_mx_only: true,
-      });
+      selections.push(JSON.parse(String(init.body)));
+      const statuses = selections.length === 1 ? ["verified"] : ["verified", "mx_ok", "unverified"];
       return {
         batch_id: batchId,
         preview_fingerprint: previewFingerprint,
-        previews: ["verified", "mx_ok", "unverified"].map((status, index) => ({
+        previews: statuses.map((status, index) => ({
           recipient_email: `prospect${index}@example.test`,
           step_order: 1,
           delay_days: 0,
@@ -526,11 +524,17 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   assert.equal(playTable.querySelector("tbody th")?.textContent, "Associate Doctors");
   assert.equal(verticalTable.querySelector("tbody th")?.textContent, "Dental");
   assert.equal(countyTable.querySelector("tbody th")?.textContent, "Escambia");
-  const mxOnly = view.document.querySelector<HTMLInputElement>('input[name="allow_mx_only"]');
+  const mxCheckbox = () => view.document.querySelector<HTMLInputElement>('input[name="allow_mx_only"]');
+  const mxOnly = mxCheckbox();
   assert.ok(mxOnly);
   assert.equal(mxOnly.labels?.[0]?.textContent?.trim(), "Include local mail-server checked addresses");
   assert.equal(mxOnly.checked, false);
-  await act(() => mxOnly.click());
+  await view.click("Preview batch");
+  assert.match(view.document.body.textContent, /Verified email only/);
+  await view.click("Back to selection");
+  const strictMxOnly = mxCheckbox();
+  assert.ok(strictMxOnly);
+  await act(() => strictMxOnly.click());
   await view.click("Preview batch");
   assert.match(view.document.body.textContent, /Hello, Example\./);
   assert.deepEqual(
@@ -538,11 +542,20 @@ test("campaign outreach stays a draft until approval and can be paused", async (
     ["Verified (paid)", "Mail server OK", "Unverified"],
   );
   assert.match(view.document.body.textContent, /Held by Briar/);
-  assert.deepEqual(writes, ["/campaigns/enroll"]);
+  assert.deepEqual(
+    selections,
+    [false, true].map((allow_mx_only) => ({ sequence_id: sequenceId, candidate_ids: [candidateId], allow_mx_only })),
+  );
+  assert.deepEqual(writes, ["/campaigns/enroll", "/campaigns/enroll"]);
   await view.click("Approve Batch");
   await view.click("Pause All Outbound");
-  assert.deepEqual(writes, ["/campaigns/enroll", "/campaigns/approve-batch", "/outreach/control"]);
+  assert.deepEqual(writes, ["/campaigns/enroll", "/campaigns/enroll", "/campaigns/approve-batch", "/outreach/control"]);
   assert.match(view.document.body.textContent, /Outbound paused/);
+  await view.click("Start another batch");
+  assert.equal(mxCheckbox()?.checked, false);
+  control.allow_mx_only = true;
+  await view.click("Refresh campaigns");
+  assert.equal(mxCheckbox()?.checked, true);
 });
 
 test("campaign selection preserves the audience and a stale approval requires a new preview", async (t) => {
@@ -568,7 +581,7 @@ test("campaign selection preserves the audience and a stale approval requires a 
         return {
           control: {
             owner_user_id: ownerId,
-            daily_cap: 5,
+            daily_cap: 15,
             paused: false,
             allow_mx_only: true,
             pause_reason: null,
@@ -625,8 +638,7 @@ test("campaign selection preserves the audience and a stale approval requires a 
   const aprn = view.document.querySelector<HTMLInputElement>('input[value="aprn"]');
   assert.ok(aprn);
   await act(() => aprn.click());
-  assert.equal(field("allow_mx_only").checked, false);
-  await act(() => field("allow_mx_only").click());
+  assert.equal(field("allow_mx_only").checked, true);
   const counties = field("counties");
   await act(() => {
     Object.getOwnPropertyDescriptor(view.window.HTMLInputElement.prototype, "value")?.set?.call(
