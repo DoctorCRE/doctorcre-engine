@@ -696,7 +696,7 @@ test("same words and date with different purposes stay two cards while true copi
 		.filter(isArguments)
 		.flatMap((group) => (Array.isArray(group.items) ? group.items : []))
 		.filter(isArguments)
-		.filter((card) => [owed, chase, copy].includes(String(card.action_id)));
+		.filter((card) => [owed, chase, copy].some((id) => id === card.action_id));
 	assert.deepEqual(
 		cards.map(({ action_id, purpose, draft_intent, merged_source_ids }) => ({
 			action_id,

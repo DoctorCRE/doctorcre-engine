@@ -4,6 +4,12 @@ import { sql, type Transaction, type Updateable } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import type { ReplyDraftReceipt } from "../shared/home.ts";
+import {
+	checkTypedMail,
+	isTypedMail,
+	mailPartner,
+	mailStillReadable,
+} from "./activity/mail-task.ts";
 import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
 import {
 	type AttachmentEnv,
@@ -79,6 +85,7 @@ const create = {
 	activity_id: isUuid,
 	...text,
 	evidence: isText,
+	mail: optional(isTypedMail),
 };
 const submission = {
 	to: isText,
@@ -725,7 +732,15 @@ export const replyJobs = new Hono<ReplyEnv>()
 				]),
 			async (tx, request) => {
 				const user = await owner(tx, c);
-				const { activity_id, evidence, subject, body } = request;
+				const { activity_id, evidence, subject, body, mail } = request;
+				if (mail)
+					await checkTypedMail(tx, {
+						activity_id,
+						evidence,
+						mail,
+						user_id: await mailPartner(tx, c.get("stamp")),
+						kind: "reply_draft",
+					});
 				if (
 					await needsDocReview(c.env.DATABASE?.connectionString, {
 						owner_user_id: user.id,
@@ -748,7 +763,11 @@ export const replyJobs = new Hono<ReplyEnv>()
 			200,
 			undefined,
 			undefined,
-			projectMailReview,
+			async (tx, request, result) => {
+				if (request.mail)
+					await mailStillReadable(tx, c.get("stamp"), request.activity_id);
+				return projectMailReview(tx, request, result);
+			},
 		);
 		if (!response.ok) return response;
 		const body: JsonObject = await response.json();

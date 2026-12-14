@@ -2397,8 +2397,8 @@ test("Home and the deal reload a typed step's purpose without inventing a due da
 	assert.equal(res.status, 200);
 	const home: unknown = await res.json();
 	assert.ok(isArguments(home) && Array.isArray(home.items));
-	const card = (step: string) =>
-		home.items.filter(isArguments).find((r) => r.action_id === step);
+	const items = home.items.filter(isArguments);
+	const card = (step: string) => items.find((r) => r.action_id === step);
 	assert.partialDeepStrictEqual(card(owed), {
 		purpose: "fulfill",
 		due_on: null,
