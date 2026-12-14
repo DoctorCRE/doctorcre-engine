@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { outreachResponse, scheduleStaggeredSends } from "./campaigns.ts";
+import {
+	outreachResponse,
+	personalize,
+	previewFingerprint,
+	scheduleStaggeredSends,
+} from "./campaigns.ts";
 
 const central = new Intl.DateTimeFormat("sv-SE", {
 	timeZone: "America/Chicago",
@@ -270,4 +275,95 @@ test("a delivery subject alone cannot implicate a signature or forwarded recipie
 		}),
 		{ kind: "stopped_bounce", recipients: ["failed@example.test"] },
 	);
+});
+
+const seededFooter =
+	"\n\nBest regards,\n{{partner_name}}\n\nIf you prefer no further emails, reply and I will close the loop.";
+const step = (step_order: number, subject: string, body: string) => ({
+	id: `example-step-${step_order}`,
+	step_order,
+	delay_days: step_order * 7 - 7,
+	subject_template: subject,
+	body_template: body + seededFooter,
+	offer_label: "Example Offer",
+});
+const licenseRow = {
+	name: "SARAH O'CONNOR-SMITH, APRN",
+	city: "FORT WALTON BEACH",
+	recipient_email: "sarah@example.test",
+	estimated_lease_on: null,
+	source_row: { practice_name: "GULF COAST FAMILY MEDICINE OF FL, PLLC" },
+};
+
+test("license-list prospects get clean plain-text touches", () => {
+	const touches = personalize(
+		{
+			steps: [
+				step(
+					1,
+					"{{city}} market",
+					"*Confidential*\n\n{{first_name}} {{last_name}},\n\nWe help {{practice_name}} around {{city}}.",
+				),
+				step(2, "Re: *{{city}}* market", "{{first_name}},\n\nChecking back."),
+			],
+		},
+		licenseRow,
+		"Example Partner",
+	);
+	const optOut =
+		"\n\nIf you prefer no further emails, reply and I will close the loop.";
+	assert.deepEqual(touches, [
+		{
+			step_order: 1,
+			delay_days: 0,
+			recipient_email: "sarah@example.test",
+			subject: "Fort Walton Beach market",
+			body: `Confidential\n\nSarah O'Connor-Smith, APRN,\n\nWe help Gulf Coast Family Medicine of FL, PLLC around Fort Walton Beach.${optOut}`,
+		},
+		{
+			step_order: 2,
+			delay_days: 7,
+			recipient_email: "sarah@example.test",
+			subject: "Re: Fort Walton Beach market",
+			body: `Sarah,\n\nChecking back.${optOut}`,
+		},
+	]);
+	assert.equal(
+		previewFingerprint("example-batch", false, touches),
+		previewFingerprint("example-batch", false, [...touches].reverse()),
+	);
+});
+
+test("mixed-case names and fallback words reach the touch as entered", () => {
+	const [touch] = personalize(
+		{
+			steps: [
+				step(
+					1,
+					"{{city}}",
+					"{{first_name}} {{last_name}} at {{practice_name}}",
+				),
+			],
+		},
+		{
+			...licenseRow,
+			name: "Example Person",
+			city: "LaGrange",
+			source_row: { first_name: "Jean-Luc", last_name: "McDonald" },
+		},
+		"Example Partner",
+	);
+	assert.equal(touch?.subject, "LaGrange");
+	assert.match(touch?.body ?? "", /^Jean-Luc McDonald at your practice\n\n/);
+	const [unnamed] = personalize(
+		{ steps: [step(1, "{{city}}", "{{practice_name}} in {{city}}")] },
+		{
+			...licenseRow,
+			city: null,
+			source_row: { practice_name: "iCare Dental" },
+		},
+		"Example Partner",
+	);
+	assert.equal(unnamed?.subject, "your area");
+	assert.match(unnamed?.body ?? "", /^iCare Dental in your area\n\n/);
 });

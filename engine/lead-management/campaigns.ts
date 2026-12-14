@@ -37,6 +37,7 @@ import {
 	sourceEmail,
 } from "./hub.ts";
 import { type emailChecksSchema, LeadManagementError } from "./ingest.ts";
+import { naturalCase, plainBody, withoutEmphasis } from "./outreach-text.ts";
 
 const paidProviders = EMAIL_VERIFIER_PROVIDERS.filter(
 	(provider) => provider !== "local-mx",
@@ -462,8 +463,11 @@ export async function partnerName(tx: Transaction<DB>, owner: string) {
 }
 
 export function personalize(
-	sequence: Sequence,
-	person: Recipient,
+	sequence: Pick<Sequence, "steps">,
+	person: Pick<
+		Recipient,
+		"name" | "city" | "source_row" | "estimated_lease_on" | "recipient_email"
+	>,
 	partner: string,
 ) {
 	const { practice_name } = classifyCandidate(person, new Date());
@@ -473,10 +477,10 @@ export function personalize(
 		.split(/\s+/);
 	const field = candidateFields(person.source_row);
 	const tokens = new Map([
-		["first_name", field("first_name") ?? names[0] ?? "there"],
-		["last_name", field("last_name") ?? names.slice(1).join(" ")],
-		["practice_name", practice_name ?? "your practice"],
-		["city", person.city ?? "your area"],
+		["first_name", naturalCase(field("first_name") ?? names[0] ?? "there")],
+		["last_name", naturalCase(field("last_name") ?? names.slice(1).join(" "))],
+		["practice_name", naturalCase(practice_name ?? "your practice")],
+		["city", naturalCase(person.city ?? "your area")],
 		[
 			"corridor_signal",
 			field("corridor_signal") ?? "recent development in your area",
@@ -493,10 +497,10 @@ export function personalize(
 			step_order,
 			delay_days,
 			recipient_email: person.recipient_email,
-			subject: fill(subject_template)
+			subject: withoutEmphasis(fill(subject_template))
 				.replace(/[\r\n]+/g, " ")
 				.trim(),
-			body: fill(body_template).trim(),
+			body: plainBody(fill(body_template), partner),
 		}),
 	);
 }
