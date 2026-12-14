@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { before, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
@@ -12,7 +13,7 @@ let fixtureRoot: string;
 export function prepareHomeColumnsArtifact() {
   before(async () => {
     const outDir = temporaryDirectory("home-columns-");
-    await buildArtifact({ root: process.cwd(), outDir });
+    await buildArtifact({ root: fileURLToPath(new URL("../", import.meta.url)), outDir });
     fixtureRoot = join(outDir, "site");
   });
 }

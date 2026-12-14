@@ -60,6 +60,7 @@ async function openHomePage(
     viewport?: { width: number; height: number };
     theme?: "light" | "dark";
     liveDoc?: boolean;
+    empty?: boolean;
     draft?: DraftFixture;
     sender?: Record<string, unknown>;
     thread?: {
@@ -197,9 +198,9 @@ async function openHomePage(
   });
   await page.route("**/api/engine/doc/link/status", (route) => route.fulfill({ json: { status: "ready" } }));
   await page.route("**/api/engine/home/inbox*", (route) => {
-    const card = makeCard();
-    const waiting = card.tile === "waiting" ? [card] : [];
-    const inbox = card.tile === "inbox" ? [card] : [];
+    const card = options.empty ? null : makeCard();
+    const waiting = card?.tile === "waiting" ? [card] : [];
+    const inbox = card?.tile === "inbox" ? [card] : [];
     return route.fulfill({
       json: {
         ok: true,
@@ -279,7 +280,7 @@ async function openHomePage(
     const { name, arguments: args } = call.params;
     let result: unknown = { ok: true, items: [], deals: [], leads: [], proposals: [] };
     if (name === "read-home-inbox-v5") {
-      const card = makeCard();
+      const items = options.empty ? [] : [makeCard()];
       result = {
         ok: true,
         schema_version: "home-inbox.v5",
@@ -287,7 +288,7 @@ async function openHomePage(
         limit: 1000,
         working_collapsed: true,
         engine_marks: true,
-        items: [card],
+        items,
       };
     } else if (name === "read-engine-home-draft") {
       result = {
@@ -479,7 +480,7 @@ test("Jump to quoted email reopens and focuses the earlier message", async (t) =
 });
 
 test("Ask Doc on Home respects modified clicks and keeps drafts and arriving answers across Escape", async (t) => {
-  const { page, live } = await openHomePage(t, { liveDoc: true });
+  const { page, live } = await openHomePage(t, { liveDoc: true, empty: true });
   assert.ok(live);
   const home = page.url();
   const link = page.locator("#askDocLink");

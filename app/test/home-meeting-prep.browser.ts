@@ -65,7 +65,9 @@ for (const [width, height] of [
       await expect(page).toHaveTitle("(1) Home · DoctorCRE");
 
       const schedule = page.getByRole("region", { name: "Tomorrow's Schedule", includeHidden: phone });
-      await expect(schedule.getByRole("heading", { name: /Tomorrow's Schedule/, includeHidden: phone })).toHaveCount(1);
+      await expect(
+        schedule.getByRole("link", { name: "Open Calendar for tomorrow", includeHidden: phone }),
+      ).toHaveCount(1);
       await expect(schedule.getByText("Earlier sample call", { exact: true })).toHaveCount(0);
       if (phone) {
         await expect(page.getByRole("link", { name: /Next .*Riverfront Office walkthrough/ })).toHaveAttribute(
@@ -73,7 +75,9 @@ for (const [width, height] of [
           "/calendar?view=day&d=2026-11-26",
         );
       } else {
-        await expect(schedule.locator("summary").getByText(meetingPrep.subject, { exact: true })).toBeVisible();
+        await expect(
+          schedule.locator(".home-schedule-chip").getByText(meetingPrep.subject, { exact: true }),
+        ).toBeVisible();
       }
 
       const prep = queue.getByRole("button", { name: new RegExp(title) });
