@@ -686,13 +686,15 @@ function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   const key = event.key.toLowerCase();
   const host = event.currentTarget;
   if (key === "f") {
-    host.querySelector<HTMLElement>("[data-shortcut-filter]")?.focus();
+    const filter = host.querySelector<HTMLElement>("[data-shortcut-filter]");
+    if (!filter) return false;
+    filter.focus();
     event.preventDefault();
     return true;
   }
   if (
     !(event.target instanceof Element) ||
-    !event.target.closest('.home-move-row[aria-pressed="true"], .home-focus-host')
+    !event.target.closest('.home-move-row:is([aria-pressed="true"], [aria-expanded="true"]), .home-focus-host')
   )
     return false;
   const action = key === "e" ? "[data-pane-primary]" : key === "s" ? "[data-home-snooze]" : null;
@@ -765,6 +767,16 @@ function Inbox({
   const [phone, setPhone] = useState(() => matchMedia(TOUCH_LAYOUT).matches);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [view, setView] = useState<HomeView>(() => (redesigned ? readHomeView() : "desk"));
+  const memo = view === "memo";
+  const activeFilter = memo ? "all" : filter;
+  // Moving the portal's container keeps the open review mounted when switching views.
+  const [moveDetail] = useState(() => document.createElement("div"));
+  const attachMoveDetail = useCallback(
+    (host: HTMLDivElement | null) => {
+      host?.append(moveDetail);
+    },
+    [moveDetail],
+  );
   const sheetOpener = useRef<HTMLElement | null>(null);
   const focusDetails = useRef(false);
   useEffect(() => {
@@ -925,7 +937,7 @@ function Inbox({
         partner,
         snapshotPreps(snapshot),
         snapshotWarmReplies(snapshot),
-      ).filter((move) => moveMatches(move, filter));
+      ).filter((move) => moveMatches(move, activeFilter));
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
       );
@@ -1490,9 +1502,9 @@ function Inbox({
     meetingPreps,
     snapshotWarmReplies(query.data),
   );
-  const filteredMoves = moves.filter((move) => moveMatches(move, filter));
-  const visibleMoves = filteredMoves;
-  const emptyText = filter === "email" ? "No open email moves" : filter === "tasks" ? "No open tasks" : "No open moves";
+  const visibleMoves = moves.filter((move) => moveMatches(move, activeFilter));
+  const emptyText =
+    activeFilter === "email" ? "No open email moves" : activeFilter === "tasks" ? "No open tasks" : "No open moves";
   const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
   const queue = redesigned
     ? visibleMoves.flatMap((move) => (move.kind === "item" ? [move.item] : []))
@@ -2280,6 +2292,13 @@ function Inbox({
     }
   });
 
+  const chosenId = chosenMove?.id;
+  useLayoutEffect(() => {
+    if (!memo || phone || !chosenId) return;
+    const expanded = root.current?.querySelector('.home-move-row[aria-expanded="true"]');
+    expanded?.scrollIntoView({ block: "nearest" });
+  }, [memo, phone, chosenId]);
+
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
     focusDetails.current = keyboard && !phone;
@@ -2295,13 +2314,15 @@ function Inbox({
   }
   function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
+    const open = paneShown && chosenId === move.id;
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
         <button
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-pressed={paneShown && chosenMove?.id === move.id}
+          aria-pressed={!memo || phone ? open : undefined}
+          aria-expanded={memo && !phone ? open : undefined}
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
@@ -2318,6 +2339,7 @@ function Inbox({
           <span className="v2-row-title">{move.title}</span>
           <DisclosureChevron className="home-move-chevron" />
         </button>
+        {memo && open && <div ref={attachMoveDetail} />}
       </div>
     );
   }
@@ -2406,6 +2428,10 @@ function Inbox({
             locked={openingLocked}
             choose={(next) => {
               if (openingLocked || next === view) return;
+              if (chosenMove) {
+                setMoveId(chosenMove.id);
+                if (next === "desk" && !moveMatches(chosenMove, filter)) setFilter("all");
+              }
               setView(next);
               saveHomeView(next);
             }}
@@ -2511,7 +2537,7 @@ function Inbox({
         </>
       )}
       {redesigned && (
-        <div className="home-workspace">
+        <div className="home-workspace" data-view={view}>
           <DayRibbon
             rows={scheduleModalRows}
             today={scheduleDay}
@@ -2527,58 +2553,57 @@ function Inbox({
               </section>
             )}
           </DayRibbon>
-          <section className="home-queue" aria-label="Your Moves">
-            <header className="home-band">
-              <h2 tabIndex={-1}>Your Moves</h2>
-              <fieldset className="v2-segmented" aria-label="Filter Your Moves">
-                {(
-                  [
-                    ["all", "All"],
-                    ["email", "Email"],
-                    ["tasks", "Tasks"],
-                  ] as const
-                ).map(([value, label]) => {
-                  const count = moves.filter((move) => moveMatches(move, value)).length;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      className="v2-segment"
-                      aria-pressed={filter === value}
-                      aria-disabled={openingLocked || undefined}
-                      data-empty={count === 0 || undefined}
-                      data-shortcut-filter={value === filter ? "" : undefined}
-                      onClick={() => {
-                        if (openingLocked || value === filter) return;
-                        setFilter(value);
-                        setMoveId(null);
-                        setSheetOpen(false);
-                        setReviewing(null);
-                      }}
-                    >
-                      {label} <span className="v2-count">{count}</span>
-                    </button>
-                  );
-                })}
-              </fieldset>
-            </header>
+          <section className={memo ? "home-memo" : "home-queue"} aria-label={memo ? "Memo" : "Your Moves"}>
+            {!memo && (
+              <header className="home-band">
+                <h2 tabIndex={-1}>Your Moves</h2>
+                <fieldset className="v2-segmented" aria-label="Filter Your Moves">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["email", "Email"],
+                      ["tasks", "Tasks"],
+                    ] as const
+                  ).map(([value, label]) => {
+                    const count = moves.filter((move) => moveMatches(move, value)).length;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        className="v2-segment"
+                        aria-pressed={filter === value}
+                        aria-disabled={openingLocked || undefined}
+                        data-empty={count === 0 || undefined}
+                        data-shortcut-filter={value === filter ? "" : undefined}
+                        onClick={() => {
+                          if (openingLocked || value === filter) return;
+                          setFilter(value);
+                          setMoveId(null);
+                          setSheetOpen(false);
+                          setReviewing(null);
+                        }}
+                      >
+                        {label} <span className="v2-count">{count}</span>
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </header>
+            )}
             <div className="home-move-list">
-              {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
+              {query.data && "inquiry_count" in query.data && query.data.inquiry_count && activeFilter !== "email" && (
                 <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                   Inquiries awaiting a response ({query.data.inquiry_count})
                 </a>
               )}
               {moveGroups.map((group) => {
-                const rows = filteredMoves.filter((move) => move.group === group);
+                const rows = visibleMoves.filter((move) => move.group === group);
                 if (!rows.length) return null;
-                const heading = (
-                  <>
-                    {group} <span className="v2-count">{rows.length}</span>
-                  </>
-                );
                 return (
                   <section key={group} className="home-move-group">
-                    <h3 className="home-group-heading">{heading}</h3>
+                    <h3 className="home-group-heading">
+                      {group} {!memo && <span className="v2-count">{rows.length}</span>}
+                    </h3>
                     {rows.map(renderMove)}
                   </section>
                 );
@@ -2619,11 +2644,14 @@ function Inbox({
               <TerritoryRadarHomeCard enabled={redesigned} />
             </div>
           </section>
-          <section className="home-focus" aria-label="Selected move">
-            {chosenMove && paneShown && renderMoveFocus(chosenMove)}
-          </section>
+          {!memo && (
+            <section className="home-focus" aria-label="Selected move">
+              <div ref={attachMoveDetail} />
+            </section>
+          )}
         </div>
       )}
+      {redesigned && chosenMove && paneShown && createPortal(renderMoveFocus(chosenMove), moveDetail)}
       {redesigned && <dialog id="homeDealRecord" ref={recordDialog} className="shared-record-panel home-deal-record" />}
       {home && !redesigned && (
         <HomeGrid snapshot={query.data}>
