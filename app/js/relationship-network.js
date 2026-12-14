@@ -519,10 +519,11 @@ export function mountRelationshipNetwork({
     else {
       canvasResize?.disconnect();
       canvas.replaceChildren();
-      $("networkSummary").textContent =
-        view === "referrals"
-          ? `${referralCounts.referrers} ${referralCounts.referrers === 1 ? "referrer" : "referrers"} · ${referralCounts.offers} ${referralCounts.offers === 1 ? "offer" : "offers"}`
-          : `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
+      if (view === "referrals") {
+        $("networkSummary").textContent = `${referralCounts.referrers} ${referralCounts.referrers === 1 ? "referrer" : "referrers"} · ${referralCounts.offers} ${referralCounts.offers === 1 ? "offer" : "offers"}`;
+      } else {
+        $("networkSummary").textContent = `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
+      }
       highlight();
     }
   };
