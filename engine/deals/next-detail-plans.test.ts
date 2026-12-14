@@ -1416,3 +1416,116 @@ test("account numbers grouped with spaced separators in mail still raise a confl
 	);
 	assert.doesNotMatch(JSON.stringify(room), /1111/);
 });
+
+test("intake prep reads representation, recipients, feasibility, team and market gaps without writing anything", async () => {
+	const dealId = randomUUID();
+	const laterDeal = randomUUID();
+	const owner = randomUUID();
+	const counsel = randomUUID();
+	const market = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('attorney','Attorney'), ('contractor','Contractor') on conflict do nothing;
+		insert into deal_reason (slug, label) values ('relocation','Relocation') on conflict do nothing;
+		insert into document_kind (slug, label) values ('representation_agreement','Representation agreement') on conflict do nothing;
+		insert into market (id, name) values ('${market}', 'Example Intake City');
+		insert into market_county (market_id, county_fips) values ('${market}', '01001');
+		insert into party (id, kind, name, how_found) values
+			('${owner}', 'company', 'Example Intake Dental', 'referral'),
+			('${counsel}', 'person', 'Example Intake Counsel', null);
+		insert into party_role (party_id, role) values ('${owner}', 'client');
+		insert into party_email (party_id, address, label) values
+			('${owner}', 'intake-client@example.test', 'work'), ('${counsel}', 'intake-counsel@example.test', 'work');
+		insert into deal (id,kind,reason,name,owner_user_id,market_id) values
+			('${dealId}','lease','relocation','Example Intake Relocation','${joe}','${market}'),
+			('${laterDeal}','lease','relocation','Example Intake In Legal','${joe}','${market}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${dealId}','${owner}','client'), ('${dealId}','${counsel}','attorney'), ('${laterDeal}','${owner}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${dealId}', '2026-01-02', 'research'), ('${laterDeal}', '2026-01-02', 'legal');
+		insert into space_need (deal_id, name, min_sf, max_sf, space_type, max_rate_sf_yr) values
+			('${dealId}', 'Example intake need', 2200, 2800, 'Medical office', 27.25);
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${randomUUID()}','Example representation agreement','example/rep','${dealId}','representation_agreement',1,'application/pdf',repeat('a',64),12);
+		commit;`);
+	const writes = () =>
+		db.query(
+			`select (select count(*) from deal_party where deal_id = $1)::int as parties,
+				(select count(*) from deal_phase_change where deal_id = $1)::int as phases,
+				(select count(*) from reply_draft)::int as drafts,
+				(select count(*) from change)::int as changes`,
+			[dealId],
+		);
+	const before = (await writes()).rows;
+	const read = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		return result.plan;
+	};
+	const prep = (await read(dealId)).intake_prep;
+	assert.ok(prep);
+	assert.partialDeepStrictEqual(prep.representation, {
+		state: "awaiting_signature",
+	});
+	assert.match(prep.holds.join(" "), /not signed yet/);
+	assert.deepEqual(prep.welcome.emails, ["intake-client@example.test"]);
+	assert.partialDeepStrictEqual(prep.feasibility.verified, [
+		{ label: "Deal type", value: "Lease · Relocation" },
+		{
+			label: "Size",
+			value: "2,200–2,800 SF",
+			source: "Space need “Example intake need”",
+		},
+	]);
+	assert.deepEqual(
+		prep.feasibility.unverified.map(({ label }) => label),
+		["Target move-in"],
+	);
+	const [attorney, contractor] = prep.team;
+	assert.deepEqual(attorney?.introduction.emails, [
+		"intake-counsel@example.test",
+	]);
+	assert.equal(contractor?.role, "contractor");
+	assert.deepEqual(contractor?.introduction.emails, [
+		"intake-client@example.test",
+	]);
+	assert.deepEqual(
+		prep.market.map(({ label, state }) => `${label}:${state}`),
+		["Target market:ready", "Location criteria:ready", "Market survey:verify"],
+	);
+	assert.deepEqual(
+		(await writes()).rows,
+		before,
+		"reading intake prep saves nothing",
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_todo_progress (deal_id, todo_key, skip_reason)
+		values ('${dealId}', 'representation', 'Example client declined an agreement');
+		commit;`);
+	assert.deepEqual((await read(dealId)).intake_prep?.representation, {
+		state: "skipped",
+		detail: "Skipped: Example client declined an agreement",
+	});
+
+	assert.equal(
+		(await read(laterDeal)).intake_prep,
+		undefined,
+		"a deal in Legal belongs to the closing room",
+	);
+	const { result: anonymous } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, dealId),
+		() => false,
+	);
+	assert.ok(!("error" in anonymous));
+	assert.equal(
+		"intake_prep" in anonymous.plan,
+		false,
+		"only the signed-in page reads intake prep",
+	);
+});
