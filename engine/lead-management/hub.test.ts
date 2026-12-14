@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
+import { CompiledQuery } from "kysely";
 import { leadSopsSchema } from "../../shared/lead-management.ts";
+import { LEAD_HUB_CATEGORIES_V2_VERSION } from "../../shared/lead-management-wire.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { WriterEnv } from "../save.ts";
 import { copyTest } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
+import { readWithPlans } from "../test-read-plan.ts";
 import { candidateQuery, candidates, categories } from "./hub.ts";
 import { leadManagement } from "./routes.ts";
 import { leadSops } from "./sops.ts";
@@ -72,6 +76,104 @@ test("stored reservoir filters page deterministically and group over the unrevie
 			verified.candidates.map(({ name }) => name),
 			["Example 1"],
 		);
+	});
+});
+
+type Plan = {
+	"Relation Name"?: string;
+	"Actual Loops": number;
+	"Actual Rows": number;
+	"Rows Removed by Filter"?: number;
+	"Rows Removed by Join Filter"?: number;
+	Plans?: Plan[];
+};
+
+const nodes = (plan: Plan): Plan[] => [
+	plan,
+	...(plan.Plans ?? []).flatMap(nodes),
+];
+const examined = (node: Plan) =>
+	node["Actual Loops"] *
+	(node["Actual Rows"] +
+		(node["Rows Removed by Filter"] ?? 0) +
+		(node["Rows Removed by Join Filter"] ?? 0));
+const contactLookups = new Set([
+	"party_email",
+	"party_phone",
+	"marketing_inquiry",
+]);
+
+test("tiles and prospect pages read each prospect once however many emails were checked", async (t) => {
+	const { db, setup, cleanup, readerUrl, connectionString } = doorTest();
+	t.after(cleanup);
+	await setup();
+	const prospects = 120;
+	const partner = "00000000-0000-4000-8000-000000000001";
+	await db.query(`
+		set engine.job = 'lead_radar';
+		insert into party (id, name, kind) values ('${partner}', 'Example Partner', 'person');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'example_partner', true);
+		insert into party_email (party_id, address, label) values ('${partner}', 'prospect-1@example.test', 'work');
+		insert into candidate (source, source_key, source_row, name, qualification)
+		select 'fixture', 'prospect-' || n, jsonb_build_object('email', ' Prospect-' || n || '@example.test',
+				'phone', '850-555-' || lpad(n::text, 4, '0'), 'practice_name', 'Example Practice'),
+			'Example ' || n, 'Example'
+		from generate_series(1, ${prospects}) n;
+		insert into candidate_email_check (email, status, provider, checked_at)
+		select 'prospect-' || n || '@example.test', 'verified', 'millionverifier', now()
+		from generate_series(1, ${prospects}) n;
+		-- Production plans from statistics; a fresh table hides the slow plan.
+		analyze candidate, candidate_email_check;
+	`);
+	const { result, queries } = await readWithPlans(
+		readerUrl,
+		partner,
+		async (tx) => ({
+			tiles: await categories(tx, LEAD_HUB_CATEGORIES_V2_VERSION),
+			page: await candidates(tx, candidateQuery.parse({})),
+		}),
+		() => false,
+	);
+	assert.equal(
+		result.tiles.categories.reduce((total, tile) => total + tile.total, 0),
+		prospects - 1,
+	);
+	assert.equal(
+		result.tiles.categories.reduce(
+			(total, tile) => total + tile.verified_email,
+			0,
+		),
+		prospects - 1,
+	);
+	assert.equal(result.page.candidates.length, 50);
+	assert.deepEqual(
+		new Set(result.page.candidates.map(({ email_status }) => email_status)),
+		new Set(["verified"]),
+	);
+	await nextTransaction(connectionString, "read", async (tx) => {
+		for (const query of queries) {
+			const { rows } = await tx.executeQuery<{
+				"QUERY PLAN": [{ Plan: Plan }];
+			}>(
+				CompiledQuery.raw(
+					`explain (analyze, timing off, format json) ${query.sql}`,
+					[...query.parameters],
+				),
+			);
+			const plan = rows[0]?.["QUERY PLAN"][0].Plan;
+			assert.ok(plan);
+			assert.ok(Math.max(...nodes(plan).map(examined)) <= prospects, query.sql);
+			assert.deepEqual(
+				nodes(plan)
+					.filter(
+						(node) =>
+							contactLookups.has(node["Relation Name"] ?? "") &&
+							node["Actual Loops"] > 1,
+					)
+					.map((node) => node["Relation Name"]),
+				[],
+			);
+		}
 	});
 });
 

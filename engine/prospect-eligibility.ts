@@ -51,15 +51,16 @@ export const trimmed = (value: RawBuilder<unknown>) =>
 	sql<string>`btrim(${value}, ${sql.lit(jsWhitespace)})`;
 
 // candidate_field, written out because the partner reader cannot execute it.
+// A plain expression, not a subquery, so a join on it can hash.
 export function candidateField(row: RawBuilder<unknown>, keys: string[]) {
-	const value = trimmed(sql`facts ->> key`);
-	return sql`(
-		select ${value}
-		from (values (1, ${row}), (2, ${row}->'pool'), (3, ${row}->'row')) source(priority, facts)
-		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
-		where jsonb_typeof(facts -> key) = 'string' and ${value} <> ''
-		order by source.priority, alias.priority limit 1
-	)`;
+	const sources = [row, sql`(${row} -> 'pool')`, sql`(${row} -> 'row')`];
+	const text = (facts: RawBuilder<unknown>, key: string) =>
+		sql`case when jsonb_typeof(${facts} -> ${sql.lit(key)}) = 'string'
+			then nullif(${trimmed(sql`${facts} ->> ${sql.lit(key)}`)}, '') end`;
+	const values = sources.flatMap((facts) =>
+		keys.map((key) => text(facts, key)),
+	);
+	return sql<string | null>`coalesce(${sql.join(values)})`;
 }
 
 type Identity = Record<"email" | "phone" | "npi", RawBuilder<unknown>>;
@@ -85,13 +86,26 @@ export const candidateIdentity = (row: RawBuilder<unknown>): Identity => ({
 // A phone that names one person identifies them; a phone several people
 // share names none of them, so its holds and relationships stay theirs.
 const identityMatches = ({ email, phone, npi }: Identity) =>
-	sql`(select party_id, true as definite from party_email where address = ${email}::text limit 100)
-		union all (select id, true from party where npi = ${npi}::text limit 100)
+	sql`(select party_id, true as definite from party_email where address = ${email} limit 100)
+		union all (select id, true from party where npi = ${npi} limit 100)
 		union all select any_value(party_id), count(distinct party_id) = 1
-			from party_phone where number = ${phone}::text having count(*) > 0`;
+			from party_phone where number = ${phone} having count(*) > 0`;
+
+// Hashed once per query, so a prospect who names nobody skips the per-row match lookup.
+const namesSomeone = ({ email, phone, npi }: Identity) =>
+	sql`(${email} in (select address::text from party_email)
+		or ${npi} in (select npi::text from party where npi is not null)
+		or ${phone} in (select number::text from party_phone))`;
 
 const clientAtAddress = (email: RawBuilder<unknown>) =>
-	sql`exists (select from party_email o where o.address = ${email}::text and ${clientRelationship(sql.ref("o.party_id"))})`;
+	sql`exists (select from party_email o where o.address = ${email} and ${clientRelationship(sql.ref("o.party_id"))})`;
+
+const prospect = {
+	party: sql.ref("prospect.party"),
+	email: sql.ref("prospect.email"),
+	phone: sql.ref("prospect.phone"),
+	npi: sql.ref("prospect.npi"),
+};
 
 // A prospect with its own party is judged by that party, and by any client
 // sharing its address, since holds already follow the address. One without is
@@ -102,23 +116,26 @@ export const prospectBlock = ({
 	...identity
 }: { party: RawBuilder<unknown> } & Identity) => sql<ProspectBlock | null>`(
 	select case
-		when coalesce(${identity.email}::text in (select address from (${contactHolds}) h where address is not null), false)
+		when coalesce(${prospect.email} in (select address from (${contactHolds}) h where address is not null), false)
 			then 'do_not_contact'
-		when ${party}::uuid is null and ${refusedPhone(identity.phone)}
+		when ${prospect.party} is null and ${refusedPhone(prospect.phone)}
 			then 'do_not_contact'
-		when ${party}::uuid is not null then case
-			when ${held(party)} then 'do_not_contact'
-			when ${clientRelationship(party)} or ${clientAtAddress(identity.email)} then 'existing_client'
-			when ${archivedLead(party)} then 'archived_lead'
-			when ${recentPartnerContact(party)} then 'recently_contacted' end
-		else (
+		when ${prospect.party} is not null then case
+			when ${held(prospect.party)} then 'do_not_contact'
+			when ${clientRelationship(prospect.party)} or ${clientAtAddress(prospect.email)} then 'existing_client'
+			when ${archivedLead(prospect.party)} then 'archived_lead'
+			when ${recentPartnerContact(prospect.party)} then 'recently_contacted' end
+		when ${namesSomeone(prospect)} then (
 			select case
 				when bool_or(m.definite and ${held(sql.ref("m.party_id"))}) then 'do_not_contact'
 				when bool_or(m.definite) then 'existing_party'
 				when count(*) > 0 then 'shared_phone' end
-			from (${identityMatches(identity)}) m
+			from (${identityMatches(prospect)}) m
 		)
 	end
+	-- offset 0 keeps each identity computed once, not once per mention.
+	from (select ${party}::uuid as party, ${identity.email}::text as email,
+		${identity.phone}::text as phone, ${identity.npi}::text as npi offset 0) prospect
 )`;
 
 export const candidateBlock = prospectBlock({
