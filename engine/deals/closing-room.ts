@@ -189,6 +189,10 @@ const unreadableReason = (file: FiledText | undefined) =>
 
 const UNCHECKED = "not read here; open it and check it by hand";
 
+// Page text keeps CRLF or bare CR line ends; the line-based patterns read LF only.
+const pageText = (pages: string[] | null | undefined) =>
+	(pages ?? []).join("\n").replace(/\r\n?/g, "\n");
+
 export function signatureOf(file: FiledText | undefined): {
 	signature: ClosingSignature;
 	reason: string;
@@ -196,7 +200,7 @@ export function signatureOf(file: FiledText | undefined): {
 	const unreadable = unreadableReason(file);
 	if (unreadable || !file)
 		return { signature: "unreadable", reason: unreadable ?? "" };
-	const text = (file.pages ?? []).join("\n");
+	const text = pageText(file.pages);
 	if (BLANK_SIGNATURE.test(text))
 		return { signature: "unsigned", reason: "a signature line is blank" };
 	if (file.coverage === "partial")
@@ -247,11 +251,13 @@ const PAYMENT_TERMS =
 const PAYMENT_WORDS = new RegExp(PAYMENT_TERMS, "i");
 const CHANGED_PAYMENT =
 	/\b(?:updated|new|revised|changed|amended|corrected|different|replacement)\s+(?:wire|wiring|routing|bank(?:ing)?|account|payment|remittance)\b|\b(?:disregard|ignore)\s+(?:the\s+|our\s+|my\s+)?(?:previous|prior|earlier|old)\b|\b(?:bank|account|routing|wire|wiring|payment|remittance)(?:\s+(?:details|information|info|instructions))?\s+(?:(?:has|have|was|were)\s+(?:been\s+)?)?(?:changed|updated|revised)\b/i;
+// A number ends at the next non-digit, never a word boundary: file names run letters and underscores straight on.
 const ROUTING =
 	/\b(?:routing|aba|rtn)\b[^0-9\n]{0,30}(\d(?:[ -]?\d){8})(?!\d)/gi;
 const ACCOUNT =
-	/\b(?:account|acct)\b\s*(?:number|no\.?|#)?\s*[:#]?\s*(\d[\d -]{2,18}\d)\b/gi;
-const LONG_NUMBER = /(?<!\d)\d{8,}(?!\d)/g;
+	/\b(?:account|acct)(?:\s*(?:number|no\.?|#)|\b)\s*[:#]?\s*(\d(?:[ -]?\d){3,19})(?!\d)/gi;
+const LONG_NUMBER = /(?<!\d)\d(?:-?\d){7,}(?!\d)/g;
+const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4})$/;
 
 const digits = (text: string, pattern: RegExp) =>
 	new Set(
@@ -269,7 +275,9 @@ function redactPayment(text: string) {
 			),
 		text,
 	);
-	return masked.replace(LONG_NUMBER, ending);
+	return masked.replace(LONG_NUMBER, (number) =>
+		DATE.test(number) ? number : ending(number),
+	);
 }
 
 type PaymentSource = { label: string; text: string };
@@ -695,7 +703,7 @@ export function closingRoomOf(
 		estoppels,
 		agreements,
 		agreementText: agreements
-			.map(({ id }) => (texts.get(id)?.pages ?? []).join("\n"))
+			.map(({ id }) => pageText(texts.get(id)?.pages))
 			.join("\n"),
 		dates: datesOf(subject),
 		purchase:

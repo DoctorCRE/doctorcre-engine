@@ -1341,3 +1341,40 @@ test("an underscored executed lease opens the closing room, and a changed bank a
 		],
 	);
 });
+
+test("account numbers in filed closing names reach neither the room nor either packet", async () => {
+	const dealId = randomUUID();
+	const statement = randomUUID();
+	const agreement = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into document_kind (slug, label) values ('other','Other') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','purchase','Example Account Building','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${dealId}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'closing');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${statement}','Closing statement AccountNo: 1111-2222.pdf','example/account-statement','${dealId}','other',1,'application/pdf',repeat('a',64),12),
+			('${agreement}','Purchase agreement account 1111-2222_final.pdf','example/account-psa','${dealId}','other',1,'application/pdf',repeat('b',64),12);
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, dealId, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const room = result.plan.closing_room;
+	assert.ok(room);
+	assert.equal(
+		room.closing_statement.document?.name,
+		"Closing statement AccountNo: ending 2222.pdf",
+	);
+	assert.partialDeepStrictEqual(room.final_agreements, [
+		{ id: agreement, name: "Purchase agreement account ending 2222_final.pdf" },
+	]);
+	for (const body of [room.packets.closing.body, room.packets.documents.body]) {
+		assert.match(body, /Closing statement AccountNo: ending 2222\.pdf/);
+		assert.match(body, /Purchase agreement account ending 2222_final\.pdf/);
+	}
+	assert.doesNotMatch(JSON.stringify(room), /1111/);
+});

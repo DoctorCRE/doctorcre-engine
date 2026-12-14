@@ -469,6 +469,8 @@ test("instructions, a bare envelope ID or a pending signer never count as a sign
 		"Closing statement\nThis must be signed by Buyer and Seller.",
 		"Closing statement\nBuyer: /s/ Example Buyer\nSeller:",
 		"Closing statement\nBuyer: /s/ Example Buyer\nSeller:\nDate:",
+		"Closing statement\r\nBuyer: /s/ Example Buyer\r\nSeller:\r\nDate:",
+		"Closing statement\rBuyer: /s/ Example Buyer\rSeller:\rDate:",
 	]) {
 		const room = closingRoomOf(
 			subject(),
@@ -480,6 +482,10 @@ test("instructions, a bare envelope ID or a pending signer never count as a sign
 	assert.deepEqual(
 		signatureOf(text("a", ["Buyer: /s/ Example Buyer\nSeller: [pending]"])),
 		{ signature: "unverified", reason: "a signature is still pending" },
+	);
+	assert.deepEqual(
+		signatureOf(text("a", ["Buyer: /s/ Example Buyer\r\nSeller:\r\nDate:"])),
+		{ signature: "unverified", reason: "a signature line is empty" },
 	);
 });
 
@@ -664,6 +670,54 @@ test("full account and routing numbers never reach the room or either packet", (
 	);
 });
 
+test("compact account labels and file-name suffixes never leave part of a grouped number", () => {
+	const masked = [
+		[
+			"Closing statement AccountNo: 1111-2222.pdf",
+			"Closing statement AccountNo: ending 2222.pdf",
+		],
+		[
+			"Closing statement AcctNo 1111 2222.pdf",
+			"Closing statement AcctNo ending 2222.pdf",
+		],
+		[
+			"Closing statement Acct#1111-2222.pdf",
+			"Closing statement Acct#ending 2222.pdf",
+		],
+		[
+			"Closing statement account 1111-2222_final.pdf",
+			"Closing statement account ending 2222_final.pdf",
+		],
+		[
+			"Closing statement account 1111 2222.pdf",
+			"Closing statement account ending 2222.pdf",
+		],
+		[
+			"Closing statement wire 1111-2222.pdf",
+			"Closing statement wire ending 2222.pdf",
+		],
+		[
+			"Closing statement 999-990-002_final.pdf",
+			"Closing statement ending 0002_final.pdf",
+		],
+		["Closing statement 2027-01-15.pdf", "Closing statement 2027-01-15.pdf"],
+		["Closing statement 01-15-2027.pdf", "Closing statement 01-15-2027.pdf"],
+	] as const;
+	for (const [name, shown] of masked) {
+		const room = closingRoomOf(
+			subject({ documents: [file("statement", name, "other")] }),
+			facts({
+				files: [text("statement", ["Settlement statement\nBuyer: ________"])],
+			}),
+		);
+		assert.equal(room.closing_statement.document?.name, shown, name);
+		assert.ok(room.packets.closing.body.includes(shown), name);
+		assert.ok(room.packets.documents.body.includes(shown), name);
+		if (shown !== name)
+			assert.doesNotMatch(JSON.stringify(room), /1111|999-?990/, name);
+	}
+});
+
 test("the client named only for notices stays to verify, and executed terms wait for the partner check", () => {
 	const notices = closingRoomOf(
 		subject({ closed_value: 1250000 }),
@@ -691,6 +745,21 @@ test("the client named only for notices stays to verify, and executed terms wait
 	assert.equal(
 		noticedBuyer.readiness.find(({ key }) => key === "entity")?.state,
 		"verify",
+	);
+	const carriageReturns = closingRoomOf(
+		subject(),
+		facts({
+			files: [
+				text("psa", [
+					"PURCHASE AGREEMENT\rNotices to: Example Holdings LLC\rBuyer: Example Dental PLLC\r/s/ Example Buyer",
+				]),
+			],
+		}),
+	);
+	assert.equal(
+		carriageReturns.readiness.find(({ key }) => key === "entity")?.state,
+		"ready",
+		"a notices line ends at a bare carriage return",
 	);
 	assert.deepEqual(byKey.get("executed_comparable"), {
 		key: "executed_comparable",
