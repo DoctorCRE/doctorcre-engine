@@ -74,7 +74,7 @@ export function warmVendorEvidence(vendor: string, actor: string) {
 			join current_vendor v on v.id = i.vendor_id
 			join party p on p.id = i.introduced_party_id
 			left join app_user u on u.id = i.introduced_by_user_id
-			where i.confirmed and d.outcome in ('won', 'lost') and (i.made_by = 'vendor' or d.selected)
+			where i.confirmed and d.outcome = 'won' and (i.made_by = 'vendor' or d.selected)
 			order by i.deal_id, i.introduced_on nulls last, i.created_at, i.id
 		), progress as (
 			select case when exists (select from vendor_deal where selected and outcome = 'won') then 'worked'

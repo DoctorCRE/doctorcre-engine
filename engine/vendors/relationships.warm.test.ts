@@ -56,7 +56,7 @@ const parties = [
 before(async () => {
 	await setup();
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
-		insert into phase values ('negotiation', 'Negotiation'), ('closed', 'Closed');
+		insert into phase values ('negotiation', 'Negotiation'), ('closed', 'Closed'), ('dead', 'Dead');
 		insert into how_found values ('referral', 'Referral');
 		insert into role values ('client', 'Client', null), ('vendor', 'Vendor', null),
 			('survey', 'Surveyor', 'vendor');
@@ -195,6 +195,27 @@ test("directory, proposed, introduced, selected and worked require distinct evid
 		/Unshared rent terms|Example Client/,
 	);
 	assert.deepEqual((await detail()).warm_paths, worked);
+});
+
+test("a selected vendor on a closed-lost deal has no completed referral credit", async () => {
+	const lostVendor = randomUUID();
+	const lostDeal = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${lostVendor}', 'company', 'Example Appraisal');
+		insert into party_role (party_id, role) values ('${lostVendor}', 'vendor');
+		insert into deal (id, name, owner_user_id) values ('${lostDeal}', 'Example Lost Deal', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${lostDeal}', '${client}', 'client'), ('${lostDeal}', '${lostVendor}', 'vendor');
+		insert into introduction (vendor_id, made_by, introduced_by_user_id, introduced_party_id, introduced_on, deal_id)
+			values ('${lostVendor}', 'team', '${joe}', '${client}', '2026-03-02', '${lostDeal}');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
+			('${lostDeal}', '2026-03-01 18:00Z', 'negotiation', null),
+			('${lostDeal}', '2026-03-04 18:00Z', 'dead', 'Example project canceled');
+		commit;`);
+
+	const { warm_paths } = await vendorRead(lostVendor);
+	assert.equal(warm_paths.status, "selected");
+	assert.deepEqual(warm_paths.credits, []);
 });
 
 test("Avoid, direct holds and inherited company holds exclude targets and connectors", async () => {
