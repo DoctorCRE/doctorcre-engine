@@ -12,7 +12,10 @@ import {
 } from "./access.ts";
 import { websiteParityDraft } from "./websites-parity.ts";
 
-/** SH-3 live kinds follow their row; SH-4 pinned kinds name one exact version. */
+/**
+ * SH-3 live kinds follow their row; SH-4 pinned kinds name one exact version.
+ * A client copy is absent: it reaches the portal only through its revalidated portal release.
+ */
 const releasable = {
 	deal_summary: (deal: string, subject: string) =>
 		sql`select id from deal where id = ${subject} and id = ${deal}`,
@@ -22,8 +25,6 @@ const releasable = {
 		sql`select id from critical_date where id = ${subject} and deal_id = ${deal}`,
 	document_version: (deal: string, subject: string) =>
 		sql`select id from document where id = ${subject} and deal_id = ${deal}`,
-	client_copy: (deal: string, subject: string) =>
-		sql`select id from playbook_snapshot where id = ${subject} and deal_id = ${deal} and released_at is not null`,
 	property: (deal: string, subject: string) =>
 		sql`select property_id as id from deal_property where deal_id = ${deal} and property_id = ${subject}`,
 	tour_revision: (deal: string, subject: string) =>
@@ -88,7 +89,7 @@ function sharingState(stamp: Stamp) {
 			.orderBy("id")
 			.execute();
 		const { rows: shareable } = await sql<{
-			kind: ReleaseKind;
+			kind: ReleaseKind | "client_copy";
 			subject_id: string;
 			label: string;
 			due_on: string | null;

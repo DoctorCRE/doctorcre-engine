@@ -24,4 +24,6 @@ On a phone the views sit above the content and List rows read in two lines. Netw
 
 **Review introduction** opens a short form that records a requested introduction. It sends no message. Willingness to introduce stays unconfirmed until the partner hears back.
 
+**Introductions found in email** shows explicit introductions from messages in your mailbox that are filed to a deal. Review who introduced whom, the deal and the exact words before confirming. Confirmation adds the connection to the shared network and keeps the quote in your mailbox.
+
 Keep the chosen record and the last successful result after a failed refresh and offer Retry. A signed-out view clears every record from the page. [Spatial regressions](../../app/tests/regressions/relationships-spatial.e2e.ts)

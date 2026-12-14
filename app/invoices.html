@@ -36,7 +36,7 @@
       <button class="v2-segment" type="button" data-owner="joe" aria-pressed="false">Joe</button>
       <button class="v2-segment" type="button" data-owner="dell" aria-pressed="false">Dell</button>
     </div>
-    <span class="invoice-search"><input id="invoiceSearch" class="v2-field" type="search" aria-label="Search invoices" placeholder="Search" autocomplete="off"></span>
+    <span class="invoice-search"><input id="invoiceSearch" class="v2-field" type="search" aria-label="Search invoices" placeholder="Search invoices" autocomplete="off"></span>
     <button id="invoiceFilter" class="v2-btn v2-btn--quiet" type="button" aria-expanded="false" aria-keyshortcuts="F" data-shortcut-filter>Filter</button>
     <div id="invoiceFiltered"></div>
     <button id="clearInvoiceFilters" class="v2-btn v2-btn--quiet" type="button" hidden>Clear</button>
@@ -53,10 +53,10 @@
       <details id="billingReview" hidden></details>
       <div id="invoicePhoneTabs"></div>
       <div class="invoice-table">
-        <div class="invoice-column-head" aria-hidden="true"><span>Deal</span><span>Invoiced</span><span>Status</span><span>Age</span><span>Commission</span></div>
+        <div class="invoice-column-head" aria-hidden="true"><span>Deal</span><span>Invoiced</span><span>Status</span><span class="invoice-sorted">Age</span><span>Commission</span></div>
         <div id="invoiceRows" aria-busy="true"><p>Updating…</p></div>
+        <p id="invoiceOrder">Overdue first. Most days first in each group.</p>
       </div>
-      <p id="invoiceOrder">Overdue first. Most days first in each group.</p>
     </section>
     <div id="invoicePaneHost"></div>
   </div>
