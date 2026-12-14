@@ -70,6 +70,47 @@ def kinds(rows):
     return [body.get("kind") or path.rsplit("/", 1)[1] for path, body in rows]
 
 
+class FiledIntroductionTests(unittest.TestCase):
+    def routed_writes(self, body, *, filed=True, authored=None, lender_name="Avery Reed", evidence=None):
+        mail = {**email(body=body), "mailbox_user": CONFIG.owner,
+                "about": [{"deal_id": DEAL}] if filed else []}
+        mail["recipients"].append({"name": lender_name, "address": "lender@outside.test", "kind": "cc"})
+        if authored is not None:
+            mail["mail_source"]["authored"] = authored
+        if evidence is not None:
+            mail["mail_source"]["authored"] = None
+            mail["introduction_authored"] = evidence
+        door = Engine(**{
+            "/jobs/router-queue?days=3&limit=200": {"emails": [mail], "open_deals": []},
+            "/jobs/mail-introductions": {"found": True},
+        })
+        self.assertTrue(route(CONFIG, {}, lambda: None, door, lambda *_: {"proposals": []}, NOW))
+        return [request for method, path, request in door.calls if method == "POST" and path == "/jobs/mail-introductions"]
+
+    def test_files_the_exact_authored_introduction_from_an_already_filed_message(self):
+        for quote in ("Looping in my lender  Avery Reed.", "I’m connecting you with Avery Reed."):
+            with self.subTest(quote=quote):
+                before = "Hi! 👋\n"
+                request, = self.routed_writes(f"{before}{quote} Please compare notes.")
+                self.assertEqual(request["activity_id"], DRAFT)
+                self.assertEqual(request["revision"], REVISION)
+                self.assertEqual((request["start"], request["end"]), (utf16(before), utf16(before + quote)))
+                end = utf16(before + quote)
+                self.assertEqual(self.routed_writes(before + quote, evidence=[{"start": 0, "end": end}]), [request])
+
+    def test_cc_names_subjects_quoted_history_and_future_plans_do_not_suggest_introductions(self):
+        quote = "Looping in my lender Avery Reed."
+        for body in ("Avery Reed.", "Avery Reed has the drawings.", "I will be looping in Avery Reed.",
+                     "Looping in Avery Reed tomorrow.", "Connecting you with Avery Reed?",
+                     "Looping in Avery Reed and someone else."):
+            with self.subTest(body=body):
+                self.assertEqual(self.routed_writes(body), [])
+        self.assertEqual(self.routed_writes(quote, filed=False), [])
+        self.assertEqual(self.routed_writes(quote, lender_name="Avery Reeder"), [])
+        self.assertEqual(self.routed_writes(f"Earlier mail below.\n{quote}", authored=[{"start": 0, "end": 19}]), [])
+        self.assertEqual(self.routed_writes(f"Earlier mail below.\n{quote}", authored=[], evidence=[{"start": 0, "end": 19}]), [])
+
+
 class AdmissionTests(unittest.TestCase):
     def test_router_asks_for_terse_proposals_and_verbatim_evidence(self):
         self.assertIn("Use the fewest possible words in next_step and email_lead what,", PROMPT)

@@ -128,6 +128,7 @@ function recordView(snapshot, node) {
     ...(linked ? { linked } : {}),
     hold: Boolean(node.contact_state && node.contact_state !== "active"),
     ...(short ? { summary: { short, ...(node.summary.trim().replace(/\s+/g, " ") !== short ? { full: node.summary } : {}) } } : {}),
+    filedIntroductions: snapshot.can_request_introductions === false,
     offers: snapshot.can_request_introductions === false
       ? []
       : snapshot.suggestions.filter((s) => [s.from, s.to, s.via].includes(node.id))
@@ -176,6 +177,11 @@ export function mountRelationshipNetwork({
       if (document.activeElement === document.body || !document.activeElement) openerElement()?.focus({ preventScroll: true });
     },
     onReviewIntroduction: (id) => intro.open(snapshot, id),
+    onConfirmFiledIntroduction: async (id, version) => {
+      const result = await client.savePartnerRecordOnce(`/api/engine/relationships/mail-introductions/${encodeURIComponent(id)}/confirm`, "introduction_id", { version });
+      if (result.ok) void auto.refresh();
+      return result.ok;
+    },
     onReadAgain: () => auto.refresh(),
   });
   let snapshot = null,
@@ -654,7 +660,11 @@ export function mountRelationshipNetwork({
     selectView(VIEWS[next]);
     $("networkViews").querySelector(`[data-view="${VIEWS[next]}"]`).focus();
   };
-  window.addEventListener('doctorcre-session-invalidated', () => intro.retire(), { signal: localEvents.signal });
+  window.addEventListener('doctorcre-session-invalidated', () => {
+    intro.retire();
+    epoch++;
+    invalidate();
+  }, { signal: localEvents.signal });
   // Escape closes the docked pane from anywhere except a field or an open menu, which close themselves first.
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || phone.matches || !detail.open || document.querySelector(".v2-popover:popover-open")) return;
