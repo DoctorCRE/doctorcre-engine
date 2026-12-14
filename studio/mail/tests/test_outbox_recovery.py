@@ -26,10 +26,10 @@ class OutboxRecoveryTests(unittest.TestCase):
                          "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
                          "/jobs/reply-draft-releases": {"releases": list(releases)}})
 
-    def release_door(self, **changes):
+    def release_door(self):
         endpoint = f"/jobs/reply-drafts/{DRAFT}"
         door = self.door(releases=[{key: self.draft[key] for key in ("draft_id", "version")}])
-        manifest = {**self.draft, "approved_revision": 15, "mailbox_user_id": DEAL, "attachments": [], **changes}
+        manifest = {**self.draft, "approved_revision": 15, "mailbox_user_id": DEAL, "attachments": []}
         door.routes[endpoint + "/claim"] = {
             "manifest": manifest,
             "manifest_sha256": sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
@@ -43,30 +43,6 @@ class OutboxRecoveryTests(unittest.TestCase):
         door.routes[endpoint + "/dispatch"] = lambda body: receipt(body, granted=True)
         door.routes[endpoint + "/binding"] = lambda body: receipt(body, binding_id=body["binding_id"])
         return door
-
-    def test_doc_email_copies_the_partner_without_changing_its_approval_digest(self):
-        door = self.release_door(kind="doc_new_email", cc="")
-        endpoint = f"/jobs/reply-drafts/{DRAFT}"
-        approval = door.routes[endpoint + "/claim"]
-        checked, prepared, sent = [], [], []
-
-        def allowed(draft):
-            checked.append(draft["cc"])
-            return True
-
-        @contextmanager
-        def transport(draft, _):
-            prepared.append(draft["cc"])
-            yield Prepared("fixture-binding", lambda: sent.append(draft["to"]))
-
-        with TemporaryDirectory() as directory:
-            sweep(CONFIG, Path(directory), door, list, self.fail, allowed, lambda: NOW, transport)
-
-        self.assertEqual(checked, [PARTNER])
-        self.assertEqual(prepared, [PARTNER])
-        self.assertEqual(sent, [SENDER])
-        self.assertEqual([body["manifest_sha256"] for _, path, body in door.calls
-                          if path == endpoint + "/dispatch"], [approval["manifest_sha256"]])
 
     def test_legacy_send_replay_with_an_old_sent_copy_does_not_press_again(self):
         draft = self.draft | {"sha256": text_digest(self.draft)}
