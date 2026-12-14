@@ -169,17 +169,7 @@ function paintGrid(layout) {
   grid.replaceChildren(fragment(header, weeks));
 }
 
-/** List: the week as seven date buttons over its agenda, grouped by day. */
-function paintList(layout) {
-  const chosen = selectedDay();
-  $("calStrip").replaceChildren(fragment(layout.days.map(({ day }) => el("button", {
-    "class": `cal-strip-day v2-day${day === chosen ? " is-selected" : ""}`, "type": "button", "data-select-day": day,
-    "aria-pressed": String(day === chosen), "aria-label": `${formatCalendarDate(day)}${day === view.today ? ", today" : ""}, ${eventCount(dayRows(day).length)}`,
-  },
-  el("span", { "class": "cal-day-weekday" }, weekdayOf(day)),
-  el("span", { "class": "cal-day-num", "data-today": day === view.today ? "true" : null }, Number(day.slice(8))),
-  ))));
-  const days = layout.days.filter(({ day }) => dayRows(day).length || day === chosen);
+function paintAgenda(days) {
   $("calAgenda").replaceChildren(fragment(days.map(({ day }) => el("section", { "class": "cal-agenda-group", "data-day": day },
     el("h2", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? [" · ", el("span", { "class": "cal-today-mark" }, "Today")] : ""),
     dayRows(day).length ? el("ul", { "class": "cal-agenda-rows" }, dayRows(day).map(entry => el("li", null,
@@ -192,6 +182,19 @@ function paintList(layout) {
       ),
     ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
   ))));
+}
+
+/** List: the week as seven date buttons over its agenda, grouped by day. */
+function paintList(layout) {
+  const chosen = selectedDay();
+  $("calStrip").replaceChildren(fragment(layout.days.map(({ day }) => el("button", {
+    "class": `cal-strip-day v2-day${day === chosen ? " is-selected" : ""}`, "type": "button", "data-select-day": day,
+    "aria-pressed": String(day === chosen), "aria-label": `${formatCalendarDate(day)}${day === view.today ? ", today" : ""}, ${eventCount(dayRows(day).length)}`,
+  },
+  el("span", { "class": "cal-day-weekday" }, weekdayOf(day)),
+  el("span", { "class": "cal-day-num", "data-today": day === view.today ? "true" : null }, Number(day.slice(8))),
+  ))));
+  paintAgenda(layout.days.filter(({ day }) => dayRows(day).length || day === chosen));
 }
 
 function dayEntryMetaNodes(entry) {
@@ -230,7 +233,6 @@ function comingUp(rows) {
     el("ol", null, rows.map(({ day, entry }) => el("li", null,
       el("button", { "class": "v2-row cal-day-next-row", "type": "button", "data-select-day": day },
         el("span", { "class": "cal-day-next-when" }, [shortDay(day, view.today), entry.type === "meeting" ? clock(entry) : ""].filter(Boolean).join("\n")),
-        kindGlyph(entry),
         el("span", { "class": "cal-day-next-title" }, entry.label),
       ),
     ))),
@@ -347,6 +349,11 @@ function withActions(container, day, { meeting = false, entry = null } = {}) {
   if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, icon("plus"), "New meeting"));
   actions.append(critical);
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
+  const eyebrow = container.querySelector(".v2-pane-eyebrow");
+  if (eyebrow && !entry && day === view.today) {
+    const countText = dayRows(day).length ? eventCount(dayRows(day).length) : "Nothing scheduled";
+    eyebrow.replaceChildren(countText, " · ", el("span", { "class": "cal-today-mark" }, "Today"));
+  }
   const body = container.querySelector(".v2-pane-body");
   if (body) body.id = "dayPanelBody";
   return container;
@@ -503,6 +510,12 @@ function paintBoard(layout, list, failed) {
   if (list) { paintList(layout); return; }
   if (failed) { $("calGrid").replaceChildren(); return; }
   paintGrid(layout);
+  if (PHONE.matches && view.state.view === "month") {
+    const chosen = selectedDay();
+    const days = layout.days.filter(({ day, inMonth }) => inMonth && (dayRows(day).length || day === chosen));
+    paintAgenda(days);
+    return;
+  }
   // Month chips share one height; Week cards wrap by title, so each Week column folds only what overflows it.
   if (view.state.view === "month" && measureRoom()) paintGrid(layout);
   else if (view.state.view === "week") fitWeekCells();
@@ -528,9 +541,10 @@ function render() {
   const grid = $("calGrid");
   grid.setAttribute("aria-busy", String(phase === "loading" || phase === "reading"));
   const failed = phase === "unauthorized" || phase === "unavailable";
+  const phoneMonthAgenda = PHONE.matches && state.view === "month";
   grid.hidden = list || failed;
   $("calStrip").hidden = !list;
-  $("calAgenda").hidden = !list || failed;
+  $("calAgenda").hidden = (!list && !phoneMonthAgenda) || failed;
   paintBoard(layout, list, failed);
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
@@ -580,7 +594,7 @@ function chooseDay(day, { entry = null, open = true } = {}) {
   const shown = day === UNDATED || inPeriod(day);
   if (open && !SHEET.matches) view.paneOpen = true;
   go({ ...view.state, day, anchor: shown ? view.state.anchor : day }, { push: !shown, entry: currentEntry });
-  if (open && SHEET.matches) showSheet({ day, entry: currentEntry && view.state.view === "list" ? entry : null, opener });
+  if (open && SHEET.matches) showSheet({ day, entry: currentEntry && (view.state.view === "list" || view.state.view === "month") ? entry : null, opener });
   else if (entry) $("calPaneHost").querySelector(`[data-entry="${CSS.escape(entry)}"] a`)?.focus();
   announceDay(day);
 }
