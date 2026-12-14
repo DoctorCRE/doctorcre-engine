@@ -40,7 +40,7 @@ const rollupAnswer = z.object({
   territory_overlaps: z.array(z.object({ market_id: text, market: text, location_ids: z.array(text) })),
 }) satisfies z.ZodType<NationalAccountRollup>;
 
-export interface AccountRollupProps {
+interface AccountRollupProps {
   accountId: string;
   // An engine read by path, such as national-accounts/<id>/rollup?on=2026-01-01.
   read: (path: string, signal: AbortSignal) => Promise<unknown>;
