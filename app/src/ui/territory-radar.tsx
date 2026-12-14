@@ -382,7 +382,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     if (retired && latestParams.current.has("item")) close();
   }, [retired, close]);
 
-  const signal = selectedId ? findSignal(selectedId, state.snapshot.data, state.feed.data) : null;
+  const signal = selectedId ? findSignal(selectedId, state.snapshot.data, state.feed.data, view) : null;
   const settled = state.snapshot.read !== "reading" && state.feed.read !== "reading";
   const paneOpen = selectedId !== null && !retired && (signal !== null || settled);
   useFocusReturn(paneOpen, selectedId);

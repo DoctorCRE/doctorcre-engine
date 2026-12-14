@@ -4,6 +4,10 @@ import {
   RADAR_CONFIDENCE_LABELS,
   RADAR_CORRIDORS,
   RADAR_FEED_VERSION,
+  RADAR_MATCH_CONFLICTS,
+  RADAR_MATCH_CONSTRAINTS,
+  RADAR_MATCH_KINDS,
+  RADAR_MATCH_MOVES,
   RADAR_PARTNER_STATE_LABELS,
   RADAR_SEND_FROM,
   RADAR_SNAPSHOT_VERSION,
@@ -14,6 +18,7 @@ import {
   type RadarCorridor,
   type RadarFeed,
   type RadarItem,
+  type RadarLiveMatches,
   type RadarSignalTier,
   type RadarSnapshot,
   type RadarStateResponse,
@@ -39,8 +44,40 @@ const count = z.int().nonnegative();
 // Engine timestamps are display-only here; an unreadable one shows no date instead of hiding the signal.
 const timestamp = z.string();
 
+const liveMatchesSchema = z.object({
+  targets: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        kind: z.enum(RADAR_MATCH_KINDS),
+        segment: z.string().nullable(),
+        constraints: z.array(z.object({ kind: z.enum(RADAR_MATCH_CONSTRAINTS), text: z.string().min(1) })).min(1),
+        next_move: z.enum(RADAR_MATCH_MOVES),
+      }),
+    )
+    .min(1),
+  sources: z
+    .array(
+      z.object({
+        name: z.string(),
+        url: z.string(),
+        at: timestamp,
+        date_kind: z.enum(["published", "detected"]),
+        stage: stageSchema,
+        area: z.string().nullable(),
+        delivery: z.string().nullable(),
+        use: z.string().nullable(),
+      }),
+    )
+    .min(1),
+  conflicts: z.array(z.enum(RADAR_MATCH_CONFLICTS)),
+}) satisfies z.ZodType<RadarLiveMatches>;
+
 const radarItemSchema = z.object({
   id: z.string().min(1),
+  live_matches: liveMatchesSchema.optional(),
+  source_item_ids: z.array(z.string()).optional(),
   story_key: z.string(),
   source_id: z.string(),
   corridor: corridorSchema,
@@ -65,6 +102,8 @@ const radarItemSchema = z.object({
 
 const radarCardSchema = z.object({
   item_id: z.string().min(1),
+  live_matches: liveMatchesSchema.optional(),
+  source_item_ids: z.array(z.string()).optional(),
   title: z.string().min(1),
   summary: z.string(),
   corridor: corridorSchema,
@@ -143,6 +182,7 @@ export type RadarSignal = Pick<
   | "source_url"
   | "published_at"
   | "location_text"
+  | "live_matches"
   | "my_state"
 > & {
   detected_at: RadarItem["detected_at"] | null;
@@ -168,6 +208,7 @@ export const signalFromItem = (item: RadarItem): RadarSignal => ({
   location_text: item.location_text,
   jurisdiction: item.jurisdiction || null,
   my_state: item.my_state,
+  ...(item.live_matches && { live_matches: item.live_matches }),
   corroborations: null,
 });
 
@@ -189,6 +230,7 @@ export const signalFromCard = (card: RadarCard): RadarSignal => ({
   location_text: null,
   jurisdiction: null,
   my_state: card.my_state,
+  ...(card.live_matches && { live_matches: card.live_matches }),
   corroborations: card.corroborations,
 });
 
@@ -200,12 +242,25 @@ export function snapshotCards(snapshot: RadarSnapshot): RadarCard[] {
   );
 }
 
+export function hasRadarItem(entry: RadarItem | RadarCard, id: string) {
+  return ("id" in entry ? entry.id : entry.item_id) === id || entry.source_item_ids?.includes(id) === true;
+}
+
 /** The fullest record of one signal across the loaded reads; a feed row carries location and dates a card omits. */
-export function findSignal(id: string, snapshot: RadarSnapshot | null, feed: RadarFeed | null): RadarSignal | null {
-  const item = feed?.items.find((entry) => entry.id === id);
-  const card = snapshot ? snapshotCards(snapshot).find((entry) => entry.item_id === id) : undefined;
-  if (item) return { ...signalFromItem(item), corroborations: card?.corroborations ?? null };
-  return card ? signalFromCard(card) : null;
+export function findSignal(
+  id: string,
+  snapshot: RadarSnapshot | null,
+  feed: RadarFeed | null,
+  view: "snapshot" | "all" = "all",
+): RadarSignal | null {
+  const item = feed?.items.find((entry) => hasRadarItem(entry, id));
+  const card = snapshot ? snapshotCards(snapshot).find((entry) => hasRadarItem(entry, id)) : undefined;
+  if (item) {
+    const { live_matches, ...signal } = signalFromItem(item);
+    const matches = view === "snapshot" && card ? card.live_matches : live_matches;
+    return { ...signal, id, corroborations: card?.corroborations ?? null, ...(matches && { live_matches: matches }) };
+  }
+  return card ? { ...signalFromCard(card), id } : null;
 }
 
 export const corridorLabel = (corridor: RadarCorridor): string => corridorDisplay(corridor).label;

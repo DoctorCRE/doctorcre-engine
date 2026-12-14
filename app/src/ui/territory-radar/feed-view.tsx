@@ -5,6 +5,7 @@ import {
   RADAR_CORRIDORS,
   type RadarConfidence,
 } from "../../../../shared/territory-radar-wire.ts";
+import { LiveMatches } from "./live-matches.tsx";
 import {
   corridorLabel,
   DEFAULT_RADAR_FILTERS,
@@ -259,6 +260,16 @@ export function FeedView({
                     </span>
                     <SignalBadges signal={signal} />
                   </button>
+                  {item.live_matches && (
+                    <details>
+                      <summary className="v2-row v2-row-title">
+                        {item.live_matches.targets.length === 1
+                          ? "1 possible match"
+                          : `${item.live_matches.targets.length} possible matches`}
+                      </summary>
+                      <LiveMatches matches={item.live_matches} />
+                    </details>
+                  )}
                 </li>
               );
             })}

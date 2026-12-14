@@ -12,6 +12,11 @@ import {
 	type RadarSnapshot,
 } from "../../shared/territory-radar.ts";
 import type { DB } from "../next-database.d.ts";
+import {
+	type MatchInputs,
+	radarMatchInputs,
+	radarStoryReads,
+} from "./match-read.ts";
 import { radarSnapshotWindow } from "./schedule.ts";
 
 type SnapshotItem = Pick<
@@ -271,29 +276,59 @@ export async function personalSnapshot(
 			...snapshot.corridors.flatMap((corridor) => corridor.items),
 			...snapshot.rumor_watch,
 		].map(({ item_id }) => item_id);
-	const { rows } = await sql<{ item_id: string; state: RadarPartnerState }>`
-		select item_id, state from territory_radar_partner_state
-		where user_id = ${userId}::uuid and item_id = any(${ids}::uuid[])
-		order by item_id`.execute(tx);
-	const states: PartnerStates = Object.fromEntries(
-		rows.map(({ item_id, state }) => [item_id, state]),
+	const {
+		rows: [current],
+	} = await sql<
+		MatchInputs & {
+			states: { item_id: string; state: RadarPartnerState }[];
+		}
+	>`
+		with radar_scope as (
+			select i.* from territory_radar_item i where i.story_key in (
+				select story_key from territory_radar_item where id = any(${ids}::uuid[])
+			)
+		), story_state as (
+			select distinct on (i.story_key) i.story_key, s.state
+			from radar_scope i join territory_radar_partner_state s on s.item_id = i.id
+			where s.user_id = ${userId}::uuid
+			order by i.story_key, s.updated_at desc, s.item_id
+		)
+		select (select coalesce(jsonb_agg(jsonb_build_object('item_id', i.id, 'state', s.state)), '[]')
+			from radar_scope i join story_state s using (story_key)) as states, ${radarMatchInputs}`.execute(
+		tx,
 	);
-	if (items)
-		return composeSnapshot({
-			week_of: snapshot.week_of,
-			items,
-			states,
-			latest_run_finished_at: snapshot.collector.last_run_finished_at,
-		});
+	const states: PartnerStates = Object.fromEntries(
+		(current?.states ?? []).map(({ item_id, state }) => [item_id, state]),
+	);
+	const live = current ? radarStoryReads(current) : new Map();
+	const keys = new Map(
+		current?.signals.map(({ id, story_key }) => [id, story_key]),
+	);
+	const selected = items
+		? composeSnapshot({
+				week_of: snapshot.week_of,
+				items: items.map((item) => ({
+					...item,
+					story_key: keys.get(item.id) ?? item.story_key,
+				})),
+				states,
+				latest_run_finished_at: snapshot.collector.last_run_finished_at,
+			})
+		: snapshot;
 	const cards = (entries: RadarCard[]) =>
 		entries
 			.filter(({ item_id }) => states[item_id] !== "dismissed")
-			.map((card) => ({ ...card, my_state: states[card.item_id] ?? null }));
+			.map((card) => ({
+				...card,
+				my_state: states[card.item_id] ?? null,
+				live_matches: live.get(card.item_id)?.live_matches,
+				source_item_ids: live.get(card.item_id)?.source_item_ids,
+			}));
 	return {
-		...snapshot,
-		top: cards(snapshot.top),
-		rumor_watch: cards(snapshot.rumor_watch),
-		corridors: snapshot.corridors.map((corridor) => ({
+		...selected,
+		top: cards(selected.top),
+		rumor_watch: cards(selected.rumor_watch),
+		corridors: selected.corridors.map((corridor) => ({
 			...corridor,
 			items: cards(corridor.items),
 		})),
