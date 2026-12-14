@@ -34,6 +34,35 @@ const OFF_CHAIN = new Set(["move_in", "check_in_90_day"]);
 const FINISHED = new Set(["complete", "received"]);
 const SHOWN_DATES = new Set(["proposed", "open", "cleared"]);
 
+// Owner ruling on engine #3227: each group shows on the Plan as one dated row, its other steps as that row's checklist.
+const FOLDS = new Map([
+	[
+		"intro_call",
+		{
+			label: "Onboarding call",
+			datedByCall: true,
+			parts: [
+				"prepare_intake",
+				"record_intro",
+				"file_intro_notes",
+				"send_intro_recap",
+				"choose_requirement",
+				"route_intake",
+				"requirements",
+				"purchase_lease_analysis",
+			],
+		},
+	],
+	[
+		"bank_approval",
+		{
+			label: "Secure funding approval",
+			datedByCall: false,
+			parts: ["financing_prework"],
+		},
+	],
+]);
+
 const DAY_MS = 86_400_000;
 const timeOf = (day: string) => Date.parse(`${day}T00:00:00Z`);
 const addDays = (day: string, days: number) =>
@@ -56,6 +85,7 @@ type Item = {
 	skip_reason?: string | null;
 	finished_on: string | null;
 	settlement?: SettledStep;
+	evidence_items?: { source_kind: string; occurred_on: string | null }[];
 } & Partial<Pick<WorkflowPlan["steps"][number], "track" | "completion_mode">>;
 type PlanFacts = {
 	kind: string | null;
@@ -93,12 +123,19 @@ type PlanFacts = {
 	own_dates?: Record<string, string>;
 	today: string;
 };
+type FoldPart = {
+	id: string;
+	label: string;
+	state: "recorded" | "covered" | "skipped" | "open";
+	on: string | null;
+};
 type TodoBase = {
 	kind: "todo";
 	id: string;
 	phase: Phase;
 	label: string;
 	typical_days: number | null;
+	parts?: FoldPart[];
 };
 type TodoRow =
 	| (TodoBase & {
@@ -300,6 +337,103 @@ function stepState(item: Item): ForecastStep["state"] {
 	return item.finished_on ? "proved_on_day" : "proved_day_unknown";
 }
 
+type PlanStep = ForecastStep & { item: Item };
+
+// The earliest call report on the call or any topic it covers dates a call no partner recorded.
+function calledHost(host: PlanStep, members: readonly PlanStep[]): PlanStep {
+	const called = members
+		.flatMap(({ item }) => item.evidence_items ?? [])
+		.flatMap(({ source_kind, occurred_on }) =>
+			source_kind === "call_report" && occurred_on ? [occurred_on] : [],
+		)
+		.sort()[0];
+	return called
+		? { ...host, state: "proved_on_day", finished_on: called }
+		: host;
+}
+
+// Folded parts never show as rows, so a call that covers them settles them and their own targets never count.
+function foldSteps(steps: readonly PlanStep[]) {
+	const hosts = new Map(
+		steps.flatMap(({ todo_key, phase }) =>
+			[...FOLDS].flatMap(([host, { parts }]) =>
+				parts.includes(todo_key) &&
+				steps.some((step) => step.todo_key === host && step.phase === phase)
+					? [[todo_key, host] as const]
+					: [],
+			),
+		),
+	);
+	const settled = new Map(
+		steps.flatMap((host) => {
+			const fold = FOLDS.get(host.todo_key);
+			if (!fold) return [];
+			const unrecorded =
+				fold.datedByCall &&
+				!isRecorded(host) &&
+				host.state !== "partner_skipped";
+			const members = steps.filter(
+				(step) => step === host || hosts.get(step.todo_key) === host.todo_key,
+			);
+			return [
+				[host.todo_key, unrecorded ? calledHost(host, members) : host] as const,
+			];
+		}),
+	);
+	const covered = new Set<string>();
+	const folded = steps.map((step): PlanStep => {
+		const own = settled.get(step.todo_key);
+		if (own) return own;
+		const host = settled.get(hosts.get(step.todo_key) ?? "");
+		if (!host) return step;
+		if (
+			!isRecorded(host) ||
+			isRecorded(step) ||
+			step.state === "partner_skipped"
+		)
+			return { ...step, target_on: null };
+		covered.add(step.todo_key);
+		return { ...step, state: "proved_day_unknown", finished_on: null };
+	});
+	return { steps: folded, hosts, covered };
+}
+
+function partOf(row: TodoRow, covered: boolean): FoldPart {
+	const { id, label } = row;
+	if (covered) return { id, label, state: "covered", on: null };
+	if (row.state === "finished")
+		return { id, label, state: "recorded", on: row.to_on };
+	if (row.state === "skipped") return { id, label, state: "skipped", on: null };
+	return { id, label, state: "open", on: null };
+}
+
+function hostOf(host: TodoRow, parts: TodoRow[]) {
+	if (host.state === "finished" || host.state === "skipped") return host;
+	const current = parts.find((part) => part.state === "current");
+	return current ? { ...current, id: host.id, label: host.label } : host;
+}
+
+function foldedTodos(
+	todos: readonly TodoRow[],
+	{ hosts, covered }: Pick<ReturnType<typeof foldSteps>, "hosts" | "covered">,
+) {
+	return todos.flatMap((row): TodoRow[] => {
+		const fold = FOLDS.get(row.id);
+		if (hosts.has(row.id)) return [];
+		if (!fold) return [row];
+		const parts = todos.filter((part) => hosts.get(part.id) === row.id);
+		const host = { ...hostOf(row, parts), label: fold.label };
+		return [
+			parts.length
+				? {
+						...host,
+						parts: parts.map((part) => partOf(part, covered.has(part.id))),
+					}
+				: host,
+		];
+	});
+}
+
 export function planOf(facts: PlanFacts) {
 	const { kind, today, lengths } = facts;
 	const current = phaseOf(facts.phase);
@@ -331,24 +465,24 @@ export function planOf(facts: PlanFacts) {
 	const stepsByPhase = new Map(
 		PHASES.map((phase) => [
 			phase,
-			(items.get(phase) ?? []).map((item): ForecastStep & { item: Item } => ({
-				item,
-				todo_key: item.id,
-				phase,
-				label: item.label,
-				track: item.track ?? "main",
-				completion_mode: item.completion_mode ?? "evidence",
-				state: stepState(item),
-				finished_on: item.finished_on,
-				typical_days: lengths[item.id] ?? null,
-				target_on: facts.own_dates?.[item.id] ?? null,
-			})),
+			(items.get(phase) ?? []).map(
+				(item): PlanStep => ({
+					item,
+					todo_key: item.id,
+					phase,
+					label: item.label,
+					track: item.track ?? "main",
+					completion_mode: item.completion_mode ?? "evidence",
+					state: stepState(item),
+					finished_on: item.finished_on,
+					typical_days: lengths[item.id] ?? null,
+					target_on: facts.own_dates?.[item.id] ?? null,
+				}),
+			),
 		]),
 	);
-	const input: ForecastInput = {
-		...forecastContext(facts),
-		steps: [...stepsByPhase.values()].flat(),
-	};
+	const fold = foldSteps([...stepsByPhase.values()].flat());
+	const input: ForecastInput = { ...forecastContext(facts), steps: fold.steps };
 	const lost = input.cohort === "lost";
 	const { rows, gap, stale, expected_signing_on } = forecastChain(input);
 	const byKey = new Map(rows.map((row) => [row.todo_key, row]));
@@ -446,8 +580,9 @@ export function planOf(facts: PlanFacts) {
 		});
 	}
 
+	const shown = foldedTodos(todos, fold);
 	const todo = (id: string) =>
-		todos.find((row) => row.id === id && row.state !== "skipped");
+		shown.find((row) => row.id === id && row.state !== "skipped");
 	const recordedOrExpectedEnd = (item: TodoRow | undefined) => {
 		if (item?.state === "finished") return item.to_on;
 		if (item?.state === "current" || item?.state === "expected")
@@ -458,7 +593,7 @@ export function planOf(facts: PlanFacts) {
 		item?.state === "current" || item?.state === "expected"
 			? item.expected_to_on
 			: null;
-	const drawn = todos.filter(
+	const drawn = shown.filter(
 		(row) => mainKeys.has(row.id) && recordedOrExpectedEnd(row),
 	);
 	const arrows = drawn.flatMap((row, i) => {
@@ -520,7 +655,7 @@ export function planOf(facts: PlanFacts) {
 		});
 	return {
 		phases,
-		rows: [...todos, ...steps, ...dates],
+		rows: [...shown, ...steps, ...dates],
 		arrows,
 		expected_signing_on:
 			profileGap && byKey.get("executed_lease")?.basis === "estimated"

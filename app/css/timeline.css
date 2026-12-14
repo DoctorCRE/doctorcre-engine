@@ -314,6 +314,13 @@
 .deal-plan-proof h4 { margin-block-start: var(--space-2); }
 .deal-plan-proof ul { padding-inline-start: var(--space-4); color: var(--fg-2); }
 :is(.deal-plan-item-meta, .deal-plan-proof) [data-tone="soon"] { color: var(--warn-ink); }
+.deal-plan-parts { border-block-start: 1px solid var(--line-1); padding-block: var(--space-2); font-size: var(--font-size-small); }
+.deal-plan-parts h4 { margin: 0 0 var(--space-1); font-size: inherit; }
+.deal-plan-parts ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.deal-plan-parts li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.deal-plan-part-status { flex: none; padding: 1px var(--space-2); border: 1px solid var(--line-2); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-2); font: inherit; white-space: nowrap; }
+button.deal-plan-part-status { cursor: pointer; }
+.deal-plan-parts [data-state="recorded"] .deal-plan-part-status, .deal-plan-parts [data-state="covered"] .deal-plan-part-status { color: var(--fg-1); }
 .deal-plan-item-meta [data-tone="late"] { color: var(--danger-ink); font-weight: var(--font-weight-medium); }
 .timeline-label a { color: inherit; text-decoration: none; }
 /* Needs attention is a warning, so its mark takes the warning ink rather than a neutral grey. */

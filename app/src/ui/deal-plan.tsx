@@ -16,8 +16,10 @@ import {
   forwardLinks,
   PHASES,
   type Plan,
+  type PlanPart,
   type ProofRecord,
   partner,
+  partStatus,
   phaseBar,
   prerequisiteParents,
   previewPlanDates,
@@ -310,6 +312,46 @@ function TodoProof({ row, today }: { row: Extract<Plan["rows"][number], { kind: 
     default:
       return row.state === "skipped" && row.skip_reason ? <p>{row.skip_reason}</p> : null;
   }
+}
+
+function PlanParts({
+  name,
+  parts,
+  today,
+  guide,
+}: {
+  name: string;
+  parts: PlanPart[];
+  today: string;
+  guide?: { items: ReadonlySet<string>; open: (item: string, opener: HTMLElement) => void } | undefined;
+}) {
+  return (
+    <section className="deal-plan-parts" aria-label={`${name} checklist`}>
+      <h4>Checklist</h4>
+      <ul>
+        {parts.map((part) => {
+          const status = partStatus(part, today);
+          return (
+            <li key={part.id} data-state={part.state}>
+              <span>{part.label}</span>
+              {guide?.items.has(part.id) ? (
+                <button
+                  type="button"
+                  className="deal-plan-part-status"
+                  aria-label={`${part.label}: ${status}. Guidance and actions`}
+                  onClick={(event) => guide.open(part.id, event.currentTarget)}
+                >
+                  {status}
+                </button>
+              ) : (
+                <span className="deal-plan-part-status">{status}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 function PlanScreen(props: Inputs) {
@@ -950,7 +992,9 @@ function PlanScreen(props: Inputs) {
       {selectedFacts?.kind === "critical_date" && (
         <>
           {selectedFacts.source_reference && <p>{selectedFacts.source_reference}</p>}
-          {selectedFacts.review_reason === "overdue" && <p>Review this overdue proposal before confirming.</p>}
+          {selectedFacts.review_reason === "overdue" && (
+            <p>This proposed date has passed. Review it before confirming.</p>
+          )}
           {selectedFacts.review_reason === "conflict" && (
             <p>Resolve the existing confirmed date before accepting this proposal.</p>
           )}
@@ -965,6 +1009,14 @@ function PlanScreen(props: Inputs) {
       )}
       {selected.kind === "todo" && selected.note && <p>{selected.note}</p>}
       {selectedTodo && <TodoProof row={selectedTodo} today={today} />}
+      {selectedTodo?.parts && (
+        <PlanParts
+          name={selected.name}
+          parts={selectedTodo.parts}
+          today={today}
+          guide={props.mode === "plan" ? props.openWorkflow : undefined}
+        />
+      )}
       {props.mode === "plan" && props.openWorkflow?.items.has(selected.id) && selected.kind === "todo" && (
         <button
           className="btn workflow-touch"

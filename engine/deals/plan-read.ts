@@ -234,7 +234,36 @@ export const workflowForRead = (deal: Expression<string>) =>
 		"selected_workflow",
 	);
 
-export const stepEvidenceOf = (deal: Expression<string>) => sql<EvidenceRow[]>`(
+// A signed agreement filed to the deal, or one a partner received on the deal's mail, secures representation.
+// Only the explicit kind counts: a file name cannot tell a signed agreement from a draft or a termination.
+// Aliases stay distinct from the caller's, which supplies the deal as a column reference.
+const signedAgreementsOf = (deal: Expression<string>) => sql`(
+	select coalesce(jsonb_agg(jsonb_build_object(
+		'todo_key', 'representation', 'source_kind', 'signed_agreement', 'source_id', era.id,
+		'occurred_on', era.day, 'detail', era.name
+	) order by era.day, era.id), '[]')
+	from (
+		select distinct on (era_any.id) era_any.* from (
+			select era_file.id, era_file.name, (era_file.created_at at time zone 'America/Chicago')::date as day
+			from document era_file
+			where era_file.deal_id = ${deal} and era_file.kind = 'signed_representation_agreement'
+			union all
+			select era_file.id, era_file.name, (era_mail.happened_at at time zone 'America/Chicago')::date
+			from activity_about era_about
+			join email_document era_attachment on era_attachment.email_activity_id = era_about.activity_id
+			join document era_file on era_file.id = era_attachment.document_id
+			join activity era_mail on era_mail.id = era_about.activity_id
+			where era_about.deal_id = ${deal} and era_file.kind = 'signed_representation_agreement'
+				and exists (select from email_mailbox era_box
+					where era_box.activity_id = era_mail.id and era_box.user_id = knowledge_partner())
+		) era_any
+		order by era_any.id, era_any.day
+	) era
+)`;
+
+export const stepEvidenceOf = (deal: Expression<string>) => sql<
+	EvidenceRow[]
+>`${signedAgreementsOf(deal)} || (
 	select coalesce(jsonb_agg(to_jsonb(e) order by e.todo_key, e.occurred_on nulls last, e.source_kind, e.source_id), '[]')
 	from deal_step_evidence(${deal}) e
 ) || (

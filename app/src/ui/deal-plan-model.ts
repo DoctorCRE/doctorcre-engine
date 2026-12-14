@@ -39,6 +39,12 @@ type SettledStep = { todo_key: string } & (
   | { state: "conflict"; sources: ProofRecord[] }
 );
 
+export type PlanPart = {
+  id: string;
+  label: string;
+  state: "recorded" | "covered" | "skipped" | "open";
+  on: string | null;
+};
 type Todo = {
   kind: "todo";
   id: string;
@@ -46,6 +52,7 @@ type Todo = {
   label: string;
   typical_days: number | null;
   settlement?: SettledStep;
+  parts?: PlanPart[];
 } & (
   | { state: "finished"; from_on: string | null; to_on: string | null }
   | { state: "current"; from_on: string | null; expected_to_on: string | null; day: number | null }
@@ -166,7 +173,21 @@ const proofKinds = new Map([
   ["tour_activity", "Completed tour"],
   ["introduction", "Confirmed introduction"],
   ["offer_round", "Accepted offer round"],
+  ["signed_agreement", "Signed representation agreement"],
 ]);
+
+export function partStatus({ state, on }: PlanPart, today: string) {
+  switch (state) {
+    case "recorded":
+      return on ? `Done · ${dayText(on, today)}` : "Done";
+    case "covered":
+      return "Covered";
+    case "skipped":
+      return "Skipped";
+    case "open":
+      return "Open";
+  }
+}
 
 export function proofRecordLabel({ source_kind, source_id, occurred_on }: ProofRecord, today: string) {
   const kind =

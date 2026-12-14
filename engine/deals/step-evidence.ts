@@ -42,6 +42,11 @@ type EvidenceRule = {
 
 const rules: ReadonlyMap<string, EvidenceRule> = new Map([
 	["requirements", { sourceKinds: ["call_report"] }],
+	// The first signing secured representation; a replacement signed later does not move it.
+	[
+		"representation",
+		{ sourceKinds: ["signed_agreement"], conflicts: () => false },
+	],
 	["executed_lease", { sourceKinds: ["current_lease"] }],
 	["expiration_recorded", { sourceKinds: ["current_lease"] }],
 	[
