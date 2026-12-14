@@ -24,18 +24,11 @@ CREATE VIEW ontology_metric_definition AS (
     ( SELECT jsonb_agg(jsonb_build_object('kind', s.source_kind, 'reference', s.reference) ORDER BY s.source_kind, s.reference) AS jsonb_agg
            FROM ontology_source s
           WHERE ((s.kind = r.kind) AND (s.key = r.key) AND (s.version = r.version))) AS sources
-   FROM ((((ontology_release publication
+   FROM (((ontology_release publication
      JOIN ontology_release_revision member ON ((member.release_key = publication.key)))
      JOIN ontology_revision r ON (((r.kind = member.kind) AND (r.key = member.key) AND (r.version = member.version))))
      JOIN ontology_metric m ON (((m.kind = r.kind) AND (m.key = r.key) AND (m.version = r.version))))
-     JOIN ontology_release_revision grain ON (((grain.release_key = member.release_key) AND (grain.kind = 'concept'::text) AND (grain.key = m.grain_key))))
-  WHERE (publication.active AND (publication.effective_on <= ((now() AT TIME ZONE 'America/Chicago'::text))::date) AND ((m.key <> 'open_deals'::text) OR (EXISTS ( SELECT
-           FROM (ontology_concept c
-             JOIN ontology_storage s USING (key, version))
-          WHERE (((c.key = grain.key) AND (c.version = grain.version)) AND (c.visibility = 'partner'::text))
-         HAVING ((count(*) = 1) AND bool_and(((s.storage_kind = 'table'::text) AND (s.storage_object = 'next.deal'::text) AND (s.identity_columns = ARRAY['id'::text]) AND (s.role_filter = '{}'::jsonb))))))) AND (NOT (EXISTS ( SELECT
-           FROM ontology_retired_member dead
-          WHERE ((dead.release_key = publication.key) AND (((dead.kind = 'metric'::text) AND (dead.key = m.key)) OR ((dead.kind = 'concept'::text) AND (dead.key = m.grain_key))))))))
+  WHERE (publication.active AND (publication.effective_on <= ((now() AT TIME ZONE 'America/Chicago'::text))::date))
 )
 ```
 
@@ -70,9 +63,6 @@ CREATE VIEW ontology_metric_definition AS (
 | [next.ontology_release_revision](next.ontology_release_revision.md) | 5       |         | BASE TABLE |
 | [next.ontology_revision](next.ontology_revision.md)                 | 16      |         | BASE TABLE |
 | [next.ontology_metric](next.ontology_metric.md)                     | 12      |         | BASE TABLE |
-| [next.ontology_concept](next.ontology_concept.md)                   | 4       |         | BASE TABLE |
-| [next.ontology_storage](next.ontology_storage.md)                   | 7       |         | BASE TABLE |
-| [next.ontology_retired_member](next.ontology_retired_member.md)     | 3       |         | VIEW       |
 
 ---
 

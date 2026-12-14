@@ -98,9 +98,9 @@ CREATE VIEW commission_split AS (
 | Name                                                    | Columns | Comment | Type       |
 | ------------------------------------------------------- | ------- | ------- | ---------- |
 | [next.deal](next.deal.md)                               | 20      |         | BASE TABLE |
-| [next.imported_deal_board](next.imported_deal_board.md) | 11      |         | BASE TABLE |
-| [next.deal_phase_change](next.deal_phase_change.md)     | 12      |         | BASE TABLE |
 | [LATERAL](LATERAL.md)                                   | 0       |         |            |
+| [next.imported_deal_board](next.imported_deal_board.md) | 7       |         | BASE TABLE |
+| [next.deal_phase_change](next.deal_phase_change.md)     | 12      |         | BASE TABLE |
 | [next.commission_tier](next.commission_tier.md)         | 8       |         | BASE TABLE |
 | [next.commission_share](next.commission_share.md)       | 10      |         | BASE TABLE |
 | [next.commission](next.commission.md)                   | 9       |         | BASE TABLE |
