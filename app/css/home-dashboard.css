@@ -49,6 +49,7 @@
 .home-day-ribbon .home-next-meeting { display: none; }
 /* The boards load beside the queue but stay out of the flow until it draws, so the moves never push them. */
 .home-workspace[data-settling] .home-board-figures { display: none; }
+.home-workspace[data-settling] .home-queue { min-block-size: 1px; }
 
 #appMainSlot:has(#homeRoot) > main,
 #appMainSlot #homeRoot,
@@ -163,10 +164,11 @@
 .home-band h2 .v2-count, .home-snapshot h2 .v2-count { font-weight: var(--font-weight-regular); }
 .home-band h2 { white-space: nowrap; }
 .home-band .v2-segmented { margin: 0; border: 0; min-inline-size: 0; padding: 3px; border-radius: var(--radius-2); background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); font-size: var(--font-size-small); }
-.home-band .v2-segment { min-block-size: 30px; }
+.home-band .v2-segment { min-block-size: 26px; }
 @media (pointer: coarse) {
   .home-view-switch .v2-segment,
-  .home-band .v2-segment { min-block-size: var(--touch); }
+  .home-band .v2-segment,
+  .home-ask-doc-launch { min-block-size: var(--touch); }
 }
 /* The filter spans the queue on the rows' 12px inset; its heading stays for assistive tech and focus. */
 .home-queue .home-band { padding: var(--space-3) var(--space-3) var(--space-1); border-block-end: 0; }

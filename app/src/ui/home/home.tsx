@@ -514,7 +514,7 @@ function lastContact(text: string | null, day: string | null, today: string, kin
   const when = activityWhen(day, today);
   const source = [kind, when].filter(Boolean).join(" ");
   if (!summary) return capitalize(source) || "None on record";
-  return source ? `${summary.replace(/\.$/, "")} · ${source}` : summary;
+  return source ? `${summary} (${source})` : summary;
 }
 
 function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>, today: string) {
@@ -941,8 +941,10 @@ function Inbox({
     !meetings.data.incomplete &&
     comingUpDates.loaded &&
     !comingUpDates.isError;
-  // Every read that adds moves has answered, so the queue, briefing and lead draw once and never shift.
-  const settled = !query.isPending && (!redesigned || (!meetings.isPending && comingUpDates.settled));
+  // Once the dashboard answers, keep the queue and focus pane mounted across refreshes so open reviews stay intact.
+  const settledOnce = useRef(false);
+  if (!query.isPending) settledOnce.current = true;
+  const settled = settledOnce.current;
   const scheduleRows = useMeetingRows(meetings.isError ? undefined : meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
@@ -979,8 +981,8 @@ function Inbox({
   }, [cache, redesigned]);
   useEffect(() => {
     const host = document.getElementById("homeRoot");
-    if (home && settled && host) markHomeReady(host);
-  }, [home, settled]);
+    if (home && !query.isPending && host) markHomeReady(host);
+  }, [home, query.isPending]);
   async function updateAfterSave(snapshot?: InboxSnapshot | null, updates: readonly InboxItem[] = []) {
     if (snapshot && "grouped" in snapshot) return;
     if (query.data && "grouped" in query.data) {

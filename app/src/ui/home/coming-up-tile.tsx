@@ -17,10 +17,5 @@ export function useComingUpDates(enabled: boolean, today: string, viewer?: strin
     enabled,
   });
   const rows = dates.data ? comingUp(dates.data, today, viewer) : [];
-  return {
-    rows,
-    isError: dates.isError,
-    loaded: Boolean(dates.data) && !dates.isFetching,
-    settled: dates.data !== undefined || dates.isError,
-  };
+  return { rows, isError: dates.isError, loaded: Boolean(dates.data) && !dates.isFetching };
 }

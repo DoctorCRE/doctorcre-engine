@@ -358,14 +358,18 @@ export function MoveFocus({
         <>
           {actions}
           {!phone && (
-            <button
-              type="button"
+            <a
+              href={href}
               className="v2-btn v2-btn--secondary home-talk-doc"
-              onClick={() => openDoc(href, { label: move.record ?? move.title })}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                event.preventDefault();
+                openDoc(href, { label: move.record ?? move.title });
+              }}
             >
               <DocSpark />
               Talk to Doc
-            </button>
+            </a>
           )}
         </>,
         footer,
