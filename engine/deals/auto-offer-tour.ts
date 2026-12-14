@@ -1,11 +1,13 @@
 import { type Context, Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import {
 	disputedFields,
 	type EmailTerms,
 	FILE_TERM_FIELDS,
 	FILE_TERM_LABELS,
+	fitsOfferColumn,
+	pageStatesQuote,
 	quoteStatesAmount,
 	readTerms,
 	settleTerms,
@@ -92,9 +94,9 @@ const fileTerm = z
 		page: z.int().min(1).max(1000),
 		quote: z.string().trim().min(1).max(500).refine(isStoredText),
 	})
-	.refine(
-		({ field, value }) => field !== "term_months" || Number.isInteger(value),
-	)
+	.refine(({ field, value }) => fitsOfferColumn(field, value), {
+		path: ["value"],
+	})
 	.refine(({ quote, value }) => quoteStatesAmount(quote, value), {
 		path: ["quote"],
 	});
@@ -277,8 +279,6 @@ async function insertOffer(
 	return saved.offer_id;
 }
 
-const plain = (text: string) => text.replace(/\s+/g, " ").trim();
-
 async function groundFileTerms(tx: Db, request: OfferRequest): Promise<Offer> {
 	const { attachment_terms, ...stated } = request;
 	if (!attachment_terms) return stated;
@@ -293,7 +293,6 @@ async function groundFileTerms(tx: Db, request: OfferRequest): Promise<Offer> {
 				.selectFrom("document_extraction as x")
 				.select("x.pages")
 				.whereRef("x.document_id", "=", "d.id")
-				.where("x.status", "=", "produced")
 				.orderBy("x.extracted_at", "desc")
 				.orderBy("x.id", "desc")
 				.limit(1)
@@ -314,7 +313,7 @@ async function groundFileTerms(tx: Db, request: OfferRequest): Promise<Offer> {
 			const file = byId.get(term.document_id);
 			if (!file) reject("file_not_on_email");
 			const page = file.pages?.[term.page - 1];
-			if (!page || !plain(page).includes(plain(term.quote)))
+			if (!page || !pageStatesQuote(page, term.quote))
 				reject("quote_not_on_page");
 			return { ...term, document_name: file.name, version: file.version };
 		}),
@@ -341,24 +340,32 @@ function settle(report: Offer, choices: TermChoices = {}): Offer | undefined {
 	return result.settled ? { ...stated, ...result.terms } : undefined;
 }
 
-async function filedFileRound(tx: Db, report: Report) {
-	if (!("property_id" in report) || !report.attachment_terms) return undefined;
-	const filed = await tx
-		.selectFrom("offer_document as od")
-		.innerJoin("offer as o", "o.id", "od.offer_id")
-		.innerJoin("document as filed", "filed.id", "od.document_id")
-		.innerJoin("document as d", "d.sha256", "filed.sha256")
-		.select("o.round")
-		.where("o.deal_id", "=", report.deal_id)
-		.where(
-			"d.id",
-			"in",
-			report.attachment_terms.map((term) => term.document_id),
-		)
-		.orderBy("o.round")
-		.limit(1)
-		.executeTakeFirst();
-	return filed?.round;
+// The earliest round already filed with a file of the same digest as one the report reads.
+const fileRound = (report: Expression<unknown>, deal: Expression<string>) =>
+	sql<number | null>`(select min(o.round)
+		from jsonb_array_elements(coalesce(${report} -> 'attachment_terms', '[]')) t
+		join document d on d.id = (t ->> 'document_id')::uuid
+		join document filed on filed.sha256 = d.sha256
+		join offer_document od on od.document_id = filed.id
+		join offer o on o.id = od.offer_id and o.deal_id = ${deal})`;
+
+async function filedFileRound(tx: Db, report: Offer) {
+	if (!report.attachment_terms) return null;
+	const { rows } = await sql<{ round: number | null }>`select ${fileRound(
+		sql`${JSON.stringify(report)}::jsonb`,
+		sql`${report.deal_id}::uuid`,
+	)} as round`.execute(tx);
+	return rows[0]?.round ?? null;
+}
+
+async function linkFiles(tx: Db, offer_id: string, report: Offer) {
+	const documents = [
+		...new Set(report.attachment_terms?.map((term) => term.document_id)),
+	];
+	if (documents.length)
+		await sql`insert into offer_document (offer_id, document_id)
+			select ${offer_id}, unnest(${documents}::uuid[])
+			on conflict do nothing`.execute(tx);
 }
 
 async function fileOffer(
@@ -370,12 +377,7 @@ async function fileOffer(
 	const settled = settle(report, choices);
 	if (!settled) reject("source_choice_required", 409);
 	const saved = await appendOffer(tx, settled, happenedAt);
-	const documents = [
-		...new Set(report.attachment_terms?.map((term) => term.document_id)),
-	];
-	if (documents.length)
-		await sql`insert into offer_document (offer_id, document_id)
-			select ${saved.offer_id}, unnest(${documents}::uuid[])`.execute(tx);
+	await linkFiles(tx, saved.offer_id, report);
 	return saved;
 }
 
@@ -530,7 +532,11 @@ async function capture(
 		(!settled ||
 			targets.length > 0 ||
 			("status" in grounded && grounded.status === "accepted") ||
-			(await filedFileRound(tx, grounded)) !== undefined);
+			("property_id" in grounded &&
+				(await filedFileRound(tx, grounded)) !== null));
+	// A file confirming a filed round belongs to it, so a later reading of it adds no round.
+	if (match && "property_id" in grounded)
+		await linkFiles(tx, match.id, grounded);
 	const saved = match
 		? duplicateTarget(deal_id, kind, match)
 		: review
@@ -609,6 +615,7 @@ const records = (tx: Db, deal: string) =>
 			"e.sender",
 			"e.subject",
 			"a.happened_at",
+			fileRound(sql.ref("c.report"), sql.ref("c.deal_id")).as("file_round"),
 		])
 		.where("c.deal_id", "=", deal);
 
@@ -630,27 +637,30 @@ function parseReport(row: Entry) {
 }
 
 /** What the partner sees and may do with one report, the same in review and decision. */
-async function reviewOf(
-	tx: Db,
+function reviewOf(
 	report: Report,
 	targets: Targets,
 	addresses: Map<string, string>,
+	file_round: number | null,
 ) {
 	if (!("property_id" in report) || !report.attachment_terms)
 		return comparison(terms(report), targets, addresses);
-	const { actions, ...shown } = comparison(
+	const { actions, differences, version } = comparison(
 		terms(settle(report) ?? report),
 		targets,
 		addresses,
 	);
-	const file_round = (await filedFileRound(tx, report)) ?? null;
 	const read = readings(report);
+	const disputed = disputedFields(read);
+	const unsettled = new Set(disputed.map((field) => FILE_TERM_LABELS[field]));
 	return {
-		...shown,
+		version,
+		// A disputed term is shown with both of its sources instead.
+		differences: differences.filter(({ label }) => !unsettled.has(label)),
 		// A file already filed as a round can only be kept as it is.
 		actions: file_round === null ? actions : ["dismiss"],
 		file_round,
-		disputed: disputedFields(read),
+		disputed,
 		sources: read.map(({ field, email, file, disputed }) => ({
 			field,
 			label: FILE_TERM_LABELS[field],
@@ -698,7 +708,7 @@ async function review(tx: Db, deal: string) {
 			created_at: row.created_at,
 			title,
 			reported_acceptance: "status" in report && report.status === "accepted",
-			...(await reviewOf(tx, report, targets, addresses)),
+			...reviewOf(report, targets, addresses, row.file_round),
 		});
 	}
 	return { changes };
@@ -725,7 +735,7 @@ async function resolve(tx: Db, { deal_id, id, action, version, use }: Choice) {
 	const report = parseReport(row);
 	const happenedAt = await lockDealAndGroundEmail(tx, report);
 	const targets = await candidates(tx, report, happenedAt);
-	const current = await reviewOf(tx, report, targets, new Map());
+	const current = reviewOf(report, targets, new Map(), row.file_round);
 	if (current.version !== version || !current.actions.includes(action))
 		throw new SaveRefusal(new Refusal(409, "version_conflict"));
 	const disputed = "disputed" in current ? current.disputed : [];
@@ -733,7 +743,17 @@ async function resolve(tx: Db, { deal_id, id, action, version, use }: Choice) {
 		Object.keys(use ?? {}).some((field) => !disputed.some((d) => d === field))
 	)
 		reject("source_choice_not_disputed");
-	if (action !== "dismiss") await validateLinks(tx, report);
+	if (action !== "dismiss") {
+		await validateLinks(tx, report);
+		// The file is read again, so a newer extraction that no longer states a term blocks it.
+		if ("property_id" in report && report.attachment_terms)
+			await groundFileTerms(tx, {
+				...report,
+				attachment_terms: report.attachment_terms.map(
+					({ document_name: _name, version: _version, ...term }) => term,
+				),
+			});
+	}
 	const saved =
 		action === "dismiss"
 			? null

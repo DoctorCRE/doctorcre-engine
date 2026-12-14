@@ -38,6 +38,47 @@ export function quoteStatesAmount(quote: string, value: number) {
 	);
 }
 
+// The scale and limit of each term's offer column, so a filed value is never rounded.
+const COLUMNS: Record<FileTermField, { scale: number; max: number }> = {
+	rent_per_sf_yr: { scale: 2, max: 99999999.99 },
+	nnn_per_sf_yr: { scale: 2, max: 99999999.99 },
+	term_months: { scale: 0, max: 2147483647 },
+	ti_per_sf: { scale: 2, max: 99999999.99 },
+	free_rent_months: { scale: 1, max: 999.9 },
+	escalation_pct: { scale: 2, max: 999.99 },
+};
+
+export function fitsOfferColumn(field: FileTermField, value: number) {
+	const { scale, max } = COLUMNS[field];
+	return value >= 0 && value <= max && Number(value.toFixed(scale)) === value;
+}
+
+const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+// A digit, or a separator before a digit, continues a number past the quote's edge.
+const continuesBefore = /(?:\d|\d[.,])$/;
+const continuesAfter = /^(?:\d|[.,]\d)/;
+
+/** Whether a page states the quote whole, never as part of a longer number. */
+export function pageStatesQuote(page: string, quote: string) {
+	const text = plain(page);
+	const words = plain(quote);
+	if (!words) return false;
+	for (
+		let at = text.indexOf(words);
+		at !== -1;
+		at = text.indexOf(words, at + 1)
+	) {
+		const before = text.slice(0, at);
+		const after = text.slice(at + words.length);
+		if (
+			!(/^\d/.test(words) && continuesBefore.test(before)) &&
+			!(/\d$/.test(words) && continuesAfter.test(after))
+		)
+			return true;
+	}
+	return false;
+}
+
 export function readTerms(email: EmailTerms, file: readonly FileTerm[]) {
 	return file.map(
 		(term): TermReading => ({

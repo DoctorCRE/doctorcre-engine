@@ -47,6 +47,8 @@ const received = new Intl.DateTimeFormat("en-US", {
 type Item = z.infer<typeof change>;
 type FileSource = z.infer<typeof fileSource>;
 type TermSource = NonNullable<TermChoices[FileSource["field"]]>;
+// Two emails can carry the same report, so a choice belongs to one change at one version.
+const choiceKey = (item: Item) => `${item.id}:${item.version}`;
 export type MailReviewPort = {
   request(path: string, init?: RequestInit): Promise<Response>;
   refresh(deal: string): void;
@@ -111,7 +113,7 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
 
   async function decide(item: Item, action: z.infer<typeof reviewAction>) {
     dispatch({ type: "saving" });
-    const use = action === "round" && item.disputed?.length ? choices[item.version] : undefined;
+    const use = action === "round" && item.disputed?.length ? choices[choiceKey(item)] : undefined;
     const intent = `${item.id}:${item.version}:${action}:${JSON.stringify(use ?? {})}`;
     const key = keys.current.get(intent) ?? crypto.randomUUID();
     keys.current.set(intent, key);
@@ -187,10 +189,10 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
               {item.sources?.length ? (
                 <FileSources
                   sources={item.sources}
-                  chosen={choices[item.version] ?? {}}
+                  chosen={choices[choiceKey(item)] ?? {}}
                   canChoose={canSave && item.actions.includes("round")}
                   onChoose={(field, source) =>
-                    setChoices((all) => ({ ...all, [item.version]: { ...all[item.version], [field]: source } }))
+                    setChoices((all) => ({ ...all, [choiceKey(item)]: { ...all[choiceKey(item)], [field]: source } }))
                   }
                 />
               ) : null}
@@ -200,7 +202,9 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
                     <div key={field.label}>
                       <dt>{field.label}</dt>
                       <dd>Filed: {field.before}</dd>
-                      <dd>From email: {field.after}</dd>
+                      <dd>
+                        {item.sources?.length ? "Proposed" : "From email"}: {field.after}
+                      </dd>
                     </div>
                   ))}
                 </dl>
@@ -216,7 +220,8 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
                       className="btn btn-quiet"
                       disabled={
                         status !== "ready" ||
-                        (value === "round" && Boolean(item.disputed?.some((field) => !choices[item.version]?.[field])))
+                        (value === "round" &&
+                          Boolean(item.disputed?.some((field) => !choices[choiceKey(item)]?.[field])))
                       }
                       onClick={() => void decide(item, value)}
                     >

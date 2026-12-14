@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
+import pg from "pg";
 import { doorTest } from "../test-door.ts";
 
 const mailCapture = { job: "mail_capture", for_user: "example" };
@@ -701,6 +702,14 @@ test("file terms are grounded on the email's attachment, an exact page and an ex
 			"invalid_field_value",
 		],
 		[
+			{
+				status: "open",
+				attachment_terms: [fileTerm(document, "rent_per_sf_yr", 24, "$24")],
+			},
+			422,
+			"quote_not_on_page",
+		],
+		[
 			{ status: "open", attachment_terms: [{ ...term, page: 1 }] },
 			422,
 			"quote_not_on_page",
@@ -809,4 +818,138 @@ test("the same file processed again never adds a round", async (t) => {
 	assert.deepEqual((await f.db.query("select round, status from offer")).rows, [
 		{ round: 1, status: "open" },
 	]);
+});
+
+async function extract(
+	t: Awaited<ReturnType<typeof fixture>>,
+	document: string,
+	version: string,
+	pages: string[],
+) {
+	await t.db.query(
+		`insert into document_extraction (document_id, deal_id, extracted_at, method, extractor_version,
+			text_format_version, status, pages)
+		values ($1, $2, now() + make_interval(mins => $3::int), 'pdf_text', $3, '1',
+			case when cardinality($4::text[]) = 0 then 'no_text' else 'produced' end, $4)`,
+		[document, t.deal, version, pages],
+	);
+}
+
+test("disputed terms leave the field changes and wait on the file's latest reading", async (t) => {
+	const f = await fixture(t);
+	const document = await attachFile(f);
+	await f.postOffer({
+		status: "open",
+		term_months: 60,
+		attachment_terms: [fileTerm(document, "term_months", 72, "(72) months")],
+	});
+	const [change] = await f.pending();
+	assert.ok(change);
+	assert.deepEqual(
+		change.differences.filter(({ label }) => label === "Term (months)"),
+		[],
+	);
+	const fileIt = () =>
+		f.save(
+			{ user: "example" },
+			`deals/${f.deal}/mail-changes/${change.id}/decision`,
+			{
+				action: "round",
+				version: change.version,
+				idempotency_key: randomUUID(),
+				use: { term_months: "file" },
+			},
+		);
+	for (const [version, pages] of [
+		["2", []],
+		["3", ["Cover page", "Lease term: sixty (60) months."]],
+	] as const) {
+		await extract(f, document, version, [...pages]);
+		const [status, body] = await fileIt();
+		assert.equal(status, 422, JSON.stringify([version, body]));
+		assert.equal(body.error, "quote_not_on_page");
+		assert.equal((await f.db.query("select 1 from offer")).rowCount, 0);
+	}
+	await extract(f, document, "4", ["Cover page", quoted]);
+	const [status, body] = await fileIt();
+	assert.equal(status, 200, JSON.stringify(body));
+	assert.deepEqual((await f.db.query("select term_months from offer")).rows, [
+		{ term_months: 72 },
+	]);
+});
+
+test("a file value the offer cannot store exactly is refused, never rounded", async (t) => {
+	const f = await fixture(t);
+	const document = await attachFile(f);
+	await extract(f, document, "2", ["Cover page", "Free rent: 1.25 months."]);
+	const [status, body] = await f.postOffer({
+		status: "open",
+		attachment_terms: [
+			fileTerm(document, "free_rent_months", 1.25, "1.25 months"),
+		],
+	});
+	assert.equal(status, 400, JSON.stringify(body));
+	assert.equal(body.error, "invalid_field_value");
+	assert.equal((await f.db.query("select 1 from offer")).rowCount, 0);
+});
+
+test("a file confirming a filed round belongs to it, so a later reading adds no round", async (t) => {
+	const f = await fixture(t);
+	const document = await attachFile(f);
+	const [, first] = await f.postOffer({ status: "open", term_months: 72 });
+	assert.equal(first.status, "saved");
+	const read = {
+		status: "open",
+		attachment_terms: [fileTerm(document, "term_months", 72, "(72) months")],
+	};
+	const [, confirmed] = await f.postOffer({ ...read, term_months: 72 });
+	assert.equal(confirmed.status, "already_present", JSON.stringify(confirmed));
+	assert.deepEqual(
+		(await f.db.query("select offer_id, document_id from offer_document")).rows,
+		[{ offer_id: first.offer_id, document_id: document }],
+	);
+	const [, later] = await f.postOffer({
+		...read,
+		offered_at: "2026-09-10T15:00:00Z",
+	});
+	assert.equal(later.status, "pending", JSON.stringify(later));
+	assert.equal((await f.db.query("select 1 from offer")).rowCount, 1);
+});
+
+test("a pending file report costs the review no more reads than an email report", async (t) => {
+	const f = await fixture(t);
+	await f.db.query(
+		"insert into activity_about(activity_id,deal_id) values ($1,$2)",
+		[f.unlinked, f.deal],
+	);
+	await f.db.query(
+		"insert into email_mailbox(activity_id,user_id) select $1,id from app_user where slug='example'",
+		[f.unlinked],
+	);
+	const reads = async () => {
+		const query = t.mock.method(pg.Client.prototype, "query");
+		try {
+			await f.pending();
+			return query.mock.callCount();
+		} finally {
+			query.mock.restore();
+		}
+	};
+	assert.equal((await f.postOffer({ rent_per_sf_yr: 30 }))[1].status, "saved");
+	assert.equal(
+		(await f.postOffer({ rent_per_sf_yr: 28 }))[1].status,
+		"pending",
+	);
+	const one = await reads();
+	await f.postOffer({ activity_id: f.unlinked, rent_per_sf_yr: 27 });
+	const two = await reads();
+	const document = await attachFile(f);
+	const [, held] = await f.postOffer({
+		status: "open",
+		term_months: 60,
+		attachment_terms: [fileTerm(document, "term_months", 72, "(72) months")],
+	});
+	assert.equal(held.status, "pending");
+	assert.equal((await f.pending()).length, 3);
+	assert.equal((await reads()) - two, two - one);
 });

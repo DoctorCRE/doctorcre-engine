@@ -20,7 +20,7 @@ const change = {
   evidence: "Attached is the LOI with a sixty month term.",
   received_at: "2026-12-06T22:30:00Z",
   reported_acceptance: false,
-  differences: [{ label: "Term (months)", before: "Not recorded", after: "60" }],
+  differences: [{ label: "Rent ($/sf/year)", before: "Not recorded", after: "24.5" }],
   actions: ["round", "dismiss"],
   file_round: null,
   disputed: ["term_months"],
@@ -51,6 +51,9 @@ const change = {
     },
   ],
 };
+
+// The same report forwarded in a second email has the same version.
+const forwarded = { ...change, id: "00000000-0000-4000-8000-000000000322", title: "Offer · forwarded copy" };
 
 test("email and attached file terms stay side by side until the partner chooses a source", async (t) => {
   const artifact = temporaryDirectory("doctorcre-mail-changes-", t);
@@ -96,7 +99,7 @@ test("email and attached file terms stay side by side until the partner chooses 
           dispose: (page) => page.evaluate(() => Reflect.get(window, "mailTest")?.dispose()),
         });
         await page.evaluate(
-          async ({ deal, change }) => {
+          async ({ deal, changes }) => {
             const modulePath = "/mail-changes.js";
             const { mount } = await import(modulePath);
             const posts: unknown[] = [];
@@ -106,19 +109,24 @@ test("email and attached file terms stay side by side until the partner chooses 
                   posts.push(JSON.parse(String(init.body)));
                   return Response.json({ status: "saved" });
                 }
-                return Response.json({ changes: posts.length ? [] : [change] });
+                return Response.json({ changes: posts.length ? [] : changes });
               },
               refresh() {},
             };
             const mounted = mount(document.querySelector("main"), deal, port);
             Reflect.set(window, "mailTest", { posts, dispose: () => mounted.dispose() });
           },
-          { deal, change },
+          { deal, changes: [change, forwarded] },
         );
-        await page.getByRole("button", { name: "Review email changes (1)" }).click();
+        await page.getByRole("button", { name: "Review email changes (2)" }).click();
         const dialog = page.getByRole("dialog", { name: "Review email changes" });
-        await expect(dialog.getByRole("note")).toContainText("The email and the attached file disagree");
-        const file = dialog.getByRole("region", { name: "Terms read from the attached file" });
+        const [first, second] = [change, forwarded].map((item) =>
+          dialog.locator("section.dcc-mail-change", { has: page.getByRole("heading", { name: item.title }) }),
+        );
+        if (!first || !second) throw Error("Missing change");
+        await expect(first.getByRole("note")).toContainText("The email and the attached file disagree");
+        await expect(first.locator("dl").last()).toContainText("Proposed: 24.5");
+        const file = first.getByRole("region", { name: "Terms read from the attached file" });
         const term = file.locator("dl > div", { hasText: "Term (months)" });
         await expect(term.getByRole("definition")).toHaveText([
           "Email says 60",
@@ -128,7 +136,7 @@ test("email and attached file terms stay side by side until the partner chooses 
           "Email says nothing",
         );
 
-        const record = dialog.getByRole("button", { name: "Record new round" });
+        const record = first.getByRole("button", { name: "Record new round" });
         await expect(record).toBeDisabled();
         const overflow = await dialog.evaluate((element) =>
           [element, ...element.querySelectorAll("*")]
@@ -143,8 +151,11 @@ test("email and attached file terms stay side by side until the partner chooses 
             assert.ok(box && box.width >= 44 && box.height >= 44, `${await button.textContent()} is a full target`);
           }
 
-        await dialog.getByRole("button", { name: "Use file · 72" }).click();
-        await expect(dialog.getByRole("button", { name: "Use file · 72" })).toHaveAttribute("aria-pressed", "true");
+        await first.getByRole("button", { name: "Use file · 72" }).click();
+        await expect(first.getByRole("button", { name: "Use file · 72" })).toHaveAttribute("aria-pressed", "true");
+        await expect(record).toBeEnabled();
+        await expect(second.getByRole("button", { name: "Use file · 72" })).toHaveAttribute("aria-pressed", "false");
+        await expect(second.getByRole("button", { name: "Record new round" })).toBeDisabled();
         await record.click();
         await expect(dialog).not.toBeVisible();
         const posts = await page.evaluate(() => Reflect.get(window, "mailTest").posts);
