@@ -1,6 +1,16 @@
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	disputedFields,
+	type EmailTerms,
+	FILE_TERM_FIELDS,
+	FILE_TERM_LABELS,
+	quoteStatesAmount,
+	readTerms,
+	settleTerms,
+	type TermChoices,
+} from "../../shared/offer-reconciliation.ts";
 import { answerNextRead, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
@@ -36,51 +46,98 @@ const source = {
 };
 const amount = z.number().min(0).max(99999999.99);
 const nonnegativeInt = z.int32().nonnegative();
-const offer = z
+const offerFields = z.strictObject({
+	...source,
+	property_id: uuid,
+	from_party_id: uuid,
+	from_role: z.string().trim().refine(isStoredText),
+	status: z
+		.enum([
+			"open",
+			"countered",
+			"accepted",
+			"rejected",
+			"withdrawn",
+			"superseded",
+		])
+		.default("open"),
+	offered_at: instant.optional(),
+	answers_round: z.int().positive().optional(),
+	expires_on: date.optional(),
+	rent_per_sf_yr: z
+		.union([
+			z.number(),
+			z
+				.string()
+				.trim()
+				.regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i)
+				.transform(Number),
+		])
+		.pipe(amount)
+		.optional(),
+	nnn_per_sf_yr: amount.optional(),
+	term_months: nonnegativeInt.optional(),
+	ti_per_sf: amount.optional(),
+	free_rent_months: z.number().min(0).max(999.9).optional(),
+	escalation_pct: z.number().min(0).max(999.99).optional(),
+	commencement_on: date.optional(),
+	commencement_days_after_delivery: nonnegativeInt.optional(),
+	other_terms: note.optional(),
+});
+const fileTerm = z
 	.strictObject({
-		...source,
-		property_id: uuid,
-		from_party_id: uuid,
-		from_role: z.string().trim().refine(isStoredText),
-		status: z
-			.enum([
-				"open",
-				"countered",
-				"accepted",
-				"rejected",
-				"withdrawn",
-				"superseded",
-			])
-			.default("open"),
-		offered_at: instant.optional(),
-		answers_round: z.int().positive().optional(),
-		expires_on: date.optional(),
-		rent_per_sf_yr: z
-			.union([
-				z.number(),
-				z
-					.string()
-					.trim()
-					.regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i)
-					.transform(Number),
-			])
-			.pipe(amount)
-			.optional(),
-		nnn_per_sf_yr: amount.optional(),
-		term_months: nonnegativeInt.optional(),
-		ti_per_sf: amount.optional(),
-		free_rent_months: z.number().min(0).max(999.9).optional(),
-		escalation_pct: z.number().min(0).max(999.99).optional(),
-		commencement_on: date.optional(),
-		commencement_days_after_delivery: nonnegativeInt.optional(),
-		other_terms: note.optional(),
+		field: z.enum(FILE_TERM_FIELDS),
+		value: amount,
+		document_id: uuid,
+		page: z.int().min(1).max(1000),
+		quote: z.string().trim().min(1).max(500).refine(isStoredText),
 	})
 	.refine(
-		({ commencement_on, commencement_days_after_delivery }) =>
-			commencement_on === undefined ||
-			commencement_days_after_delivery === undefined,
-		{ path: ["commencement_on"] },
-	);
+		({ field, value }) => field !== "term_months" || Number.isInteger(value),
+	)
+	.refine(({ quote, value }) => quoteStatesAmount(quote, value), {
+		path: ["quote"],
+	});
+const storedFileTerm = z.strictObject({
+	field: z.enum(FILE_TERM_FIELDS),
+	value: amount,
+	document_id: uuid,
+	document_name: z.string(),
+	version: z.int().positive(),
+	page: z.int().positive(),
+	quote: z.string(),
+});
+const withFileTerms = <Term extends { field: string }>(term: z.ZodType<Term>) =>
+	offerFields
+		.extend({
+			attachment_terms: z
+				.array(term)
+				.min(1)
+				.max(FILE_TERM_FIELDS.length)
+				.refine(
+					(terms) =>
+						new Set(terms.map(({ field }) => field)).size === terms.length,
+				)
+				.optional(),
+		})
+		.refine(
+			({ commencement_on, commencement_days_after_delivery }) =>
+				commencement_on === undefined ||
+				commencement_days_after_delivery === undefined,
+			{ path: ["commencement_on"] },
+		);
+const storedOffer = withFileTerms(storedFileTerm);
+// A status read beside file terms is stated in the mail, never assumed open.
+const offer = z.preprocess((body, ctx) => {
+	if (
+		body &&
+		typeof body === "object" &&
+		"attachment_terms" in body &&
+		!("status" in body)
+	)
+		ctx.addIssue({ code: "custom", path: ["status"], message: "stated" });
+	return body;
+}, withFileTerms(fileTerm));
 
 const tour = z.strictObject({
 	...source,
@@ -105,7 +162,8 @@ const tour = z.strictObject({
 type Db = Transaction<DB>;
 type OnDeal = { deal_id: string };
 type Source = OnDeal & { activity_id: string; evidence: string };
-type Offer = z.output<typeof offer> & OnDeal;
+type OfferRequest = z.output<typeof offer> & OnDeal;
+type Offer = z.output<typeof storedOffer> & OnDeal;
 type Tour = z.output<typeof tour> & OnDeal;
 type Report = Offer | Tour;
 type Targets = Awaited<ReturnType<typeof offerRounds>>;
@@ -219,13 +277,117 @@ async function insertOffer(
 	return saved.offer_id;
 }
 
+const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+
+async function groundFileTerms(tx: Db, request: OfferRequest): Promise<Offer> {
+	const { attachment_terms, ...stated } = request;
+	if (!attachment_terms) return stated;
+	const files = await tx
+		.selectFrom("document as d")
+		.innerJoin("email_document as ed", "ed.document_id", "d.id")
+		.select((eb) => [
+			"d.id",
+			"d.name",
+			"d.version",
+			eb
+				.selectFrom("document_extraction as x")
+				.select("x.pages")
+				.whereRef("x.document_id", "=", "d.id")
+				.where("x.status", "=", "produced")
+				.orderBy("x.extracted_at", "desc")
+				.orderBy("x.id", "desc")
+				.limit(1)
+				.as("pages"),
+		])
+		.where("ed.email_activity_id", "=", request.activity_id)
+		.where("d.deal_id", "=", request.deal_id)
+		.where(
+			"d.id",
+			"in",
+			attachment_terms.map((term) => term.document_id),
+		)
+		.execute();
+	const byId = new Map(files.map((file) => [file.id, file]));
+	return {
+		...stated,
+		attachment_terms: attachment_terms.map((term) => {
+			const file = byId.get(term.document_id);
+			if (!file) reject("file_not_on_email");
+			const page = file.pages?.[term.page - 1];
+			if (!page || !plain(page).includes(plain(term.quote)))
+				reject("quote_not_on_page");
+			return { ...term, document_name: file.name, version: file.version };
+		}),
+	};
+}
+
+function emailTerms(report: Offer): EmailTerms {
+	return Object.fromEntries(
+		FILE_TERM_FIELDS.flatMap((field) => {
+			const value = report[field];
+			return value === undefined ? [] : [[field, value]];
+		}),
+	);
+}
+
+function readings(report: Offer) {
+	return readTerms(emailTerms(report), report.attachment_terms ?? []);
+}
+
+/** The offer to file, or undefined while email and file disagree without a partner's choice. */
+function settle(report: Offer, choices: TermChoices = {}): Offer | undefined {
+	const { attachment_terms: _files, ...stated } = report;
+	const result = settleTerms(emailTerms(report), readings(report), choices);
+	return result.settled ? { ...stated, ...result.terms } : undefined;
+}
+
+async function filedFileRound(tx: Db, report: Report) {
+	if (!("property_id" in report) || !report.attachment_terms) return undefined;
+	const filed = await tx
+		.selectFrom("offer_document as od")
+		.innerJoin("offer as o", "o.id", "od.offer_id")
+		.innerJoin("document as filed", "filed.id", "od.document_id")
+		.innerJoin("document as d", "d.sha256", "filed.sha256")
+		.select("o.round")
+		.where("o.deal_id", "=", report.deal_id)
+		.where(
+			"d.id",
+			"in",
+			report.attachment_terms.map((term) => term.document_id),
+		)
+		.orderBy("o.round")
+		.limit(1)
+		.executeTakeFirst();
+	return filed?.round;
+}
+
+async function fileOffer(
+	tx: Db,
+	report: Offer,
+	happenedAt: string,
+	choices?: TermChoices,
+) {
+	const settled = settle(report, choices);
+	if (!settled) reject("source_choice_required", 409);
+	const saved = await appendOffer(tx, settled, happenedAt);
+	const documents = [
+		...new Set(report.attachment_terms?.map((term) => term.document_id)),
+	];
+	if (documents.length)
+		await sql`insert into offer_document (offer_id, document_id)
+			select ${saved.offer_id}, unnest(${documents}::uuid[])`.execute(tx);
+	return saved;
+}
+
 async function fileReport(
 	tx: Db,
 	report: Report,
 	happenedAt: string,
 	replace?: Targets[number],
+	choices?: TermChoices,
 ) {
-	if ("property_id" in report) return appendOffer(tx, report, happenedAt);
+	if ("property_id" in report)
+		return fileOffer(tx, report, happenedAt, choices);
 	const plan = await savePlan(tx, {
 		...report,
 		planned_start_time: report.planned_start_time ?? null,
@@ -343,26 +505,37 @@ function duplicateTarget(
 	return { status: "already_present", deal_id, ...target };
 }
 
-async function capture(tx: Db, request: Report): Promise<JsonObject> {
+async function capture(
+	tx: Db,
+	request: OfferRequest | Tour,
+): Promise<JsonObject> {
 	const { deal_id, activity_id, evidence } = request;
 	const happenedAt = await lockDealAndGroundEmail(tx, request);
-	await validateLinks(tx, request);
-	const report = terms(request);
-	const kind = "property_id" in request ? "offer" : "tour";
+	const grounded =
+		"property_id" in request ? await groundFileTerms(tx, request) : request;
+	await validateLinks(tx, grounded);
+	const report = terms(grounded);
+	const kind = "property_id" in grounded ? "offer" : "tour";
 	const report_hash = sortedHash(report);
-	const replay = await replayReport(tx, request, kind, report_hash);
+	const replay = await replayReport(tx, grounded, kind, report_hash);
 	if (replay) return replay;
-	const targets = await candidates(tx, request, happenedAt);
-	const match = targets.find((item) => sortedHash(item.fields) === report_hash);
+	const settled = "property_id" in grounded ? settle(grounded) : grounded;
+	const settled_hash = settled && sortedHash(terms(settled));
+	const targets = await candidates(tx, grounded, happenedAt);
+	const match = targets.find(
+		(item) => sortedHash(item.fields) === settled_hash,
+	);
 	const review =
 		!match &&
-		(targets.length > 0 ||
-			("status" in request && request.status === "accepted"));
+		(!settled ||
+			targets.length > 0 ||
+			("status" in grounded && grounded.status === "accepted") ||
+			(await filedFileRound(tx, grounded)) !== undefined);
 	const saved = match
 		? duplicateTarget(deal_id, kind, match)
 		: review
 			? null
-			: await fileReport(tx, request, happenedAt);
+			: await fileReport(tx, grounded, happenedAt);
 	const { id } = await tx
 		.insertInto("deal_mail_change")
 		.values({
@@ -451,8 +624,45 @@ function parseReport(row: Entry) {
 		...source,
 	};
 	return {
-		...(row.kind === "offer" ? offer : tour).parse(report),
+		...(row.kind === "offer" ? storedOffer : tour).parse(report),
 		deal_id: row.deal_id,
+	};
+}
+
+/** What the partner sees and may do with one report, the same in review and decision. */
+async function reviewOf(
+	tx: Db,
+	report: Report,
+	targets: Targets,
+	addresses: Map<string, string>,
+) {
+	if (!("property_id" in report) || !report.attachment_terms)
+		return comparison(terms(report), targets, addresses);
+	const { actions, ...shown } = comparison(
+		terms(settle(report) ?? report),
+		targets,
+		addresses,
+	);
+	const file_round = (await filedFileRound(tx, report)) ?? null;
+	const read = readings(report);
+	return {
+		...shown,
+		// A file already filed as a round can only be kept as it is.
+		actions: file_round === null ? actions : ["dismiss"],
+		file_round,
+		disputed: disputedFields(read),
+		sources: read.map(({ field, email, file, disputed }) => ({
+			field,
+			label: FILE_TERM_LABELS[field],
+			email: email === null ? null : String(email),
+			file: String(file.value),
+			document_id: file.document_id,
+			document_name: file.document_name,
+			version: file.version,
+			page: file.page,
+			quote: file.quote,
+			disputed,
+		})),
 	};
 }
 
@@ -488,7 +698,7 @@ async function review(tx: Db, deal: string) {
 			created_at: row.created_at,
 			title,
 			reported_acceptance: "status" in report && report.status === "accepted",
-			...comparison(terms(report), targets, addresses),
+			...(await reviewOf(tx, report, targets, addresses)),
 		});
 	}
 	return { changes };
@@ -498,9 +708,12 @@ const decision = z.strictObject({
 	idempotency_key: uuid,
 	version: z.string().regex(/^[a-f0-9]{64}$/),
 	action: z.enum(["dismiss", "round", "replace", "separate"]),
+	use: z
+		.partialRecord(z.enum(FILE_TERM_FIELDS), z.enum(["email", "file"]))
+		.optional(),
 });
 type Choice = z.output<typeof decision> & OnDeal & { id: string };
-async function resolve(tx: Db, { deal_id, id, action, version }: Choice) {
+async function resolve(tx: Db, { deal_id, id, action, version, use }: Choice) {
 	await sql`select from deal where id=${deal_id} for update`.execute(tx);
 	const row = await records(tx, deal_id)
 		.where("c.id", "=", id)
@@ -512,9 +725,14 @@ async function resolve(tx: Db, { deal_id, id, action, version }: Choice) {
 	const report = parseReport(row);
 	const happenedAt = await lockDealAndGroundEmail(tx, report);
 	const targets = await candidates(tx, report, happenedAt);
-	const current = comparison(terms(report), targets, new Map());
+	const current = await reviewOf(tx, report, targets, new Map());
 	if (current.version !== version || !current.actions.includes(action))
 		throw new SaveRefusal(new Refusal(409, "version_conflict"));
+	const disputed = "disputed" in current ? current.disputed : [];
+	if (
+		Object.keys(use ?? {}).some((field) => !disputed.some((d) => d === field))
+	)
+		reject("source_choice_not_disputed");
 	if (action !== "dismiss") await validateLinks(tx, report);
 	const saved =
 		action === "dismiss"
@@ -524,6 +742,7 @@ async function resolve(tx: Db, { deal_id, id, action, version }: Choice) {
 					report,
 					happenedAt,
 					action === "replace" ? targets[0] : undefined,
+					use,
 				);
 	await tx
 		.updateTable("deal_mail_change")
