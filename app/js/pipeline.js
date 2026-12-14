@@ -27,7 +27,7 @@ import { fetchRead } from './current-read.mjs';
 import { preserveBoardFocus } from './board-focus.mjs';
 import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
-import { performCommand, pendingCommand } from './command-feedback.mjs';
+import { performCommand as sendCommand, pendingCommand } from './command-feedback.mjs';
 import { createLiveClient, dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
 import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from './correspondence.js';
 import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
@@ -40,11 +40,11 @@ import {
   createBoardSync, batchTouchesBoard, HEALTH, SYNC_STATES,
 } from './board-sync.mjs';
 import {
-  cellKey, createPhaseObserver, performFieldWrite, unresolvedFieldWrites, fieldWriteMessage, nextCellBase, prepareAutomaticPhaseUndo,
+  cellKey, createPhaseObserver, performFieldWrite as writeField, unresolvedFieldWrites, fieldWriteMessage, nextCellBase, prepareAutomaticPhaseUndo,
 } from './field-write-reconciliation.mjs';
 import {
   compareInstants, escapeText, fieldLabel, readableValue, ingestChangeEvents, receiptViews, receiptListNodes,
-  receiptsSignature, createFeedProgress, observeChangeBatch, performUndo,
+  receiptsSignature, createFeedProgress, observeChangeBatch, performUndo as sendUndo,
 } from './change-receipts.mjs';
 import {
   CLOSED_SLUG, COLUMNS, OPEN_COLUMNS, closedColumnCaption, columnBySlug, columnByValue,
@@ -202,9 +202,9 @@ const trackBoardWrite = write => async request => {
   boardWrites++;
   try { return await write(request); } finally { boardWrites--; }
 };
-const performBoardCommand = trackBoardWrite(performCommand);
-const performBoardFieldWrite = trackBoardWrite(performFieldWrite);
-const performBoardUndo = trackBoardWrite(performUndo);
+const performCommand = trackBoardWrite(sendCommand);
+const performFieldWrite = trackBoardWrite(writeField);
+const performUndo = trackBoardWrite(sendUndo);
 const createBoardDeal = trackBoardWrite(request => state.client.createDeal(request));
 let dock = { record: () => {}, mount: () => {}, render: () => {}, forget: () => {} };
 const operations = new Map();
@@ -227,7 +227,7 @@ const phaseObserver = createPhaseObserver();
 
 // Automatic phase moves stay off the deal page; only board and closed-deal receipts offer their Undo.
 const automaticPhase = prepareAutomaticPhaseUndo({
-  state, performCommand: performBoardCommand, newKey: uuidv4, render: renderBoard, report: announce,
+  state, performCommand, newKey: uuidv4, render: renderBoard, report: announce,
   refreshedMessage: 'Deal refreshed.',
 });
 
@@ -1506,7 +1506,7 @@ async function sendFieldWrite(dealId, field, value, extra = null) {
   const cell = cellKey(dealId, field);
   const snapshot = state.panelDeal === dealId ? state.panelDetail?.deal : state.deals.get(dealId);
   if (field !== 'phase' && Number.isSafeInteger(snapshot?.seen)) extra = { ...extra, seen_change_id: snapshot.seen };
-  const result = await performBoardFieldWrite({
+  const result = await performFieldWrite({
     deal: dealId,
     field,
     value,
@@ -1565,7 +1565,7 @@ async function runOutcomeWrite(operationKey, step, intent) {
   const args = { ...step.args, base_version: version };
   const send = (request) => state.client.updateDeal(request);
   operations.set(operationKey, { kind: 'command', verb: step.verb, args, send, summary: step.summary });
-  const result = await performBoardCommand({
+  const result = await performCommand({
     operationKey,
     args,
     getState: () => commandState,
@@ -1624,7 +1624,7 @@ async function runFollowUp(operationKey, step) {
   if (!pending) operations.set(operationKey, { kind: 'command', verb: step.verb, args, send, summary: step.summary });
   dock.record(operationKey, { summary: step.summary, status: 'sending', undo: false });
   const updateActor = isUpdate ? state.selfActor : null;
-  const result = await performBoardCommand({
+  const result = await performCommand({
     operationKey,
     args,
     getState: () => commandState,
@@ -1777,7 +1777,7 @@ async function runMoveBack(back) {
 }
 
 async function runUndo(eventId) {
-  const result = await performBoardUndo({
+  const result = await performUndo({
     eventId,
     getState: () => state.undo,
     setState: (next) => { state.undo = next; renderReceipts(); },
@@ -2253,7 +2253,7 @@ function saveEngineDealStep(draft, day) {
   const args = seen ? { id: seen.next_step_id, action: 'changes', seen_change_id: seen.change_id,
     strict_version: true, ...fields, ...(what !== current.description && { what }) }
     : { action: 'create', deal_id: draft.id, what, ...fields };
-  return performBoardCommand({
+  return performCommand({
     operationKey,
     args: pending?.request ?? args,
     getState: () => commandState,
@@ -3630,7 +3630,7 @@ async function saveStepDone(detail, step, version, notice) {
   const actor = state.selfActor;
   notice.textContent = 'Saving…';
   const pending = pendingCommand(commandState, operationKey);
-  const result = await performBoardCommand({
+  const result = await performCommand({
     operationKey,
     args: pending?.request ?? { next_step_id: step.id, base_version: version.change_id },
     getState: () => commandState,
@@ -3665,7 +3665,7 @@ async function undoRepeatStep(button) {
   const { dealId, actor, successor, id, base_version } = repeatUndo;
   const operationKey = `undo-repeat:${actor}:${id}`;
   button.disabled = true;
-  const result = await performBoardCommand({
+  const result = await performCommand({
     operationKey,
     args: pendingCommand(commandState, operationKey)?.request ?? { id, action: 'reopen', base_version },
     getState: () => commandState,
