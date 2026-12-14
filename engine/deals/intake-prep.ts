@@ -10,15 +10,15 @@ import type {
 	PlanIntakePrep,
 	ProfessionalRole,
 } from "../../shared/deals.ts";
+import type { SourcedRevision } from "../knowledge/market.ts";
 import { agreementOf, representationOf } from "./representation.ts";
 
 type Party = IntakeContact & { role: string };
 
-type Guidance = {
-	title: string;
-	notes: string | null;
-	sources: { locator: string | null }[];
-};
+type Guidance = Pick<
+	SourcedRevision,
+	"title" | "notes" | "sources" | "freshness"
+>;
 
 export type IntakeSubject = {
 	id: string;
@@ -250,10 +250,11 @@ function dealTypeFact({ kind, reason }: IntakeSubject): Fact[] {
 }
 
 function sizeValue({ min_sf, max_sf }: SpaceNeed) {
-	if (min_sf !== null && max_sf !== null && min_sf !== max_sf)
-		return `${sf(min_sf)}–${sf(max_sf)} SF`;
-	const size = min_sf ?? max_sf;
-	return size === null ? null : `${sf(size)} SF`;
+	if (min_sf === null) return max_sf === null ? null : `up to ${sf(max_sf)} SF`;
+	if (max_sf === null) return `at least ${sf(min_sf)} SF`;
+	return min_sf === max_sf
+		? `${sf(min_sf)} SF`
+		: `${sf(min_sf)}–${sf(max_sf)} SF`;
 }
 
 function needFacts(need: SpaceNeed | null, category: Category): Fact[] {
@@ -298,12 +299,13 @@ function timingFacts(subject: IntakeSubject): Fact[] {
 	];
 }
 
-function financingFact(subject: IntakeSubject): Fact[] {
+// A lender on the deal is not pre-qualification, so the Financing question stays open.
+function lenderFact(subject: IntakeSubject): Fact[] {
 	const lenders = subject.participants.filter(({ role }) => role === "lender");
 	return lenders.length
 		? [
 				{
-					label: "Financing",
+					label: "Lender on file",
 					value: lenders.map(({ name }) => name).join(", "),
 					source: "Deal participants",
 				},
@@ -363,7 +365,7 @@ function feasibilityOf(
 		...dealTypeFact(subject),
 		...needFacts(need, category),
 		...timingFacts(subject),
-		...(FINANCED.has(category) ? financingFact(subject) : []),
+		...(FINANCED.has(category) ? lenderFact(subject) : []),
 	];
 	const known = new Set(verified.map(({ label }) => label));
 	return { verified, unverified: questionsOf(subject, category, known) };
@@ -373,11 +375,12 @@ function guidanceOf(subject: IntakeSubject): PlanIntakePrep["guidance"] {
 	return stepsOf(subject)
 		.filter(({ id }) => INTAKE_STEPS.has(id))
 		.flatMap(({ label, guidance = [] }) =>
-			guidance.map(({ title, notes, sources }) => ({
+			guidance.map(({ title, notes, sources, freshness }) => ({
 				step: label,
 				title,
 				notes,
-				sources: sources.flatMap(({ locator }) => (locator ? [locator] : [])),
+				sources,
+				freshness,
 			})),
 		);
 }
@@ -389,17 +392,18 @@ function introductionTo(
 	client: IntakeContact[],
 ): IntakeDraft {
 	const deal = subject.name;
-	const clientName = subject.client_name ?? "the client";
+	const role = label.toLowerCase();
+	// Representation may be unsigned and the client has not agreed, so the professional sees no names.
 	if (professionals.length)
 		return {
 			to: professionals.map(({ name }) => name).join(", "),
 			emails: emailsOf(professionals),
-			subject: `${deal}: introduction`,
+			subject: `Availability for a new ${role} engagement`,
 			body: [
 				"Hello,",
 				"",
-				`We represent ${clientName} on ${deal} and would like you to work with them as their ${label.toLowerCase()}.`,
-				"We will connect you directly once the client agrees.",
+				`We may have a client who needs a ${role}. Are you available for new work, and does it sound like a fit?`,
+				"We will share details once the client agrees to an introduction.",
 				"",
 				`Thank you,\n${partner(subject.owner)}`,
 			].join("\n"),
@@ -407,11 +411,11 @@ function introductionTo(
 	return {
 		to: client.map(({ name }) => name).join(", ") || "Client",
 		emails: emailsOf(client),
-		subject: `${deal}: ${label.toLowerCase()} introduction`,
+		subject: `${deal}: ${role} introduction`,
 		body: [
 			"Hello,",
 			"",
-			`As we start on ${deal}, it would help to have a ${label.toLowerCase()} involved early.`,
+			`As we start on ${deal}, it would help to have a ${role} involved early.`,
 			"Would you like an introduction to one we have worked with, or do you already have someone in mind?",
 			"",
 			`Thank you,\n${partner(subject.owner)}`,
@@ -479,6 +483,7 @@ function surveyCheck(
 		!(need?.min_sf ?? need?.max_sf) && "size",
 		!market && "target market",
 		rentBudget && !need?.max_rate_sf_yr && "rent budget",
+		!subject.properties.length && "property being priced",
 	].filter((gap): gap is string => Boolean(gap));
 	return gaps.length
 		? {

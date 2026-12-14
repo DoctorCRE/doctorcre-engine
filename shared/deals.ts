@@ -1,3 +1,5 @@
+import type { KnowledgeSource } from "./knowledge.ts";
+
 export const DEAL_BOARD_VERSION = "local-deals-board.v2";
 export const DEAL_TIMELINE_VERSION = "deal-timeline.v1";
 export const DEAL_ITEMS_VERSION = "deal-items.v1";
@@ -392,7 +394,8 @@ export type PlanIntakePrep = {
 		step: string;
 		title: string;
 		notes: string | null;
-		sources: string[];
+		sources: KnowledgeSource[];
+		freshness: { due_on: string; stale: boolean };
 	}[];
 	/** Each draft goes to one side only: the professional on the deal, or the client when the role is missing. */
 	team: {

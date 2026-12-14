@@ -1495,7 +1495,12 @@ test("intake prep reads representation, recipients, feasibility, team and market
 	]);
 	assert.deepEqual(
 		prep.market.map(({ label, state }) => `${label}:${state}`),
-		["Target market:ready", "Location criteria:ready", "Market survey:verify"],
+		["Target market:ready", "Location criteria:ready", "Market survey:missing"],
+	);
+	assert.equal(
+		prep.market.at(-1)?.detail,
+		"Missing survey inputs: property being priced.",
+		"a survey needs a linked property to price",
 	);
 	assert.deepEqual(
 		(await writes()).rows,

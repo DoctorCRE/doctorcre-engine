@@ -22,6 +22,15 @@ const representation = (
 		agreement.status === "executed" || skip_reason ? "clear" : "unconfirmed",
 });
 
+const playbookSource = {
+	id: "s0",
+	locator: "Example playbook p.2",
+	observed_on: null,
+	document_id: null,
+	activity_id: null,
+	deal_id: null,
+};
+
 const subject: IntakeSubject = {
 	id: "deal",
 	name: "Example Dental Relocation",
@@ -63,10 +72,8 @@ const subject: IntakeSubject = {
 							{
 								title: "Confirm operatory count",
 								notes: "Ask how many operatories the practice needs.",
-								sources: [
-									{ locator: "Example playbook p.2" },
-									{ locator: null },
-								],
+								sources: [playbookSource],
+								freshness: { due_on: "2027-01-01", stale: false },
 							},
 						],
 					},
@@ -79,7 +86,14 @@ const subject: IntakeSubject = {
 						id: "tour_notes",
 						label: "Tour notes",
 						status: "not_recorded",
-						guidance: [{ title: "Not intake", notes: null, sources: [] }],
+						guidance: [
+							{
+								title: "Not intake",
+								notes: null,
+								sources: [],
+								freshness: { due_on: "2027-01-01", stale: false },
+							},
+						],
 					},
 				],
 			},
@@ -242,22 +256,6 @@ test("feasibility cites each verified fact and asks about every missing one", ()
 		purchase.feasibility.verified.some(({ label }) => label === "Rent budget"),
 		false,
 	);
-	const financed = intakePrepOf(
-		{
-			...subject,
-			kind: "purchase",
-			reason: null,
-			participants: [
-				{ role: "lender", name: "Example Bank", email: null, phone: null },
-			],
-		},
-		facts,
-	);
-	assert.partialDeepStrictEqual(financed.feasibility.verified.at(-1), {
-		label: "Financing",
-		value: "Example Bank",
-		source: "Deal participants",
-	});
 });
 
 test("professional roles fit the deal type, and each introduction goes to one side only", () => {
@@ -394,7 +392,136 @@ test("only intake-step guidance from the current playbook is surfaced with its s
 			step: "Requirements",
 			title: "Confirm operatory count",
 			notes: "Ask how many operatories the practice needs.",
-			sources: ["Example playbook p.2"],
+			sources: [playbookSource],
+			freshness: { due_on: "2027-01-01", stale: false },
+		},
+	]);
+});
+
+test("a professional introduction asks about fit without naming the client or deal or claiming representation", () => {
+	const unsigned = intakePrepOf(subject, {
+		...facts,
+		representation: representation({ status: "sent", sent: file }),
+	});
+	const attorney = unsigned.team.find(({ role }) => role === "attorney");
+	assert.ok(attorney);
+	const { subject: line, body } = attorney.introduction;
+	const mail = new URL(
+		`mailto:counsel@example.test?${new URLSearchParams({ subject: line, body })}`,
+	);
+	const shown = [
+		line,
+		body,
+		mail.searchParams.get("subject"),
+		mail.searchParams.get("body"),
+	].join("\n");
+	assert.doesNotMatch(
+		shown,
+		/Example Dental|Relocation|represent/i,
+		"the professional sees no client, deal or representation claim",
+	);
+	assert.match(body, /available/);
+	assert.match(body, /attorney/);
+});
+
+test("a lender on file is not financing, so pre-qualification stays open in the plan and the welcome note", () => {
+	const prep = intakePrepOf(
+		{
+			...subject,
+			kind: "purchase",
+			reason: null,
+			participants: [
+				{ role: "lender", name: "Example Bank", email: null, phone: null },
+			],
+		},
+		facts,
+	);
+	assert.partialDeepStrictEqual(prep.feasibility.verified.at(-1), {
+		label: "Lender on file",
+		value: "Example Bank",
+		source: "Deal participants",
+	});
+	assert.equal(
+		prep.feasibility.verified.some(({ label }) => label === "Financing"),
+		false,
+	);
+	assert.ok(
+		prep.feasibility.unverified.some(({ label }) => label === "Financing"),
+	);
+	assert.match(prep.welcome.body, /Has a lender pre-qualified the client\?/);
+});
+
+test("one-sided size bounds keep their direction", () => {
+	const size = (min_sf: number | null, max_sf: number | null) =>
+		intakePrepOf(subject, {
+			...facts,
+			need: facts.need && { ...facts.need, min_sf, max_sf },
+		}).feasibility.verified.find(({ label }) => label === "Size")?.value;
+	assert.equal(size(2000, null), "at least 2,000 SF");
+	assert.equal(size(null, 2000), "up to 2,000 SF");
+	assert.equal(size(2000, 2000), "2,000 SF");
+	assert.equal(size(2000, 2500), "2,000–2,500 SF");
+});
+
+test("the market survey names the missing property being priced", () => {
+	const survey = (properties: IntakeSubject["properties"]) =>
+		intakePrepOf({ ...subject, properties }, facts).market.at(-1);
+	assert.deepEqual(survey([]), {
+		label: "Market survey",
+		state: "missing",
+		detail: "Missing survey inputs: property being priced.",
+	});
+	assert.deepEqual(survey([{ id: "p1" }]), {
+		label: "Market survey",
+		state: "verify",
+		detail: "Inputs are on file. No survey recorded yet.",
+	});
+});
+
+test("guidance keeps locator-free filed sources and flags an overdue review", () => {
+	const document = {
+		id: "s1",
+		locator: null,
+		observed_on: "2026-01-05",
+		document_id: "doc1",
+		activity_id: null,
+		deal_id: null,
+	};
+	const freshness = { due_on: "2026-02-01", stale: true };
+	const prep = intakePrepOf(
+		{
+			...subject,
+			checklist: {
+				phases: [
+					{
+						items: [
+							{
+								id: "requirements",
+								label: "Requirements",
+								status: "complete",
+								guidance: [
+									{
+										title: "Confirm operatory count",
+										notes: null,
+										sources: [document],
+										freshness,
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+		},
+		facts,
+	);
+	assert.deepEqual(prep.guidance, [
+		{
+			step: "Requirements",
+			title: "Confirm operatory count",
+			notes: null,
+			sources: [document],
+			freshness,
 		},
 	]);
 });

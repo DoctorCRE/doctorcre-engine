@@ -41,7 +41,22 @@ const prep: PlanIntakePrep = {
     unverified: [{ label: "Target move-in", question: "When does the client need to be open in the new space?" }],
   },
   guidance: [
-    { step: "Requirements", title: "Confirm operatory count", notes: "Ask early.", sources: ["Example playbook p.2"] },
+    {
+      step: "Requirements",
+      title: "Confirm operatory count",
+      notes: "Ask early.",
+      sources: [
+        {
+          id: "s1",
+          locator: "Example playbook p.2",
+          observed_on: null,
+          document_id: null,
+          activity_id: null,
+          deal_id: null,
+        },
+      ],
+      freshness: { due_on: "2027-01-01", stale: false },
+    },
   ],
   team: [
     {
@@ -99,16 +114,56 @@ test("verified facts carry their source apart from the assumptions to confirm", 
     document.querySelector('[aria-label="Unverified assumptions"]')?.textContent,
     "Target move-in · When does the client need to be open in the new space?",
   );
-  assert.match(
-    document.body.textContent ?? "",
-    /Requirements · Confirm operatory count Ask early\. Sources: Example playbook p\.2\./,
-  );
+  const guidance = document.querySelector('[aria-label="Playbook guidance"]')?.textContent ?? "";
+  assert.match(guidance, /Requirements · Confirm operatory count/);
+  assert.match(guidance, /Ask early\./);
+  assert.match(guidance, /Example playbook p\.2/);
+  assert.doesNotMatch(guidance, /Stale/);
+});
+
+test("guidance cites a locator-free filed source and flags an overdue review", () => {
+  const [rule] = prep.guidance;
+  assert.ok(rule);
+  const document = render({
+    ...prep,
+    guidance: [
+      {
+        ...rule,
+        sources: [
+          {
+            id: "s2",
+            locator: null,
+            observed_on: "2026-01-05",
+            document_id: "doc-1",
+            activity_id: null,
+            deal_id: null,
+          },
+          {
+            id: "s3",
+            locator: null,
+            observed_on: null,
+            document_id: null,
+            activity_id: "activity-1",
+            deal_id: null,
+          },
+        ],
+        freshness: { due_on: "2026-02-01", stale: true },
+      },
+    ],
+  });
+  const guidance = document.querySelector('[aria-label="Playbook guidance"]');
+  assert.match(guidance?.textContent ?? "", /Stale · Review due Feb 1, 2026/);
+  assert.equal(guidance?.querySelector("a")?.getAttribute("href"), "/api/engine/documents/doc-1");
+  assert.match(guidance?.textContent ?? "", /Filed document · Jan 5, 2026/);
+  assert.match(guidance?.textContent ?? "", /Recorded activity/);
 });
 
 test("each draft is separate with Copy, and Mail appears only for a reviewed recipient", () => {
   const document = render(prep);
   assert.deepEqual(
-    [...document.querySelectorAll("section")].map((section) => section.getAttribute("aria-label")),
+    [...document.querySelectorAll("section:not([aria-label=Sources])")].map((section) =>
+      section.getAttribute("aria-label"),
+    ),
     ["Welcome note", "Attorney introduction", "Contractor introduction"],
   );
   assert.equal(document.querySelectorAll("form").length, 0);

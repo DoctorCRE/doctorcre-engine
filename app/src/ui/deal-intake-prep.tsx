@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { IntakeDraft, PlanIntakePrep } from "../../../shared/deals.ts";
 import { mailHref } from "./closing-room.tsx";
+import { KnowledgeSources, knowledgeDate } from "./knowledge-values.tsx";
 
 const checkLabels = { ready: "Ready", missing: "Missing", verify: "Verify" } as const;
 const representationLabels = {
@@ -78,14 +79,15 @@ function Guidance({ guidance }: { guidance: PlanIntakePrep["guidance"] }) {
   return (
     <>
       <h4>Playbook guidance</h4>
-      <ul>
+      <ul aria-label="Playbook guidance">
         {guidance.map((rule) => (
           <li key={`${rule.step}:${rule.title}`}>
             <strong>
               {rule.step} · {rule.title}
             </strong>
-            {rule.notes && ` ${rule.notes}`}
-            {rule.sources.length > 0 && ` Sources: ${rule.sources.join("; ")}.`}
+            {rule.freshness.stale && <p>Stale · Review due {knowledgeDate(rule.freshness.due_on)}</p>}
+            {rule.notes && <p>{rule.notes}</p>}
+            <KnowledgeSources sources={rule.sources} />
           </li>
         ))}
       </ul>
