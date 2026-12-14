@@ -22,6 +22,7 @@ import {
 	recordOutreachReceipt,
 	saveEmailChecks,
 } from "./campaigns.ts";
+import { prepareDailyOutreach } from "./daily-outreach.ts";
 import { enrichContacts, pendingEnrichment } from "./enrich.ts";
 import { sourceEmail } from "./hub.ts";
 import {
@@ -250,6 +251,16 @@ leadManagementJobs.post("/lead-outreach/sends/:id/receipt", async (c) => {
 			id.data,
 			receipt.data,
 		),
+	);
+	return c.json(result);
+});
+
+leadManagementJobs.post("/lead-outreach/daily-batch", async (c) => {
+	const writer = c.env.DATABASE_WRITER?.connectionString;
+	if (!writer) return c.json({ error: "database_unavailable" }, 503);
+	const stamp = c.get("stamp");
+	const result = await nextTransaction(writer, "save", async (tx) =>
+		prepareDailyOutreach(tx, await stampedOwner(tx, stamp)),
 	);
 	return c.json(result);
 });

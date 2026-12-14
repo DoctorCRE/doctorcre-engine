@@ -2,10 +2,13 @@ import { z } from "zod";
 import { marketingAttributionSchema } from "../engine/marketing/ads/attribution-schema.ts";
 import {
 	ACTION_CHANNELS,
+	DAILY_OUTREACH_STATES,
 	EMAIL_CHECK_STATUSES,
 	EMAIL_VERIFIER_PROVIDERS,
+	LEAD_CAMPAIGN_ROSTERS_VERSION,
 	LEAD_CAMPAIGN_SCORECARD_VERSION,
 	LEAD_CAMPAIGNS_VERSION,
+	LEAD_DAILY_OUTREACH_VERSION,
 	LEAD_HUB_CATEGORIES_VERSION,
 	LEAD_OUTREACH_DUE_VERSION,
 	LEAD_PLAY_CATEGORIES,
@@ -17,8 +20,11 @@ import {
 	LEAD_SOPS_VERSION,
 	LEAD_VERTICALS,
 	LEASE_BUCKETS,
+	type LeadCampaignRosters,
+	type LeadDailyOutreach,
 	OUTREACH_HARD_CAP,
 	OUTREACH_SEND_STATUSES,
+	ROSTER_STATUSES,
 	SOP_IDS,
 	WALK_IN_OUTCOMES,
 } from "./lead-management-wire.ts";
@@ -372,6 +378,68 @@ export const leadOutreachDueSchema = z.strictObject({
 });
 
 export type LeadOutreachDue = z.infer<typeof leadOutreachDueSchema>;
+
+export const leadDailyOutreachSchema = z.strictObject({
+	schema_version: z.literal(LEAD_DAILY_OUTREACH_VERSION),
+	date,
+	state: z.enum(DAILY_OUTREACH_STATES),
+	preview_fingerprint: sha256.nullable(),
+	approved: count,
+	drafts: z.array(
+		z.strictObject({
+			enrollment_id: id,
+			profile_id: id,
+			name: text,
+			vertical: leadVerticalSchema,
+			city: text.nullable(),
+			sequence_name: text,
+			reason: text,
+			touches: z.array(
+				z.strictObject({
+					step_order: z.int().positive(),
+					delay_days: count,
+					subject: text,
+					body: text,
+				}),
+			),
+		}),
+	),
+}) satisfies z.ZodType<LeadDailyOutreach>;
+
+const rosterTouch = z
+	.strictObject({ step_order: z.int().positive(), at: timestamp })
+	.nullable();
+
+export const leadCampaignRostersSchema = z.strictObject({
+	schema_version: z.literal(LEAD_CAMPAIGN_ROSTERS_VERSION),
+	sequences: z.array(
+		z.strictObject({
+			sequence_id: id,
+			name: text,
+			counts: z.strictObject({
+				active: count,
+				replied: count,
+				completed: count,
+				stopped: count,
+				touches: z.array(
+					z.strictObject({ step_order: z.int().positive(), count }),
+				),
+			}),
+			people: z.array(
+				z.strictObject({
+					enrollment_id: id,
+					profile_id: id,
+					name: text,
+					partner: text,
+					status: z.enum(ROSTER_STATUSES),
+					last_sent: rosterTouch,
+					next_send: rosterTouch,
+					stopped_at: timestamp.nullable(),
+				}),
+			),
+		}),
+	),
+}) satisfies z.ZodType<LeadCampaignRosters>;
 
 const sopStepSchema = z.discriminatedUnion("kind", [
 	z.strictObject({

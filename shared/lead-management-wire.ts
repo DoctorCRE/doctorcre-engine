@@ -327,6 +327,81 @@ export type LeadCampaignScorecard = {
 	generated_at: string;
 };
 
+// The seeded associate sequences each speak to a pair of specialties.
+export const SEQUENCE_AUDIENCES: Readonly<
+	Partial<Record<string, readonly LeadVertical[]>>
+> = {
+	"dental-opto-associates": ["dental", "optometry"],
+	"medical-aprn-associates": ["medical", "aprn"],
+};
+
+export const LEAD_DAILY_OUTREACH_VERSION = "lead-daily-outreach.v1";
+export const DAILY_OUTREACH_STATES = [
+	"paused",
+	"unprepared",
+	"ready",
+	"settled",
+] as const;
+
+export type LeadDailyOutreach = {
+	schema_version: typeof LEAD_DAILY_OUTREACH_VERSION;
+	date: string;
+	state: (typeof DAILY_OUTREACH_STATES)[number];
+	preview_fingerprint: string | null;
+	approved: number;
+	drafts: {
+		enrollment_id: string;
+		profile_id: string;
+		name: string;
+		vertical: LeadVertical;
+		city: string | null;
+		sequence_name: string;
+		reason: string;
+		touches: {
+			step_order: number;
+			delay_days: number;
+			subject: string;
+			body: string;
+		}[];
+	}[];
+};
+
+export const LEAD_CAMPAIGN_ROSTERS_VERSION = "lead-campaign-rosters.v1";
+export const ROSTER_STATUSES = [
+	"active",
+	"paused",
+	"replied",
+	"completed",
+	"stopped",
+] as const;
+
+type RosterTouch = { step_order: number; at: string };
+
+export type LeadCampaignRosters = {
+	schema_version: typeof LEAD_CAMPAIGN_ROSTERS_VERSION;
+	sequences: {
+		sequence_id: string;
+		name: string;
+		counts: {
+			active: number;
+			replied: number;
+			completed: number;
+			stopped: number;
+			touches: { step_order: number; count: number }[];
+		};
+		people: {
+			enrollment_id: string;
+			profile_id: string;
+			name: string;
+			partner: string;
+			status: (typeof ROSTER_STATUSES)[number];
+			last_sent: RosterTouch | null;
+			next_send: RosterTouch | null;
+			stopped_at: string | null;
+		}[];
+	}[];
+};
+
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
 
