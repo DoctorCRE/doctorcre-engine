@@ -194,22 +194,26 @@ async function readProgress(tx: Transaction<DB>, deal: string) {
 	return progress;
 }
 
-/** The contacts who can open a portal release on this deal right now. */
-async function readAudience(tx: Transaction<DB>, deal: string) {
-	const rows = await tx
+/** The contacts who can open a portal release on this deal right now, each with the mailbox they sign in with. */
+function readAudience(tx: Transaction<DB>, deal: string) {
+	return tx
 		.selectFrom("portal_enrollment as enrollment")
 		.innerJoin(
 			"portal_contact as contact",
 			"contact.party_id",
 			"enrollment.party_id",
 		)
-		.select("enrollment.party_id")
+		.select((eb) => [
+			"enrollment.party_id",
+			eb
+				.fn<string>("encode", ["contact.mailbox_digest", sql.lit("hex")])
+				.as("mailbox"),
+		])
 		.where("enrollment.deal_id", "=", deal)
 		.where("enrollment.revoked_at", "is", null)
 		.where("contact.revoked_at", "is", null)
 		.orderBy("enrollment.party_id")
 		.execute();
-	return rows.map(({ party_id }) => party_id);
 }
 
 /** The client copy as it would read now, bound to its evidence, shared progress and audience. */
@@ -240,6 +244,7 @@ function lastReleased(tx: Transaction<DB>, deal: string) {
 		.select((eb) => [
 			"id",
 			"content",
+			"input_hash",
 			isoMillis(eb.ref("released_at")).as("released_at"),
 		])
 		.where("deal_id", "=", deal)
@@ -248,6 +253,11 @@ function lastReleased(tx: Transaction<DB>, deal: string) {
 		.orderBy("id", "desc")
 		.executeTakeFirst();
 }
+
+type Bound = { content: string; input_hash: string };
+/** The approved update already says this, from these same inputs, to these same contacts. */
+const sameAsApproved = (last: Bound | undefined, copy: Bound) =>
+	last?.content === copy.content && last.input_hash === copy.input_hash;
 
 const notFound = () => new Refusal(404, "not_found");
 const noMaterialChange = () => new Refusal(409, "no_material_change");
@@ -347,7 +357,7 @@ export const playbookSnapshots = new Hono<DatabaseEnv & NextSaveEnv>()
 				if (copy instanceof Refusal) throw new SaveRefusal(copy);
 				const { content, input_hash, revisions } = copy;
 				const last = await lastReleased(tx, deal_id);
-				if (last?.content === content)
+				if (sameAsApproved(last, copy))
 					throw new SaveRefusal(noMaterialChange());
 				const { id } = await tx
 					.insertInto("playbook_snapshot")
@@ -397,14 +407,14 @@ export const playbookSnapshots = new Hono<DatabaseEnv & NextSaveEnv>()
 			async (tx) => {
 				const saved = await tx
 					.selectFrom("playbook_snapshot")
-					.select(["released_at", "content"])
+					.select(["released_at", "content", "input_hash"])
 					.where("id", "=", snapshot_id)
 					.where("deal_id", "=", deal_id)
 					.executeTakeFirst();
 				if (!saved) throw new SaveRefusal(notFound());
 				if (saved.released_at)
 					return { snapshot_id } satisfies PlaybookSnapshotRelease;
-				if ((await lastReleased(tx, deal_id))?.content === saved.content)
+				if (sameAsApproved(await lastReleased(tx, deal_id), saved))
 					throw new SaveRefusal(noMaterialChange());
 				const copy = await renderCopy(
 					tx,
@@ -431,23 +441,21 @@ export const playbookSnapshots = new Hono<DatabaseEnv & NextSaveEnv>()
 	.post(`${exactPath}/email-draft`, (c) =>
 		answerChannel(c, "draft-client-update-email", async (tx, approved) => {
 			const copy = await currentApproved(tx, approved);
-			const { deal_id, snapshot_id } = approved;
-			const deal = await tx
-				.selectFrom("deal")
-				.select("name")
-				.where("id", "=", deal_id)
-				.executeTakeFirstOrThrow();
 			return {
-				snapshot_id,
-				subject: `${deal.name}: progress update`,
+				snapshot_id: approved.snapshot_id,
+				subject: "Progress update",
 				body: copy.content,
 			} satisfies ClientProgressEmail;
 		}),
 	)
 	.post(`${exactPath}/portal-release`, (c) =>
 		answerChannel(c, "release-client-update", async (tx, approved) => {
-			await currentApproved(tx, approved);
 			const { deal_id, snapshot_id } = approved;
+			// Replacements on one deal queue here, so each revalidates after the previous one has committed.
+			await sql`select pg_advisory_xact_lock(hashtextextended('client copy release ' || ${deal_id}::uuid::text, 0))`.execute(
+				tx,
+			);
+			await currentApproved(tx, approved);
 			await tx
 				.updateTable("portal_release")
 				.set({ withdrawn_at: sql`statement_timestamp()` })

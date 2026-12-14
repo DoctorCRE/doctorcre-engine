@@ -1,4 +1,5 @@
 import { type ClientProgressEmail, type ProgressChange, progressSections } from "../../../shared/client-progress.ts";
+import { readAppResponseJson } from "./failure-report.ts";
 
 type ClientCopyPreview = { snapshot_id: string; content: string } & Partial<{
   since: string | null;
@@ -18,7 +19,7 @@ type UpdateChannels = {
 type ClientCopyView = { deal: string; canPrepare: boolean; latestReleased: string | null };
 
 /** The Engine's refusal code, kept on the error the client threw. */
-function refusalOf(error: unknown) {
+export function refusalOf(error: unknown) {
   if (!(error instanceof Error) || !("payload" in error)) return null;
   const { payload } = error;
   return typeof payload === "object" && payload !== null && "error" in payload && typeof payload.error === "string"
@@ -39,7 +40,7 @@ async function channelSave(deal: string, snapshot: string, channel: "email-draft
       signal: AbortSignal.timeout(10_000),
     },
   );
-  const payload: unknown = await response.json().catch(() => null);
+  const payload = await readAppResponseJson(response, "Could not read the client update response.");
   if (!response.ok) throw Object.assign(new Error(`engine ${response.status}`), { status: response.status, payload });
   return payload;
 }
@@ -57,11 +58,14 @@ function emailDraftOf(value: unknown): Pick<ClientProgressEmail, "subject" | "bo
   throw new Error("Email draft unavailable");
 }
 
+/** The one way an approved update reaches the portal: the Engine rechecks it and replaces the live copy. */
+export async function shareInPortal(deal: string, snapshot: string) {
+  await channelSave(deal, snapshot, "portal-release");
+}
+
 const sessionChannels: UpdateChannels = {
   draftEmail: async (deal, snapshot) => emailDraftOf(await channelSave(deal, snapshot, "email-draft")),
-  shareInPortal: async (deal, snapshot) => {
-    await channelSave(deal, snapshot, "portal-release");
-  },
+  shareInPortal,
   clipboard: () => navigator.clipboard,
 };
 
@@ -71,7 +75,14 @@ function changeList(document: Document, preview: ClientCopyPreview) {
   const paragraph = (text: string) => Object.assign(document.createElement("p"), { textContent: text });
   if (!preview.changes) return [];
   if (preview.since === null) return [paragraph("This is the first update for this client.")];
-  if (!preview.changes.length) return [paragraph("Only the plan guidance changed.")];
+  if (!preview.changes.length)
+    return [
+      paragraph(
+        preview.plan_changed
+          ? "Only the plan guidance changed."
+          : "The text matches the last update. Who can open the portal, or a source behind the update, changed.",
+      ),
+    ];
   return preview.changes.map(({ section, added, removed }) => {
     const list = document.createElement("ul");
     list.setAttribute("aria-label", sectionLabels.get(section) ?? section);
@@ -88,7 +99,7 @@ function changeList(document: Document, preview: ClientCopyPreview) {
   });
 }
 
-const messages = {
+export const updateMessages = {
   prepareFailed: "Couldn’t prepare the client copy. Try again.",
   unchanged: "No material changes since the last update. There is nothing new to send.",
   approved: "Update approved. Copy the email draft or share it in the portal. Each is separate.",
@@ -184,7 +195,7 @@ export function mountClientCopy(
       await send();
     } catch (error) {
       if (refusalOf(error) !== "preview_changed") throw error;
-      status.textContent = messages.stale;
+      status.textContent = updateMessages.stale;
     }
   };
 
@@ -194,13 +205,13 @@ export function mountClientCopy(
     } catch (error) {
       if (refusalOf(error) !== "no_material_change") throw error;
       preview = null;
-      status.textContent = messages.unchanged;
+      status.textContent = updateMessages.unchanged;
     }
   };
 
   prepare.addEventListener("click", () => {
     confirming = false;
-    void run(prepareUpdate, messages.prepareFailed);
+    void run(prepareUpdate, updateMessages.prepareFailed);
   });
 
   approve.addEventListener("click", () => {
@@ -211,12 +222,12 @@ export function mountClientCopy(
         const approved = await client.approveClientCopy(deal, snapshot_id);
         released = approved.snapshot_id;
         preview = null;
-        status.textContent = messages.approved;
+        status.textContent = updateMessages.approved;
       } catch (error) {
         const refusal = refusalOf(error);
         if (refusal === "no_material_change") {
           preview = null;
-          status.textContent = messages.unchanged;
+          status.textContent = updateMessages.unchanged;
           return;
         }
         if (refusal !== "preview_changed") throw error;
@@ -258,7 +269,7 @@ export function mountClientCopy(
         deliver(async () => {
           const draft = await channels.draftEmail(deal, snapshot);
           await channels.clipboard().writeText(`Subject: ${draft.subject}\n\n${draft.body}`);
-          status.textContent = messages.emailCopied;
+          status.textContent = updateMessages.emailCopied;
         }),
       "Couldn’t copy the email draft. Try again.",
     );
@@ -267,7 +278,7 @@ export function mountClientCopy(
   share.addEventListener("click", () => {
     confirming = true;
     paint();
-    status.textContent = messages.confirmShare;
+    status.textContent = updateMessages.confirmShare;
     confirmShare.focus();
   });
 
@@ -286,7 +297,7 @@ export function mountClientCopy(
       () =>
         deliver(async () => {
           await channels.shareInPortal(deal, snapshot);
-          status.textContent = messages.shared;
+          status.textContent = updateMessages.shared;
           host.dispatchEvent(new Event("deal-client-portal-changed", { bubbles: true }));
         }),
       "Couldn’t share the update in the portal. Try again.",

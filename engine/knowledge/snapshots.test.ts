@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { Hono } from "hono";
+import pg from "pg";
 import { z } from "zod";
 import type { NextSaveEnv } from "../next-door.ts";
 import { runNextSave, type Stamp } from "../next-save.ts";
@@ -49,9 +50,15 @@ before(async () => {
 			('${deal}', 'lease', 'Example deal', '${joe}'),
 			('${otherDeal}', 'lease', 'Example other deal', '${dell}');
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
+		insert into role (slug, label) values ('client_contact', 'Client contact');
 		set engine.job = '';
 		set engine.user_id = '${joe}';
 	`);
+	const { rows: workflows } = await db.query<{ id: string }>(
+		"select id from workflow",
+	);
+	for (const { id } of workflows) await approve(id, 1);
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 });
 after(door.cleanup);
 
@@ -160,8 +167,6 @@ test("a client copy omits private, stale and internal material and keeps the exa
 			deal_kind === "lease" && selector === "standard",
 	);
 	assert.ok(workflow);
-	for (const { id } of workflows) await approve(id, 1);
-	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 	preview.parse(await post(snapshots, key(), 201));
 	const { rows: placements } = await db.query(
 		"select todo_key, phase, position, label, common, notes from playbook_step where workflow_id = $1 and version = 1",
@@ -391,6 +396,196 @@ test("a client copy omits private, stale and internal material and keeps the exa
 	);
 });
 
+const update = z.object({
+	snapshot_id: z.uuid(),
+	content: z.string(),
+	since: z.iso.datetime().nullable(),
+	changes: z.array(
+		z.object({
+			section: z.string(),
+			added: z.array(z.string()),
+			removed: z.array(z.string()),
+		}),
+	),
+	plan_changed: z.boolean(),
+});
+const refusal = async (path: string, status: number) =>
+	(await post(path, key(), status)).error;
+const channelsOf = (updates: string, snapshot: string) => ({
+	email: `${updates}/${snapshot}/email-draft`,
+	portal: `${updates}/${snapshot}/portal-release`,
+});
+const liveCopiesOf = async (dealId: string) =>
+	(
+		await db.query<{ subject_id: string }>(
+			"select subject_id from portal_release where deal_id = $1 and kind = 'client_copy' and withdrawn_at is null",
+			[dealId],
+		)
+	).rows.map(({ subject_id }) => subject_id);
+
+/** A deal with one enrolled contact and one shared open step. */
+async function sharedProgressDeal() {
+	const [dealId, contact, step] = [randomUUID(), randomUUID(), randomUUID()];
+	await db.query(`
+		insert into deal (id, kind, name, owner_user_id) values ('${dealId}', 'lease', 'Example update deal ${dealId}', '${joe}');
+		insert into party (id, kind, name) values ('${contact}', 'person', 'Example update contact');
+		insert into deal_party (deal_id, party_id, role) values ('${dealId}', '${contact}', 'client_contact');
+		insert into party_email (party_id, address, label) values ('${contact}', 'update-${contact}@example.test', 'work');
+		insert into portal_contact (party_id, email_id) select party_id, id from party_email where party_id = '${contact}';
+		insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
+			values ('${dealId}', '${contact}', 'client_contact', '${joe}');
+		insert into next_step (id, deal_id, what) values ('${step}', '${dealId}', 'Example pick tour dates');
+		insert into portal_release (deal_id, kind, subject_id, released_by)
+			values ('${dealId}', 'next_step', '${step}', '${joe}');
+	`);
+	const updates = `deals/${dealId}/playbook-snapshots`;
+	return {
+		deal: dealId,
+		contact,
+		step,
+		updates,
+		channels: (snapshot: string) => channelsOf(updates, snapshot),
+		approved: async () => {
+			const prepared = update.parse(await post(updates, key(), 201));
+			await post(`${updates}/${prepared.snapshot_id}/release`, key(), 200);
+			return prepared;
+		},
+	};
+}
+
+test("a change only to who can open the portal needs a fresh approval of the same text", async () => {
+	const f = await sharedProgressDeal();
+	const first = await f.approved();
+	const other = randomUUID();
+	await db.query(`
+		insert into party (id, kind, name) values ('${other}', 'person', 'Example second contact');
+		insert into deal_party (deal_id, party_id, role) values ('${f.deal}', '${other}', 'client_contact');
+		insert into party_email (party_id, address, label) values ('${other}', 'second-${other}@example.test', 'work');
+		insert into portal_contact (party_id, email_id) select party_id, id from party_email where party_id = '${other}';
+		insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
+			values ('${f.deal}', '${other}', 'client_contact', '${joe}');
+	`);
+	for (const channel of Object.values(f.channels(first.snapshot_id)))
+		assert.equal(await refusal(channel, 409), "preview_changed");
+	const fresh = update.parse(await post(f.updates, key(), 201));
+	assert.equal(fresh.content, first.content);
+	assert.deepEqual([fresh.changes, fresh.plan_changed], [[], false]);
+	await post(`${f.updates}/${fresh.snapshot_id}/release`, key(), 200);
+	await post(f.channels(fresh.snapshot_id).portal, key(), 200);
+	assert.deepEqual(await liveCopiesOf(f.deal), [fresh.snapshot_id]);
+});
+
+test("a new sign-in mailbox for an enrolled contact voids the approval on both channels", async () => {
+	const f = await sharedProgressDeal();
+	const { snapshot_id } = await f.approved();
+	await db.query(
+		"update party_email set address = 'moved-' || address where party_id = $1",
+		[f.contact],
+	);
+	for (const channel of Object.values(f.channels(snapshot_id)))
+		assert.equal(await refusal(channel, 409), "preview_changed");
+});
+
+test("the email draft never carries a deal name the partners did not review", async () => {
+	const f = await sharedProgressDeal();
+	const { snapshot_id, content } = await f.approved();
+	await db.query(
+		"update deal set name = 'INTERNAL lender label' where id = $1",
+		[f.deal],
+	);
+	assert.deepEqual(await post(f.channels(snapshot_id).email, key(), 200), {
+		snapshot_id,
+		subject: "Progress update",
+		body: content,
+	});
+});
+
+test("an older approved update cannot replace a newer one in the portal", async () => {
+	const f = await sharedProgressDeal();
+	const older = await f.approved();
+	await db.query(
+		"update next_step set what = 'Example pick two tour dates' where id = $1",
+		[f.step],
+	);
+	const newer = await f.approved();
+	await post(f.channels(newer.snapshot_id).portal, key(), 200);
+	assert.equal(
+		await refusal(f.channels(older.snapshot_id).portal, 409),
+		"preview_changed",
+	);
+	assert.deepEqual(await liveCopiesOf(f.deal), [newer.snapshot_id]);
+});
+
+test("overlapping portal releases across a source change leave one live copy", async () => {
+	const f = await sharedProgressDeal();
+	const prior = await f.approved();
+	await post(f.channels(prior.snapshot_id).portal, key(), 200);
+	await db.query(
+		"update next_step set what = 'Example confirm tour dates' where id = $1",
+		[f.step],
+	);
+	const first = await f.approved();
+	const waiting = async (request: Promise<unknown>, count: number) => {
+		let settled = false;
+		const finish = () => {
+			settled = true;
+		};
+		void request.then(finish, finish);
+		while (!settled) {
+			const { rows } = await db.query<{ waiting: number }>(
+				"select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+			);
+			if ((rows[0]?.waiting ?? 0) >= count) return true;
+		}
+		return false;
+	};
+	const locker = new pg.Client({
+		connectionString: door.connectionString,
+		options: "-c search_path=next",
+	});
+	await locker.connect();
+	const pending: ReturnType<typeof door.save>[] = [];
+	try {
+		await locker.query("begin");
+		await locker.query(
+			"select from portal_release where deal_id = $1 and kind = 'client_copy' and withdrawn_at is null for update",
+			[f.deal],
+		);
+		const releaseFirst = door.save(
+			{ user: "joe" },
+			f.channels(first.snapshot_id).portal,
+			key(),
+		);
+		pending.push(releaseFirst);
+		assert.ok(
+			await waiting(releaseFirst, 1),
+			"the first release waits on the live copy",
+		);
+		await db.query(
+			"update next_step set what = 'Example book tour dates' where id = $1",
+			[f.step],
+		);
+		const second = await f.approved();
+		const releaseSecond = door.save(
+			{ user: "dell" },
+			f.channels(second.snapshot_id).portal,
+			key(),
+		);
+		pending.push(releaseSecond);
+		assert.ok(await waiting(releaseSecond, 2), "the second release waits too");
+		await locker.query("rollback");
+		assert.deepEqual(
+			(await Promise.all(pending)).map(([status]) => status),
+			[200, 200],
+		);
+		assert.deepEqual(await liveCopiesOf(f.deal), [second.snapshot_id]);
+	} finally {
+		await locker.query("rollback");
+		await Promise.allSettled(pending);
+		await locker.end();
+	}
+});
+
 test("a client progress update shows only shared progress, refuses duplicates and confirms each channel against current sources", async () => {
 	const progressDeal = randomUUID();
 	const updates = `deals/${progressDeal}/playbook-snapshots`;
@@ -406,7 +601,6 @@ test("a client progress update shows only shared progress, refuses duplicates an
 	await db.query(`
 		insert into deal (id, kind, name, owner_user_id) values ('${progressDeal}', 'lease', 'Example progress deal', '${joe}');
 		insert into party (id, kind, name) values ('${contact}', 'person', 'Example contact');
-		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into deal_party (deal_id, party_id, role) values
 			('${progressDeal}', '${client}', 'client'), ('${progressDeal}', '${contact}', 'client_contact');
 		insert into party_email (party_id, address, label) values ('${contact}', 'contact@example.test', 'work');
@@ -430,32 +624,8 @@ test("a client progress update shows only shared progress, refuses duplicates an
 				('next_step', '${openStep}'::uuid), ('next_step', '${doneStep}'),
 				('critical_date', '${confirmed}'), ('critical_date', '${proposed}')) shared(kind, subject);
 	`);
-	const update = z.object({
-		snapshot_id: z.uuid(),
-		content: z.string(),
-		since: z.iso.datetime().nullable(),
-		changes: z.array(
-			z.object({
-				section: z.string(),
-				added: z.array(z.string()),
-				removed: z.array(z.string()),
-			}),
-		),
-		plan_changed: z.boolean(),
-	});
-	const refusal = async (path: string, status: number) =>
-		(await post(path, key(), status)).error;
-	const channels = (snapshot: string) => ({
-		email: `${updates}/${snapshot}/email-draft`,
-		portal: `${updates}/${snapshot}/portal-release`,
-	});
-	const liveCopies = async () =>
-		(
-			await db.query<{ subject_id: string }>(
-				"select subject_id from portal_release where deal_id = $1 and kind = 'client_copy' and withdrawn_at is null",
-				[progressDeal],
-			)
-		).rows.map(({ subject_id }) => subject_id);
+	const channels = (snapshot: string) => channelsOf(updates, snapshot);
+	const liveCopies = () => liveCopiesOf(progressDeal);
 
 	const first = update.parse(await post(updates, key(), 201));
 	assert.match(
@@ -490,7 +660,7 @@ test("a client progress update shows only shared progress, refuses duplicates an
 		.parse(await post(channels(first.snapshot_id).email, key(), 200));
 	assert.deepEqual(email, {
 		snapshot_id: first.snapshot_id,
-		subject: "Example progress deal: progress update",
+		subject: "Progress update",
 		body: first.content,
 	});
 	assert.deepEqual(await liveCopies(), []);

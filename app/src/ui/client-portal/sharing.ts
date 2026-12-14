@@ -1,4 +1,5 @@
 import type { ClientPortalView } from "../deal-client-portal.ts";
+import { refusalOf, shareInPortal, updateMessages } from "../deal-client-portal-update.ts";
 import { readAppResponseJson } from "../failure-report.ts";
 import { sharedFileHref } from "./links.ts";
 import { portalElement as el } from "./requests.ts";
@@ -301,7 +302,11 @@ function mountSharing(host: HTMLElement, deal: string) {
     } catch (error) {
       const status = host.querySelector('[role="status"]');
       control.disabled = false;
-      if (status) status.textContent = failures[Number(fields(error).status)] ?? "Couldn’t save that. Try again.";
+      if (status)
+        status.textContent =
+          refusalOf(error) === "preview_changed"
+            ? updateMessages.stale
+            : (failures[Number(fields(error).status)] ?? "Couldn’t save that. Try again.");
     }
   };
   host.addEventListener("submit", (event) => {
@@ -336,15 +341,28 @@ function mountSharing(host: HTMLElement, deal: string) {
   host.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     if (!button) return;
-    const { unenroll, stop, confirmStop, keep, shareKind, shareSubject } = button.dataset;
+    const { unenroll, stop, confirmStop, keep, shareKind, shareSubject, confirmCopy } = button.dataset;
     if (unenroll)
       void act(button, () => portalRequest(deal, "sharing/unenroll", { party: unenroll }), "Removed from the portal.");
-    if (shareKind && shareSubject)
+    if (shareKind === "client_copy" && shareSubject) {
+      const row = button.closest("li");
+      if (!row) return;
+      row.append(
+        el("span", { class: "deal-client-portal-warning" }, updateMessages.confirmShare),
+        "\n        ",
+        shareButton("Share now", { class: "btn btn-primary", "data-confirm-copy": shareSubject }),
+        "\n        ",
+        shareButton("Keep private", { "data-keep": "" }),
+      );
+      button.hidden = true;
+      row.querySelector<HTMLButtonElement>("[data-confirm-copy]")?.focus();
+    } else if (shareKind && shareSubject)
       void act(
         button,
         () => portalRequest(deal, "sharing/releases", { kind: shareKind, subject: shareSubject }),
         "Shared with the client.",
       );
+    if (confirmCopy) void act(button, () => shareInPortal(deal, confirmCopy), "Shared with the client.");
     if (stop) {
       const row = button.closest("li");
       if (!row) return;

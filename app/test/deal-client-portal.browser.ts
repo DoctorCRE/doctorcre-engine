@@ -367,7 +367,7 @@ async function openPortal(
                 action === "email-draft"
                   ? {
                       snapshot_id: snapshotId,
-                      subject: "Example Cedar Dental Relocation: progress update",
+                      subject: "Progress update",
                       body: copy.content,
                     }
                   : { snapshot_id: snapshotId, release_id: "00000000-0000-4000-8000-00000000e001" },
@@ -795,7 +795,7 @@ test("a client update shows what changed, refuses a duplicate and confirms email
   await status.filter({ hasText: "Email draft copied. Nothing was sent." }).waitFor();
   assert.equal(
     await page.evaluate(() => navigator.clipboard.readText()),
-    `Subject: Example Cedar Dental Relocation: progress update\n\n${originalCopy}`,
+    `Subject: Progress update\n\n${originalCopy}`,
   );
   assert.deepEqual(channels, ["email-draft"], "copying the email does not share in the portal");
 
@@ -823,7 +823,73 @@ test("a client update shows what changed, refuses a duplicate and confirms email
   await completed.getByText("New: Example toured three suites").waitFor();
 });
 
-for (const width of [320, 390]) {
+test("an update whose text is unchanged says the portal audience or a source changed, not the plan", async (t) => {
+  const { page } = await openPortal(t, { clientCopy: true, url: null });
+  await page.route("**/playbook-snapshots", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 201,
+          json: {
+            snapshot_id: "00000000-0000-4000-8000-00000000c0f1",
+            content: originalCopy,
+            since: "2026-11-25T17:00:00Z",
+            changes: [],
+            plan_changed: false,
+          },
+        })
+      : route.fallback(),
+  );
+  const copy = page.getByRole("region", { name: "Client copy", exact: true });
+  await copy.getByRole("button", { name: "Prepare update" }).click({ timeout: 4000 });
+  const changed = copy.getByRole("group", { name: "What changed since the last update" });
+  await changed
+    .getByText("The text matches the last update. Who can open the portal, or a source behind the update, changed.")
+    .waitFor();
+  assert.equal(await changed.getByText("Only the plan guidance changed.").count(), 0);
+});
+
+test("Manage shares a client copy only after a confirmation and the same recheck as the update", async (t) => {
+  const { page, approvals, channels, changeSource } = await openPortal(t, { clientCopy: true, url: null });
+  const copy = page.getByRole("region", { name: "Client copy", exact: true });
+  await copy.getByRole("button", { name: "Prepare update" }).click({ timeout: 4000 });
+  await copy.getByRole("button", { name: "Approve", exact: true }).click();
+  await copy.getByRole("status").filter({ hasText: "Update approved." }).waitFor();
+  const [approved] = approvals;
+  await page.route("**/client-portal/sharing/state", (route) =>
+    route.fulfill({
+      json: {
+        contacts: [],
+        releases: [],
+        shareable: [{ kind: "client_copy", subject_id: approved, label: "Client copy", due_on: "2026-11-25" }],
+      },
+    }),
+  );
+  await page.reload();
+  await page.getByRole("tab", { name: "Client portal" }).click();
+  const manage = page.locator("deal-client-portal-sharing");
+  const share = manage.getByRole("button", { name: "Share with client: Client copy: Client copy" });
+  const confirm = manage.getByRole("button", { name: "Share now" });
+  const status = manage.getByRole("status");
+
+  await share.click({ timeout: 4000 });
+  await manage.getByText("Contacts on this deal will see this update in the portal.").waitFor();
+  await manage.getByRole("button", { name: "Keep private" }).click();
+  await share.waitFor();
+  assert.deepEqual(channels, [], "keeping it private shares nothing");
+
+  await share.click();
+  await confirm.click();
+  await status.filter({ hasText: "Shared with the client." }).waitFor();
+  assert.deepEqual(channels, ["portal-release"]);
+
+  changeSource();
+  await share.click();
+  await confirm.click();
+  await status.filter({ hasText: "This update no longer matches the deal." }).waitFor();
+  assert.deepEqual(channels, ["portal-release"], "a stale copy is not shared from Manage either");
+});
+
+for (const width of [320, 390, 1440]) {
   test(`the client update fits a ${width}px touch screen with full-size controls`, async (t) => {
     const { page } = await openPortal(t, { clientCopy: true, url: null, width, touch: true, theme: "light" });
     const copy = page.getByRole("region", { name: "Client copy", exact: true });
