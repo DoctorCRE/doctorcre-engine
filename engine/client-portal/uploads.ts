@@ -132,9 +132,14 @@ async function wasReturned(
 ) {
 	for (const upload of returned) {
 		if (upload.bytes !== bytes.length) continue;
-		const object = upload.r2_key ? await bucket.get(upload.r2_key) : null;
-		if (!object) throw new ReturnedFileUnchecked();
-		if (digest(Buffer.from(await object.arrayBuffer())) === sha256) return true;
+		const stored = upload.r2_key
+			? await bucket
+					.get(upload.r2_key)
+					.then((object) => object?.arrayBuffer())
+					.catch(() => undefined)
+			: undefined;
+		if (!stored) throw new ReturnedFileUnchecked();
+		if (digest(Buffer.from(stored)) === sha256) return true;
 	}
 	return false;
 }
@@ -339,8 +344,11 @@ export async function portalUpload(
 	} catch (error) {
 		if (error instanceof FileTooLarge) return tooLarge();
 		if (error instanceof FileIncomplete) return typeRefused();
-		if (error instanceof ReturnedFileUnchecked)
+		if (error instanceof ReturnedFileUnchecked) {
+			// A retry of this attempt may already read or record the placed file.
+			keep = true;
 			return Response.json({ error: "portal_unavailable" }, { status: 503 });
+		}
 		throw error;
 	} finally {
 		const discard = stageKey ? [stageKey] : [];

@@ -606,3 +606,131 @@ test("S03 a retried staged attempt is compared as the file it records, not the r
 	assert.equal(retry.status, 409);
 	assert.deepEqual(await uploadRows(f), ["needs_reupload"]);
 });
+
+type Fixture = Awaited<ReturnType<typeof laneCFixture>>;
+const fileA = samplePdf("/Example a");
+const fileB = samplePdf("/Example b");
+
+async function quarantineKey(f: Fixture, upload: string) {
+	const { rows } = await f.db.query<{ quarantine_key: string }>(
+		"select quarantine_key from portal_upload where id = $1",
+		[upload],
+	);
+	assert.ok(rows[0]);
+	return rows[0].quarantine_key;
+}
+
+async function uploadAndReturn(f: Fixture, bytes: Buffer) {
+	const result = await f.client(
+		path(f, "pdf"),
+		withBytes(bytes, "application/pdf"),
+	);
+	assert.equal(result.status, 201);
+	const { upload_id } = await result.json<{ upload_id: string }>();
+	await f.pending();
+	assert.equal(
+		(
+			await f.partner(
+				`requests/${upload_id}/review`,
+				reviewBody("needs_reupload"),
+			)
+		).status,
+		200,
+	);
+	return quarantineKey(f, upload_id);
+}
+
+async function downloadsB(f: Fixture, retry: Response) {
+	assert.equal(retry.status, 201);
+	const { upload_id } = await retry.json<{ upload_id: string }>();
+	await f.pending();
+	for (const download of [
+		await f.partner(`requests/${upload_id}/file`),
+		await f.client(`/files/${upload_id}`),
+	]) {
+		assert.equal(download.status, 200);
+		assert.deepEqual(Buffer.from(await download.arrayBuffer()), fileB);
+	}
+}
+
+test("S03 a same-attempt retry keeps the file it records when the first try is rolled back by a later return", async (t) => {
+	const f = await laneCFixture(t);
+	const attempt = randomUUID();
+	const { bucket } = f.r2;
+	const put = bucket.put.bind(bucket);
+	const get = bucket.get.bind(bucket);
+	const placed = Promise.withResolvers<void>();
+	const resumeFirst = Promise.withResolvers<void>();
+	let pausePut = true;
+	t.mock.method(bucket, "put", async (...args: Parameters<typeof put>) => {
+		const object = await put(...args);
+		if (object && pausePut) {
+			pausePut = false;
+			placed.resolve();
+			await resumeFirst.promise;
+		}
+		return object;
+	});
+	let heldKey: string | null = null;
+	const readingA = Promise.withResolvers<void>();
+	const resumeRetry = Promise.withResolvers<void>();
+	t.mock.method(bucket, "get", async (key: string, options?: R2GetOptions) => {
+		if (key === heldKey) {
+			heldKey = null;
+			readingA.resolve();
+			await resumeRetry.promise;
+		}
+		return get(key, options);
+	});
+	const first = f.client(
+		path(f, "pdf", attempt),
+		withBytes(fileB, "application/pdf"),
+	);
+	await placed.promise;
+	heldKey = await uploadAndReturn(f, fileA);
+	const retry = f.client(
+		path(f, "pdf", attempt),
+		withBytes(fileB, "application/pdf"),
+	);
+	await readingA.promise;
+	resumeFirst.resolve();
+	assert.equal((await first).status, 503);
+	resumeRetry.resolve();
+	await downloadsB(f, await retry);
+});
+
+test("S03 a failed read of a returned file never deletes the file a same-attempt retry recorded", async (t) => {
+	const f = await laneCFixture(t);
+	const attempt = randomUUID();
+	const keyA = await uploadAndReturn(f, fileA);
+	const { bucket } = f.r2;
+	const get = bucket.get.bind(bucket);
+	const readingA = Promise.withResolvers<void>();
+	const failRead = Promise.withResolvers<void>();
+	let holdA = true;
+	t.mock.method(bucket, "get", async (key: string, options?: R2GetOptions) => {
+		if (key === keyA && holdA) {
+			holdA = false;
+			readingA.resolve();
+			await failRead.promise;
+			throw new Error("Example R2 read failure");
+		}
+		return get(key, options);
+	});
+	const first = f.client(
+		path(f, "pdf", attempt),
+		withBytes(fileB, "application/pdf"),
+	);
+	await readingA.promise;
+	let retry: Response;
+	try {
+		retry = await f.client(
+			path(f, "pdf", attempt),
+			withBytes(fileB, "application/pdf"),
+		);
+	} finally {
+		failRead.resolve();
+	}
+	assert.equal((await first).status, 503);
+	await downloadsB(f, retry);
+});
