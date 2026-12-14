@@ -115,7 +115,7 @@ function recordView(snapshot, node) {
       ["Territory", node.territory],
       ["Owner", node.owner && partnerName(node.owner)],
       ["Deals sent", refs && String(refs.deals)],
-      ["Win rate", refs && refs.win_rate !== null && `${Math.round(refs.win_rate * 100)}% · ${refs.won} of ${refs.won + refs.lost} closed won`],
+      ["Win rate", refs && refs.win_rate !== null && `${Math.round(refs.win_rate * 100)}% · Won ${refs.won} of ${refs.won + refs.lost} closed deals`],
     ].filter(([, value]) => value).map(([label, value]) => ({ label, value })),
     ...(linked ? { linked } : {}),
     hold: Boolean(node.contact_state && node.contact_state !== "active"),
