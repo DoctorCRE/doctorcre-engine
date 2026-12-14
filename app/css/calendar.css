@@ -119,6 +119,9 @@
 :root[data-theme="light"] .cal-day-open.v2-day.is-selected:is(:active, [data-preview-state="active"]) {
   background-color: color-mix(in oklab, var(--cal-chosen) 84%, var(--info));
 }
+.cal-day-open.v2-day.is-selected:is(:hover, :active, [data-preview-state="hover"], [data-preview-state="active"]) .cal-chip-time {
+  color: var(--fg-1);
+}
 .cal-day-open.v2-day {
   --cal-chip: 22px;
   line-height: var(--line-height-small);
@@ -329,7 +332,7 @@
 .cal-ask-doc-host { padding: var(--space-3) var(--space-5); border-block-start: 1px solid var(--line-1); }
 .v2-sheet .cal-ask-doc-host { padding-inline: var(--space-4); }
 .cal-ask-doc { display: grid; gap: var(--space-2); }
-.cal-ask-doc-suggestion { justify-self: start; justify-content: flex-start; max-inline-size: 100%; border-radius: var(--radius-4); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-1); text-align: start; }
+.cal-ask-doc-suggestion { justify-self: start; justify-content: flex-start; max-inline-size: 100%; border-radius: var(--radius-2); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-1); text-align: start; }
 .cal-ask-doc-suggestion[hidden] { display: none; }
 .cal-ask-doc-box { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1); }
 .cal-ask-doc-box:focus-within { border-color: var(--focus); outline: 1px solid var(--focus); outline-offset: -1px; }
@@ -369,7 +372,7 @@
   .cal-count, #calNewMeeting, .cal-filter-label, .calendar-page #appToolsSlot :is(#calOwner, #calFilters) { display: none; }
   .cal-period { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); }
-  .calendar-page #calViewSwitch { margin-block-start: 2px; padding: 2px; }
+  .calendar-page #calViewSwitch { padding: 2px; }
   .calendar-page #appToolsSlot :is(#calFilter, #calToday) { inline-size: 44px; min-inline-size: 44px; padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   @media (min-width: 400px) {
     .calendar-page #appToolsSlot #calFilter { inline-size: auto; padding-inline: var(--space-2); }
@@ -396,7 +399,7 @@
   .cal-grid[data-view="month"] .cal-weekday { padding-inline: 0; line-height: 28px; text-align: center; }
   .cal-grid[data-view="month"] .cal-day { padding: 1px; border-block-start: 0; border-inline-start: 0; background-color: transparent; }
   .cal-grid[data-view="month"] .cal-day[data-out-month="true"] { display: flex; align-items: flex-start; justify-content: center; padding: 6px 0; background-color: transparent; }
-  .cal-grid[data-view="month"] .cal-day-open.v2-day { align-items: center; justify-content: flex-start; gap: 4px; min-block-size: 46px; padding: 6px 0 4px; border-radius: var(--radius-2); }
+  .cal-grid[data-view="month"] .cal-day-open.v2-day { align-items: center; justify-content: flex-start; gap: 6px; min-block-size: 48px; padding: 5px 0 6px; border-radius: var(--radius-2); }
   .cal-grid[data-view="month"] .cal-day-head { justify-content: center; block-size: 24px; }
   .cal-grid[data-view="month"] :is(.cal-day-weekday, .cal-more, .cal-chip-time, .cal-chip-label) { display: none; }
   .cal-grid[data-view="month"] .cal-chips { flex-direction: row; justify-content: center; gap: 3px; min-block-size: 6px; }
@@ -404,6 +407,9 @@
   .cal-grid[data-view="month"] .cal-chip:nth-child(n+4) { display: none; }
   .cal-grid[data-view="month"] .cal-day-num { justify-items: center; min-inline-size: 24px; block-size: 24px; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
   .cal-grid[data-view="month"] .cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); font-weight: var(--font-weight-regular); }
+  .cal-grid[data-view="week"] .cal-week:nth-child(2) .cal-day:first-child { border-block-start: 0; }
+  .cal-grid[data-view="week"] .cal-chip { gap: 6px; padding: var(--space-1) var(--space-2); }
+  .cal-grid[data-view="week"] .cal-chip-time { min-inline-size: 46px; }
   .cal-chip { block-size: auto; min-block-size: 24px; }
   .cal-chip-time { display: block; }
   .cal-entry-for a { display: inline-flex; align-items: center; min-block-size: 44px; }
