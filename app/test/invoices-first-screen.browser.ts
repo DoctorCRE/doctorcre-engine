@@ -198,33 +198,39 @@ for (const [width, height, partial] of [
       `aging visible text stays inside aria-label: ${JSON.stringify(captionBounds)}`,
     );
     if (width === 1280 && partial) {
-      await page.setViewportSize({ width: 1280, height: 640 });
-      await page.evaluate(() => {
-        document.documentElement.dataset.sidebarMode = "expanded";
-      });
-      const expandedBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) => {
-        const textBox = (node: Element | null) => {
-          if (!node) return null;
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          return range.getBoundingClientRect();
-        };
-        return buttons.map((button) => {
-          const box = button.getBoundingClientRect();
-          const label = textBox(button.querySelector(".invoice-age-label"));
-          const count = textBox(button.querySelector(".invoice-age-count"));
-          const amount = textBox(button.querySelector("strong"));
-          return {
-            gap: label && count ? count.left - label.right : 0,
-            amountGap: amount && label ? label.top - amount.bottom : 0,
-            overflowRight: count ? count.right - box.right : 0,
-          };
+      for (const [narrowWidth, narrowHeight] of [
+        [1280, 640],
+        [1340, 800],
+        [1364, 800],
+      ] as const) {
+        await page.setViewportSize({ width: narrowWidth, height: narrowHeight });
+        await page.evaluate(() => {
+          document.documentElement.dataset.sidebarMode = "expanded";
         });
-      });
-      assert.ok(
-        expandedBounds.every(({ gap, amountGap, overflowRight }) => gap >= 2 && amountGap >= 0 && overflowRight <= 0),
-        `expanded-sidebar 1280x640 aging cards keep clean text bounds: ${JSON.stringify(expandedBounds)}`,
-      );
+        const expandedBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) => {
+          const textBox = (node: Element | null) => {
+            if (!node) return null;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getBoundingClientRect();
+          };
+          return buttons.map((button) => {
+            const box = button.getBoundingClientRect();
+            const label = textBox(button.querySelector(".invoice-age-label"));
+            const count = textBox(button.querySelector(".invoice-age-count"));
+            const amount = textBox(button.querySelector("strong"));
+            return {
+              gap: label && count ? count.left - label.right : 0,
+              amountGap: amount && label ? label.top - amount.bottom : 0,
+              overflowRight: count ? count.right - box.right : 0,
+            };
+          });
+        });
+        assert.ok(
+          expandedBounds.every(({ gap, amountGap, overflowRight }) => gap >= 2 && amountGap >= 0 && overflowRight <= 0),
+          `expanded-sidebar ${narrowWidth}x${narrowHeight} aging cards keep clean text bounds: ${JSON.stringify(expandedBounds)}`,
+        );
+      }
       await page.evaluate(() => {
         delete document.documentElement.dataset.sidebarMode;
       });

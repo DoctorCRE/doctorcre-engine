@@ -435,7 +435,7 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   html[data-doc-open] .invoice-summary { row-gap: 0; padding-inline: var(--space-3); }
 }
 
-@container (max-width: 680px) {
+@container (max-width: 720px) {
   .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-2); }
   #invoiceTotals { max-inline-size: none; padding-block-end: 0; }
 }
