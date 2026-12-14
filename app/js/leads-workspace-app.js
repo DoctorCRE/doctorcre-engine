@@ -1132,7 +1132,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       : el("time", { "datetime": evidence.date }, shortDate(evidence.date, true));
     return el("section", { "class": "detail-panel" },
       el("h3", null, reason.label),
-      el("dl", null, el("dt", null, evidenceLabel), el("dd", null, value),
+      el("dl", evidence.kind === "lease_estimate" ? { "class": "plan-window" } : null,
+        el("dt", null, evidenceLabel), el("dd", null, value),
         evidence.kind === "lease_estimate" && evidence.confidence
           ? [el("dt", null, "Estimate confidence"), el("dd", null, evidence.confidence)] : ""),
     );
