@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Locator, Page, Route } from "playwright";
 import type { ClientDeal } from "../src/ui/deal-diagram.tsx";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.mjs";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
@@ -81,14 +81,21 @@ async function openCard(
     introductions?: Answer;
   } = {},
 ) {
-  const server = await startFixtureServer();
-  t.after(() => server.stop());
   const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({
+  let page: Page | undefined;
+  t.after(async () => {
+    try {
+      if (page && !page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
+    } finally {
+      await browser.close();
+    }
+  });
+  page = await browser.newPage({
     viewport: { width, height },
     reducedMotion: "reduce",
   });
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
   }, scheme);
@@ -367,6 +374,8 @@ async function openParties(t: TestContext, engine = partyEngine(), size = {}) {
     saves: engine.save,
     introductions: engine.introduce,
   });
+  // Mounting the editor redraws the record and briefly detaches the deal controls.
+  await panel.locator("[data-party-edit]").waitFor({ state: "attached" });
   const deal = panel.locator(".client-deal").first();
   const box = (name: string) => deal.getByRole("button", { name: new RegExp(`^${name}`) });
   const shows = (name: string, tone: string) => deal.locator(`[data-tone="${tone}"]`, { hasText: name }).waitFor();
@@ -698,14 +707,17 @@ async function openSource(t: TestContext, engine = partyEngine()) {
 
 async function holdDealReads(t: TestContext, page: Page) {
   const release = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
+  let started = false;
   t.after(() => release.resolve());
   await page.route("**/api/engine/clients/*/deals", async (route) => {
-    started.resolve();
+    started = true;
     await release.promise;
     await route.fallback();
   });
-  return { started: started.promise, release: release.resolve };
+  return {
+    waitForRead: () => settles(() => assert.ok(started, "the client deals reread reached the route")),
+    release: release.resolve,
+  };
 }
 
 test("an introduction removed before the reread no longer shows a source", async (t) => {
@@ -714,7 +726,7 @@ test("an introduction removed before the reread no longer shows a source", async
   const held = await holdDealReads(t, page);
   await menu.getByRole("button", { name: "Joe" }).click();
   await menu.getByRole("button", { name: "Set", exact: true }).click();
-  await held.started;
+  await held.waitForRead();
   const deal = engine.list[2];
   assert.ok(deal);
   assert.ok(deal.introductions.some((row) => row.introduced_by === "joe"));
@@ -753,7 +765,7 @@ test("a lost replacement waits for a fresh read before retrying the role", async
   await submit.click();
   await form.getByText("Couldn't confirm the save", { exact: false }).waitFor();
   await form.getByRole("button", { name: "Check again" }).click();
-  await held.started;
+  await held.waitForRead();
   await form.getByText("Checking the save…", { exact: false }).waitFor();
   assert.equal(await submit.isEnabled(), false);
   held.release();
@@ -795,18 +807,14 @@ test("an earlier reread cannot hide a role after the Add vendor save lands", asy
   const { page, panel, deal, shows } = await openParties(t, engine);
   const form = await addVendor(page, deal, "Joe");
   const allowRole = Promise.withResolvers<void>();
-  const roleStarted = Promise.withResolvers<void>();
   t.after(() => allowRole.resolve());
   await page.route("**/api/engine/deals/d1/parties", async (route) => {
-    if (route.request().postDataJSON().party_id === "v9") {
-      roleStarted.resolve();
-      await allowRole.promise;
-    }
+    if (route.request().postDataJSON().party_id === "v9") await allowRole.promise;
     await route.fallback();
   });
   const releaseStale = Promise.withResolvers<void>();
   const releaseFresh = Promise.withResolvers<void>();
-  const staleCaptured = Promise.withResolvers<void>();
+  let staleCaptured = false;
   t.after(() => {
     releaseStale.resolve();
     releaseFresh.resolve();
@@ -816,13 +824,15 @@ test("an earlier reread cannot hide a role after the Add vendor save lands", asy
     if (snapshot[0]?.vendors.some((vendor) => vendor.party_id === "v9")) {
       await releaseFresh.promise;
     } else {
-      staleCaptured.resolve();
+      staleCaptured = true;
       await releaseStale.promise;
     }
     await route.fulfill({ json: { deals: snapshot } }).catch(() => {});
   });
-  await form.locator('button[type="submit"]').click();
-  await roleStarted.promise;
+  await Promise.all([
+    page.waitForRequest("**/api/engine/deals/d1/parties"),
+    form.locator('button[type="submit"]').click(),
+  ]);
   // This unrelated Set starts a reread even if Add vendor has not asked for one yet.
   const other = panel.locator(".client-deal", { hasText: "Example first office" });
   await other.getByRole("button", { name: /Example Halloran Title/ }).click();
@@ -830,7 +840,7 @@ test("an earlier reread cannot hide a role after the Add vendor save lands", asy
   await menu.getByRole("button", { name: "Set", exact: true }).click();
   await menu.getByRole("button", { name: "Dell" }).click();
   await menu.getByRole("button", { name: "Set", exact: true }).click();
-  await staleCaptured.promise;
+  await settles(() => assert.ok(staleCaptured, "the earlier deals reread captured a snapshot before the role save"));
   allowRole.resolve();
   await form.waitFor({ state: "hidden" });
   releaseStale.resolve();
@@ -849,7 +859,7 @@ test("a transport failure checks the saved role only after the partner asks", as
   await form.getByText("Couldn't confirm the save", { exact: false }).waitFor();
   assert.equal(await submit.isEnabled(), false);
   await form.getByRole("button", { name: "Check again" }).click();
-  await held.started;
+  await held.waitForRead();
   await form.getByText("Checking the save…", { exact: false }).waitFor();
   assert.equal(await submit.isEnabled(), false);
   held.release();
@@ -1100,7 +1110,7 @@ test("a fresh read clears the Set conflict once the other source is removed", as
   await menu.getByRole("button", { name: "Set", exact: true }).click();
   const refusal = page.getByText(/A source is already recorded/);
   await refusal.waitFor();
-  await held.started;
+  await held.waitForRead();
   await page.locator("#recordClose").click();
   await article.waitFor({ state: "detached" });
   deal.introductions = [];
