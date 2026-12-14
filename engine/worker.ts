@@ -47,6 +47,7 @@ import {
 	nextDeals,
 } from "./deals/next-change.ts";
 import { notificationReads } from "./deals/notification-reads.ts";
+import { dealOutcomeLearning } from "./deals/outcome-learning.ts";
 import { dealParticipants } from "./deals/participants.ts";
 import { dealPlanDates } from "./deals/plan-dates.ts";
 import { dealSourceReads, deals } from "./deals/routes.ts";
@@ -291,6 +292,7 @@ partnerApi.route("/api/engine", vendorEmailThread);
 partnerApi.route("/api/engine", playbookSnapshots);
 partnerApi.route("/api/engine", workflowPlaybook);
 partnerApi.route("/api/engine", heldInvoices);
+partnerApi.route("/api/engine", dealOutcomeLearning);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);
 partnerApi.route("/api/engine", callCaptureReview);
