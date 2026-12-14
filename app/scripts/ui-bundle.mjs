@@ -78,6 +78,7 @@ export const UI_ENTRIES = {
   'ui-board': 'deal-room-board',
   'ui-deals-board-controls': 'deals-board-controls',
   'ui-deals-snapshot': 'deals-snapshot',
+  'ui-deals-board-preload': 'deals-board-preload',
   'ui-automatic-phase-undo': 'automatic-phase-undo',
   'ui-agenda': 'deal-room-agenda',
   'ui-monday-review-page': 'monday-review-page',

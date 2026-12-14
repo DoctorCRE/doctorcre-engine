@@ -30,7 +30,14 @@ const dealPaneScripts = [
 type Gate = PromiseWithResolvers<void>;
 
 async function openDeals(t: TestContext) {
-  const data = { actor: "joe", csrf: "synthetic-joe", name: joeDeal, phase: "negotiation", signedIn: true };
+  const data = {
+    actor: "joe",
+    csrf: "synthetic-joe",
+    name: joeDeal,
+    phase: "negotiation",
+    signedIn: true,
+    nextDealSaves: false,
+  };
   const counts = { board: 0, writes: 0 };
   const gates: { board: Gate | null; write: Gate | null } = { board: null, write: null };
   const deal = () => ({
@@ -63,7 +70,12 @@ async function openDeals(t: TestContext) {
               closed_deals: [],
               lost_deals: [],
               accounts: [],
+              next_deal_saves: data.nextDealSaves,
             });
+          }
+          if (request.method === "POST" && pathname === `/api/engine/deals/${dealId}/plan-dates`) {
+            await gates.write?.promise;
+            return Response.json({ base_version: 18, previous_on: null });
           }
           if (request.method === "POST" && pathname === `/api/engine/deals/${dealId}/changes`) {
             const body = await request.json();
@@ -86,6 +98,36 @@ async function openDeals(t: TestContext) {
                   occurred_at: "2026-11-20T12:00:00Z",
                 },
               ],
+              plan: {
+                rows: [
+                  {
+                    kind: "todo",
+                    id: "move_in",
+                    phase: "closing",
+                    label: "Move-in",
+                    state: "undated",
+                    typical_days: null,
+                    expected_from_on: null,
+                    expected_to_on: null,
+                  },
+                ],
+                phases: [
+                  {
+                    phase: "negotiation",
+                    from_on: "2026-11-12",
+                    to_on: null,
+                    expected_from_on: null,
+                    expected_to_on: null,
+                  },
+                  { phase: "closing", from_on: null, to_on: null, expected_from_on: null, expected_to_on: null },
+                ],
+                arrows: [],
+                stale: null,
+                forecast_gap: null,
+                expected_signing_on: "2027-03-10",
+                own_dates: {},
+                base_version: 17,
+              },
             });
           }
           if (pathname.endsWith("/workflow-playbook")) return Response.json({ gates: [], deal: { advisories: [] } });
@@ -148,6 +190,7 @@ async function openDeals(t: TestContext) {
     sockets.push(socket);
   });
   const boardUrl = `${server.origin}/deals?mode=live`;
+  let visitSockets = 0;
   return {
     page,
     data,
@@ -157,6 +200,7 @@ async function openDeals(t: TestContext) {
     painted,
     origin: server.origin,
     async visit(query = "") {
+      visitSockets = sockets.length;
       await page.goto(boardUrl + query);
     },
     async leave() {
@@ -170,7 +214,8 @@ async function openDeals(t: TestContext) {
         gate.resolve();
       };
     },
-    notice() {
+    async notice() {
+      await expect.poll(() => sockets.length).toBeGreaterThan(visitSockets);
       const socket = sockets.at(-1);
       socket?.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
       socket?.send(JSON.stringify({ type: "notice", topic: "deal", id: dealId, seq: 1, version: 2 }));
@@ -190,22 +235,21 @@ test("a return visit paints the saved board before the live read, which then rep
   await expect.poll(() => savedBoards(deals.page)).toBe(1);
   await deals.leave();
 
-  // A phone often finishes the shell's session check before the Deals script arrives.
+  // A phone often finishes the board read's session check before the larger Deals script arrives.
+  let readWhileHeld = false;
   await deals.page.route("**/js/pipeline.js", async (route) => {
     await expect
-      .poll(() =>
-        route
-          .request()
-          .frame()
-          .evaluate(() => document.querySelector("#selfAvatarName")?.textContent),
-      )
-      .toBe("Joe");
+      .poll(() => deals.counts.board)
+      .toBe(2)
+      .catch(() => {});
+    readWhileHeld = deals.counts.board === 2;
     await route.continue();
   });
   const release = deals.hold("board");
   deals.data.name = "Example Dental Relocation Renamed";
   await deals.visit();
   await card(deals.page, joeDeal).waitFor();
+  assert.ok(readWhileHeld, "the board read starts while pipeline.js is still downloading");
   assert.equal(deals.counts.board, 2, "the saved board paints while its live read is still open");
   release();
   await card(deals.page, deals.data.name).waitFor();
@@ -252,7 +296,7 @@ test("a live notice retires the saved board until its fresh read lands", async (
   await expect.poll(() => savedBoards(deals.page)).toBe(1);
   const release = deals.hold("board");
   const board = deals.counts.board;
-  deals.notice();
+  await deals.notice();
   await expect.poll(() => deals.counts.board).toBeGreaterThan(board);
   assert.equal(await savedBoards(deals.page), 0, "the board behind the notice is no longer saved");
   await deals.leave();
@@ -266,6 +310,52 @@ test("a live notice retires the saved board until its fresh read lands", async (
   release();
   await card(deals.page, joeDeal).waitFor();
   await expect.poll(() => savedBoards(deals.page)).toBe(1);
+});
+
+test("a live notice during the first read retires the saved board before that read lands", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  await deals.leave();
+
+  const release = deals.hold("board");
+  const board = deals.counts.board;
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await deals.notice();
+  await expect.poll(() => savedBoards(deals.page)).toBe(0);
+  assert.equal(deals.counts.board, board + 1, "the first read is still open");
+  await deals.leave();
+  deals.painted.clear();
+  await deals.visit();
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board + 1);
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.deepEqual([...deals.painted], [], "the retired board does not paint on return");
+  release();
+  await card(deals.page, joeDeal).waitFor();
+});
+
+test("a Plan date save retires the saved board without a live notice", async (t) => {
+  const deals = await openDeals(t);
+  deals.data.nextDealSaves = true;
+  await deals.visit(`&deal=${dealId}&tab=plan`);
+  const plan = deals.page.getByRole("tabpanel", { name: "Plan" });
+  await plan.locator(".timeline-label").getByRole("button", { name: "Move-in", exact: true }).click();
+  const moveIn = plan.getByRole("region", { name: "Move-in" });
+  await moveIn.getByRole("button", { name: "Set your own date", exact: true }).click();
+  await moveIn.getByLabel("New date", { exact: true }).fill("2027-06-15");
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  const board = deals.counts.board;
+  const release = deals.hold("write");
+  await moveIn.getByRole("button", { name: "Save date", exact: true }).click();
+  await expect.poll(() => savedBoards(deals.page)).toBe(0);
+  release();
+  await expect(moveIn.getByRole("button", { name: "Save date", exact: true })).toHaveCount(0);
+  assert.equal(deals.counts.board, board, "no board read follows without a live notice");
+  assert.equal(await savedBoards(deals.page), 0, "the board saved before the Plan change stays retired");
 });
 
 test("a deal move retires the saved board while the write is open", async (t) => {
@@ -284,7 +374,7 @@ test("a deal move retires the saved board while the write is open", async (t) =>
   await deals.page.keyboard.press("Enter");
   await expect.poll(() => savedBoards(deals.page)).toBe(0);
   const board = deals.counts.board;
-  deals.notice();
+  await deals.notice();
   await expect.poll(() => deals.counts.board).toBeGreaterThan(board);
   await deals.page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -334,6 +424,21 @@ test("the board loads without deal-pane code, and opening a deal loads it for ev
     await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(deals.page.getByRole("tabpanel", { name })).toBeVisible();
   }
+});
+
+test("the Reading pane loads only Ask Doc's code until a deal opens", async (t) => {
+  const deals = await openDeals(t);
+  await deals.page.addInitScript(() => {
+    if (location.protocol !== "about:") localStorage.setItem("dealroom-pane:joe", "on");
+  });
+  await deals.visit();
+  await card(deals.page, joeDeal).waitFor();
+  await expect(deals.page.locator("#dealPane").getByText("Ask Doc", { exact: true })).toBeVisible();
+  await deals.page.waitForLoadState("networkidle");
+  assert.deepEqual(
+    dealPaneScripts.filter((path) => deals.scripts.includes(path)),
+    ["/js/ui-deal-command-center.generated.js"],
+  );
 });
 
 test("Timeline loads its plan code before it draws", async (t) => {

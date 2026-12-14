@@ -28,7 +28,7 @@ import { preserveBoardFocus } from './board-focus.mjs';
 import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
 import { performCommand as sendCommand, pendingCommand } from './command-feedback.mjs';
-import { createLiveClient, dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
+import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
 import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from './correspondence.js';
 import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
 import { dealsPageOrigin, returnToDealsPage } from './routes.js';
@@ -69,6 +69,7 @@ import { mountDealsBoardControls } from './ui-deals-board-controls.generated.js'
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
 import { pageScroller, TOUCH_LAYOUT } from './touch-layout.js';
 import { readBoardSnapshot, saveBoardSnapshot } from './ui-deals-snapshot.generated.js';
+import { boardPreload } from './ui-deals-board-preload.generated.js';
 
 // Deal-pane code loads when a deal first opens, so the board paints without downloading it.
 let repeatDateMessage, repeatOptionNodes, writeStep, createSharedNote, sharedNotesOn, mountDealPlan, signingCaption,
@@ -78,21 +79,30 @@ let repeatDateMessage, repeatOptionNodes, writeStep, createSharedNote, sharedNot
   mountDealItemSheet, foldEmailBody, filedSendOutcome, mountDealCommandCenter, mountDealPaneAsk,
   mountActivityEmailQuote, openActivityFind, renderDealActivity, renderOverviewNoteForm, showActivityFilter,
   dealInvoiceSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices;
-let dealPaneLoad = null;
+let dealAskLoad = null, dealPaneLoad = null;
+// The Reading pane needs only Ask Doc, so it loads Command Center alone.
+function loadDealAsk() {
+  dealAskLoad ??= import('./ui-deal-command-center.generated.js').then(commandCenter => {
+    ({ mountDealCommandCenter, mountDealPaneAsk } = commandCenter);
+  }, error => {
+    dealAskLoad = null;
+    throw error;
+  });
+  return dealAskLoad;
+}
 // Command Center's bundle turns on Zod's jitless mode before it builds a schema; a schema built earlier probes eval, which the CSP refuses.
 const loadDealPaneModules = async () => {
-  const commandCenter = await import('./ui-deal-command-center.generated.js');
-  return [commandCenter, ...await Promise.all([
+  await loadDealAsk();
+  return Promise.all([
     import('./ui-step-repeat.generated.js'), import('./leads-workspace-app.js'), import('./ui-deal-plan.generated.js'),
     import('./ui-commission-installment.generated.js'), import('./invoice-tracker-model.js'),
     import('./ui-deal-suggestion-email.generated.js'), import('./ui-deal-client-portal.generated.js'),
     import('./deal-item-sheet.js'), import('./ui-email-fold.generated.js'), import('./ui-send-outcome.generated.js'),
     import('./ui-deal-activity.generated.js'), import('./ui-deal-overview-side.generated.js'),
-  ])];
+  ]);
 };
 function loadDealPane() {
-  dealPaneLoad ??= loadDealPaneModules().then(([commandCenter, stepRepeat, sharedNotes, plan, installment, invoices, emails, portal, itemSheetModule, emailFold, sendOutcome, activity, overviewSide]) => {
-    ({ mountDealCommandCenter, mountDealPaneAsk } = commandCenter);
+  dealPaneLoad ??= loadDealPaneModules().then(([stepRepeat, sharedNotes, plan, installment, invoices, emails, portal, itemSheetModule, emailFold, sendOutcome, activity, overviewSide]) => {
     ({ repeatDateMessage, repeatOptionNodes, writeStep } = stepRepeat);
     ({ createSharedNote, sharedNotesOn } = sharedNotes);
     ({ mountDealPlan, signingCaption } = plan);
@@ -197,11 +207,14 @@ let linkedColumn = incomingScope.get('column');
 let commandState = {};
 // A write in flight keeps the board unsaved, so leaving mid-save cannot paint the board as it was before the save.
 let boardWrites = 0;
-const trackBoardWrite = write => async request => {
+const trackBoardWrite = write => async (...args) => {
   forgetBoardSnapshot();
   boardWrites++;
-  try { return await write(request); } finally { boardWrites--; }
+  try { return await write(...args); } finally { boardWrites--; }
 };
+const sendDealWrite = trackBoardWrite(sessionFetch);
+// Deal modules read and save through one request port; a save can change the board, so it counts as a board write.
+const dealFetch = (path, init) => ((init?.method ?? 'GET').toUpperCase() === 'GET' ? sessionFetch : sendDealWrite)(path, init);
 const performCommand = trackBoardWrite(sendCommand);
 const performFieldWrite = trackBoardWrite(writeField);
 const performUndo = trackBoardWrite(sendUndo);
@@ -754,7 +767,7 @@ function renderPlan(detail) {
   }
   dealPlan ??= mountDealPlan(host);
   dealPlan.update({
-    mode: 'plan', today: businessDay(), viewer: state.selfActor, request: sessionFetch,
+    mode: 'plan', today: businessDay(), viewer: state.selfActor, request: dealFetch,
     reload: () => refreshPanel({ changed: true }), plan: detail.plan, deal: detail.deal.id,
     phase: columnByValue(detail.deal.phase)?.slug, steps: detail.next_actions || [],
     active: !isClosedDeal(detail.deal) && detail.deal.operating_state !== 'parked',
@@ -806,7 +819,7 @@ function renderBoard({ revealFocusedStage = false } = {}) {
       return phase && deal.timeline ? [{ ...deal, phase }] : [];
     });
     boardTimeline.update({ mode: 'board', deals, toolsHost: $('boardTimelineTools'), today: businessDay(), viewer: state.selfActor,
-      request: sessionFetch, reload: loadBoard, canSave: state.nextDealSaves });
+      request: dealFetch, reload: loadBoard, canSave: state.nextDealSaves });
     return;
   }
   const grouped = groupByColumn(rows);
@@ -1017,7 +1030,7 @@ function dealRecord(deal) {
         body.append(paneAsk.host);
       };
       if (mountDealPaneAsk) mountAsk();
-      else void loadDealPane().then(() => { if (body.isConnected) mountAsk(); }, error => reportDealFailure('load the deal pane', error));
+      else void loadDealAsk().then(() => { if (body.isConnected) mountAsk(); }, error => reportDealFailure('load the deal pane', error));
     },
     actions: { secondary: [
       { label: 'Open deal', run: () => { void openWorkspace(deal.id, $('kanban').querySelector(`.kanban-card[data-id="${CSS.escape(deal.id)}"]`)); } },
@@ -2647,10 +2660,10 @@ const focusedOpener = () => document.activeElement instanceof HTMLElement && doc
 function commandCenterPorts(engineMode) {
   return {
     mailReview: engineMode ? {
-      request: sessionFetch,
+      request: dealFetch,
       refresh: deal => { if (state.panelDeal === deal) void refreshPanel({ changed: true }); },
     } : undefined,
-    request: engineMode ? sessionFetch : undefined,
+    request: engineMode ? dealFetch : undefined,
     editDeal: () => openOverviewDialog('dealDetailsDialog'),
     draftEmail: step => askDocAboutDeal(step ? `Draft an email that moves this step forward: ${step.title}.` : 'Draft an email for this deal.'),
     logUpdate: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
@@ -4445,7 +4458,7 @@ function paintPanel(detail) {
         if (planTours) {
           const { mountDealTourPlans } = await import('./ui-deal-tour-plans.generated.js');
           if (!toursDisposed) toursMounted = mountDealTourPlans(root, {
-            dealId: detail.deal.id, properties: state.panelDetail?.properties, request: sessionFetch,
+            dealId: detail.deal.id, properties: state.panelDetail?.properties, request: dealFetch,
             initialTourId: new URLSearchParams(location.search).get('tour'),
             tourSaved: () => void refreshPanel({ changed: true }),
           });
@@ -4526,14 +4539,14 @@ function paintPanel(detail) {
           documentsMounted = fromEngine ? documentsModule.mountDealDocumentUpload(root, {
             dealId: detail.deal.id,
             documents: state.panelDetail.documents,
-            request: sessionFetch,
+            request: dealFetch,
             async refreshDocuments() {
               await refreshPanel({ changed: true });
               return documentsDisposed ? [] : state.panelDetail.documents;
             },
           }) : documentsModule.mountDealDocuments(root, { dealId: detail.deal.id, client: state.client });
         }
-        if (packageRoot && !rfpLoiMounted) rfpLoiMounted = documentsModule.mountDealRfpLoi(packageRoot, { dealId: detail.deal.id, request: sessionFetch, revision: state.panelDetail.deal.seen });
+        if (packageRoot && !rfpLoiMounted) rfpLoiMounted = documentsModule.mountDealRfpLoi(packageRoot, { dealId: detail.deal.id, request: dealFetch, revision: state.panelDetail.deal.seen });
         syncOfferRounds();
       } catch {
         const errorHost = root && !documentsMounted ? root : offersRoot && !offerRoundsMounted ? offersRoot : null;
@@ -5417,11 +5430,11 @@ async function boot() {
     closeActivityFind?.();
     disposeOverviewPanels();
   }, { once: true });
-  state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   const live = resolved.mode === 'live';
-  // The board read starts before the page wires itself; the first board sync takes it instead of reading again.
+  state.client = live ? boardPreload.client : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
+  // The first board sync takes the read the page started instead of reading again.
   // That read revalidates the saved board, so only later reads retire it.
-  let firstBoard = live ? state.client.getBoard({ workspace: 'team' }) : null;
+  let firstBoard = boardPreload?.board ?? null;
   if (live) void paintBoardSnapshot().catch(error => reportDealFailure('paint the saved board', error));
   mountDock();
   mountBoardControls();
@@ -5504,6 +5517,8 @@ async function boot() {
     poll: () => state.boardSync.requestRefresh(live ? 'return' : 'periodic') });
   if (live) {
     const unsubscribe = mountLiveRefresh(document, ['pipeline'], notice => {
+      // Board sync queues this read behind one still open, so the saved board retires now.
+      forgetBoardSnapshot();
       void state.boardSync.requestRefresh('live-notice');
       // Step and date notices carry child IDs, including records the open deal has yet to read.
       if (notice?.topic !== 'deal' || notice.id === state.panelDeal) void refreshPanel({ changed: true });
