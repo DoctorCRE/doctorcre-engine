@@ -30,7 +30,8 @@ type TermReading = {
 
 export type EmailTerms = Partial<Record<FileTermField, number>>;
 
-const NUMBER = /\d[\d,]*(?:\.\d+)?|\.\d+/g;
+// One whole number: grouping commas and a decimal point only between digits.
+const NUMBER = /\d+(?:,\d+)*(?:\.\d+)?|\.\d+/g;
 
 export function quoteStatesAmount(quote: string, value: number) {
 	return (quote.match(NUMBER) ?? []).some(
@@ -54,26 +55,29 @@ export function fitsOfferColumn(field: FileTermField, value: number) {
 }
 
 const plain = (text: string) => text.replace(/\s+/g, " ").trim();
-// Digits and separators on both sides of an edge belong to one number, such as 24.|50 or 1,|000.
-function splitsNumber(left: string, right: string) {
-	const tail = left.match(/[\d.,]*$/)?.[0] ?? "";
-	const head = right.match(/^[\d.,]*/)?.[0] ?? "";
-	return /\d/.test(tail) && /\d/.test(head);
-}
-
-/** Whether a page states the quote whole, never as part of a longer number. */
+/** Whether a page states the quote with every number it touches whole. */
 export function pageStatesQuote(page: string, quote: string) {
 	const text = plain(page);
 	const words = plain(quote);
 	if (!words) return false;
+	const numbers = [...text.matchAll(NUMBER)].map(({ index, 0: found }) => ({
+		start: index,
+		end: index + found.length,
+	}));
 	for (
-		let at = text.indexOf(words);
-		at !== -1;
-		at = text.indexOf(words, at + 1)
+		let start = text.indexOf(words);
+		start !== -1;
+		start = text.indexOf(words, start + 1)
 	) {
-		const before = text.slice(0, at);
-		const after = text.slice(at + words.length);
-		if (!splitsNumber(before, words) && !splitsNumber(words, after))
+		const end = start + words.length;
+		if (
+			numbers.every(
+				(number) =>
+					number.end <= start ||
+					number.start >= end ||
+					(start <= number.start && number.end <= end),
+			)
+		)
 			return true;
 	}
 	return false;

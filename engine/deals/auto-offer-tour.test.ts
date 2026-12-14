@@ -1013,3 +1013,42 @@ test("while a term is disputed, the review compares the file's other terms with 
 	);
 	assert.deepEqual(rows, [{ term_months: 72, rent: Number(rent.after) }]);
 });
+
+test("a quote must hold every number it touches whole", async (t) => {
+	const f = await fixture(t);
+	const document = await attachFile(f);
+	await extract(f, document, "2", [
+		"Cover page",
+		"Rent $.50 per SF. Suite of 1,000 SF. Rent is $24. Tenant pays utilities.",
+	]);
+	for (const [field, value, quote] of [
+		["rent_per_sf_yr", 50, "50 per SF"],
+		["ti_per_sf", 1, "1,"],
+		["ti_per_sf", 10, "1,0"],
+		["ti_per_sf", 0, "000 SF"],
+	] as const) {
+		const [status, body] = await f.postOffer({
+			status: "open",
+			attachment_terms: [fileTerm(document, field, value, quote)],
+		});
+		assert.equal(status, 422, JSON.stringify([quote, body]));
+		assert.equal(body.error, "quote_not_on_page");
+	}
+	const [status, saved] = await f.postOffer({
+		status: "open",
+		attachment_terms: [
+			fileTerm(document, "rent_per_sf_yr", 24, "$24"),
+			fileTerm(document, "nnn_per_sf_yr", 0.5, "$.50 per SF"),
+			fileTerm(document, "ti_per_sf", 1000, "1,000 SF"),
+		],
+	});
+	assert.equal(status, 200, JSON.stringify(saved));
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select rent_per_sf_yr::text as rent, nnn_per_sf_yr::text as nnn, ti_per_sf::text as ti from offer",
+			)
+		).rows,
+		[{ rent: "24.00", nnn: "0.50", ti: "1000.00" }],
+	);
+});
