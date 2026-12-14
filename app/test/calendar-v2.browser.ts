@@ -79,16 +79,20 @@ async function openCalendar(
   page: Page,
   server: { origin: string },
   path: string,
-  { criticalDates = dates }: { criticalDates?: unknown } = {},
+  {
+    criticalDates = dates,
+    meetingPayload = meetings,
+    now = "2026-12-03T18:00:00Z",
+  }: { criticalDates?: unknown; meetingPayload?: unknown; now?: string } = {},
 ) {
-  await page.clock.install({ time: new Date("2026-12-03T18:00:00Z") });
+  await page.clock.install({ time: new Date(now) });
   await quietLiveSocket(page);
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== app) return route.abort();
     if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: criticalDates });
-    if (url.pathname === "/api/engine/calendar/meetings") return route.fulfill({ json: meetings });
+    if (url.pathname === "/api/engine/calendar/meetings") return route.fulfill({ json: meetingPayload });
     const response = await page.request.fetch(`${server.origin}${url.pathname}${url.search}`, {
       method: request.method(),
       data: request.postData() ?? undefined,
@@ -317,7 +321,9 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
       await expect(page.locator("#calPeriod")).toHaveText("December 2026");
       await expect(page.locator("#calCount")).toHaveText(/^\d+ events$/);
-      await expect(page.locator('.cal-day-num[data-today="true"]')).toHaveText("3");
+      const todayNumber = cellOf(page, "2026-12-03").locator('.cal-day-num[data-today="true"]');
+      await expect(todayNumber).toHaveText("3");
+      await expect(todayNumber).not.toHaveCSS("box-shadow", "none");
       await expect(page.locator("#calPaneHost .cal-day-next")).toHaveCount(0);
       await expect(page.locator("#calNewMeeting")).toHaveClass(/v2-btn--secondary/);
 
@@ -459,7 +465,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     assert.deepEqual(await day("2026-12-23"), []);
   });
 
-  await t.test("out-of-month day numbers are readable on the light sheet background", async (t) => {
+  await t.test("light mode distinguishes adjacent months and keeps their day numbers readable", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
     t.after(() => closeCalendar(page));
     await page.addInitScript(() =>
@@ -469,7 +475,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
     const days = page.locator('.cal-day[data-out-month="true"] .cal-day-num');
     assert.ok(await days.count());
-    for (const { contrast, ground } of await days.evaluateAll((numbers) => {
+    for (const { contrast, surfaceContrast } of await days.evaluateAll((numbers) => {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 1;
       const context = canvas.getContext("2d");
@@ -483,7 +489,9 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       };
-      const sheetBackground = luminance(getComputedStyle(document.documentElement).getPropertyValue("--bg-sheet"));
+      const inMonth = document.querySelector('.cal-day[data-out-month="false"][aria-selected="false"]');
+      if (!inMonth) throw Error("Expected an unselected day in the month");
+      const inMonthSurface = luminance(getComputedStyle(inMonth).backgroundColor);
       return numbers.map((number) => {
         const day = number.closest(".cal-day");
         if (!day) throw Error("The date needs a day cell");
@@ -491,14 +499,80 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         const surface = luminance(background);
         const ink = luminance(getComputedStyle(number).color);
         return {
-          ground: surface === sheetBackground,
+          surfaceContrast: (inMonthSurface + 0.05) / (surface + 0.05),
           contrast: (Math.max(surface, ink) + 0.05) / (Math.min(surface, ink) + 0.05),
         };
       });
     })) {
-      assert.ok(ground, "out-of-month cells use the sheet background");
+      assert.ok(surfaceContrast >= 1.05, `adjacent-month surface contrast is ${surfaceContrast.toFixed(3)}:1`);
       assert.ok(contrast >= 4.5, `day number contrast is ${contrast.toFixed(2)}:1`);
     }
+  });
+
+  await t.test("compact List shows five day groups and all three upcoming events without scrolling", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, reducedMotion: "reduce" });
+    t.after(() => closeCalendar(page));
+    const items = [
+      ["07T16:00", "Example vision clinic intro", "Teams"],
+      ["08T15:00", "Example medical plaza site walk prep", "1400 Example Parkway"],
+      ["08T21:00", "Example dental group lease markup", "Teams"],
+      ["09T17:00", "Example renewal terms call", "Phone"],
+      ["10T19:00", "Example surgical practice tour", "4200 Example Boulevard"],
+      ["11T16:30", "Example family practice signing check", "Zoom"],
+    ].map(([time, title, location], index) => ({
+      key: `compact-${index}`,
+      start: `2026-12-${time}:00Z`,
+      title,
+      location,
+    }));
+    await openCalendar(page, server, "/calendar?view=list&d=2026-12-08", {
+      criticalDates: { ...dates, critical_dates: [] },
+      meetingPayload: {
+        ...meetings,
+        meetings: [{ ...meetings.meetings[0], items }],
+        tours: { state: "empty", items: [] },
+      },
+      now: "2026-12-08T18:00:00Z",
+    });
+
+    const agenda = page.getByRole("region", { name: "Agenda" });
+    const headings = agenda.getByRole("heading");
+    const events = agenda.getByRole("button");
+    await expect(headings).toHaveCount(5);
+    await expect(events).toHaveCount(6);
+    await expect(headings.last()).toHaveText("Fri, Dec 11");
+    await expect(events.last()).toBeInViewport({ ratio: 1, timeout: 2000 });
+
+    const pane = page.locator("#calPaneHost");
+    const upcoming = pane.getByRole("region", { name: "Coming up" }).getByRole("button");
+    await expect(upcoming).toHaveCount(3);
+    await expect(upcoming.last()).toBeInViewport({ ratio: 1, timeout: 2000 });
+    await expect(headings.nth(1)).toHaveText("Tue, Dec 8 · Today");
+
+    const meta = pane.locator(".cal-day-entry .v2-row-meta").first();
+    const { lines, glyphOffset } = await meta.evaluate((row) => {
+      const text = row.querySelector("span:last-child");
+      const mark = row.querySelector(".cal-glyph");
+      if (!text || !mark) throw Error("Expected event metadata and its glyph");
+      const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
+      const textBox = text.getBoundingClientRect();
+      const glyphBox = mark.getBoundingClientRect();
+      return {
+        lines: textBox.height / lineHeight,
+        glyphOffset: glyphBox.top + glyphBox.height / 2 - textBox.top - lineHeight / 2,
+      };
+    });
+    assert.ok(lines >= 2, "the fixture wraps event metadata");
+    assert.ok(Math.abs(glyphOffset) <= 1, `the glyph is ${glyphOffset}px from the first line's center`);
+
+    const title = pane.getByRole("heading", { level: 2 });
+    await expect(title).toHaveText("Tue, Dec 8, 2026");
+    await expect(pane.getByText("2 events · Today", { exact: true })).toBeVisible();
+    const top = await title.evaluate((node) => node.getBoundingClientRect().top);
+    await page.locator('#calStrip [data-select-day="2026-12-09"]').click();
+    await expect(title).toHaveText("Wed, Dec 9, 2026");
+    await expect(pane.getByText("1 event", { exact: true })).toBeVisible();
+    assert.equal(await title.evaluate((node) => node.getBoundingClientRect().top), top);
   });
 
   await t.test("Doc follows a selected deadline and releases its deal on Today or close", async (t) => {
@@ -537,6 +611,19 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await openCalendar(page, server, "/calendar?view=week&d=2026-12-03");
       const day = cellOf(page, "2026-12-03");
       await expect(day.locator(".cal-chip", { hasText: "Example architect review" })).toBeVisible();
+      for (const segment of [
+        page.locator('#calViewSwitch [data-view="list"]'),
+        page.locator('#calOwner [data-owner="joe"]'),
+      ]) {
+        await expect(segment).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        const hover = await segment.evaluate((node) => {
+          const color = document.createElement("span").style;
+          color.backgroundColor = getComputedStyle(node).getPropertyValue("--hover");
+          return color.backgroundColor;
+        });
+        await segment.hover();
+        await expect(segment).toHaveCSS("background-color", hover);
+      }
       await page.locator("#calOwner").getByRole("button", { name: "Joe" }).click();
       await expect(page).toHaveURL(/owner=joe/);
       await expect(day.locator(".cal-chip", { hasText: "Example architect review" })).toHaveCount(0);
@@ -570,6 +657,25 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       assert.deepEqual(await pageFits(page), { width: true, height: true });
     } finally {
       await closeCalendar(page);
+    }
+  });
+
+  await t.test("short phone Week and List meet the bottom navigation", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    t.after(() => closeCalendar(page));
+    await openCalendar(page, server, "/calendar?view=week&d=2026-12-22", {
+      criticalDates: { ...dates, critical_dates: [] },
+    });
+    for (const view of ["week", "list"]) {
+      const button = page.locator(`#calViewSwitch [data-view="${view}"]`);
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      const gap = await page.locator("#appSheet").evaluate((sheet) => {
+        const nav = document.querySelector(".app-phone-navigation");
+        if (!nav) throw Error("Expected phone navigation");
+        return nav.getBoundingClientRect().top - sheet.getBoundingClientRect().bottom;
+      });
+      assert.ok(Math.abs(gap) <= 1, `${view} leaves ${gap}px between the sheet and navigation`);
     }
   });
 

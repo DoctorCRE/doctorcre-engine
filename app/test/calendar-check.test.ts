@@ -818,7 +818,12 @@ test("the Calendar stylesheet keeps the v2 craft rules: flat colour, full rings,
     /\.cal-day-open\.v2-day\.is-selected \{ background-color: var\(--cal-chosen\); \}/,
     "the chosen day uses its theme's selection fill",
   );
-  assert.doesNotMatch(css, /:hover/, "nothing appears on hover");
+  for (const [, declarations] of css.matchAll(/:hover\b[^{}]*\{([^{}]*)\}/gi))
+    assert.doesNotMatch(
+      required(declarations),
+      /(?:^|;)\s*(?:display|visibility|opacity)\s*:/i,
+      "hover never reveals or hides content",
+    );
 });
 
 test("the Calendar paints every cell whole and writes no inline style", async () => {
