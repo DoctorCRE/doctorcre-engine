@@ -3,6 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import {
+	codeClause,
+	structuralNoise,
+} from "../../engine/territory-radar/noise.ts";
 import type { RadarHttp, RadarSignal } from "./http.ts";
 
 const numbered = /^\s*(\d+(?:\.\d+)*)(?:[.)]\s+|\s{2,})(\S.*)/;
@@ -16,26 +20,6 @@ const development = [
 ];
 const location =
 	/\b\d{1,6}\s+(?:[\p{L}\d.'’-]+\s+){1,8}?(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|highway|hwy|lane|ln|parkway|pkwy|court|ct|way|circle|cir|place|pl|terrace|ter|trail|trl)\b|\bparcel(?:\s+(?:id|number|no\.?))?\s*[:#]?\s*(\d[\d.-]*\d)\b/iu;
-
-const codeClause = /^\s*(?:§|sec\.?\s*\d+-\d+\b|\d+\.\d+\.\d+|\d{3,}\.\d+)/i;
-const listPrefix = /^\s*(?:\d{1,2}(?:\.\d{1,2})?|[a-z])[.)]\s+/i;
-const bareHeading =
-	/^\s*(?:(?:\d+(?:\.\d+)*|[a-z])[.)]?\s+)?(?:agenda|minutes|packet)(?:\s+packet)?\s*:?\s*$/i;
-
-/** Building-code clauses and procedural headings with nothing under them describe no development. */
-export function structuralNoise({
-	title,
-	summary,
-}: {
-	title: string;
-	summary?: string | undefined;
-}) {
-	return (
-		codeClause.test(title.replace(listPrefix, "")) ||
-		bareHeading.test(title) ||
-		(/:\s*$/.test(title) && !summary?.trim())
-	);
-}
 
 export function agendaSignals({
 	parent,

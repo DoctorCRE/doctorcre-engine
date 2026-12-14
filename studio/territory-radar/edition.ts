@@ -1,3 +1,4 @@
+import { structuralNoise } from "../../engine/territory-radar/noise.ts";
 import { backends } from "../../scripts/doc-link-backends.ts";
 import {
 	groundEdition,
@@ -27,19 +28,54 @@ const brief = [
 	"Never invent facts, tenants, dates, sizes or prices. Never claim space is available. Never describe DoctorCRE as a brokerage.",
 	"Cite only ids from the input items in item_ids; every story needs at least one, and each must share the story's corridor and category or the story is dropped.",
 	"Rumor items support only rumor_mill stories; call them unconfirmed. Use the input corridor and category values exactly.",
-	`Return one JSON object with editors_note (two or three sentences on the week's momentum), lead_story (or null on a quiet week), briefs (three to ${RADAR_EDITION_BRIEFS}), corridor_dispatches (one short roundup per active corridor) and rumor_mill.`,
+	`Reply with only the JSON object, with no text before or after it. It holds editors_note (two or three sentences on the week's momentum), lead_story (or null on a quiet week), briefs (three to ${RADAR_EDITION_BRIEFS}), corridor_dispatches (one short roundup per active corridor) and rumor_mill.`,
 	"A lead story or brief has headline, kicker (corridor and category, such as 'Pensacola · Restaurant'), corridor, category, writeup (three to five sentences), why_it_matters (one or two sentences) and item_ids.",
 	"A corridor dispatch has corridor, headline, writeup and item_ids. A rumor has headline, corridor, writeup and item_ids.",
 ].join("\n");
 
+type EditionItem = RadarEditionInput["items"][number];
+
+const byRelevance = (a: EditionItem, b: EditionItem) =>
+	b.relevance - a.relevance || a.id.localeCompare(b.id);
+
+/** Takes the best remaining item of each corridor in turn, so one busy corridor cannot fill the page. */
+function roundRobin(items: EditionItem[], limit: number) {
+	const queues = [
+		...Map.groupBy(
+			items.toSorted(byRelevance),
+			(item) => item.corridor,
+		).values(),
+	];
+	const picked: EditionItem[] = [];
+	for (let round = 0; picked.length < limit; round++) {
+		const turn = queues.flatMap((queue) => queue[round] ?? []);
+		if (!turn.length) break;
+		picked.push(...turn.slice(0, limit - picked.length));
+	}
+	return picked.toSorted(byRelevance);
+}
+
+/** Real developments first, spread across corridors; generic items only fill what is left. */
+function editorItems(items: EditionItem[]) {
+	const signals = items.filter((item) => !structuralNoise(item));
+	const real = roundRobin(
+		signals.filter(({ category }) => category !== "other"),
+		promptLimit,
+	);
+	return [
+		...real,
+		...roundRobin(
+			signals.filter(({ category }) => category === "other"),
+			promptLimit - real.length,
+		),
+	];
+}
+
 function editorInput(input: RadarEditionInput) {
-	const items = input.items
-		.toSorted((a, b) => b.relevance - a.relevance || a.id.localeCompare(b.id))
-		.slice(0, promptLimit)
-		.map(({ summary, ...item }) => ({
-			...item,
-			summary: summary.slice(0, 400),
-		}));
+	const items = editorItems(input.items).map(({ summary, ...item }) => ({
+		...item,
+		summary: summary.slice(0, 400),
+	}));
 	return JSON.stringify({
 		week_of: input.week_of,
 		corridors: RADAR_CORRIDORS.map(({ corridor, label }) => ({

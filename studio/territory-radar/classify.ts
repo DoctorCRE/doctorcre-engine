@@ -1,3 +1,4 @@
+import { structuralNoise } from "../../engine/territory-radar/noise.ts";
 import type {
 	RadarCategory,
 	RadarIngestItem,
@@ -125,13 +126,15 @@ export function classifySignal({
 		(matchedStage === undefined || matchedStage === "announced")
 			? "rumored"
 			: (matchedStage ?? (confidence === "official" ? "filed" : "announced"));
-	const relevance = Math.min(
-		100,
-		tierBase[source.signal_tier] +
-			weight +
-			(changed_this_week ? 15 : 0) +
-			(corroborations >= 2 ? 10 : 0) +
-			(largeSite(text) ? 5 : 0),
-	);
+	const relevance = structuralNoise({ title, summary })
+		? 0
+		: Math.min(
+				100,
+				tierBase[source.signal_tier] +
+					weight +
+					(changed_this_week ? 15 : 0) +
+					(corroborations >= 2 ? 10 : 0) +
+					(largeSite(text) ? 5 : 0),
+			);
 	return { category, stage, confidence, relevance };
 }
