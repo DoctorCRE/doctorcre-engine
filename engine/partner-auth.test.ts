@@ -753,7 +753,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 				PARTNER_AUTH_SECRET: secret,
 				DATABASE_WRITER: { connectionString: writerUrl.href },
 			};
-			const bind = (bindings = env) => {
+			const bind = (bindings: object = env) => {
 				const binding: unknown = Reflect.construct(PartnerApp, [
 					undefined,
 					bindings,
