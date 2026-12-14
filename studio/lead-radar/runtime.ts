@@ -4,10 +4,7 @@ import { readFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
 import { parseCoStar } from "../../shared/costar-csv.ts";
 import { parseFlDohLicenses } from "../../shared/fl-doh-csv.ts";
-import {
-	LEAD_RADAR_BATCH_LIMIT,
-	LEAD_RADAR_INGEST_VERSION,
-} from "../../shared/lead-management.ts";
+import { LEAD_RADAR_INGEST_VERSION } from "../../shared/lead-management.ts";
 import type { LeadRadarItem } from "../../shared/lead-management-wire.ts";
 import { type LeadRadarClient, leadRadarClient } from "./engine-client.ts";
 import { runEnrichContacts } from "./enrich-contact.ts";
@@ -29,6 +26,7 @@ import {
 } from "./verify-email.ts";
 
 const NPPES_ZIP_MAX = 256 * 2 ** 20;
+const INGEST_CHUNK_SIZE = 250;
 const EMAIL_PASS_LIMIT = 500;
 const COSTAR_SOURCE_ID = "costar-lease-csv";
 const FL_DOH_SOURCE_ID = "fl-doh-licensure";
@@ -65,7 +63,7 @@ async function ingestAll(
 	now: () => number,
 ) {
 	const receipts = [];
-	for (let at = 0; at === 0 || at < items.length; at += LEAD_RADAR_BATCH_LIMIT)
+	for (let at = 0; at === 0 || at < items.length; at += INGEST_CHUNK_SIZE)
 		receipts.push(
 			await engine.ingest({
 				schema_version: LEAD_RADAR_INGEST_VERSION,
@@ -73,7 +71,7 @@ async function ingestAll(
 				source_id,
 				started_at,
 				finished_at: new Date(now()).toISOString(),
-				items: items.slice(at, at + LEAD_RADAR_BATCH_LIMIT),
+				items: items.slice(at, at + INGEST_CHUNK_SIZE),
 			}),
 		);
 	return receipts;
