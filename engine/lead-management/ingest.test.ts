@@ -244,6 +244,25 @@ test("ingest serializes replay, preserves decisions and provenance, and suppress
 		).rows[0]?.count,
 		1,
 	);
+	const { rows: crossSource } = await database.db.query(`
+		select c.source, c.source_row->>'county' as county, s.source_id,
+			s.payload->>'source_key' as source_key, s.payload->'source_row' as source_row
+		from candidate c join candidate_signal s on s.candidate_id = c.id
+		where c.source_key = 'fx-lease' and s.signal_kind like 'source_capture:%'
+	`);
+	assert.deepEqual(crossSource, [
+		{
+			source: "fixture-pool",
+			county: "Escambia",
+			source_id: "costar-lease-csv",
+			source_key: "costar:example-family-clinic|100-example-way",
+			source_row: {
+				address: "100 Example Way",
+				phone: "850-555-0199",
+				county: null,
+			},
+		},
+	]);
 	const sameSourceSuites = await post("ingest", {
 		schema_version: LEAD_RADAR_INGEST_VERSION,
 		run_key: "00000000-0000-4000-8000-000000002708",
@@ -378,8 +397,8 @@ test("match-only evidence joins by NPI without replacing saved facts or insertin
 	assert.deepEqual(
 		(
 			await database.db.query(`
-		select c.source_key, c.city, s.source_id from candidate c
-		left join candidate_signal s on s.candidate_id = c.id
+		select c.source_key, c.city, s.source_id, s.payload->'source_row' as source_row from candidate c
+		left join candidate_signal s on s.candidate_id = c.id and s.signal_kind like 'source_capture:%'
 	`)
 		).rows,
 		[
@@ -387,6 +406,7 @@ test("match-only evidence joins by NPI without replacing saved facts or insertin
 				source_key: "known-npi",
 				city: "Example City",
 				source_id: "pecos-quarterly",
+				source_row: { npi: "1234567893", city: "Different City" },
 			},
 		],
 	);

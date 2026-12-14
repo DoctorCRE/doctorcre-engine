@@ -22,12 +22,12 @@ import {
 } from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
 import {
+	candidateBlock,
 	candidateEmail,
 	candidateField,
 	candidateIdentity,
 	clearedCandidate,
 	type ProspectBlock,
-	prospectBlock,
 	trimmed,
 } from "../prospect-eligibility.ts";
 import {
@@ -210,6 +210,7 @@ export async function candidates(
 	const { rows } = await sql<
 		CandidateRow & {
 			email_status: z.infer<typeof emailCheckStatusSchema>;
+			do_not_contact: boolean;
 			in_sequence: boolean;
 			enrolled_by: LeadEnrolledBy | null;
 		}
@@ -217,9 +218,11 @@ export async function candidates(
 		select c.id, c.name, c.source, c.source_row, c.qualification, c.created_at, c.status, c.reason,
 			c.promoted_party_id, c.estimated_lease_on::text, c.lease_estimate_source, ${classificationColumns},
 			${reservoirEmailStatus} as email_status, ${activeSequence} as in_sequence,
+			coalesce(restriction.block = 'do_not_contact', false) as do_not_contact,
 			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = ${trimmed(sourceEmail)}`)}) h) as enrolled_by
 		${reservoirRows}
-		where c.status = 'unreviewed' and ${clearedCandidate}
+		cross join lateral (select ${candidateBlock} as block) restriction
+		where c.status = 'unreviewed' and restriction.block is null
 			${play ? sql`and c.play_category = ${play}` : sql``}
 			${vertical ? sql`and c.vertical = ${vertical}` : sql``}
 			${action_channel ? sql`and c.action_channel = ${action_channel}` : sql``}
@@ -298,7 +301,7 @@ async function promotionBlock(tx: Transaction<DB>, id: string) {
 	const {
 		rows: [row],
 	} = await sql<{ block: ProspectBlock | null }>`
-		select ${prospectBlock({ party: sql`null`, ...identity })} as block
+		select ${candidateBlock} as block
 		from candidate c where c.id = ${id}
 	`.execute(tx);
 	return row?.block ?? null;

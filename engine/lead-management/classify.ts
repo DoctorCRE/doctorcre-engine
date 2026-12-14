@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { LeaseBucket } from "../../shared/lead-management.ts";
+import { prospectPhoneFields } from "../prospect-eligibility.ts";
 
 type CandidateFacts = {
 	source_row: unknown;
@@ -61,7 +62,7 @@ export function classifyCandidate(row: CandidateFacts, now: Date) {
 		).data ?? null;
 	return {
 		email,
-		phone: field("phone", "telephone"),
+		phone: field(...prospectPhoneFields),
 		practice_name:
 			field("practice_name", "org_name", "organization_name") ??
 			(field("occupancy") ? field("name") : null),

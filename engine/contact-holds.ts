@@ -1,10 +1,15 @@
-import { sql } from "kysely";
+import { type RawBuilder, sql } from "kysely";
+
+export const refusedPhone = (phone: RawBuilder<unknown>) => sql`exists (
+	select from marketing_inquiry inquiry join marketing_inquiry_response r on r.inquiry_id = inquiry.id
+	where inquiry.phone = ${phone} and r.action = 'opt_out'
+)`;
 
 // Keep an address stop even before promotion. Only a known or unambiguous
 // owner can carry it to other addresses. A shared inbox is not an identity.
 const restrictions = sql`
 	with stopped as (
-		select e.recipient_email as address, coalesce(e.party_id, c.promoted_party_id) as party_id, e.candidate_id
+		select e.recipient_email as address, coalesce(c.promoted_party_id, e.party_id) as party_id, e.candidate_id
 		from lead_sequence_enrollment e left join candidate c on c.id = e.candidate_id
 		where e.status = 'stopped_dnc'
 	), refusals as (
@@ -21,14 +26,16 @@ const restrictions = sql`
 		cross join unnest(array['email','email_address','address']) field(key)
 		where ((c.status = 'suppressed' and c.reason = 'do_not_contact') or c.id in (select candidate_id from stopped))
 			and facts ->> key like '%@%'
-	), held as (
+	), direct_holds as (
 		select party_id from active_do_not_contact
-		union select p.person_id from party_company p join active_do_not_contact d on d.party_id = p.company_id
-			where (p.started_on is null or p.started_on <= current_date) and (p.ended_on is null or p.ended_on > current_date)
 		union select party_id from refusals where party_id is not null
 		union select e.party_id from refusals r join party_email e on e.address = r.address
 			where r.party_id is null
 				and (select count(*) from party_email owners where owners.address = e.address) = 1
+	), held as (
+		select party_id from direct_holds
+		union select p.person_id from party_company p join direct_holds d on d.party_id = p.company_id
+			where (p.started_on is null or p.started_on <= current_date) and (p.ended_on is null or p.ended_on > current_date)
 	)
 `;
 
@@ -41,7 +48,7 @@ export const contactHolds = sql`
 	-- The address on a pending send can predate an edit to the party's email.
 	union all select h.party_id, e.recipient_email
 	from lead_sequence_enrollment e left join candidate c on c.id = e.candidate_id
-	join held h on h.party_id = coalesce(e.party_id, c.promoted_party_id)
+	join held h on h.party_id = coalesce(c.promoted_party_id, e.party_id)
 	where e.status in ('draft_batch', 'active', 'paused')
 `;
 

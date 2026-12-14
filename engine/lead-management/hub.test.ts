@@ -47,6 +47,10 @@ test("stored reservoir filters page deterministically and group over the unrevie
 			limit: 2,
 		};
 		const first = await candidates(tx, candidateQuery.parse(filters));
+		assert.deepEqual(
+			first.candidates.map(({ do_not_contact }) => do_not_contact),
+			[false, false],
+		);
 		assert.equal(first.candidates.length, 2);
 		assert.ok(first.next_cursor);
 		const second = await candidates(

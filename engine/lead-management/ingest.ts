@@ -6,12 +6,11 @@ import {
 	type LeadRadarIngest,
 } from "../../shared/lead-management.ts";
 import type { DB } from "../next-database.d.ts";
-import { prospectBlock } from "../prospect-eligibility.ts";
 import {
-	candidateFields,
-	classifyCandidate,
-	contactPhone,
-} from "./classify.ts";
+	candidateField,
+	candidateIdentity,
+	prospectBlock,
+} from "../prospect-eligibility.ts";
 
 export class LeadManagementError extends Error {
 	readonly status: 400 | 404 | 409 | 422;
@@ -102,82 +101,38 @@ function captureRows(batch: LeadRadarIngest) {
 			signals: [...(prior?.signals ?? []), ...input.signals],
 		});
 	}
-	return [...normalized.values()].map(({ signals, ...row }) => {
-		const { email, phone } = classifyCandidate(
-			row,
-			new Date(batch.finished_at),
-		);
-		const field = candidateFields(row.source_row);
-		const npi = field("npi");
-		const rawAddress = field(
-			"street_address",
-			"practice_address",
-			"property_address",
-			"address",
-		);
-		const address =
-			rawAddress && rawAddress.toLowerCase() !== email
-				? rawAddress.toLowerCase()
-				: null;
-		const normalizedPhone = contactPhone(phone);
-		const phoneDigits = normalizedPhone?.replace(/\D/g, "") || null;
-		return {
-			...row,
-			signals,
-			email,
-			phone: normalizedPhone,
-			phone_digits: phoneDigits,
-			address,
-			npi,
-		};
-	});
+	return [...normalized.values()];
 }
 
 const inputRows = (rows: ReturnType<typeof captureRows>) => sql`
 	jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
 	as i(source_key text, source_row jsonb, name text, qualification text,
-		estimated_lease_on date, lease_estimate_source text, email text, phone text,
-		phone_digits text, address text, npi text, match_only boolean, signals jsonb)`;
+		estimated_lease_on date, lease_estimate_source text, match_only boolean, signals jsonb)`;
 
-const existingAddress = sql`lower(btrim(coalesce(
-	c.source_row->>'street_address',
-	c.source_row->>'practice_address',
-	c.source_row->>'property_address',
-	c.source_row->>'address',
-	''
-)))`;
+const sourceAddress = (row: ReturnType<typeof sql.ref>) =>
+	sql`lower(${candidateField(row, ["street_address", "practice_address", "property_address", "address"])})`;
 
-const existingPhoneDigits = sql`regexp_replace(coalesce(
-	c.source_row->>'phone',
-	c.source_row->>'contact_phone',
-	c.source_row->>'tenant_phone',
-	c.source_row#>>'{pool,phone}',
-	''
-), '\\D', '', 'g')`;
-
-const candidateMatch = (sourceId: string) => sql`
+const candidateMatch = (sourceId: string) => {
+	const incoming = sql.ref("i.source_row");
+	const stored = sql.ref("c.source_row");
+	const address = sourceAddress(incoming);
+	return sql`
 	select target.id as existing_id, exact.id is not distinct from target.id as same_source
 	from (values ((
-		select c.id from candidate c
-		where c.source = ${sourceId} and c.source_key = i.source_key limit 1
+		select c.id from candidate c where c.source = ${sourceId} and c.source_key = i.source_key
 	))) exact(id)
 	cross join lateral (values (coalesce(exact.id, (
-		select c.id from candidate c
-		where coalesce(c.source_row->>'npi', c.source_row#>>'{pool,npi}') = i.npi
-		order by c.created_at asc, c.id asc limit 1
+		select case when count(*) = 1 then any_value(c.id) end from candidate c
+		where ${candidateField(stored, ["npi"])} = ${candidateField(incoming, ["npi"])}
 	), (
-		select c.id from candidate c where c.source <> ${sourceId}
-			and lower(btrim(c.name)) = lower(btrim(i.name))
-			and (
-				(i.address is not null and i.address <> '' and ${existingAddress} = i.address)
-				or (i.estimated_lease_on is not null and c.estimated_lease_on = i.estimated_lease_on)
-				or (i.phone_digits is not null and length(i.phone_digits) >= 10
-					and right(${existingPhoneDigits}, 10) = right(i.phone_digits, 10))
-			)
-		order by c.created_at asc, c.id asc limit 1
+		select case when count(*) = 1 then any_value(c.id) end from candidate c
+		where c.source <> ${sourceId} and lower(btrim(c.name)) = lower(btrim(i.name))
+			and ${address} not like '%@%'
+			and ${sourceAddress(stored)} = ${address}
 	)))) target(id)
 	where target.id is not null
 	limit 1`;
+};
 
 export async function ingestLeadRadar(
 	tx: Transaction<DB>,
@@ -229,9 +184,7 @@ export async function ingestLeadRadar(
 			from ${inputRows(rows)}
 			cross join lateral (select ${prospectBlock({
 				party: sql`null`,
-				email: sql.ref("i.email"),
-				phone: sql.ref("i.phone"),
-				npi: sql.ref("i.npi"),
+				...candidateIdentity(sql.ref("i.source_row")),
 			})} as match_reason) match
 			left join lateral (${candidateMatch(batch.source_id)}) dup on true
 		), inserted as (
@@ -244,14 +197,18 @@ export async function ingestLeadRadar(
 			returning id, source_key
 		), updated as (
 			update candidate c set
-				source_row = case when f.same_source then f.source_row else c.source_row || jsonb_strip_nulls(f.source_row) end,
+				source_row = case when f.same_source then f.source_row else c.source_row end,
 				name = case when f.same_source then f.name else c.name end,
 				qualification = case when f.same_source then f.qualification else c.qualification end,
 				estimated_lease_on = coalesce(f.estimated_lease_on, c.estimated_lease_on),
 				lease_estimate_source = coalesce(f.lease_estimate_source, c.lease_estimate_source),
 				status = case when f.reason is null then 'unreviewed' else 'suppressed' end,
 				reason = f.reason
-			from facts f where c.id = f.existing_id and c.status = 'unreviewed' and f.match_only is not true
+			from (
+				select distinct on (existing_id) * from facts
+				where existing_id is not null and not match_only
+				order by existing_id, (reason = 'do_not_contact') desc nulls last, same_source desc, source_key
+			) f where c.id = f.existing_id and c.status = 'unreviewed'
 			returning c.id
 		), signalled as (
 			insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
@@ -262,6 +219,13 @@ export async function ingestLeadRadar(
 			where coalesce(f.existing_id, n.id) is not null
 			on conflict do nothing
 			returning 1
+		), captured as (
+			insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, payload)
+			select f.existing_id, ${batch.source_id}, 'source_capture:' || md5(jsonb_build_array(f.source_key, ${batch.run_key}::uuid)::text),
+				${batch.finished_at}::timestamptz::date, 'Matched source capture',
+				jsonb_build_object('source_key', f.source_key, 'source_row', f.source_row)
+			from facts f where not f.same_source
+			on conflict do nothing
 		)
 		select (select count(*)::int from inserted) as items_new,
 			(select count(*)::int from updated) as items_updated,
