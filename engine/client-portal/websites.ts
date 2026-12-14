@@ -129,6 +129,10 @@ export const websitePhotoTypes = [
 	"image/webp",
 	"image/gif",
 ] as const;
+export const websitePhoto = z.strictObject({
+	type: z.enum(websitePhotoTypes),
+	content_base64: z.base64().min(4),
+});
 const websiteText = z
 	.string()
 	.trim()
@@ -143,12 +147,7 @@ export const websiteProperties = z
 			address: websiteText,
 			size_sf: z.number().int().positive().max(2_147_483_647).nullable(),
 			rate: websiteText.nullable(),
-			photo: z
-				.strictObject({
-					type: z.enum(websitePhotoTypes),
-					content_base64: z.base64().min(4),
-				})
-				.optional(),
+			photo: websitePhoto.optional(),
 		}),
 	)
 	.min(1)
@@ -203,12 +202,18 @@ export async function recordWebsiteRevision(
 	await tx
 		.insertInto("deal_client_website_property")
 		.values(
-			properties.map(({ photo: _photo, ...property }, position) => ({
-				...property,
-				slug,
-				revision,
-				position: position + 1,
-			})),
+			properties.map(
+				({ property_id, name, address, size_sf, rate }, position) => ({
+					property_id,
+					name,
+					address,
+					size_sf,
+					rate,
+					slug,
+					revision,
+					position: position + 1,
+				}),
+			),
 		)
 		.execute();
 	if (photos.size)

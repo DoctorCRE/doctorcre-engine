@@ -164,3 +164,35 @@ test("the portal shell forwards exact-release photos in both scopes and refuses 
     assert.deepEqual(forwarded.splice(0), [`GET ${photo}`, `HEAD ${photo}`]);
   }
 });
+
+test("a released shortlist compares options and links feedback in the correct portal scope", async () => {
+  const { websiteSection } = await import("../src/portal/website.ts");
+  const { document } = new JSDOM(
+    websiteSection({
+      deal_id: deal,
+      release_id: release,
+      viewer: { name: "Example contact", preview: true, app_origin: null, deals: [] },
+      properties: [
+        {
+          property_id: property,
+          name: "Example option",
+          address: "1 Example Avenue",
+          size_sf: 1800,
+          rate: "$30 per sq ft/yr · as of 2026-12-01",
+          photo_href: null,
+          rank: "example internal ranking",
+          raw_comp: "example raw comp",
+          broker_note: "example private note",
+          reactions: ["example contact comment"],
+        },
+      ],
+    }),
+  ).window;
+  assert.match(document.body.textContent ?? "", /Comparison highlights/);
+  assert.match(document.body.textContent ?? "", /Client questions/);
+  assert.equal(document.querySelector('a[href$="/messages"]')?.getAttribute("href"), `/preview/deals/${deal}/messages`);
+  assert.doesNotMatch(
+    document.body.textContent ?? "",
+    /example internal ranking|example raw comp|example private note|example contact comment/i,
+  );
+});

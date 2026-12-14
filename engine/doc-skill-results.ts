@@ -1,6 +1,10 @@
 import type { Context } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	renderShortlistReview,
+	shortlistFeedbackPath,
+} from "../shared/client-shortlist.ts";
 import { Refusal, refuse } from "./answer.ts";
 import {
 	type AttachmentEnv,
@@ -17,6 +21,13 @@ import {
 	websiteProperties,
 } from "./client-portal/websites.ts";
 import { isWebsiteSlug } from "./deals/client-website.ts";
+import {
+	readShortlistReview,
+	requireShortlistReview,
+	shortlistApproval,
+	shortlistReviewDigest,
+	shortlistSelection,
+} from "./deals/client-website-shortlist.ts";
 import { docFileBytes, docPreviewBase64 } from "./doc-file-binding.ts";
 import {
 	documentTemplateArtifact,
@@ -79,11 +90,16 @@ const sheetMetadata = {
 	document_kind: storedText,
 	supersedes_id: uuid.optional(),
 };
-export const stageSkillInput = z.discriminatedUnion("kind", [
+export const stageSkillInput = z.union([
 	z.strictObject({
 		kind: z.literal("website_preview"),
 		slug: slug.optional(),
 		content_base64: docPreviewBase64,
+	}),
+	z.strictObject({
+		kind: z.literal("website_revision"),
+		slug,
+		shortlist: shortlistSelection,
 	}),
 	z.strictObject({
 		kind: z.literal("website_revision"),
@@ -106,6 +122,7 @@ const skillArtifact = z.discriminatedUnion("kind", [
 		kind: z.literal("website_publish"),
 		...artifactFields,
 		slug,
+		shortlist: z.literal(true).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("loi_comparison"),
@@ -137,6 +154,7 @@ export const skillEdits = z.discriminatedUnion("kind", [
 		kind: z.literal("website_publish"),
 		...binding,
 		slug,
+		shortlist_review: shortlistApproval.optional(),
 	}),
 ]);
 type SkillEdits = z.infer<typeof skillEdits>;
@@ -183,7 +201,11 @@ export async function stageSkillResult(
 		throw new Error("This skill result cannot be staged");
 	const bytes =
 		kind === "website_revision"
-			? Buffer.from(JSON.stringify(input.properties))
+			? Buffer.from(
+					JSON.stringify(
+						"shortlist" in input ? input.shortlist : input.properties,
+					),
+				)
 			: Buffer.from(input.content_base64, "base64");
 	if (kind === "website_revision" && bytes.length > 256 * 1024)
 		throw new Error("Use up to 256 KiB for the website revision");
@@ -206,7 +228,12 @@ export async function stageSkillResult(
 			...(supersedes_id && { supersedes_id }),
 		};
 	} else if (input.kind === "website_revision") {
-		result = { kind: "website_publish", ...fields, slug: input.slug };
+		result = {
+			kind: "website_publish",
+			...fields,
+			slug: input.slug,
+			...("shortlist" in input && { shortlist: true }),
+		};
 	} else {
 		const html = new TextDecoder("utf-8", {
 			fatal: true,
@@ -296,11 +323,25 @@ export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 			: file
 				? sheetType
 				: "text/html; charset=utf-8";
-	const preview =
-		artifact.kind === "website_publish" ? parseWebsiteBytes(bytes) : undefined;
-	return new Response(preview ? renderWebsitePreview(preview) : bytes, {
+	const structured =
+		artifact.kind === "website_publish"
+			? await renderStructuredWebsite(
+					c,
+					writer.connectionString,
+					id,
+					artifact,
+					bytes,
+				)
+			: undefined;
+	return new Response(structured?.html ?? bytes, {
 		headers: {
 			"Content-Type": type,
+			...(structured && {
+				"X-Website-Artifact-Sha256": sha256,
+				"X-Website-Preview-Sha256": docFileBytes(Buffer.from(structured.html))
+					.sha256,
+				...structured.headers,
+			}),
 			...(file && {
 				"Content-Disposition": documentDisposition(artifact.name),
 			}),
@@ -519,14 +560,63 @@ async function fileSkillDocument(
 	};
 }
 
+const websiteDraft = z.union([websiteProperties, shortlistSelection]);
+
 function parseWebsiteBytes(bytes: Uint8Array) {
 	try {
-		return websiteProperties.safeParse(
-			JSON.parse(new TextDecoder().decode(bytes)),
-		).data;
+		return websiteDraft.safeParse(JSON.parse(new TextDecoder().decode(bytes)))
+			.data;
 	} catch {
 		return undefined;
 	}
+}
+
+async function requireCurrentShortlist(tx: Transaction<DB>, turn: string) {
+	const newer = await tx
+		.selectFrom("doc_turn as current")
+		.innerJoin("doc_turn as later", (join) =>
+			join
+				.onRef("later.conversation_id", "=", "current.conversation_id")
+				.onRef("later.position", ">", "current.position"),
+		)
+		.select("later.id")
+		.where("current.id", "=", turn)
+		.where("later.state", "=", "answered")
+		.where("later.answer", "@>", { proposal: { kind: "website_publish" } })
+		.limit(1)
+		.executeTakeFirst();
+	if (newer) return fail(409, "target_changed");
+}
+
+async function renderStructuredWebsite(
+	c: Context<SkillSaveEnv>,
+	connection: string,
+	turn: string,
+	artifact: Extract<SkillArtifact, { kind: "website_publish" }>,
+	bytes: Uint8Array,
+) {
+	const draft = parseWebsiteBytes(bytes);
+	if (!draft) return fail(409, "target_changed");
+	if (Array.isArray(draft)) return { html: renderWebsitePreview(draft) };
+	const review = await nextTransaction(connection, "save", async (tx) => {
+		await stampNextSave(tx, c.get("stamp"));
+		await requireCurrentShortlist(tx, turn);
+		return readShortlistReview(tx, artifact.deal_id, draft);
+	});
+	const path = shortlistFeedbackPath(artifact.deal_id);
+	const origin = URL.parse(c.env.CLIENT_PORTAL_ORIGIN ?? "");
+	return {
+		html: renderShortlistReview(
+			review,
+			origin?.protocol === "https:" ? new URL(path, origin).href : path,
+		),
+		headers: {
+			"X-Shortlist-Review": shortlistReviewDigest(review, turn),
+			"X-Shortlist-Photos": review.properties.some(({ photo }) => photo)
+				? "required"
+				: "none",
+		},
+	};
 }
 
 function renderWebsitePreview(properties: z.infer<typeof websiteProperties>) {
@@ -560,16 +650,25 @@ function renderWebsitePreview(properties: z.infer<typeof websiteProperties>) {
 async function stageWebsitePhotos(
 	env: DocSkillBindings,
 	turn: string,
-	{ slug, sha256 }: WebsiteEdits,
+	edits: WebsiteEdits,
 	revision: number,
 ) {
+	const { slug, sha256 } = edits;
 	const { bucket, bytes } = await readDocSkillBytes(env, turn, sha256);
-	const properties = parseWebsiteBytes(bytes);
-	if (!properties) return fail(409, "target_changed");
+	const draft = parseWebsiteBytes(bytes);
+	if (!draft) return fail(409, "target_changed");
+	const candidates = Array.isArray(draft) ? draft : draft.properties;
+	if (
+		!Array.isArray(draft) &&
+		(!edits.shortlist_review ||
+			(candidates.some(({ photo }) => photo) &&
+				!edits.shortlist_review.approve_photos))
+	)
+		return fail(409, "target_changed");
 	const photos = new Map<string, { key: string; sha256: string }>();
 	const created: string[] = [];
 	try {
-		for (const { property_id, photo } of properties) {
+		for (const { property_id, photo } of candidates) {
 			if (!photo) continue;
 			const bytes = Buffer.from(photo.content_base64, "base64");
 			const { sha256 } = docFileBytes(bytes);
@@ -586,7 +685,43 @@ async function stageWebsitePhotos(
 		if (created.length) await bucket.delete(created);
 		throw error;
 	}
-	return { bucket, revision, properties, photos, created };
+	return { bucket, revision, draft, photos, created };
+}
+
+async function reviewWebsiteForRelease(
+	tx: Transaction<DB>,
+	turn: string,
+	edits: WebsiteEdits,
+	draft: z.infer<typeof websiteDraft>,
+) {
+	const deal = edits.deal_id;
+	if (!Array.isArray(draft)) {
+		await requireCurrentShortlist(tx, turn);
+		const review = await readShortlistReview(tx, deal, draft);
+		if (!requireShortlistReview(review, turn, edits.shortlist_review))
+			return fail(409, "target_changed");
+		return review.properties.map(
+			({ property_id, name, address, size_sf, rate }) => ({
+				property_id,
+				name,
+				address,
+				size_sf,
+				rate,
+			}),
+		);
+	}
+	const members = await tx
+		.selectFrom("deal_property")
+		.select("property_id")
+		.where("deal_id", "=", deal)
+		.where(
+			"property_id",
+			"in",
+			draft.map(({ property_id }) => property_id),
+		)
+		.execute();
+	if (members.length !== draft.length) return fail(409, "target_changed");
+	return draft;
 }
 
 export async function publishDocSkillWebsite(
@@ -606,8 +741,15 @@ export async function publishDocSkillWebsite(
 		"save",
 		async (tx) => {
 			await stampNextSave(tx, stamp);
-			const { confirmationKey } = await requireApproval(tx, turn, edits);
-			return confirmationKey ? null : nextWebsiteRevision(tx, slug);
+			const { confirmationKey, proposal } = await requireApproval(
+				tx,
+				turn,
+				edits,
+			);
+			if (confirmationKey) return null;
+			if (proposal.kind === "website_publish" && proposal.shortlist)
+				await requireCurrentShortlist(tx, turn);
+			return nextWebsiteRevision(tx, slug);
 		},
 	);
 	const staged =
@@ -633,17 +775,13 @@ export async function publishDocSkillWebsite(
 				if (confirmationKey) return fail(409, "already_confirmed");
 				if (!staged || !(await lockWebsiteDeal(tx, deal)))
 					return fail(409, "target_changed");
-				const { revision, properties, photos } = staged;
-				const propertyIds = properties.map(({ property_id }) => property_id);
-				const members = await tx
-					.selectFrom("deal_property")
-					.select("property_id")
-					.where("deal_id", "=", deal)
-					.where("property_id", "in", propertyIds)
-					.execute();
-				if (members.length !== propertyIds.length)
-					return fail(409, "target_changed");
-
+				const { revision, draft, photos } = staged;
+				const properties = await reviewWebsiteForRelease(
+					tx,
+					turn,
+					edits,
+					draft,
+				);
 				await registerPortalWebsite(tx, deal, slug);
 				await recordWebsiteRevision(tx, { slug, revision, properties, photos });
 				await releaseWebsiteRevision(tx, {
