@@ -596,7 +596,7 @@ test("changing a copied parking note replaces the automatic parker with the part
 	);
 });
 
-test("Deals reads show separate kind and reason and the earliest confirmed open date", async () => {
+test("Deals reads show separate kind and reason and the earliest confirmed date not yet passed", async () => {
 	const rollback = new Error("roll back example deal facts");
 	await assert.rejects(
 		nextTransaction(connectionString, "save", async (tx) => {
@@ -609,13 +609,14 @@ test("Deals reads show separate kind and reason and the earliest confirmed open 
 			await sql`update deal set kind = 'purchase', reason = 'renewal', renews_lease_id = ${id(501)}
 				where id = ${id(39)}`.execute(tx);
 			await sql`insert into critical_date (id, deal_id, kind, due_on, source) values
-				(${id(502)}, ${id(39)}, 'loi_expiry', '2000-01-01', 'Example proposal'),
-				(${id(503)}, ${id(39)}, 'due_diligence', '2000-01-02', 'Example completed date'),
-				(${id(504)}, ${id(39)}, 'option_notice', '2000-01-03', 'Example open date'),
-				(${id(505)}, ${id(39)}, 'lease_end', '2000-01-04', 'Example later date')`.execute(
+				(${id(502)}, ${id(39)}, 'loi_expiry', '2999-01-01', 'Example proposal'),
+				(${id(503)}, ${id(39)}, 'due_diligence', '2999-01-02', 'Example completed date'),
+				(${id(504)}, ${id(39)}, 'option_notice', '2999-01-03', 'Example open date'),
+				(${id(505)}, ${id(39)}, 'lease_end', '2999-01-04', 'Example later date'),
+				(${id(506)}, ${id(39)}, 'lease_commencement', '2000-01-01', 'Example passed date')`.execute(
 				tx,
 			);
-			await sql`update critical_date set status = 'open' where id in (${id(503)}, ${id(504)}, ${id(505)})`.execute(
+			await sql`update critical_date set status = 'open' where id in (${id(503)}, ${id(504)}, ${id(505)}, ${id(506)})`.execute(
 				tx,
 			);
 			await sql`update critical_date set status = 'done', resolution_reason = 'Example completed'
@@ -630,7 +631,7 @@ test("Deals reads show separate kind and reason and the earliest confirmed open 
 				next_critical_date: {
 					id: id(504),
 					kind: "option_notice",
-					due_on: "2000-01-03",
+					due_on: "2999-01-03",
 				},
 			};
 			assert.partialDeepStrictEqual(
