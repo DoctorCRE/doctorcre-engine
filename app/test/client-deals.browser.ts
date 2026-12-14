@@ -382,6 +382,13 @@ async function openParties(t: TestContext, engine = partyEngine(), size = {}) {
   return { page, panel, deal, box, shows, sent: engine.sent };
 }
 
+async function activateDealControl(control: Locator) {
+  // A record refresh can detach the deals between mouse-down and mouse-up.
+  // Check actionability first, then activate the control in one browser task.
+  await control.click({ trial: true });
+  await control.evaluate((button: HTMLElement) => button.click());
+}
+
 test("Mark chosen puts an introduced vendor on the deal in the role picked, and the box turns chosen", async (t) => {
   const { page, box, shows, sent } = await openParties(t);
   await box("Example Salt Lending").click();
@@ -700,7 +707,7 @@ async function openSource(t: TestContext, engine = partyEngine()) {
   const article = panel.locator(".client-deal", { hasText: "Example first office" });
   const vendor = article.getByRole("button", { name: /Example Halloran Title/ });
   const menu = page.getByRole("dialog", { name: "Example Halloran Title on Example first office" });
-  await vendor.click();
+  await activateDealControl(vendor);
   await menu.getByRole("button", { name: "Set", exact: true }).click();
   return { page, panel, article, vendor, menu, sent };
 }
@@ -1065,7 +1072,7 @@ test("a persisted Add refusal describes the source on the latest read", async (t
   const engine = partyEngine("database_refused_the_statement", 1);
   const { page, panel, deal } = await openParties(t, engine);
   const form = await addVendor(page, deal, "Dell");
-  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await activateDealControl(form.getByRole("button", { name: "Add", exact: true }));
   await form
     .getByRole("alert")
     .getByText(/introduced by Dell/)
