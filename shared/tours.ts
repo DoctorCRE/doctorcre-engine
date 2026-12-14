@@ -40,6 +40,68 @@ export type TourPlanDetail = TourPlanSnapshot & {
 	deal_id: string;
 	completed_activity_id: string | null;
 	cancelled_at: string | null;
+	planning?: TourPlanning | undefined;
+};
+
+export type TourStopPlanning = {
+	duration_minutes?: number | undefined;
+	travel_minutes?: number | undefined;
+	opens_at?: string | undefined;
+	closes_at?: string | undefined;
+	access_note?: string | undefined;
+};
+
+export type TourPlanningOptions = {
+	buffer_minutes?: number | undefined;
+	stops?: Record<string, TourStopPlanning> | undefined;
+};
+
+export type TourPlanningIssue = {
+	kind: "overlap" | "travel" | "access";
+	from: number | null;
+	to: number;
+	message: string;
+};
+
+export type TourPlanning = {
+	buffer_minutes: number;
+	can_finalize: boolean;
+	suggested_order: number[];
+	issues: TourPlanningIssue[];
+	stops: (TourStopPlanning & {
+		position: number;
+		fingerprint: string;
+	})[];
+	broker_drafts: {
+		party_id: string;
+		name: string;
+		email: string | null;
+		positions: number[];
+		text: string;
+	}[];
+	map_sheet: string;
+	client_itinerary: string;
+};
+
+export type TourBrokerResponse = {
+	party_id: string;
+	position: number;
+	status: "confirmed" | "needs_reconfirmation";
+};
+
+type TourClientReply = "confirmed" | "needs_reschedule";
+export type TourClientResponse = {
+	name: string;
+	response: TourClientReply | null;
+	note: string | null;
+	stops: {
+		position: number;
+		status:
+			| TourClientReply
+			| "needs_reconfirmation"
+			| "awaiting_response"
+			| "not_invited";
+	}[];
 };
 
 export type TourStopList = { text: string };

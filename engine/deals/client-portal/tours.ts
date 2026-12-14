@@ -7,6 +7,15 @@ import type { DB } from "../../next-database.d.ts";
 import { stampNextSave } from "../../next-save.ts";
 import type { PartnerSessionEnv } from "../../partner-session.ts";
 import { isUuid } from "../../uuid.ts";
+import { planningFor, planTour, stopFingerprint } from "../tour-plan.ts";
+import { planningOptions } from "../tour-plan-input.ts";
+import {
+	clientInvitationStatus,
+	currentItinerary,
+	itineraryOptions,
+	publishedItinerary,
+} from "../tour-plan-invitations.ts";
+import { planningStops } from "../tour-plan-query.ts";
 
 type PartnerToursEnv = PartnerSessionEnv & {
 	Bindings: { DATABASE_WRITER?: { connectionString: string } };
@@ -24,6 +33,15 @@ const publishInput = z
 				return false;
 			}
 		}),
+		revision: z.int().positive().optional(),
+		review_fingerprints: z.array(z.string()).optional(),
+		planning: planningOptions.optional(),
+		broker_confirmations: z
+			.record(
+				z.string().regex(/^[1-9]\d*$/),
+				z.array(z.object({ party_id: z.uuid(), fingerprint: z.string() })),
+			)
+			.optional(),
 		stops: z
 			.record(
 				z.string().regex(/^[1-9]\d*$/),
@@ -46,10 +64,7 @@ const plannedTours = (db: Db, deal: string) =>
 		.where("cancelled_at", "is", null);
 
 const stopsOnDeal = (db: Db, deal: string) =>
-	db
-		.selectFrom("tour_stop as s")
-		.innerJoin("tour_plan as t", "t.id", "s.tour_plan_id")
-		.innerJoin("property as p", "p.id", "s.property_id")
+	planningStops(db)
 		.leftJoin("portal_release as r", (join) =>
 			join
 				.onRef("r.deal_id", "=", "t.deal_id")
@@ -57,16 +72,8 @@ const stopsOnDeal = (db: Db, deal: string) =>
 				.on("r.kind", "=", "property")
 				.on("r.withdrawn_at", "is", null),
 		)
-		.select([
-			"s.tour_plan_id",
-			"s.position",
-			"s.property_id",
-			"p.address",
-			"s.planned_start_time",
-			"r.suite_label",
-		])
-		.where("t.deal_id", "=", deal)
-		.orderBy("s.position");
+		.select("r.suite_label")
+		.where("t.deal_id", "=", deal);
 
 const publishedTours = (db: Db, deal: string) =>
 	db
@@ -90,7 +97,7 @@ const publishedTours = (db: Db, deal: string) =>
 
 async function listTours(db: Db, deal: string) {
 	const plans = await plannedTours(db, deal)
-		.select(["id", "planned_on"])
+		.select(["id", "planned_on", "planned_start_time"])
 		.orderBy("planned_on")
 		.orderBy("id")
 		.execute();
@@ -147,18 +154,58 @@ async function listTours(db: Db, deal: string) {
 	return Response.json({
 		contacts,
 		reactions,
-		tours: plans.map((plan) => ({
-			...plan,
-			stops: stops.filter((stop) => stop.tour_plan_id === plan.id),
-			revisions: revisions
+		tours: plans.map((plan) => {
+			const current = stops.filter((stop) => stop.tour_plan_id === plan.id);
+			const history = revisions
 				.filter((revision) => revision.tour_plan_id === plan.id)
 				.map((revision) => ({
 					...revision,
 					responses: responses.filter(
 						(response) => response.tour_revision_id === revision.id,
 					),
+				}));
+			const invitations = history.map((item) => ({
+				...item,
+				itinerary: publishedItinerary(item.itinerary),
+				responses: item.responses.map((reply) => ({
+					...reply,
+					response:
+						reply.response === "confirmed"
+							? ("confirmed" as const)
+							: ("needs_reschedule" as const),
 				})),
-		})),
+			}));
+			const published = invitations.find((item) => item.release_id)?.itinerary;
+			const options = itineraryOptions(current, published);
+			return {
+				...plan,
+				stops: current.map(
+					({
+						tour_plan_id,
+						property_id,
+						position,
+						address,
+						planned_start_time,
+						suite_label,
+					}) => ({
+						tour_plan_id,
+						property_id,
+						position,
+						address,
+						planned_start_time,
+						suite_label,
+					}),
+				),
+				revisions: history,
+				planning_options: options,
+				time_zone: published?.time_zone,
+				...clientInvitationStatus(
+					planningFor({ ...plan, stops: current }, options),
+					invitations,
+					contacts,
+				),
+			};
+		}),
 	});
 }
 
@@ -175,6 +222,14 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 		.forUpdate()
 		.executeTakeFirst();
 	if (!plan) return portalNotFound();
+	if (
+		input.data.revision !== undefined &&
+		input.data.revision !== plan.revision
+	)
+		return Response.json(
+			{ error: "version_conflict", current_revision: plan.revision },
+			{ status: 409 },
+		);
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`portal-tour:${id}`}, 0))`.execute(
 		db,
 	);
@@ -182,35 +237,83 @@ async function publishTour(db: Db, request: Request, deal: string, id: string) {
 	const stops = await stopsOnDeal(db, deal)
 		.where("s.tour_plan_id", "=", id)
 		.execute();
+	const {
+		time_zone,
+		planning,
+		broker_confirmations = {},
+		stops: details,
+	} = input.data;
+	const positions = new Map(stops.map((stop) => [String(stop.position), stop]));
 	if (
-		Object.keys(input.data.stops).some(
-			(position) => !stops.some((stop) => String(stop.position) === position),
-		)
+		[
+			...Object.keys(details),
+			...Object.keys(planning?.stops ?? {}),
+			...Object.keys(broker_confirmations),
+		].some((position) => !positions.has(position))
 	)
 		return Response.json({ error: "invalid_request" }, { status: 400 });
-	const itinerary = {
-		date: plan.planned_on,
-		time_zone: input.data.time_zone,
-		stops: stops.map((stop, index) => {
-			const client = input.data.stops[String(stop.position)];
-			return {
-				property_id: stop.property_id,
-				time:
-					stop.planned_start_time ??
-					(index === 0 ? plan.planned_start_time : null),
-				address: stop.address,
-				suite: client?.suite ?? stop.suite_label,
-				note: client?.note || null,
-			};
-		}),
-	};
-	const data = JSON.stringify(itinerary);
 	const latest = await publishedTours(db, deal)
 		.where("v.tour_plan_id", "=", id)
 		.orderBy("v.plan_revision", "desc")
-		.select(sql<boolean>`v.itinerary = ${data}::jsonb`.as("identical"))
 		.executeTakeFirst();
-	if (latest?.identical && latest.release_id)
+	const previous = publishedItinerary(latest?.itinerary);
+	const options = planning ?? itineraryOptions(stops, previous);
+	const planningPlan = planningFor({ ...plan, stops }, options);
+	const feasibility = planTour(planningPlan);
+	const fingerprints = input.data.review_fingerprints;
+	if (
+		fingerprints &&
+		(fingerprints.length !== feasibility.stops.length ||
+			feasibility.stops.some(
+				({ fingerprint }, index) => fingerprint !== fingerprints[index],
+			))
+	)
+		return Response.json(
+			{ error: "version_conflict", current_revision: plan.revision },
+			{ status: 409 },
+		);
+	if (!feasibility.can_finalize)
+		return Response.json(
+			{ error: "tour_infeasible", issues: feasibility.issues },
+			{ status: 409 },
+		);
+	const reviewed = new Map(
+		planningPlan.stops.map((stop) => [String(stop.position), stop]),
+	);
+	if (
+		Object.entries(broker_confirmations).some(([position, confirmations]) => {
+			const stop = reviewed.get(position);
+			return (
+				!stop ||
+				confirmations.some(
+					({ party_id, fingerprint }) =>
+						stopFingerprint(plan, stop) !== fingerprint ||
+						!stop.brokers.some((broker) => broker.party_id === party_id),
+				)
+			);
+		})
+	)
+		return Response.json(
+			{ error: "version_conflict", current_revision: plan.revision },
+			{ status: 409 },
+		);
+	const confirmedBrokers = Object.fromEntries(
+		Object.entries(broker_confirmations).map(([position, confirmations]) => [
+			position,
+			confirmations.map(({ party_id }) => party_id),
+		]),
+	);
+	const data = JSON.stringify(
+		currentItinerary(
+			planningPlan,
+			time_zone,
+			previous,
+			details,
+			confirmedBrokers,
+			options,
+		),
+	);
+	if (latest?.release_id && data === JSON.stringify(previous))
 		return Response.json({
 			tour_revision_id: latest.id,
 			plan_revision: latest.plan_revision,

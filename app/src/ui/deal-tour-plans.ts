@@ -14,6 +14,7 @@ import type {
   TourStopList,
 } from "../../../shared/tours.ts";
 import { centralToday } from "./central-time.ts";
+import { renderTourPlanning, tourPlanning } from "./deal-tours-planning.ts";
 import { bindNoteBullets } from "./note-bullets.ts";
 
 type TourProperty = TourPropertySearch["properties"][number];
@@ -59,7 +60,8 @@ const tour = planReceipt.extend({
   planned_on: z.iso.date(),
   planned_start_time: z.string().nullable().default(null),
   notes: z.string().nullable(),
-  stops: z.array(place.extend({ property_id: z.uuid() })),
+  stops: z.array(place.extend({ property_id: z.uuid(), planned_start_time: z.string().nullable().default(null) })),
+  planning: tourPlanning.optional(),
   completed_activity_id: z.uuid().nullable(),
   cancelled_at: z.string().nullable(),
 }) satisfies z.ZodType<
@@ -109,8 +111,8 @@ const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone:
 
 type Tour = z.infer<typeof tour>;
 type WebsiteProperty = z.infer<typeof websiteProperty>;
-type Editor = { mode: "plan" } | { mode: "edit" | "complete"; saved: Tour };
-type DraftStop = { property: TourPlace; stop: TourStop };
+type Editor = { mode: "plan" } | { mode: "edit"; saved: Tour; order?: number[] } | { mode: "complete"; saved: Tour };
+type DraftStop = { property: TourPlace; stop: TourStop; time?: HTMLInputElement };
 type Read = <T>(schema: z.ZodType<T>, path: string, init?: RequestInit) => Promise<T>;
 const label = ({ name, address }: TourPlace) => (name ? `${name}, ${address}` : address);
 const area = new Intl.NumberFormat("en-US");
@@ -334,7 +336,7 @@ function planForm(
     button.disabled = isSelected(property.id);
     return button;
   }
-  function addStop(property: TourPlace, stop: TourStop) {
+  function addStop(property: TourPlace, stop: TourStop, plannedTime?: string | null) {
     const id = "property_id" in stop ? stop.property_id : undefined;
     if (id && isSelected(id)) return false;
     const row = element("li", label(property));
@@ -359,12 +361,21 @@ function planForm(
     row.append(
       Object.assign(element("div", ...(complete ? [remove] : [up, down, remove])), { className: "deal-tour-actions" }),
     );
-    stops.set(row, { property, stop });
+    if (complete) stops.set(row, { property, stop });
+    else {
+      const time = Object.assign(element("input"), { type: "time", name: "stop-time", value: plannedTime ?? "" });
+      row.append(element("label", "Stop time", time));
+      stops.set(row, { property, stop, time });
+    }
     list.append(row);
     updatePropertyChoices();
     return true;
   }
-  for (const stop of saved?.stops ?? []) addStop(stop, { property_id: stop.property_id });
+  const initialStops = saved?.stops ?? [];
+  const order = editor.mode === "edit" ? editor.order : undefined;
+  for (const stop of order?.map((position) => initialStops[position - 1]) ?? initialStops) {
+    if (stop) addStop(stop, { property_id: stop.property_id }, stop.planned_start_time);
+  }
   function addDraftStop(property: TourPlace, stop: TourStop) {
     if (!addStop(property, stop)) return false;
     dirty();
@@ -486,7 +497,7 @@ function planForm(
         planned_on,
         planned_start_time: start || null,
         notes: notes.trim() ? notes : null,
-        stops: selected,
+        stops: ordered.map(({ stop, time }) => (time?.value ? { ...stop, planned_start_time: time.value } : stop)),
       };
       body =
         editor.mode === "edit"
@@ -575,6 +586,7 @@ function previewButton(content: HTMLElement, read: Read, path: string) {
 function tourRow(
   read: Read,
   path: string,
+  dealId: string,
   heading: string,
   open: (editor: Editor) => void,
   reconcile: (reopen?: string) => void,
@@ -603,7 +615,13 @@ function tourRow(
       list.setAttribute("aria-label", "Tour stops");
       body.replaceChildren(list);
       if (notes) body.append(Object.assign(element("p", notes), { className: "note-original" }));
-      previewButton(body, read, path);
+      if (saved.planning) {
+        body.append(
+          renderTourPlanning({ ...saved, planning: saved.planning }, read, path, dealId, (order) =>
+            open({ mode: "edit", saved, order }),
+          ),
+        );
+      } else previewButton(body, read, path);
       const controls = [
         action("Edit tour", () => open({ mode: "edit", saved })),
         action("Mark done", () => open({ mode: "complete", saved })),
@@ -889,7 +907,7 @@ export function mountDealTourPlans(
       const planned = Object.assign(element("div"), { className: "tour-plan-list" });
       for (const { id, planned_on, planned_start_time } of tours) {
         const title = tourWhen(planned_on, planned_start_time);
-        const row = tourRow(read, `${path}/${id}`, title, open, reconcile);
+        const row = tourRow(read, `${path}/${id}`, options.dealId, title, open, reconcile);
         planned.append(row);
         row.open = id === saved;
       }

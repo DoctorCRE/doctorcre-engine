@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 
-const { db, setup, cleanup, save, request } = doorTest();
+const { db, setup, cleanup, save, request, readerUrl } = doorTest();
 const [joe, dell, deal, otherDeal, planned, cancelled, completed, meeting] =
 	Array.from({ length: 8 }, () => randomUUID());
 const [earlier, earlierMeeting] = [randomUUID(), randomUUID()];
@@ -173,7 +174,7 @@ test("Joe and Dell save, reopen and replay the exact timed print snapshots", asy
 		completed_activity_id: null,
 		cancelled_at: null,
 	};
-	assert.deepEqual(await save(partner, savedPath, {}, "GET"), [
+	assert.partialDeepStrictEqual(await save(partner, savedPath, {}, "GET"), [
 		200,
 		{ ...firstSnapshot, ...detail },
 	]);
@@ -215,7 +216,7 @@ test("Joe and Dell save, reopen and replay the exact timed print snapshots", asy
 		],
 	};
 	assert.deepEqual(edited, secondSnapshot);
-	assert.deepEqual(await save(owner, savedPath, {}, "GET"), [
+	assert.partialDeepStrictEqual(await save(owner, savedPath, {}, "GET"), [
 		200,
 		{ ...secondSnapshot, ...detail },
 	]);
@@ -766,4 +767,48 @@ test("only an explicit drop removes a visited option from the draft, leaving the
 	assert.deepEqual(dropped.reactions, kept.reactions);
 	assert.deepEqual(await read(), [kept]);
 	assert.equal(await statusOf(owner, `${endpoint}?drop=${skippedId}`), 400);
+});
+
+test("route preview uses the existing detail read and leaves human notes and attendance unchanged", async (t) => {
+	const [createdStatus, created] = await save(owner, otherPath, {
+		...draft(),
+		notes: "Private example notes",
+		stops: [
+			{ property_id: property, planned_start_time: "09:00" },
+			{ address: "302 Fictional Avenue", planned_start_time: "09:45" },
+		],
+	});
+	assert.equal(createdStatus, 201);
+	const query = new URLSearchParams({
+		planning: JSON.stringify({ stops: { 2: { travel_minutes: 10 } } }),
+	});
+	const {
+		result: [status, detail],
+		calls,
+	} = await countDriverCalls(t, readerUrl, () =>
+		save(partner, `${otherPath}/${created.id}?${query}`, {}, "GET"),
+	);
+	assert.equal(status, 200);
+	const reference = await countDriverCalls(t, readerUrl, () =>
+		save(partner, `${otherPath}/${created.id}/stop-list`, {}, "GET"),
+	);
+	assert.equal(reference.result[0], 200);
+	assert.equal(calls, reference.calls);
+	assert.equal(calls, 6);
+	assert.partialDeepStrictEqual(detail, {
+		completed_activity_id: null,
+		notes: "Private example notes",
+		planning: {
+			can_finalize: false,
+			issues: [{ kind: "travel", from: 1, to: 2 }],
+		},
+	});
+	assert.deepEqual(
+		(await db.query("select notes from tour_plan where id = $1", [created.id]))
+			.rows,
+		[{ notes: "Private example notes" }],
+	);
+	const [, listing] = await save(owner, otherPath, {}, "GET");
+	assert.ok(Array.isArray(listing.past_tours));
+	assert.ok(listing.past_tours.every((tour) => tour.id !== created.id));
 });
