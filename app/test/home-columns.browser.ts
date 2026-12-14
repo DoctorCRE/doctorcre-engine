@@ -27,6 +27,53 @@ const step = card(12, "Send the revised floor plan");
 const email = reply(13, "File the confirmation email");
 const home = { ...dashboard, reminders: group([overdue, step]), inbox: group([email]), waiting: group([]) };
 
+test("Read-only Home stays open when today's outreach is unprepared", async (t) => {
+  const api = "/api/engine/lead-management/outreach/daily-batch";
+  const loaded = Promise.withResolvers<void>();
+  const unprepared = {
+    schema_version: "lead-daily-outreach.v1",
+    date: today,
+    state: "unprepared",
+    preview_fingerprint: null,
+    approved: 0,
+    drafts: [],
+  };
+  let reads = 0;
+  let prepares = 0;
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    async configure(page) {
+      await page.route("**/auth/session", (route) =>
+        route.fulfill({
+          headers: { "x-doctorcre-partner-sign-in": "engine" },
+          json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: true },
+        }),
+      );
+      await page.route(`**${api}`, async (route) => {
+        reads++;
+        await loaded.promise;
+        await route.fulfill({ json: unprepared });
+      });
+      await page.route(`**${api}/prepare`, (route) => {
+        prepares++;
+        return route.fulfill({ status: 403, json: { error: "read_only_session" } });
+      });
+    },
+  });
+
+  const ended = page.waitForURL((url) => url.pathname === "/public-shell/session-ended.html");
+  loaded.resolve();
+  await Promise.race([
+    ended,
+    expect.poll(async () => {
+      await page.getByRole("button", { name: "Refresh Home" }).click();
+      return reads;
+    }).toBeGreaterThan(1),
+  ]);
+  assert.deepEqual({ path: new URL(page.url()).pathname, prepares }, { path: "/", prepares: 0 });
+  await expect(page.getByRole("heading", { name: "Your Moves" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Today’s outreach" })).toHaveCount(0);
+});
+
 function phoneLayout(page: Page) {
   return page.evaluate(() => {
     const next = document.querySelector(".home-next-meeting");
