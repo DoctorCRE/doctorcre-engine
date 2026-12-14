@@ -21,7 +21,7 @@ const hook = registerHooks({
   },
 });
 const { askResultUrl, parseEngineDashboardCard } = await import("./inbox.tsx");
-const { moveGroups, paneHeader, queueMoves } = await import("./move-queue.ts");
+const { leadMove, moveGroups, paneHeader, queueMoves } = await import("./move-queue.ts");
 const { dashboardCards } = await import("./sections.tsx");
 const { OutreachDraft } = await import("./outreach-draft.tsx");
 test.after(() => hook.deregister());
@@ -187,6 +187,79 @@ test("Overdue confirmed dates join Overdue with their days late", () => {
       ["date:soon", "This week", "Tue", "warn"],
     ],
   );
+});
+
+test("The lead comes from the earliest actionable group and favors the most days late", () => {
+  const lessLate = step(25, { due_on: "2026-12-12", days_late: 1, estimated_fee: 90_000 });
+  const mostLate = step(26, { due_on: "2026-12-08", days_late: 5 });
+  const feed = queueMoves(
+    { reminders: [lessLate, mostLate, step(27, { estimated_fee: 100_000 })], inbox: [], waiting: [] },
+    [{ id: "late", dealId: deal.id, dealName: deal.name, kind: "Option notice", day: "2026-12-10" }],
+    [],
+    [],
+    today,
+    "Dell",
+  );
+  const order = feed.map(({ id }) => id);
+  assert.deepEqual(leadMove(feed, today), {
+    move: feed.find(({ id }) => id === mostLate.card_id),
+    reason: { kind: "overdue", days: 5 },
+  });
+  assert.deepEqual(
+    feed.map(({ id }) => id),
+    order,
+  );
+
+  const date = leadMove(
+    feed.filter(({ id }) => id !== mostLate.card_id),
+    today,
+  );
+  assert.equal(date?.move.id, "date:late");
+  assert.deepEqual(date?.reason, { kind: "overdue", days: 3 });
+});
+
+test("The nearest Central meeting prep today takes priority over a later prep, a date, and a fee", () => {
+  const noon = { ...meetingPrep, meeting_id: "noon", day_label: "Today", start_at: "2026-12-13T18:00:00Z" };
+  const earlier = { ...noon, meeting_id: "morning", start_at: "2026-12-13T16:30:00Z" };
+  const priorDay = { ...noon, meeting_id: "yesterday", start_at: "2026-12-13T04:00:00Z" };
+  const feed = queueMoves(
+    { reminders: [step(28, { estimated_fee: 100_000 })], inbox: [], waiting: [] },
+    [{ id: "today", dealId: deal.id, dealName: deal.name, kind: "Option notice", day: today }],
+    [],
+    [],
+    today,
+    "Dell",
+    [noon, earlier, priorDay],
+  );
+  const lead = leadMove(feed, today);
+  assert.equal(lead?.move.id, `prep:morning:${earlier.deal_id}`);
+  assert.deepEqual(lead?.reason, { kind: "prep", start: earlier.start_at });
+  const dated = leadMove(
+    feed.filter(({ kind }) => kind !== "prep"),
+    today,
+  );
+  assert.equal(dated?.move.id, "date:today");
+  assert.deepEqual(dated?.reason, { kind: "date" });
+});
+
+test("The lead skips work in motion and chooses fees within its group before falling back to queue order", () => {
+  const first = step(29, { estimated_fee: null });
+  const smaller = step(30, { estimated_fee: 18_400 });
+  const larger = step(31, { estimated_fee: 54_200 });
+  const tied = step(32, { estimated_fee: 54_200 });
+  const later = step(33, { due_on: "2026-12-14", estimated_fee: 90_000 });
+  const sending = step(34, { tile: "waiting", section: "working", estimated_fee: 62_400 });
+  const feeFeed = moves({ reminders: [first, smaller, larger, tied, later], waiting: [sending] });
+  const lead = leadMove(feeFeed, today);
+  assert.equal(lead?.move.id, larger.card_id);
+  assert.deepEqual(lead?.reason, { kind: "fee" });
+
+  const noFee = moves({ reminders: [first, step(35)], waiting: [sending] });
+  assert.deepEqual(leadMove(noFee, today), { move: noFee[0], reason: { kind: "queue" } });
+  const nextGroup = leadMove(moves({ reminders: [later], waiting: [sending] }), today);
+  assert.equal(nextGroup?.move.id, later.card_id);
+  assert.equal(leadMove(moves({ waiting: [sending] }), today), null);
+  assert.equal(leadMove([], today), null);
 });
 
 test("A contact pane's header names the record the row title describes", () => {

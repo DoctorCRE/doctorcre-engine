@@ -295,3 +295,64 @@ export function queueMoves(
 export function moveMatches(move: QueueMove, filter: MoveFilter) {
   return filter === "all" || move.filter === filter;
 }
+
+export function moveDealFee(move: QueueMove): { dealId: string; estimatedFee: number } | null {
+  if (move.kind === "prep" && move.prep.estimated_fee != null)
+    return { dealId: move.prep.deal_id, estimatedFee: move.prep.estimated_fee };
+  if (move.kind !== "item" || move.item.estimated_fee == null) return null;
+  const dealId = move.item.deal_id ?? move.item.display_deal?.id;
+  return dealId ? { dealId, estimatedFee: move.item.estimated_fee } : null;
+}
+
+export type LeadMove = {
+  move: QueueMove;
+  reason:
+    | { kind: "overdue"; days: number }
+    | { kind: "prep"; start: string }
+    | { kind: "date" }
+    | { kind: "fee" }
+    | { kind: "queue" };
+};
+
+function moveDaysLate(move: QueueMove, today: string) {
+  if (move.group !== "Overdue") return 0;
+  if (move.kind === "date") return lateDays(move.date.day, today);
+  return move.kind === "item" ? (move.item.days_late ?? 0) : 0;
+}
+
+function leadCandidate(move: QueueMove, today: string) {
+  const prep = move.kind === "prep" && centralToday(new Date(move.prep.start_at)) === today ? move.prep.start_at : null;
+  const date = move.kind === "date" && move.date.day === today;
+  return {
+    move,
+    group: moveGroups.indexOf(move.group),
+    days: moveDaysLate(move, today),
+    // Confirmed dates only carry a day, so a prep with a start time takes precedence.
+    timeRank: prep ? 0 : date ? 1 : 2,
+    start: prep ? Date.parse(prep) : 0,
+    fee: moveDealFee(move)?.estimatedFee ?? null,
+    prep,
+    date,
+  };
+}
+
+export function leadMove(moves: readonly QueueMove[], today: string): LeadMove | null {
+  const ranked = moves
+    .filter((move) => move.kind !== "item" || tileOf(move.item) !== "waiting")
+    .map((move) => leadCandidate(move, today));
+  const lead = ranked.sort(
+    (a, b) =>
+      a.group - b.group ||
+      b.days - a.days ||
+      a.timeRank - b.timeRank ||
+      a.start - b.start ||
+      Number(a.fee === null) - Number(b.fee === null) ||
+      (b.fee ?? 0) - (a.fee ?? 0),
+  )[0];
+  if (!lead) return null;
+  const { move, days, prep, date, fee } = lead;
+  if (days > 0) return { move, reason: { kind: "overdue", days } };
+  if (prep) return { move, reason: { kind: "prep", start: prep } };
+  if (date) return { move, reason: { kind: "date" } };
+  return { move, reason: { kind: fee === null ? "queue" : "fee" } };
+}
