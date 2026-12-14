@@ -333,6 +333,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   .knowledge-group.knowledge-due { padding-block-start: var(--space-4); }
   .knowledge-tile { min-block-size: 104px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-3); }
   .knowledge-review[data-open] .knowledge-tile { padding-inline: 10px; }
+  .knowledge-review[data-open] .knowledge-tile-parts { -webkit-line-clamp: 1; max-block-size: var(--line-height-small); }
   .knowledge-tile-meta { gap: var(--space-1); }
 }
 
