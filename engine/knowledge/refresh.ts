@@ -10,9 +10,16 @@ import type {
 	KnowledgeRevisionKey,
 	KnowledgeSource,
 } from "../../shared/knowledge.ts";
-import { answerNextRead, checkFields, refuse } from "../answer.ts";
+import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
+import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import type { DatabaseEnv } from "../reader.ts";
+import { isUuid } from "../request-shape.ts";
+import {
+	importManifest,
+	knowledgeManifest,
+	rehearseManifest,
+} from "./manifest.ts";
 import {
 	type Categorized,
 	knowledgeCategoryOf,
@@ -213,11 +220,40 @@ async function readKnowledgeRefresh(
 	};
 }
 
-export const knowledgeRefresh = new Hono<DatabaseEnv>().get(
-	"/knowledge/refresh",
-	async (c) => {
+const invalidManifest = new Refusal(400, "invalid_field_value", {
+	fields: ["manifest"],
+});
+
+export const knowledgeRefresh = new Hono<DatabaseEnv & NextSaveEnv>()
+	.get("/knowledge/refresh", async (c) => {
 		const invalid = checkFields(new URL(c.req.url).searchParams, []);
 		if (invalid) return refuse(c, invalid);
 		return answerNextRead(c, "read-knowledge", readKnowledgeRefresh);
-	},
-);
+	})
+	.post("/knowledge/manifest/rehearsal", async (c) => {
+		const manifest = knowledgeManifest.safeParse(
+			await c.req.json().catch(() => undefined),
+		);
+		if (!manifest.success) return refuse(c, invalidManifest);
+		return answerNextRead(c, "read-knowledge", (db) =>
+			rehearseManifest(db, manifest.data),
+		);
+	})
+	.post("/knowledge/manifest/drafts", (c) =>
+		answerNextSave(
+			c,
+			"import-knowledge-manifest",
+			({ idempotency_key, manifest }) => {
+				const parsed = knowledgeManifest.safeParse(manifest);
+				return typeof idempotency_key === "string" &&
+					isUuid(idempotency_key) &&
+					parsed.success
+					? { idempotency_key, manifest: parsed.data }
+					: invalidManifest;
+			},
+			(tx, { manifest }) => importManifest(tx, manifest),
+			201,
+			undefined,
+			{ partnerReceipt: true },
+		),
+	);

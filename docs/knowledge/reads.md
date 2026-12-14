@@ -76,6 +76,15 @@ Either partner can edit a shared item. The edit replaces the revision content an
 
 Drafts and proposals stay in review until an approval takes effect. The decision door still handles submission and approval.
 
+## Check a source manifest
+
+| Door                                 | Request and answer                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /knowledge/manifest/rehearsal` | Send a [manifest](../../shared/knowledge-manifest.ts) dated `manifest_on`. Writes nothing. Each file comes back `unchanged`, `new`, `changed` (with `prior_fingerprints`), or `blocked`. New and changed units carry their kind, notes and `conflicts`: live shared rules on the same topic and scope or named in `supersedes_item_ids`. |
+| `POST /knowledge/manifest/drafts`    | Send `idempotency_key` and `manifest`. Saves each unit of a new or changed file as a shared draft and returns the same answer with `committed: true` and each unit's `draft`. Returns HTTP 201. Approval stays an exact revision decision.                                                                                               |
+
+An unchanged fingerprint is skipped, so a replay adds no drafts. A blocked file carries only its reason and stays unresolved until a later manifest lists it as obtained. A lesson is reference material, a preference becomes a rubric, and a rule becomes a procedure or a scoped company rule. Each draft cites the unit's sources and the exact file version as `<locator> sha256:<fingerprint>`.
+
 ## Ask Doc or suggest the next to-do
 
 Doc reads business playbooks and guidance only through the engine's claim-scoped `read_playbook` and `read_guidance` tools. The Doc role and engine code keep the access, tool, and confirmation rules. The engine checkout holds the drawing and tests. The approved typed rows supply the playbooks used at runtime. [Doc harness drawing](https://github.com/DoctorCRE/doctorcre-engine/pull/1514)

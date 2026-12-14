@@ -84,6 +84,19 @@ const exampleTodoHistory = [
   { todo_key: 'example_space_estimate', action: 'reopened', actor: 'dell', changed_at: '2026-11-21T03:30:00Z', reason: null },
   { todo_key: 'example_space_estimate', action: 'completed', actor: 'dell', changed_at: '2026-11-20T03:30:00Z', reason: null },
 ];
+const manifestKinds = { lesson: () => 'lesson', preference: () => 'rubric', rule: (unit) => unit === 'procedure' ? 'procedure' : 'company_rule' };
+const usedFingerprints = new Set();
+function manifestPlan(manifest, commit) {
+  const files = manifest.files.map((file) => {
+    if (file.access === 'blocked') return { locator: file.locator, outcome: 'blocked', reason: file.reason, units: [] };
+    const unchanged = usedFingerprints.has(file.fingerprint);
+    if (commit) usedFingerprints.add(file.fingerprint);
+    return { locator: file.locator, outcome: unchanged ? 'unchanged' : 'new', fingerprint: file.fingerprint, prior_fingerprints: [],
+      units: unchanged ? [] : file.units.map((unit) => ({ ...unit, kind: manifestKinds[unit.lesson_class](unit.unit), notes: '',
+        conflicts: [], draft: commit ? { item_id: uuidv4(), version: 1 } : null })) };
+  });
+  return structuredClone({ manifest_on: manifest.manifest_on, committed: commit, files });
+}
 const exampleKnowledgeKey = 'doctorcre.fixture.knowledge';
 const fixtureConflict = () => Object.assign(new Error('Version conflict'), { status: 409 });
 function fixtureKnowledge(actor) {
@@ -269,6 +282,8 @@ function fixtureKnowledge(actor) {
         ],
       };
     },
+    async rehearseKnowledgeManifest(manifest) { return manifestPlan(manifest, false); },
+    async importKnowledgeManifest(manifest) { return manifestPlan(manifest, true); },
     async getStaleKnowledge() {
       return { revisions: structuredClone(revisions.filter((row) => visible(row) && row.current && row.stale_reasons.length)), town_confirmations: [structuredClone(exampleTown.knowledge_review)] };
     },

@@ -1531,3 +1531,154 @@ test("clicking a visible row preserves scroll while an off-screen deep link snap
   assert.ok(snap.currentTop >= snap.stickyBottom && snap.currentBottom <= snap.scrollerBottom);
   assert.ok(Math.abs(snap.firstVisibleOffset) <= 1.5, `expected whole-row snap, got ${snap.firstVisibleOffset}px`);
 });
+
+const sourceManifest = {
+  manifest_on: "2026-12-14",
+  files: [
+    { locator: "Example seminar.m4a", access: "obtained", fingerprint: "e".repeat(64), units: [] },
+    { locator: "Example workshop.pdf", access: "blocked", reason: "Example: access not granted" },
+  ],
+};
+const rehearsedUnit = (child_key: string, lesson_class: "lesson" | "preference" | "rule", draft: boolean) => ({
+  child_key,
+  lesson_class,
+  unit: lesson_class === "rule" ? "procedure" : "recording",
+  title: `Example ${child_key}`,
+  topic: "lease_terms",
+  actions: ["Example first step", "Example second step"],
+  applies_to: { deal_kind: "lease", practice_type: null, phase: "negotiation" },
+  timing: lesson_class === "rule" ? "Example: before the counter" : null,
+  exceptions: lesson_class === "rule" ? ["Example: renewals"] : [],
+  citations: [{ locator: `Example seminar at 12:0${child_key.length % 10}`, observed_on: "2026-12-01" }],
+  supersedes_item_ids: [],
+  kind: { lesson: "lesson", preference: "rubric", rule: "procedure" }[lesson_class],
+  notes: "",
+  conflicts:
+    lesson_class === "lesson"
+      ? []
+      : [{ item_id: clientId(981), version: 3, title: "Example local counter rule", kind: "company_rule" }],
+  draft: draft ? { item_id: clientId(lesson_class === "rule" ? 982 : 983), version: 1 } : null,
+});
+const sourceRehearsal = (committed: boolean) => ({
+  manifest_on: "2026-12-14",
+  committed,
+  files: [
+    {
+      locator: "Example seminar.m4a",
+      outcome: "new",
+      fingerprint: "e".repeat(64),
+      prior_fingerprints: [],
+      units: [
+        rehearsedUnit("counter_rule", "rule", committed),
+        rehearsedUnit("counter_preference", "preference", committed),
+        rehearsedUnit("counter_lesson", "lesson", committed),
+      ],
+    },
+    {
+      locator: "Example call.m4a",
+      outcome: "unchanged",
+      fingerprint: "a".repeat(64),
+      prior_fingerprints: [],
+      units: [],
+    },
+    { locator: "Example workshop.pdf", outcome: "blocked", reason: "Example: access not granted", units: [] },
+  ],
+});
+
+for (const width of [320, 390, 1280]) {
+  test(`source changes rehearse a manifest, show conflicts and save drafts only at ${width}px`, async (t) => {
+    const { page, origin } = await openApp(t, "light", width, width < 800);
+    const saved: unknown[] = [];
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+    );
+    await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) => route.fulfill({ json: { revisions: [] } }));
+    await page.route("**/api/engine/knowledge/coverage", (route) => route.fulfill({ json: {} }));
+    await page.route("**/api/engine/knowledge/manifest/rehearsal", (route) => {
+      assert.deepEqual(route.request().postDataJSON(), sourceManifest);
+      return route.fulfill({ json: sourceRehearsal(false) });
+    });
+    await page.route("**/api/engine/knowledge/manifest/drafts", (route) => {
+      saved.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: sourceRehearsal(true) });
+    });
+    await page.goto(`${origin}/knowledge?mode=live`);
+    await page.getByRole("button", { name: "Coverage", exact: true }).click();
+    await page.getByRole("button", { name: "Source changes", exact: true }).click();
+    const area = page.getByRole("region", { name: "Source changes", exact: true });
+    await area.locator("input[type=file]").setInputFiles({
+      name: "manifest.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(sourceManifest)),
+    });
+    await area
+      .getByRole("heading", {
+        name: "Manifest dated Dec 14, 2026 · 1 new · 0 changed · 1 unchanged and skipped · 1 unresolved",
+      })
+      .waitFor();
+    await expect(area.getByText("Blocked until obtained legitimately", { exact: true })).toBeVisible();
+    await expect(area.getByText("Example call.m4a")).toHaveCount(0);
+    await expect(area.getByText("Rule · from a procedure", { exact: true })).toBeVisible();
+    await expect(area.getByText("Preference · from a recording", { exact: true })).toBeVisible();
+    await expect(area.getByText("Lesson · from a recording", { exact: true })).toBeVisible();
+    await expect(area.getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveCount(2);
+    await expect(area.getByText("Except: Example: renewals", { exact: true })).toBeVisible();
+    await expect(area.getByText("Applies to: Lease · Negotiation", { exact: true }).first()).toBeVisible();
+    const conflicts = area.getByRole("link", { name: "Example local counter rule · version 3" });
+    await expect(conflicts).toHaveCount(2);
+    await expect(conflicts.first()).toHaveAttribute("href", `/knowledge?item=${clientId(981)}&version=3`);
+    const save = area.getByRole("button", { name: "Save new advice as drafts" });
+    await animationsSettled(page);
+    if (width < 800)
+      for (const control of [save, area.getByRole("button", { name: "Check a manifest" }), conflicts.first()])
+        assert.ok((await control.evaluate((node) => node.getBoundingClientRect().height)) >= 44);
+    assert.ok(await page.locator("body").evaluate((node) => node.scrollWidth <= innerWidth));
+    await save.click();
+    await area
+      .getByText("Saved 3 drafts. Nothing changes until a partner approves each exact version.", { exact: true })
+      .waitFor();
+    assert.equal(saved.length, 1);
+    assert.partialDeepStrictEqual(saved[0], { manifest: sourceManifest });
+    await expect(save).toHaveCount(0);
+    if (process.env.KNOWLEDGE_SHOTS)
+      await page.screenshot({ path: `${process.env.KNOWLEDGE_SHOTS}/sources-${width}.png`, fullPage: true });
+    await expect(area.getByRole("link", { name: "Review draft version 1" }).first()).toHaveAttribute(
+      "href",
+      `/knowledge?item=${clientId(982)}&version=1`,
+    );
+  });
+}
+
+test("a replacement manifest that fails its check leaves nothing from the previous file to save", async (t) => {
+  const { page, origin } = await openApp(t, "light", 1280, false);
+  const saved: unknown[] = [];
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) => route.fulfill({ json: { revisions: [] } }));
+  await page.route("**/api/engine/knowledge/coverage", (route) => route.fulfill({ json: {} }));
+  await page.route("**/api/engine/knowledge/manifest/rehearsal", (route) =>
+    route.fulfill({ json: sourceRehearsal(false) }),
+  );
+  await page.route("**/api/engine/knowledge/manifest/drafts", (route) => {
+    saved.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: sourceRehearsal(true) });
+  });
+  await page.goto(`${origin}/knowledge?mode=live`);
+  await page.getByRole("button", { name: "Coverage", exact: true }).click();
+  await page.getByRole("button", { name: "Source changes", exact: true }).click();
+  const area = page.getByRole("region", { name: "Source changes", exact: true });
+  const picker = area.locator("input[type=file]");
+  await picker.setInputFiles({
+    name: "first.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(sourceManifest)),
+  });
+  const save = area.getByRole("button", { name: "Save new advice as drafts" });
+  await save.waitFor();
+  await picker.setInputFiles({ name: "second.json", mimeType: "application/json", buffer: Buffer.from("{ not json") });
+  await area.getByText("This file is not a JSON manifest.", { exact: true }).waitFor();
+  await expect(save).toHaveCount(0);
+  await expect(area.getByRole("heading", { name: /^Manifest dated/ })).toHaveCount(0);
+  assert.deepEqual(saved, []);
+});

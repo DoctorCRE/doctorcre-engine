@@ -12,6 +12,10 @@ Choose Coverage in Revisions to see what the partners can use today. The partner
 
 Each live workflow shows its version, all steps including scoped additions, and advisory gates. Expand a gap to see steps without instructions or with missing or retired template links. Email gaps include missing triggers, variants, subjects and bodies. Document counts cover active template records. Opening a document still checks the file.
 
+## Source changes
+
+In Coverage, choose Source changes to check a dated manifest of authorized training and source files. The check writes nothing. It counts new, changed, unchanged and unresolved files and lists each new or changed file's lessons, preferences and rules with their actions, applicability, timing, exceptions and sources. A blocked file stays unresolved until a later manifest lists it as obtained. A conflict with a live approved rule links to that exact version. Save new advice as drafts creates drafts only, each with a link to review that exact draft. Nothing changes until a partner approves it.
+
 ## Deal workflow playbook
 
 Use current shared approved steps and advisories to explain the expected work and evidence. Show the baseline before the first approved revision for a branch. A phase gate advises the partner, who can proceed with a reason while proof is open. After close is follow-up work outside the deal phases. [Deal playbook on a live deal](deals.md#deal-workflow-playbook)
