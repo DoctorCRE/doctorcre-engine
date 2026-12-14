@@ -349,7 +349,7 @@
   text-align: start;
 }
 #networkReferrals .rel-row.v2-row:not(.rel-intro) {
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) 7.5rem 11.5rem 6.5rem;
 }
 .rel-row .v2-row-title { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
 .rel-row.is-selected { background-color: var(--selected); color: var(--fg-1); }
