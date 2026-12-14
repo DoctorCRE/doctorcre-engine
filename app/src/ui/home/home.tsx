@@ -55,6 +55,7 @@ import {
   hasEngineReview,
   openStepRefusal,
 } from "./engine-review.ts";
+import { type HomeView, readHomeView, saveHomeView } from "./home-view.ts";
 import {
   type Action,
   askRecordUrl,
@@ -114,7 +115,7 @@ import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
 import { TerritoryRadarHomeCard } from "./territory-radar-card.tsx";
-import { DayRail, homeToursQueryKey, NextMeeting, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
+import { DayRibbon, homeToursQueryKey, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean };
@@ -703,6 +704,50 @@ function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   return true;
 }
 
+function HomeViewSwitch({
+  view,
+  locked,
+  choose,
+}: {
+  view: HomeView;
+  locked: boolean;
+  choose: (view: HomeView) => void;
+}) {
+  const [slot, setSlot] = useState<Element | null>(null);
+  useLayoutEffect(() => {
+    setSlot(document.querySelector("#appTopbar .home-topbar-slot"));
+  }, []);
+  if (!slot) return null;
+  return createPortal(
+    <fieldset
+      className="v2-segmented home-view-switch"
+      aria-label="Home view"
+      onKeyDown={(event) => {
+        if (locked || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        const next = event.key === "ArrowLeft" ? "desk" : "memo";
+        event.preventDefault();
+        choose(next);
+        event.currentTarget.querySelector<HTMLButtonElement>(`button[value="${next}"]`)?.focus();
+      }}
+    >
+      {(["desk", "memo"] as const).map((option) => (
+        <button
+          key={option}
+          className="v2-segment"
+          type="button"
+          value={option}
+          aria-pressed={view === option}
+          disabled={locked}
+          onClick={() => choose(option)}
+        >
+          {option === "desk" ? "Desk" : "Memo"}
+        </button>
+      ))}
+    </fieldset>,
+    slot,
+  );
+}
+
 function Inbox({
   client,
   docLinkRequest,
@@ -719,7 +764,7 @@ function Inbox({
   const [moveId, setMoveId] = useState<string | null>(null);
   const [phone, setPhone] = useState(() => matchMedia(TOUCH_LAYOUT).matches);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [view, setView] = useState<HomeView>(() => (redesigned ? readHomeView() : "desk"));
   const sheetOpener = useRef<HTMLElement | null>(null);
   const focusDetails = useRef(false);
   useEffect(() => {
@@ -727,7 +772,6 @@ function Inbox({
     const update = () => {
       setPhone(layout.matches);
       setSheetOpen(false);
-      setScheduleOpen(false);
     };
     layout.addEventListener("change", update);
     return () => layout.removeEventListener("change", update);
@@ -781,7 +825,7 @@ function Inbox({
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const deals = useHomeDeals(redesigned);
   const comingUpDates = useComingUpDates(redesigned, meetingDay, actor);
-  // The rail follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
+  // The ribbon follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
   const agenda = meetings.data?.agenda;
   const scheduleDay = agenda?.day === "tomorrow" ? agenda.date : meetingDay;
   const scheduleTomorrow = scheduleDay !== meetingDay;
@@ -2347,9 +2391,6 @@ function Inbox({
         <div className="home-surface">
           <HomeActions
             today={meetingDay}
-            tomorrow={scheduleTomorrow}
-            expanded={scheduleOpen}
-            toggleSchedule={() => setScheduleOpen(!scheduleOpen)}
             updatedAt={query.dataUpdatedAt}
             refreshing={query.isFetching}
             refresh={() => {
@@ -2358,6 +2399,15 @@ function Inbox({
               void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
+            }}
+          />
+          <HomeViewSwitch
+            view={view}
+            locked={openingLocked}
+            choose={(next) => {
+              if (openingLocked || next === view) return;
+              setView(next);
+              saveHomeView(next);
             }}
           />
           {coverPartner && <CoverMenuItem partner={partner} disabled={openingLocked} cover={coverPartner} />}
@@ -2462,14 +2512,21 @@ function Inbox({
       )}
       {redesigned && (
         <div className="home-workspace">
-          <NextMeeting
+          <DayRibbon
             rows={scheduleModalRows}
             today={scheduleDay}
             tomorrow={scheduleTomorrow}
-            className="home-next home-next-meeting"
-            unavailable={meetings.isError}
+            tours={todayTours.data ?? []}
             pending={meetings.isPending || todayTours.isPending}
-          />
+            failed={meetings.isError}
+            toursError={todayTours.isError}
+          >
+            {docLinkRequest && (
+              <section className="home-ribbon-watch" aria-label="Doc watch">
+                <DocWatches request={docLinkRequest} home scope={watchScope(chosenMove)} />
+              </section>
+            )}
+          </DayRibbon>
           <section className="home-queue" aria-label="Your Moves">
             <header className="home-band">
               <h2 tabIndex={-1}>Your Moves</h2>
@@ -2506,7 +2563,6 @@ function Inbox({
               </fieldset>
             </header>
             <div className="home-move-list">
-              {docLinkRequest && <DocWatches request={docLinkRequest} home scope={watchScope(chosenMove)} />}
               {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
                 <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                   Inquiries awaiting a response ({query.data.inquiry_count})
@@ -2547,46 +2603,25 @@ function Inbox({
                   {label} unavailable.
                 </p>
               ))}
-              {!visibleMoves.length && phone && queueKnown && <p className="home-read-message">{emptyText}</p>}
+              {!visibleMoves.length && queueKnown && <p className="home-read-message">{emptyText}</p>}
+            </div>
+            <div className="home-board-figures">
+              <DealBoardSnapshot
+                data={deals.data}
+                unavailable={deals.isError}
+                isPending={deals.isPending}
+                partner={actor ?? null}
+                controller={recordPanel}
+                panelRef={recordDialog}
+                readItem={readHomeEvidence}
+              />
+              <LeadBoardSnapshot enabled={redesigned} />
+              <TerritoryRadarHomeCard enabled={redesigned} />
             </div>
           </section>
           <section className="home-focus" aria-label="Selected move">
-            {chosenMove && paneShown ? (
-              renderMoveFocus(chosenMove)
-            ) : (
-              <div className="home-focus-empty">
-                <div className="home-band" />
-                {!phone && !visibleMoves.length && queueKnown && (
-                  <>
-                    <p>{emptyText}</p>
-                    <NextMeeting rows={scheduleModalRows} today={scheduleDay} tomorrow={scheduleTomorrow} />
-                  </>
-                )}
-              </div>
-            )}
+            {chosenMove && paneShown && renderMoveFocus(chosenMove)}
           </section>
-          <DayRail
-            rows={scheduleModalRows}
-            today={scheduleDay}
-            tomorrow={scheduleTomorrow}
-            tours={todayTours.data ?? []}
-            pending={meetings.isPending || todayTours.isPending}
-            failed={meetings.isError}
-            toursError={todayTours.isError}
-            expanded={scheduleOpen}
-          >
-            <DealBoardSnapshot
-              data={deals.data}
-              unavailable={deals.isError}
-              isPending={deals.isPending}
-              partner={actor ?? null}
-              controller={recordPanel}
-              panelRef={recordDialog}
-              readItem={readHomeEvidence}
-            />
-            <LeadBoardSnapshot enabled={redesigned} />
-            <TerritoryRadarHomeCard enabled={redesigned} />
-          </DayRail>
         </div>
       )}
       {redesigned && <dialog id="homeDealRecord" ref={recordDialog} className="shared-record-panel home-deal-record" />}

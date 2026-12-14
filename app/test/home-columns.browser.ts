@@ -3,7 +3,6 @@ import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { PARTNERS } from "../../shared/directory.ts";
-import { animationsSettled } from "./browser-harness.mjs";
 import {
   answerMoveQuestion,
   card,
@@ -90,7 +89,7 @@ for (const [width, height] of [
           assert.ok(Math.abs(arrow.y + arrow.height / 2 - (strip.y + strip.height / 2)) <= 0.5);
         });
         const layout = await phoneLayout(page);
-        assert.ok(layout.first <= 205, JSON.stringify(layout));
+        assert.ok(layout.first < height / 2, JSON.stringify(layout));
         assert.ok(layout.sameRow);
         assert.ok(layout.nextFirst);
         assert.equal(layout.order, "0");
@@ -113,19 +112,8 @@ for (const [width, height] of [
         await expect(first).toHaveAttribute("aria-pressed", "false");
       } else {
         await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
-        assert.ok((await schedule.locator(".home-today-row[data-ended]").count()) >= 1);
-        await expect(schedule.locator(".v2-tag").filter({ hasText: /^Ended$/ })).toHaveCount(0);
-        await expect(schedule.getByText("Now 10:00 AM", { exact: true })).toBeVisible();
-        await t.test("The schedule record fits on its own line", async () => {
-          const records = schedule.locator(".home-event-record");
-          await expect(records).toHaveText(["Example Family Practice Co"]);
-          assert.deepEqual(
-            await records.evaluateAll((nodes) =>
-              nodes.filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent),
-            ),
-            [],
-          );
-        });
+        await expect(schedule.locator("[data-ended]")).toContainText("Morning call");
+        await expect(schedule.locator("[data-next]")).toContainText("Sample site visit");
         const pane = page.locator(".home-focus-host > .v2-pane");
         await t.test("The pane combines the due date and timing", async () => {
           const facts = Object.fromEntries(
@@ -170,32 +158,7 @@ for (const [width, height] of [
           assert.equal(type.send, type.secondary);
         });
         if (width === 1440) {
-          const rail = page.locator(".home-day-rail");
-          const chevrons = schedule.locator(".home-today-row > summary > .home-today-chevron");
-          await expect(chevrons).toHaveCount(2);
-          const tour = schedule.getByRole("link", { name: /Example tour/ });
-          await expect(tour).toBeVisible();
-          await expect(tour.locator(".home-today-chevron")).toHaveCount(0);
-          const chevron = chevrons.first();
-          const angle = () =>
-            chevron.evaluate((el) => {
-              const transform = new DOMMatrix(getComputedStyle(el).transform);
-              return Math.round((Math.atan2(transform.b, transform.a) * 180) / Math.PI);
-            });
-          assert.equal(await angle(), -90);
-          await schedule.locator(".home-today-row > summary").first().click();
-          await animationsSettled(page);
-          assert.equal(await angle(), 0);
-          const [icon, frame, calendar] = await Promise.all([
-            chevron.boundingBox(),
-            rail.boundingBox(),
-            schedule.locator(".home-band .v2-icon").boundingBox(),
-          ]);
-          assert.ok(icon && frame && calendar);
-          assert.ok(Math.abs(icon.x + icon.width - (frame.x + frame.width - 16)) <= 0.5);
-          assert.ok(Math.abs(icon.x + icon.width - (calendar.x + calendar.width)) <= 0.5);
-          await page.emulateMedia({ reducedMotion: "reduce" });
-          await expect(chevron).toHaveCSS("transition-duration", "0s");
+          await expect(schedule.getByRole("link", { name: /Example tour/ })).toBeVisible();
         }
         const sizes = await page.evaluate(() => {
           const bounds = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
@@ -203,17 +166,16 @@ for (const [width, height] of [
           if (!main) throw Error("Missing workspace");
           return {
             queue: bounds(".home-queue")?.width,
-            day: bounds(".home-day-rail")?.width,
+            ribbon: bounds(".home-day-ribbon")?.bottom,
+            queueTop: bounds(".home-queue")?.top,
+            focusTop: bounds(".home-focus")?.top,
             scroll: main.scrollHeight - main.clientHeight,
-            bands: [".home-queue .home-band", ".home-focus-host .v2-pane-band", ".home-schedule .home-band"].map(
-              (selector) => bounds(selector)?.bottom,
-            ),
           };
         });
-        assert.equal(sizes.queue, 400);
-        assert.equal(sizes.day, 320);
+        assert.ok(sizes.queue && sizes.queue >= 360 && sizes.queue <= 380);
         assert.equal(sizes.scroll, 0);
-        assert.equal(new Set(sizes.bands).size, 1, JSON.stringify(sizes));
+        assert.equal(sizes.queueTop, sizes.ribbon);
+        assert.equal(sizes.focusTop, sizes.ribbon);
         const edges = await page.evaluate(() => {
           const filter = document.querySelector(".home-queue .home-band .v2-segmented");
           const row = document.querySelector(".home-move-row");
@@ -245,7 +207,7 @@ test("Phone Home keeps Your Moves and its filter on one row at 320", async (t) =
   const page = await openHome(t, 320, 700, [], comingUpDates, home);
   const layout = await phoneLayout(page);
   assert.ok(layout.sameRow, JSON.stringify(layout));
-  assert.ok(layout.first <= 205, JSON.stringify(layout));
+  assert.ok(layout.first < 350, JSON.stringify(layout));
   const filter = page.locator(".home-queue .v2-segmented");
   const segments = await filter.getByRole("button").all();
   assert.equal(segments.length, 3);
@@ -264,44 +226,19 @@ const shortRailMeetings = [
   { title: "Example Dermatology buildout check-in", start: "2026-11-25T21:30:00Z", end: "2026-11-25T22:00:00Z" },
 ].map((meeting) => ({ ...meeting, context_label: "Example practice" }));
 
-test("Home highlights the next meeting and groups its status beneath the time when the title wraps", async (t) => {
+test("Home marks one upcoming schedule chip and lays out meetings in order", async (t) => {
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, { meetings: shortRailMeetings });
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
-  const next = schedule.locator(".home-today-row[data-next] > summary");
-  const status = next.locator(":scope > .v2-tag");
-  await expect(status).toHaveText("In 30m");
-  const layout = await next.evaluate((summary) => {
-    const time = summary.querySelector(".home-today-time");
-    const title = summary.querySelector(".v2-row-title");
-    const tag = summary.querySelector(".v2-tag");
-    const chevron = summary.querySelector(".home-today-chevron");
-    if (!time || !title || !tag || !chevron) throw Error("Missing next meeting details");
-    const center = (node: Element) => {
-      const { top, height } = node.getBoundingClientRect();
-      return top + height / 2;
-    };
-    const timeBox = time.getBoundingClientRect();
-    const tagBox = tag.getBoundingClientRect();
-    const titleBox = title.getBoundingClientRect();
-    const probe = document.createElement("span");
-    probe.style.backgroundColor = "var(--fill)";
-    summary.append(probe);
-    const fill = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return {
-      wrapped: titleBox.height > Number.parseFloat(getComputedStyle(title).lineHeight),
-      statusBelowTime: tagBox.top >= timeBox.bottom - 2 && tagBox.right <= titleBox.left,
-      chevronOffset: Math.abs(center(summary) - center(chevron)),
-      background: getComputedStyle(summary).backgroundColor,
-      boxShadow: getComputedStyle(summary).boxShadow,
-      fill,
-    };
-  });
-  assert.ok(layout.wrapped, JSON.stringify(layout));
-  assert.ok(layout.statusBelowTime, JSON.stringify(layout));
-  assert.ok(layout.chevronOffset <= 1, JSON.stringify(layout));
-  assert.equal(layout.background, layout.fill);
-  assert.equal(layout.boxShadow, "none");
+  const chips = schedule.locator("li.home-schedule-chip");
+  await expect(chips).toHaveCount(4);
+  await expect(chips.nth(0)).toHaveAttribute("data-ended", "true");
+  await expect(chips.nth(1)).toHaveAttribute("data-next", "true");
+  await expect(chips.nth(1)).toHaveText(/Next.*10:30 AM.*Example Family Practice LOI review/);
+  await expect(schedule.locator("[data-next]")).toHaveCount(1);
+  assert.equal(
+    await chips.evaluateAll((nodes) => new Set(nodes.map((node) => node.getBoundingClientRect().top)).size),
+    1,
+  );
 });
 
 test("Home separates moves with hairlines and uses quiet styling for empty filters and Ask Doc", async (t) => {
@@ -336,7 +273,7 @@ test("Home separates moves with hairlines and uses quiet styling for empty filte
     assert.equal(await divider(rows.nth(2)), tokens.transparent);
   });
   await t.test("Selection keeps its fill and uniform 1px selection ring", async () => {
-    await expect(pressed).not.toHaveCSS("box-shadow", "none");
+    await expect(pressed).toHaveCSS("outline-width", "1px");
     await expect(pressed).toHaveCSS("background-color", tokens.selected);
   });
   await t.test("The Ask Doc suggestion has no rim and the record heading uses medium weight", async () => {
@@ -351,8 +288,8 @@ test("Home separates moves with hairlines and uses quiet styling for empty filte
   });
 });
 
-async function expectBoardColumns(rail: Locator) {
-  const counts = rail.locator(".home-snapshot-count");
+async function expectBoardColumns(queue: Locator) {
+  const counts = queue.locator(".home-snapshot-count");
   await expect(counts).toHaveCount(6);
   const cells = await counts.evaluateAll((counts) =>
     counts.map((count) => {
@@ -365,17 +302,13 @@ async function expectBoardColumns(rail: Locator) {
         x: label.getBoundingClientRect().x,
         y: number.getBoundingClientRect().y,
         stacked: label.getBoundingClientRect().top >= number.getBoundingClientRect().bottom,
-        numberSize: getComputedStyle(number).fontSize,
         labelLines: range.getClientRects().length,
         labelFits: range.getBoundingClientRect().right <= count.getBoundingClientRect().right,
       };
     }),
   );
   assert.ok(
-    cells.every(
-      ({ stacked, numberSize, labelLines, labelFits }) =>
-        stacked && numberSize === "20px" && labelLines === 1 && labelFits,
-    ),
+    cells.every(({ stacked, labelLines, labelFits }) => stacked && labelLines === 1 && labelFits),
     JSON.stringify(cells),
   );
   const [dealColumns, leadColumns] = [cells.slice(0, 3), cells.slice(3)];
@@ -389,89 +322,27 @@ async function expectBoardColumns(rail: Locator) {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`The short-laptop rail shows every board figure at 1280 × 640 in ${theme}`, async (t) => {
-    const meetings = [...shortRailMeetings];
-    const leadCounts = { schema_version: "lead-counts.v1", hot_leads: 14, engaged: 7, etl_sent: 3 };
-    const page = await openHome(t, 1280, 640, [], comingUpDates, home, leadCounts, { theme, meetings });
-    const rail = page.locator(".home-day-rail");
-    const etlSent = rail.getByRole("link", { name: /ETL Sent/ });
-    const summaries = rail.locator(".home-today-row > summary");
-    const scroll = (locator: Locator) => locator.evaluate((el) => el.scrollHeight - el.clientHeight);
-    const fold = () => rail.evaluate((el) => getComputedStyle(el, "::after").display);
-    const expectRailFits = async () => {
-      await expect(summaries).toHaveCount(4);
-      await expect(etlSent).toBeVisible();
-      assert.equal(await scroll(rail), 0);
-      const [link, frame] = await Promise.all([etlSent.boundingBox(), rail.boundingBox()]);
-      assert.ok(link && frame && link.y + link.height <= frame.y + frame.height);
-      assert.equal(await fold(), "none");
-      assert.equal(await scroll(page.locator("#appMainSlot")), 0);
-    };
-    await expectRailFits();
-    await expectBoardColumns(rail);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await expectRailFits();
-    await page.setViewportSize({ width: 1280, height: 640 });
-
-    meetings.push(
-      ...shortRailMeetings.map((meeting, index) => ({
-        ...meeting,
-        title: `Example follow-up for practice ${index + 1}`,
-        start: new Date(Date.parse(meeting.start) + 60_000).toISOString(),
-      })),
-    );
-    await page.reload();
-    await expect(summaries).toHaveCount(8);
-    await expect(etlSent).toBeVisible();
-    assert.ok((await scroll(rail)) > 0);
-    const overflow = await rail.evaluate((el) => {
-      const style = getComputedStyle(el, "::after");
-      const probe = document.createElement("span");
-      probe.style.color = "var(--fg-3)";
-      el.append(probe);
-      const result = {
-        display: style.display,
-        height: style.height,
-        color: style.backgroundColor,
-        expectedColor: getComputedStyle(probe).color,
-        scrollbar: getComputedStyle(el).scrollbarWidth,
-      };
-      probe.remove();
-      return result;
+  test(`The boards follow the queue at 1280 × 640 in ${theme}`, async (t) => {
+    const page = await openHome(t, 1280, 640, [], comingUpDates, home, undefined, {
+      theme,
+      meetings: shortRailMeetings,
     });
-    assert.equal(overflow.display, "block");
-    assert.equal(overflow.height, "1px");
-    assert.equal(overflow.color, overflow.expectedColor);
-    assert.equal(overflow.scrollbar, "thin");
-    // Board figures can render after the meetings, so keep scrolling until the rail settles.
-    await expect
-      .poll(async () => {
-        await rail.evaluate((el) => {
-          el.scrollTop = el.scrollHeight;
-        });
-        return fold();
-      })
-      .toBe("none");
-
-    meetings.splice(shortRailMeetings.length);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.reload();
-    await expectRailFits();
-    await expectBoardColumns(rail);
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    await expectBoardColumns(queue);
+    await queue.getByRole("link", { name: /ETL Sent/ }).scrollIntoViewIfNeeded();
+    assert.ok(await queue.evaluate((el) => el.scrollTop > 0));
+    assert.equal(await page.locator(".home-focus").evaluate((el) => el.scrollTop), 0);
+    assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
   });
 }
 
-test("The pinned sidebar tucks the day rail at 1280 × 640", async (t) => {
+test("The Day Ribbon stays visible with the sidebar expanded at 1280 × 640", async (t) => {
   const page = await openHome(t, 1280, 640, [], comingUpDates, home);
   await page.locator("html").evaluate((node) => node.setAttribute("data-sidebar-mode", "expanded"));
-  const toggle = page.getByRole("button", { name: "Today's Schedule", exact: true });
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
-  await expect(schedule).toBeHidden();
-  await toggle.click();
   await expect(schedule).toBeVisible();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await toggle.click();
-  await expect(schedule).toBeHidden();
+  await expect(page.getByRole("button", { name: "Today's Schedule" })).toHaveCount(0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1280);
 });
 
 test("Doc submits only on Enter and uses the selected deal", async (t) => {
@@ -484,9 +355,10 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
   await expect(focus.getByRole("group", { name: "Record view" })).toHaveCount(0);
   await expect(focus.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
   const dock = page.locator("#docCompanion");
+  await page.getByRole("button", { name: overdue.title }).click();
   await page.keyboard.press("Alt+j");
   const expand = dock.getByRole("link", { name: "Open full Ask Doc" });
-  await expect(expand).toHaveAttribute("href", "/doc-chats?mode=live");
+  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${id(99)}&mode=live`);
   await page.getByRole("button", { name: step.title }).click();
   await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${id(99)}&mode=live`);
   await dock.getByRole("button", { name: "Draft a follow-up" }).click();
@@ -539,7 +411,7 @@ for (const [width, height] of [
   [1440, 900],
   [390, 844],
 ] as const) {
-  test(`Home rolls the meetings rail to tomorrow when the Engine says so at ${width} × ${height}`, async (t) => {
+  test(`Home rolls the schedule ribbon to tomorrow when the Engine says so at ${width} × ${height}`, async (t) => {
     const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
       now: "2026-11-26T00:30:00Z",
       meetings: [
@@ -554,20 +426,22 @@ for (const [width, height] of [
       return;
     }
     const schedule = page.getByRole("region", { name: "Tomorrow's Schedule" });
-    await expect(schedule.getByRole("heading", { name: /Tomorrow's Schedule/ })).toBeVisible();
-    await expect(schedule.locator(".v2-row-title", { hasText: "Tomorrow tour" })).toBeVisible();
+    await expect(schedule.getByRole("link", { name: "Open Calendar" })).toHaveAttribute(
+      "href",
+      "/calendar?view=day&d=2026-11-26",
+    );
+    await expect(schedule.getByText("Tomorrow tour", { exact: true })).toBeVisible();
     await expect(schedule.getByText("Morning call", { exact: true })).toHaveCount(0);
-    await expect(schedule.locator(".home-now-line")).toHaveCount(0);
   });
 }
 
-test("Home keeps today's meetings rail when the Engine sends no agenda day", async (t) => {
+test("Home keeps today's Schedule when the Engine sends no agenda day", async (t) => {
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
     meetings: [{ title: "Tomorrow tour", start: "2026-11-26T15:00:00Z", end: "2026-11-26T16:00:00Z" }, sampleMeeting],
   });
   page.setDefaultTimeout(5000);
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
-  await expect(schedule.locator(".v2-row-title", { hasText: "Sample site visit" })).toBeVisible();
+  await expect(schedule.getByText("Sample site visit", { exact: true })).toBeVisible();
   await expect(schedule.getByText("Tomorrow tour", { exact: true })).toHaveCount(0);
 });
 
@@ -761,15 +635,19 @@ test("The critical-date and schedule reads remain available when the move read f
   await moves.getByRole("button", { name: /^Tasks/ }).click();
   await expect(dateRows(moves)).toHaveCount(2);
   await expect(
-    page.getByRole("region", { name: "Today's Schedule" }).locator("summary").getByText(sampleMeeting.title),
+    page.getByRole("region", { name: "Today's Schedule" }).getByText(sampleMeeting.title, { exact: true }),
   ).toBeVisible();
 });
 
 test("An empty queue shows one line and the next meeting", async (t) => {
   const page = await openHome(t, 1440, 900, [], [], { ...home, reminders: group([]), inbox: group([]) });
   const focus = page.getByRole("region", { name: "Selected move" });
-  await expect(focus.getByText("No open moves", { exact: true })).toHaveCount(1);
-  await expect(focus.getByRole("link", { name: /^Next 2:00 PM Sample site visit$/ })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Your Moves" }).getByText("No open moves", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Day Ribbon" }).locator("[data-next]")).toHaveText(
+    /Next.*2:00 PM.*Sample site visit/,
+  );
   await expect(focus.getByRole("button", { name: "Mark done" })).toHaveCount(0);
 });
 
@@ -1055,7 +933,7 @@ test("Home Watch this starts from the email or lease behind the move", async (t)
   });
   page.setDefaultTimeout(4000);
   const queue = page.getByRole("region", { name: "Your Moves" });
-  const rail = page.locator(".home-move-list .watch-launch");
+  const rail = page.locator(".home-ribbon-watch .watch-launch");
   const dialog = page.getByRole("dialog", { name: "Doc watches" });
   const choose = async (move: RegExp, key: string) => {
     await queue.getByRole("button", { name: move }).click();

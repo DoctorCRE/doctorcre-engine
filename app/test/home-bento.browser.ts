@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import type { Page, Request, WebSocketRoute } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
@@ -12,7 +13,7 @@ let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
 before(async () => {
   const outDir = temporaryDirectory("home-bento-");
-  await buildArtifact({ root: process.cwd(), outDir });
+  await buildArtifact({ root: fileURLToPath(new URL("../", import.meta.url)), outDir });
   server = await ownedFixtureServer({ root: join(outDir, "site") });
   browser = await chromium.launch();
 });
@@ -838,9 +839,7 @@ test("Deal Board snapshot shows the board's real counts and each count links to 
   await expect(snapshot.locator(".home-snapshot-count")).toHaveText(dealSnapshot);
   // The full Deals Needing Attention list is no longer on Home.
   assert.equal(await page.getByRole("region", { name: "Deals Needing Attention" }).count(), 0);
-  // A count is independently clickable.
-  const count = (await snapshot.locator(".home-snapshot-count").first().boundingBox()) ?? assert.fail("counts drawn");
-  await page.mouse.click(count.x + 4, count.y + count.height / 2);
+  await snapshot.getByRole("link", { name: "1 Negotiating" }).click();
   await page.waitForURL((url) => url.pathname === "/deals");
 });
 
@@ -849,8 +848,7 @@ test("Lead Board snapshot shows funnel counts and clicking a metric opens Leads"
   const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
   const counts = snapshot.locator(".home-snapshot-count");
   await expect(counts).toHaveText(leadSnapshot);
-  const count = (await counts.first().boundingBox()) ?? assert.fail("counts drawn");
-  await page.mouse.click(count.x + 4, count.y + count.height / 2);
+  await snapshot.getByRole("link", { name: "7 Hot Leads" }).click();
   await page.waitForURL((url) => url.pathname === "/leads");
 });
 
@@ -983,13 +981,12 @@ test("Today’s Schedule retains answered ended meetings after Outlook drops the
   await page.clock.fastForward(1000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const scheduleTile = page.getByRole("region", { name: "Today's Schedule", exact: true });
-  await scheduleTile.locator(".v2-row-title", { hasText: "Answered Morning Sync" }).waitFor();
+  await scheduleTile.getByText("Answered Morning Sync", { exact: true }).waitFor();
   await page.clock.fastForward(1000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await scheduleTile.locator(".v2-row-title", { hasText: "Afternoon Site Walk" }).waitFor();
-  await scheduleTile.locator(".v2-row-title", { hasText: "Answered Morning Sync" }).waitFor();
+  await scheduleTile.getByText("Afternoon Site Walk", { exact: true }).waitFor();
+  await scheduleTile.getByText("Answered Morning Sync", { exact: true }).waitFor();
 
-  const answered = scheduleTile.locator("details").filter({ hasText: "Answered Morning Sync" });
-  await expect(answered).toContainText("Ended");
+  const answered = scheduleTile.locator(".home-schedule-chip").filter({ hasText: "Answered Morning Sync" });
   await expect(answered).toHaveAttribute("data-ended", "true");
 });
