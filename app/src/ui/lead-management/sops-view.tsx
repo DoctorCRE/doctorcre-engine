@@ -1,14 +1,22 @@
 import { useState } from "react";
 import type { LeadSops } from "../../../../shared/lead-management-wire.ts";
 import { type LeadClient, useLeadRead } from "./client.ts";
+import { OfficeVisits, officeVisitsHref } from "./walkin-view.tsx";
 
-function Playbook({ sop }: { sop: LeadSops["sops"][number] }) {
+function Playbook({ sop, mode }: { sop: LeadSops["sops"][number]; mode: string }) {
   const [path, setPath] = useState([sop.entry_step_id]);
   const step = sop.steps.find((item) => item.id === path.at(-1));
   const advance = (nextId: string) => setPath((current) => [...current, nextId]);
   return (
     <section className="lead-management-card lead-management-form">
       <h3>{sop.title}</h3>
+      {sop.id === "walk_in" && (
+        <div className="lead-management-actions">
+          <a href={officeVisitsHref(mode)} className="v2-btn v2-btn--secondary office-visits-link">
+            Plan office visits
+          </a>
+        </div>
+      )}
       <div aria-live="polite">
         {!step && <p role="alert">This playbook step is unavailable.</p>}
         {step?.kind === "decision" && (
@@ -71,7 +79,12 @@ function Playbook({ sop }: { sop: LeadSops["sops"][number] }) {
   );
 }
 
-export function SopsView({ client }: { client: LeadClient }) {
+export function SopsView({ client, visitDay, mode }: { client: LeadClient; visitDay: string | null; mode: string }) {
+  if (visitDay !== null) return <OfficeVisits client={client} visitDay={visitDay} mode={mode} />;
+  return <Playbooks client={client} mode={mode} />;
+}
+
+function Playbooks({ client, mode }: { client: LeadClient; mode: string }) {
   const { state, refresh } = useLeadRead(client.sops);
   if (state.kind === "loading") return <p role="status">Loading playbooks…</p>;
   if (state.kind === "error")
@@ -86,7 +99,7 @@ export function SopsView({ client }: { client: LeadClient }) {
   return state.data.sops.length ? (
     <div className="lead-management-stack">
       {state.data.sops.map((sop) => (
-        <Playbook key={sop.id} sop={sop} />
+        <Playbook key={sop.id} sop={sop} mode={mode} />
       ))}
     </div>
   ) : (

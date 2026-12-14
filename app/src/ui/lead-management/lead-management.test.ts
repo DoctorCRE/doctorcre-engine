@@ -305,6 +305,7 @@ test("profile shows source and verification evidence and logs a visit into the t
   const host = view.document.getElementById("host");
   assert.ok(host);
   let visit: LeadProfile["timeline"][number] | undefined;
+  let firstSave: unknown;
   const client = fixtureClient((path, init) => {
     if (path === `/profile/${candidateId}?contract=lead-profile.v2&conversion=1`)
       return {
@@ -316,15 +317,23 @@ test("profile shows source and verification evidence and logs a visit into the t
     assert.equal(path, "/walk-ins");
     const fields: unknown = JSON.parse(String(init.body));
     assert.ok(fields && typeof fields === "object" && "visited_at" in fields && typeof fields.visited_at === "string");
+    assert.ok("id" in fields && typeof fields.id === "string");
     assert.deepEqual(fields, {
       candidate_id: candidateId,
+      id: fields.id,
+      welcomed: true,
       visited_at: fields.visited_at,
       staff_contact_name: null,
       outcome: "spoke_staff",
       notes: null,
-      next_visit_on: null,
+      next_visit_on: "2030-04-23",
       promote: false,
     });
+    if (firstSave) {
+      assert.deepEqual(fields, firstSave);
+      return { id: sequenceId };
+    }
+    firstSave = fields;
     visit = {
       id: sequenceId,
       kind: "walk_in",
@@ -334,9 +343,9 @@ test("profile shows source and verification evidence and logs a visit into the t
       staff_contact_name: null,
       outcome: "spoke_staff",
       notes: null,
-      next_visit_on: null,
+      next_visit_on: "2030-04-23",
     };
-    return { id: sequenceId };
+    return new Response(null, { status: 503 });
   });
   const root = await act(async () => mountProfile(host, view.window.location, client));
   view.cleanups.push(() => root.unmount());
@@ -346,9 +355,22 @@ test("profile shows source and verification evidence and logs a visit into the t
     /CoStar lease-event estimate.*Verified.*Example medical office expansion.*Example lease inquiry/,
   );
   assert.doesNotMatch(host.textContent, /Convert to deal/);
+  assert.ok(!Array.from(host.querySelectorAll("a")).some((node) => node.textContent === "Enroll"));
   await view.click("Log Walk-In");
+  assert.equal(host.querySelector('[name="next-visit"]'), null);
+  const consent = host.querySelector<HTMLSelectElement>('[name="welcomed"]');
+  assert.ok(consent);
+  await act(() => {
+    consent.value = "yes";
+    consent.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+  });
+  const nextVisit = host.querySelector<HTMLInputElement>('[name="next-visit"]');
+  assert.ok(nextVisit);
+  nextVisit.value = "2030-04-23";
   await view.click("Save visit");
-  assert.match(host.textContent, /Spoke with staff.*Walk-in/);
+  assert.match(host.textContent, /temporarily unavailable/);
+  await view.click("Save visit");
+  assert.match(host.textContent, /Spoke with staff.*Walk-in.*Follow-up draft 2030-04-23/);
 });
 
 test("Profile accepts leads with no hold and the preceding Engine response", async () => {
@@ -805,4 +827,59 @@ test("touch history distinguishes queued outreach from email received and keeps 
     assert.ok(details.textContent.includes(original));
     assert.ok(details.querySelector("time")?.dateTime);
   }
+});
+
+test("office visit planning keeps the Calendar day and sends only verified hours", async (t) => {
+  const day = "2030-04-23";
+  const office = {
+    id: candidateId,
+    name: "Example Office",
+    address: "1 Example Lane",
+    corridor: "Example City",
+    follow_up: true,
+  };
+  const requests: unknown[] = [];
+  const view = await hub(t, `mode=live&tab=sops&walk-ins=${day}`, (path, init) => {
+    if (path === "/sops") return sops;
+    assert.equal(path, "/walk-ins/plan");
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    return {
+      offices: [office],
+      research: [],
+      more: false,
+      checklist: ["Bring the lease timing checklist."],
+      questions: ["Who handles the lease?"],
+      routes:
+        requests.length === 1
+          ? []
+          : [
+              {
+                corridor: office.corridor,
+                opens: "09:00",
+                closes: "11:00",
+                stops: [{ ...office, opens: "09:00", closes: "11:00" }],
+              },
+            ],
+    };
+  });
+  function input(name: string) {
+    const field = view.document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    assert.ok(field);
+    return field;
+  }
+  assert.equal(input("day").value, day);
+  await view.click("Find offices");
+  assert.match(view.document.body.textContent, /Follow-up draft/);
+  input("opens").value = "09:00";
+  input("closes").value = "11:00";
+  await view.click("Plan route");
+  assert.deepEqual(requests, [
+    { day, q: "", hours: [] },
+    { day, q: "", hours: [{ candidate_id: candidateId, opens: "09:00", closes: "11:00" }] },
+  ]);
+  assert.match(
+    view.document.body.textContent,
+    /Example City.*09:00.*11:00.*1 Example Lane.*Bring the lease timing checklist.*Who handles the lease/s,
+  );
 });

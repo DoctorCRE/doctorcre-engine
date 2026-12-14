@@ -423,3 +423,8 @@
 @media (max-width: 359px) {
   .calendar-page #appToolsSlot #calViewSwitch { display: none; }
 }
+
+.cal-agenda-group > .cal-office-visits { margin-block-start: var(--space-2); }
+@media (pointer: coarse) {
+  .cal-office-visits.v2-btn { min-block-size: 46px; min-inline-size: 46px; }
+}

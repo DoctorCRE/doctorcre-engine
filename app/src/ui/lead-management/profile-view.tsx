@@ -1,4 +1,4 @@
-import { type FormEvent, type MouseEventHandler, useCallback, useId, useState } from "react";
+import { type FormEvent, type MouseEventHandler, useCallback, useId, useRef, useState } from "react";
 import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
 import { emailTopic } from "../../../../shared/plain-activity.ts";
 import { emailActivity, isEmailActivity, recentDay } from "../plain-activity.ts";
@@ -20,7 +20,7 @@ const outcomes = {
   met_office_mgr: "Met office manager",
   met_doctor: "Met doctor",
   left_materials: "Left materials",
-  not_interested: "Not interested",
+  not_interested: "Declined further contact",
   wrong_address: "Wrong address",
 };
 
@@ -43,7 +43,10 @@ export function EnrollmentBadge({ enrollment }: { enrollment: LeadEnrolledBy | n
 }
 
 type Action = "claim" | "walk_in" | "decline" | "dnc";
-type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact"> & { can_convert?: boolean };
+type LeadRecord = Pick<
+  LeadProfile,
+  "id" | "candidate_id" | "party_id" | "do_not_contact" | "play_category" | "action_channel"
+> & { can_convert?: boolean };
 const actionLabels: Record<Action, string> = {
   claim: "Claim",
   walk_in: "Log Walk-In",
@@ -59,12 +62,14 @@ async function executeLeadAction({
   record,
   fields,
   unclaimed,
+  visit,
 }: {
   action: Action | undefined;
   client: LeadClient;
   record: LeadRecord;
   fields: FormData;
   unclaimed: boolean;
+  visit: { id: string; visited_at: string } | null;
 }) {
   const field = (name: string) => String(fields.get(name) ?? "").trim();
   const { candidate_id: candidate, party_id: party } = record;
@@ -79,9 +84,11 @@ async function executeLeadAction({
       await client.markDnc(record.id, field("reason"));
       break;
     case "walk_in":
+      if (!visit) break;
       await client.walkIn({
         ...(party ? { party_id: party } : { candidate_id: candidate ?? record.id }),
-        visited_at: new Date().toISOString(),
+        ...visit,
+        welcomed: field("welcomed") === "yes",
         staff_contact_name: field("staff") || null,
         outcome: field("outcome"),
         notes: field("notes") || null,
@@ -93,11 +100,22 @@ async function executeLeadAction({
 }
 
 function WalkInFields({ unclaimed }: { unclaimed: boolean }) {
+  const [outcome, setOutcome] = useState("spoke_staff");
+  const [welcomed, setWelcomed] = useState(false);
+  const canReturn = outcome !== "not_interested" && outcome !== "wrong_address";
   return (
     <>
       <label>
         Outcome
-        <select className="v2-field" name="outcome">
+        <select
+          className="v2-field"
+          name="outcome"
+          value={outcome}
+          onChange={(event) => {
+            setOutcome(event.currentTarget.value);
+            setWelcomed(false);
+          }}
+        >
           {Object.entries(outcomes).map(([value, label]) => (
             <option value={value} key={value}>
               {label}
@@ -113,11 +131,27 @@ function WalkInFields({ unclaimed }: { unclaimed: boolean }) {
         Notes
         <textarea className="v2-field" name="notes" />
       </label>
-      <label>
-        Next visit
-        <input className="v2-field" type="date" name="next-visit" />
-      </label>
-      {unclaimed && (
+      {canReturn && (
+        <label>
+          Did the office welcome a follow-up?
+          <select
+            className="v2-field"
+            name="welcomed"
+            value={welcomed ? "yes" : "no"}
+            onChange={(event) => setWelcomed(event.currentTarget.value === "yes")}
+          >
+            <option value="no">No</option>
+            <option value="yes">Yes</option>
+          </select>
+        </label>
+      )}
+      {welcomed && (
+        <label>
+          Follow-up draft date
+          <input className="v2-field" type="date" name="next-visit" required />
+        </label>
+      )}
+      {canReturn && unclaimed && (
         <label className="lead-management-check">
           <input type="checkbox" name="promote" /> Claim as a worked lead
         </label>
@@ -144,7 +178,11 @@ function LeadActionForm({
   onCancel: () => void;
 }) {
   return (
-    <form className="lead-management-form lead-management-card" aria-labelledby={title} onSubmit={onSubmit}>
+    <form
+      className={`lead-management-form lead-management-card${action === "walk_in" ? " office-visit-form" : ""}`}
+      aria-labelledby={title}
+      onSubmit={onSubmit}
+    >
       <h3 id={title}>{actionLabels[action]}</h3>
       {action === "claim" && <p>Claim this prospect as your worked lead?</p>}
 
@@ -187,11 +225,13 @@ export function LeadActions({
   mode: string;
 }) {
   const [action, setAction] = useState<Action>();
+  const visit = useRef<{ id: string; visited_at: string } | null>(null);
   const [message, setMessage] = useState("");
   const { busy, error, run } = useLeadMutation();
   const title = useId();
   const { candidate_id: candidate, party_id: party, do_not_contact: blocked } = record;
   const unclaimed = candidate !== null && party === null;
+  const leaseProspect = record.play_category === "lease_renewal";
   const enrollment = new URLSearchParams({
     tab: "campaigns",
     ...(candidate ? { candidate } : { party: party ?? record.id }),
@@ -208,7 +248,7 @@ export function LeadActions({
     }
     setMessage("");
     void run(
-      () => executeLeadAction({ action, client, record, fields, unclaimed }),
+      () => executeLeadAction({ action, client, record, fields, unclaimed, visit: visit.current }),
       () => {
         setMessage(action === "walk_in" ? "Walk-in logged." : "Lead updated.");
         setAction(undefined);
@@ -221,11 +261,14 @@ export function LeadActions({
     return (
       <button
         type="button"
-        className="v2-btn v2-btn--secondary"
+        className={`v2-btn v2-btn--secondary${choice === "walk_in" ? " office-visits-link" : ""}`}
         aria-expanded={action === choice}
         disabled={busy}
         onClick={() => {
           setMessage("");
+          if (choice === "walk_in" && action !== choice) {
+            visit.current = { id: crypto.randomUUID(), visited_at: new Date().toISOString() };
+          }
           setAction(choice);
         }}
       >
@@ -238,12 +281,12 @@ export function LeadActions({
     <>
       <div className="lead-management-actions">
         {unclaimed && !blocked && button("claim")}
-        {!blocked && (
+        {!blocked && (!leaseProspect || record.action_channel === "email") && (
           <a className="v2-btn v2-btn--secondary" href={`/leads?${enrollment}`}>
             Enroll
           </a>
         )}
-        {!blocked && button("walk_in")}
+        {!blocked && (!leaseProspect || record.action_channel !== "research") && button("walk_in")}
         {surface === "categories" && unclaimed && button("decline")}
         {surface === "profile" && !blocked && record.can_convert && party && (
           <a className="v2-btn v2-btn--secondary" href={dealHref(party)}>
@@ -325,7 +368,7 @@ function TimelineEntry({
           {entry.notes && <p>{entry.notes}</p>}
           {entry.next_visit_on && (
             <p>
-              Next visit <time dateTime={entry.next_visit_on}>{entry.next_visit_on}</time>
+              Follow-up draft <time dateTime={entry.next_visit_on}>{entry.next_visit_on}</time>
             </p>
           )}
           {evidence(null)}

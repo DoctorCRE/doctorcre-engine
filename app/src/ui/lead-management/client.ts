@@ -360,7 +360,34 @@ const floridaFileTooLarge = "This file exceeds 8 MB. Choose a smaller file.";
 
 const leadErrorCode = z.object({ error: z.string() });
 
+const officeVisitSchema = z.object({
+  id,
+  name: text,
+  address: text,
+  corridor: text,
+  follow_up: z.boolean(),
+});
+const officeVisitPlanSchema = z.object({
+  offices: z.array(officeVisitSchema),
+  research: z.array(z.object({ id, name: text, reason: text })),
+  more: z.boolean(),
+  routes: z.array(
+    z.object({
+      corridor: text,
+      opens: text,
+      closes: text,
+      stops: z.array(officeVisitSchema.extend({ opens: text, closes: text })),
+    }),
+  ),
+  checklist: z.array(text),
+  questions: z.array(text),
+});
+export type OfficeVisitPlan = z.infer<typeof officeVisitPlanSchema>;
+export type VerifiedOfficeHours = { candidate_id: string; opens: string; closes: string };
+
 type WalkIn = {
+  id: string;
+  welcomed: boolean;
   visited_at: string;
   staff_contact_name: string | null;
   outcome: string;
@@ -445,6 +472,10 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     outreachQueue: (signal: AbortSignal) => read("/outreach/queue", outreachQueue, signal),
     claim: (id: string) => post(`/candidates/${encodeURIComponent(id)}/promote`, {}),
     decline: (id: string, reason: string) => post(`/candidates/${encodeURIComponent(id)}/decline`, { reason }),
+    officeVisitPlan: async (day: string, q: string, hours: VerifiedOfficeHours[]) => {
+      const response = await post("/walk-ins/plan", { day, q, hours });
+      return officeVisitPlanSchema.parse(await response.json());
+    },
     walkIn: (visit: WalkIn) => post("/walk-ins", visit),
     markDnc: (id: string, reason: string) => post(`/profile/${encodeURIComponent(id)}/dnc`, { reason }),
     saveSequence: (data: {

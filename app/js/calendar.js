@@ -169,6 +169,10 @@ function paintGrid(layout) {
   grid.replaceChildren(fragment(header, weeks));
 }
 
+function planOfficeVisits(day) {
+  return el("a", { "class": "v2-btn v2-btn--secondary cal-office-visits", "href": `/leads?${new URLSearchParams({ tab: "sops", "walk-ins": day, mode: "live" })}` }, "Plan office visits");
+}
+
 function paintAgenda(days) {
   $("calAgenda").replaceChildren(fragment(days.map(({ day }) => el("section", { "class": "cal-agenda-group", "data-day": day },
     el("h2", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? [" · ", el("span", { "class": "cal-today-mark" }, "Today")] : ""),
@@ -181,6 +185,7 @@ function paintAgenda(days) {
         ),
       ),
     ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
+    view.state.view === "list" && day === selectedDay() ? planOfficeVisits(day) : "",
   ))));
 }
 
@@ -348,6 +353,7 @@ function withActions(container, day, { meeting = false, entry = null } = {}) {
   critical.addEventListener("click", () => document.querySelector("[data-quick-add-trigger]")?.click());
   if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, icon("plus"), "New meeting"));
   actions.append(critical);
+  if (!entry && day !== UNDATED && view.state.view !== "list") actions.append(planOfficeVisits(day));
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
   const eyebrow = container.querySelector(".v2-pane-eyebrow");
   if (eyebrow && !entry && day === view.today) {
