@@ -1,15 +1,15 @@
 import type { KnowledgeRevisionKey } from "./knowledge.ts";
 
-export type KnowledgeLessonClass = "lesson" | "preference" | "rule";
-export type KnowledgeUnitShape = "recording" | "procedure";
+type KnowledgeLessonClass = "lesson" | "preference" | "rule";
+type KnowledgeUnitShape = "recording" | "procedure";
 
-export type KnowledgeApplicability = {
+type KnowledgeApplicability = {
 	deal_kind?: string | null | undefined;
 	practice_type?: string | null | undefined;
 	phase?: string | null | undefined;
 };
 
-export type KnowledgeCitation = {
+type KnowledgeCitation = {
 	locator: string;
 	observed_on: string | null;
 };
@@ -47,7 +47,7 @@ export type KnowledgeRuleConflict = KnowledgeRevisionKey & {
 	kind: string;
 };
 
-export type KnowledgeRehearsedUnit = KnowledgeDistilledUnit & {
+type KnowledgeRehearsedUnit = KnowledgeDistilledUnit & {
 	kind: string;
 	notes: string;
 	conflicts: KnowledgeRuleConflict[];

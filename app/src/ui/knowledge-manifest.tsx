@@ -1,6 +1,6 @@
 import { type ReactNode, useRef, useState } from "react";
 import { z } from "zod";
-import type { KnowledgeManifestRehearsal, KnowledgeRehearsedUnit } from "../../../shared/knowledge-manifest.ts";
+import type { KnowledgeManifestRehearsal } from "../../../shared/knowledge-manifest.ts";
 import { knowledgeDate, knowledgeSaveError, words } from "./knowledge-values.tsx";
 
 const key = z.object({ item_id: z.string(), version: z.int().positive() });
@@ -50,6 +50,7 @@ type Client = {
 };
 type Loaded = { manifest: unknown; result: KnowledgeManifestRehearsal };
 
+type KnowledgeRehearsedUnit = KnowledgeManifestRehearsal["files"][number]["units"][number];
 const classLabels = { lesson: "Lesson", preference: "Preference", rule: "Rule" } as const;
 const outcomeLabels = {
   unchanged: "Unchanged and skipped",
