@@ -136,7 +136,11 @@ async function wasReturned(
 			? await bucket
 					.get(upload.r2_key)
 					.then((object) => object?.arrayBuffer())
-					.catch(() => undefined)
+					.catch((cause) => {
+						throw new ReturnedFileUnchecked("Returned file unreadable", {
+							cause,
+						});
+					})
 			: undefined;
 		if (!stored) throw new ReturnedFileUnchecked();
 		if (digest(Buffer.from(stored)) === sha256) return true;
