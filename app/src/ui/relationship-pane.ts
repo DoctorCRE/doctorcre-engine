@@ -47,6 +47,8 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
   const content = el("div", { class: "rel-detail" });
   let record: RelationshipRecordView | null = null;
   let shown: HTMLElement | null = null;
+  let eyebrowEl: HTMLElement | null = null;
+  let titleEl: HTMLElement | null = null;
   let key = "";
   let visible = PAGE_SIZE;
   let readFailed = false;
@@ -56,6 +58,8 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     if (!shown) return;
     const closing = shown;
     shown = null;
+    eyebrowEl = null;
+    titleEl = null;
     if (closing instanceof HTMLDialogElement && closing.open) closing.close();
     host.replaceChildren();
     host.hidden = true;
@@ -71,11 +75,12 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     });
     view.id = "networkDetail";
     view.classList.add("relationship-detail");
-    const title = view.querySelector<HTMLElement>(".v2-pane-title");
+    eyebrowEl = view.querySelector<HTMLElement>(".v2-pane-eyebrow");
+    titleEl = view.querySelector<HTMLElement>(".v2-pane-title");
     const closeButton = view.querySelector(".v2-pane-band")?.lastElementChild;
-    if (title) {
-      title.id = "relationshipTitle";
-      title.tabIndex = -1;
+    if (titleEl) {
+      titleEl.id = "relationshipTitle";
+      titleEl.tabIndex = -1;
     }
     if (closeButton instanceof HTMLElement) {
       closeButton.id = "networkDetailClose";
@@ -148,11 +153,9 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
 
   function paintBand(view: HTMLElement, shownRecord: RelationshipRecordView) {
     view.setAttribute("aria-label", shownRecord.name);
-    const eyebrow = view.querySelector(".v2-pane-eyebrow");
-    const title = view.querySelector(".v2-pane-title");
     const open = view.querySelector<HTMLAnchorElement>("#networkDetailOpen");
-    if (eyebrow) eyebrow.textContent = shownRecord.kind;
-    if (title) title.textContent = shownRecord.name;
+    if (eyebrowEl) eyebrowEl.textContent = shownRecord.kind;
+    if (titleEl) titleEl.textContent = shownRecord.name;
     if (open) {
       open.hidden = !shownRecord.open;
       open.href = shownRecord.open?.href ?? "";

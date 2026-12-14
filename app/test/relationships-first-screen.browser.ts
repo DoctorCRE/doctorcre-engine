@@ -928,3 +928,19 @@ test("the default pane follows the filtered centre and closes when no records ma
   await expect(page.locator("#networkDetail")).toHaveCount(0);
   assert.equal(new URL(page.url()).searchParams.has("node"), false);
 });
+
+test("switching away from Details to Doc and selecting another record keeps pane identity synced", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0);
+  await page.locator("#listTab").click();
+  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Coastal Dental");
+  await page.locator('#networkDetail [role="group"][aria-label="Record view"] button', { hasText: "Doc" }).click();
+  await page.locator('#networkNodes [data-node="party:demo-build"]').click();
+  await page.locator('#networkDetail [role="group"][aria-label="Record view"] button', { hasText: "Details" }).click();
+  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Practice Builders");
+  await page.locator("#referralsTab").click();
+  const referrer = page.locator("#networkReferrals .rel-row").first();
+  await expect(referrer.locator(".sr-only")).toHaveText("Vendor, ");
+  await page.locator("#mapTab").click();
+  const pathButton = page.locator(".rel-path-node").first();
+  await expect(pathButton).toHaveAttribute("aria-label", /, (Vendor|Client|Lead|Contact|Deal)$/);
+});

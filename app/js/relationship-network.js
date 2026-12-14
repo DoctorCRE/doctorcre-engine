@@ -115,7 +115,7 @@ function recordView(snapshot, node) {
       ["Territory", node.territory],
       ["Owner", node.owner && partnerName(node.owner)],
       ["Deals sent", refs && String(refs.deals)],
-      ["Win rate", refs && refs.win_rate !== null && `${Math.round(refs.win_rate * 100)}% · ${refs.won} won of ${refs.won + refs.lost}`],
+      ["Win rate", refs && refs.win_rate !== null && `${Math.round(refs.win_rate * 100)}% · ${refs.won} of ${refs.won + refs.lost} closed won`],
     ].filter(([, value]) => value).map(([label, value]) => ({ label, value })),
     ...(linked ? { linked } : {}),
     hold: Boolean(node.contact_state && node.contact_state !== "active"),
@@ -346,10 +346,17 @@ export function mountRelationshipNetwork({
     }
   };
 
-  const row = (node, ...cells) => el("button", { type: "button", class: "v2-row rel-row", "data-node": node.id },
-    el("span", { class: "v2-row-title" }, nodeGlyph(node.kind, svg), el("span", { class: "rel-row-name" }, node.name)),
-    cells.map((cell) => el("span", { class: "rel-row-cell" }, cell)),
-  );
+  const row = (node, cells, { includeKind = false } = {}) => {
+    const kind = includeKind ? (NODE_LABELS[node.kind] ?? node.kind) : "";
+    return el("button", { type: "button", class: "v2-row rel-row", "data-node": node.id },
+      el("span", { class: "v2-row-title" },
+        nodeGlyph(node.kind, svg),
+        kind ? el("span", { class: "sr-only" }, `${kind}, `) : "",
+        el("span", { class: "rel-row-name" }, node.name),
+      ),
+      cells.map((cell) => el("span", { class: "rel-row-cell" }, cell)),
+    );
+  };
   const paintList = (filtered) => {
     const groups = KIND_ORDER.map((kind) => [kind, filtered.nodes.filter((n) => n.kind === kind)]).filter(([, nodes]) => nodes.length);
     $("networkNodes").replaceChildren(...(groups.length
@@ -357,7 +364,7 @@ export function mountRelationshipNetwork({
           el("h3", { class: "rel-group-heading", id: `group-${kind}` }, `${GROUP_LABELS[kind]} `, el("span", { class: "v2-count" }, String(nodes.length))),
           el("ul", { role: "list" }, nodes.map((n) => {
             const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
-            return el("li", null, row(n, n.territory || "", n.owner ? partnerName(n.owner) : "", `${count} ${count === 1 ? "connection" : "connections"}`));
+            return el("li", null, row(n, [n.territory || "", n.owner ? partnerName(n.owner) : "", `${count} ${count === 1 ? "connection" : "connections"}`]));
           })),
         ))
       : [empty("No matching relationships")]));
@@ -369,11 +376,11 @@ export function mountRelationshipNetwork({
       ? el("ul", { role: "list" }, referrals.map((r) => {
           const n = filtered.nodes.find((node) => node.id === r.node_id);
           const open = r.deals - r.won - r.lost;
-          return el("li", null, row(n,
+          return el("li", null, row(n, [
             `${r.deals} ${r.deals === 1 ? "deal" : "deals"} sent`,
             `${r.won} won · ${r.lost} lost · ${open} open`,
             r.win_rate === null ? "" : `${Math.round(r.win_rate * 100)}% win rate`,
-          ));
+          ], { includeKind: true }));
         }))
       : empty("No deal referrals recorded"));
     const routeHops = (path) => {
@@ -383,8 +390,11 @@ export function mountRelationshipNetwork({
         el("span", { class: "rel-route-hop" }, index < parts.length - 1 ? `${part} →` : part),
       ]);
     };
-    const intros = introductionSuggestions(filtered, { limit: 6 });
-    $("networkIntroductionCount").textContent = String(intros.length);
+    const allIntros = introductionSuggestions(filtered, { limit: filtered.suggestions.length });
+    const intros = allIntros.slice(0, 6);
+    $("networkIntroductionCount").textContent = allIntros.length > intros.length
+      ? `${intros.length} of ${allIntros.length}`
+      : String(allIntros.length);
     $("networkIntroductions").replaceChildren(intros.length
       ? el("ul", { role: "list" }, intros.map((s) => el("li", null,
           el("button", { type: "button", class: "v2-row rel-row rel-intro", "data-node": s.to },
@@ -393,7 +403,7 @@ export function mountRelationshipNetwork({
             el("span", { class: "rel-row-cell rel-intro-status" }, "Introducer willingness unconfirmed"),
           ))))
       : empty("No offered introductions"));
-    return { referrers: referrals.length, offers: intros.length };
+    return { referrers: referrals.length, offers: allIntros.length };
   };
   const paintCentreControl = (teams) => {
     const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;

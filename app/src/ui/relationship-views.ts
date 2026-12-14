@@ -105,13 +105,26 @@ function railArrow(el: Dom["el"], glyph: string, text: string) {
   return [el("span", { "aria-hidden": "true" }, glyph), el("span", { class: "sr-only" }, ` ${text} `)];
 }
 
+const PATH_KIND_LABELS: Record<string, string> = {
+  vendor: "Vendor",
+  client: "Client",
+  lead: "Lead",
+  contact: "Contact",
+  deal: "Deal",
+};
+
 // Each arrow is one hop out from the focused record, so the arrows count the same hops as the tag.
 function renderPath(dom: Dom, path: WarmPath, active: boolean) {
   const { el, svg } = dom;
   const button = (node: LensNode) =>
     el(
       "button",
-      { class: "rel-path-node", type: "button", "data-node": node.id },
+      {
+        class: "rel-path-node",
+        type: "button",
+        "data-node": node.id,
+        "aria-label": `${node.name}, ${PATH_KIND_LABELS[node.kind] ?? node.kind}`,
+      },
       nodeGlyph(node.kind, svg),
       el("span", null, node.name),
     );

@@ -24,7 +24,7 @@
 .rel-views .v2-tab:focus-visible { outline-offset: -2px; }
 /* A dark press on the chosen view adds subtle depth without sinking into the ground or using inset shadows. */
 :root:not([data-theme="light"]) .rel-views .v2-tab[aria-selected="true"]:active {
-  background-color: color-mix(in srgb, var(--bg-raised) 65%, var(--fg-1) 12%);
+  background-color: color-mix(in srgb, var(--bg-raised) 40%, var(--fg-1) 22%);
   border-color: var(--ring-on-state);
 }
 #networkPaneToggle { margin-inline-start: auto; }
@@ -196,6 +196,12 @@
   border-color: var(--ring-on-state);
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%);
 }
+.rel-lens-focus:hover:not(:active) {
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 9%);
+}
+:root[data-theme="light"] .rel-lens-focus:hover:not(:active) {
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 4%);
+}
 .rel-card.is-near { border-color: var(--ring); }
 .rel-card.is-selected, .rel-lens-focus {
   border-color: var(--ring-on-state);
@@ -213,6 +219,13 @@
 .rel-card:active, .rel-path-node:active {
   border-color: var(--ring-on-state);
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 11%);
+}
+.rel-lens-focus:active {
+  border-color: var(--ring-on-state);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 14%);
+}
+:root[data-theme="light"] .rel-lens-focus:active {
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 9%);
 }
 :root:not([data-theme="light"]) .rel-card:active .rel-card-offer { color: var(--fg-1); }
 .rel-card:focus-visible { position: relative; z-index: 2; }
@@ -324,7 +337,7 @@
 }
 
 /* List and Referrals: one grouped table with sticky group headings and 36px rows on a 24px edge. */
-.rel-table { flex: 1; min-block-size: 0; overflow: auto; padding: 2px var(--space-3) var(--space-4); scroll-padding-block: var(--space-6) var(--space-2); }
+.rel-table { container-type: inline-size; flex: 1; min-block-size: 0; overflow: auto; padding: 2px var(--space-3) var(--space-4); scroll-padding-block: var(--space-6) var(--space-2); }
 .rel-group + .rel-group { margin-block-start: var(--space-4); }
 .rel-group-heading {
   position: sticky;
@@ -349,7 +362,20 @@
   text-align: start;
 }
 #networkReferrals .rel-row.v2-row:not(.rel-intro) {
-  grid-template-columns: minmax(0, 1fr) 7.5rem 11.5rem 6.5rem;
+  grid-template-columns: minmax(10rem, 1.8fr) minmax(0, .9fr) minmax(0, 1.4fr) minmax(0, .9fr);
+}
+@container (min-width: 680px) {
+  #networkReferrals .rel-row.v2-row:not(.rel-intro) {
+    grid-template-columns: minmax(0, 1fr) 7.5rem 11.5rem 6.5rem;
+  }
+}
+@container (max-width: 520px) {
+  #networkReferrals .rel-row.v2-row:not(.rel-intro) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px var(--space-2);
+  }
+  #networkReferrals .rel-row.v2-row:not(.rel-intro) .v2-row-title { flex: 1 0 100%; }
 }
 .rel-row .v2-row-title { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
 .rel-row.is-selected { background-color: var(--selected); color: var(--fg-1); }
@@ -393,17 +419,17 @@
 }
 
 /* Pane: facts, the opened step or note, then the record's connections as rows that select them. */
-.rel-detail { display: grid; gap: var(--space-5); overflow-wrap: anywhere; }
+.rel-detail { display: grid; gap: var(--space-4); overflow-wrap: anywhere; }
 .rel-detail-lead { display: grid; gap: var(--space-3); justify-items: start; }
 .rel-detail-lead > .v2-pane-facts { justify-self: stretch; font-variant-numeric: tabular-nums; }
 .rel-detail-section { display: grid; gap: var(--space-2); }
-.rel-detail-section > h3 { display: flex; align-items: center; gap: var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
+.rel-detail-section > h3 { display: flex; align-items: center; gap: var(--space-1); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
 .rel-detail-section > .v2-btn { justify-self: start; }
 .rel-connections { display: grid; gap: var(--space-1); margin-inline: calc(0px - var(--space-3)); }
 .rel-connection { display: grid; gap: 2px; }
 .rel-connection + .rel-connection { border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-1); }
 .rel-connection > :not(.v2-row) { margin-inline: var(--space-3); }
-.rel-connections .v2-row { text-align: start; }
+.rel-connections .v2-row { min-block-size: 0; padding-block: var(--space-1); text-align: start; }
 .rel-connections .v2-row-meta { white-space: normal; }
 .rel-offer-row .v2-row-meta { display: block; }
 .rel-offers { margin-inline: 0; }
@@ -499,7 +525,8 @@ body.relationships-page > dialog.introduction-review {
   .rel-header > #networkViews { display: none; }
   .rel-views .v2-tab { flex: 1 1 auto; padding-inline: var(--space-2); }
   #appToolsSlot > .rel-band { flex-wrap: wrap; gap: var(--space-1); }
-  #networkCentre { flex: 1 0 100%; justify-content: flex-start; min-inline-size: var(--touch); max-inline-size: none; }
+  #networkCentre { flex: 1 0 100%; justify-content: flex-start; min-inline-size: var(--touch); max-inline-size: none; padding-inline: var(--space-3); border: 1px solid var(--line-2); background-color: var(--bg-raised); }
+  #networkCentre::after { content: "▾" / ""; margin-inline-start: auto; color: var(--fg-3); }
   .rel-centre-label { display: inline; }
   /* Centering and the deal choice belong to the drawn views, so a phone's List and Referrals leave the band to Owner and Filter. */
   body:has(:is(#listTab, #referralsTab)[aria-selected="true"]) #networkCentre { display: none; }
@@ -507,7 +534,8 @@ body.relationships-page > dialog.introduction-review {
   /* The sheet sits in the top layer, so its host takes no room in the page. */
   .rel-pane-host { display: contents; }
   .rel-map { margin: var(--space-2) 0; border-radius: 0; }
-  .rel-canvas { overflow: auto; padding: var(--space-2); }
+  .rel-canvas { overflow: auto; padding: var(--space-2) var(--space-4); }
+  .rel-lens-list, .rel-camp > ul { padding-inline: 0; }
   .rel-lens, .rel-teams { block-size: auto; grid-template-rows: auto; }
   .rel-lens-grid, .rel-map .rel-camps { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .rel-lens-grid > :is(.rel-lens-side, .rel-lens-centre) { grid-column: 1; }
