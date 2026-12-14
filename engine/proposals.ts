@@ -14,6 +14,7 @@ import {
 	mailPartner,
 	mailStatementCurrent,
 	mailStillReadable,
+	mailTargetEligible,
 	type TypedMail,
 } from "./activity/mail-task.ts";
 import { lockEmail } from "./activity/next-record.ts";
@@ -486,13 +487,6 @@ async function checkMailTask(
 		kind: "next_step",
 	});
 	await lockSubject(tx, target);
-	const linked = await tx
-		.selectFrom("activity_about")
-		.select("activity_id")
-		.where("activity_id", "=", r.activity_id)
-		.where(`${target.kind}_id`, "=", target.id)
-		.executeTakeFirst();
-	if (!linked) return fail(409, "target_changed");
 	const prior = await tx
 		.selectFrom("proposal")
 		.select(["id", "status"])
@@ -508,9 +502,16 @@ async function checkMailTask(
 		.orderBy("created_at")
 		.orderBy("id")
 		.executeTakeFirst();
-	return prior
-		? { proposal_id: prior.id, status: prior.status, existing: true }
-		: { owner, mail };
+	if (prior)
+		return { proposal_id: prior.id, status: prior.status, existing: true };
+	const eligible = await mailTargetEligible(tx, {
+		activity_id: r.activity_id,
+		user_id: owner,
+		target,
+		mail_event: mail.mail_event,
+		open_work: true,
+	});
+	return eligible ? { owner, mail } : fail(409, "target_changed");
 }
 
 const filingKinds = ["file_to_deal", "possible_new_deal"];
@@ -772,6 +773,10 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						return fail(409, "version_conflict");
 				}
 				const accepts = r.decision === "accept";
+				// A handoff clears the mailbox stamp; a typed task keeps its mailbox partner as owner.
+				const guidanceOwner = p.mail_event
+					? p.owner_party_id
+					: p.changed_for_user_id;
 				if (
 					accepts &&
 					p.kind === "email_lead" &&
@@ -786,9 +791,9 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					p.activity_kind === "email" &&
 					p.proposed_by_job === "mail_capture" &&
 					(!p.activity_id ||
-						!p.changed_for_user_id ||
+						!guidanceOwner ||
 						(await needsDocReview(c.env.DATABASE?.connectionString, {
-							owner_user_id: p.changed_for_user_id,
+							owner_user_id: guidanceOwner,
 							activity_id: p.activity_id,
 							deal_id: p.deal_id ?? undefined,
 							kind: "next_step",
@@ -802,6 +807,10 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						activity_id: p.activity_id ?? "",
 						user_id: p.owner_party_id ?? "",
 						evidence: p.evidence,
+						mail_event: p.mail_event,
+						target: p.deal_id
+							? { kind: "deal", id: p.deal_id }
+							: { kind: "party", id: p.party_id ?? "" },
 					}))
 				)
 					return fail(409, "version_conflict", {

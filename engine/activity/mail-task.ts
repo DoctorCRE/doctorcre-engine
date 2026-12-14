@@ -174,15 +174,22 @@ type MailSource = {
 	history: string | null;
 	happened_at: string;
 	revision: string;
-	sender_is_partner: boolean;
-	direct: { partner: boolean }[];
+	sender: Actor;
+	direct: Actor[];
 };
+// Whose address: only this partner's, shared with another party, or someone else's.
+type Actor = "mine" | "shared" | "other";
 
 const refuse = (status: 400 | 404 | 409, error: Refusal["error"]): never => {
 	throw new SaveRefusal(
 		new Refusal(status, error, status === 400 ? { fields: ["mail"] } : {}),
 	);
 };
+
+const actor = (address: Expression<string>, user_id: string) =>
+	sql<Actor>`case when not exists (select from party_email pe where pe.party_id = ${user_id}::uuid and pe.address = ${address}) then 'other'
+		when exists (select from party_email pe where pe.party_id <> ${user_id}::uuid and pe.address = ${address}) then 'shared'
+		else 'mine' end`;
 
 /** Locks the email row in a mailbox the partner holds, then reads the source a typed request was made from. */
 async function lockMailSource(
@@ -208,9 +215,8 @@ async function lockMailSource(
 	} = await sql<MailSource>`
 		select e.body, e.authored, e.history, to_json(a.happened_at) #>> '{}' as happened_at,
 			${mailRevision(sql.val(activity_id), sql.val(user_id))} as revision,
-			exists (select from party_email pe where pe.party_id = ${user_id}::uuid and pe.address = e.sender) as sender_is_partner,
-			coalesce((select jsonb_agg(jsonb_build_object('partner', exists (
-				select from party_email pe where pe.party_id = ${user_id}::uuid and pe.address = r.address)) order by r.position)
+			${actor(sql.ref("e.sender"), user_id)} as sender,
+			coalesce((select jsonb_agg(${actor(sql.ref("r.address"), user_id)} order by r.position)
 				from email_recipient r where r.activity_id = e.activity_id and r.kind = 'to'), '[]') as direct
 		from email e join activity a on a.id = e.activity_id
 		where e.activity_id = ${activity_id}::uuid
@@ -241,11 +247,10 @@ function groundedOnce(body: string, ranges: Range[], span: Span) {
 }
 
 /** The mailbox's direction and the sole direct recipient decide who spoke and who owes. */
-function direction(source: MailSource) {
-	const [to, ...others] = source.direct;
+function direction({ sender, direct: [to, ...others] }: MailSource) {
 	if (!to || others.length) return null;
-	if (source.sender_is_partner && !to.partner) return "sent";
-	if (!source.sender_is_partner && to.partner) return "inbound";
+	if (sender === "mine" && to === "other") return "sent";
+	if (sender === "other" && to === "mine") return "inbound";
 	return null;
 }
 
@@ -315,10 +320,53 @@ export async function checkTypedMail(
 	return { mail_event: event, ...mailDue(duty.date, source.happened_at) };
 }
 
-/** On acceptance the stored statement must still sit once in the current authored text of the same mailbox. */
+export type MailTarget = { kind: "deal" | "party"; id: string };
+
+/** The email's only deal, or with no deal and no filing pending, its only outside party; a step the partner already has there occupies it. */
+export async function mailTargetEligible(
+	tx: Transaction<DB>,
+	request: {
+		activity_id: string;
+		user_id: string;
+		target: MailTarget;
+		mail_event: string;
+		open_work: boolean;
+	},
+) {
+	const { activity_id, user_id, target, open_work } = request;
+	const inbound = request.mail_event.startsWith("inbound_");
+	const { rows } = await sql<{ eligible: boolean }>`
+		select (case when ${target.kind} = 'deal' then
+			(select array_agg(distinct aa.deal_id) from activity_about aa
+				where aa.activity_id = ${activity_id}::uuid and aa.deal_id is not null) = array[${target.id}::uuid]
+			and exists (select from deal d where d.id = ${target.id}::uuid and d.parked_at is null
+				and (d.owner_user_id = ${user_id}::uuid or ${inbound})
+				and coalesce((select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1), '')
+					not in ('closed', 'dead'))
+		else
+			not exists (select from activity_about aa where aa.activity_id = ${activity_id}::uuid and aa.deal_id is not null)
+			and (select array_agg(distinct aa.party_id) from activity_about aa
+				where aa.activity_id = ${activity_id}::uuid and aa.party_id is not null
+					and not exists (select from app_user u where u.id = aa.party_id)) = array[${target.id}::uuid]
+			and not exists (select from proposal p where p.activity_id = ${activity_id}::uuid and p.status = 'pending'
+				and p.kind in ('file_to_deal', 'possible_new_deal'))
+		end) and not (${open_work} and exists (select from next_step s
+			where s.owner_party_id = ${user_id}::uuid and s.status = 'open' and s.item_title is null
+				and case when ${target.kind} = 'deal' then s.deal_id else s.party_id end = ${target.id}::uuid)) as eligible
+	`.execute(tx);
+	return rows[0]?.eligible === true;
+}
+
+/** On acceptance the stored statement must still sit once in the current authored text of the same mailbox, said the same way about the same record. */
 export async function mailStatementCurrent(
 	tx: Transaction<DB>,
-	request: { activity_id: string; user_id: string; evidence: string },
+	request: {
+		activity_id: string;
+		user_id: string;
+		evidence: string;
+		mail_event: string;
+		target: MailTarget;
+	},
 ) {
 	const source = await lockMailSource(
 		tx,
@@ -330,13 +378,15 @@ export async function mailStatementCurrent(
 	});
 	const ranges =
 		source && authoredRanges(source.body, source.authored, source.history);
-	if (!source || !ranges || !direction(source)) return false;
+	const way = source && direction(source);
+	if (!source || !ranges || !way || !request.mail_event.startsWith(`${way}_`))
+		return false;
 	return (
 		ranges.reduce(
 			(sum, { start, end }) =>
 				sum + occurrences(source.body.slice(start, end), request.evidence),
 			0,
-		) === 1
+		) === 1 && (await mailTargetEligible(tx, { ...request, open_work: false }))
 	);
 }
 
