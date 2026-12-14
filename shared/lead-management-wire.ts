@@ -1,3 +1,4 @@
+import type { MarketingAttribution } from "./marketing-attribution.ts";
 export const LEAD_PLAY_CATEGORIES = [
 	"lease_renewal",
 	"associate",
@@ -322,6 +323,7 @@ export type LeadCampaignScorecard = {
 	} & LeadCampaignScorecardCounts)[];
 	by_vertical: ({ vertical: LeadVertical } & LeadCampaignScorecardCounts)[];
 	by_county: ({ county: string } & LeadCampaignScorecardCounts)[];
+	attribution?: MarketingAttribution | undefined;
 	generated_at: string;
 };
 

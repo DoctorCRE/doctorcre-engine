@@ -669,6 +669,17 @@ function addScorecardInquiries(db: ReturnType<typeof copyTest>["db"]) {
 }
 
 const noInquiries = { new_lead: 0, known_contact: 0, needs_review: 0 };
+const noAttributionCounts = {
+	unique_inquiries: 0,
+	actual_responses: 0,
+	qualified_conversations: 0,
+	engagements: 0,
+	executed_representation: 0,
+	wins: 0,
+	collected_revenue_cents: 0,
+	first_touches: 0,
+	subsequent_touches: 0,
+};
 const noAnswers = { answers: [], other: 0, unanswered: 0 };
 const noConversations = {
 	page_views: 0,
@@ -879,6 +890,44 @@ test("the board and Scorecard report latest readings, Central month attribution 
 					inquiries: { ...noInquiries, new_lead: 1, needs_review: 1 },
 				},
 				heard_about: { ...noAnswers, unanswered: 3 },
+				attribution: {
+					totals: {
+						...noAttributionCounts,
+						unique_inquiries: 3,
+						first_touches: 2,
+					},
+					sources: [
+						{
+							...noAttributionCounts,
+							unique_inquiries: 1,
+							first_touches: 1,
+							origin: "tracked",
+							channel: "meta_ads",
+							ad_id: a,
+							ad_name: "Example active",
+							campaign_id: null,
+						},
+						{
+							...noAttributionCounts,
+							unique_inquiries: 1,
+							first_touches: 1,
+							origin: "tracked",
+							channel: "facebook",
+							ad_id: null,
+							ad_name: null,
+							campaign_id: null,
+						},
+						{
+							...noAttributionCounts,
+							unique_inquiries: 1,
+							origin: "disputed",
+							channel: "facebook",
+							ad_id: null,
+							ad_name: null,
+							campaign_id: null,
+						},
+					],
+				},
 				ads: [
 					{
 						ad_id: a,
@@ -949,6 +998,7 @@ test("the board and Scorecard report latest readings, Central month attribution 
 				inquiries: noInquiries,
 			},
 			heard_about: noAnswers,
+			attribution: { totals: noAttributionCounts, sources: [] },
 			ads: [],
 		});
 	}));
@@ -1680,4 +1730,205 @@ test("paid ads reads cap each list with deterministic ties and aggregate every q
 			all.slice(0, 200),
 		);
 		assert.equal(card.paid.spend_cents, 20500);
+	}));
+
+test("a meeting without a stage move does not count as an engagement", () =>
+	withDatabase(async ({ db }, env) => {
+		await db.query(`
+			insert into party (id, kind, name) values ('${id(302)}', 'person', 'Example Prospect');
+			insert into tracked_link (code, post_id, destination, offer)
+				values ('meet319', '${postId}', 'https://go.example.test/inquire/meet319', 'lease_timeline_audit');
+		`);
+		await db.query(`
+			insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id)
+				values ('${id(305)}', '2025-02-01T14:00:00Z', 'meet319', '${postId}', 'lease_timeline_audit',
+					'Example Prospect', 'prospect@example.test', 'known_contact', '${id(302)}');
+			insert into activity (id, kind, happened_at) values ('${id(310)}', 'meeting', '2025-02-02T14:00:00Z');
+			insert into activity_about (activity_id, party_id) values ('${id(310)}', '${id(302)}');
+		`);
+
+		const response = await call("/scorecard?month=2025-02", undefined, env);
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			attribution: {
+				totals: {
+					actual_responses: 1,
+					qualified_conversations: 0,
+					engagements: 0,
+				},
+			},
+		});
+	}));
+
+test("verified marketing results follow recorded outcomes and collect each paid installment once", () =>
+	withDatabase(async ({ db }, env) => {
+		await db.query(`
+			insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client'), ('client_contact', 'Client contact') on conflict do nothing;
+			insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified'), ('lead', 'engaged', 'Engaged') on conflict do nothing;
+			insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+			insert into ad (id, created_by_user_id, post_id, name)
+				values ('${id(301)}', '${id(1)}', '${postId}', 'Example campaign ad');
+			insert into ad_handoff (ad_id, step, external_id)
+				values ('${id(301)}', 'campaign', 'example-campaign');
+			insert into tracked_link (code, post_id, destination, ad_id, offer) values
+				('paid319', '${postId}', 'https://go.example.test/inquire/paid319', '${id(301)}', 'lease_timeline_audit'),
+				('more319', '${postId}', 'https://go.example.test/inquire/more319', null, 'lease_timeline_audit');
+			insert into link_click (code, clicked_at, is_bot) values
+				('paid319', '2025-02-01T12:00:00Z', false), ('paid319', '2025-02-01T13:00:00Z', false);
+			insert into party (id, kind, name, how_found, created_at) values
+				('${id(302)}', 'person', 'Example Inquiry', 'marketing_post', '2025-02-01T14:00:00Z'),
+				('${id(303)}', 'person', 'Example Unknown', null, '2025-02-01T14:00:00Z'),
+				('${id(304)}', 'person', 'Example Stage Only', 'marketing_post', '2025-02-01T14:00:00Z');
+			insert into party_role (party_id, role, stage) values
+				('${id(302)}', 'lead', 'new'), ('${id(304)}', 'lead', 'new');
+			insert into marketing_attribution (party_id, post_id, how, link_code)
+				values ('${id(302)}', '${postId}', 'tracked_link', 'paid319');
+		`);
+		await db.query(`
+			insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id, heard_about) values
+				('${id(305)}', '2025-02-01T14:00:00Z', 'paid319', '${postId}', 'lease_timeline_audit',
+					'Example Inquiry', 'inquiry@example.test', 'new_lead', '${id(302)}', 'A friend'),
+				('${id(306)}', '2025-02-02T14:00:00Z', 'more319', '${postId}', 'lease_timeline_audit',
+					'Example Inquiry', 'inquiry@example.test', 'known_contact', '${id(302)}', null),
+				('${id(307)}', '2025-02-03T14:00:00Z', 'more319', '${postId}', 'lease_timeline_audit',
+					'Example Unknown', 'unknown@example.test', 'known_contact', '${id(303)}', null),
+				('${id(308)}', '2025-02-03T14:00:00Z', 'more319', '${postId}', 'lease_timeline_audit',
+					'Example Unresolved', 'unresolved@example.test', 'needs_review', null, null),
+				('${id(309)}', '2025-02-04T14:00:00Z', 'more319', '${postId}', 'lease_timeline_audit',
+					'Example Stage Only', 'stage-only@example.test', 'known_contact', '${id(304)}', null);
+		`);
+		await db.query(`
+			insert into marketing_inquiry_response (inquiry_id, revision, responder_id, action, recorded_at) values
+				('${id(305)}', 1, '${id(1)}', 'claim', '2025-02-01T15:00:00Z'),
+				('${id(305)}', 2, '${id(1)}', 'opt_out', '2025-02-01T16:00:00Z'),
+				('${id(306)}', 1, '${id(1)}', 'claim', '2025-02-02T15:00:00Z'),
+				('${id(306)}', 2, '${id(1)}', 'replied', '2025-02-02T16:00:00Z'),
+				('${id(306)}', 3, '${id(1)}', 'reached', '2025-02-02T17:00:00Z');
+			set engine.job = '';
+			set engine.user_id = '${id(1)}';
+			update party_role set stage = 'qualified' where role = 'lead' and party_id in ('${id(302)}', '${id(304)}');
+			insert into activity (id, kind, happened_at) values ('${id(310)}', 'meeting', '2025-02-05T14:00:00Z');
+			insert into activity_about (activity_id, party_id) values ('${id(310)}', '${id(302)}');
+			insert into lead_stage_move (party_id, from_stage, to_stage, activity_id, evidence_ref, strength)
+				values ('${id(302)}', 'qualified', 'engaged', '${id(310)}', 'Example meeting evidence', 'strong');
+			insert into party_role (party_id, role) values ('${id(302)}', 'client');
+			insert into deal (id, name, owner_user_id, created_at)
+				values ('${id(311)}', 'Example Won', '${id(1)}', '2025-02-06T14:00:00Z');
+			insert into deal_party (deal_id, party_id, role) values
+				('${id(311)}', '${id(302)}', 'client'), ('${id(311)}', '${id(302)}', 'client_contact'),
+				('${id(311)}', '${id(303)}', 'client_contact');
+			insert into deal_phase_change (deal_id, happened_at, phase) values ('${id(311)}', '2025-02-07T14:00:00Z', 'closed');
+			insert into document_kind (slug, label) values ('signed_representation_agreement', 'Signed representation agreement') on conflict do nothing;
+			insert into document (deal_id, name, kind, r2_key, r2_bucket, content_type, sha256, bytes, created_at)
+				values ('${id(311)}', 'Example agreement', 'signed_representation_agreement', 'example-agreement',
+					'deal_documents', 'application/pdf', repeat('a', 64), 1, '2025-02-06T15:00:00Z');
+			insert into commission (deal_id) values ('${id(311)}');
+			insert into commission_payment (deal_id, amount, invoiced_on, received_on) values
+				('${id(311)}', 125, '2025-02-08', '2025-02-09'), ('${id(311)}', 125, '2025-02-10', '2025-02-11'),
+				('${id(311)}', 100, '2025-02-12', null);
+		`);
+
+		const response = await call("/scorecard?month=2025-02", undefined, env);
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			paid: { human_clicks: 2 },
+			heard_about: { answers: [{ answer: "A friend", inquiries: 1 }] },
+			attribution: {
+				totals: {
+					unique_inquiries: 5,
+					actual_responses: 2,
+					qualified_conversations: 1,
+					engagements: 1,
+					executed_representation: 1,
+					wins: 1,
+					collected_revenue_cents: 25000,
+				},
+				sources: [
+					{
+						origin: "tracked",
+						channel: "meta_ads",
+						campaign_id: "example-campaign",
+						ad_id: id(301),
+						first_touches: 1,
+						subsequent_touches: 0,
+						unique_inquiries: 1,
+						actual_responses: 1,
+						qualified_conversations: 0,
+						engagements: 0,
+						wins: 1,
+						collected_revenue_cents: 25000,
+					},
+					{
+						origin: "tracked",
+						channel: "facebook",
+						ad_id: null,
+						first_touches: 0,
+						subsequent_touches: 1,
+						unique_inquiries: 1,
+						actual_responses: 1,
+						qualified_conversations: 1,
+						engagements: 1,
+					},
+					{
+						origin: "unknown",
+						channel: "facebook",
+						unique_inquiries: 2,
+						actual_responses: 0,
+						qualified_conversations: 0,
+					},
+					{
+						origin: "disputed",
+						channel: "facebook",
+						unique_inquiries: 1,
+						actual_responses: 0,
+						wins: 0,
+					},
+				],
+			},
+		});
+
+		await db.query(`
+			insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+			update party set how_found = 'referral' where id = '${id(303)}';
+			insert into commission_payment (deal_id, amount, invoiced_on, received_on)
+				values ('${id(311)}', 100, '2025-02-13', '2025-03-01');
+		`);
+		const march = await call("/scorecard?month=2025-03", undefined, env);
+		assert.equal(march.status, 200);
+		assert.partialDeepStrictEqual(await march.json(), {
+			attribution: {
+				totals: {
+					unique_inquiries: 0,
+					executed_representation: 0,
+					wins: 0,
+					collected_revenue_cents: 10000,
+				},
+				sources: [
+					{
+						origin: "disputed",
+						channel: null,
+						ad_id: null,
+						collected_revenue_cents: 10000,
+					},
+				],
+			},
+		});
+		await db.query(`
+			update party set how_found = null where id = '${id(303)}';
+			update party set how_found = 'referral' where id = '${id(302)}';
+		`);
+		const corrected = await call("/scorecard?month=2025-03", undefined, env);
+		assert.equal(corrected.status, 200);
+		assert.partialDeepStrictEqual(await corrected.json(), {
+			attribution: {
+				sources: [
+					{
+						origin: "disputed",
+						channel: null,
+						ad_id: null,
+						collected_revenue_cents: 10000,
+					},
+				],
+			},
+		});
 	}));

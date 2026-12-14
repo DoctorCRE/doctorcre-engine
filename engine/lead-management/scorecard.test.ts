@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Hono } from "hono";
 import { leadCampaignScorecardSchema } from "../../shared/lead-management.ts";
-import { nextPartnerRead } from "../next-connection.ts";
+import type { WriterEnv } from "../save.ts";
 import { copyTest } from "../test-copy.ts";
-import { campaignScorecard } from "./scorecard.ts";
+import { leadManagement } from "./routes.ts";
 
 test("the scorecard includes all partners, late bounces and the last touch before reply", async (t) => {
 	const database = copyTest();
@@ -18,8 +19,8 @@ test("the scorecard includes all partners, late bounces and the last touch befor
 		insert into app_user (id, slug, is_account_partner) values
 			('00000000-0000-4000-8000-000000000221', 'example_partner', true),
 			('00000000-0000-4000-8000-000000000222', 'another_partner', true);
-		insert into how_found (slug, label) values ('public_records', 'Public records') on conflict do nothing;
-		update party set how_found = 'public_records' where id = '00000000-0000-4000-8000-000000000223';
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		update party set how_found = 'referral', created_at = '2023-12-31Z' where id = '00000000-0000-4000-8000-000000000223';
 		insert into role (slug, label) values ('lead', 'Lead') on conflict do nothing;
 		insert into stage (role, slug, label) values ('lead', 'engaged', 'Engaged') on conflict do nothing;
 		insert into party_role (party_id, role, stage, owner_user_id, created_at)
@@ -57,16 +58,46 @@ test("the scorecard includes all partners, late bounces and the last touch befor
 			('bounce-score@example.test', 1, 'bounced', '2024-02-03Z')) v(recipient, touch, status, sent_at)
 			on v.recipient = e.recipient_email
 	`);
-	const answer = await nextPartnerRead(
-		database.connectionString,
-		"example_partner",
-		campaignScorecard,
-	);
-	const scorecard = leadCampaignScorecardSchema.parse(answer);
+	await database.db.query(`
+		set engine.job = 'old_system';
+		insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('00000000-0000-4000-8000-000000000227', '2024-01-09Z', 'closed');
+	`);
+	const router = new Hono<WriterEnv>();
+	router.use("*", async (c, next) => {
+		c.set("partner", { slug: "example_partner", display: "Example Partner" });
+		await next();
+	});
+	router.route("/", leadManagement);
+	const path = "/lead-management/campaigns/scorecard";
+	const env = { DATABASE: { connectionString: database.connectionString } };
+	const legacy = await router.request(path, undefined, env);
+	assert.equal(legacy.status, 200);
+	const scorecard = leadCampaignScorecardSchema.parse(await legacy.json());
 	const sequence = scorecard.sequences.find(
 		({ slug }) => slug === "scorecard-example",
 	);
 	assert.ok(sequence);
+	const optedIn = await router.request(
+		`${path}?include=attribution`,
+		undefined,
+		env,
+	);
+	assert.equal(optedIn.status, 200);
+	const withAttribution = leadCampaignScorecardSchema.parse(
+		await optedIn.json(),
+	);
+	assert.partialDeepStrictEqual(withAttribution.attribution, {
+		totals: {
+			unique_inquiries: 0,
+			actual_responses: 0,
+			qualified_conversations: 0,
+			wins: 1,
+		},
+		sources: [{ origin: "referral", wins: 1 }],
+	});
+	assert.equal(Object.hasOwn(scorecard, "attribution"), false);
 	// A later promotion and deal cannot retroactively establish reply intent.
 	assert.ok(sequence.touches.every((touch) => touch.positive === 0));
 	assert.deepEqual(sequence.totals, {

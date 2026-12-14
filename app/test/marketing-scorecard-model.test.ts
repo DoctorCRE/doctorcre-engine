@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { channelBlocks } from "../src/ui/marketing-scorecard-model.ts";
+import { attributionSourceLabel, channelBlocks } from "../src/ui/marketing-scorecard-model.ts";
 
 const mine = "account-mine";
 const theirs = "account-theirs";
@@ -75,4 +75,15 @@ test("a post served without an account never counts as the partner's", () => {
   assert.deepEqual(filtered?.posts, []);
   assert.equal(filtered?.noneMine, true);
   assert.equal(channelBlocks([channel("linkedin", posts)], null)[0]?.noneMine, false);
+});
+
+test("unknown and disputed origins stay visible beside the observed channel", () => {
+  assert.equal(
+    attributionSourceLabel({ origin: "unknown", channel: "facebook", ad_name: null, campaign_id: null }),
+    "Facebook · Unknown origin",
+  );
+  assert.equal(
+    attributionSourceLabel({ origin: "disputed", channel: null, ad_name: null, campaign_id: null }),
+    "Disputed origin",
+  );
 });

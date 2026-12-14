@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { marketingAttributionSchema } from "../engine/marketing/ads/attribution-schema.ts";
 import {
 	ACTION_CHANNELS,
 	EMAIL_CHECK_STATUSES,
@@ -353,6 +354,7 @@ export const leadCampaignScorecardSchema = z.strictObject({
 		z.strictObject({ vertical: leadVerticalSchema, ...scorecardCounts }),
 	),
 	by_county: z.array(z.strictObject({ county: text, ...scorecardCounts })),
+	attribution: marketingAttributionSchema.optional(),
 	generated_at: timestamp,
 });
 

@@ -1,3 +1,27 @@
+import type { MarketingAttributionSource } from "../../../shared/marketing-attribution.ts";
+import { platformLabels } from "./marketing-ads-model.ts";
+
+const originLabels = {
+  tracked: "Tracked source",
+  self_reported: "Self-reported source",
+  recorded: "Recorded source",
+  referral: "Referral",
+  unknown: "Unknown origin",
+  disputed: "Disputed origin",
+} satisfies Record<MarketingAttributionSource["origin"], string>;
+
+export function attributionSourceLabel({
+  origin,
+  channel,
+  ad_name,
+  campaign_id,
+}: Pick<MarketingAttributionSource, "origin" | "channel" | "ad_name" | "campaign_id">) {
+  const platform = channel === "meta_ads" ? "Meta ads" : channel && (platformLabels[channel] ?? channel);
+  return [platform, ad_name, campaign_id && `Campaign ${campaign_id}`, originLabels[origin]]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 type RankedPost = { social_account_id?: string | undefined };
 type ChannelRanking<P extends RankedPost> = { mature_posts: number; posts: P[] };
 

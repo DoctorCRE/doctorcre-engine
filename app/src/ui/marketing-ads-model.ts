@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type SpendMeasure, spendKnown } from "../../../shared/marketing-ads.ts";
+import { MARKETING_ATTRIBUTION_ORIGINS, type MarketingAttribution } from "../../../shared/marketing-attribution.ts";
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 
 // Zod probes dynamic code support when constructing object schemas.
@@ -99,8 +100,34 @@ const inquiryCounts = z.object({
   known_contact: z.int().nonnegative(),
   needs_review: z.int().nonnegative(),
 });
+const attributionCount = z.int().nonnegative();
+const attributionCounts = z.object({
+  unique_inquiries: attributionCount,
+  actual_responses: attributionCount,
+  qualified_conversations: attributionCount,
+  engagements: attributionCount,
+  executed_representation: attributionCount,
+  wins: attributionCount,
+  collected_revenue_cents: attributionCount,
+  first_touches: attributionCount,
+  subsequent_touches: attributionCount,
+});
+export const marketingAttributionSchema = z.object({
+  totals: attributionCounts,
+  sources: z.array(
+    attributionCounts.extend({
+      origin: z.enum(MARKETING_ATTRIBUTION_ORIGINS),
+      channel: z.string().nullable(),
+      campaign_id: z.string().nullable(),
+      ad_id: z.uuid().nullable(),
+      ad_name: z.string().nullable(),
+    }),
+  ),
+}) satisfies z.ZodType<MarketingAttribution>;
+
 export const paidScorecardSchema = z.object({
   month,
+  attribution: marketingAttributionSchema.optional(),
   ceiling_cents: ceiling,
   hub_views: z.int().nonnegative().optional(),
   paid: results.extend({ inquiries: inquiryCounts.optional() }),
