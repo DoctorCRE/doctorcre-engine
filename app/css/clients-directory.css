@@ -382,8 +382,8 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .anniversary-table td { align-self: baseline; }
   .anniversary-table td:last-child { grid-area: when; }
   .anniversary-table td a { display: flex; align-items: center; box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; overflow: visible; padding-block: 0; line-height: inherit; }
-  .anniversary-table td:nth-child(2) { grid-area: deal; }
-  .anniversary-table td:nth-child(2) a { display: flex; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: var(--line-height-body); }
+  .anniversary-table td:nth-child(2) { grid-area: deal; min-inline-size: 0; }
+  .anniversary-table td:nth-child(2) a { display: block; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding-block: 10px; line-height: var(--leading-body); }
   .anniversary-table td:nth-child(3) { grid-area: date; text-align: start; padding-block-start: var(--space-1); }
   .anniversary-table :is(td:nth-child(3), td:last-child) { font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 }
@@ -450,10 +450,10 @@ body.directory-page[data-directory="clients"] #recordPanel .record-details[open]
 
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   body.directory-page[data-directory="clients"]:has(#recordPanel:not([hidden])) .record-list {
-    --row-columns: minmax(9.5rem, 1.9fr) minmax(0, 0.75fr) 4.25rem 8.5rem minmax(0, 1.6fr) 28px;
+    --row-columns: minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(0, 1.5fr) 28px;
   }
   body.directory-page[data-directory="clients"]:has(#recordPanel:not([hidden])) .record-list:has(.directory-select) {
-    --row-columns: 24px minmax(9.5rem, 1.9fr) minmax(0, 0.75fr) 4.25rem 8.5rem minmax(0, 1.6fr) 28px;
+    --row-columns: 24px minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(0, 1.5fr) 28px;
   }
   body.directory-page[data-directory="clients"] aside#recordPanel:not([hidden]) {
     animation: client-pane-enter var(--duration-panel) var(--ease-out);
@@ -464,6 +464,7 @@ body.directory-page[data-directory="clients"] #recordPanel .record-details[open]
 }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  body.directory-page[data-directory="clients"] #appTabsSlot > .directory-tabs { flex-wrap: wrap; row-gap: var(--space-1); column-gap: var(--space-1); overflow-x: visible; }
   body.directory-page[data-directory="clients"] #appTabsSlot .v2-tab { padding-inline: var(--space-3); font-size: var(--font-size-body); }
   body.directory-page[data-directory="clients"] .recent-clients a { grid-template-columns: minmax(0, 1fr); margin-inline: 0; padding-inline: var(--space-1); }
 }
