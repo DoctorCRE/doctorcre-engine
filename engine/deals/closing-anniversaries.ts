@@ -3,6 +3,7 @@ import { sql, type Transaction } from "kysely";
 import { type CareHold, careOf } from "../../shared/client-care.ts";
 import { answerNextRead, checkFields, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { nextBoardQuery } from "./next-board.ts";
@@ -107,7 +108,7 @@ async function closedWonCare(db: Transaction<NextDB>) {
 			),
 			skipped("check_in_90_day").as("check_in_skipped"),
 			targetOn("check_in_90_day").as("check_in_target_on"),
-			sql<boolean>`exists (select from active_do_not_contact h where h.party_id = board.client_id)`.as(
+			sql<boolean>`coalesce(board.client_id in (select party_id from (${heldParties}) h), false)`.as(
 				"held",
 			),
 			sql<string | null>`(select h.until_date::text from active_do_not_contact h

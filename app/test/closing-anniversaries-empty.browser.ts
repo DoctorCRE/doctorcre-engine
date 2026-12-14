@@ -23,10 +23,11 @@ async function openLeases(
   answer: (route: Route) => unknown,
   next: (route: Route) => unknown = (route) => route.fulfill({ json: { next_anniversary_on: null } }),
   care: (route: Route) => unknown = (route) => route.fulfill({ json: [] }),
+  hasTouch = false,
 ) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch });
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
   );
@@ -402,4 +403,54 @@ test("Client care refuses outreach offered to a held client", async (t) => {
   );
   await panel.getByText("Client care could not be read.", { exact: true }).waitFor();
   assert.equal(await panel.getByRole("region", { name: "Client care" }).count(), 0);
+});
+
+test("Returning to Closing anniversaries reads care again and drops the old draft and copy note", async (t) => {
+  let held = false;
+  let careReads = 0;
+  const { page, panel } = await openLeases(
+    t,
+    1440,
+    (route) => route.fulfill({ json: [] }),
+    undefined,
+    (route) => {
+      careReads++;
+      return route.fulfill({ json: held ? [{ ...careRows[0], held: { reason: "do_not_contact" }, prompts: [] }] : careRows });
+    },
+  );
+  await page.route("**/api/engine/clients*", (route) =>
+    route.fulfill({ json: { items: [], total: 0, next_cursor: null } }),
+  );
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.origin });
+  const recorded = panel.getByRole("article", { name: recordedName });
+  await recorded.getByText("Testimonial request", { exact: true }).click();
+  await recorded.getByRole("button", { name: "Copy testimonial request" }).click();
+  await recorded.getByRole("button", { name: "Copied" }).waitFor();
+  await page.getByRole("button", { name: "Past", exact: true }).click();
+  await panel.waitFor({ state: "hidden" });
+  held = true;
+  await page.getByRole("button", { name: "Closing anniversaries", exact: true }).click();
+  await recorded.getByText("Do not contact. No outreach.", { exact: true }).waitFor();
+  assert.equal(careReads, 2, "the tab reads care again on return");
+  assert.equal(await recorded.locator("details, button").count(), 0, "the held client keeps no draft");
+  assert.equal(await panel.getByText("Copied").count(), 0, "the copy note is gone");
+});
+
+test("Client care drafts and record links are finger-sized on a wide touch screen", async (t) => {
+  const { page, panel } = await openLeases(
+    t,
+    1440,
+    (route) => route.fulfill({ json: [] }),
+    undefined,
+    (route) => route.fulfill({ json: careRows }),
+    true,
+  );
+  const care = panel.getByRole("region", { name: "Client care", exact: true });
+  await care.locator("summary").first().waitFor();
+  assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
+  const targets = await care
+    .locator("summary, article > p:first-child a")
+    .evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent, height: node.getBoundingClientRect().height })));
+  assert.ok(targets.length > 8, JSON.stringify(targets));
+  for (const target of targets) assert.ok(target.height >= 44, JSON.stringify(target));
 });

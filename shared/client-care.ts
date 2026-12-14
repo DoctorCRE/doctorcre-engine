@@ -75,17 +75,9 @@ function checkInOf(facts: CareFacts, moveIn: MoveIn): CheckIn | null {
 }
 
 function leaseCare(facts: CareFacts) {
-	const { move_in, check_in } = facts;
 	const recent =
 		(addCalendarDays(facts.closed_on, CARE_DAYS) ?? facts.today) >= facts.today;
-	if (
-		!facts.lease ||
-		!recent ||
-		check_in.done ||
-		check_in.skipped ||
-		move_in.skipped
-	)
-		return null;
+	if (!facts.lease || !recent || facts.move_in.skipped) return null;
 	const moveIn = moveInOf(facts);
 	const checkIn = checkInOf(facts, moveIn);
 	if (moveIn.basis !== "recorded")
@@ -106,8 +98,10 @@ function leaseCare(facts: CareFacts) {
 	};
 }
 
-// Callers pass only closed-won deals; a lost deal has no care.
+// Callers pass only closed-won deals; a lost deal has no care, and a finished
+// or skipped check-in closes the client's care.
 export function careOf(facts: CareFacts): Care | null {
+	if (facts.check_in.done || facts.check_in.skipped) return null;
 	const lease = leaseCare(facts);
 	if (!lease && !facts.anniversary) return null;
 	const prompts: CarePrompt[] = [

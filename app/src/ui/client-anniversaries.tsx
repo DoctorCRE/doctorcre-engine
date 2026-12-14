@@ -269,7 +269,7 @@ function CareDraft({ row, prompt }: { row: CareRow; prompt: CarePrompt }) {
 
 function ClientCare({ care }: { care: CareRow[] }) {
   return (
-    <section aria-label="Client care">
+    <section aria-label="Client care" className="client-care">
       <p className="anniversary-note">
         Client care <span className="v2-count">{care.length}</span> · Drafts to copy. Nothing is sent.
       </p>
@@ -501,12 +501,28 @@ export function mountClientAnniversaries(host: HTMLElement, { load }: Partial<Pi
   const cutover = fromEngine ? null : dealCutover(document);
   const read =
     load ?? (fromEngine ? readEngineAnniversaries : (signal) => createClientAnniversariesClient().read({ signal }));
-  flushSync(() =>
-    root.render(
-      <Panel load={read} fromEngine={fromEngine} cutover={cutover} win={document.defaultView} dispose={dispose} />,
-    ),
-  );
-  return { dispose };
+  // A fresh key remounts the panel, so a refresh drops every open draft and copy note while it reads again.
+  let generation = 0;
+  const render = () =>
+    flushSync(() =>
+      root.render(
+        <Panel
+          key={generation++}
+          load={read}
+          fromEngine={fromEngine}
+          cutover={cutover}
+          win={document.defaultView}
+          dispose={dispose}
+        />,
+      ),
+    );
+  render();
+  return {
+    dispose,
+    refresh: () => {
+      if (!disposed) render();
+    },
+  };
 }
 
 export { mountClientRenewals, renewalClient } from "./client-renewals.tsx";

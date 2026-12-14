@@ -1218,6 +1218,7 @@ function renderList() {
   const { dataset, list, query } = view;
   renderVendorTerritories();
   const anniversaries = query.tab === "anniversaries" && !view.signedOut;
+  const enteringAnniversaries = anniversaries && dom.anniversaries.hidden;
   const renewals = query.tab === "renewals" && !view.signedOut;
   const tiles = showsTiles(query) && !view.signedOut;
   document.body.dataset.directoryTab = anniversaries || renewals ? query.tab : tiles ? "tiles" : "list";
@@ -1238,7 +1239,7 @@ function renderList() {
     renderScope();
     dom.summary.textContent = "";
     renderNotices([]);
-    return void mountAnniversaries();
+    return void mountAnniversaries(enteringAnniversaries);
   }
   if (tiles) return renderTiles();
   const phase = listPhase({ status: list.status, payload: list.payload, query, dataset, signedOut: view.signedOut, now: Date.now });
@@ -1472,13 +1473,15 @@ function renderScope() {
   if (!unchanged && focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
 }
 
-// Closing anniversaries is its own read and table, mounted once into its tab. The footer says when its rows last
+// Closing anniversaries is its own read and table, mounted once into its tab and read again on each return, so a
+// hold or finished check-in since the last visit takes its drafts away. The footer says when its rows last
 // settled, since the shared list read that usually stamps it never runs here.
 let anniversariesMounted = false;
+let anniversariesPanel = null;
 let anniversariesFreshness = "Checking…";
-function mountAnniversaries() {
+function mountAnniversaries(entering) {
   dom.observedAt.textContent = anniversariesFreshness;
-  if (anniversariesMounted) return;
+  if (anniversariesMounted) return void (entering && anniversariesPanel?.refresh());
   anniversariesMounted = true;
   let reading = true;
   new MutationObserver(() => {
@@ -1489,7 +1492,7 @@ function mountAnniversaries() {
     anniversariesFreshness = dom.anniversaries.querySelector('[role="alert"]') ? "" : updatedLabel(new Date().toISOString(), BUSINESS_TIME_ZONE);
     if (document.body.dataset.directoryTab === "anniversaries") dom.observedAt.textContent = anniversariesFreshness;
   }).observe(dom.anniversaries, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-busy"] });
-  import("./ui-client-anniversaries.generated.js").then(({ mountClientAnniversaries }) => mountClientAnniversaries(dom.anniversaries),
+  import("./ui-client-anniversaries.generated.js").then(({ mountClientAnniversaries }) => { anniversariesPanel = mountClientAnniversaries(dom.anniversaries); },
     (error) => { anniversariesMounted = false; reportDirectoryFailure("open closing anniversaries", error); });
 }
 

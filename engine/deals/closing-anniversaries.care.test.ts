@@ -87,14 +87,17 @@ test("testimonial and referral asks join two weeks before the check-in", () => {
 });
 
 test("a finished or skipped check-in, a skipped move-in, an old closing or a purchase leave no care", () => {
+	const anniversary = { on: "2025-04-20", years: 1 };
 	for (const over of [
 		{
 			move_in: movedIn("2025-04-01"),
 			check_in: { done: true, skipped: false, target_on: null },
+			anniversary,
 		},
 		{
 			move_in: movedIn("2025-04-01"),
 			check_in: { done: false, skipped: true, target_on: null },
+			anniversary,
 		},
 		{
 			move_in: {
@@ -189,6 +192,7 @@ const joe = randomUUID();
 const clinic = randomUUID();
 const heldClinic = randomUUID();
 const quietClinic = randomUUID();
+const member = randomUUID();
 // Fixed ids keep the order of rows that share a care day.
 const fixed = (n: number) => `00000000-0000-4000-8000-0000000000${n}`;
 const ids = {
@@ -201,6 +205,8 @@ const ids = {
 	lost: fixed(17),
 	purchase: fixed(18),
 	waived: fixed(19),
+	member: fixed(20),
+	skipped: fixed(21),
 };
 const path = "closing-anniversaries/care";
 
@@ -220,9 +226,12 @@ before(async () => {
 		insert into party (id, name, kind, how_found) values
 			('${clinic}', 'Example Clinic', 'company', 'referral'),
 			('${heldClinic}', 'Example Held Clinic', 'company', 'referral'),
-			('${quietClinic}', 'Example Quiet Clinic', 'company', 'referral');
+			('${quietClinic}', 'Example Quiet Clinic', 'company', 'referral'),
+			('${member}', 'Example Member', 'person', 'referral');
 		insert into party_role (party_id, role)
-			select unnest(array['${clinic}', '${heldClinic}', '${quietClinic}']::uuid[]), 'client';
+			select unnest(array['${clinic}', '${heldClinic}', '${quietClinic}', '${member}']::uuid[]), 'client';
+		insert into party_company (person_id, company_id, started_on) values
+			('${member}', '${heldClinic}', '2020-01-01');
 		insert into do_not_contact (party_id, reason, until_date) values
 			('${heldClinic}', 'Example asked for no contact', null),
 			('${quietClinic}', 'Example quiet while they settle in', '2099-01-01');
@@ -235,10 +244,13 @@ before(async () => {
 			('${ids.held}', 'Example Held Suite', 'lease', '${joe}'),
 			('${ids.quiet}', 'Example Quiet Suite', 'lease', '${joe}'),
 			('${ids.purchase}', 'Example Purchase Building', 'purchase', '${joe}'),
-			('${ids.waived}', 'Example Waived Suite', 'lease', '${joe}');
+			('${ids.waived}', 'Example Waived Suite', 'lease', '${joe}'),
+			('${ids.member}', 'Example Member Suite', 'lease', '${joe}'),
+			('${ids.skipped}', 'Example Skipped Check-in Suite', 'lease', '${joe}');
 		insert into deal_party (deal_id, party_id, role) select id,
 			case id when '${ids.held}' then '${heldClinic}'::uuid
-				when '${ids.quiet}' then '${quietClinic}'::uuid else '${clinic}'::uuid end, 'client'
+				when '${ids.quiet}' then '${quietClinic}'::uuid
+				when '${ids.member}' then '${member}'::uuid else '${clinic}'::uuid end, 'client'
 			from deal;
 		insert into imported_deal_board (deal_id, phase, outcome, closed_on)
 			select id, 'closed', case id when '${ids.lost}' then 'lost' else 'won' end, '2025-03-01'
@@ -250,6 +262,8 @@ before(async () => {
 			where deal_id = '${ids.waived}';
 		insert into deal_todo_progress (deal_id, todo_key, completed_at) values
 			('${ids.done}', 'check_in_90_day', timestamptz '2025-06-29 12:00 America/Chicago');
+		insert into deal_todo_progress (deal_id, todo_key, skip_reason) values
+			('${ids.skipped}', 'check_in_90_day', 'Example check-in waived');
 		insert into deal_plan_date (deal_id, todo, target_on) values
 			('${ids.forecast}', 'move_in', '2025-07-15'),
 			('${ids.target}', 'check_in_90_day', '2025-07-20');
@@ -313,6 +327,17 @@ test("care lists won leases from recorded facts and holds, and nothing for lost 
 		},
 		{
 			...base,
+			deal_id: ids.member,
+			deal_name: "Example Member Suite",
+			client_id: member,
+			client_name: "Example Member",
+			move_in: recorded,
+			check_in: fromMoveIn,
+			held: { reason: "do_not_contact" },
+			prompts: [],
+		},
+		{
+			...base,
 			deal_id: ids.forecast,
 			deal_name: "Example Forecast Suite",
 			move_in: { basis: "forecast", on: "2025-07-15" },
@@ -330,7 +355,7 @@ test("care lists won leases from recorded facts and holds, and nothing for lost 
 	]);
 });
 
-test("care adds the anniversary note for any won deal in the window", async (t) => {
+test("care adds the anniversary note for any won deal in the window unless its check-in is finished or skipped", async (t) => {
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-02-15T17:00:00Z"),
@@ -348,7 +373,6 @@ test("care adds the anniversary note for any won deal in the window", async (t) 
 			])
 			.sort(),
 		[
-			"Example Checked Suite",
 			"Example Forecast Suite",
 			"Example Purchase Building",
 			"Example Recorded Suite",
@@ -358,7 +382,9 @@ test("care adds the anniversary note for any won deal in the window", async (t) 
 			.map((name) => [name, { on: "2026-03-01", years: 1 }])
 			.sort(),
 	);
-	assert.ok(!rows.some((row: { deal_id: string }) => row.deal_id === ids.lost));
+	const shown = new Set(rows.map((row: { deal_id: string }) => row.deal_id));
+	for (const id of [ids.lost, ids.done, ids.skipped])
+		assert.ok(!shown.has(id), id);
 });
 
 test("care requires a provisioned partner and takes no fields", async () => {
