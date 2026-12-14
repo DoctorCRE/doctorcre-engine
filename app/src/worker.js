@@ -265,6 +265,14 @@ function gatedResponse(gate, response) {
   return noStore(copySessionCookies(gate, response));
 }
 
+// The routing reads start with the gate and are dropped if it refuses; the page is fetched only after it passes.
+async function gatedAsset(request, env, gateRequest, path) {
+  const switches = pageSwitches(env, path, new URL(request.url).pathname);
+  const gate = await pageGate(request, env, gateRequest);
+  if (gate.status !== 200) return gate;
+  return gatedResponse(gate, await assetResponse(request, env, path, switches));
+}
+
 function secure(response, path, portalOrigin = null) {
   const headers = new Headers(response.headers);
   const capture = path === "/tours/day.html";
@@ -312,20 +320,48 @@ function paintWorkPage(rewriter, pathname, search) {
   }
 }
 
-async function assetResponse(request, env, path) {
+// esbuild's [hash] in scripts/ui-bundle.mjs; entry files keep stable names and must stay revalidated.
+const HASHED_CHUNK = /^\/js\/ui-shared-[A-Z0-9]{8}\.generated\.js$/;
+const VALIDATORS = ["if-none-match", "if-modified-since"];
+
+const IMMUTABLE = "public, max-age=31536000, immutable";
+
+function assetCacheControl(path, status) {
+  if (path === "/artifact-manifest.json") return "no-store";
+  if (HASHED_CHUNK.test(path) && (status === 200 || status === 304)) return IMMUTABLE;
+  return path.endsWith(".html") || path.endsWith(".js") || path.endsWith(".css") ? "no-cache" : "public, max-age=300";
+}
+
+function pageSwitches(env, path, pathname) {
+  return Promise.all([
+    path === '/pipeline.html' && switchedOn(env, DEAL_TOURS),
+    pathname === '/vendors' && switchedOn(env, 'vendor-territory-tiles'),
+    ['/pipeline.html', '/lease-anniversaries.html', '/workspace.html', '/inbox.html'].includes(path)
+      ? readRoutingSetting(env, 'deal-cutover-date')
+      : null,
+  ]);
+}
+
+async function assetResponse(request, env, path, switches) {
   if (!env?.ASSETS?.fetch) return json({ error: "app_assets_unavailable" }, 503);
   const url = new URL(request.url);
   const { pathname, search } = url;
   url.pathname = path;
   url.search = "";
+  const forwarded = new Headers({ accept: request.headers.get("accept") || "*/*" });
+  // Pages are rewritten from the routing switches, so only static files may answer 304.
+  if (!path.endsWith(".html")) {
+    for (const name of VALIDATORS) {
+      const value = request.headers.get(name);
+      if (value !== null) forwarded.set(name, value);
+    }
+  }
   const response = await env.ASSETS.fetch(new Request(url, {
     method: request.method === "HEAD" ? "HEAD" : "GET",
-    headers: { accept: request.headers.get("accept") || "*/*" },
+    headers: forwarded,
   }));
   const headers = new Headers(response.headers);
-  headers.set("cache-control", path === "/artifact-manifest.json" ? "no-store"
-    : path.endsWith(".html") || path.endsWith(".js") || path.endsWith(".css")
-    ? "no-cache" : "public, max-age=300");
+  headers.set("cache-control", assetCacheControl(path, response.status));
   if (path === "/public-shell/sw.js") headers.set("service-worker-allowed", "/");
   let body = response.body;
   // The old offline Tour shell loads this module at startup but never caches it.
@@ -339,14 +375,10 @@ ${await response.text()}`;
   const portalOrigin = portal?.protocol === 'https:' && portal.origin === env.CLIENT_PORTAL_ORIGIN ? portal.origin : null;
   const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path, portalOrigin);
   if (request.method !== 'GET' || !asset.ok || !path.endsWith('.html')) return asset;
-  const tourPlanner = path === '/pipeline.html' && await switchedOn(env, DEAL_TOURS);
-  const vendorTerritoryTiles = pathname === '/vendors' && await switchedOn(env, 'vendor-territory-tiles');
   const workPage = (path === '/pipeline.html' && pathname === '/deals')
     || (path === '/business.html' && pathname === '/clients');
   const directorySelection = pathname === '/leads' || pathname === '/vendors';
-  const date = ['/pipeline.html', '/lease-anniversaries.html', '/workspace.html', '/inbox.html'].includes(path)
-    ? await readRoutingSetting(env, 'deal-cutover-date')
-    : null;
+  const [tourPlanner, vendorTerritoryTiles, date] = await (switches ?? pageSwitches(env, path, pathname));
   const rewriter = new HTMLRewriter().on('html', {
     element(node) {
       if (workPage) node.setAttribute('data-first-paint', '');
@@ -1185,7 +1217,10 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     : APP_ROUTES.get(route);
   if (routeAsset) {
     if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method_not_allowed" }, 405);
-    const gate = await pageGate(request, env, engineChat ? request : gateRequestFor(request, pathname));
+    const gateRequest = engineChat ? request : gateRequestFor(request, pathname);
+    const clientPortalDeal = route === '/client-portal' ? url.searchParams.get('deal') : null;
+    if (!engineActionLink && !reviewView && !clientPortalDeal) return gatedAsset(request, env, gateRequest, `/${routeAsset}`);
+    const gate = await pageGate(request, env, gateRequest);
     if (gate.status !== 200) return gate;
     if (route === '/a/:ref' && retiredActionLink(pathname.slice(3))) return gatedResponse(gate, unavailableActionLink(request));
     if (engineActionLink) return gatedResponse(gate, await openEngineActionLink(request, env, url));
@@ -1193,15 +1228,11 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
       url.searchParams.delete('view');
       return gatedResponse(gate, new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'cache-control': 'no-store' } }));
     }
-    if (route === '/client-portal') {
-      const deal = url.searchParams.get('deal');
-      if (deal) {
-        const query = new URLSearchParams({ deal, tab: 'client-portal' });
-        return gatedResponse(gate, new Response(null, { status: 302, headers: {
-          location: `/deals?${query}`, 'cache-control': 'no-store',
-        } }));
-      }
-      return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
+    if (clientPortalDeal) {
+      const query = new URLSearchParams({ deal: clientPortalDeal, tab: 'client-portal' });
+      return gatedResponse(gate, new Response(null, { status: 302, headers: {
+        location: `/deals?${query}`, 'cache-control': 'no-store',
+      } }));
     }
     return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
   }
@@ -1344,11 +1375,15 @@ export async function handleDoctorcreRequest(request, env) {
 }
 
 // Open tabs read this through Resource Timing, so noticing a release costs no request.
+// A cached immutable chunk outlives releases, so it names none. Setting a non-version
+// metric also replaces the version an older release left in a browser's cached copy.
 function stampVersion(response, env) {
   const version = env?.CF_VERSION_METADATA?.id;
-  if (!version) return response;
+  const immutable = response.headers.get('cache-control') === IMMUTABLE;
+  if (!version && !immutable) return response;
   const stamped = new Response(response.body, response);
-  stamped.headers.append('server-timing', `version;desc="${version}"`);
+  if (immutable) stamped.headers.set('server-timing', 'asset');
+  else stamped.headers.append('server-timing', `version;desc="${version}"`);
   return stamped;
 }
 
