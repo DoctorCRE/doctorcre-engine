@@ -66,7 +66,7 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
         }, theme);
         assert.equal(await page.evaluate(() => Reflect.get(window, "pushCalls").length), 0);
         await page
-          .getByText("For this phone to receive alerts, turn on Device push in Notifications and save preferences.", {
+          .getByText("Also turn on Device push in Notifications and save.", {
             exact: true,
           })
           .waitFor();

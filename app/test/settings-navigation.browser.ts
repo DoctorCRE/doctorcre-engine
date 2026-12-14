@@ -93,7 +93,7 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await openingPage.waitFor();
       const devicePush = page.getByRole("switch", { name: "Device push" });
       await devicePush.waitFor();
-      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Account alerts. Save preferences to apply.");
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Alerts for me · Use Save preferences");
       assert.equal(await devicePush.getAttribute("aria-describedby"), "deviceOptInHint");
       assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
       await page.getByText("Applies now on this device", { exact: true }).waitFor();
@@ -211,7 +211,7 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.locator("#openingPageHint").textContent(), "Applies now on this device");
       assert.equal(await page.locator("#singleKeySettingHint").textContent(), "Use J or K alone on this device");
-      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Account alerts. Save preferences to apply.");
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Alerts for me · Use Save preferences");
       assert.equal(await page.locator("#quietHoursHint").textContent(), "Hold alerts, e.g. 10:00 PM–7:00 AM");
       assert.equal(await page.getByLabel("Quiet hours start").getAttribute("placeholder"), "Start");
       assert.equal(await page.getByLabel("Quiet hours end").getAttribute("placeholder"), "End");

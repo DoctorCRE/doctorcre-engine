@@ -19,6 +19,9 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 /* The index shares the title row, which starts on the same edge as every other screen's; the links scroll when they
  * exceed the available width. */
 #appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
+@media (min-width: 761px) {
+  #appActionsSlot:has(> .settings-nav) { margin-inline-start: var(--space-2); }
+}
 #appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
 #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
 .settings-nav[data-layout-slot] { display: flex; flex: 1; align-items: center; gap: 2px; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; scroll-snap-type: x proximity; }
@@ -79,6 +82,8 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 .app-release > summary:hover { color: var(--fg-1); }
 .app-release > p { margin: 0; overflow-wrap: anywhere; }
 #app-status .setting-row { flex-wrap: nowrap; }
+#outlookReplyStatus { margin-block-start: 2px; }
+#outlookReplyStatus:empty { display: none; }
 #appStatusHeadline { display: flex; align-items: center; gap: var(--space-2); }
 #appStatusDetail { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); overflow-wrap: anywhere; }
 .settings h2 { margin: 0 0 var(--space-2); color: var(--fg-1); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
@@ -87,6 +92,8 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 .settings .card-heading { display: block; margin: 0; }
 .settings .card > p { margin: 0; color: var(--fg-2); }
 .settings .card > .v2-btn { justify-self: start; }
+.settings .v2-btn--secondary { border: 1px solid var(--line-2); }
+.settings .v2-btn--secondary:enabled:hover { border-color: var(--ring); }
 /* Sign-ins still draws legacy buttons; give their edge the same 3:1 ring as a field. */
 .settings .btn:not(.btn-primary, .btn-danger) { border-color: var(--ring); }
 .settings .state-block { margin-block-start: var(--space-3); }
@@ -168,7 +175,9 @@ label.setting-row { cursor: pointer; }
   background-color: var(--bg-raised);
   transition: transform var(--duration-hover) var(--ease-out);
 }
+.setting-switch:enabled:hover::before { background-color: var(--fg-3); }
 .setting-switch:checked::before { background-color: var(--switch-on); }
+.setting-switch:enabled:checked:hover::before { background-color: var(--fg-2); }
 .setting-switch:checked::after { transform: translateX(calc(var(--switch-width) - var(--switch-height))); }
 /* The ring follows the drawn track, not the wider tap target around it. */
 .setting-switch:focus-visible { outline: none; }
@@ -189,6 +198,7 @@ label.setting-row { cursor: pointer; }
 .doc-link-health :is(p, ul) { margin: 0; }
 .doc-link-health ul { padding-inline-start: var(--space-4); }
 .doc-link-health h3 { margin: var(--space-2) 0 0; color: var(--fg-1); }
+#prefForm .pref-act { border-block-start: 1px solid var(--line-1); margin-block-start: var(--space-1); }
 #prefForm .pref-summary { flex: 1 1 15rem; min-inline-size: 0; overflow-wrap: anywhere; }
 #prefForm .pref-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-inline-start: auto; }
 .pref-message { margin-block-start: var(--space-2); color: var(--warn-ink); overflow-wrap: anywhere; }
@@ -223,6 +233,14 @@ label.setting-row { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .settings-nav .v2-tab > span, .setting-switch::before, .setting-switch::after { transition: none; }
 }
+/* Short desktop viewports tighten section rhythm so Phone alerts clears the fold unclipped. */
+@media (max-height: 700px) and (min-width: 761px) {
+  .settings :is(.settings-group, .card) { padding-block: 10px; }
+  .settings #app-status { padding-block-start: 0; }
+  .settings h2 { margin-block-end: var(--space-1); }
+  .setting-row { min-block-size: 36px; padding-block: var(--space-1); }
+  #prefForm .pref-act { padding-block-start: var(--space-2); }
+}
 /* On a phone the title keeps its 52px line beside the pinned search and account buttons, and the links take a full line
    under it at the touch size of the other screens' tabs; they slide a whole link at a time. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
@@ -242,7 +260,8 @@ label.setting-row { cursor: pointer; }
     margin-inline-end: calc(var(--space-4) - var(--topbar-reserve));
   }
   .settings-nav[data-layout-slot] { padding-inline: 0; font-size: var(--font-size-body); scroll-padding-inline: 0 var(--space-6); container-type: scroll-state; }
-  .settings-nav .v2-tab > span { block-size: max(44px, var(--touch)); padding-inline: var(--space-1); font-size: var(--font-size-small); }
+  .settings-nav .v2-tab { display: inline-flex; align-items: center; min-inline-size: max(44px, var(--touch)); min-block-size: max(44px, var(--touch)); }
+  .settings-nav .v2-tab > span { block-size: 32px; padding-inline: var(--space-2); font-size: var(--font-size-small); }
   /* A link running past the edge slides under a cap that says more follow, so none ends mid-word at the screen edge. */
   .settings-nav[data-layout-slot]::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
