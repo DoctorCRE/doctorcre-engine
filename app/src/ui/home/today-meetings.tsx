@@ -162,7 +162,7 @@ export function DayRibbon({
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)}>
         <p className="home-schedule-day">
           <strong>{tomorrow ? "Tomorrow" : "Today"}</strong>
-          {upcoming && upcoming.all_day !== true && <span>next in {startsIn(upcoming.start, now)}</span>}
+          {upcoming && upcoming.all_day !== true && <span>in {startsIn(upcoming.start, now)}</span>}
         </p>
         <ul className="home-schedule-chips" aria-label="Meetings and tours">
           {tours.map((tour) => (

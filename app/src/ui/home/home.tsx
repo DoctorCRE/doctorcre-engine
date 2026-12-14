@@ -2457,7 +2457,8 @@ function Inbox({
       return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
     const dealId = moveDealId(move);
-    const record = moveRecord(move, today, move.record, dealId ? deals.data?.context[dealId] : undefined);
+    const glance = dealId ? deals.data?.context[dealId] : undefined;
+    const record = moveRecord(move, today, move.record, glance);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus
@@ -2468,7 +2469,7 @@ function Inbox({
         locked={openingLocked}
         close={closeSheet}
         record={record}
-        take={briefingMoves && docsTake(move, briefingMoves, meetingDay)}
+        take={briefingMoves && docsTake(move, briefingMoves, meetingDay, glance?.next?.text)}
         fee={moveDealFee(move)?.estimatedFee}
         request={docLinkRequest}
         actions={activeItem && renderRow(activeItem, { actionsOnly: true })}

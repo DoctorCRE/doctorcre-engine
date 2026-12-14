@@ -101,6 +101,10 @@ test("Doc's take says what Doc did for the move and why it leads, and nothing fo
     docsTake(overdueLead, overdueMoves, today),
     "Clear this first to keep the deal moving, or ask Doc below to draft an update.",
   );
+  assert.equal(
+    docsTake(overdueLead, overdueMoves, today, "Send counter LOI after Thursday showing"),
+    "Unblocks the next step (Send counter LOI after Thursday showing). Ask Doc below to draft an update.",
+  );
 });
 
 test("A move's dot marks late work first, then its line of work", () => {

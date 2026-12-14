@@ -102,11 +102,20 @@ const docLines: Record<DocWork, string> = {
 };
 
 /** Doc's take on the open move, from what Doc did for it and why it leads the queue. */
-export function docsTake(move: QueueMove, moves: readonly QueueMove[], today: string): string | null {
+export function docsTake(
+  move: QueueMove,
+  moves: readonly QueueMove[],
+  today: string,
+  nextStep?: string | null,
+): string | null {
   const work = docWork(move);
   const lead = leadMove(moves, today);
   const isLead = lead?.move.id === move.id;
   if (!work && isLead && move.kind === "item") {
+    const trimmed = nextStep?.trim();
+    if (trimmed && trimmed.toLowerCase() !== move.title.trim().toLowerCase()) {
+      return `Unblocks the next step (${trimmed}). Ask Doc below to draft an update.`;
+    }
     return "Clear this first to keep the deal moving, or ask Doc below to draft an update.";
   }
   const sentences = [work && docLines[work], isLead && lead && `Start here: ${leadReason(lead)}.`].filter(Boolean);
