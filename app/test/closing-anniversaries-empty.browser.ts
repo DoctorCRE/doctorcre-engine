@@ -415,7 +415,9 @@ test("Returning to Closing anniversaries reads care again and drops the old draf
     undefined,
     (route) => {
       careReads++;
-      return route.fulfill({ json: held ? [{ ...careRows[0], held: { reason: "do_not_contact" }, prompts: [] }] : careRows });
+      return route.fulfill({
+        json: held ? [{ ...careRows[0], held: { reason: "do_not_contact" }, prompts: [] }] : careRows,
+      });
     },
   );
   await page.route("**/api/engine/clients*", (route) =>
@@ -450,7 +452,9 @@ test("Client care drafts and record links are finger-sized on a wide touch scree
   assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
   const targets = await care
     .locator("summary, article > p:first-child a")
-    .evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent, height: node.getBoundingClientRect().height })));
+    .evaluateAll((nodes) =>
+      nodes.map((node) => ({ text: node.textContent, height: node.getBoundingClientRect().height })),
+    );
   assert.ok(targets.length > 8, JSON.stringify(targets));
   for (const target of targets) assert.ok(target.height >= 44, JSON.stringify(target));
 });
