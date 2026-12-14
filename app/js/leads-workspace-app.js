@@ -1124,12 +1124,12 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
 );
   }
 
-  function leadReasonPanel(detail) {
-    const { reason } = attentionFor(detail, businessDay());
+  function leadReasonPanel(reason) {
     if (reason.confidence === "unknown") return "";
     const evidence = reason.evidence;
     const evidenceLabel = evidence.kind === "segment" ? "Recorded segment" : "Estimated lease date";
-    const value = evidence.kind === "segment" ? evidence.value : shortDate(evidence.date, true);
+    const value = evidence.kind === "segment" ? evidence.value
+      : el("time", { "datetime": evidence.date }, shortDate(evidence.date, true));
     return el("section", { "class": "detail-panel" },
       el("h3", null, reason.label),
       el("dl", null, el("dt", null, evidenceLabel), el("dd", null, value),
@@ -1379,6 +1379,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const addNote = sharedNotesOn(doc) && UUID.test(detail.party_id ?? "");
     const stepHost = $("detailBody").querySelector("[data-party-step]");
     const leaseDate = toDay(detail.est_lease_event);
+    const { reason } = attentionFor(detail, businessDay());
+    const planLeaseDate = reason.evidence?.kind === "lease_estimate" ? null : leaseDate;
     const lastArchive = detail.stage_history.find(entry => entry.stage === "archived");
     const becameDeal = normalizedStage(detail) === "archived" && lastArchive?.reason === "became a deal in the old system";
     const move = automaticMove(detail), undo = undoReview(detail);
@@ -1393,8 +1395,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       addNote ? el("section", { "class": "detail-panel", "data-step-slot": "" }) : "",
       el("div", { "class": "detail-overview" },
         contact,
-        leadReasonPanel(detail),
-        leadPlansPanel(detail, plan, planDetails, leaseDate),
+        leadReasonPanel(reason),
+        leadPlansPanel(detail, plan, planDetails, planLeaseDate),
         leadMarket(detail) ? el("section", { "class": "detail-panel lead-location", "data-lead-location": "" }, el("h3", null, "Where"), el("div", { "class": "lead-location-body" })) : "",
       ),
       leadSourceEmail(detail), renderTiming(doc, detail.opportunity_timing, true, !!leaseDate),
