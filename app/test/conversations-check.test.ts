@@ -11,34 +11,158 @@
 //     from a device roster. Clause 2 asserts the page prints it.
 //   * `rename-doc-conversation` is a compare-and-swap that appends the PRIOR
 //     title and touches no turn. Clauses 6 and 8 assert both halves.
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-
-import {
-  COMPOSER_ABSENT, CONVERSATION_ID, CONVERSATION_STATES, DOC_REPLY_PENDING, EXPOSURE_STATEMENT,
-  LIST_EMPTY, LIST_PAGE_SIZE, LIST_SCOPE, PARTNER_SLUGS, SHARING_CAVEAT,
-  TITLE_HISTORY_UNREADABLE, accessRows, archiveOperationKey, classifyReadFailure,
-  conversationState, createArgs, createOperationKey, idFromSearch, identityHeader, listArgs,
-  listPagingState, listRows, pagingState, pinOperationKey, renameArgs, renameOperationKey,
-  shareArgs, shareCandidates, shareOperationKey, turnRows, validDocConversationPayload,
-  visibleCountLine,
-} from "../js/conversations-model.js";
-import { APP_ROUTE_PATHS } from "../js/notifications-model.js";
-import { classifyCommandOutcome, settleCommand } from "../js/command-feedback.mjs";
-import { createFixtureClient } from "../js/fixture-client.js";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 
+type ConversationsModelModule = {
+  accessRows: (payload: unknown) => { slug: string; [key: string]: unknown }[];
+  archiveOperationKey: (id: string) => string;
+  COMPOSER_ABSENT: string;
+  CONVERSATION_ID: RegExp;
+  CONVERSATION_STATES: Record<string, string>;
+  classifyReadFailure: (error: unknown) => { state: string };
+  conversationState: (
+    read?: { state: string; payload?: unknown; refreshing?: boolean },
+    route?: { state: string; id?: string },
+  ) => { state: string; sentence: string };
+  createArgs: (input: { title: string; visibility?: string }) => { ok: boolean; args: Args };
+  createOperationKey: () => string;
+  DOC_REPLY_PENDING: string;
+  EXPOSURE_STATEMENT: string;
+  identityHeader: (payload: unknown) => { word: string; visibility: string };
+  idFromSearch: (search: string) => { state: string; id: string | null; given: string | null };
+  LIST_EMPTY: string;
+  LIST_PAGE_SIZE: number;
+  LIST_SCOPE: string;
+  listArgs: (options: { cursor?: string | null; includeArchived?: boolean }) => Args & { limit: number };
+  listPagingState: (payload: unknown) => { more: boolean; cursor: string | null };
+  listRows: (payload: unknown) => ListRow[];
+  PARTNER_SLUGS: readonly string[];
+  pagingState: (payload: unknown) => { more: boolean; after: number | null };
+  pinOperationKey: (id: string) => string;
+  renameArgs: (
+    payload: unknown,
+    changes: { title?: string; pinned?: boolean; archived?: boolean },
+  ) => { ok: boolean; args: Args; message: string };
+  renameOperationKey: (id: string) => string;
+  SHARING_CAVEAT: string;
+  shareArgs: (id: string, slug: string, granted: boolean) => { ok: boolean; args: Args };
+  shareCandidates: (payload: unknown, slugs?: readonly string[]) => unknown[];
+  shareOperationKey: (id: string, slug: string) => string;
+  TITLE_HISTORY_UNREADABLE: string;
+  turnRows: (payload: unknown) => Turn[];
+  validDocConversationPayload: (payload: unknown) => boolean;
+  visibleCountLine: (payload: unknown) => string;
+};
+const conversationsModelModule: unknown = await import(import.meta.resolve("../js/conversations-model.js"));
+// The legacy conversations-model.js module has no types for these exports.
+const conversationsModelExports = conversationsModelModule as ConversationsModelModule;
+const {
+  accessRows,
+  archiveOperationKey,
+  COMPOSER_ABSENT,
+  CONVERSATION_ID,
+  CONVERSATION_STATES,
+  classifyReadFailure,
+  conversationState,
+  createArgs,
+  createOperationKey,
+  DOC_REPLY_PENDING,
+  EXPOSURE_STATEMENT,
+  identityHeader,
+  idFromSearch,
+  LIST_EMPTY,
+  LIST_PAGE_SIZE,
+  LIST_SCOPE,
+  listArgs,
+  listPagingState,
+  listRows,
+  PARTNER_SLUGS,
+  pagingState,
+  pinOperationKey,
+  renameArgs,
+  renameOperationKey,
+  SHARING_CAVEAT,
+  shareArgs,
+  shareCandidates,
+  shareOperationKey,
+  TITLE_HISTORY_UNREADABLE,
+  turnRows,
+  validDocConversationPayload,
+  visibleCountLine,
+} = conversationsModelExports;
+
+type CommandFeedbackModule = {
+  classifyCommandOutcome: (options: { error: unknown }) => Outcome;
+  settleCommand: (state: object, key: string, outcome: Outcome) => object;
+};
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+// The legacy command-feedback.mjs module has no types for these exports.
+const { classifyCommandOutcome, settleCommand } = commandFeedbackModule as CommandFeedbackModule;
+
+type NotificationsModelModule = { APP_ROUTE_PATHS: readonly string[] };
+const notificationsModelModule: unknown = await import(import.meta.resolve("../js/notifications-model.js"));
+// The legacy notifications-model.js module has no types for these exports.
+const { APP_ROUTE_PATHS } = notificationsModelModule as NotificationsModelModule;
+
+type FixtureClientModule = {
+  createFixtureClient: (options: {
+    seedUrl: string;
+    selfActor?: string;
+    outage?: string;
+  }) => Promise<ConversationFixture>;
+};
+const fixtureClientModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+// The legacy fixture-client.js module has no types for these exports.
+const { createFixtureClient } = fixtureClientModule as FixtureClientModule;
+
+type Args = Record<string, unknown>;
+type Turn = { sequence: number; body: string; [key: string]: unknown };
+type DocConversation = {
+  identity: { title: string; version: number; visibility: string; [key: string]: unknown };
+  turns: Turn[];
+  effective_grants: unknown[];
+  latest_sequence: number;
+  [key: string]: unknown;
+};
+type ConversationList = {
+  conversations: { id: string }[];
+  more: boolean;
+  next_cursor: string | null;
+  visible_conversation_count: number;
+};
+type ListRow = { id: string; title: string; archived: boolean; pinned: boolean; [key: string]: unknown };
+type ConversationFixture = {
+  readDocConversation: (args: Args) => Promise<DocConversation>;
+  listDocConversations: (args: Args) => Promise<ConversationList>;
+  shareDocConversation: (args: Args) => Promise<{ ok: boolean; granted: boolean; already: boolean }>;
+  renameDocConversation: (
+    args: Args,
+  ) => Promise<{ version: number; pinned_at: string | null; archived_at: string | null }>;
+  createDocConversation: (args: Args) => Promise<{ conversation_id: string; visibility: string }>;
+};
+type Outcome = { status: string; reason: string | null };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 const root = new URL("..", import.meta.url);
-const read = (file) => readFile(new URL(file, root), "utf8");
+const read = (file: string) => readFile(new URL(file, root), "utf8");
 
 const routes = (await import("../js/routes.js")).routeContract;
 
 const fixture = async (options = {}) => {
   const seed = await read("data/board-seed.json");
-  return createFixtureClient({ seedUrl: `data:application/json;base64,${Buffer.from(seed).toString("base64")}`, ...options });
+  return createFixtureClient({
+    seedUrl: `data:application/json;base64,${Buffer.from(seed).toString("base64")}`,
+    ...options,
+  });
 };
 
 const PRIVATE = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c01";
@@ -46,13 +170,13 @@ const SHARED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c02";
 const REVOKED = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c03";
 const SHARED_NO_GRANT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c04";
 const ABSENT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cff";
-const key = (tail) => `9b8a7c6d-5e4f-4a3b-8c2d-${String(tail).padEnd(12, "0")}`;
-const codeOf = async (run) => {
+const key = (tail: string | number) => `9b8a7c6d-5e4f-4a3b-8c2d-${String(tail).padEnd(12, "0")}`;
+const codeOf = async (run: () => Promise<unknown>) => {
   try {
     await run();
     return null;
   } catch (error) {
-    return error?.payload?.error ?? null;
+    return isRecord(error) && isRecord(error.payload) ? (error.payload.error ?? null) : null;
   }
 };
 
@@ -74,7 +198,10 @@ test("clause 1: a private conversation is invisible to the partner, and absent, 
 
   // The revoked one is invisible to the partner for the same reason and by the
   // same code: a grant that ended is indistinguishable from one never made.
-  assert.equal(await codeOf(() => dell.readDocConversation({ conversation_id: REVOKED })), "doc_conversation_not_found");
+  assert.equal(
+    await codeOf(() => dell.readDocConversation({ conversation_id: REVOKED })),
+    "doc_conversation_not_found",
+  );
 
   // And the page renders that ambiguity as the ambiguity it is.
   const state = conversationState({ state: "not_found" });
@@ -90,8 +217,11 @@ test("clause 2: the visible count is the payload's own number, and the page prin
   const dell = await fixture({ selfActor: "dell" });
 
   assert.equal((await joe.readDocConversation({ conversation_id: PRIVATE })).visible_conversation_count, 4);
-  assert.equal((await dell.readDocConversation({ conversation_id: SHARED })).visible_conversation_count, 1,
-    "the partner's count includes a conversation that is not shared with him");
+  assert.equal(
+    (await dell.readDocConversation({ conversation_id: SHARED })).visible_conversation_count,
+    1,
+    "the partner's count includes a conversation that is not shared with him",
+  );
 
   // The list door carries the same definer-computed scalar, and it is the one
   // the page prints. It is NOT the number of rows on screen: the default page
@@ -112,9 +242,17 @@ test("clause 2: the visible count is the payload's own number, and the page prin
 test("clause 3: sharing on grants the partner a read, names him in the grants, and a second grant is not a second row", async () => {
   const joe = await fixture();
   const dell = await fixture({ selfActor: "dell" });
-  assert.equal(await codeOf(() => dell.readDocConversation({ conversation_id: PRIVATE })), "doc_conversation_not_found");
+  assert.equal(
+    await codeOf(() => dell.readDocConversation({ conversation_id: PRIVATE })),
+    "doc_conversation_not_found",
+  );
 
-  const granted = await joe.shareDocConversation({ idempotency_key: key("aa0001"), conversation_id: PRIVATE, grantee_slug: "dell", granted: true });
+  const granted = await joe.shareDocConversation({
+    idempotency_key: key("aa0001"),
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: true,
+  });
   assert.equal(granted.ok, true);
   assert.equal(granted.already, false);
   assert.equal(granted.granted, true);
@@ -123,31 +261,86 @@ test("clause 3: sharing on grants the partner a read, names him in the grants, a
   assert.equal(mine.identity.visibility, "shared");
   const rows = accessRows(mine);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].grantee, "dell");
-  assert.ok(rows[0].clock && rows[0].clock !== "unknown", "the grant carries no granted_at");
-  assert.equal(rows[0].grantedBy, "joe");
+  assert.equal(required(rows[0]).grantee, "dell");
+  assert.ok(required(rows[0]).clock && required(rows[0]).clock !== "unknown", "the grant carries no granted_at");
+  assert.equal(required(rows[0]).grantedBy, "joe");
 
   // A second identical grant is `already: true` and adds no second row.
-  const again = await joe.shareDocConversation({ idempotency_key: key("aa0002"), conversation_id: PRIVATE, grantee_slug: "dell", granted: true });
+  const again = await joe.shareDocConversation({
+    idempotency_key: key("aa0002"),
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: true,
+  });
   assert.equal(again.already, true);
   assert.equal(again.granted, true);
   assert.equal(accessRows(await joe.readDocConversation({ conversation_id: PRIVATE })).length, 1);
 
   // The share toggle is per partner slug, and never offers the creator himself.
   assert.deepEqual(shareCandidates(mine, PARTNER_SLUGS), [{ slug: "dell", granted: true }]);
-  assert.equal(await codeOf(() => joe.shareDocConversation({ idempotency_key: key("aa0003"), conversation_id: PRIVATE, grantee_slug: "joe", granted: true })), "doc_conversation_grantee_is_creator");
-  assert.equal(await codeOf(() => joe.shareDocConversation({ idempotency_key: key("aa0004"), conversation_id: PRIVATE, grantee_slug: "nobody", granted: true })), "doc_conversation_grantee_not_found");
-  assert.equal(await codeOf(() => joe.shareDocConversation({ idempotency_key: key("aa0005"), conversation_id: PRIVATE, grantee_slug: "  ", granted: true })), "doc_conversation_grantee_slug_invalid");
-  assert.equal(await codeOf(() => joe.shareDocConversation({ idempotency_key: key("aa0006"), conversation_id: "not-a-uuid", grantee_slug: "dell", granted: true })), "doc_conversation_id_invalid");
+  assert.equal(
+    await codeOf(() =>
+      joe.shareDocConversation({
+        idempotency_key: key("aa0003"),
+        conversation_id: PRIVATE,
+        grantee_slug: "joe",
+        granted: true,
+      }),
+    ),
+    "doc_conversation_grantee_is_creator",
+  );
+  assert.equal(
+    await codeOf(() =>
+      joe.shareDocConversation({
+        idempotency_key: key("aa0004"),
+        conversation_id: PRIVATE,
+        grantee_slug: "nobody",
+        granted: true,
+      }),
+    ),
+    "doc_conversation_grantee_not_found",
+  );
+  assert.equal(
+    await codeOf(() =>
+      joe.shareDocConversation({
+        idempotency_key: key("aa0005"),
+        conversation_id: PRIVATE,
+        grantee_slug: "  ",
+        granted: true,
+      }),
+    ),
+    "doc_conversation_grantee_slug_invalid",
+  );
+  assert.equal(
+    await codeOf(() =>
+      joe.shareDocConversation({
+        idempotency_key: key("aa0006"),
+        conversation_id: "not-a-uuid",
+        grantee_slug: "dell",
+        granted: true,
+      }),
+    ),
+    "doc_conversation_id_invalid",
+  );
 });
 
 /* ------------------------------------------------------------------ clause 4 */
 
 test("clause 4: sharing off revokes the read, keeps the revoked row, and the caveat is on the page verbatim", async () => {
   const joe = await fixture();
-  await joe.shareDocConversation({ idempotency_key: key("bb0001"), conversation_id: PRIVATE, grantee_slug: "dell", granted: true });
+  await joe.shareDocConversation({
+    idempotency_key: key("bb0001"),
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: true,
+  });
 
-  const revoked = await joe.shareDocConversation({ idempotency_key: key("bb0002"), conversation_id: PRIVATE, grantee_slug: "dell", granted: false });
+  const revoked = await joe.shareDocConversation({
+    idempotency_key: key("bb0002"),
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: false,
+  });
   assert.equal(revoked.already, false);
   assert.equal(revoked.granted, false);
 
@@ -156,7 +349,12 @@ test("clause 4: sharing off revokes the read, keeps the revoked row, and the cav
   assert.equal(after.identity.visibility, "private");
 
   // Revoking again is `already: true`, not a refusal: the store wrote nothing.
-  const twice = await joe.shareDocConversation({ idempotency_key: key("bb0003"), conversation_id: PRIVATE, grantee_slug: "dell", granted: false });
+  const twice = await joe.shareDocConversation({
+    idempotency_key: key("bb0003"),
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: false,
+  });
   assert.equal(twice.already, true);
   assert.equal(twice.granted, false);
 
@@ -174,7 +372,6 @@ test("clause 4: sharing off revokes the read, keeps the revoked row, and the cav
   // way while losing the audit the record layer keeps.
 
   assert.equal(SHARING_CAVEAT, "Turning sharing off ends future access. It cannot unsee what a partner already read.");
-
 });
 
 /* ------------------------------------------------------------------ clause 5 */
@@ -184,23 +381,37 @@ test("clause 5: sharing and revoking move the grant list and the header visibili
   const before = await joe.readDocConversation({ conversation_id: PRIVATE });
   const otherBefore = await joe.readDocConversation({ conversation_id: SHARED });
 
-  await joe.shareDocConversation({ idempotency_key: key("cc0001"), conversation_id: PRIVATE, grantee_slug: "dell", granted: true });
+  await joe.shareDocConversation({
+    idempotency_key: key("cc0001"),
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: true,
+  });
   const shared = await joe.readDocConversation({ conversation_id: PRIVATE });
 
   // Everything except the grants and the header's visibility is deep-equal.
-  const strip = ({ effective_grants, identity, ...rest }) => {
+  const strip = ({ effective_grants, identity, ...rest }: DocConversation) => {
     const { visibility, ...identityRest } = identity;
     return { ...rest, identity: identityRest };
   };
   assert.deepEqual(strip(shared), strip(before), "sharing moved a second field");
   assert.equal(shared.identity.version, before.identity.version, "sharing bumped the version");
 
-  await joe.shareDocConversation({ idempotency_key: key("cc0002"), conversation_id: PRIVATE, grantee_slug: "dell", granted: false });
+  await joe.shareDocConversation({
+    idempotency_key: key("cc0002"),
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: false,
+  });
   const back = await joe.readDocConversation({ conversation_id: PRIVATE });
   assert.deepEqual(back, before, "a share and a revoke did not return the payload to where it started");
 
   // And no other conversation moved at all.
-  assert.deepEqual(await joe.readDocConversation({ conversation_id: SHARED }), otherBefore, "a second conversation moved");
+  assert.deepEqual(
+    await joe.readDocConversation({ conversation_id: SHARED }),
+    otherBefore,
+    "a second conversation moved",
+  );
 });
 
 /* ------------------------------------------------------------------ clause 6 */
@@ -212,7 +423,11 @@ test("clause 6: a rename moves the title and the version and retains every origi
 
   const built = renameArgs(before, { title: "Demo — Gulf Breeze LOI, renamed" });
   assert.equal(built.ok, true);
-  assert.deepEqual(built.args, { conversation_id: PRIVATE, base_version: before.identity.version, title: "Demo — Gulf Breeze LOI, renamed" });
+  assert.deepEqual(built.args, {
+    conversation_id: PRIVATE,
+    base_version: before.identity.version,
+    title: "Demo — Gulf Breeze LOI, renamed",
+  });
 
   const result = await joe.renameDocConversation({ idempotency_key: key("dd0001"), ...built.args });
   assert.equal(result.version, before.identity.version + 1);
@@ -223,15 +438,17 @@ test("clause 6: a rename moves the title and the version and retains every origi
   // Every turn byte-identical: sequence, msg_id and body, in the server's order.
   assert.equal(after.turns.length, before.turns.length, "a rename dropped or added a turn");
   for (const [index, turn] of after.turns.entries()) {
-    assert.equal(turn.sequence, before.turns[index].sequence, `turn ${index} moved its sequence`);
-    assert.equal(turn.msg_id, before.turns[index].msg_id, `turn ${index} moved its msg_id`);
-    assert.equal(turn.body, before.turns[index].body, `turn ${index} moved its body`);
+    assert.equal(turn.sequence, required(before.turns[index]).sequence, `turn ${index} moved its sequence`);
+    assert.equal(turn.msg_id, required(before.turns[index]).msg_id, `turn ${index} moved its msg_id`);
+    assert.equal(turn.body, required(before.turns[index]).body, `turn ${index} moved its body`);
   }
-  assert.deepEqual(turnRows(after).map((row) => row.body), turnRows(before).map((row) => row.body));
+  assert.deepEqual(
+    turnRows(after).map((row) => row.body),
+    turnRows(before).map((row) => row.body),
+  );
 
   // The prior titles exist and no door reads them back, and the page says so.
   assert.equal(TITLE_HISTORY_UNREADABLE, "Previous titles unavailable");
-
 });
 
 /* ------------------------------------------------------------------ clause 7 */
@@ -240,12 +457,18 @@ test("clause 7: pin and archive ride the same door, and a non-creator is refused
   const joe = await fixture();
   const start = await joe.readDocConversation({ conversation_id: PRIVATE });
 
-  const pinned = await joe.renameDocConversation({ idempotency_key: key("ee0001"), ...renameArgs(start, { pinned: true }).args });
+  const pinned = await joe.renameDocConversation({
+    idempotency_key: key("ee0001"),
+    ...renameArgs(start, { pinned: true }).args,
+  });
   assert.ok(pinned.pinned_at, "pinning recorded no pinned_at");
   assert.equal(pinned.version, start.identity.version + 1);
 
   const held = await joe.readDocConversation({ conversation_id: PRIVATE });
-  const archived = await joe.renameDocConversation({ idempotency_key: key("ee0002"), ...renameArgs(held, { archived: true }).args });
+  const archived = await joe.renameDocConversation({
+    idempotency_key: key("ee0002"),
+    ...renameArgs(held, { archived: true }).args,
+  });
   assert.ok(archived.archived_at, "archiving recorded no archived_at");
   assert.equal(archived.version, held.identity.version + 1);
 
@@ -253,24 +476,43 @@ test("clause 7: pin and archive ride the same door, and a non-creator is refused
   // the now-archived conversation leaves the default page and comes back under
   // `include_archived`, carrying its archived flag.
   const closed = listRows(await joe.listDocConversations(listArgs({})));
-  assert.equal(closed.some((row) => row.id === PRIVATE), false, "an archived conversation is still in the default page");
+  assert.equal(
+    closed.some((row) => row.id === PRIVATE),
+    false,
+    "an archived conversation is still in the default page",
+  );
   const opened = listRows(await joe.listDocConversations(listArgs({ includeArchived: true })));
   const back = opened.find((row) => row.id === PRIVATE);
-  assert.equal(back.archived, true);
-  assert.equal(back.pinned, true, "the pin did not survive the archive");
+  assert.equal(required(back).archived, true);
+  assert.equal(required(back).pinned, true, "the pin did not survive the archive");
 
   // A grantee may READ the shared conversation and may not rename it, and the
   // refusal is raised BEFORE the comparison, so the version does not move.
   const dell = await fixture({ selfActor: "dell" });
   const seen = await dell.readDocConversation({ conversation_id: SHARED });
   assert.equal(seen.identity.title, "Demo — Crestview derm site search");
-  assert.equal(await codeOf(() => dell.renameDocConversation({ idempotency_key: key("ee0003"), conversation_id: SHARED, base_version: seen.identity.version, title: "Demo — taken over" })), "doc_conversation_creator_only");
+  assert.equal(
+    await codeOf(() =>
+      dell.renameDocConversation({
+        idempotency_key: key("ee0003"),
+        conversation_id: SHARED,
+        base_version: seen.identity.version,
+        title: "Demo — taken over",
+      }),
+    ),
+    "doc_conversation_creator_only",
+  );
   const unmoved = await dell.readDocConversation({ conversation_id: SHARED });
   assert.equal(unmoved.identity.version, seen.identity.version, "a refused rename moved the version");
   assert.equal(unmoved.identity.title, seen.identity.title, "a refused rename moved the title");
 
   // No change requested is the store's own refusal, and the page's own too.
-  assert.equal(await codeOf(() => joe.renameDocConversation({ idempotency_key: key("ee0004"), conversation_id: SHARED, base_version: 2 })), "doc_conversation_no_change_requested");
+  assert.equal(
+    await codeOf(() =>
+      joe.renameDocConversation({ idempotency_key: key("ee0004"), conversation_id: SHARED, base_version: 2 }),
+    ),
+    "doc_conversation_no_change_requested",
+  );
   assert.equal(renameArgs(start, {}).ok, false);
   assert.match(renameArgs(start, {}).message, /Nothing was sent\./);
   assert.equal(renameArgs(start, { title: "   " }).ok, false);
@@ -288,15 +530,26 @@ test("clause 8: a stale base version is a conflict, is settled, and is recovered
   const first = await joe.readDocConversation({ conversation_id: PRIVATE });
   const stale = first.identity.version;
 
-  await joe.renameDocConversation({ idempotency_key: key("ff0001"), conversation_id: PRIVATE, base_version: stale, title: "Demo — moved once" });
+  await joe.renameDocConversation({
+    idempotency_key: key("ff0001"),
+    conversation_id: PRIVATE,
+    base_version: stale,
+    title: "Demo — moved once",
+  });
 
-  let conflict = null;
+  let conflict: unknown = null;
   try {
-    await joe.renameDocConversation({ idempotency_key: key("ff0002"), conversation_id: PRIVATE, base_version: stale, title: "Demo — moved twice" });
+    await joe.renameDocConversation({
+      idempotency_key: key("ff0002"),
+      conversation_id: PRIVATE,
+      base_version: stale,
+      title: "Demo — moved twice",
+    });
   } catch (error) {
     conflict = error;
   }
   assert.ok(conflict, "a stale base version was accepted");
+  if (!isRecord(conflict) || !isRecord(conflict.payload)) throw new Error("Expected a conversation conflict");
   assert.equal(conflict.payload.error, "version_conflict");
   assert.equal(conflict.payload.current_version, stale + 1);
 
@@ -306,7 +559,10 @@ test("clause 8: a stale base version is a conflict, is settled, and is recovered
   // A conflict is SETTLED: the kernel drops the entry, so the next attempt is a
   // fresh intent built on a fresh read rather than a replay of a dead one.
   const opened = { ...{}, "conversations:rename:x": { operationKey: "conversations:rename:x", status: "pending" } };
-  assert.equal(Object.prototype.hasOwnProperty.call(settleCommand(opened, "conversations:rename:x", outcome), "conversations:rename:x"), false);
+  assert.equal(
+    Object.hasOwn(settleCommand(opened, "conversations:rename:x", outcome), "conversations:rename:x"),
+    false,
+  );
 
   // The recovery is a RE-READ, and the retry carries the version the re-read
   // returned — never the one the refusal named, and never one plus anything.
@@ -316,7 +572,6 @@ test("clause 8: a stale base version is a conflict, is settled, and is recovered
   assert.equal(retry.args.base_version, reread.identity.version);
   const settled = await joe.renameDocConversation({ idempotency_key: key("ff0003"), ...retry.args });
   assert.equal(settled.version, stale + 2);
-
 });
 
 /* ------------------------------------------------------------------ clause 9 */
@@ -333,7 +588,10 @@ test("clause 9: paging is honest, a late read is ignored, and the route round-tr
   assert.deepEqual(pagingState(head), { more: true, after: 3 });
 
   const tail = await joe.readDocConversation({ conversation_id: PRIVATE, after_sequence: 3, limit: 50 });
-  assert.deepEqual(tail.turns.map((turn) => turn.sequence), [3, 4, 5, 6]);
+  assert.deepEqual(
+    tail.turns.map((turn) => turn.sequence),
+    [3, 4, 5, 6],
+  );
   assert.equal(tail.more, false);
   assert.deepEqual(pagingState(tail), { more: false, after: null });
   assert.equal(pagingState(null).more, false);
@@ -347,11 +605,11 @@ test("clause 9: paging is honest, a late read is ignored, and the route round-tr
   // The route itself: three answers, and the two failures differ on purpose.
   assert.deepEqual(idFromSearch(""), { state: "missing", id: null, given: null });
   assert.deepEqual(idFromSearch(`?id=${PRIVATE}`), { state: "ok", id: PRIVATE, given: PRIVATE });
-  assert.equal(idFromSearch("?id=nope").state, "malformed");
+  assert.equal(required(idFromSearch("?id=nope")).state, "malformed");
   // The verb's OWN uuid shape: a nil uuid is not one, and the looser shape used
   // elsewhere in this app would have let it through.
   assert.equal(CONVERSATION_ID.test("00000000-0000-0000-0000-000000000000"), false);
-  assert.equal(idFromSearch("?id=00000000-0000-0000-0000-000000000000").state, "malformed");
+  assert.equal(required(idFromSearch("?id=00000000-0000-0000-0000-000000000000")).state, "malformed");
   assert.equal(conversationState({ state: "read", payload: null }, { state: "malformed" }).state, "malformed");
 
   // The eight states, each with its own evidence.
@@ -360,7 +618,10 @@ test("clause 9: paging is honest, a late read is ignored, and the route round-tr
   assert.equal(conversationState({ state: "pending" }).state, "loading");
   assert.equal(conversationState(full).state, "ready");
   assert.equal(conversationState({ ...full, refreshing: true }).state, "stale");
-  assert.equal(conversationState({ state: "read", payload: { ...payload, turns: [], latest_sequence: -1 } }).state, "empty");
+  assert.equal(
+    conversationState({ state: "read", payload: { ...payload, turns: [], latest_sequence: -1 } }).state,
+    "empty",
+  );
   assert.equal(conversationState({ state: "not_found" }).state, "not_found");
   assert.equal(conversationState({ state: "refused" }).state, "refused");
   assert.equal(conversationState({ state: "unavailable" }).state, "unavailable");
@@ -368,21 +629,24 @@ test("clause 9: paging is honest, a late read is ignored, and the route round-tr
   assert.equal(classifyReadFailure(Object.assign(new Error("x"), { status: 401 })).state, "refused");
   assert.equal(classifyReadFailure(Object.assign(new Error("x"), { status: 503 })).state, "unavailable");
   for (const name of ["loading", "empty", "not_found", "malformed", "stale", "unavailable", "refused"]) {
-    assert.ok(CONVERSATION_STATES[name].length > 0, `${name} has no sentence`);
+    assert.ok(required(CONVERSATION_STATES[name]).length > 0, `${name} has no sentence`);
   }
   // A refusal outranks an empty transcript: "we were not told" is not "nothing was said".
   assert.equal(conversationState({ state: "refused", payload }).state, "refused");
   const down = await fixture({ outage: "conversations" });
   await assert.rejects(() => down.readDocConversation({ conversation_id: PRIVATE }), /fixture outage/);
   // The server's own words never reach the page: only a status and a code do.
-
 });
 
 /* ----------------------------------------------------------------- clause 10 */
 
 test("the conversation model and App agree on routes", () => {
   assert.equal(routes.routes["/doc-chats"], "conversations.html");
-  assert.deepEqual([...APP_ROUTE_PATHS], Object.keys(routes.routes), "the model's route list has drifted from the contract");
+  assert.deepEqual(
+    [...APP_ROUTE_PATHS],
+    Object.keys(routes.routes),
+    "the model's route list has drifted from the contract",
+  );
 });
 
 /* ------------------------------------- the list door, one test per behaviour */
@@ -393,20 +657,30 @@ test("the list is read from list-doc-conversations and rendered in the verb's or
   const rows = listRows(listed);
   // Pinned first, then most recently updated — the store's order. SHARED is the
   // pinned one; REVOKED is archived and therefore absent from the default page.
-  assert.deepEqual(rows.map((row) => row.id), [SHARED, SHARED_NO_GRANT, PRIVATE]);
-  assert.equal(rows[0].pinned, true);
-  assert.deepEqual(rows.map((row) => row.id), listed.conversations.map((row) => row.id),
-    "the model re-ordered what the verb returned");
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    [SHARED, SHARED_NO_GRANT, PRIVATE],
+  );
+  assert.equal(required(rows[0]).pinned, true);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    listed.conversations.map((row) => row.id),
+    "the model re-ordered what the verb returned",
+  );
   assert.deepEqual(rows[0], {
-    id: SHARED, title: "Demo — Crestview derm site search", visibility: "shared",
-    pinned: true, archived: false, version: 2, latestSequence: 3,
-    latestClock: rows[0].latestClock,
+    id: SHARED,
+    title: "Demo — Crestview derm site search",
+    visibility: "shared",
+    pinned: true,
+    archived: false,
+    version: 2,
+    latestSequence: 3,
+    latestClock: required(rows[0]).latestClock,
   });
   assert.ok(rows[0].latestClock, "the row carries no latest-turn clock");
   // The model sorts nothing: its only array operations are filter and map.
 
   // Nothing on this device: the roster and its storage are gone.
-
 });
 
 test("Show more passes the cursor the verb handed back, and appends the next page", async () => {
@@ -418,29 +692,41 @@ test("Show more passes the cursor the verb handed back, and appends the next pag
   assert.deepEqual(listPagingState(head), { more: true, cursor: head.next_cursor });
 
   const tail = await joe.listDocConversations({ limit: 2, cursor: head.next_cursor });
-  assert.deepEqual(listRows(tail).map((row) => row.id), [PRIVATE]);
+  assert.deepEqual(
+    listRows(tail).map((row) => row.id),
+    [PRIVATE],
+  );
   assert.equal(tail.more, false);
   assert.deepEqual(listPagingState(tail), { more: false, cursor: null });
   // A `more` with no cursor is not a page this client can ask for: there is no
   // offset and no page number to fall back on.
-  assert.deepEqual(listPagingState({ conversations: [], more: true, next_cursor: null }), { more: false, cursor: null });
+  assert.deepEqual(listPagingState({ conversations: [], more: true, next_cursor: null }), {
+    more: false,
+    cursor: null,
+  });
   assert.deepEqual(listPagingState(null), { more: false, cursor: null });
 
   // The cursor is OPAQUE: it is passed back unread, never parsed or built here.
   assert.deepEqual(listArgs({ cursor: head.next_cursor }), { limit: LIST_PAGE_SIZE, cursor: head.next_cursor });
 
   // Paging APPENDS, in one sequence across pages.
-
 });
 
 test("Show archived is the verb's include_archived, and pressing it costs a fresh read", async () => {
   const joe = await fixture();
   const plain = await joe.listDocConversations(listArgs({}));
-  assert.equal(listRows(plain).some((row) => row.id === REVOKED), false, "the archived conversation is in the default page");
+  assert.equal(
+    listRows(plain).some((row) => row.id === REVOKED),
+    false,
+    "the archived conversation is in the default page",
+  );
 
   const withArchived = await joe.listDocConversations(listArgs({ includeArchived: true }));
   const rows = listRows(withArchived);
-  assert.ok(rows.some((row) => row.id === REVOKED && row.archived === true), "include_archived did not bring the archived one back");
+  assert.ok(
+    rows.some((row) => row.id === REVOKED && row.archived === true),
+    "include_archived did not bring the archived one back",
+  );
   assert.equal(rows.length, 4);
 
   assert.deepEqual(listArgs({ includeArchived: true }), { limit: LIST_PAGE_SIZE, include_archived: true });
@@ -448,7 +734,6 @@ test("Show archived is the verb's include_archived, and pressing it costs a fres
   // naming it would be this page restating a rule it does not own.
   assert.deepEqual(listArgs({ includeArchived: false }), { limit: LIST_PAGE_SIZE });
   // The toggle is not a filter over rows already held: it re-reads.
-
 });
 
 test("after a create the list is read again, and so it is after rename, pin, archive and share", async () => {
@@ -459,29 +744,52 @@ test("after a create the list is read again, and so it is after rename, pin, arc
   const made = await joe.createDocConversation({ idempotency_key: key(1), title: "Demo — a brand new one" });
   const after = listRows(await joe.listDocConversations(listArgs({})));
   assert.equal(after.length, 4);
-  assert.ok(after.some((row) => row.id === made.conversation_id), "a fresh list read does not carry the new conversation");
+  assert.ok(
+    after.some((row) => row.id === made.conversation_id),
+    "a fresh list read does not carry the new conversation",
+  );
 
   // A pin moves it to the front of the SAME read, which is why the page re-reads
   // rather than patching the row it is holding.
-  await joe.renameDocConversation({ idempotency_key: key(2), conversation_id: made.conversation_id, base_version: 1, pinned: true });
+  await joe.renameDocConversation({
+    idempotency_key: key(2),
+    conversation_id: made.conversation_id,
+    base_version: 1,
+    pinned: true,
+  });
   const pinned = listRows(await joe.listDocConversations(listArgs({})));
   const at = pinned.findIndex((row) => row.id === made.conversation_id);
-  assert.equal(pinned[at].pinned, true);
-  assert.ok(pinned.slice(at + 1).every((row) => row.pinned === false), "a pinned conversation sits behind an unpinned one");
-  await joe.renameDocConversation({ idempotency_key: key(3), conversation_id: made.conversation_id, base_version: 2, archived: true });
-  assert.equal(listRows(await joe.listDocConversations(listArgs({}))).some((row) => row.id === made.conversation_id), false,
-    "an archived conversation is still in the default page");
+  assert.equal(required(pinned[at]).pinned, true);
+  assert.ok(
+    pinned.slice(at + 1).every((row) => row.pinned === false),
+    "a pinned conversation sits behind an unpinned one",
+  );
+  await joe.renameDocConversation({
+    idempotency_key: key(3),
+    conversation_id: made.conversation_id,
+    base_version: 2,
+    archived: true,
+  });
+  assert.equal(
+    listRows(await joe.listDocConversations(listArgs({}))).some((row) => row.id === made.conversation_id),
+    false,
+    "an archived conversation is still in the default page",
+  );
 
   // The page's own wiring: every settled write re-reads, and load() reads BOTH
   // (plus V5-UX-B09's independently-sequenced outcome cards read).
 
   // Create opens the new conversation, and open() runs the same load().
-
 });
 
 test("the list request carries exactly cursor, limit and include_archived — and never an actor", async () => {
   const allowed = new Set(["cursor", "limit", "include_archived"]);
-  for (const built of [listArgs({}), listArgs({ cursor: "c" }), listArgs({ includeArchived: true }), listArgs({ cursor: "c", includeArchived: true })]) {
+  for (const built of [
+    listArgs({}),
+    listArgs({ cursor: "c" }),
+    listArgs({ includeArchived: true }),
+    listArgs({ cursor: "c", includeArchived: true }),
+  ]) {
     for (const name of Object.keys(built)) assert.ok(allowed.has(name), `the request carries ${name}`);
     assert.equal(built.limit, LIST_PAGE_SIZE);
     for (const name of ["actor", "actor_slug", "acting_actor", "partner", "created_by", "offset", "sort"]) {
@@ -497,7 +805,10 @@ test("the list request carries exactly cursor, limit and include_archived — an
   // And the live answer is the same for both partners' own lists: each sees its
   // own, because neither one asked.
   const dell = await fixture({ selfActor: "dell" });
-  assert.deepEqual(listRows(await dell.listDocConversations(listArgs({}))).map((row) => row.id), [SHARED]);
+  assert.deepEqual(
+    listRows(await dell.listDocConversations(listArgs({}))).map((row) => row.id),
+    [SHARED],
+  );
 });
 
 test("an empty list says so, and says nothing about this device", async () => {
@@ -513,13 +824,11 @@ test("an empty list says so, and says nothing about this device", async () => {
 
   assert.equal(LIST_EMPTY, "You have no conversation yet. Create one below.");
   assert.equal(/device|remember|roster/i.test(LIST_EMPTY), false, "the empty state still talks about this device");
-
 });
 
 /* ---------------------------------------- the shell, the missing composer, 360px */
 
 test("the page is the shared shell, carries no composer in the transcript, and holds 44px at 360px", async () => {
-
   // No composer, and not a disabled one either: a dead widget looks like a
   // capability, and there is no door behind it until B08.
 
@@ -527,7 +836,20 @@ test("the page is the shared shell, carries no composer in the transcript, and h
   assert.equal(DOC_REPLY_PENDING, "");
 
   // Private versus shared reads as a word, never a hue or an emoji.
-  const shared = identityHeader({ identity: { id: SHARED, title: "t", visibility: "shared", pinned_at: null, archived_at: null, version: 1, created_by: "joe" }, turns: [], effective_grants: [{ grantee_actor: "dell", granted_at: "2026-09-11T08:46:00.000Z", granted_by_actor: "joe" }], visible_conversation_count: 1 });
+  const shared = identityHeader({
+    identity: {
+      id: SHARED,
+      title: "t",
+      visibility: "shared",
+      pinned_at: null,
+      archived_at: null,
+      version: 1,
+      created_by: "joe",
+    },
+    turns: [],
+    effective_grants: [{ grantee_actor: "dell", granted_at: "2026-09-11T08:46:00.000Z", granted_by_actor: "joe" }],
+    visible_conversation_count: 1,
+  });
   assert.equal(shared.word, "Shared — dell");
   const joe = await fixture();
   const priv = identityHeader(await joe.readDocConversation({ conversation_id: PRIVATE }));
@@ -538,7 +860,6 @@ test("the page is the shared shell, carries no composer in the transcript, and h
   assert.equal(EXPOSURE_STATEMENT, "");
   assert.equal(EXPOSURE_STATEMENT, "");
   assert.doesNotMatch(EXPOSURE_STATEMENT, /record layer/);
-
 });
 
 /* ------------------------------------------------------------------- escaping */
@@ -549,23 +870,31 @@ const turnRenderer = await build({
     contents: (await read("js/conversations.js")).replace("\nboot();", "\nexport { renderTurns };"),
     resolveDir: new URL("../js/", import.meta.url).pathname,
   },
-  bundle: true, write: false, format: "iife", globalName: "conversationPage",
+  bundle: true,
+  write: false,
+  format: "iife",
+  globalName: "conversationPage",
   define: { "import.meta.url": JSON.stringify(new URL("../js/conversations.js", import.meta.url).href) },
 });
 
 for (const [name, body] of [
   ["script markup", "<script>alert(1)</script>"],
-  ["an image with an error handler", '\"><img src=x onerror="alert(1)">'],
+  ["an image with an error handler", '"><img src=x onerror="alert(1)">'],
   ["HTML-looking text", '<strong title="Tom & Jerry">A & B</strong>'],
 ]) {
   test(`conversation bodies render ${name} as inert text`, async (t) => {
     const dom = new JSDOM(await read("conversations.html"), { runScripts: "outside-only" });
     t.after(() => dom.window.close());
-    dom.window.eval(turnRenderer.outputFiles[0].text);
-    const { view, renderTurns } = dom.window.conversationPage;
+    dom.window.eval(required(turnRenderer.outputFiles[0]).text);
+    const page: unknown = dom.window.conversationPage;
+    // The in-memory conversations bundle exposes its view and turn renderer for this test.
+    const { view, renderTurns } = page as {
+      view: { route: { state: string; id: string }; conversation: { state: string; payload: DocConversation } };
+      renderTurns: () => void;
+    };
     const joe = await fixture();
     const payload = await joe.readDocConversation({ conversation_id: PRIVATE });
-    payload.turns = [{ ...payload.turns[0], body }];
+    payload.turns = [{ ...required(payload.turns[0]), body: required(body) }];
     view.route = { state: "ok", id: PRIVATE };
     view.conversation = { state: "read", payload };
 
@@ -583,8 +912,14 @@ test("a hostile turn body renders as text, and create refuses what the verb refu
   const joe = await fixture();
   const payload = await joe.readDocConversation({ conversation_id: PRIVATE });
   const bodies = turnRows(payload).map((row) => row.body);
-  assert.ok(bodies.some((body) => body.includes("<script>alert(1)</script>")), "the fixture holds no script body");
-  assert.ok(bodies.some((body) => body.includes('"><img onerror=')), "the fixture holds no attribute-breaking body");
+  assert.ok(
+    bodies.some((body) => body.includes("<script>alert(1)</script>")),
+    "the fixture holds no script body",
+  );
+  assert.ok(
+    bodies.some((body) => body.includes('"><img onerror=')),
+    "the fixture holds no attribute-breaking body",
+  );
   // The model hands the body over verbatim; the page is the only place that
   // may put it into markup, and it never does so without escaping it.
 
@@ -597,20 +932,53 @@ test("a hostile turn body renders as text, and create refuses what the verb refu
   assert.equal(createArgs({ title: "x".repeat(201) }).ok, false);
   assert.equal(createArgs({ title: "x".repeat(200) }).ok, true);
 
-  const made = await joe.createDocConversation({ idempotency_key: key("120001"), title: "Demo — minted here", visibility: "private" });
+  const made = await joe.createDocConversation({
+    idempotency_key: key("120001"),
+    title: "Demo — minted here",
+    visibility: "private",
+  });
   assert.equal(made.conversation_id, key("120001"), "the key did not become the conversation id");
-  assert.equal((await joe.readDocConversation({ conversation_id: made.conversation_id })).identity.title, "Demo — minted here");
+  assert.equal(
+    (await joe.readDocConversation({ conversation_id: made.conversation_id })).identity.title,
+    "Demo — minted here",
+  );
   // A replay under the same key returns the stored answer; a DIFFERENT payload
   // under that key is `key_reuse`, which is what the envelope answers.
-  assert.deepEqual(await joe.createDocConversation({ idempotency_key: key("120001"), title: "Demo — minted here", visibility: "private" }), made);
-  assert.equal(await codeOf(() => joe.createDocConversation({ idempotency_key: key("120001"), title: "Demo — something else", visibility: "private" })), "key_reuse");
+  assert.deepEqual(
+    await joe.createDocConversation({
+      idempotency_key: key("120001"),
+      title: "Demo — minted here",
+      visibility: "private",
+    }),
+    made,
+  );
+  assert.equal(
+    await codeOf(() =>
+      joe.createDocConversation({
+        idempotency_key: key("120001"),
+        title: "Demo — something else",
+        visibility: "private",
+      }),
+    ),
+    "key_reuse",
+  );
   assert.equal(await codeOf(() => joe.createDocConversation({ title: "Demo — no key" })), "missing_idempotency_key");
-  assert.equal(await codeOf(() => joe.createDocConversation({ idempotency_key: "not-a-uuid", title: "Demo — bad key" })), "doc_conversation_idempotency_key_invalid");
-  assert.equal(await codeOf(() => joe.createDocConversation({ idempotency_key: key("120002"), title: "   " })), "doc_conversation_title_invalid");
+  assert.equal(
+    await codeOf(() => joe.createDocConversation({ idempotency_key: "not-a-uuid", title: "Demo — bad key" })),
+    "doc_conversation_idempotency_key_invalid",
+  );
+  assert.equal(
+    await codeOf(() => joe.createDocConversation({ idempotency_key: key("120002"), title: "   " })),
+    "doc_conversation_title_invalid",
+  );
   assert.equal(validDocConversationPayload(payload), true);
   assert.equal(validDocConversationPayload({ identity: { id: PRIVATE, title: "t", version: 0 } }), false);
   assert.equal(shareArgs("not-a-uuid", "dell", true).ok, false);
-  assert.deepEqual(shareArgs(PRIVATE, " dell ", true).args, { conversation_id: PRIVATE, grantee_slug: "dell", granted: true });
+  assert.deepEqual(shareArgs(PRIVATE, " dell ", true).args, {
+    conversation_id: PRIVATE,
+    grantee_slug: "dell",
+    granted: true,
+  });
 });
 
 /* ------------------------------------------- B1: the store's paging predicate */
@@ -622,16 +990,29 @@ test("clause 9b: after_sequence is INCLUSIVE, so the next page starts at last+1 
   // that sequence. This is the assertion the first build got backwards, and it
   // is what makes the `+ 1` in `pagingState` load-bearing rather than cosmetic.
   const atBoundary = await joe.readDocConversation({ conversation_id: PRIVATE, after_sequence: 2, limit: 50 });
-  assert.deepEqual(atBoundary.turns.map((turn) => turn.sequence), [2, 3, 4, 5, 6],
-    "after_sequence is being treated as exclusive; the record layer selects `sequence >= v_after` (0520:198)");
-  assert.equal(atBoundary.turns[0].sequence, 2, "the boundary turn was not returned");
+  assert.deepEqual(
+    atBoundary.turns.map((turn) => turn.sequence),
+    [2, 3, 4, 5, 6],
+    "after_sequence is being treated as exclusive; the record layer selects `sequence >= v_after` (0520:198)",
+  );
+  assert.equal(required(atBoundary.turns[0]).sequence, 2, "the boundary turn was not returned");
 
   // 0520:182: the argument is clamped at zero, and a missing one is zero — so a
   // first page and an explicit 0 are the same page, and neither drops turn 0.
   const first = await joe.readDocConversation({ conversation_id: PRIVATE, limit: 50 });
-  assert.equal(first.turns[0].sequence, 0, "the first page dropped turn 0");
-  assert.deepEqual((await joe.readDocConversation({ conversation_id: PRIVATE, after_sequence: 0, limit: 50 })).turns.map((t) => t.sequence), first.turns.map((t) => t.sequence));
-  assert.deepEqual((await joe.readDocConversation({ conversation_id: PRIVATE, after_sequence: -5, limit: 50 })).turns.map((t) => t.sequence), first.turns.map((t) => t.sequence));
+  assert.equal(required(first.turns[0]).sequence, 0, "the first page dropped turn 0");
+  assert.deepEqual(
+    (await joe.readDocConversation({ conversation_id: PRIVATE, after_sequence: 0, limit: 50 })).turns.map(
+      (t) => t.sequence,
+    ),
+    first.turns.map((t) => t.sequence),
+  );
+  assert.deepEqual(
+    (await joe.readDocConversation({ conversation_id: PRIVATE, after_sequence: -5, limit: 50 })).turns.map(
+      (t) => t.sequence,
+    ),
+    first.turns.map((t) => t.sequence),
+  );
 
   // Now the page's own arithmetic, end to end: read a page, take the offset the
   // model hands the page, read the next page, merge the way the page merges —
@@ -640,7 +1021,7 @@ test("clause 9b: after_sequence is INCLUSIVE, so the next page starts at last+1 
   const head = await joe.readDocConversation({ conversation_id: PRIVATE, limit: 3 });
   const offset = pagingState(head);
   assert.equal(offset.more, true);
-  assert.equal(offset.after, head.turns[head.turns.length - 1].sequence + 1);
+  assert.equal(offset.after, required(head.turns[head.turns.length - 1]).sequence + 1);
   const next = await joe.readDocConversation({ conversation_id: PRIVATE, after_sequence: offset.after, limit: 50 });
   const merged = [...head.turns, ...next.turns].map((turn) => turn.sequence);
   assert.deepEqual(merged, [0, 1, 2, 3, 4, 5, 6], "the merged transcript is not the conversation");
@@ -650,7 +1031,6 @@ test("clause 9b: after_sequence is INCLUSIVE, so the next page starts at last+1 
 
   // And the merge in the page is the plain append this test just modelled: no
   // de-duplication layer hides a wrong offset.
-
 });
 
 /* ------------------------------ B2: a shared create writes a header, no grant */
@@ -672,10 +1052,16 @@ test("clause 3b: a shared create writes one header row and NO grant, so the part
   // (0520:186-189); a header that says shared is not a grant. This is the
   // assertion that a fabricated create-grant made impossible: in demo mode the
   // page would have shown him holding a read production refuses him.
-  assert.equal(await codeOf(() => dell.readDocConversation({ conversation_id: SHARED_NO_GRANT })),
-    "doc_conversation_not_found", "a shared-at-birth conversation was readable without a grant");
-  assert.equal((await dell.readDocConversation({ conversation_id: SHARED })).visible_conversation_count, 1,
-    "the shared-at-birth conversation leaked into the partner's authorized count");
+  assert.equal(
+    await codeOf(() => dell.readDocConversation({ conversation_id: SHARED_NO_GRANT })),
+    "doc_conversation_not_found",
+    "a shared-at-birth conversation was readable without a grant",
+  );
+  assert.equal(
+    (await dell.readDocConversation({ conversation_id: SHARED })).visible_conversation_count,
+    1,
+    "the shared-at-birth conversation leaked into the partner's authorized count",
+  );
 
   // The page renders that state honestly rather than naming somebody.
   const header = identityHeader(mine);
@@ -684,11 +1070,23 @@ test("clause 3b: a shared create writes one header row and NO grant, so the part
   assert.deepEqual(shareCandidates(mine, PARTNER_SLUGS), [{ slug: "dell", granted: false }]);
 
   // An explicit share is what actually lets him in, and it is the only thing that does.
-  await joe.shareDocConversation({ idempotency_key: key("5ba7ee"), conversation_id: SHARED_NO_GRANT, grantee_slug: "dell", granted: true });
-  assert.deepEqual(accessRows(await joe.readDocConversation({ conversation_id: SHARED_NO_GRANT })).map((row) => row.grantee), ["dell"]);
+  await joe.shareDocConversation({
+    idempotency_key: key("5ba7ee"),
+    conversation_id: SHARED_NO_GRANT,
+    grantee_slug: "dell",
+    granted: true,
+  });
+  assert.deepEqual(
+    accessRows(await joe.readDocConversation({ conversation_id: SHARED_NO_GRANT })).map((row) => row.grantee),
+    ["dell"],
+  );
 
   // And the create path itself reaches exactly that shape: header shared, no grant.
-  const made = await joe.createDocConversation({ idempotency_key: key("5ba7ed"), title: "Demo — shared at birth", visibility: "shared" });
+  const made = await joe.createDocConversation({
+    idempotency_key: key("5ba7ed"),
+    title: "Demo — shared at birth",
+    visibility: "shared",
+  });
   assert.equal(made.visibility, "shared");
   const born = await joe.readDocConversation({ conversation_id: made.conversation_id });
   assert.equal(born.identity.visibility, "shared");
@@ -697,15 +1095,40 @@ test("clause 3b: a shared create writes one header row and NO grant, so the part
 
   // Visibility is a STORED column, not a derivation: a private create is private
   // with no grants, and a revoke recomputes it back from what is left unrevoked.
-  const priv = await joe.createDocConversation({ idempotency_key: key("5ba7ef"), title: "Demo — private at birth", visibility: "private" });
+  const priv = await joe.createDocConversation({
+    idempotency_key: key("5ba7ef"),
+    title: "Demo — private at birth",
+    visibility: "private",
+  });
   const privRead = await joe.readDocConversation({ conversation_id: priv.conversation_id });
   assert.equal(privRead.identity.visibility, "private");
   assert.deepEqual(privRead.effective_grants, []);
-  await joe.shareDocConversation({ idempotency_key: key("5ba7f0"), conversation_id: SHARED_NO_GRANT, grantee_slug: "dell", granted: false });
-  assert.equal((await joe.readDocConversation({ conversation_id: SHARED_NO_GRANT })).identity.visibility, "private",
-    "a revoke did not recompute the stored column");
-  assert.equal(await codeOf(() => joe.createDocConversation({ idempotency_key: key("5ba7f1"), title: "Demo — bad visibility", visibility: "everyone" })), "doc_conversation_visibility_invalid");
+  await joe.shareDocConversation({
+    idempotency_key: key("5ba7f0"),
+    conversation_id: SHARED_NO_GRANT,
+    grantee_slug: "dell",
+    granted: false,
+  });
+  assert.equal(
+    (await joe.readDocConversation({ conversation_id: SHARED_NO_GRANT })).identity.visibility,
+    "private",
+    "a revoke did not recompute the stored column",
+  );
+  assert.equal(
+    await codeOf(() =>
+      joe.createDocConversation({
+        idempotency_key: key("5ba7f1"),
+        title: "Demo — bad visibility",
+        visibility: "everyone",
+      }),
+    ),
+    "doc_conversation_visibility_invalid",
+  );
 
   // The fixture must CARRY the column, never derive it from the grant list.
-
 });
+
+function required<T>(value: T): NonNullable<T> {
+  if (value === null || value === undefined) throw new Error("Expected a value in the test fixture");
+  return value;
+}
