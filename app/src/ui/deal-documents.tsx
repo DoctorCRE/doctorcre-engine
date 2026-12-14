@@ -1,6 +1,7 @@
 import { createRef, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import type { ModeledTerms } from "../../../shared/negotiation.ts";
 import { type DocumentView, fileKind } from "./deal-client-portal.ts";
 import {
   type ClauseEmailDraftReceipt,
@@ -33,6 +34,7 @@ import {
   scenarioInputsFromOffer,
   TERM_FIELD_ROWS,
 } from "./offer-rounds.ts";
+import { modeledFromScenario, NegotiationBrief } from "./offer-rounds-negotiation.tsx";
 
 export { mountDealRfpLoi } from "./deal-rfp-loi";
 
@@ -206,6 +208,7 @@ type CounterofferModelerProps = {
   commissionRatePct?: number | null;
   onSaveDealNote?: (payload: CounterofferNotePayload) => void | Promise<void>;
   onDraftCounterEmail?: (payload: CounterofferEmailPayload) => void | Promise<void>;
+  onModeledChange(modeled: ModeledTerms | null): void;
   onClose(): void;
 };
 
@@ -218,6 +221,7 @@ function CounterofferModeler({
   commissionRatePct,
   onSaveDealNote,
   onDraftCounterEmail,
+  onModeledChange,
   onClose,
 }: CounterofferModelerProps) {
   const idPrefix = useId();
@@ -244,6 +248,10 @@ function CounterofferModeler({
 
   const { inputs, errors } = useMemo(() => parseDraftStrings(draft), [draft]);
   const hasErrors = Object.keys(errors).length > 0;
+  useEffect(() => {
+    onModeledChange(hasErrors ? null : modeledFromScenario(baseOffer, inputs));
+    return () => onModeledChange(null);
+  }, [hasErrors, baseOffer, inputs, onModeledChange]);
   const comparison = useMemo(
     () => compareCounterofferScenario(baseOffer, inputs, defaults),
     [baseOffer, inputs, defaults],
@@ -513,10 +521,9 @@ export function OfferRoundsPanel({
 }: OfferRoundsPanelProps) {
   const labelMap = useMemo(() => toStringMap(propertyLabels), [propertyLabels]);
   const docNameMap = useMemo(() => toStringMap(documentNames), [documentNames]);
-  const groups = useMemo(() => {
-    const parsed = parseDealOfferRounds(offers, dealId);
-    return groupAndCompareOfferRounds(parsed, dealId, labelMap);
-  }, [offers, dealId, labelMap]);
+  const parsed = useMemo(() => parseDealOfferRounds(offers, dealId), [offers, dealId]);
+  const groups = useMemo(() => groupAndCompareOfferRounds(parsed, dealId, labelMap), [parsed, dealId, labelMap]);
+  const [modeled, setModeled] = useState<ModeledTerms | null>(null);
 
   const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null);
   const selectedContext = useMemo(() => {
@@ -706,6 +713,13 @@ export function OfferRoundsPanel({
         </article>
       ))}
 
+      <NegotiationBrief
+        offers={parsed}
+        propertyLabels={labelMap}
+        documentNames={docNameMap}
+        modeled={modeled?.offer_id === selectedContext?.offer.id ? modeled : null}
+      />
+
       {selectedContext && (
         <CounterofferModeler
           key={selectedContext.offer.id}
@@ -717,6 +731,7 @@ export function OfferRoundsPanel({
           {...(commissionRatePct !== undefined ? { commissionRatePct } : {})}
           {...(onSaveDealNote ? { onSaveDealNote } : {})}
           {...(onDraftCounterEmail ? { onDraftCounterEmail } : {})}
+          onModeledChange={setModeled}
           onClose={() => setSelectedOfferId(null)}
         />
       )}
