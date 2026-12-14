@@ -1,32 +1,23 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { PostgresDialect } from "kysely";
 import pg from "pg";
 import { borrowTestPool, type QueryPool, useTestPool } from "./test-pool.ts";
 
 let betterAuthModules:
 	| Promise<
-			readonly [
-				typeof import("better-auth"),
-				typeof import("better-auth/api"),
-				typeof import("better-auth/crypto"),
-			]
+			readonly [typeof import("better-auth"), typeof import("better-auth/api")]
 	  >
 	| undefined;
 function loadBetterAuth() {
 	betterAuthModules ??= Promise.all([
 		import("better-auth"),
 		import("better-auth/api"),
-		import("better-auth/crypto"),
 	]);
 	return betterAuthModules;
 }
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
-const VERIFY_CODE_MS = 60 * 1000;
-export const VERIFY_SESSION_SECONDS = 30 * 60;
-const VERIFY_PREFIX = "agent-verify:";
-const VERIFY_USER_AGENT = "DoctorCRE Automated Verification (read-only)";
 export const SESSION_COOKIE = "__Host-doctorcre_session";
 
 type PartnerAuthConfig = {
@@ -424,82 +415,11 @@ async function revokeOtherSessions(
 	await revokeSessions(pool, origin, rows, closeLiveSession);
 }
 
-const verifyId = (code: string) =>
-	VERIFY_PREFIX + createHash("sha256").update(code).digest("base64url");
-
-async function mintVerification(
-	pool: QueryPool,
-	appOrigin: string,
-	partnerSlug: string,
-	returnTo: string,
-) {
-	const now = new Date();
-	const expiresAt = new Date(now.getTime() + VERIFY_CODE_MS);
-	const code = randomBytes(32).toString("base64url");
-	const id = verifyId(code);
-	const { rowCount } = await pool.query(
-		`with partner as (
-			select auth_user_id from doctorcre_auth.partner where slug = $2
-		), swept as (
-			delete from doctorcre_auth.verification
-			where starts_with(id, $6) and "expiresAt" <= $4
-		)
-		insert into doctorcre_auth.verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
-		select $1, $1, json_build_object('auth_user_id', auth_user_id, 'return_to', $3::text, 'origin', $5::text)::text,
-			$7, $4, $4
-		from partner`,
-		[id, partnerSlug, returnTo, now, appOrigin, VERIFY_PREFIX, expiresAt],
-	);
-	return rowCount === 1 ? { code, expiresAt } : undefined;
-}
-
-async function redeemVerification(
-	pool: QueryPool,
-	appOrigin: string,
-	secret: string,
-	code: string,
-) {
-	const now = new Date();
-	const token = randomBytes(32).toString("base64url");
-	// Spending the code and opening the session in one statement lets only one redemption win.
-	const { rows } = await pool.query<{ return_to: string }>(
-		`with spent as (
-			delete from doctorcre_auth.verification
-			where id = $1 and "expiresAt" > $4
-			returning value::jsonb as value
-		), opened as (
-			insert into doctorcre_auth.session (id, "userId", token, origin, "csrfToken",
-				"googleAuthenticatedAt", "createdAt", "expiresAt", "updatedAt", "userAgent", last_seen_at, read_only)
-			select $2, p.auth_user_id, $3, $5, $6, $4, $4, $7, $4, $8, $4, true
-			from spent join doctorcre_auth.partner p on p.auth_user_id = spent.value->>'auth_user_id'
-			where spent.value->>'origin' = $5
-			returning id
-		)
-		select spent.value->>'return_to' as return_to from spent, opened`,
-		[
-			verifyId(code),
-			crypto.randomUUID(),
-			token,
-			now,
-			appOrigin,
-			crypto.randomUUID(),
-			new Date(now.getTime() + VERIFY_SESSION_SECONDS * 1000),
-			VERIFY_USER_AGENT,
-		],
-	);
-	const returnTo = rows[0]?.return_to;
-	if (returnTo === undefined) return undefined;
-	const [, , { makeSignature }] = await loadBetterAuth();
-	const signed = encodeURIComponent(
-		`${token}.${await makeSignature(token, secret)}`,
-	);
-	return { returnTo, cookie: signed };
-}
-
 export async function withPartnerAuth<T>(
 	config: PartnerAuthConfig,
 	run: (request: {
 		auth: PartnerAuth;
+		pool: QueryPool;
 		resolveSession: (
 			input: SessionRequest,
 		) => ReturnType<typeof resolveSession>;
@@ -511,11 +431,6 @@ export async function withPartnerAuth<T>(
 			request: Request,
 		) => Promise<{ response: Response; reauthReturn?: string }>;
 		noteSessionUse: (session: PartnerSession) => Promise<void>;
-		mintVerification: (
-			partnerSlug: string,
-			returnTo: string,
-		) => ReturnType<typeof mintVerification>;
-		redeemVerification: (code: string) => ReturnType<typeof redeemVerification>;
 		listSessions: (currentId: string) => ReturnType<typeof listSessions>;
 		revokeChosenSession: (
 			currentId: string,
@@ -560,6 +475,7 @@ export async function withPartnerAuth<T>(
 		const auth = await partnerAuth(pool, config, flow);
 		return await run({
 			auth,
+			pool,
 			resolveSession: async (input) => {
 				try {
 					return await resolveSession(auth, pool, config.appOrigin, input);
@@ -568,10 +484,6 @@ export async function withPartnerAuth<T>(
 				}
 			},
 			noteSessionUse: (session) => noteSessionUse(pool, session),
-			mintVerification: (partnerSlug, returnTo) =>
-				mintVerification(pool, config.appOrigin, partnerSlug, returnTo),
-			redeemVerification: (code) =>
-				redeemVerification(pool, config.appOrigin, secret, code),
 			listSessions: (currentId) =>
 				listSessions(pool, config.appOrigin, currentId),
 			revokeChosenSession: (currentId, chosenId, closeLiveSession) =>
