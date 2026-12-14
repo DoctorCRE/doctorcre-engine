@@ -15,12 +15,13 @@
 // dependency (see test/shell.test.mjs) — the same convention the worker CSP
 // tests (test/dealroom-call-mode.test.mjs) already use for scanning
 // src/worker.js's own text.
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
+import test from "node:test";
 
 const ROOT = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, ROOT), "utf8");
+const read = (path: string) => readFile(new URL(path, ROOT), "utf8");
 
 const STYLE_ATTR = /\bstyle\s*=\s*["'`]/;
 
@@ -32,5 +33,9 @@ test("no js/ module writes a style= attribute into markup (the Worker's CSP has 
     const source = await read(`js/${name}`);
     if (STYLE_ATTR.test(source)) offenders.push(name);
   }
-  assert.deepEqual(offenders, [], `these js/ modules write a style= attribute, which src/worker.js's CSP (style-src 'self' https://fonts.googleapis.com, no 'unsafe-inline') silently drops: ${offenders.join(", ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `these js/ modules write a style= attribute, which src/worker.js's CSP (style-src 'self' https://fonts.googleapis.com, no 'unsafe-inline') silently drops: ${offenders.join(", ")}`,
+  );
 });
