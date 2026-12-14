@@ -231,11 +231,26 @@ for (const [width, height] of [
     const well = await page.locator(".rel-map").boundingBox();
     assert.ok(well && well.y <= 112 && well.y + well.height <= height);
     assert.ok((await bottom(page, "#networkLegend")) <= height);
+    const closeBefore = await page.locator("#networkDetailClose").boundingBox();
     const card = lens.locator(".rel-node").first();
     const id = await card.getAttribute("data-node");
+    await card.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(
+      await card.evaluate((el) => getComputedStyle(el).outlineOffset),
+      "-2px",
+      "map card focus ring stays inset so it never cuts through incoming arrowheads",
+    );
     await card.click();
     await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", id ?? "");
     await expect(lens.locator(".rel-crumb")).toHaveCount(2);
+    await expect(page.locator("#networkDetailOpen")).toBeHidden();
+    const closeAfter = await page.locator("#networkDetailClose").boundingBox();
+    assert.ok(
+      closeBefore && closeAfter && Math.abs(closeAfter.x + closeAfter.width - (closeBefore.x + closeBefore.width)) <= 1,
+      `close button stays pinned to the trailing edge when Open is hidden: ${JSON.stringify({ closeBefore, closeAfter })}`,
+    );
     assert.equal((await page.locator("#networkPaneHost").boundingBox())?.width, 400);
     assert.deepEqual(
       await lens.locator(".rel-card").evaluateAll((cards) => {

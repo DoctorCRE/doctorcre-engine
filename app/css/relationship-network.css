@@ -231,7 +231,12 @@
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 9%);
 }
 :root:not([data-theme="light"]) .rel-card:active .rel-card-offer { color: var(--fg-1); }
-.rel-card:focus-visible { position: relative; z-index: 2; outline-offset: -2px; }
+body.relationships-page .app-layout button.rel-card:focus-visible {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .rel-lens-anchor { min-inline-size: min(100%, 200px); max-inline-size: 100%; }
 .rel-lens-focus { padding: var(--space-3); border-radius: var(--radius-3); }
 .rel-card-offer { justify-self: start; margin-block-start: var(--space-1); }
@@ -244,7 +249,7 @@
   overflow-wrap: anywhere;
 }
 
-:is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more):focus-visible {
+:is(.rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -424,6 +429,8 @@
 }
 
 /* Pane: facts, the opened step or note, then the record's connections as rows that select them. */
+.relationship-detail .v2-pane-band--controls { justify-content: flex-end; }
+.relationship-detail .v2-pane-band--controls > :first-child { margin-inline: 0; }
 .rel-detail { display: grid; gap: var(--space-4); overflow-wrap: anywhere; }
 .rel-detail-lead { display: grid; gap: var(--space-3); justify-items: start; }
 .rel-detail-lead > .v2-pane-facts { justify-self: stretch; font-variant-numeric: tabular-nums; }
