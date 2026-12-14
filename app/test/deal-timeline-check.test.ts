@@ -198,16 +198,16 @@ test("other dates show each saved name when they share a day", () => {
     ["Phase effective date", "Permit review"],
   );
 });
-test("countdowns cross midnight and distinguish deadlines, cleared dates and past commencement", () => {
+test("countdowns cross midnight and distinguish deadlines, cleared dates and passed dates", () => {
   assert.deepEqual(countdown({ day: "2026-10-04", deadline: true }, now), { state: "today", text: "Due today" });
   assert.deepEqual(countdown({ day: "2026-10-05", deadline: true }, now), { state: "soon", text: "in 1 day" });
-  assert.equal(countdown({ day: "2026-10-03", deadline: true }, now).text, "1 day late");
+  assert.deepEqual(countdown({ day: "2026-10-03", deadline: true }, now), { state: "past", text: "1 day ago" });
   assert.equal(countdown({ day: "2026-10-03" }, now).text, "1 day ago");
   assert.equal(countdown({ day: "2027-01-04", deadline: true }, now).text, "in 3 months");
   assert.equal(countdown({ day: "2026-10-03", status: "cleared" }, now).text, "Cleared");
   const root = new JSDOM(renderCriticalDates(detail, now)).window.document;
   updateCountdowns(root, now + 86400000);
-  assert.equal(required(root.querySelector('[data-countdown="2026-10-03"]')).textContent, "2 days late");
+  assert.equal(required(root.querySelector('[data-countdown="2026-10-03"]')).textContent, "2 days ago");
 });
 test("updates preserve escaped originals, author, exact date and newest-first order", () => {
   const html = renderDealUpdates(detail);
@@ -286,7 +286,7 @@ test("settled dates leave the row and raise no deadline alarm", () => {
   for (const [status, state, text] of [
     ["cleared", "complete", "Cleared"],
     ["passed", "past", "Passed"],
-    ["open", "overdue", "1 day late"],
+    ["open", "past", "1 day ago"],
     ["done", undefined, undefined],
     ["dropped", undefined, undefined],
   ]) {
@@ -299,11 +299,54 @@ test("settled dates leave the row and raise no deadline alarm", () => {
     updateCountdowns(root, now + 86400000);
     assert.equal(
       root.querySelector<HTMLElement>('[data-date-id="loi"]')?.dataset.state,
-      status === "open" ? "overdue" : undefined,
+      status === "open" ? "past" : undefined,
     );
     if (status !== "open")
       assert.equal(required(root.querySelector(".critical-dates-empty")).textContent, "No critical dates+ Add date");
   }
+});
+test("a confirmed date that has passed reads Passed and asks nobody to mark it done", () => {
+  const kinds = ["lease_commencement", "rent_start", "lease_end", "loi_expiry", "option_notice", "due_diligence"];
+  const id = (n: number) => `00000000-0000-4000-8000-00000000003${n}`;
+  const value = {
+    deal: detail.deal,
+    critical_dates: [
+      ...kinds.map((kind, n) => ({ id: id(n), kind, due_on: "2026-10-01", status: "open" })),
+      { id: id(9), kind: "option_notice", due_on: "2026-10-09", status: "open" },
+    ],
+  };
+  const root = new JSDOM(renderCriticalDates(value, now, true)).window.document;
+  for (const [n, kind] of kinds.entries()) {
+    const tile = required(root.querySelector<HTMLElement>(`[data-date-id="${id(n)}"]`));
+    assert.equal(tile.dataset.state, "past", kind);
+    assert.equal(required(tile.querySelector("[data-countdown]")).textContent, "3 days ago", kind);
+    assert.match(required(tile.querySelector(".date-panel")).textContent ?? "", /· Passed/, kind);
+  }
+  for (const tile of root.querySelectorAll(".critical-date"))
+    assert.deepEqual(
+      [...tile.querySelectorAll(".date-actions [data-date-ask]")].map((button) => button.textContent),
+      ["Drop"],
+      "a confirmed date can only be dropped when it was recorded in error",
+    );
+  assert.match(required(root.querySelector(`[data-date-id="${id(9)}"] .date-panel`)).textContent ?? "", /· Confirmed/);
+  assert.doesNotMatch(root.body.textContent ?? "", /late|overdue|Mark done|Mark passed/i);
+});
+test("a proposed date whose day passed stays reviewable without reading as overdue", () => {
+  const id = "00000000-0000-4000-8000-0000000000d3";
+  const value = {
+    deal: detail.deal,
+    critical_dates: [{ id, kind: "loi_expiry", due_on: "2026-10-01", status: "proposed", review_reason: "overdue" }],
+  };
+  const tile = required(
+    new JSDOM(renderCriticalDates(value, now, true)).window.document.querySelector<HTMLElement>(
+      `[data-date-id="${id}"]`,
+    ),
+  );
+  assert.equal(tile.dataset.state, "past");
+  assert.ok(tile.querySelector('[value="confirm"]'));
+  assert.ok(tile.querySelector('[data-date-ask="dropped"]'));
+  assert.match(tile.textContent ?? "", /Review/);
+  assert.doesNotMatch(tile.textContent ?? "", /late|overdue/i);
 });
 test("settled undated dates leave the row too", () => {
   for (const status of ["cleared", "done", "dropped", "passed", "open"]) {
@@ -341,7 +384,7 @@ test("a proposed date keeps its count beside Confirm and turns amber within a we
 });
 test("review 2: recorded and projected lease expiration share urgency while commencement stays a milestone", () => {
   for (const day of ["2026-10-03", "2026-10-07"]) {
-    const expected = day === "2026-10-03" ? "overdue" : "soon";
+    const expected = day === "2026-10-03" ? "past" : "soon";
     for (const lease of [null, { ...detail.lease, expiration_on: day }]) {
       const value = {
         deal: detail.deal,
@@ -664,7 +707,7 @@ test("Central disposition chart preserves precedence and calendar arithmetic", (
     [{ day: null, status: "passed" }, "unknown", "—"],
     [{ day: "2026-11-04", status: "cleared", deadline: true }, "complete", "Cleared"],
     [{ day: "2026-11-06", status: "passed", deadline: true }, "past", "Passed"],
-    [{ day: "2026-11-04", deadline: true }, "overdue", "1 day late"],
+    [{ day: "2026-11-04", deadline: true }, "past", "1 day ago"],
     [{ day: "2026-11-04" }, "past", "1 day ago"],
     [{ day: "2026-11-05", deadline: true }, "today", "Due today"],
     [{ day: "2026-11-05" }, "today", "Today"],
@@ -686,7 +729,7 @@ test("Central disposition chart preserves precedence and calendar arithmetic", (
     ["2026-10-30T17:00:00Z", "in 7 days"],
     ["2026-11-06T05:59:59Z", "in 1 day"],
     ["2026-11-06T06:00:00Z", "Due today"],
-    ["2026-11-07T06:00:00Z", "1 day late"],
+    ["2026-11-07T06:00:00Z", "1 day ago"],
   ])
     assert.equal(countdown(date, Date.parse(required(at))).text, text);
 });
@@ -729,7 +772,7 @@ test("registered Deal Room response passes production parser without shifting da
   assert.deepEqual(payload, before);
 });
 
-test("countdown DOM follows upcoming to soon to today to overdue on Central days", () => {
+test("countdown DOM follows upcoming to soon to today to passed on Central days", () => {
   const value = {
     deal: { phase: "legal" },
     critical_dates: [{ id: "transition", kind: "loi_expiry", due_on: "2026-11-06" }],
@@ -740,7 +783,7 @@ test("countdown DOM follows upcoming to soon to today to overdue on Central days
     ["2026-10-30T17:00:00Z", "soon", "in 7 days"],
     ["2026-11-06T05:59:59Z", "soon", "in 1 day"],
     ["2026-11-06T06:00:00Z", "today", "Due today"],
-    ["2026-11-07T06:00:00Z", "overdue", "1 day late"],
+    ["2026-11-07T06:00:00Z", "past", "1 day ago"],
   ]) {
     updateCountdowns(root, Date.parse(required(at)));
     assert.equal(required(root.querySelector<HTMLElement>(".critical-date")).dataset.state, state);

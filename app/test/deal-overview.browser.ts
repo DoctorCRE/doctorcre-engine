@@ -412,7 +412,7 @@ for (const [width, height] of laptops) {
     assert.deepEqual(
       (await tiles.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim()),
       [
-        "LOI expiry Mon, Nov 23 2 days late",
+        "LOI expiry Mon, Nov 23 2 days ago",
         "Due diligence Mon, Nov 30 in 5 days",
         "Other proposed Mar 31, 2029 in 28 months Confirm",
         "Lease expiration Jun 30, 2030 in 43 months",
@@ -420,7 +420,7 @@ for (const [width, height] of laptops) {
       "each tile has its name, the date in words and how far off it is",
     );
     assert.deepEqual(await tiles.evaluateAll((all) => all.map((tile) => tile.getAttribute("data-state"))), [
-      "overdue",
+      "past",
       "soon",
       "upcoming",
       "upcoming",
@@ -433,7 +433,7 @@ for (const [width, height] of laptops) {
     await row.getByRole("button", { name: "Lease expiration" }).click();
     const panel = page.getByRole("dialog", { name: "Lease expiration" });
     assert.match((await panel.textContent()) ?? "", /Jun 30, 2030 · Confirmed\s*Example lease, page 2/);
-    assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Mark done", "Drop", "Mark passed"]);
+    assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Drop"], "a confirmed date passes on its own");
     await page.keyboard.press("Escape");
 
     await tiles.nth(2).getByRole("button", { name: "Confirm" }).click();
@@ -442,6 +442,7 @@ for (const [width, height] of laptops) {
 
     await row.getByRole("button", { name: "LOI expiry" }).click();
     const late = page.getByRole("dialog", { name: "LOI expiry" });
+    assert.match((await late.textContent()) ?? "", /Nov 23, 2026 · Passed/);
     await late.getByRole("button", { name: "Drop", exact: true }).click();
     const reason = late.getByLabel("Reason");
     assert.equal(await reason.evaluate((input) => input === document.activeElement), true, "Drop asks its reason");

@@ -622,9 +622,11 @@ test('switched-on Deals selects an existing market agent and decides critical da
   const opened = page.getByRole('dialog', { name: 'Lease expiration' });
   await opened.getByText('Jan 2, 2027 · Confirmed', { exact: true }).waitFor();
   await page.screenshot({ path: join(evidence, 'engine-critical-date.png') });
-  await opened.getByRole('button', { name: 'Mark done' }).click();
-  await opened.getByLabel('Reason').fill('The review is complete');
-  await opened.getByRole('button', { name: 'Mark done' }).click();
+  // A confirmed date passes on its own, so Drop is its only resolution.
+  assert.equal(await opened.getByRole('button', { name: /Mark (done|passed)/ }).count(), 0);
+  await opened.getByRole('button', { name: 'Drop' }).click();
+  await opened.getByLabel('Reason').fill('Recorded in error');
+  await opened.getByRole('button', { name: 'Drop' }).click();
   await card.waitFor({ state: 'detached' });
 
   const add = dateRow.getByRole('button', { name: 'Add date' });
@@ -678,7 +680,7 @@ test('switched-on Deals selects an existing market agent and decides critical da
     [`/api/engine/deals/${deal}/parties/remove`, { party_id: older, role: 'market_agent' }],
     [`/api/engine/deals/${deal}/parties/remove`, { party_id: older, role: 'market_agent' }],
     [`/api/engine/critical-dates/${date}/confirm`, {}],
-    [`/api/engine/critical-dates/${date}/resolve`, { resolution: 'done', reason: 'The review is complete' }],
+    [`/api/engine/critical-dates/${date}/resolve`, { resolution: 'dropped', reason: 'Recorded in error' }],
     [`/api/engine/deals/${deal}/critical-dates`, { kind: 'phase_effective_date', due_on: '2027-01-04', source: 'Example letter', note: 'Signed by both sides' }],
     [`/api/engine/deals/${deal}/critical-dates`, { kind: 'option_notice', due_on: '2027-01-05', source: 'Example contract', note: 'Example clause' }],
     [`/api/engine/deals/${deal}/critical-dates`, { kind: 'other', due_on: '2027-01-06', source: 'Example contract', note: 'Example clause' }],

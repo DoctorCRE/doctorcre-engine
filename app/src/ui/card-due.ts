@@ -19,12 +19,12 @@ export function cardDueLabel(day: string, today: string): CardDue {
 
 export type CardPill = { label: string; reason: string; status: Status; icon: "mail" | "clock" };
 
-/** The one pill a board card shows: the engine's own wording, toned so a passed date reads as danger. */
+/** The one pill a board card shows, in the engine's own wording. */
 export function cardPill(attention: { label: string; reason: string } | null | undefined): CardPill | null {
   if (!attention?.label) return null;
   return {
     ...attention,
-    status: attention.label === "Date overdue" ? "danger" : "warn",
+    status: "warn",
     icon: attention.label === "Reply due" ? "mail" : "clock",
   };
 }

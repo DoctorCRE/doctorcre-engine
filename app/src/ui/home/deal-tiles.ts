@@ -50,11 +50,11 @@ export function parseCriticalDates(answer: unknown): CriticalDate[] {
   });
 }
 
-/** Overdue dates and dates through 14 days from `today`, most overdue first. */
+/** Dates from `today` through 14 days later, soonest first; a passed date needs nothing from anyone. */
 export function comingUp(dates: readonly CriticalDate[], today: string, viewer?: string | null): CriticalDate[] {
   const last = addDays(today, 14);
   return dates
-    .filter(({ day }) => day <= last)
+    .filter(({ day }) => day >= today && day <= last)
     .sort(
       (a, b) =>
         a.day.localeCompare(b.day) ||

@@ -345,9 +345,7 @@ async function readListRows(
 		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.where("cd.status", "=", "open")
-		.where(
-			sql<boolean>`isfinite(cd.due_on) and (state.cohort = 'closed_won' or cd.due_on >= ${today}::date)`,
-		)
+		.where(sql<boolean>`isfinite(cd.due_on) and cd.due_on >= ${today}::date`)
 		.select([
 			sql<string>`'critical_date'`.as("source_kind"),
 			"cd.id",

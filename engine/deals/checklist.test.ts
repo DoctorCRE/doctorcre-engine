@@ -291,10 +291,10 @@ test("recorded facts complete items and requests set owner, date and status", ()
 		{
 			id: "critical-date:example-date",
 			label: "Due diligence end",
-			status: "overdue",
+			status: "complete",
 			due_on: "2030-06-01",
 			evidence_ref: "example-lease",
-			finished_on: null,
+			finished_on: "2030-06-01",
 			owner: "example-partner",
 			document_type: null,
 			source: { record_verb: "add-critical-date" },
@@ -303,11 +303,46 @@ test("recorded facts complete items and requests set owner, date and status", ()
 	assert.deepEqual(
 		checklist.due_items.map((i) => [i.id, i.status]),
 		[
-			["critical-date:example-date", "overdue"],
 			["loi_grid", "overdue"],
 			["requirements", "overdue"],
 			["market_survey", "due"],
 		],
+	);
+});
+
+test("a critical date completes on the day after it, while one due today is due work", () => {
+	const date = (id: string, due_on: string) => ({
+		id,
+		kind: "option_notice",
+		due_on,
+		source: "example-lease",
+		status: "open",
+	});
+	const checklist = checklistOf(
+		facts({
+			criticalDates: [
+				date("yesterday", "2030-06-14"),
+				date("today", "2030-06-15"),
+				date("tomorrow", "2030-06-16"),
+			],
+		}),
+	);
+	assert.deepEqual(
+		checklist.phases
+			.flatMap((phase) => phase.items)
+			.filter((item) => item.id.startsWith("critical-date:"))
+			.map((item) => [item.id, item.status, item.finished_on]),
+		[
+			["critical-date:yesterday", "complete", "2030-06-14"],
+			["critical-date:today", "due", null],
+			["critical-date:tomorrow", "upcoming", null],
+		],
+	);
+	assert.deepEqual(
+		checklist.due_items
+			.filter((item) => item.id.startsWith("critical-date:"))
+			.map((item) => item.id),
+		["critical-date:today"],
 	);
 });
 

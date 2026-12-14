@@ -494,7 +494,7 @@ test("a direct deal link opens Overview and Back reaches the board", async ({ pa
   await expect(page).not.toHaveURL(/deal=/);
 });
 
-test("an overdue milestone stays in Critical dates and out of the deal header", async ({ page }) => {
+test("a passed milestone stays in Critical dates as passed and out of the deal header", async ({ page }) => {
   await page.clock.install({ time: new Date("2026-10-04T17:00:00Z") });
   await page.goto(`${server.url}/deals`);
   await expect(page.locator(".card-open:visible").first()).toBeVisible();
@@ -520,7 +520,8 @@ test("an overdue milestone stays in Critical dates and out of the deal header", 
   await page.locator(".card-open:visible").first().click();
   const dates = page.getByRole("region", { name: "Critical dates" });
   await expect(dates).toContainText("Jan 1, 2020");
-  await expect(dates).toContainText("late");
+  await expect(dates).toContainText("ago");
+  await expect(dates).not.toContainText(/late|overdue/i);
   await expect(page.locator("#workspaceFacts")).not.toContainText("Jan 1, 2020");
   await page.evaluate(() => {
     Object.assign(window, { noDates: true });

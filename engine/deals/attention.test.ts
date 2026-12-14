@@ -228,6 +228,38 @@ test("a critical date inside 7 days is the reason, and a later or dropped one is
 	assert.equal(laterSeen.cardAttention, null);
 });
 
+test("a passed critical date has passed: no date attention, while a late step still counts", async () => {
+	const kinds = [
+		"lease_commencement",
+		"rent_start",
+		"lease_end",
+		"loi_expiry",
+		"option_notice",
+		"due_diligence",
+	];
+	const passed = await deal("Example passed dates");
+	await step(passed, addDays(today, 14));
+	const late = await deal("Example passed dates and a late step");
+	await step(late, addDays(today, -2));
+	for (const id of [passed, late]) {
+		await job(`insert into critical_date (deal_id, kind, due_on, source) values
+			${kinds.map((kind, n) => `('${id}', '${kind}', '${addDays(today, -1 - n)}', 'Example lease')`).join(",\n")};`);
+		await asJoe(
+			`update critical_date set status = 'open' where deal_id = '${id}';`,
+		);
+	}
+
+	const passedSeen = await seen(passed);
+	assert.equal(passedSeen.attention, null);
+	assert.equal(passedSeen.cardAttention, null);
+	const lateSeen = await seen(late);
+	assert.deepEqual(lateSeen.attention, {
+		reason: "Late step",
+		since: addDays(today, -1),
+	});
+	assert.equal(lateSeen.cardAttention, null);
+});
+
 test("a deal with no step and no suggestion says so, from the day the work stopped", async () => {
 	const bare = await deal("Example no step");
 	const finished = await deal("Example finished step", addDays(today, -30));
@@ -465,7 +497,6 @@ const urgentDates = [
 	{ offset: 7, label: "Date in 7d" },
 	{ offset: 3, label: "Date in 3d" },
 	{ offset: 0, label: "Date today" },
-	{ offset: -1, label: "Date overdue" },
 ];
 
 for (const { offset, label } of urgentDates) {

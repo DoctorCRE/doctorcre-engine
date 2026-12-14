@@ -252,11 +252,12 @@ test("stepping moves a month, or a week for Week and List", () => {
 
 /* ------------------------------------------------------------------- the past */
 
-test("a past meeting or tour is past; a critical date stays open until it is resolved", () => {
+test("a meeting, tour or critical date on an earlier day has passed", () => {
   const today = "2026-09-24";
   assert.equal(isPast({ day: "2026-09-20", type: "meeting" }, today), true);
   assert.equal(isPast({ day: "2026-09-20", type: "tour" }, today), true);
-  assert.equal(isPast({ day: "2026-09-20", type: "date" }, today), false);
+  assert.equal(isPast({ day: "2026-09-20", type: "date" }, today), true);
+  assert.equal(isPast({ day: today, type: "date" }, today), false);
   assert.equal(isPast({ day: today, type: "meeting" }, today), false);
 });
 
@@ -501,6 +502,8 @@ test("calendar dates keep their record, owner, and due date when the feed includ
     "Deals",
   );
   assert.equal(entryWhen({ type: "tour", day: "2026-10-18" }, "2026-10-20"), "");
+  assert.equal(entryWhen({ type: "date", day: "2026-10-18" }, "2026-10-20"), "Passed Oct 18");
+  assert.equal(entryWhen({ type: "date", day: "2026-10-20" }, "2026-10-20"), "Due Oct 20");
 });
 
 test("Calendar reads Engine dates and meetings through the bundled wire parsers", async () => {

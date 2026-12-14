@@ -164,8 +164,7 @@ export function shownEntries(entries, { owner = "both", kinds = [] }) {
   return entries.filter(entry => (owner === "both" || entryOwners(entry).includes(owner)) && (!kinds.length || kinds.includes(entry.type)));
 }
 
-/** A meeting or tour on a past day happened or did not; a critical date stays open until it is resolved. */
-export const isPast = (entry, today) => entry.type !== "date" && entry.day < today;
+export const isPast = (entry, today) => entry.day < today;
 
 /* ---------------------------------------------------------------- entries */
 
@@ -254,13 +253,11 @@ export function recordsFor(entry) {
   return { word: kind ? `${RECORD_WORDS[kind]}${records.length > 1 ? "s" : ""}` : "", records };
 }
 
-/** When an entry happens: a critical date's due day and how late it is, a meeting's time, nothing for a tour. */
+/** When an entry happens: a critical date's day, a meeting's time, nothing for a tour. */
 export function entryWhen(entry, today) {
   if (entry.type === "meeting") return entry.all_day ? "All day" : meetingTime(entry.at, BUSINESS_TIME_ZONE);
   if (entry.type === "tour") return "";
-  const late = daysBetween(entry.day, today);
-  const due = `Due ${shortDay(entry.day, today)}`;
-  return late > 0 ? `${late} ${late === 1 ? "day" : "days"} late · ${due}` : due;
+  return `${isPast(entry, today) ? "Passed" : "Due"} ${shortDay(entry.day, today)}`;
 }
 
 /* ------------------------------------------------------------------- the read */

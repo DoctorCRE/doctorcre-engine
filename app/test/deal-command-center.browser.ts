@@ -746,37 +746,23 @@ const overflow = (page: Page, { columns: withColumns = true } = {}) =>
   }, withColumns);
 
 async function checkUrgency(page: Page) {
-  const overdue = page.locator(".dcc-date", { hasText: "Example inspection deadline" });
+  const passed = page.locator(".dcc-date", { hasText: "Example inspection deadline" });
   const soon = page.locator(".dcc-date", { hasText: "Example LOI expiry" });
-  await expect(overdue).toHaveAttribute("data-urgency", "overdue");
+  await expect(passed).not.toHaveAttribute("data-urgency");
   await expect(soon).toHaveAttribute("data-urgency", "soon");
-  await expect(overdue.locator(".dcc-date-rel")).toHaveText(/^\d+ days? overdue$/);
-  await expect(overdue.locator(".sr-only")).toHaveCount(0);
+  await expect(passed.locator(".dcc-date-rel")).toHaveText(/^\d+ days? ago$/);
+  await expect(passed.locator(".sr-only")).toHaveCount(0);
   await expect(soon.locator(".sr-only")).toContainText("Due soon");
-  const perimeter = await overdue.evaluate((node) => {
-    const sample = document.createElement("span");
-    sample.style.color = "var(--danger)";
-    node.append(sample);
-    const result = { shadow: getComputedStyle(node).boxShadow, danger: getComputedStyle(sample).color };
-    sample.remove();
-    return result;
+  const style = await soon.locator(".dcc-date-rel").evaluate((node) => {
+    const expected = document.createElement("span");
+    expected.style.color = "var(--warn-ink)";
+    node.append(expected);
+    const pair = [getComputedStyle(node).color, getComputedStyle(expected).color];
+    expected.remove();
+    return { pair, shape: getComputedStyle(node, "::before").clipPath };
   });
-  assert.ok(perimeter.shadow.includes(perimeter.danger), perimeter.shadow);
-  for (const [date, token, shape] of [
-    [overdue, "--danger-ink", "polygon(50% 0%, 100% 50%"],
-    [soon, "--warn-ink", "polygon(50% 0%, 100% 100%"],
-  ] as const) {
-    const style = await date.locator(".dcc-date-rel").evaluate((node, token) => {
-      const expected = document.createElement("span");
-      expected.style.color = `var(${token})`;
-      node.append(expected);
-      const pair = [getComputedStyle(node).color, getComputedStyle(expected).color];
-      expected.remove();
-      return { pair, shape: getComputedStyle(node, "::before").clipPath };
-    }, token);
-    assert.equal(style.pair[0], style.pair[1]);
-    assert.ok(style.shape.replaceAll("0px", "0%").startsWith(shape), style.shape);
-  }
+  assert.equal(style.pair[0], style.pair[1]);
+  assert.ok(style.shape.replaceAll("0px", "0%").startsWith("polygon(50% 0%, 100% 100%"), style.shape);
 }
 
 test("the Command Center fits a computer screen with no scroll on every phase", async (t) => {

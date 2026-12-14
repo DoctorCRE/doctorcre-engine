@@ -168,11 +168,28 @@ test("Each move leads with its domain and adds the waiting action", () => {
   assert.equal(byId.get("email:11")?.status, "danger", "the failed reply stays visible on its filing card");
 });
 
-test("Overdue confirmed dates join Overdue with their days late", () => {
+const passedKinds = [
+  "Lease commencement",
+  "Rent start",
+  "Lease end",
+  "LOI expiry",
+  "Option notice",
+  "Due diligence",
+] as const;
+
+test("A passed critical date has simply passed: it leaves Home while upcoming dates and late steps stay", () => {
+  const lateStep = step(24, { due_on: "2026-12-10", days_late: 3 });
   const feed = queueMoves(
-    { reminders: [], inbox: [], waiting: [] },
+    { reminders: [lateStep], inbox: [], waiting: [] },
     [
-      { id: "late", dealId: deal.id, dealName: deal.name, kind: "Option notice", day: "2026-12-10" },
+      ...passedKinds.map((kind, n) => ({
+        id: `passed-${n}`,
+        dealId: deal.id,
+        dealName: deal.name,
+        kind,
+        day: "2026-12-10",
+      })),
+      { id: "today", dealId: deal.id, dealName: deal.name, kind: "Rent start", day: today },
       { id: "soon", dealId: deal.id, dealName: deal.name, kind: "Lease end", day: "2026-12-15" },
     ],
     [],
@@ -183,7 +200,8 @@ test("Overdue confirmed dates join Overdue with their days late", () => {
   assert.deepEqual(
     feed.map(({ id, group, due, status }) => [id, group, due, status]),
     [
-      ["date:late", "Overdue", "3 days late", "danger"],
+      [lateStep.card_id, "Overdue", "3 days late", undefined],
+      ["date:today", "Today", "Today", "warn"],
       ["date:soon", "This week", "Tue", "warn"],
     ],
   );
@@ -210,12 +228,12 @@ test("The lead comes from the earliest actionable group and favors the most days
     order,
   );
 
-  const date = leadMove(
+  const next = leadMove(
     feed.filter(({ id }) => id !== mostLate.card_id),
     today,
   );
-  assert.equal(date?.move.id, "date:late");
-  assert.deepEqual(date?.reason, { kind: "overdue", days: 3 });
+  assert.equal(next?.move.id, lessLate.card_id, "a passed date never outranks a late step");
+  assert.deepEqual(next?.reason, { kind: "overdue", days: 1 });
 });
 
 test("The nearest Central meeting prep today takes priority over a later prep, a date, and a fee", () => {

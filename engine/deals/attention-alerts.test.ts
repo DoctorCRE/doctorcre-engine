@@ -361,6 +361,30 @@ test("the Plan, Board, national account count and nightly Updates share forecast
 			assert.deepEqual([count.count, count.parked_count], [1, 0]);
 		},
 	);
+	await t.test(
+		"a commencement that has passed is never at risk and its alert clears",
+		async () => {
+			await runSql(`begin; select set_config('engine.user_id', '${joeId}', true);
+			update critical_date set due_on = '${addDays(today, -1)}'
+			where deal_id = '${deal}' and kind = 'lease_commencement';
+			commit;`);
+			await nextTransaction(readerUrl, "read", async (tx) => {
+				const detail = await readNextDealDetail(tx, deal);
+				assert.ok("plan" in detail);
+				assert.equal(detail.attention, null);
+				assert.deepEqual(
+					detail.plan.rows
+						.filter((row) => row.kind === "critical_date")
+						.map((row) => row.at_risk),
+					[false],
+				);
+			});
+			assert.deepEqual(await sweep(), [
+				200,
+				{ alerted: 0, unchanged: 0, cleared: 1 },
+			]);
+		},
+	);
 });
 
 test("quiet hours hold attention alerts until quiet_until across midnight and DST", async (t) => {

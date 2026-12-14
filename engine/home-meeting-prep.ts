@@ -225,7 +225,8 @@ async function readContext(
 				select cd.id, cd.kind, cd.due_on
 				from critical_date cd
 				where cd.deal_id = picked.deal_id and cd.status = 'open' and cd.confirmed_at <= ${now}
-					and isfinite(cd.due_on) and cd.due_on <= (${now} at time zone 'America/Chicago')::date + 14
+					and cd.due_on between (${now} at time zone 'America/Chicago')::date
+						and (${now} at time zone 'America/Chicago')::date + 14
 				order by cd.due_on, cd.id
 			) deadline), '[]') as deadlines,
 			coalesce((select jsonb_agg(o) from calendar_occurrence o
@@ -403,7 +404,7 @@ function prepChecks(
 	if (!context.outcomes.length)
 		checks.push("No meeting outcome recorded by you in the last 30 days.");
 	if (!context.deadlines.length)
-		checks.push("No confirmed deadlines are overdue or due within 14 days.");
+		checks.push("No confirmed deadlines are due within 14 days.");
 	checks.push("Other attendees’ availability is unknown.");
 	return checks;
 }

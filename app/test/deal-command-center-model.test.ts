@@ -616,13 +616,13 @@ test("ball in court names each distinct holder", () => {
   assert.equal(view.stand.ballInCourt, "Dell, Joe");
 });
 
-test("critical dates mark due-soon and overdue", () => {
+test("critical dates mark due-soon, and a passed date reads as passed with no alarm", () => {
   assert.deepEqual(dealCommandCenter(input()).stand.dates, [
     { id: "date-near", label: "Demo counter due", when: "Dec 10", relative: "In 3 days", urgency: "soon" },
     { id: "date-far", label: "Demo lease expiration", when: "Jun 30, 2030", relative: "In 43 months", urgency: null },
   ]);
   for (const [today, relative, urgency] of [
-    ["2026-12-11", "1 day overdue", "overdue"],
+    ["2026-12-11", "1 day ago", null],
     ["2026-12-10", "Today", "soon"],
     ["2026-12-03", "In 7 days", "soon"],
     ["2026-12-02", "In 8 days", null],
@@ -636,8 +636,8 @@ test("relative days read naturally", () => {
   assert.deepEqual([0, 1, -1, -4, 12, 200].map(relativeDays), [
     "Today",
     "Tomorrow",
-    "1 day overdue",
-    "4 days overdue",
+    "1 day ago",
+    "4 days ago",
     "In 12 days",
     "In 7 months",
   ]);

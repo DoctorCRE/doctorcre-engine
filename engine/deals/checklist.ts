@@ -382,6 +382,7 @@ export function criticalDateLabel(kind: string | null) {
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+// A critical date is a calendar date, not a task: it completes on the day it passes.
 function criticalDateItems({ deal, criticalDates, today }: Facts): Item[] {
 	return criticalDates.flatMap((date) =>
 		date.status === "open" && date.source?.trim() && isDate(date.due_on)
@@ -389,10 +390,11 @@ function criticalDateItems({ deal, criticalDates, today }: Facts): Item[] {
 					{
 						id: `critical-date:${date.id}`,
 						label: criticalDateLabel(date.kind),
-						status: dueStatus(date.due_on, today),
+						...(date.due_on < today
+							? { status: "complete", finished_on: date.due_on }
+							: { status: dueStatus(date.due_on, today), finished_on: null }),
 						due_on: date.due_on,
 						evidence_ref: date.source,
-						finished_on: null,
 						owner: deal.owner || null,
 						document_type: null,
 						source: { record_verb: "add-critical-date" },

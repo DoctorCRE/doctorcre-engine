@@ -316,9 +316,11 @@ export async function readHomeUpdates(
 	today = homeDay,
 	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
 ) {
+	// A critical date is a calendar date, not a task: once it passes, its reminders leave Home.
 	const where = sql`
 		where ${homeUpdateScope(db, sql`${userId}::uuid`, page.kind)}
 			${viewFilters[view]}
+			${view === "updates" ? sql`` : sql`and not (${dateReminderRef} and u.due_on < ${today})`}
 			${page.unreadOnly ? sql`and u.read_at is null` : sql``}
 			${afterUpdatePosition("u", page.before)}
 	`;

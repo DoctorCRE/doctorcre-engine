@@ -73,7 +73,7 @@ const plural = (total: number, noun: string) =>
 	`${total} ${noun}${total === 1 ? "" : "s"}`;
 
 const dueLabel = (kind: Text, day: string, today: string) =>
-	`${criticalDateLabel(kind)} ${day < today ? "was due" : "due"} ${shortDay(day, today)}`;
+	`${criticalDateLabel(kind)} due ${shortDay(day, today)}`;
 
 function standing({ cohort, outcome, parked, phase_label }: DealSummaryFacts) {
 	if (outcome === "lost" || cohort === "lost") return "Lost";
