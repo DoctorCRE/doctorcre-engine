@@ -176,9 +176,9 @@ Activity records what happened, including attempted contacts. The same event can
 
 ### 18. Next steps
 
-Moving, holding, completing and replacing a step have different meanings. Holding leaves work owned and open. Completion records an outcome where the partner has one. Strict Undo must respect the version the partner saw. A repeated request for the same completed save should recover the original result. [Next-step implementation](../engine/next-steps.ts)
+Moving, holding, completing and replacing a step have different meanings. Holding leaves work owned and open. Completion records an outcome where the partner has one. Strict Undo must respect the version the partner saw. A repeated request for the same completed save should recover the original result. A step drawn from email keeps who owes the action: the partner owes it when the mail asked them or they promised it, and the partner follows up when someone else owes it. Only a partner changes that purpose, and repeats and email settlement carry it forward. [Next-step implementation](../engine/next-steps.ts)
 
-[Deal next step kinds](../schema/add-deal-next-step-kinds.sql), [Backfill deal next step kinds](../schema/backfill-deal-next-step-kinds.sql), [Next step repeat](../schema/add-next-step-repeat.sql), [Deal step completion outcome](../schema/add-deal-step-completion-outcome.sql), [Call review step merge](../schema/add-call-review-step-merge.sql).
+[Deal next step kinds](../schema/add-deal-next-step-kinds.sql), [Backfill deal next step kinds](../schema/backfill-deal-next-step-kinds.sql), [Next step repeat](../schema/add-next-step-repeat.sql), [Deal step completion outcome](../schema/add-deal-step-completion-outcome.sql), [Call review step merge](../schema/add-call-review-step-merge.sql), [Mail task purpose](../schema/add-mail-task-purpose.sql). Apply the mail task purpose after the repeat, completion outcome and email settlement migrations.
 
 Apply the deal next date upgrade as the view owner on existing databases. In a historical replay, apply it after the call read and step-kind migrations. [Deal next date upgrade](../schema/optimize-deal-next-date.sql)
 

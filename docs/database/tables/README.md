@@ -220,7 +220,7 @@
 | [next.morning_digest_preference](next.morning_digest_preference.md)                           | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                             | 8       |         | BASE TABLE |
 | [next.national_account_owner](next.national_account_owner.md)                                 | 11      |         | BASE TABLE |
-| [next.next_step](next.next_step.md)                                                           | 33      |         | BASE TABLE |
+| [next.next_step](next.next_step.md)                                                           | 34      |         | BASE TABLE |
 | [next.offer](next.offer.md)                                                                   | 27      |         | BASE TABLE |
 | [next.offer_claim](next.offer_claim.md)                                                       | 10      |         | BASE TABLE |
 | [next.offer_document](next.offer_document.md)                                                 | 7       |         | BASE TABLE |
@@ -231,6 +231,7 @@
 | [next.ontology_relationship](next.ontology_relationship.md)                                   | 16      |         | BASE TABLE |
 | [next.ontology_release](next.ontology_release.md)                                             | 4       |         | BASE TABLE |
 | [next.ontology_release_revision](next.ontology_release_revision.md)                           | 5       |         | BASE TABLE |
+| [next.ontology_retired_member](next.ontology_retired_member.md)                               | 3       |         | VIEW       |
 | [next.ontology_revision](next.ontology_revision.md)                                           | 16      |         | BASE TABLE |
 | [next.ontology_rule](next.ontology_rule.md)                                                   | 6       |         | BASE TABLE |
 | [next.ontology_source](next.ontology_source.md)                                               | 5       |         | BASE TABLE |
@@ -293,7 +294,7 @@
 | [next.portal_website_properties](next.portal_website_properties.md)                           | 9       |         | VIEW       |
 | [next.portal_website_redirect](next.portal_website_redirect.md)                               | 6       |         | BASE TABLE |
 | [next.portal_websites](next.portal_websites.md)                                               | 3       |         | VIEW       |
-| [next.post](next.post.md)                                                                     | 21      |         | BASE TABLE |
+| [next.post](next.post.md)                                                                     | 22      |         | BASE TABLE |
 | [next.post_handoff](next.post_handoff.md)                                                     | 4       |         | BASE TABLE |
 | [next.post_media](next.post_media.md)                                                         | 10      |         | BASE TABLE |
 | [next.post_quality_check](next.post_quality_check.md)                                         | 10      |         | BASE TABLE |
@@ -305,7 +306,7 @@
 | [next.property](next.property.md)                                                             | 15      |         | BASE TABLE |
 | [next.property_market_city](next.property_market_city.md)                                     | 13      |         | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                         | 2       |         | VIEW       |
-| [next.proposal](next.proposal.md)                                                             | 49      |         | BASE TABLE |
+| [next.proposal](next.proposal.md)                                                             | 50      |         | BASE TABLE |
 | [next.record_seen](next.record_seen.md)                                                       | 7       |         | BASE TABLE |
 | [next.record_seen_change](next.record_seen_change.md)                                         | 6       |         | BASE TABLE |
 | [next.record_visit_snapshot](next.record_visit_snapshot.md)                                   | 11      |         | BASE TABLE |
@@ -356,7 +357,7 @@
 | [next_partner.imported_change](next_partner.imported_change.md)                               | 12      |         | VIEW       |
 | [next_partner.lead_stage_move](next_partner.lead_stage_move.md)                               | 13      |         | VIEW       |
 | [next_partner.lease_projection](next_partner.lease_projection.md)                             | 6       |         | VIEW       |
-| [next_partner.next_step](next_partner.next_step.md)                                           | 30      |         | VIEW       |
+| [next_partner.next_step](next_partner.next_step.md)                                           | 31      |         | VIEW       |
 | [next_partner.next_step_items](next_partner.next_step_items.md)                               | 2       |         | VIEW       |
 | [next_partner.ontology_metric_definition](next_partner.ontology_metric_definition.md)         | 15      |         | VIEW       |
 | [next_partner.proposal](next_partner.proposal.md)                                             | 44      |         | VIEW       |
@@ -687,6 +688,7 @@
 | next.knowledge_deal_geography_matches            | bool                | wanted_deal uuid, wanted_market uuid, wanted_city text                                                                                                                                                                      | FUNCTION |
 | next.knowledge_owner_copy                        | bool                |                                                                                                                                                                                                                             | FUNCTION |
 | next.knowledge_partner                           | uuid                |                                                                                                                                                                                                                             | FUNCTION |
+| next.knowledge_shared_evidence_missing           | bool                | wanted_item uuid, wanted_version integer                                                                                                                                                                                    | FUNCTION |
 | next.knowledge_source_accessible                 | bool                | source_activity uuid, source_document uuid                                                                                                                                                                                  | FUNCTION |
 | next.knowledge_source_accessible_to              | bool                | viewer uuid, source_activity uuid, source_document uuid, source_deal uuid                                                                                                                                                   | FUNCTION |
 | next.lead_contact_draft_review                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -702,6 +704,7 @@
 | next.lock_claude_proposal_grant                  | record              | token_digest text, app_origin text, audience text                                                                                                                                                                           | FUNCTION |
 | next.lock_county_markets                         | void                | markets uuid[]                                                                                                                                                                                                              | FUNCTION |
 | next.lock_county_mutation                        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.lock_filed_email                            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.lock_knowledge_draft_sources                | bool                | sources jsonb                                                                                                                                                                                                               | FUNCTION |
 | next.lock_knowledge_scope_markets                | void                | wanted_item uuid                                                                                                                                                                                                            | FUNCTION |
 | next.lock_reply_review_conversation              | void                | conversation text                                                                                                                                                                                                           | FUNCTION |
@@ -713,6 +716,7 @@
 | next.market_town_current                         | bool                | wanted_market uuid, wanted_city text                                                                                                                                                                                        | FUNCTION |
 | next.marketing_attribution_party_found_by_post   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.marketing_day_7_averages                    | jsonb               | as_of timestamp with time zone                                                                                                                                                                                              | FUNCTION |
+| next.marketing_guidance                          | jsonb               | account uuid                                                                                                                                                                                                                | FUNCTION |
 | next.marketing_inquiry_never_changes             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.marketing_inquiry_new_lead_attributed       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.marketing_week                              | jsonb               | owner_user_id uuid, week_start date                                                                                                                                                                                         | FUNCTION |
@@ -815,6 +819,7 @@
 | next.reply_draft_document_owner_edits            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.reply_sent_capture_conflicts                | bool                | mailbox uuid, item text, binding text                                                                                                                                                                                       | FUNCTION |
 | next.require_handoff_ask                         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.require_shared_knowledge_evidence           | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.reserve_attention_sweep                     | bool                | recipient uuid, window_at timestamp with time zone, attempt_at timestamp with time zone, summary_id uuid DEFAULT NULL::uuid                                                                                                 | FUNCTION |
 | next.resolve_proposal_ask                        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.review_vendor_practice_type                 | vendor_vertical     | vendor uuid, recorded_label text, expected_key text, reviewed_key text                                                                                                                                                      | FUNCTION |
@@ -822,8 +827,10 @@
 | next.router_deal_workflow_todos                  | record              | p_deal_id uuid                                                                                                                                                                                                              | FUNCTION |
 | next.seed_knowledge_workflows                    | void                |                                                                                                                                                                                                                             | FUNCTION |
 | next.set_next_step_repeat_anchor                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.settle_answered_request                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_doc_email_skill                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_doc_standing_turn                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.settle_filed_requests                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_filing_proposals                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_next_step_by_email                   | void                | step_id uuid, email_id uuid, outcome text, quote text, reason text                                                                                                                                                          | FUNCTION |
 | next.settle_workflow_proposal                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
