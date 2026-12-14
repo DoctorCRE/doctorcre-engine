@@ -25,6 +25,23 @@ import {
 
 const sequence = randomUUID();
 const source = { label: "Example County permits", href: "" };
+const outreachLeak = /\d{10}|@|registry\.example/;
+
+function withoutLeadLink(research: object, lead: string) {
+	return JSON.stringify(research).replace(`/leads?lead=${lead}`, "<lead-link>");
+}
+
+test("outreach leak check ignores the lead link but detects an NPI", () => {
+	const lead = "cb84d621-5213-4a09-8895-08298717528f";
+	assert.doesNotMatch(
+		withoutLeadLink({ href: `/leads?lead=${lead}` }, lead),
+		outreachLeak,
+	);
+	assert.match(
+		withoutLeadLink({ href: `/leads?lead=${lead}`, npi: "1234567869" }, lead),
+		outreachLeak,
+	);
+});
 
 const childView = z.object({
 	id: z.uuid(),
@@ -339,9 +356,13 @@ test("outreach claims and model input keep a registry event and date without the
 		assert.match(serialized, /enumerated 2026-12-05/);
 		assert.doesNotMatch(serialized, /1234567869|registry@example\.test/);
 	}
+	assert.equal(
+		claim.outreach_research.facts[0]?.source.href,
+		`/leads?lead=${lead}`,
+	);
 	assert.doesNotMatch(
-		JSON.stringify(claim.outreach_research),
-		/\d{10}|@|registry\.example/,
+		withoutLeadLink(claim.outreach_research, lead),
+		outreachLeak,
 	);
 });
 
