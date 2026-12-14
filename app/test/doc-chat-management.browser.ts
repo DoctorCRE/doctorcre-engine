@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.mjs";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
@@ -547,6 +547,7 @@ for (const theme of ["light", "dark"] as const)
     const drawer = page.locator("#docChats");
     const search = drawer.getByRole("searchbox", { name: "Search chats" });
     await expect(search).toBeVisible();
+    await animationsSettled(page);
     const menu = chatRow(page, "What is the example rent?").getByRole("button", { name: "Chat actions" });
     for (const target of [menu, drawer.getByRole("button", { name: "Archived", exact: true })]) {
       const box = await target.boundingBox();
