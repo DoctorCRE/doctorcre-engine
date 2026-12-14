@@ -200,7 +200,11 @@ test("a copy belongs to the shown day, so a newer day still being read cannot be
   await page.evaluate(() => window.release());
   await page.getByRole("heading", { name: /Example Harbor Location/ }).waitFor({ state: "detached" });
   assert.equal(await copy.isEnabled(), true);
-  assert.equal(await page.locator(".account-rollup-status").textContent(), "", "the earlier copy does not describe the new answer");
+  assert.equal(
+    await page.locator(".account-rollup-status").textContent(),
+    "",
+    "the earlier copy does not describe the new answer",
+  );
   await copy.click();
   await page.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
   const copied = await page.evaluate(() => window.copied);
@@ -329,7 +333,10 @@ test("a refreshed board and a reopened account copy the locations the engine hol
   await rollup.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
 
   const [afterTransfer, afterReopen] = await page.evaluate(() => window.copied);
-  assert.ok(afterTransfer?.includes(quiet.name) && !afterTransfer.includes(harbor.name), "the transfer leaves the copy");
+  assert.ok(
+    afterTransfer?.includes(quiet.name) && !afterTransfer.includes(harbor.name),
+    "the transfer leaves the copy",
+  );
   assert.ok(afterReopen?.includes(bayline.name) && !afterReopen.includes(quiet.name), "the removal leaves the copy");
 });
 
@@ -338,7 +345,11 @@ test("at 1440 by 900 an account with 12 locations keeps its open deal card visib
   assert.ok(harbor);
   const twelve = {
     ...today,
-    locations: Array.from({ length: 12 }, (_, i) => ({ ...harbor, location_id: `l${i}`, name: `Example Location ${i + 1}` })),
+    locations: Array.from({ length: 12 }, (_, i) => ({
+      ...harbor,
+      location_id: `l${i}`,
+      name: `Example Location ${i + 1}`,
+    })),
     territory_overlaps: [],
   };
   const deal = { id: "example-legal", name: "Example Legal Lease", phase: "Legal" };
