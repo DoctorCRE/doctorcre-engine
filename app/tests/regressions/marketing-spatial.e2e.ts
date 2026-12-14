@@ -486,7 +486,7 @@ for (const [theme, assist] of [
       await openMarketing(app, browser, "tab=scorecard");
       await check("Scorecard");
       await openMarketing(app, browser, "tab=brain");
-      await browser.locator(".marketing-brain-tools .v2-btn").click();
+      await browser.locator(".marketing-brain-tools").getByRole("button", { name: "Add rule", exact: true }).click();
       await expect(browser.locator("form[aria-label='Add rule'] select")).toBeVisible();
       await check("the Add rule form");
       // A phone opens a post in a modal sheet, so its tile is never chosen behind an open page.
