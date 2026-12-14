@@ -153,3 +153,86 @@ test("stepsOf batches open step change_id lookups instead of scanning change per
 		`expected at most 1 scan of change across 6 open steps, got ${changeLoops}`,
 	);
 });
+
+test("a signed representation agreement on the deal's files or mail secures representation on its day", async () => {
+	const [filed, named, mailed, lookalike, both] = [31, 32, 33, 34, 36].map(id);
+	const [message, copied] = [35, 37].map(id);
+	const file = (
+		n: number,
+		deal: string,
+		name: string,
+		kind: string,
+		at: string,
+	) =>
+		`('${id(n)}', '${name}', 'example/era-${n}', '${deal}', '${kind}', 1, 'application/pdf', repeat('${n % 10}', 64), 12, '${at}')`;
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('signed_representation_agreement', 'Signed representation agreement'),
+			('representation_agreement', 'Representation agreement'), ('other', 'Other') on conflict do nothing;
+		insert into phase (slug, label) values ('research', 'Research') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id) values
+			('${filed}', 'Example Filed Agreement', 'lease', '${joe}'), ('${named}', 'Example Named Agreement', 'lease', '${joe}'),
+			('${mailed}', 'Example Mailed Agreement', 'lease', '${joe}'), ('${lookalike}', 'Example Lookalike Files', 'lease', '${joe}'), ('${both}', 'Example Filed And Mailed', 'lease', '${joe}');
+		insert into deal_phase_change (deal_id, phase, happened_at)
+			select deal, 'research', '2025-01-02T15:00:00Z' from unnest(array['${filed}', '${named}', '${mailed}', '${lookalike}', '${both}']::uuid[]) deal;
+		insert into document (id, name, r2_key, deal_id, kind, version, content_type, sha256, bytes, created_at) values
+			${file(41, filed, "Example agreement.pdf", "signed_representation_agreement", "2025-03-04T18:00:00Z")},
+			${file(42, filed, "Example replacement.pdf", "signed_representation_agreement", "2025-05-04T18:00:00Z")},
+			${file(43, named, "Example_ERA_signed.pdf", "other", "2025-03-06T03:00:00Z")},
+			${file(44, lookalike, "Example ERA draft.pdf", "other", "2025-03-07T18:00:00Z")},
+			${file(45, lookalike, "Example New Era Dental signed plan.pdf", "other", "2025-03-07T18:00:00Z")},
+			${file(46, lookalike, "Example signed ERA.pdf", "representation_agreement", "2025-03-07T18:00:00Z")};
+		insert into document (id, name, r2_key, deal_id, kind, version, content_type, sha256, bytes, created_at) values
+			${file(48, both, "Example ERA executed.pdf", "other", "2025-03-20T18:00:00Z")};
+		insert into document (id, name, r2_key, content_type) values
+			('${id(47)}', 'Example Exclusive Representation Agreement (Completed).pdf', 'example/era-47', 'application/pdf');
+		insert into activity (id, kind, happened_at) values ('${message}', 'email', '2025-03-09T16:00:00Z'),
+			('${copied}', 'email', '2025-03-11T16:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${message}', 'example-era', 'client@example.test', 'Example signed', 'Example'),
+				('${copied}', 'example-era-copy', 'client@example.test', 'Example signed', 'Example');
+		insert into activity_about (activity_id, deal_id) values ('${message}', '${mailed}'), ('${copied}', '${both}');
+		insert into email_document (email_activity_id, document_id) values ('${message}', '${id(47)}'), ('${copied}', '${id(48)}');
+		set local engine.job = 'mail_capture';
+		set local engine.user_id = '${joe}';
+		insert into email_mailbox (activity_id, user_id) values ('${message}', '${joe}'), ('${copied}', '${joe}');
+		commit;`);
+	const representation = async (viewer: string, deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			viewer,
+			async (tx) => {
+				const detail = await readNextDealDetail(tx, deal);
+				assert.ok("plan" in detail);
+				return detail.plan.rows.find(
+					(row) => row.kind === "todo" && row.id === "representation",
+				);
+			},
+			() => false,
+		);
+		return result;
+	};
+	assert.partialDeepStrictEqual(await representation(joe, filed), {
+		state: "finished",
+		to_on: "2025-03-04",
+		settlement: {
+			state: "proved_on_day",
+			source: { source_kind: "signed_agreement", source_id: id(41) },
+			corroborating: [{ source_id: id(42), occurred_on: "2025-05-04" }],
+		},
+	});
+	assert.partialDeepStrictEqual(await representation(joe, named), {
+		state: "finished",
+		to_on: "2025-03-05",
+	});
+	assert.partialDeepStrictEqual(await representation(joe, mailed), {
+		state: "finished",
+		to_on: "2025-03-09",
+		settlement: { source: { source_id: id(47) } },
+	});
+	assert.partialDeepStrictEqual(await representation(joe, both), {
+		to_on: "2025-03-11",
+		settlement: { source: { source_id: id(48) }, corroborating: [] },
+	});
+	assert.notEqual((await representation(dell, mailed))?.state, "finished");
+	assert.notEqual((await representation(joe, lookalike))?.state, "finished");
+});

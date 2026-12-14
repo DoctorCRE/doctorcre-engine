@@ -956,6 +956,290 @@ test("a date that has passed is never at risk and raises no forecast attention",
 	}
 });
 
+// A purchase in Site Selection whose Research follows the approved v2 intake order.
+const intake = (
+	items: Record<
+		string,
+		Partial<Facts["checklist"]["phases"][number]["items"][number]>
+	> = {},
+): Facts => {
+	const research = [
+		["prepare_intake", "Prepare for the introduction"],
+		["intro_call", "Lead the introduction call"],
+		["record_intro", "Record the call with consent"],
+		["requirements", "Confirm client requirements"],
+		["representation", "Secure signed representation"],
+		["bank_approval", "Verify funding approval"],
+		["purchase_lease_analysis", "Compare purchase and lease"],
+		["financing_prework", "Prepare purchase financing"],
+	].map(([id = "", label = ""]) => ({
+		id,
+		label,
+		status: "not_recorded",
+		finished_on: null,
+		...items[id],
+	}));
+	return facts({
+		kind: "purchase",
+		phase: "site_selection",
+		checklist: {
+			phases: [
+				{ id: "research", items: research },
+				{
+					id: "site_selection",
+					items: [
+						{
+							id: "market_survey",
+							label: "Survey available properties",
+							status: "not_recorded",
+							finished_on: null,
+						},
+					],
+				},
+			],
+		},
+		phase_spans: [
+			{ phase: "research", from_on: "2030-04-01", to_on: "2030-05-01" },
+			{ phase: "site_selection", from_on: "2030-05-01", to_on: null },
+		],
+		lengths: { market_survey: 30 },
+	});
+};
+const todoIds = (plan: Plan) =>
+	plan.rows.flatMap((r) => (r.kind === "todo" ? [r.id] : []));
+
+test("intake topics fold into one Onboarding call dated by the call, with each topic on its checklist", () => {
+	const plan = planOf(
+		intake({
+			intro_call: { status: "complete", finished_on: "2030-04-03" },
+			requirements: { status: "complete", finished_on: "2030-04-05" },
+			record_intro: { status: "skipped", skip_reason: "Client declined" },
+		}),
+	);
+	assert.deepEqual(todoIds(plan), [
+		"intro_call",
+		"representation",
+		"bank_approval",
+		"market_survey",
+	]);
+	assert.deepEqual(row(plan, "intro_call"), {
+		kind: "todo",
+		id: "intro_call",
+		phase: "research",
+		label: "Onboarding call",
+		typical_days: null,
+		state: "finished",
+		from_on: "2030-04-01",
+		to_on: "2030-04-03",
+		parts: [
+			{
+				id: "prepare_intake",
+				label: "Prepare for the introduction",
+				state: "covered",
+				on: null,
+			},
+			{
+				id: "record_intro",
+				label: "Record the call with consent",
+				state: "skipped",
+				on: null,
+			},
+			{
+				id: "requirements",
+				label: "Confirm client requirements",
+				state: "recorded",
+				on: "2030-04-05",
+			},
+			{
+				id: "purchase_lease_analysis",
+				label: "Compare purchase and lease",
+				state: "covered",
+				on: null,
+			},
+		],
+	});
+});
+
+test("a call report proving a topic dates an unrecorded Onboarding call, and topics stay open until a call is recorded", () => {
+	const settlement = (day: string) => ({
+		todo_key: "requirements",
+		state: "proved_on_day" as const,
+		source: {
+			source_kind: "call_report",
+			source_id: "example-call",
+			occurred_on: day,
+		},
+		corroborating: [],
+	});
+	const called = row(
+		planOf(
+			intake({
+				requirements: {
+					status: "complete",
+					finished_on: "2030-04-09",
+					settlement: settlement("2030-04-09"),
+				},
+			}),
+		),
+		"intro_call",
+	);
+	assert.partialDeepStrictEqual(called, {
+		state: "finished",
+		from_on: "2030-04-09",
+		to_on: "2030-04-09",
+	});
+	const twice = row(
+		planOf(
+			intake({
+				requirements: {
+					status: "complete",
+					finished_on: "2030-04-09",
+					settlement: settlement("2030-04-09"),
+				},
+				record_intro: {
+					status: "complete",
+					finished_on: "2030-04-07",
+					settlement: { ...settlement("2030-04-07"), todo_key: "record_intro" },
+				},
+			}),
+		),
+		"intro_call",
+	);
+	assert.partialDeepStrictEqual(twice, { to_on: "2030-04-07" });
+	const skipped = row(
+		planOf(
+			intake({
+				intro_call: { status: "skipped", skip_reason: "Example: met by email" },
+				requirements: {
+					status: "complete",
+					finished_on: "2030-04-09",
+					settlement: settlement("2030-04-09"),
+				},
+			}),
+		),
+		"intro_call",
+	);
+	assert.equal(
+		skipped?.state,
+		"skipped",
+		"a partner's skip outranks a call report",
+	);
+	const other = {
+		...settlement("2030-04-09"),
+		source: {
+			source_kind: "deal_invoice",
+			source_id: "x",
+			occurred_on: "2030-04-09",
+		},
+	};
+	const uncalled = row(
+		planOf(
+			intake({
+				requirements: {
+					status: "complete",
+					finished_on: "2030-04-09",
+					settlement: other,
+				},
+			}),
+		),
+		"intro_call",
+	);
+	assert.equal(uncalled?.state, "not_recorded");
+	assert.deepEqual(
+		uncalled?.parts?.map(({ state }) => state),
+		["open", "open", "recorded", "open"],
+	);
+});
+
+test("purchase financing prep folds into one funding approval milestone", () => {
+	const plan = planOf(
+		intake({
+			financing_prework: { status: "complete", finished_on: "2030-04-20" },
+		}),
+	);
+	assert.equal(todoIds(plan).includes("financing_prework"), false);
+	assert.partialDeepStrictEqual(row(plan, "bank_approval"), {
+		label: "Secure funding approval",
+		state: "not_recorded",
+		parts: [
+			{
+				id: "financing_prework",
+				label: "Prepare purchase financing",
+				state: "recorded",
+				on: "2030-04-20",
+			},
+		],
+	});
+	const lease = planOf({
+		...facts(),
+		checklist: {
+			phases: [
+				{
+					id: "research",
+					items: [
+						{
+							id: "bank_approval",
+							label: "Verify funding approval",
+							status: "not_recorded",
+							finished_on: null,
+						},
+					],
+				},
+			],
+		},
+	});
+	assert.equal(row(lease, "bank_approval")?.label, "Secure funding approval");
+	const elsewhere = intake();
+	const [research, siteSelection] = elsewhere.checklist.phases;
+	const moved = research?.items.find(({ id }) => id === "financing_prework");
+	assert.ok(research && siteSelection && moved);
+	const split = planOf({
+		...elsewhere,
+		checklist: {
+			phases: [
+				{ ...research, items: research.items.filter((item) => item !== moved) },
+				{ ...siteSelection, items: [...siteSelection.items, moved] },
+			],
+		},
+	});
+	assert.equal(
+		row(split, "financing_prework")?.label,
+		"Prepare purchase financing",
+	);
+	assert.equal(row(split, "bank_approval")?.parts, undefined);
+	assert.equal(row(lease, "bank_approval")?.parts, undefined);
+});
+
+test("a folded row takes the timing of the topic the deal is working on", () => {
+	const plan = planOf({
+		...intake({
+			prepare_intake: { status: "complete", finished_on: "2030-06-01" },
+			intro_call: { completion_mode: "partner_checked" },
+		}),
+		phase: "research",
+		today: "2030-06-02",
+		phase_spans: [{ phase: "research", from_on: "2030-06-01", to_on: null }],
+		lengths: { intro_call: 3, record_intro: 2, requirements: 5 },
+	});
+	assert.partialDeepStrictEqual(row(plan, "intro_call"), {
+		label: "Onboarding call",
+		state: "current",
+		from_on: "2030-06-01",
+		expected_to_on: "2030-06-03",
+	});
+	assert.equal(
+		plan.rows.some((r) => r.kind === "todo" && r.id === "prepare_intake"),
+		false,
+	);
+	assert.ok(
+		plan.arrows.every(
+			({ from, to }) =>
+				!["record_intro", "requirements"].includes(from) &&
+				!["record_intro", "requirements"].includes(to),
+		),
+	);
+});
+
 test("approved workflow and stable progress drive Overview, Plan, Timeline and suggestions", async (t) => {
 	const { db, setup, cleanup, readerUrl, save, request } = doorTest();
 	await setup();

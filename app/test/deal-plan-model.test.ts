@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chartRow, forwardLinks, phaseBar, range, rowDay, workSpan } from "../src/ui/deal-plan-model.ts";
+import {
+  chartRow,
+  forwardLinks,
+  partStatus,
+  phaseBar,
+  proofRecordLabel,
+  range,
+  rowDay,
+  workSpan,
+} from "../src/ui/deal-plan-model.ts";
 import type { TimelineGroup, TimelineLink, TimelineRow } from "../src/ui/timeline.tsx";
 
 const today = "2026-12-03";
@@ -149,4 +158,23 @@ test("a conflict is flagged independently of the forecast date", () => {
   assert.equal(conflict?.when, "Proof conflict");
   assert.ok(conflict);
   assert.equal(rowDay(conflict), null);
+});
+
+test("a folded row's checklist says what each part's status is, and a signed agreement names itself as proof", () => {
+  assert.deepEqual(
+    (
+      [
+        { id: "requirements", label: "Confirm client requirements", state: "recorded", on: "2026-11-05" },
+        { id: "purchase_lease_analysis", label: "Compare purchase and lease", state: "covered", on: null },
+        { id: "record_intro", label: "Record the call with consent", state: "skipped", on: null },
+        { id: "route_intake", label: "Route the client requirement", state: "open", on: null },
+        { id: "choose_requirement", label: "Classify the deal requirement", state: "recorded", on: null },
+      ] as const
+    ).map((part) => partStatus(part, today)),
+    ["Done · Nov 5", "Covered", "Skipped", "Open", "Done"],
+  );
+  assert.equal(
+    proofRecordLabel({ source_kind: "signed_agreement", source_id: "example", occurred_on: "2026-11-04" }, today),
+    "Signed representation agreement · Nov 4",
+  );
 });
