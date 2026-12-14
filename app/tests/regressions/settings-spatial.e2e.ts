@@ -318,6 +318,105 @@ test(
   },
 );
 
+test(
+  "Settings Release details keeps full 44px hit coverage when expanded on a phone",
+  options,
+  async ({ app, browser }) => {
+    if (!(await isPhone(browser))) return;
+    await stubSettings(app, browser);
+    await stubJson(app, browser, "/app-release", {
+      service: "doctorcre-app",
+      environment: "production",
+      source_commit: "0123456789abcdef0123456789abcdef01234567",
+      provider_version_tag: "v2031",
+      provider_version_created_at: "2026-12-03T11:45:00Z",
+      route_contract: { schema: "app-routes", version: 1 },
+    });
+    await browser.setViewport({ width: 390, height: 844 });
+    await openSettings(app, browser);
+    await emulateCoarsePointer(browser);
+    await settled(browser);
+    const summary = browser.locator("#app-status .app-release > summary");
+    await summary.click();
+    await expect(browser.locator("#app-status .app-release > p").first()).toBeVisible();
+    await settled(browser);
+    const coverage = await browser.evaluate(() => {
+      const node = document.querySelector("#app-status .app-release > summary");
+      if (!node) return null;
+      const box = node.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const offsets = [4, Math.floor(box.height / 2), Math.floor(box.height - 4)];
+      return {
+        height: box.height,
+        hits: offsets.map((dy) => {
+          const hit = document.elementFromPoint(x, box.top + dy);
+          return Boolean(hit && (hit === node || node.contains(hit)));
+        }),
+      };
+    });
+    expect(coverage?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(coverage?.hits).toEqual([true, true, true]);
+  },
+);
+
+test(
+  "Settings holds layout steady when Engine preferences settle after sibling sections",
+  options,
+  async ({ app, browser }) => {
+    const phone = await isPhone(browser);
+    const sizes = phone ? [{ width: 390, height: 844 }] : [computerSizes[0], computerSizes[1]];
+    for (const viewport of sizes) {
+      if (!viewport) continue;
+      await stubSettings(app, browser);
+      const release = Promise.withResolvers<void>();
+      const origin = new URL(app.baseUrl ?? "").origin;
+      await browser.route(`${origin}/api/engine/preferences`, async (route) => {
+        await release.promise;
+        await route.fulfill({ json: fixture.notificationPreferences });
+      });
+      await browser.setViewport(viewport);
+      await app.open(settingsPath);
+      await expect(browser.locator("#dateReminderSettings .date-reminder-settings__input").first()).toBeVisible();
+      await expect(browser.locator("#signIns .setting-row").first()).toBeVisible();
+      await expect(browser.locator('#prefState[data-state="loading"]')).toBeVisible();
+      if (phone) await emulateCoarsePointer(browser);
+      await settled(browser);
+      const before = await browser.evaluate(() => {
+        const shifts: number[] = [];
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            const hadRecentInput = Reflect.get(entry, "hadRecentInput");
+            const value = Reflect.get(entry, "value");
+            if (!hadRecentInput && typeof value === "number") shifts.push(value);
+          }
+        });
+        observer.observe({ type: "layout-shift", buffered: false });
+        Reflect.set(window, "__settingsClsObserver", observer);
+        Reflect.set(window, "__settingsClsShifts", shifts);
+        return document.getElementById("dateReminderSettings")?.getBoundingClientRect().top ?? 0;
+      });
+      release.resolve();
+      await expect(browser.locator("#quietStart")).toBeVisible();
+      await settled(browser);
+      const after = await browser.evaluate(() => {
+        const observer = Reflect.get(window, "__settingsClsObserver");
+        if (observer instanceof PerformanceObserver) observer.disconnect();
+        const raw = Reflect.get(window, "__settingsClsShifts");
+        const shifts = Array.isArray(raw) ? raw.filter((v): v is number => typeof v === "number") : [];
+        const cls = shifts.reduce((sum, value) => sum + value, 0);
+        return {
+          top: document.getElementById("dateReminderSettings")?.getBoundingClientRect().top ?? 0,
+          cls,
+        };
+      });
+      const deltaY = Math.abs(after.top - before);
+      const report = `${viewport.width}x${viewport.height}: deltaY=${deltaY.toFixed(1)} cls=${after.cls.toFixed(4)}`;
+      expect(deltaY, report).toBeLessThanOrEqual(20);
+      expect(after.cls, report).toBeLessThan(0.005);
+    }
+  },
+);
+
 async function setTheme(browser: Browser, theme: string, assist: string) {
   await browser.evaluate(
     ([theme, assist]) => {
