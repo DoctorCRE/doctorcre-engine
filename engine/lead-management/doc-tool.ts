@@ -101,6 +101,9 @@ type ResearchRow = {
 	}[];
 };
 
+const IDENTIFIER = /(?<!\d)\d{10}(?!\d)/;
+const IDENTIFIER_RUN = /\s*(?<!\d)\d{10}(?!\d)/g;
+
 // Only these practice and territory facts reach outreach research; identifiers and contact values never do.
 export async function readOutreachResearch(
 	db: Transaction<DB>,
@@ -121,13 +124,16 @@ export async function readOutreachResearch(
 		from party p where p.id = ${leadId}
 	`.execute(db);
 	if (!row) return null;
-	const signals = row.signals.map(
-		({ summary, signal_date, source_name, source_url }): OutreachFact => ({
-			kind: "signal",
-			text: signal_date ? `${summary} (${signal_date})` : summary,
-			source: { label: source_name, href: source_url },
-		}),
-	);
+	const signals = row.signals
+		.filter(({ source_url }) => !IDENTIFIER.test(source_url))
+		.map(({ summary, signal_date, source_name, source_url }): OutreachFact => {
+			const event = summary.replace(IDENTIFIER_RUN, "");
+			return {
+				kind: "signal",
+				text: signal_date ? `${event} (${signal_date})` : event,
+				source: { label: source_name, href: source_url },
+			};
+		});
 	const facts: OutreachFact[] = [
 		{
 			kind: "practice",

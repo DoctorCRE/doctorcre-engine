@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { before, test } from "node:test";
 import { z } from "zod";
+import {
+	childJobInput,
+	childClaim as wireClaim,
+} from "./doc-child-protocol.ts";
 import { enrollCampaign } from "./lead-management/campaigns.ts";
 import { LeadManagementError } from "./lead-management/ingest.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -239,12 +243,7 @@ test("researched outreach children run independently, hold their prospect and pr
 	await request(free.path, 202, { jobs: free.jobs }, "dell");
 });
 
-test("a partner's reviewed lead stays held after its primary email changes", async () => {
-	const lead = await researchedLead(
-		"Example Moved Dental",
-		"1234567877",
-		"moved@example.test",
-	);
+async function reviewedByBoth(lead: string) {
 	const reviewed: Record<"joe" | "dell", string> = { joe: "", dell: "" };
 	for (const [user, partner] of [
 		["joe", owner],
@@ -264,14 +263,28 @@ test("a partner's reviewed lead stays held after its primary email changes", asy
 		});
 		reviewed[user] = claim.job.id;
 	}
-	assert.equal((await preview("joe", [reviewed.joe])).previews.length, 1);
-	await db.query(`begin; set local engine.job = 'lead_radar';
+	return reviewed;
+}
+
+function movePrimaryEmail(lead: string, address: string) {
+	return db.query(`begin; set local engine.job = 'lead_radar';
 		insert into candidate_email_check (email, status, provider, checked_at)
-		values ('moved-new@example.test', 'verified', 'example', now());
+		values ('${address}', 'verified', 'example', now());
 		set local engine.job = 'old_system';
 		update party_email set is_primary = false where party_id = '${lead}';
-		insert into party_email (party_id, address, label, is_primary) values ('${lead}', 'moved-new@example.test', 'work', true);
+		insert into party_email (party_id, address, label, is_primary) values ('${lead}', '${address}', 'work', true);
 		commit;`);
+}
+
+test("a partner's reviewed lead stays held after its primary email changes", async () => {
+	const lead = await researchedLead(
+		"Example Moved Dental",
+		"1234567877",
+		"moved@example.test",
+	);
+	const reviewed = await reviewedByBoth(lead);
+	assert.equal((await preview("joe", [reviewed.joe])).previews.length, 1);
+	await movePrimaryEmail(lead, "moved-new@example.test");
 
 	const dell = await preview("dell", [reviewed.dell]);
 	assert.deepEqual(dell.previews, []);
@@ -288,6 +301,114 @@ test("a partner's reviewed lead stays held after its primary email changes", asy
 			({ recipient_email }) => recipient_email,
 		),
 		["moved-new@example.test"],
+	);
+});
+
+test("outreach claims and model input keep a registry event and date without the NPI", async () => {
+	const lead = await researchedLead(
+		"Example Registry Dental",
+		"1234567869",
+		"registry@example.test",
+	);
+	await db.query(`begin; set local engine.job = 'lead_radar';
+		insert into lead_radar_source (id, name, adapter, cadence)
+		values ('nppes', 'NPPES new NPIs', 'manual', 'manual') on conflict do nothing;
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url)
+		select id, 'nppes', kind, day::date, summary, url from candidate c, (values
+			('nppes_new_npi', '2026-12-05', 'NPI 1234567869 enumerated 2026-12-05 (taxonomy 207Q00000X)', 'https://download.cms.gov/nppes/NPPES_Data_Dissemination_113025_120725_Weekly.zip'),
+			('nppes_new_npi', '2026-12-04', 'Example registry page', 'https://registry.example.test/provider-view/1234567869')
+		) s(kind, day, summary, url) where c.promoted_party_id = '${lead}';
+		commit;`);
+	const { path, jobs } = await queue([lead]);
+	await request(path, 202, { jobs });
+	const credential = await issue(owner);
+	assert.equal((await poll(credential, "ready", "lead_children")).status, 200);
+	const { body, claim } = await claimChild(credential);
+	assert.deepEqual(claim.outreach_research.reason, {
+		kind: "signal",
+		text: "NPI enumerated 2026-12-05 (taxonomy 207Q00000X) (2026-12-05)",
+		source: {
+			label: "NPPES new NPIs",
+			href: "https://download.cms.gov/nppes/NPPES_Data_Dissemination_113025_120725_Weekly.zip",
+		},
+	});
+	const modelInput = childJobInput(wireClaim.parse(body));
+	for (const serialized of [JSON.stringify(body), modelInput]) {
+		assert.match(serialized, /enumerated 2026-12-05/);
+		assert.doesNotMatch(serialized, /1234567869|registry@example\.test/);
+	}
+	assert.doesNotMatch(
+		JSON.stringify(claim.outreach_research),
+		/\d{10}|@|registry\.example/,
+	);
+});
+
+test("partners previewing a lead while its primary email changes cannot both draft it", async () => {
+	const lead = await researchedLead(
+		"Example Racing Dental",
+		"1234567851",
+		"racing@example.test",
+	);
+	const reviewed = await reviewedByBoth(lead);
+	let entered = () => {};
+	let release = () => {};
+	const inside = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const joe = nextTransaction(connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { user: "joe" });
+		const result = await enrollCampaign(tx, owner, {
+			sequence_id: sequence,
+			child_job_ids: [reviewed.joe],
+		});
+		entered();
+		await gate;
+		return result;
+	});
+	await inside;
+	await movePrimaryEmail(lead, "racing-new@example.test");
+	let finished = false;
+	const dell = preview("dell", [reviewed.dell]).finally(() => {
+		finished = true;
+	});
+	const waiting = () =>
+		db.query(
+			"select from pg_locks where locktype = 'advisory' and not granted",
+		);
+	try {
+		while (!finished && !(await waiting()).rowCount);
+		assert.equal(
+			finished,
+			false,
+			"Dell's preview ran beside Joe's open preview",
+		);
+	} finally {
+		release();
+	}
+	assert.deepEqual(
+		(await joe).previews.map(({ recipient_email }) => recipient_email),
+		["racing@example.test"],
+	);
+	const held = await dell;
+	assert.deepEqual(held.previews, []);
+	assert.partialDeepStrictEqual(held.excluded, [
+		{ candidate_id: lead, reason: "held_by_partner" },
+	]);
+	const { rows } = await db.query(
+		`select owner_user_id from lead_sequence_enrollment where party_id = $1 and status = 'draft_batch'`,
+		[lead],
+	);
+	assert.deepEqual(rows, [{ owner_user_id: owner }]);
+	assert.deepEqual(
+		(await preview("joe", [reviewed.joe])).previews.map(
+			({ recipient_email }) => recipient_email,
+		),
+		["racing-new@example.test"],
 	);
 });
 

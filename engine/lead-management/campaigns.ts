@@ -643,11 +643,22 @@ function partitionProspects(
 	return { eligible, excluded };
 }
 
-function recipientLocks(tx: Transaction<DB>, emails: readonly string[]) {
+// One sorted pass over email and party keys: a lead that changes address keeps the same party key, and a fixed order cannot deadlock.
+function recipientLocks(
+	tx: Transaction<DB>,
+	emails: readonly string[],
+	parties: readonly string[] = [],
+) {
 	return sql`
-		select pg_advisory_xact_lock(hashtextextended('lead outreach email ' || email, 0))
-		from (select distinct email from unnest(${emails}::text[]) e(email) order by email limit 500) recipients
-		limit 500
+		select pg_advisory_xact_lock(hashtextextended(key, 0))
+		from (
+			select distinct key from (
+				select 'lead outreach email ' || email as key from unnest(${emails}::text[]) e(email)
+				union all
+				select 'lead outreach party ' || party from unnest(${parties}::text[]) p(party)
+			) keys order by key limit 1000
+		) locks
+		limit 1000
 	`.execute(tx);
 }
 
@@ -763,7 +774,17 @@ export async function enrollCampaign(
 			recipient_email ? [recipient_email] : [],
 		),
 	);
-	await recipientLocks(tx, [...emails]);
+	await recipientLocks(
+		tx,
+		[...emails],
+		[
+			...new Set(
+				initial.flatMap(({ promoted_party_id }) =>
+					promoted_party_id ? [promoted_party_id] : [],
+				),
+			),
+		],
+	);
 	await retireDrafts(
 		tx,
 		owner,
