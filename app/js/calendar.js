@@ -3,6 +3,7 @@ import { dom } from "./ui-dom.generated.js";
 import { selectDocRecord, pageDocContext } from './doc-context.js';
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
+import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.js";
 import { mountPrefs } from "./shell.js";
 import { formatCalendarDate, weekdayName } from "./visual-system.js";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
@@ -20,7 +21,7 @@ const $ = (id) => document.getElementById(id);
 const { el, fragment } = dom(document);
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-/** A phone reads Month and Week as rows by day and opens on List. */
+/** A phone opens on List. */
 const PHONE = window.matchMedia(TOUCH_LAYOUT);
 /** Too narrow to dock the 328px pane beside the grid: a chosen day opens as a bottom sheet instead. */
 const SHEET = window.matchMedia(`${TOUCH_LAYOUT},(max-width:1023px)`);
@@ -38,6 +39,7 @@ const view = {
   today: localToday(),
   /** `state.day` is the chosen day; the pane always shows the chosen day, else today. */
   state: null,
+  focusListDay: false,
   paneOpen: false,
   /** The open phone sheet and the control that opened it. */
   sheet: null,
@@ -104,24 +106,16 @@ function entryTags(entry) {
 /** The kind's own coloured mark, the same one its month chip carries. */
 const kindGlyph = entry => el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" });
 
-function entryChip(entry) {
+function entryChip(entry, { label = entry.label, title } = {}) {
   const time = chipTime(entry);
   return el("span", {
-    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, "title": [time, entry.label].filter(Boolean).join(" "),
+    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, title: title ?? [time, entry.label].filter(Boolean).join(" "),
     "data-proposed": entry.status === "proposed" ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
   },
   kindGlyph(entry),
   time ? el("span", { "class": "cal-chip-time" }, time) : "",
-  el("span", { "class": "cal-chip-label" }, entry.label),
+  el("span", { "class": "cal-chip-label" }, label),
   );
-}
-
-/** A month day shows at most three chips; a week day starts whole and folds any chip that exceeds its column. */
-const chipLimit = () => view.state.view === "month" ? Math.min(MONTH_CHIPS, view.room) : Infinity;
-
-function chipsFor(rows) {
-  const shown = PHONE.matches ? rows : rows.slice(0, chipLimit());
-  return { shown, more: rows.length - shown.length };
 }
 
 const selectedDay = () => view.state.day ?? defaultDay();
@@ -132,12 +126,13 @@ function defaultDay() {
   return days.includes(view.today) ? view.today : days[0];
 }
 
-function dayCell(cell) {
+function dayCell(cell, weekRules = null) {
   const isToday = cell.day === view.today;
   const number = el("span", { "class": "cal-day-num", "data-today": isToday ? "true" : null }, Number(cell.day.slice(8)));
   if (!cell.inMonth) return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-out-month": "true" }, el("span", { "class": "cal-day-head" }, number));
   const rows = dayRows(cell.day);
-  const { shown, more } = chipsFor(rows);
+  const shown = weekRules ? rows.filter(row => !timedMeeting(row)) : PHONE.matches ? rows : rows.slice(0, Math.min(MONTH_CHIPS, view.room));
+  const more = weekRules ? 0 : rows.length - shown.length;
   const selected = cell.day === selectedDay();
   const readable = formatCalendarDate(cell.day);
   const label = [readable, isToday ? "today" : "", rows.length ? eventCount(rows.length) : "no events"].filter(Boolean).join(", ");
@@ -150,7 +145,11 @@ function dayCell(cell) {
       el("span", { "class": "cal-day-weekday" }, weekdayOf(cell.day)), number,
       more > 0 ? el("span", { "class": "cal-more" }, String(more), el("span", { "class": "cal-more-word" }, " more")) : "",
     ),
-    shown.length ? el("span", { "class": "cal-chips", "aria-hidden": "true" }, shown.map(entryChip)) : "",
+    shown.length || weekRules ? el("span", { "class": "cal-chips", "aria-hidden": "true" }, shown.map(entry => entryChip(entry))) : "",
+    weekRules ? el("span", { "class": "cal-week-time", "aria-hidden": "true" },
+      Array.from({ length: WEEK_HOURS + 1 }, () => el("span", { "class": "cal-week-line" })),
+      weekEvents(rows, weekRules),
+    ) : "",
     ),
   );
 }
@@ -162,11 +161,84 @@ function paintGrid(layout) {
   const weeks = [];
   // eslint-disable-next-line no-restricted-syntax -- Calendar rendering advances seven days per iteration and will stop at layout.days.length; 0 reads.
   for (let start = 0; start < layout.days.length; start += 7) {
-    weeks.push(el("div", { "class": "cal-week", "role": "row" }, layout.days.slice(start, start + 7).map(dayCell)));
+    weeks.push(el("div", { "class": "cal-week", "role": "row" }, layout.days.slice(start, start + 7).map(cell => dayCell(cell))));
   }
   grid.dataset.view = view.state.view;
   grid.dataset.weeks = String(weeks.length);
   grid.replaceChildren(fragment(header, weeks));
+}
+
+const WEEK_START = 7 * 60;
+const WEEK_END = 19 * 60;
+const WEEK_HOURS = (WEEK_END - WEEK_START) / 60;
+const EDGE_CARD_MINUTES = 24;
+const weekGeometry = new CSSStyleSheet();
+const weekClock = new Intl.DateTimeFormat("en-GB", { timeZone: BUSINESS_TIME_ZONE, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const timedMeeting = entry => entry.type === "meeting" && !entry.all_day;
+const weekPercent = minutes => 100 * minutes / (WEEK_END - WEEK_START);
+
+function wallMinutes(instant) {
+  const [hour, minute, second] = weekClock.format(new Date(instant)).split(":").map(Number);
+  return hour * 60 + minute + second / 60;
+}
+
+function weekSlot(entry) {
+  const startAt = wallMinutes(entry.at);
+  const endAt = entry.end > entry.at
+    ? (businessDay(new Date(entry.end)) === entry.day ? wallMinutes(entry.end) : 24 * 60)
+    : startAt + 30;
+  const start = startAt >= WEEK_END ? WEEK_END - EDGE_CARD_MINUTES : Math.max(WEEK_START, startAt);
+  const end = endAt <= WEEK_START ? WEEK_START + EDGE_CARD_MINUTES : Math.min(WEEK_END, endAt);
+  const label = `${startAt < WEEK_START ? "↑ " : ""}${entry.label}${endAt > WEEK_END ? " ↓" : ""}`;
+  return { entry, start, end, label };
+}
+
+function weekEvents(rows, rules) {
+  const slots = rows.filter(timedMeeting).map(weekSlot).sort((a, b) => a.start - b.start || b.end - a.end);
+  const groups = [];
+  let group;
+  // Connected overlaps share a lane width. A lane is reusable once its card ends.
+  for (const slot of slots) {
+    if (!group || slot.start >= group.end) {
+      group = { end: slot.end, lanes: [], cards: [] };
+      groups.push(group);
+    }
+    const free = group.lanes.findIndex(end => end <= slot.start);
+    const lane = free < 0 ? group.lanes.length : free;
+    group.lanes[lane] = slot.end;
+    group.end = Math.max(group.end, slot.end);
+    group.cards.push({ ...slot, lane });
+  }
+  return groups.flatMap(({ lanes, cards }) => cards.map(({ entry, start, end, lane, label }) => {
+    const width = 100 / lanes.length;
+    const slot = rules.length;
+    rules.push(`.cal-week-event[data-slot="${slot}"] { --start:${weekPercent(start - WEEK_START)}%; --duration:${weekPercent(end - start)}%; --lane:${lane * width}%; --width:${width}%; }`);
+    return el("span", { "class": "cal-week-event", "data-slot": slot }, entryChip(entry, { label, title: `${clock(entry)} · ${entry.label}` }));
+  }));
+}
+
+function paintWeek(layout) {
+  const grid = $("calGrid");
+  const newWeek = grid.dataset.view !== "week" || grid.querySelector(".cal-day")?.dataset.day !== layout.days[0].day;
+  const hours = Array.from({ length: WEEK_HOURS + 1 }, (_, index) => {
+    const hour = WEEK_START / 60 + index;
+    return el("span", { "class": "cal-week-hour" }, `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`);
+  });
+  const rail = el("div", { "class": "cal-week-rail", "role": "rowheader", "aria-label": "7 AM to 7 PM Central" },
+    el("span", { "class": "cal-week-all-day" }, "All day"),
+    el("span", { "class": "cal-week-hours" }, hours),
+  );
+  grid.dataset.view = "week";
+  const rules = [`.cal-week-schedule { --week-hours:${WEEK_HOURS}; }`];
+  const schedule = el("div", { "class": "cal-week-schedule", "role": "row" }, rail, layout.days.map(cell => dayCell(cell, rules)));
+  // Calendar's CSP blocks inline style attributes.
+  weekGeometry.replaceSync(rules.join("\n"));
+  if (!document.adoptedStyleSheets.includes(weekGeometry)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, weekGeometry];
+  grid.replaceChildren(schedule);
+  if (newWeek && PHONE.matches) {
+    const chosen = grid.querySelector('.cal-day[aria-selected="true"]');
+    if (chosen) grid.scrollLeft += chosen.getBoundingClientRect().left - rail.getBoundingClientRect().right;
+  }
 }
 
 function paintAgenda(days) {
@@ -187,14 +259,15 @@ function paintAgenda(days) {
 /** List: the week as seven date buttons over its agenda, grouped by day. */
 function paintList(layout) {
   const chosen = selectedDay();
+  const focusedDay = view.focusListDay ? chosen : null;
   $("calStrip").replaceChildren(fragment(layout.days.map(({ day }) => el("button", {
     "class": `cal-strip-day v2-day${day === chosen ? " is-selected" : ""}`, "type": "button", "data-select-day": day,
-    "aria-pressed": String(day === chosen), "aria-label": `${formatCalendarDate(day)}${day === view.today ? ", today" : ""}, ${eventCount(dayRows(day).length)}`,
+    "aria-pressed": String(day === focusedDay), "aria-label": `${formatCalendarDate(day)}${day === view.today ? ", today" : ""}, ${eventCount(dayRows(day).length)}`,
   },
   el("span", { "class": "cal-day-weekday" }, weekdayOf(day)),
   el("span", { "class": "cal-day-num", "data-today": day === view.today ? "true" : null }, Number(day.slice(8))),
-  ))));
-  paintAgenda(layout.days.filter(({ day }) => dayRows(day).length || day === chosen));
+  )), focusedDay ? el("button", { "class": "cal-full-week v2-btn v2-btn--quiet", "type": "button", "id": "calFullWeek" }, "Full week") : ""));
+  paintAgenda(layout.days.filter(({ day }) => focusedDay ? day === focusedDay : dayRows(day).length || day === chosen));
 }
 
 function dayEntryMetaNodes(entry) {
@@ -501,7 +574,7 @@ const FOCUS_KEYS = { selectDay: "data-select-day", entry: "data-entry", removeKi
 
 /** A selector that finds the same control again after a repaint replaces it. */
 function focusAddress(node) {
-  if (node?.id && ["calUndated", "calRetry", "calAskDoc"].includes(node.id)) return `#${node.id}`;
+  if (node?.id && ["calUndated", "calRetry", "calAskDoc", "calFullWeek"].includes(node.id)) return `#${node.id}`;
   const scope = node?.closest?.("#calGrid, #calStrip, #calAgenda, #calPaneHost, #calFilters");
   const keys = Object.entries(FOCUS_KEYS).filter(([key]) => node?.dataset?.[key])
     .map(([key, attribute]) => `[${attribute}="${CSS.escape(node.dataset[key])}"]`);
@@ -511,16 +584,15 @@ function focusAddress(node) {
 function paintBoard(layout, list, failed) {
   if (list) { paintList(layout); return; }
   if (failed) { $("calGrid").replaceChildren(); return; }
+  if (view.state.view === "week") { paintWeek(layout); return; }
   paintGrid(layout);
-  if (PHONE.matches && view.state.view === "month") {
+  if (PHONE.matches) {
     const chosen = selectedDay();
     const days = layout.days.filter(({ day, inMonth }) => inMonth && (dayRows(day).length || day === chosen));
     paintAgenda(days);
     return;
   }
-  // Month chips share one height; Week cards wrap by title, so each Week column folds only what overflows it.
-  if (view.state.view === "month" && measureRoom()) paintGrid(layout);
-  else if (view.state.view === "week") fitWeekCells();
+  if (measureRoom()) paintGrid(layout);
 }
 
 function render() {
@@ -569,6 +641,7 @@ function go(target, { push = true, entry = null } = {}) {
     else history.replaceState({ calendar: true }, "", href);
   }
   const moved = !before || before.view !== next.view || before.anchor !== next.anchor;
+  if (moved || !next.day || next.day === UNDATED) view.focusListDay = false;
   if (moved) void loadMeetings();
   render();
   if (moved) announce(`${$("calPeriod").textContent}. ${next.view[0].toUpperCase()}${next.view.slice(1)} view.`);
@@ -664,14 +737,7 @@ function toggleFilter() {
 }
 
 const refit = () => {
-  if (!view.state || view.state.view === "list" || $("calGrid").hidden) return;
-  if (view.state.view === "week") {
-    const focused = focusAddress(document.activeElement);
-    paintGrid(calendarLayout(view.state));
-    fitWeekCells();
-    if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
-    return;
-  }
+  if (view.state?.view !== "month" || $("calGrid").hidden) return;
   if (measureRoom()) render();
 };
 
@@ -724,11 +790,20 @@ function wire() {
   });
   for (const id of ["calGrid", "calStrip"]) {
     $(id).addEventListener("click", event => {
+      if (event.target.closest("#calFullWeek")) {
+        view.focusListDay = false;
+        render();
+        $("calAgenda").scrollTop = 0;
+        focusDay(selectedDay());
+        announce("Full week.");
+        return;
+      }
       const day = event.target.closest("[data-select-day]");
       if (!day) return;
       if (id === "calStrip") {
+        view.focusListDay = true;
         chooseDay(day.dataset.selectDay, { open: !SHEET.matches });
-        $("calAgenda").querySelector(`[data-day="${day.dataset.selectDay}"]`)?.scrollIntoView({ block: "start" });
+        $("calAgenda").scrollTop = 0;
       } else chooseDay(day.dataset.selectDay);
     });
     $(id).addEventListener("keydown", event => {
@@ -753,25 +828,11 @@ function wire() {
   window.addEventListener("popstate", () => {
     view.sheet?.dialog.close();
     focusEvent(null);
+    view.focusListDay = false;
     view.state = parseCalendarState(location.search, view.today, openingView());
     void loadMeetings();
     render();
   });
-}
-
-/** Folds any wrapped Week card that extends past its column bottom into the day's "+N more" count. */
-function fitWeekCells() {
-  if (PHONE.matches) return;
-  for (const button of $("calGrid").querySelectorAll(".cal-day-open")) {
-    const chips = [...button.querySelectorAll(".cal-chip")];
-    if (!chips.length) continue;
-    const limit = button.getBoundingClientRect().bottom - parseFloat(getComputedStyle(button).paddingBottom);
-    const keep = chips.filter(chip => chip.getBoundingClientRect().bottom <= limit + 0.5).length;
-    const hidden = chips.length - keep;
-    if (!hidden) continue;
-    for (const chip of chips.slice(keep)) chip.remove();
-    button.querySelector(".cal-day-head")?.append(el("span", { "class": "cal-more" }, String(hidden), el("span", { "class": "cal-more-word" }, " more")));
-  }
 }
 
 /** Whole chips a day holds under its date: at most three in a month. */
