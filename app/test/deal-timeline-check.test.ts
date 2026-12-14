@@ -316,11 +316,11 @@ test("a confirmed date that has passed reads Passed and asks nobody to mark it d
     ],
   };
   const root = new JSDOM(renderCriticalDates(value, now, true)).window.document;
-  for (const n of kinds.keys()) {
+  for (const [n, kind] of kinds.entries()) {
     const tile = required(root.querySelector<HTMLElement>(`[data-date-id="${id(n)}"]`));
-    assert.equal(tile.dataset.state, "past", kinds[n]);
-    assert.equal(required(tile.querySelector("[data-countdown]")).textContent, "3 days ago", kinds[n]);
-    assert.match(required(tile.querySelector(".date-panel")).textContent ?? "", /· Passed/, kinds[n]);
+    assert.equal(tile.dataset.state, "past", kind);
+    assert.equal(required(tile.querySelector("[data-countdown]")).textContent, "3 days ago", kind);
+    assert.match(required(tile.querySelector(".date-panel")).textContent ?? "", /· Passed/, kind);
   }
   for (const tile of root.querySelectorAll(".critical-date"))
     assert.deepEqual(
