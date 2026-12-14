@@ -88,7 +88,7 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 .knowledge-tabs .v2-tab[aria-selected="true"] {
   background-color: transparent;
   box-shadow: inset 0 -2px 0 var(--fg-1);
-  border-radius: var(--radius-2) var(--radius-2) 0 0;
+  border-radius: 0;
   color: var(--fg-1);
   font-weight: var(--font-weight-strong);
 }
@@ -105,7 +105,7 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 :is(.knowledge-bar, .knowledge-detail fieldset.v2-segmented, .knowledge-bar fieldset.v2-segmented) { min-inline-size: 0; margin: 0; border: 0; }
 #appTabsSlot:has(> .knowledge-bar), #appToolsSlot:has(> .knowledge-bar), .knowledge-bar { flex: 1; }
 .knowledge-bar { padding: 0; }
-.knowledge-bar fieldset.v2-segmented { padding: 2px; }
+.knowledge-bar fieldset.v2-segmented { padding-block: 0; }
 .knowledge-bar .v2-segment { min-block-size: var(--touch); }
 .knowledge-query { display: flex; align-items: center; flex: 1; min-inline-size: 0; gap: var(--space-2); }
 .knowledge-search { position: relative; display: flex; align-items: center; inline-size: 12rem; min-inline-size: 0; }
@@ -316,9 +316,6 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 @media (max-width: 1279px) {
   .knowledge-search { inline-size: 9rem; }
 }
-@media (min-width: 761px) and (pointer: fine) {
-  #appTabsSlot .knowledge-bar .v2-segment { block-size: 24px; min-block-size: 24px; padding-block: 0; }
-}
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   body:has(#main.knowledge) #appTopbar { box-sizing: border-box; border-block-end: 1px solid var(--line-1); }
   body:has(#main.knowledge) #appActionsSlot { align-self: stretch; }
@@ -350,7 +347,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   /* The sheet reaches the navigation however short the list, so no second tone shows under it. */
   body:has(#main.knowledge) #appLayout > #appSheet { min-block-size: calc(100dvh - var(--layout-bottom)); }
   /* Search and its count wrap together below Scope and Filter. */
-  .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) var(--space-4) var(--space-2); border-block-end: 1px solid var(--line-1); }
+  .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) var(--space-4); border-block-end: 1px solid var(--line-1); }
   .knowledge-bar .v2-segmented { flex: none; }
   .knowledge-bar .v2-segment { padding-inline: var(--space-2); }
   .knowledge-bar > .v2-btn { flex: none; gap: 4px; padding-inline: var(--space-2); }
@@ -380,7 +377,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 }
 
 @media (max-width: 760px) {
-  .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px; padding-block: var(--space-2) var(--space-1); }
+  .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px; padding-block: 2px var(--space-1); }
   .knowledge-tile { min-block-size: 0; gap: 2px; padding: 6px var(--space-2); }
   .knowledge-group.knowledge-due { padding-block-start: var(--space-1); }
 }
