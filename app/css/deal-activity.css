@@ -41,6 +41,14 @@
 .activity-title { font-size: var(--font-size-body); line-height: 1.25; }
 .activity-meta { color: var(--fg-2); font-size: var(--font-size-small); line-height: 1.25; }
 .activity-empty { margin: 0; }
+.activity-broker-requests,
+.activity-broker-requests :is(select, textarea) {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.activity-broker-requests label { display: block; }
+.activity-broker-requests textarea { width: 100%; }
 /* Imported and automated notes fold under the partners' own activity, so they never flood the feed. */
 .activity-imported { margin-block-start: var(--space-3); }
 .activity-imported > summary { min-height: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); cursor: pointer; }
