@@ -1377,3 +1377,63 @@ test("shared coverage retries the live read and disappears on sign-out", async (
   });
   await area.waitFor({ state: "detached" });
 });
+
+test("clicking a visible row preserves scroll while an off-screen deep link snaps below sticky headers", async (t) => {
+  const { page, origin } = await openApp(t, "dark", 1440);
+  await page.setViewportSize({ width: 1440, height: 640 });
+  const revisions = Array.from({ length: 18 }, (_, index) =>
+    shelfRevision(950 + index, `Example revision ${String(index + 1).padStart(2, "0")}`, "procedure", {
+      group: "Dental",
+      part: "Utilities",
+    }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) => route.fulfill({ json: { revisions } }));
+  await page.route(/\/api\/engine\/knowledge\/[^/]+\/\d+$/, (route) => {
+    const id = route.request().url().split("/").at(-2);
+    const revision = revisions.find((item) => item.item_id === id) ?? revisions[0];
+    return route.fulfill({ json: { revision: { ...revision, latest_version: 1 } } });
+  });
+
+  await page.goto(`${origin}/knowledge?mode=live`);
+  await page.locator(".knowledge-tile").first().click();
+  await page.getByRole("button", { name: /Example revision 01/ }).waitFor();
+  const scroller = page.locator(".knowledge-rows");
+  const initialTop = await scroller.evaluate((node) => {
+    node.scrollTop = 24;
+    return node.scrollTop;
+  });
+  await page.getByRole("button", { name: /Example revision 02/ }).click();
+  await page.locator(".knowledge-detail").getByRole("heading", { name: "Example revision 02" }).waitFor();
+  assert.equal(await scroller.evaluate((node) => node.scrollTop), initialTop);
+
+  const deepTarget = revisions[13];
+  assert.ok(deepTarget);
+  await page.goto(`${origin}/knowledge?mode=live&item=${deepTarget.item_id}&version=1`);
+  await page.locator(".knowledge-detail").getByRole("heading", { name: deepTarget.title }).waitFor();
+  const snap = await scroller.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    const crumbs = node.querySelector<HTMLElement>(".knowledge-crumbs");
+    const heading = node.querySelector<HTMLElement>(".knowledge-group-heading");
+    const stickyBottom = rect.top + (crumbs?.offsetHeight ?? 0) + (heading?.offsetHeight ?? 0);
+    const current = node.querySelector<HTMLElement>('[aria-current="true"]');
+    const currentRect = current?.getBoundingClientRect();
+    const firstVisibleOffset = [...node.querySelectorAll<HTMLElement>(".knowledge-list > li")]
+      .map((item) => item.getBoundingClientRect().top - stickyBottom)
+      .filter((delta) => delta >= -1.5)
+      .sort((a, b) => a - b)[0];
+    return {
+      scrollTop: node.scrollTop,
+      currentTop: currentRect?.top ?? 0,
+      currentBottom: currentRect?.bottom ?? 0,
+      stickyBottom,
+      scrollerBottom: rect.bottom,
+      firstVisibleOffset: firstVisibleOffset ?? 99,
+    };
+  });
+  assert.ok(snap.scrollTop > 0, `expected deep link to scroll (got ${snap.scrollTop})`);
+  assert.ok(snap.currentTop >= snap.stickyBottom && snap.currentBottom <= snap.scrollerBottom);
+  assert.ok(Math.abs(snap.firstVisibleOffset) <= 1.5, `expected whole-row snap, got ${snap.firstVisibleOffset}px`);
+});

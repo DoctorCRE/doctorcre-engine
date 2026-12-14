@@ -316,6 +316,9 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 @media (max-width: 1279px) {
   .knowledge-search { inline-size: 9rem; }
 }
+@media (min-width: 761px) and (pointer: fine) {
+  #appTabsSlot .knowledge-bar .v2-segment { block-size: 24px; min-block-size: 24px; padding-block: 0; }
+}
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   body:has(#main.knowledge) #appTopbar { box-sizing: border-box; border-block-end: 1px solid var(--line-1); }
   body:has(#main.knowledge) #appActionsSlot { align-self: stretch; }
@@ -323,7 +326,6 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   body:has(#main.knowledge) .knowledge-tabs .v2-tab { border-radius: 0; }
   .knowledge-pane-toggle { margin-inline: auto calc(var(--space-5) - var(--space-4)); }
   .knowledge-bar fieldset.v2-segmented { margin-inline-start: -2px; }
-  #appTabsSlot .knowledge-bar .v2-segment { block-size: 24px; min-block-size: 24px; padding-block: 0; }
   body:has(.knowledge-review[data-open]) .knowledge-count { margin-inline-end: calc(400px + var(--space-5) - var(--space-4)); }
   .knowledge-rows { padding-inline: var(--space-5); }
   .knowledge-rows > .knowledge-tiles, .knowledge-group-heading { padding-inline: 0; }

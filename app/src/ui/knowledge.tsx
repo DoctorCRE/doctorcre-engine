@@ -1110,6 +1110,12 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     const groupHeading = row.closest(".knowledge-group")?.querySelector<HTMLElement>(".knowledge-group-heading");
     const stickyHeight = (crumbs?.offsetHeight ?? 0) + (groupHeading?.offsetHeight ?? 0);
     const rowTop = rowRect.top - scrollerRect.top + scroller.scrollTop;
+    if (
+      rowTop >= scroller.scrollTop + stickyHeight &&
+      rowTop + row.offsetHeight <= scroller.scrollTop + scroller.clientHeight
+    ) {
+      return;
+    }
     const visible = Math.max(0, scroller.clientHeight - stickyHeight);
     const ideal = Math.max(0, rowTop - stickyHeight - (visible - row.offsetHeight) / 2);
     const minScroll = Math.max(0, rowTop + row.offsetHeight - scroller.clientHeight);
