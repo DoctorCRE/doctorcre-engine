@@ -442,7 +442,7 @@ class ReleaseTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             def run():
-                sweep(CONFIG, root, door, self.fail, self.fail, lambda _: True, lambda: elapsed[0], transport)
+                sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: elapsed[0], transport)
             run()
             self.assertFalse(sent)
             self.assertFalse(any(path.endswith("/claim") for _, path, _ in door.calls))
@@ -528,7 +528,7 @@ class ReleaseTests(unittest.TestCase):
             yield
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            self.assertTrue(sweep(CONFIG, root, door, self.fail, self.fail, lambda _: True, lambda: NOW, transport))
+            self.assertTrue(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW, transport))
             self.assertEqual(len(staged), 1)
             self.assertFalse(staged[0].exists())
             self.assertEqual(list(root.glob("release-*")), [])

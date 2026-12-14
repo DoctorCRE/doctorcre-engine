@@ -252,6 +252,25 @@ class DispatchTests(unittest.TestCase):
 
 
 class PaymentReceiptDispatchTests(unittest.TestCase):
+    def test_lost_paid_receipt_response_reconciles_the_pending_list_before_replay(self):
+        route = "payment-receipt-emails"
+        target = {"deal_id": uid(5), "payment_id": uid(6), "for_user": "example-partner"}
+        receipt = {"receipt_id": uid(20), "target": target}
+        engine = Mock(spec=transport.Engine)
+        engine.call.side_effect = [
+            (200, {"receipts": [receipt]}), (503, {}),
+            (200, {"receipts": []}),
+        ]
+        with self.assertRaises(transport.RequestError):
+            dispatch.payment_receipts(engine, None)
+        self.assertEqual(dispatch.payment_receipts(engine, None),
+                         {"applied": 0, "attached": 0, "replayed": 0, "waiting": 0, "refused": 0})
+        self.assertEqual([args[:3] for args, _ in engine.call.call_args_list], [
+            ("lead_stage", "GET", route),
+            ("lead_stage", "POST", f"{route}/{receipt['receipt_id']}/apply"),
+            ("lead_stage", "GET", route),
+        ])
+
     def test_applies_attaches_and_counts_replayed_receipts(self):
         deal, payment = uid(5), uid(6)
         owner = "example-partner"
