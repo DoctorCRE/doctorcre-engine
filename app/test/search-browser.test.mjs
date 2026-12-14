@@ -1050,3 +1050,212 @@ test('Singleton groups leave room for seven results at 1280×640', async t => {
     });
   }
 });
+
+test('Search reading pane frames facts and linked deals, contextualizes Ask Doc, and tints selection', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const payload = {
+    schema_version: 'search.v1',
+    deals: [{ id: 'd-craft-1', name: 'Demo Cedar Renewal', phase: 'negotiation', owner: 'joe', ref: 'D-201' }],
+    parties: [{
+      id: 'p-craft-1', name: 'Demo Cedar Practice', kind: 'company', roles: ['client'], city: 'Example City', lead_id: null,
+      deals: [{ id: 'd-craft-2', name: 'Demo Cedar Expansion', ref: 'D-202' }],
+    }],
+  };
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme: 'light' })));
+  await page.route('**/{auth/session,api/system-work/session}', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/mcp', route => {
+    const { id, params } = route.request().postDataJSON();
+    const result = params.name === 'find' ? payload : {};
+    return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } } });
+  });
+  await page.goto(`${server.origin}/search?mode=live&q=Cedar`);
+  const dealRow = page.locator('[data-group="deals"] .search-row').first();
+  await dealRow.locator('h3 a').click();
+  const pane = page.locator('#searchPane');
+  await pane.locator('.v2-pane-facts').waitFor();
+
+  const dealStyle = await page.evaluate(() => {
+    const row = document.querySelector('[data-group="deals"] .search-row[data-selected="true"]');
+    const facts = document.querySelector('#searchPane .v2-pane-facts');
+    const phase = facts.querySelector('[data-phase="negotiation"]');
+    const input = document.querySelector('#searchPane form input');
+    const ask = document.querySelector('#searchPane form a');
+    const open = document.querySelector('#searchPane .v2-pane-band a');
+    const eyebrowInBand = Boolean(document.querySelector('#searchPane .v2-pane-band > .v2-pane-eyebrow'));
+    const note = document.getElementById('savedViewNote').getBoundingClientRect();
+    const saveInput = document.getElementById('saveViewName').getBoundingClientRect();
+    const saveBtn = document.getElementById('saveViewButton').getBoundingClientRect();
+    const askRect = ask.getBoundingClientRect();
+    const queryBorder = getComputedStyle(document.getElementById('searchQuery')).borderTopColor;
+    const saveBorder = getComputedStyle(document.getElementById('saveViewName')).borderTopColor;
+    const warmShadow = getComputedStyle(row).boxShadow;
+    document.documentElement.dataset.colorAssist = 'on';
+    const assistShadow = getComputedStyle(row).boxShadow;
+    delete document.documentElement.dataset.colorAssist;
+    return {
+      rowBg: getComputedStyle(row).backgroundColor,
+      warmShadow,
+      assistShadow,
+      factsBorder: getComputedStyle(facts).borderTopWidth,
+      factsRadius: getComputedStyle(facts).borderTopLeftRadius,
+      phaseToneDiffers: getComputedStyle(phase).color !== getComputedStyle(facts.querySelector('dd')).color,
+      placeholder: input.placeholder,
+      askHasIcon: Boolean(ask.querySelector('.v2-icon')),
+      openHasIcon: Boolean(open.querySelector('.v2-icon')),
+      eyebrowInBand,
+      saveRightAligned: saveInput.left > note.right + 200,
+      rightEdgeDelta: Math.abs(askRect.right - saveBtn.right),
+      restBorderMatches: queryBorder === saveBorder,
+    };
+  });
+  assert.notEqual(dealStyle.rowBg, 'rgba(0, 0, 0, 0)');
+  assert.match(dealStyle.warmShadow, /inset/);
+  assert.notEqual(dealStyle.assistShadow, dealStyle.warmShadow);
+  assert.match(dealStyle.assistShadow, /inset/);
+  assert.equal(dealStyle.factsBorder, '1px');
+  assert.notEqual(dealStyle.factsRadius, '0px');
+  assert.equal(dealStyle.phaseToneDiffers, true);
+  assert.equal(dealStyle.placeholder, 'Ask about this deal');
+  assert.equal(dealStyle.askHasIcon, true);
+  assert.equal(dealStyle.openHasIcon, true);
+  assert.equal(dealStyle.eyebrowInBand, true);
+  assert.equal(dealStyle.saveRightAligned, true);
+  assert.ok(dealStyle.rightEdgeDelta <= 1, `Ask Doc and Save this view share one right edge (${dealStyle.rightEdgeDelta}px)`);
+  assert.equal(dealStyle.restBorderMatches, true);
+
+  const chip = page.locator('#searchChips [data-chip]').first();
+  await chip.hover();
+  assert.equal(
+    await chip.evaluate(node => getComputedStyle(node).boxShadow),
+    'none',
+    'hovering an unchosen type chip while All is active never draws the selected ring',
+  );
+
+  await page.locator('[data-group="clients"] .search-row h3 a').first().click();
+  const dealCard = await pane.locator('.search-pane-deals a').first().evaluate(link => ({
+    border: getComputedStyle(link).borderTopWidth,
+    decoration: getComputedStyle(link).textDecorationLine,
+    hasIcon: Boolean(link.querySelector('.v2-icon')),
+    placeholder: document.querySelector('#searchPane form input').placeholder,
+  }));
+  assert.equal(dealCard.border, '1px');
+  assert.equal(dealCard.decoration, 'none');
+  assert.equal(dealCard.hasIcon, true);
+  assert.equal(dealCard.placeholder, 'Ask about this client');
+});
+
+test('Phone scope pills never clip mid-word behind the overflow cap across arbitrary kind combinations', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  const payload = {
+    schema_version: 'search.v1',
+    parties: [
+      { id: '00000000-0000-4000-8000-000000000301', name: 'Harbor Client Group', kind: 'company', roles: ['client'], city: 'Mobile', lead_id: null, deals: [] },
+      { id: '00000000-0000-4000-8000-000000000302', name: 'Harbor Vendor Builders', kind: 'company', roles: ['vendor'], city: 'Mobile', lead_id: null, deals: [] },
+      { id: '00000000-0000-4000-8000-000000000303', name: 'Harbor Holdings LLC', kind: 'company', roles: [], city: 'Mobile', lead_id: null, deals: [] },
+    ],
+    deals: [{ id: 'deal-304', name: 'Harbor Medical Suite', phase: 'research', owner: 'joe' }],
+  };
+  await page.route('**/{auth/session,api/system-work/session}', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/mcp', route => {
+    const { id, params } = route.request().postDataJSON();
+    const result = params.name === 'find' ? payload : {};
+    return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } } });
+  });
+  await page.goto(`${server.origin}/search?mode=live&q=Harbor`);
+  await page.locator('#searchChips [data-chip="deals"]').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+
+  const initial = await page.evaluate(() => {
+    const bar = document.getElementById('searchChips');
+    const row = bar.getBoundingClientRect();
+    const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
+    const limit = row.right - cap;
+    return {
+      slides: bar.scrollWidth > bar.clientWidth,
+      limit,
+      chips: [...bar.querySelectorAll('.chip')].map(chip => ({
+        label: chip.textContent,
+        right: chip.getBoundingClientRect().right,
+        opacity: getComputedStyle(chip).opacity,
+        clipped: chip.hasAttribute('data-chip-clipped'),
+      })),
+    };
+  });
+  assert.equal(initial.slides, true);
+  for (const chip of initial.chips) {
+    if (chip.opacity !== '0') {
+      assert.ok(chip.right <= initial.limit + 0.5, `${chip.label} (${chip.right}) must not cross cap edge (${initial.limit})`);
+    }
+  }
+
+  await page.evaluate(() => {
+    const bar = document.getElementById('searchChips');
+    bar.scrollLeft = bar.scrollWidth;
+    bar.dispatchEvent(new Event('scroll'));
+  });
+  const endState = await page.evaluate(() =>
+    [...document.querySelectorAll('#searchChips .chip')].map(chip => ({
+      label: chip.textContent,
+      opacity: getComputedStyle(chip).opacity,
+      clipped: chip.hasAttribute('data-chip-clipped'),
+    })),
+  );
+  assert.equal(endState.every(chip => chip.opacity === '1' && !chip.clipped), true);
+
+  // Reopening a mid-row or end-row filter pill keeps it revealed and clear of the cap after scroll snap settles.
+  for (const [url, kind] of [
+    [`${server.origin}/search?mode=live&q=Harbor&kinds=organizations`, 'organizations'],
+    [`${server.origin}/search?mode=fixture&q=a&kinds=clients`, 'clients'],
+  ]) {
+    await page.goto(url);
+    await page.locator(`#searchChips [data-chip="${kind}"][aria-pressed="true"]`).waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const reopened = await page.evaluate((chipId) => {
+      const bar = document.getElementById('searchChips');
+      const chip = bar.querySelector(`[data-chip="${chipId}"]`);
+      const row = bar.getBoundingClientRect();
+      const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
+      const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+      const limit = overflowEnd ? row.right - cap : row.right;
+      const box = chip.getBoundingClientRect();
+      return { opacity: getComputedStyle(chip).opacity, clipped: chip.hasAttribute('data-chip-clipped'), left: box.left, right: box.right, rowLeft: row.left, limit, scrollLeft: bar.scrollLeft };
+    }, kind);
+    assert.equal(reopened.opacity, '1', `${kind} chip stays visible (${JSON.stringify(reopened)})`);
+    assert.equal(reopened.clipped, false, `${kind} chip is not clipped (${JSON.stringify(reopened)})`);
+    assert.ok(reopened.left >= reopened.rowLeft - 0.5 && reopened.right <= reopened.limit + 0.5, `reopened ${kind} chip sits clear of the cap (${JSON.stringify(reopened)})`);
+  }
+
+  // Tabbing into Companies from a full fixture view scrolls it clear of the overflow cap too.
+  await page.goto(`${server.origin}/search?mode=fixture&q=a`);
+  await page.locator('#searchChips [data-chip="organizations"]').waitFor();
+  await page.locator('#searchChips [data-chip-all]').focus();
+  let focusedCompanies = null;
+  for (let step = 0; step < 10; step++) {
+    await page.keyboard.press('Tab');
+    focusedCompanies = await page.evaluate(() => {
+      const chip = document.activeElement;
+      const bar = document.getElementById('searchChips');
+      if (!chip || chip.dataset?.chip !== 'organizations' || !bar) return null;
+      const row = bar.getBoundingClientRect();
+      const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
+      const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+      const limit = overflowEnd ? row.right - cap : row.right;
+      const box = chip.getBoundingClientRect();
+      return { left: box.left, right: box.right, rowLeft: row.left, limit, opacity: getComputedStyle(chip).opacity };
+    });
+    if (focusedCompanies) break;
+  }
+  assert.ok(focusedCompanies, 'Tab reaches the Companies scope chip');
+  assert.equal(focusedCompanies.opacity, '1');
+  assert.ok(focusedCompanies.left >= focusedCompanies.rowLeft - 0.5 && focusedCompanies.right <= focusedCompanies.limit + 0.5, `focused Companies chip clears the overflow cap (${JSON.stringify(focusedCompanies)})`);
+});

@@ -286,6 +286,13 @@ for (const [theme, assist] of [
         "view name field placeholder",
       ]),
     );
+    if (!phone) {
+      await browser.locator(".search-row h3 a").first().click();
+      await settled(browser);
+      const selected = await searchContrast(browser);
+      expect(selected.marks, "selected row ring under 3:1").toEqual([]);
+      expect(selected.measured).toContain("selected row");
+    }
     // Tab from a name to its first linked deal: the ring is painted, holds 3:1 and nothing around the link clips it.
     await browser.locator(".search-row:has(.search-deal-links) h3 a").first().focus();
     await browser.keyboard.press("Tab");
@@ -484,7 +491,15 @@ function searchContrast(browser: Browser) {
       `${node.id === "searchQuery" ? "search field" : "view name field"} placeholder`,
       ratio(channels(getComputedStyle(node, "::placeholder").color), backdrop(node)),
     ]);
-    text.push(...placeholders.filter(([, value]) => value < 4.5).map(([name, value]) => `${name} ${value.toFixed(2)}`));
+    const chipCounts = shown('#searchChips .chip[aria-pressed="true"]').map((node): [string, number] => [
+      `scope count ${node.textContent?.trim() ?? ""}`,
+      ratio(channels(getComputedStyle(node, "::after").color), backdrop(node)),
+    ]);
+    text.push(
+      ...[...placeholders, ...chipCounts]
+        .filter(([, value]) => value < 4.5)
+        .map(([name, value]) => `${name} ${value.toFixed(2)}`),
+    );
     // An edge against the surface behind the control, and against the control's own fill when that differs.
     const edge = (node: Element, color: string) =>
       Math.min(ratio(channels(color), backdrop(node.parentElement)), ratio(channels(color), backdrop(node)));
@@ -503,6 +518,11 @@ function searchContrast(browser: Browser) {
       ...shown('#searchChips .chip[aria-pressed="true"]').map((node) =>
         mark("chosen scope", edge(node, getComputedStyle(node).getPropertyValue("--ring").trim())),
       ),
+      ...shown(".search-row[data-selected='true']").map((node) => {
+        const match = getComputedStyle(node).boxShadow.match(/color\([^)]+\)|rgba?\([^)]+\)/);
+        if (!match) unpainted.push("selected row ring");
+        return mark("selected row", match ? edge(node, match[0]) : null);
+      }),
       ...shown("#searchQuery:focus-visible, #searchQuery:focus").map((node) => {
         const style = getComputedStyle(node);
         if (Number.parseFloat(style.outlineWidth) <= 0 || style.outlineStyle === "none") unpainted.push("focus ring");
