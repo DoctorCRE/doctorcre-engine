@@ -1574,7 +1574,13 @@ const sourceRehearsal = (committed: boolean) => ({
         rehearsedUnit("counter_lesson", "lesson", committed),
       ],
     },
-    { locator: "Example call.m4a", outcome: "unchanged", fingerprint: "a".repeat(64), prior_fingerprints: [], units: [] },
+    {
+      locator: "Example call.m4a",
+      outcome: "unchanged",
+      fingerprint: "a".repeat(64),
+      prior_fingerprints: [],
+      units: [],
+    },
     { locator: "Example workshop.pdf", outcome: "blocked", reason: "Example: access not granted", units: [] },
   ],
 });
@@ -1605,7 +1611,9 @@ for (const width of [320, 390, 1280]) {
       buffer: Buffer.from(JSON.stringify(sourceManifest)),
     });
     await area
-      .getByRole("heading", { name: "Manifest dated Dec 14, 2026 · 1 new · 0 changed · 1 unchanged and skipped · 1 unresolved" })
+      .getByRole("heading", {
+        name: "Manifest dated Dec 14, 2026 · 1 new · 0 changed · 1 unchanged and skipped · 1 unresolved",
+      })
       .waitFor();
     await expect(area.getByText("Blocked until obtained legitimately", { exact: true })).toBeVisible();
     await expect(area.getByText("Example call.m4a")).toHaveCount(0);
@@ -1631,7 +1639,8 @@ for (const width of [320, 390, 1280]) {
     assert.equal(saved.length, 1);
     assert.partialDeepStrictEqual(saved[0], { manifest: sourceManifest });
     await expect(save).toHaveCount(0);
-    if (process.env.KNOWLEDGE_SHOTS) await page.screenshot({ path: `${process.env.KNOWLEDGE_SHOTS}/sources-${width}.png`, fullPage: true });
+    if (process.env.KNOWLEDGE_SHOTS)
+      await page.screenshot({ path: `${process.env.KNOWLEDGE_SHOTS}/sources-${width}.png`, fullPage: true });
     await expect(area.getByRole("link", { name: "Review draft version 1" }).first()).toHaveAttribute(
       "href",
       `/knowledge?item=${clientId(982)}&version=1`,

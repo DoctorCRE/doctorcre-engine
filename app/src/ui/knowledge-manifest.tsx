@@ -201,7 +201,12 @@ export function SourceChanges({ client }: { client: Client }) {
           hidden
           onChange={(event) => void choose(event.currentTarget.files?.[0])}
         />
-        <button type="button" className="v2-btn v2-btn--secondary" disabled={busy} onClick={() => picker.current?.click()}>
+        <button
+          type="button"
+          className="v2-btn v2-btn--secondary"
+          disabled={busy}
+          onClick={() => picker.current?.click()}
+        >
           Check a manifest
         </button>{" "}
         {pending && (
