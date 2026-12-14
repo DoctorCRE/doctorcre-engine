@@ -87,9 +87,9 @@ const FILE_NAMES =
 	"(estoppel|change order|paid|receipt|payment|lien|occupancy|deliver|completion|possession|bid|quote|estimate|pricing)";
 const FILES_PER_NAME = 24;
 
-// Estimates, schedules, applications and drafts date a plan, not a finished milestone.
+// Estimates, schedules, applications, drafts and promises date a plan, not a finished milestone.
 const UNSETTLED =
-	/\b(?:estimated?|anticipated|expected|projected|target(?:ed)?|schedul(?:e|ed|ing)|planned|tentative|proposed|pending|draft|appl(?:ied|ication)|submitted|unissued|to\s+be|not\s+(?:yet\s+)?(?:been\s+)?(?:issued|delivered|complete[d]?))\b/i;
+	/\b(?:estimated?|anticipated|expected|projected|target(?:ed)?|schedul(?:e|ed|ing)|planned|tentative|proposed|pending|draft|appl(?:ied|ication)|submitted|unissued|will|shall|to\s+be|not\s+(?:yet\s+)?(?:been\s+)?(?:issued|delivered|complete[d]?))\b/i;
 const UNPAID =
 	/\bunpaid\b|\b(?:not|never)\s+(?:yet\s+)?(?:been\s+)?paid\b|\b(?:pending|awaiting)\s+payment\b|\bpayment\s+pending\b/i;
 // A file named for a step proves nothing when its name or text says the step has not happened.
@@ -134,31 +134,17 @@ const centsOf = (text: string) => amountsIn(text)[0]?.cents ?? null;
 const sum = (cents: number[]) =>
 	cents.length ? cents.reduce((all, each) => all + each) : null;
 const SUBTOTAL = /\b(?:sub)?total\b/i;
-// Contract sums and loose line items leave an order unread; only its one amount, or one total its items add up to, is read.
+// Beside a second amount, a change cannot be told from a contract balance or a line item, so the order stays unread.
 function changeOf(file: Filed) {
-	const amounts = textOf(file)
-		.split("\n")
-		.flatMap((line) =>
-			amountsIn(line).map(({ cents }) => ({
-				cents,
-				total: SUBTOTAL.test(line),
-			})),
-		);
-	const [only, ...more] = amounts;
-	if (only && !more.length) return only.cents;
-	const [total, ...otherTotals] = amounts.filter(({ total }) => total);
-	const items = amounts.flatMap(({ cents, total }) => (total ? [] : [cents]));
-	return total && !otherTotals.length && sum(items) === total.cents
-		? total.cents
-		: null;
+	const [only, ...more] = amountsIn(textOf(file));
+	return only && !more.length ? only.cents : null;
 }
 
 const EXCLUDED =
 	/\b(?:exclusions?|exclud(?:e[sd]?|ing)|except(?:ing)?|not\s+includ(?:ed|ing)|by\s+others|by\s+(?:owner|landlord|tenant)|n\/a)\b/i;
+const UNPRICED = /\b(?:not\s+priced|tbd)\b/i;
+const isNote = (text: string) => EXCLUDED.test(text) || UNPRICED.test(text);
 const INCLUDED = /\binclud(?:ed|es|ing)\b/i;
-// A note qualifies the scope before it: an excluding or including parenthetical, or the rest of the line after such a word.
-const NOTES =
-	/\([^()]*\)?|\b(?:exclusions?|exclud(?:es?|ing)|except(?:ing)?|not\s+including|includ(?:es|ing))\b[^()]*/gi;
 const TOTAL = /\b(?:total|base\s+bid|lump\s+sum)\b/i;
 const tradesIn = (line: string) =>
 	TRADES.flatMap(([trade, pattern]) => (pattern.test(line) ? [trade] : []));
@@ -172,17 +158,37 @@ const stateOf = (clause: string): Unpriced =>
 			: "open";
 // A note that the trade is included outranks an exclusion, which outranks a bare mention.
 const RANK: Record<Unpriced, number> = { open: 0, excluded: 1, included: 2 };
+// Only an excluding or unpriced parenthetical, or such words after the price, stand apart from the priced scope.
 function clausesOf(line: string) {
-	const notes = [...line.matchAll(NOTES)]
-		.map(([note]) => note)
-		.filter((note) => stateOf(note) !== "open");
+	const notes = (line.match(/\([^()]*\)/g) ?? []).filter(isNote);
 	const rest = notes.reduce((left, note) => left.replace(note, " "), line);
-	// Words after the price that exclude or include something note another scope, as in "$30,000 - permits excluded".
-	const end = amountsIn(rest)[0]?.end ?? rest.length;
-	const tail = rest.slice(end);
-	return stateOf(tail) === "open"
-		? { scope: rest, notes }
-		: { scope: rest.slice(0, end), notes: [...notes, tail] };
+	const end = amountsIn(rest)[0]?.end;
+	const tail = end === undefined ? "" : rest.slice(end);
+	return isNote(tail)
+		? { scope: rest.slice(0, end), notes: [...notes, tail] }
+		: { scope: rest, notes };
+}
+
+// A note naming no trade of its own qualifies the line's trades, so their price is not read.
+function lineOf(line: string) {
+	const { scope, notes } = clausesOf(line);
+	const trades = tradesIn(scope);
+	const qualified = notes.some((note) => !tradesIn(note).length);
+	// $0 is never a price.
+	const cents = qualified || isNote(scope) ? null : centsOf(scope) || null;
+	const marks = notes.map((note) => ({
+		trades: tradesIn(note).length ? tradesIn(note) : trades,
+		state: stateOf(note),
+	}));
+	return {
+		scope,
+		trades,
+		cents,
+		marks: [
+			...marks,
+			{ trades, state: cents === null ? stateOf(scope) : ("open" as const) },
+		],
+	};
 }
 
 type Tally = { state: Unpriced; items: number[]; totals: number[] };
@@ -221,18 +227,13 @@ function readBid(file: Filed) {
 	const shared: number[] = [];
 	let stated: number | null = null;
 	for (const line of lines) {
-		const { scope, notes } = clausesOf(line);
-		for (const note of notes) mark(tradesIn(note), stateOf(note));
-		const trades = tradesIn(scope);
-		const state = stateOf(scope);
-		// $0 is never a price, and an excluded scope's amount is not part of the bid.
-		const cents = state === "excluded" ? null : centsOf(scope) || null;
-		const [trade, ...others] = trades;
-		if (cents !== null && trade && !others.length)
-			tallyOf(trade)[SUBTOTAL.test(scope) ? "totals" : "items"].push(cents);
-		else mark(trades, state);
+		const { scope, trades, cents, marks } = lineOf(line);
+		for (const each of marks) mark(each.trades, each.state);
 		if (cents === null) continue;
-		if (!trade && TOTAL.test(scope)) stated = cents;
+		const [trade, ...others] = trades;
+		if (trade && !others.length)
+			tallyOf(trade)[SUBTOTAL.test(scope) ? "totals" : "items"].push(cents);
+		else if (!trade && TOTAL.test(scope)) stated = cents;
 		// One price over several trades counts once but answers none of them; a subtotal over several repeats their lines.
 		else if (others.length && !SUBTOTAL.test(scope)) shared.push(cents);
 	}
@@ -264,9 +265,9 @@ const MONTHS = [
 	"dec",
 ];
 const DATES = [
-	/\b(\d{4})-(\d{2})-(\d{2})\b/,
-	/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/,
-	/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/i,
+	/\b(\d{4})-(\d{2})-(\d{2})\b/g,
+	/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g,
+	/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/gi,
 ] as const;
 const iso = (year: number, month: number, day: number) => {
 	const date = new Date(Date.UTC(year, month - 1, day));
@@ -274,37 +275,61 @@ const iso = (year: number, month: number, day: number) => {
 		? date.toISOString().slice(0, 10)
 		: null;
 };
-function dateIn(text: string) {
-	const found = DATES.flatMap((pattern, index) => {
-		const match = pattern.exec(text);
-		if (!match) return [];
-		const [, a = "", b = "", c = ""] = match;
-		const on =
-			index === 0
-				? iso(+a, +b, +c)
-				: index === 1
-					? iso(+c, +a, +b)
-					: iso(+c, MONTHS.indexOf(a.slice(0, 3).toLowerCase()) + 1, +b);
-		return on ? [{ at: match.index, on }] : [];
-	});
-	return found.sort((x, y) => x.at - y.at)[0]?.on ?? null;
-}
+const datesIn = (text: string) =>
+	DATES.flatMap((pattern, index) =>
+		[...text.matchAll(pattern)].flatMap(([, a = "", b = "", c = ""]) => {
+			const on =
+				index === 0
+					? iso(+a, +b, +c)
+					: index === 1
+						? iso(+c, +a, +b)
+						: iso(+c, MONTHS.indexOf(a.slice(0, 3).toLowerCase()) + 1, +b);
+			return on ? [on] : [];
+		}),
+	);
 
-// A milestone counts only from a sentence that says it happened, never from one that promises it.
+// A dated heading such as "Date: 2027-04-10" stands alone; any other line break only wraps a sentence.
+const HEADING = /^[a-z][a-z ]*:(.*)$/i;
+function isHeading(line: string) {
+	const value = HEADING.exec(line)?.[1] ?? "";
+	return (
+		datesIn(value).length === 1 &&
+		!/\w/.test(
+			DATES.reduce((left, pattern) => left.replace(pattern, ""), value),
+		)
+	);
+}
+const unwrapped = (text: string) =>
+	text
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.map((line, at, lines) =>
+			isHeading(line) || isHeading(lines[at - 1] ?? "")
+				? `\n${line}`
+				: ` ${line}`,
+		)
+		.join("");
+
+// A milestone counts only from sentences that say it happened, each holding the same single date.
 const DELIVERED =
 	/\b(?:delivered|tendered|took\s+possession|substantial(?:ly)?\s+complet(?:ed|ion))\b/i;
 const ISSUED = /\bissu(?:ed?|ance)\b/i;
-const PROMISED = /\b(?:will|shall)\b/i;
 function evidence(files: Filed[], happened: RegExp): DatedEvidence | null {
-	for (const file of files)
-		for (const sentence of sentencesOf(textOf(file).replace(/\s+/g, " "))) {
-			const on =
-				happened.test(sentence) && !PROMISED.test(sentence)
-					? dateIn(sentence)
-					: null;
-			if (on) return { on, source: file.name };
-		}
-	return null;
+	const found = files.flatMap((file) =>
+		sentencesOf(unwrapped(textOf(file))).flatMap((sentence) =>
+			happened.test(sentence)
+				? [{ dates: datesIn(sentence), source: file.name }]
+				: [],
+		),
+	);
+	const [first] = found;
+	const on = first?.dates[0];
+	return first &&
+		on &&
+		found.every(({ dates }) => dates.length === 1 && dates[0] === on)
+		? { on, source: first.source }
+		: null;
 }
 
 const DAY_MS = 86_400_000;

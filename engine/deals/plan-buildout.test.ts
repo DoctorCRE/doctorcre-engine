@@ -67,12 +67,17 @@ test("two bids covering different trades keep each other's missing trades open, 
 	const a = bid(buildout, "bid-a");
 	const b = bid(buildout, "bid-b");
 	assert.deepEqual(a.answers.HVAC, { state: "open" });
-	assert.deepEqual(a.answers.Plumbing, { state: "priced", cents: 1_250_000 });
+	assert.deepEqual(a.answers.Plumbing, { state: "excluded" });
 	assert.deepEqual(a.exclusions, ["Plumbing: $12,500 (excludes fixtures)"]);
 	assert.deepEqual(a.answers["Medical gas"], { state: "open" });
 	assert.deepEqual(b.answers.Flooring, { state: "open" });
 	assert.deepEqual(b.answers.Plumbing, { state: "excluded" });
-	assert.deepEqual(a.open_trades, ["HVAC", "Low voltage", "Medical gas"]);
+	assert.deepEqual(a.open_trades, [
+		"HVAC",
+		"Low voltage",
+		"Medical gas",
+		"Plumbing",
+	]);
 	assert.deepEqual(b.open_trades, [
 		"Flooring",
 		"Low voltage",
@@ -509,7 +514,7 @@ test("a change-order credit lowers exposure and a multi-amount order stays unrea
 					id: "many",
 					name: "Change order 3.pdf",
 					pages: [
-						"Original contract sum $11,000\nThis change order $500\nNew contract sum $11,500",
+						"Original contract $11,000\nThis change $500\nRevised contract total $11,500",
 					],
 				},
 			],
@@ -646,19 +651,66 @@ test("a price belongs to the scope it follows, not to the trades its notes exclu
 		buildoutOf(
 			facts(
 				only("noted", "Noted bid.pdf", [
-					"Electrical $5,000 (permits included)\nPainting $1,000 includes ceilings\nElectrical (rough-in and trim, $2,000)",
+					"Electrical $5,000 (permits included)\nPainting $1,000\nPlumbing including fixtures $8,000\nCeilings included",
 				]),
 			),
 		),
 		"noted",
 	);
-	assert.deepEqual(noted.answers.Electrical, {
-		state: "priced",
-		cents: 700_000,
-	});
-	assert.deepEqual(noted.answers.Permits, { state: "included" });
-	assert.deepEqual(noted.answers.Ceilings, { state: "included" });
+	assert.deepEqual(noted.answers.Electrical, { state: "open" });
+	assert.deepEqual(noted.answers.Permits, { state: "open" });
 	assert.deepEqual(noted.answers.Painting, { state: "priced", cents: 100_000 });
+	assert.deepEqual(noted.answers.Plumbing, { state: "priced", cents: 800_000 });
+	assert.deepEqual(noted.answers.Ceilings, { state: "included" });
+	assert.equal(noted.total_cents, 1_400_000);
+});
+
+test("an including note keeps the price and an exclusion naming no other trade leaves the line's trade unpriced", () => {
+	const read = (pages: string) => {
+		const buildout = buildoutOf(
+			facts({
+				lease: { ...lease, ti_per_sf: 4 },
+				...only("q", "Qualified bid.pdf", [pages]),
+			}),
+		);
+		return { buildout, read: bid(buildout, "q") };
+	};
+	const including = read(
+		"Electrical $9,250\nPlumbing including fixtures $8,000",
+	);
+	assert.deepEqual(including.read.answers.Plumbing, {
+		state: "priced",
+		cents: 800_000,
+	});
+	assert.equal(including.read.total_cents, 1_725_000);
+	assert.deepEqual(including.read.overage, {
+		state: "over",
+		cents: 725_000,
+		at_least: false,
+	});
+	for (const [note, state] of [
+		["(not included)", "excluded"],
+		["(excluded)", "excluded"],
+		["excluded", "excluded"],
+		["(not priced)", "open"],
+		["(TBD)", "open"],
+	] as const) {
+		const line = `Plumbing $8,000\nElectrical $5,000 ${note}`;
+		const { buildout, read: qualified } = read(line);
+		assert.deepEqual(qualified.answers.Electrical, { state }, line);
+		assert.deepEqual(qualified.open_trades, ["Electrical"], line);
+		assert.equal(qualified.total_cents, 800_000, line);
+		assert.deepEqual(
+			qualified.overage,
+			{ state: "within", remaining_cents: 200_000, complete: false },
+			line,
+		);
+		assert.match(
+			buildout.drafts.find(({ kind }) => kind === "missing_bid")?.body ?? "",
+			/Electrical/,
+			line,
+		);
+	}
 });
 
 test("one price over several trades counts once and leaves each trade open", () => {
@@ -711,7 +763,7 @@ test("a trade total counts once beside its itemized lines and a conflicting tota
 	assert.equal(shared.total_cents, 2_000_000);
 });
 
-test("a change order with several amounts is read only from one total its items add up to", () => {
+test("a change order is read only when it states exactly one amount", () => {
 	const { change_orders } = buildoutOf(
 		facts({
 			files: [
@@ -734,7 +786,7 @@ test("a change order with several amounts is read only from one total its items 
 					id: "sums",
 					name: "Change order 4.pdf",
 					pages: [
-						"Original contract total $11,000\nRevised contract total $11,500",
+						"Original contract $11,000\nThis change $500\nRevised contract total $11,500",
 					],
 				},
 				{ id: "repeat", name: "Change order 5.pdf", pages: ["$500", "$500"] },
@@ -752,7 +804,7 @@ test("a change order with several amounts is read only from one total its items 
 		change_orders.map(({ file, cents }) => [file.id, cents]),
 		[
 			["equal", null],
-			["summed", 100_000],
+			["summed", null],
 			["off", null],
 			["sums", null],
 			["repeat", null],
@@ -821,6 +873,13 @@ test("headings, wrapped lines and file names that leave a milestone unsettled ar
 					pages: ["Substantial completion 2027-04-01"],
 				},
 				{
+					id: "4d",
+					name: "Delivery notice.pdf",
+					pages: [
+						"Premises delivered on 2027-04-01. Rent shall start 30 days later.",
+					],
+				},
+				{
 					id: "5",
 					name: "Certificate of occupancy.pdf",
 					pages: [
@@ -860,7 +919,7 @@ test("headings, wrapped lines and file names that leave a milestone unsettled ar
 					id: "notice",
 					name: "Delivery notice.pdf",
 					pages: [
-						"Landlord delivered the premises\non January 15, 2027. Rent shall start 90 days later.",
+						"Landlord delivered the premises\non January 15, 2027. Rent starts 90 days later.",
 					],
 				},
 				{
@@ -948,4 +1007,73 @@ test("a sentence that disclaims a duty assigns no one, while cost caps still ass
 			Plumbing: "unassigned",
 		},
 	);
+});
+
+test("a milestone date comes only from the one date in the sentence that says it happened", () => {
+	const delivered = (...pages: string[][]) =>
+		buildoutOf(
+			facts({
+				files: pages.map((each, index) => ({
+					id: `notice-${index}`,
+					name: `Delivery notice ${index}.pdf`,
+					pages: each,
+				})),
+			}),
+		).delivery?.on ?? null;
+	assert.equal(
+		delivered(["Date: 2027-04-10\nPremises delivered on 2027-04-01."]),
+		"2027-04-01",
+	);
+	assert.equal(
+		delivered(["Date: 2027-04-10", "Premises delivered on 2027-04-01."]),
+		"2027-04-01",
+	);
+	assert.equal(delivered(["Date: 2027-04-10\nPremises delivered."]), null);
+	assert.equal(
+		delivered(["Premises delivered on 2027-04-01\nDate: 2027-04-10"]),
+		"2027-04-01",
+	);
+	assert.equal(
+		delivered(
+			["Premises delivered on 2027-04-01."],
+			["Premises delivered on 2027-04-01, and keys returned 2027-04-03."],
+		),
+		null,
+	);
+	assert.equal(
+		delivered([
+			"Premises delivered on 2027-04-01, and keys returned 2027-04-03.",
+		]),
+		null,
+	);
+	assert.equal(
+		delivered(
+			["Premises delivered on 2027-04-01."],
+			["Premises delivered on 2027-04-02."],
+		),
+		null,
+	);
+	assert.equal(
+		delivered(
+			["Premises delivered on 2027-04-01."],
+			["Landlord tendered the premises on April 1, 2027."],
+		),
+		"2027-04-01",
+	);
+	const occupancy = (page: string) =>
+		buildoutOf(facts(only("co", "Certificate of occupancy.pdf", [page])))
+			.occupancy;
+	for (const page of [
+		"Certificate of occupancy\nInspection date: 2027-04-01\nIssued on 2027-04-10.",
+		"Certificate of occupancy\nInspection date: 2027-04-01\nDate issued: 2027-04-10",
+	])
+		assert.deepEqual(
+			occupancy(page),
+			{
+				state: "evidenced",
+				on: "2027-04-10",
+				source: "Certificate of occupancy.pdf",
+			},
+			page,
+		);
 });
