@@ -13,7 +13,9 @@ const etag = '"synthetic-etag"';
 const lastModified = "Mon, 01 Jan 2024 00:00:00 GMT";
 const chunk = "/js/ui-shared-AB12CD34.generated.js";
 
-function fixture(options: { session?: () => Promise<Response>; kv?: (key: string) => Promise<string | null> } = {}) {
+function fixture(
+  options: { session?: () => Promise<Response>; kv?: (key: string) => Promise<string | null>; missing?: boolean } = {},
+) {
   const assets: Request[] = [];
   const env = {
     GIT_SHA: "0".repeat(40),
@@ -34,6 +36,7 @@ function fixture(options: { session?: () => Promise<Response>; kv?: (key: string
           "cache-control": "public, max-age=0",
           "content-type": "text/javascript",
         };
+        if (options.missing) return new Response("not found", { status: 404, headers });
         const revalidating = request.headers.get("if-none-match") === etag || request.headers.has("if-modified-since");
         return revalidating
           ? new Response(null, { status: 304, headers })
@@ -81,6 +84,33 @@ test("a revalidated hashed chunk stays immutable", async () => {
   const response = await get(chunk, { "if-none-match": etag });
   assert.equal(response.status, 304);
   assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
+});
+
+test("an immutable chunk never carries a release version, so a cached copy cannot name an old release", async () => {
+  const { get } = fixture();
+  for (const headers of [{}, { "if-none-match": etag }]) {
+    const response = await get(chunk, headers);
+    assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal(response.headers.get("server-timing"), null);
+  }
+});
+
+test("pages, unhashed assets and API answers still carry the release version", async () => {
+  const { get } = fixture();
+  const version = 'version;desc="synthetic-version"';
+  for (const path of ["/js/pipeline.js", "/css/app.css", "/js/ui-home.generated.js", "/api/unknown"]) {
+    assert.equal((await get(path)).headers.get("server-timing"), version, path);
+  }
+  assert.equal((await get("/js/pipeline.js", { "if-none-match": etag })).headers.get("server-timing"), version);
+  assert.equal((await get("/deals", { cookie })).headers.get("server-timing"), version);
+});
+
+test("a missing hashed chunk is never cached immutably and still carries the release version", async () => {
+  const { get } = fixture({ missing: true });
+  const response = await get(chunk);
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("cache-control"), "no-cache");
+  assert.equal(response.headers.get("server-timing"), 'version;desc="synthetic-version"');
 });
 
 test("pages are never revalidated because their body changes with the routing switches", async () => {

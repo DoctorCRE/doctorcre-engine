@@ -324,9 +324,11 @@ function paintWorkPage(rewriter, pathname, search) {
 const HASHED_CHUNK = /^\/js\/ui-shared-[A-Z0-9]{8}\.generated\.js$/;
 const VALIDATORS = ["if-none-match", "if-modified-since"];
 
-function assetCacheControl(path) {
+const IMMUTABLE = "public, max-age=31536000, immutable";
+
+function assetCacheControl(path, status) {
   if (path === "/artifact-manifest.json") return "no-store";
-  if (HASHED_CHUNK.test(path)) return "public, max-age=31536000, immutable";
+  if (HASHED_CHUNK.test(path) && (status === 200 || status === 304)) return IMMUTABLE;
   return path.endsWith(".html") || path.endsWith(".js") || path.endsWith(".css") ? "no-cache" : "public, max-age=300";
 }
 
@@ -359,7 +361,7 @@ async function assetResponse(request, env, path, switches) {
     headers: forwarded,
   }));
   const headers = new Headers(response.headers);
-  headers.set("cache-control", assetCacheControl(path));
+  headers.set("cache-control", assetCacheControl(path, response.status));
   if (path === "/public-shell/sw.js") headers.set("service-worker-allowed", "/");
   let body = response.body;
   // The old offline Tour shell loads this module at startup but never caches it.
@@ -1373,9 +1375,10 @@ export async function handleDoctorcreRequest(request, env) {
 }
 
 // Open tabs read this through Resource Timing, so noticing a release costs no request.
+// An immutable chunk stays in browser caches across releases, so it must not name one.
 function stampVersion(response, env) {
   const version = env?.CF_VERSION_METADATA?.id;
-  if (!version) return response;
+  if (!version || response.headers.get('cache-control') === IMMUTABLE) return response;
   const stamped = new Response(response.body, response);
   stamped.headers.append('server-timing', `version;desc="${version}"`);
   return stamped;
