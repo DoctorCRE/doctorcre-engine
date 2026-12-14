@@ -1136,6 +1136,83 @@ class TypedMailTests(unittest.TestCase):
         self.assertEqual([path for _, path, _ in door.calls].count("/jobs/proposals"), 1)
         self.assertEqual(state["routing_review"][DRAFT], "stale_target")
 
+    def test_a_task_beside_an_automatic_filing_waits_for_that_deal_and_keys_on_it(self):
+        deals = owned(parties=[CLIENT])
+        stranger = email(sender={"address": "front@outside.test", "internal": False})
+        for mail in (email(), stranger):
+            with self.subTest(sender=mail["sender"]["address"]):
+                rows = writes(mail, deals, proposals=[STEP_ROW, FILE_ROW])
+                self.assertEqual([path for path, _ in rows], [ABOUT_PATH, "/jobs/proposals"])
+                task = rows[1][1]
+                self.assertEqual((task.get("deal_id"), task.get("party_id")), (DEAL, None))
+                self.assertEqual(task["idempotency_key"],
+                                 key("studio-mail-router-v2", CONFIG.owner, DRAFT, "next_step", REVISION, DEAL))
+        queue = "/jobs/router-queue?days=3&limit=200"
+        model = lambda *_: {"response": HUMAN, "proposals": [STEP_ROW, FILE_ROW]}
+        for filing in (Reply(200, {"about": [{"deal_id": DEAL}]}), Reply(409), Reply(503)):
+            with self.subTest(filing=filing):
+                mail = {**email(), "mailbox_user": CONFIG.owner}
+                door = Engine(**{queue: {"emails": [mail], "open_deals": list(deals.values())},
+                                 ABOUT_PATH: lambda _: filing, "/jobs/proposals": {}})
+                state = {}
+                self.assertEqual(route(CONFIG, state, lambda: None, door, model, NOW), not filing.retry)
+                tasks = [body for _, path, body in door.calls if path == "/jobs/proposals"]
+                self.assertEqual([task["deal_id"] for task in tasks], [DEAL] if filing.ok else [])
+                if filing.retry:
+                    mail["about"] = [{"deal_id": DEAL}]
+                    self.assertTrue(route(CONFIG, state, lambda: None, door, self.fail, NOW))
+                    tasks = [body for _, path, body in door.calls if path == "/jobs/proposals"]
+                    self.assertEqual([(task["deal_id"], task.get("party_id")) for task in tasks], [(DEAL, None)])
+
+    def test_a_party_task_needs_the_one_outside_party_and_no_filing_in_view(self):
+        self.assertEqual(kinds(self.posts(email(), [STEP_ROW])), ["next_step"])
+        crowded = email()
+        crowded["recipients"].append({"address": "guest@outside.test", "kind": "cc", "internal": False,
+                                      "party_id": STEP, "client_party_ids": []})
+        reviewed = {**email(), "filing_review": True}
+        for label, mail, rows in (("two outside parties", crowded, [STEP_ROW]),
+                                  ("filing under review", reviewed, [STEP_ROW]),
+                                  ("filing proposed", email(), [STEP_ROW, {**FILE_ROW, "confidence": .7}]),
+                                  ("new deal proposed", email(), [
+                                      STEP_ROW, {"kind": "possible_new_deal", "confidence": .9, "evidence": BODY}])):
+            with self.subTest(label=label):
+                self.assertNotIn("next_step", kinds(writes(mail, owned(), proposals=rows)))
+
+    def test_the_partners_own_sent_classification_is_needed_to_settle_from_sent_mail(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
+        settle = {"next_step_id": STEP, "resolution": "done", "evidence": STEP_TEXT, "confidence": 1}
+        sent = email(deal=DEAL, outgoing=True)
+        for response in ({"event": "automatic", "intent": None, "proof": {"quote": STEP_TEXT}},
+                         {"event": "unknown", "intent": None, "proof": None}):
+            with self.subTest(response=response["event"]):
+                self.assertEqual(writes(sent, owned(), steps, proposals=[], reconciliations=[settle],
+                                        response=response), [])
+        self.assertEqual(kinds(writes(sent, owned(), steps, proposals=[], reconciliations=[settle], response=SENT)),
+                         ["reconcile"])
+
+    def test_one_statement_earns_one_review_however_the_excerpt_was_trimmed(self):
+        trimmed = QUESTION.rstrip("?")
+        step = self.step(trimmed, "the suite number")
+        mail = email(deal=DEAL, body=QUESTION)
+        self.assertEqual(kinds(writes(mail, owned(), proposals=[REPLY_ROW, step])), ["reply-drafts"])
+        self.assertEqual(kinds(writes(mail, owned(), proposals=[step, REPLY_ROW])), ["next_step"])
+        self.assertEqual(kinds(writes(email(deal=DEAL), owned())), ["next_step", "reply-drafts"])
+
+    def test_malformed_classifier_output_is_unavailable_rather_than_a_crash(self):
+        mail = email(deal=DEAL)
+        with patch("studio.mail.router.subprocess.run") as call:
+            for response in ({"event": ["human"], "intent": "other", "proof": {"quote": STEP_TEXT}},
+                             {"event": "human", "intent": {"other": True}, "proof": {"quote": STEP_TEXT}},
+                             {"event": "human", "intent": "other", "proof": {"quote": STEP_TEXT, "start": 0}},
+                             {"event": "automatic", "intent": None, "proof": {"quote": 7}}):
+                with self.subTest(response=response):
+                    output = json.dumps({"response": response, "proposals": []})
+                    call.return_value = subprocess.CompletedProcess([], 0, f'{{"structured_output":{output}}}')
+                    with self.assertRaisesRegex(JobError, "router_model_unavailable"):
+                        classify("example-cli", "example-model", mail, [], [], TODAY)
+        listed = {**STEP_ROW, "duty": {**STEP_ROW["duty"], "act": ["request"]}}
+        self.assertEqual(writes(mail, owned(), proposals=[listed]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

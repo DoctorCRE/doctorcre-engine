@@ -182,11 +182,14 @@ def classify(binary, model, mail, deals, steps, today):
 
 
 def valid_response(response):
-    proof = response.get("proof") if isinstance(response, dict) else None
-    return (isinstance(response, dict) and set(response) == {"event", "intent", "proof"}
-            and response.get("intent") in RESPONSE_EVENTS.get(response.get("event"), ())
-            and (proof is None if response["event"] in {"unknown", "sent"}
-                 else isinstance(proof, dict) and isinstance(proof.get("quote"), str)))
+    if not isinstance(response, dict) or set(response) != {"event", "intent", "proof"}:
+        return False
+    event, intent, proof = response["event"], response["intent"], response["proof"]
+    if not isinstance(event, str) or not (intent is None or isinstance(intent, str)):
+        return False
+    return (intent in RESPONSE_EVENTS.get(event, ())
+            and (proof is None if event in {"unknown", "sent"}
+                 else isinstance(proof, dict) and set(proof) == {"quote"} and isinstance(proof["quote"], str)))
 
 
 def people(mail):
@@ -251,6 +254,12 @@ DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212
 
 def contact(mail):
     return next((p for p in people(mail) if p.get("party_id") and not p.get("internal")), {})
+
+
+def sole_party(mail):
+    """The one outside party on the email, or None when there are several."""
+    parties = {p["party_id"] for p in people(mail) if p.get("party_id") and not p.get("internal")}
+    return next(iter(parties)) if len(parties) == 1 else None
 
 
 def contact_parties(mail):
@@ -652,7 +661,7 @@ CHASED = {"inbound_promise", "sent_request"}
 def typed_duty(source, duty, evidence, direction, kind):
     """A request obligates To for the sender; a promise obligates the sender for To."""
     if (not isinstance(duty, dict) or duty.get("speaker") != "sender" or duty.get("polarity") != "affirmed"
-            or duty.get("condition") != "unconditional" or duty.get("act") not in {"request", "promise"}):
+            or duty.get("condition") != "unconditional" or duty.get("act") not in ("request", "promise")):
         return None
     act = duty["act"]
     obligor, beneficiary = ("to", "sender") if act == "request" else ("sender", "to")
@@ -674,23 +683,28 @@ def typed_duty(source, duty, evidence, direction, kind):
 def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherited=False, recheck=False):
     event, text, sender = mail["activity_id"], mail.get("body") or "", mail["sender"]
     outgoing = mail.get("outgoing")
-    deal, party = mail.get("deal_id"), contact(mail).get("party_id")
+    deal, party = mail.get("deal_id"), sole_party(mail)
     result_deal = deal
+    # A party task waits for any filing this email may still get.
+    filing_planned = filing_review(mail)
     partner_sent = outgoing and (sender.get("address") or "").casefold() != config.account
     source, direction = authored_source(mail), mail_direction(config, mail)
     response = typed_response(source, output.get("response"), direction)
     # Ungrounded inbound intent is unknown, so only a human reply or the partner's own Sent settles a step.
-    grounded = (outgoing and not partner_sent) or (response or {}).get("event") == "human"
+    classified = output.get("response") if isinstance(output.get("response"), dict) else {}
+    grounded = ((outgoing and not partner_sent and classified.get("event") == "sent")
+                or (response or {}).get("event") == "human")
     steps = relevant_steps(mail, open_deals, open_steps)
     settled = settlements(mail, steps, output.get("reconciliations", [])) if grounded else {}
-    statements = set()
+    statements = []
     for step, settlement in settled.items():
         yield f"/jobs/next-steps/{step}/reconcile", {
             "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
     # A kind Home refuses counts as already proposed.
     seen = home_refusals(config, mail, open_deals, open_steps, settled)
     # A requested filing must settle before the Engine can select reply guidance.
-    for item in sorted(output["proposals"], key=lambda row: row.get("kind") != "file_to_deal"):
+    for item in sorted(output["proposals"],
+                       key=lambda row: row.get("kind") not in ("file_to_deal", "possible_new_deal")):
         kind = item.get("kind")
         evidence, confidence = item.get("evidence"), item.get("confidence")
         filing_match = kind == "file_to_deal"
@@ -706,7 +720,9 @@ def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherite
         typed = None
         if kind in {"next_step", "reply_draft"}:
             duty = response and direction and typed_duty(source, item.get("duty"), evidence, direction, kind)
-            if not duty or evidence in statements:
+            span = duty and (duty["statement"]["start"], duty["statement"]["end"])
+            # One statement earns one review, however the excerpt was trimmed.
+            if not duty or any(span[0] < end and start < span[1] for start, end in statements):
                 continue
             typed = {"revision": source["revision"], "truncated": False, "response": response, "duty": duty}
         if (partner_sent and kind != "file_to_deal"
@@ -745,12 +761,13 @@ def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherite
             request["idempotency_key"] = key("engine", f"{config.owner}|{config.account}", "email-lead", address, ref)
         elif kind == "next_step":
             action = item.get("what")
-            if not (deal or party) or not isinstance(action, str) or not action.strip() or len(action) > 500:
+            target = result_deal or (not filing_planned and party)
+            if not target or not isinstance(action, str) or not action.strip() or len(action) > 500:
                 continue
-            record = {"deal_id": deal} if deal else {"party_id": party}
+            record = {"deal_id": result_deal} if result_deal else {"party_id": party}
             request = {**common, **record, "kind": kind, "what": action, "mail": typed,
                        "idempotency_key": key("studio-mail-router-v2", config.owner, event, kind, typed["revision"],
-                                              deal or party)}
+                                              target)}
         elif kind == "phase_move" and deal:
             request = {**common, "kind": kind, "deal_id": deal}
         elif (kind == "file_to_deal" and not deal and not mail.get("several_deals") and not mail.get("lead_source")
@@ -760,7 +777,10 @@ def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherite
             if (high_confidence and not filing_review(mail)
                     and not has_competing_open_deal(mail, open_deals, target_deal)):
                 result_deal = target_deal
+                filing_planned = True
                 seen.add(kind)
+                # The task follows the filing, so the filed deal's own refusals apply.
+                seen |= home_refusals(config, {**mail, "deal_id": result_deal}, open_deals, open_steps, settled)
                 yield f"/jobs/activities/{event}/about", {
                     "idempotency_key": key("studio-mail-router", event, kind, result_deal, config.owner),
                     "about": [{"deal_id": result_deal}]}
@@ -774,7 +794,9 @@ def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherite
             continue
         seen.add(kind)
         if typed:
-            statements.add(evidence)
+            statements.append(span)
+        if kind in ("file_to_deal", "possible_new_deal"):
+            filing_planned = True
         request.setdefault("idempotency_key", key("studio-mail-router", event, kind, request.get("deal_id", "")))
         yield endpoint, request
     yield from new_engagement_write(mail, event, partner_sent or outgoing or recheck, seen)
@@ -851,7 +873,7 @@ def still_applicable(path, request, config, mail, deals, steps, filing, plan, bi
         return path in bindings and plan.get("steps", {}).get(path) == bindings[path]
     if request.get("kind") == "next_step":
         return ("next_step" not in home_refusals(config, mail, deals, steps, {})
-                and (not request.get("party_id") or request["party_id"] == contact(mail).get("party_id")))
+                and (not request.get("party_id") or request["party_id"] == sole_party(mail)))
     if "/workflow/todos/" in path:
         return any(path == f"/jobs/deals/{deal}/workflow/todos/{t['todo_key']}/result"
                    and not t.get("partner_edited") and not t.get("skipped")
