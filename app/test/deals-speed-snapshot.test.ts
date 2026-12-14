@@ -53,13 +53,15 @@ type Gate = ReturnType<typeof createBoardSnapshotGate>;
 const saved = JSON.stringify(board);
 
 // Each case opens a board read, lets the named events happen around it, then lands it.
-function landRead(events: (gate: Gate, store: ReturnType<typeof memoryStore>, open: () => void) => void, preloaded = false) {
+function landRead(
+  events: (gate: Gate, store: ReturnType<typeof memoryStore>, open: () => void) => void,
+  preloaded = false,
+) {
   const gate = createBoardSnapshotGate();
   const store = memoryStore();
-  let keep: ((store: ReturnType<typeof memoryStore>, board: unknown) => void) | null = null;
-  events(gate, store, () => {
-    keep = gate.beginRead({ preloaded, store });
-  });
+  const opened: ReturnType<Gate["beginRead"]>[] = [];
+  events(gate, store, () => opened.push(gate.beginRead({ preloaded, store })));
+  const [keep] = opened;
   assert.ok(keep, "the read opened");
   keep(store, board);
   return store.text;
@@ -76,20 +78,59 @@ test("a board read that lands before a write is saved, and the write retires it"
 
 test("a board read that overlaps any part of a write is not saved", () => {
   const cases: [string, (gate: Gate, store: ReturnType<typeof memoryStore>, open: () => void) => void][] = [
-    ["opens before the write and lands during it", (gate, store, open) => { open(); gate.writeStarted(store); }],
-    ["opens before the write and lands after it", (gate, store, open) => { open(); gate.writeStarted(store); gate.writeFinished(); }],
-    ["opens during the write and lands after it", (gate, store, open) => { gate.writeStarted(store); open(); gate.writeFinished(); }],
-    ["opens and lands during the write", (gate, store, open) => { gate.writeStarted(store); open(); }],
+    [
+      "opens before the write and lands during it",
+      (gate, store, open) => {
+        open();
+        gate.writeStarted(store);
+      },
+    ],
+    [
+      "opens before the write and lands after it",
+      (gate, store, open) => {
+        open();
+        gate.writeStarted(store);
+        gate.writeFinished();
+      },
+    ],
+    [
+      "opens during the write and lands after it",
+      (gate, store, open) => {
+        gate.writeStarted(store);
+        open();
+        gate.writeFinished();
+      },
+    ],
+    [
+      "opens and lands during the write",
+      (gate, store, open) => {
+        gate.writeStarted(store);
+        open();
+      },
+    ],
   ];
   for (const [name, events] of cases) assert.equal(landRead(events), "", name);
 });
 
 test("a board read that opens after a write finished is saved", () => {
-  assert.equal(landRead((gate, store, open) => { gate.writeStarted(store); gate.writeFinished(); open(); }), saved);
+  assert.equal(
+    landRead((gate, store, open) => {
+      gate.writeStarted(store);
+      gate.writeFinished();
+      open();
+    }),
+    saved,
+  );
 });
 
 test("a board read that overlaps a live notice is not saved, and the notice retires the saved board", () => {
-  assert.equal(landRead((gate, store, open) => { open(); gate.invalidate(store); }), "");
+  assert.equal(
+    landRead((gate, store, open) => {
+      open();
+      gate.invalidate(store);
+    }),
+    "",
+  );
   const gate = createBoardSnapshotGate();
   const store = memoryStore(saved);
   gate.invalidate(store);
@@ -104,10 +145,32 @@ test("opening a board read retires the saved board until it lands", () => {
 });
 
 test("the page's first read predates every notice and write, so either one before it lands keeps it unsaved", () => {
-  assert.equal(landRead((_gate, _store, open) => open(), true), saved);
-  assert.equal(landRead((gate, store, open) => { gate.invalidate(store); open(); }, true), "");
-  assert.equal(landRead((gate, store, open) => { gate.writeStarted(store); gate.writeFinished(); open(); }, true), "");
-  assert.equal(landRead((gate, store, open) => { open(); gate.writeStarted(store); }, true), "");
+  assert.equal(
+    landRead((_gate, _store, open) => open(), true),
+    saved,
+  );
+  assert.equal(
+    landRead((gate, store, open) => {
+      gate.invalidate(store);
+      open();
+    }, true),
+    "",
+  );
+  assert.equal(
+    landRead((gate, store, open) => {
+      gate.writeStarted(store);
+      gate.writeFinished();
+      open();
+    }, true),
+    "",
+  );
+  assert.equal(
+    landRead((gate, store, open) => {
+      open();
+      gate.writeStarted(store);
+    }, true),
+    "",
+  );
 });
 
 test("an older read landing after a newer one neither overwrites nor erases the newer board", () => {
