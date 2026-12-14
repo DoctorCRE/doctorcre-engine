@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { isProcedural, mentionsDevelopment } from "./classify.ts";
+import { isCodeClause, isProcedural, mentionsDevelopment } from "./classify.ts";
 import type { RadarHttp, RadarSignal } from "./http.ts";
 
 // Agenda items run to two short levels (4, 4.1); deeper or longer numbers are building-code and statute sections.
@@ -29,12 +29,12 @@ export function agendaSignals({
 		const summary = details
 			.slice(0, next === -1 ? details.length : next)
 			.map((detail) => detail.trim())
-			.filter(Boolean)
+			.filter((detail) => detail && !isCodeClause(detail))
 			.join(" ");
 		if (!mentionsDevelopment(`${headline} ${summary}`)) return [];
 		const title =
 			summary && isProcedural(headline)
-				? `${line.trim()}: ${summary}`
+				? `${line.trim().replace(/:\s*$/, "")}: ${summary}`
 				: line.trim();
 		const match = location.exec(`${title} ${summary}`);
 		const locationText = match?.[1] ?? match?.[0];

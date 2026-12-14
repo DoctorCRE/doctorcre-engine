@@ -316,6 +316,8 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 			"New bowling and entertainment venue planned near Example High School",
 		restaurant: "New restaurant to open on Example Road",
 		grocery: "New grocery store to open on Example Road",
+		codeContext:
+			"Site plan for Example Road medical office under updated building code",
 	};
 	const thin = "Harbor Regional Hospital names new chief nursing officer";
 	const rss = [
@@ -332,6 +334,8 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 		development.grocery,
 		thin,
 		"Hospital opens registration for annual holiday toy drive",
+		"Hospital opens online registration for annual holiday toy drive",
+		"Hospital opens application period for summer volunteer program",
 		"Free baby supplies at Oakridge clinic this Saturday",
 		"Downtown holiday parade route announced",
 		"Harbor Regional Hospital volunteers host toy drive",
@@ -360,6 +364,7 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 		"Example Statutes on hospital licensure",
 		"FGI code for outpatient clinic finishes",
 		development.officialSitePlan,
+		development.codeContext,
 	]
 		.map((title, n) => `<a href="/documents/${n}">${title}</a>`)
 		.join("");
@@ -406,6 +411,10 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 			(relevance.get(title) ?? 0) > (relevance.get(thin) ?? 100),
 			`${title} outranks a personnel note`,
 		);
+	assert.equal(
+		relevance.get(development.codeContext),
+		relevance.get(development.officialSitePlan),
+	);
 	assert.deepEqual(
 		[
 			development.drivethru,

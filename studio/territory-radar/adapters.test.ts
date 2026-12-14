@@ -552,6 +552,10 @@ test("Agenda packets emit numbered development lines and stop at both run PDF li
 		"7. Consent Agenda",
 		"   Rezoning request for an Example Road medical office",
 		"8. Adjournment",
+		"9. Consent Agenda",
+		"449.2.2 Medical gas outlets per hospital patient room",
+		"10. Public Hearing:",
+		"    Site plan for an Example Road medical office",
 	].join("\n");
 	assert.deepEqual(
 		agendaSignals({ parent, text: codeBook })
@@ -563,6 +567,7 @@ test("Agenda packets emit numbered development lines and stop at both run PDF li
 			"5. Site plan for a drive-thru restaurant with revised parking requirements",
 			"6. Public Hearing: Site plan for a drive-thru restaurant on Example Road",
 			"7. Consent Agenda: Rezoning request for an Example Road medical office",
+			"10. Public Hearing: Site plan for an Example Road medical office",
 		],
 	);
 

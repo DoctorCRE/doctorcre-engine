@@ -47,6 +47,9 @@ const categories: readonly [RadarCategory, number, RegExp][] = [
 ];
 
 const announced = /\b(?:announced|announces|plans|planned|proposed|coming)\b/i;
+// Applications to volunteer, program, camp, job or grant notices are sign-ups, not development filings.
+const program =
+	"\\b(?:volunteers?|programs?|scholarships?|jobs?|camps?|grants?|internships?|events?|employment|fellowships?)\\b";
 const stages: readonly [RadarStage, RegExp][] = [
 	["withdrawn", /\b(?:withdrawn|withdraws|denied|denies)\b/i],
 	[
@@ -65,7 +68,10 @@ const stages: readonly [RadarStage, RegExp][] = [
 	],
 	[
 		"filed",
-		/\b(?:application|notice of receipt|filed|submitted|rezoning request|site plan|letter of intent)\b/i,
+		new RegExp(
+			`\\b(?:(?<!${program}\\s)application(?![^.!?;]*${program})|notice of receipt|filed|submitted|rezoning request|site plan|letter of intent)\\b`,
+			"i",
+		),
 	],
 	["land_sold", /\b(?:sold|sale closed|purchased|acquired)\b/i],
 	["announced", announced],
@@ -77,13 +83,23 @@ const event =
 const nearby =
 	/\b(?:school|students?|football|basketball|baseball|tournaments?|police|sheriff|crash|traffic)\b/i;
 const developmentAction =
-	/\b(?:expan\w*|construction|develop\w*|leases?|leased|permits?|acqui\w*|(?:opens|opened|opening|(?:to|will) open)\b(?!\s+(?:registration|enrollment|applications?|sign-?ups?)\b)|groundbreaking|rezon\w*|site plan|acres|square feet|sold|sale|purchased)\b/i;
+	/\b(?:expan\w*|construction|develop\w*|leases?|leased|permits?|acqui\w*|(?:opens|opened|opening|(?:to|will) open)\b(?!(?:\s+\w+){0,2}\s+(?:registration|enrollment|applications?|sign-?ups?)\b)|groundbreaking|rezon\w*|site plan|acres|square feet|sold|sale|purchased)\b/i;
 const proceduralWords =
 	/\b(?:agenda|minutes|packets?|meetings?|notices?|public|hearings?|regular|special|workshop|city|county|council|commission|board|committee|planning|zoning|call|to|order|roll|consent|adjournment|approval|of|the|and|january|february|march|april|may|june|july|august|september|october|november|december)\b|[^\p{L}]+/giu;
 const heading = /:\s*$|^\s*(?:section|article|chapter)\s+\d/i;
 // Building codes number clauses three levels deep (449.2.2) or past two digits (118.4); agenda items never do.
-const codeClause =
-	/^\s*(?:\d+\.\d+\.\d+|\d{3,}\.\d)|§|\b(?:(?:building|fgi) code|code of ordinances|statut\w*|sec\.\s*\d+-\d+)/i;
+const codeNumber = /^\s*(?:\d+\.\d+\.\d+|\d{3,}\.\d|§|sec\.\s*\d+-\d+)/i;
+const codeHeading = /\b(?:(?:building|fgi) code|code of ordinances|statut\w*)/i;
+const projectAction =
+	/\b(?:site plan|rezon\w*|permits?|expan\w*|groundbreaking|broke ground)\b/i;
+
+// A real project that only cites a code as context keeps its action word.
+export function isCodeClause(text: string) {
+	return (
+		codeNumber.test(text) ||
+		(codeHeading.test(text) && !projectAction.test(text))
+	);
+}
 
 export function mentionsDevelopment(text: string) {
 	return (
@@ -104,7 +120,7 @@ export function isDevelopmentSignal({
 	summary?: string;
 }) {
 	const text = `${title} ${summary}`;
-	if (codeClause.test(title) || heading.test(title) || isProcedural(text))
+	if (isCodeClause(title) || heading.test(title) || isProcedural(text))
 		return false;
 	if (
 		developmentAction.test(text) ||
