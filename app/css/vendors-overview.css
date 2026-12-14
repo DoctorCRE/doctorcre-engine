@@ -8,14 +8,15 @@ body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-
 .vendor-meetings h2 { margin: 0; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
 .vendor-meetings label.field { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: var(--space-3) var(--space-5) var(--space-3) 0; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
 .vendor-meetings label.field input { flex: 0 1 24rem; inline-size: auto; min-inline-size: 0; min-block-size: 28px; box-sizing: border-box; padding-inline: var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
-#vendor-meetings-results { grid-column: 1 / -1; align-self: stretch; display: flex; flex-direction: column; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; padding-block-end: var(--space-4); box-shadow: inset 0 1px 0 var(--line-1); }
+#vendor-meetings-results { grid-column: 1 / -1; align-self: stretch; display: flex; flex-direction: column; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; padding-block-end: var(--space-3); box-shadow: inset 0 1px 0 var(--line-1); }
 #vendor-meetings-results > * { flex: none; }
-#vendor-meetings-results > :is([role="status"], [role="alert"], p) { align-self: start; margin: var(--space-3) var(--space-5) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); }
+#vendor-meetings-results > :is([role="status"], [role="alert"], p) { align-self: start; margin: var(--space-2) var(--space-5) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 #vendor-meetings-results > [role="alert"] { color: var(--warn-ink); }
-.vendor-meetings-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-3) var(--space-5) 0; }
+.vendor-meetings-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-5) var(--space-2); }
+.vendor-meetings-actions .action { margin: 0; }
 #vendor-meetings-results > .action { align-self: start; margin: var(--space-2) var(--space-5); }
 .vendor-meetings-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.vendor-meetings-list > li { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-3) var(--space-5); }
+.vendor-meetings-list > li { display: grid; align-content: start; gap: var(--space-1); padding: 10px var(--space-5); }
 .vendor-meetings-list > li + li { box-shadow: inset 0 1px 0 var(--line-1); }
 .vendor-meetings-list > li > a { justify-self: start; color: var(--fg-1); font-weight: var(--font-weight-medium); text-decoration: none; }
 .vendor-meetings-list > li > a:hover { text-decoration: underline; }
