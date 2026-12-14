@@ -395,6 +395,7 @@ const accountMetric = (label, count, alert = false) =>
   el("div", { class: alert ? "is-alert" : null }, el("b", null, count), el("span", null, label));
 
 function engineAccountCard(item, attrs, name, owner, count, overdue) {
+  const parked = Number(item.parked_deals || 0);
   return [
     "\n      ", el(
       "button",
@@ -405,11 +406,11 @@ function engineAccountCard(item, attrs, name, owner, count, overdue) {
       ),
       "\n        ", el("div", { class: "account-metrics" },
         "\n          ",
-        accountMetric("Open deals", count),
+        accountMetric(count === 1 ? "Open deal" : "Open deals", count),
         "\n          ",
-        accountMetric("Deals late", overdue, overdue > 0),
+        accountMetric(overdue === 1 ? "Late deal" : "Late deals", overdue, overdue > 0),
         "\n          ",
-        accountMetric("Parked deals", Number(item.parked_deals || 0)),
+        accountMetric(parked === 1 ? "Parked deal" : "Parked deals", parked),
         "\n        ",
       ),
       "\n      ",
