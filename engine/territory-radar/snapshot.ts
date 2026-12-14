@@ -64,13 +64,23 @@ function makeStory(
 	states: PartnerStates,
 	inWindow: (at: string | null) => boolean,
 ): Story {
-	const [lead, ...others] = items.toSorted(
+	const [lead] = items.toSorted(
 		(a, b) =>
 			confidenceRank[a.confidence] - confidenceRank[b.confidence] ||
 			scoreOrder(a, b) ||
 			a.id.localeCompare(b.id),
 	);
 	if (!lead) throw new Error("Cannot compose an empty radar story");
+	return storyCard(lead, items, states, inWindow);
+}
+
+/** One report's card within its story: the report's own source, the story's latest move and corroboration. */
+function storyCard(
+	lead: SnapshotItem,
+	items: SnapshotItem[],
+	states: PartnerStates,
+	inWindow: (at: string | null) => boolean,
+): Story {
 	const moved = items
 		.filter(({ stage_changed_at }) => inWindow(stage_changed_at))
 		.toSorted(
@@ -93,7 +103,7 @@ function makeStory(
 			source_name: lead.source_name,
 			source_url: lead.source_url,
 			published_at: lead.published_at,
-			corroborations: others.length,
+			corroborations: items.length - 1,
 			my_state: states[lead.id] ?? null,
 		},
 		detected_at: items.reduce(
@@ -146,16 +156,23 @@ function weekStories({ week_of, items, states }: WeekItems) {
 	}
 	const stories = [...groups.values()].map((group) => ({
 		...makeStory(group, states, inWindow),
-		item_ids: group.map(({ id }) => id),
+		group,
 	}));
-	return { window, stories, itemCount, stageChanges };
+	return { window, stories, itemCount, stageChanges, inWindow };
 }
 
-/** The story card behind every signal of the week the partner has not dismissed. */
+/** Each signal of the week the partner has not dismissed, as its own card within its story. */
 function storyCards(week: WeekItems) {
+	const { stories, inWindow } = weekStories(week);
 	return new Map(
-		weekStories(week).stories.flatMap(({ card, item_ids }) =>
-			item_ids.map((id) => [id, card] as const),
+		stories.flatMap(({ group }) =>
+			group.map(
+				(item) =>
+					[
+						item.id,
+						storyCard(item, group, week.states, inWindow).card,
+					] as const,
+			),
 		),
 	);
 }
@@ -437,10 +454,7 @@ export async function saveEdition(
 			? await storeSnapshot(tx, week_of, at)
 			: undefined);
 	if (!row) return { error: "edition_closed" } as const;
-	const grounded = groundEdition(
-		edition,
-		new Set(row.payload.items?.map(({ id }) => id)),
-	);
+	const grounded = groundEdition(edition, row.payload.items ?? []);
 	if (!grounded) return { error: "ungrounded_edition" } as const;
 	await sql`
 		update territory_radar_snapshot

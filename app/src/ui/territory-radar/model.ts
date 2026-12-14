@@ -285,8 +285,15 @@ export function snapshotCards(snapshot: RadarSnapshotView): RadarCard[] {
   ].filter((card) => !seen.has(card.item_id) && Boolean(seen.add(card.item_id)));
 }
 
+const entryId = (entry: RadarItem | RadarCard) => ("id" in entry ? entry.id : entry.item_id);
+
 export function hasRadarItem(entry: RadarItem | RadarCard, id: string) {
-  return ("id" in entry ? entry.id : entry.item_id) === id || entry.source_item_ids?.includes(id) === true;
+  return entryId(entry) === id || entry.source_item_ids?.includes(id) === true;
+}
+
+/** A signal's own entry, else the story entry that groups it. */
+function findEntry<Entry extends RadarItem | RadarCard>(entries: readonly Entry[], id: string) {
+  return entries.find((entry) => entryId(entry) === id) ?? entries.find((entry) => hasRadarItem(entry, id));
 }
 
 /** The fullest record of one signal across the loaded reads; a feed row carries location and dates a card omits. */
@@ -296,8 +303,10 @@ export function findSignal(
   feed: RadarFeed | null,
   view: "snapshot" | "all" = "all",
 ): RadarSignal | null {
-  const item = feed?.items.find((entry) => hasRadarItem(entry, id));
-  const card = snapshot ? snapshotCards(snapshot).find((entry) => hasRadarItem(entry, id)) : undefined;
+  const card = snapshot ? findEntry(snapshotCards(snapshot), id) : undefined;
+  const items = feed?.items ?? [];
+  // A story row in the feed describes another report; a card of the cited report itself is closer.
+  const item = card?.item_id === id ? items.find((entry) => entry.id === id) : findEntry(items, id);
   if (item) {
     const { live_matches, ...signal } = signalFromItem(item);
     const matches = view === "snapshot" && card ? card.live_matches : live_matches;

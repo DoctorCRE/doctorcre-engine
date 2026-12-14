@@ -12,8 +12,11 @@ import {
 	RADAR_RUMOR_LIMIT,
 	RADAR_SOURCES_VERSION,
 	RADAR_STAGE_LABELS,
+	type RadarCategory,
+	type RadarCorridor,
 	type RadarEdition,
 	type RadarEditionInput,
+	type RadarItem,
 	type RadarSignalTier,
 } from "./territory-radar-wire.ts";
 
@@ -245,33 +248,61 @@ export const radarEditionInputSchema = z.strictObject({
 	),
 }) satisfies z.ZodType<RadarEditionInput>;
 
-/** Keeps only citations of the week's signals; null when every story the edition wrote cited none of them. */
+export type RadarEditionSignal = Pick<
+	RadarItem,
+	"id" | "corridor" | "category" | "confidence"
+>;
+
+/**
+ * Keeps each story's citations of the week's signals that share its corridor and kind (a mixed-use signal
+ * fits any kind); rumors support only the Rumor Mill. Null when a week with signals is left without a story,
+ * or when every story the edition wrote cited none of them.
+ */
 export function groundEdition(
 	edition: RadarEdition,
-	known: ReadonlySet<string>,
+	signals: readonly RadarEditionSignal[],
 ): { edition: RadarEdition; dropped: number } | null {
+	const known = new Map(signals.map((signal) => [signal.id, signal]));
 	let dropped = 0;
-	const ground = <Story extends { item_ids: string[] }>(stories: Story[]) =>
+	const ground = <
+		Story extends {
+			item_ids: string[];
+			corridor: RadarCorridor;
+			category?: RadarCategory;
+		},
+	>(
+		stories: Story[],
+		section: "news" | "rumor",
+	) =>
 		stories.flatMap((story) => {
 			const cited = [...new Set(story.item_ids)];
-			const item_ids = cited.filter((id) => known.has(id));
+			const item_ids = cited.filter((id) => {
+				const signal = known.get(id);
+				return (
+					signal?.corridor === story.corridor &&
+					(section === "rumor" || signal.confidence !== "rumor") &&
+					(!story.category ||
+						signal.category === story.category ||
+						signal.category === "mixed_use")
+				);
+			});
 			dropped += cited.length - item_ids.length;
 			return item_ids.length ? [{ ...story, item_ids }] : [];
 		});
 	const grounded = {
 		...edition,
 		lead_story:
-			ground(edition.lead_story ? [edition.lead_story] : [])[0] ?? null,
-		briefs: ground(edition.briefs),
-		corridor_dispatches: ground(edition.corridor_dispatches),
-		rumor_mill: ground(edition.rumor_mill),
+			ground(edition.lead_story ? [edition.lead_story] : [], "news")[0] ?? null,
+		briefs: ground(edition.briefs, "news"),
+		corridor_dispatches: ground(edition.corridor_dispatches, "news"),
+		rumor_mill: ground(edition.rumor_mill, "rumor"),
 	};
 	const stories = (entry: RadarEdition) =>
 		Number(entry.lead_story !== null) +
 		entry.briefs.length +
 		entry.corridor_dispatches.length +
 		entry.rumor_mill.length;
-	return stories(edition) > 0 && stories(grounded) === 0
+	return stories(grounded) === 0 && (known.size > 0 || stories(edition) > 0)
 		? null
 		: { edition: grounded, dropped };
 }

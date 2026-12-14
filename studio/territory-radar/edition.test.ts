@@ -9,6 +9,7 @@ import { runEdition } from "./runtime.ts";
 
 const hospital = "00000000-0000-4000-8000-00000000a001";
 const drive = "00000000-0000-4000-8000-00000000a002";
+const bowling = "00000000-0000-4000-8000-00000000a003";
 const invented = "00000000-0000-4000-8000-00000000dead";
 const now = new Date("2027-01-04T02:50:00Z");
 
@@ -129,6 +130,54 @@ test("a failed, malformed or invented answer leaves the plain paper in place", a
 		assert.deepEqual(await composeEdition({ input, now, editor }), {
 			reason,
 		});
+});
+
+test("a misattributed or story-less answer on a week with signals leaves the plain paper in place", async () => {
+	const withRumor: RadarEditionInput = {
+		...input,
+		items: [
+			...input.items,
+			item(bowling, {
+				title: "Bayside Bowling & Lanes rumored",
+				category: "retail",
+				confidence: "rumor",
+				stage: "rumored",
+			}),
+		],
+	};
+	const noteOnly = {
+		editors_note: "Harbor Regional Hospital won approval this week.",
+		lead_story: null,
+		briefs: [],
+		corridor_dispatches: [],
+		rumor_mill: [],
+	};
+	for (const answered of [
+		{ ...noteOnly, lead_story: story([bowling]) },
+		{ ...noteOnly, briefs: [story([drive])] },
+		noteOnly,
+	])
+		assert.deepEqual(
+			await composeEdition({
+				input: withRumor,
+				now,
+				editor: async () => answered,
+			}),
+			{ reason: "ungrounded" },
+		);
+	const quiet = await composeEdition({
+		input: { ...input, items: [] },
+		now,
+		editor: async () => ({
+			...noteOnly,
+			editors_note: "A quiet week on the public record.",
+		}),
+	});
+	assert.ok("edition" in quiet);
+	assert.equal(
+		quiet.edition.editors_note,
+		"A quiet week on the public record.",
+	);
 });
 
 const env = {

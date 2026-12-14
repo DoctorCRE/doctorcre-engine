@@ -543,7 +543,12 @@ test("Agenda hygiene drops code clauses and empty headings and keeps venues and 
 		["2. Retail Business and Services:", "A new outparcel.", false],
 		["449.2.2 The Hospital Code", "Two exits.", true],
 		["1204.3 Medical occupancy", undefined, true],
+		["4. 449.2.2 Hospital occupancy separation", undefined, true],
+		["6. Sec. 54-12 Retail parking standards", undefined, true],
+		["B) § 12-3 Clinic zoning text", undefined, true],
 		["Harbor Regional Hospital expansion", undefined, false],
+		["4. Harbor Regional Hospital expansion", undefined, false],
+		["12. 2027 Sunshine Drive-Thru Coffee site plan", undefined, false],
 	] as const)
 		assert.equal(structuralNoise({ title, summary }), noise, title);
 	const source = {

@@ -78,53 +78,140 @@ test("an edition opens for the coming Monday only from 36 hours before its cutof
 		assert.equal(radarOpenEditionWeek({ at: new Date(at) }), expected, at);
 });
 
+const signals = [
+	{
+		id: "a",
+		corridor: "pensacola",
+		category: "medical",
+		confidence: "official",
+	},
+	{ id: "b", corridor: "bay", category: "retail", confidence: "rumor" },
+	{
+		id: "c",
+		corridor: "pensacola",
+		category: "mixed_use",
+		confidence: "reported",
+	},
+	{
+		id: "d",
+		corridor: "pensacola",
+		category: "restaurant",
+		confidence: "official",
+	},
+] as const;
+
+const lanes = {
+	headline: "Bayside Bowling & Lanes eyes a pad",
+	corridor: "bay",
+	writeup: "Talk of lanes.",
+	item_ids: ["b"],
+} as const;
+
 test("grounding drops citations the week never stored and refuses a wholly invented edition", () => {
-	const known = new Set(["a", "b"]);
 	assert.deepEqual(
 		groundEdition(
 			edition({
 				lead_story: story(["a", "made-up", "a"]),
 				briefs: [story(["made-up"])],
-				rumor_mill: [
-					{
-						headline: "Bayside Bowling & Lanes eyes a pad",
-						corridor: "bay",
-						writeup: "Talk of lanes.",
-						item_ids: ["b"],
-					},
-				],
+				rumor_mill: [{ ...lanes, item_ids: [...lanes.item_ids] }],
 			}),
-			known,
+			signals,
 		),
 		{
 			edition: edition({
 				lead_story: story(["a"]),
-				rumor_mill: [
-					{
-						headline: "Bayside Bowling & Lanes eyes a pad",
-						corridor: "bay",
-						writeup: "Talk of lanes.",
-						item_ids: ["b"],
-					},
-				],
+				rumor_mill: [{ ...lanes, item_ids: [...lanes.item_ids] }],
 			}),
 			dropped: 2,
 		},
 	);
 	assert.equal(
-		groundEdition(edition({ lead_story: story(["invented"]) }), known),
+		groundEdition(edition({ lead_story: story(["invented"]) }), signals),
 		null,
 	);
-	assert.deepEqual(groundEdition(edition(), known), {
-		edition: edition(),
-		dropped: 0,
-	});
 	assert.equal(
 		radarEditionSchema.safeParse(
 			edition({ editors_note: "Your favorite brokerage newsletter." }),
 		).success,
 		false,
 	);
+});
+
+test("a story stands only on cited records of its own corridor and kind, and rumors only in the Rumor Mill", () => {
+	assert.equal(
+		groundEdition(edition({ lead_story: story(["b"]) }), signals),
+		null,
+	);
+	assert.equal(
+		groundEdition(
+			edition({
+				lead_story: { ...story(["b"]), corridor: "bay", category: "retail" },
+			}),
+			signals,
+		),
+		null,
+	);
+	assert.equal(
+		groundEdition(
+			edition({
+				corridor_dispatches: [
+					{
+						corridor: "bay",
+						headline: "Lanes",
+						writeup: "Lanes.",
+						item_ids: ["b"],
+					},
+				],
+			}),
+			signals,
+		),
+		null,
+	);
+	assert.deepEqual(
+		groundEdition(
+			edition({
+				lead_story: story(["b", "a", "d", "c"]),
+				briefs: [{ ...story(["d"]), corridor: "bay", category: "restaurant" }],
+				corridor_dispatches: [
+					{
+						corridor: "pensacola",
+						headline: "Around town",
+						writeup: "Busy.",
+						item_ids: ["d", "b"],
+					},
+				],
+				rumor_mill: [
+					{ ...lanes, item_ids: ["b"] },
+					{ ...lanes, corridor: "pensacola", item_ids: ["b"] },
+				],
+			}),
+			signals,
+		),
+		{
+			edition: edition({
+				lead_story: story(["a", "c"]),
+				corridor_dispatches: [
+					{
+						corridor: "pensacola",
+						headline: "Around town",
+						writeup: "Busy.",
+						item_ids: ["d"],
+					},
+				],
+				rumor_mill: [{ ...lanes, item_ids: ["b"] }],
+			}),
+			dropped: 5,
+		},
+	);
+});
+
+test("a week with signals needs a grounded story, and only a quiet week prints a note alone", () => {
+	assert.equal(groundEdition(edition(), signals), null);
+	assert.deepEqual(groundEdition(edition(), []), {
+		edition: edition(),
+		dropped: 0,
+	});
+	assert.equal(groundEdition(edition({ lead_story: story(["a"]) }), []), null);
 });
 
 test("the fallback paper cleans filing numbering and explains why each story matters", () => {
@@ -283,6 +370,12 @@ test("the editor posts a grounded edition each partner reads with live sources a
 						stage: "rumored",
 						summary: "Talk of lanes.",
 					}),
+					signal("d", {
+						story_key: "a".repeat(64),
+						title: "Permit issued for the Harbor Regional tower",
+						relevance: 70,
+						source_url: "https://records.example.test/4",
+					}),
 				],
 			},
 			"c".repeat(64),
@@ -300,10 +393,11 @@ test("the editor posts a grounded edition each partner reads with live sources a
 	const ids = Object.fromEntries(
 		(input?.items ?? []).map(({ id, title }) => [title.split(" ")[0], id]),
 	);
-	assert.equal(Object.keys(ids).length, 3);
+	assert.equal(Object.keys(ids).length, 4);
 	const hospital = ids.Harbor ?? "";
 	const drive = ids.Sunshine ?? "";
 	const bowling = ids.Bayside ?? "";
+	const permit = ids.Permit ?? "";
 
 	const binding = { connectionString: fresh.connectionString };
 	const env = { DATABASE: binding, DATABASE_WRITER: binding };
@@ -322,7 +416,11 @@ test("the editor posts a grounded edition each partner reads with live sources a
 		);
 	const posted = edition({
 		lead_story: story([hospital, "00000000-0000-4000-8000-00000000dead"]),
-		briefs: [story(["00000000-0000-4000-8000-00000000beef"])],
+		briefs: [
+			story(["00000000-0000-4000-8000-00000000beef"]),
+			story([permit]),
+			story([permit, hospital]),
+		],
 		corridor_dispatches: [
 			{
 				corridor: "pensacola",
@@ -382,6 +480,26 @@ test("the editor posts a grounded edition each partner reads with live sources a
 			422,
 			"ungrounded_edition",
 		],
+		[
+			{
+				schema_version: RADAR_EDITION_VERSION,
+				week_of: "2027-01-04",
+				edition: edition({ lead_story: story([bowling]) }),
+			},
+			422,
+			"ungrounded_edition",
+		],
+		[
+			{
+				schema_version: RADAR_EDITION_VERSION,
+				week_of: "2027-01-04",
+				edition: edition({
+					editors_note: "Harbor Regional Hospital won approval this week.",
+				}),
+			},
+			422,
+			"ungrounded_edition",
+		],
 	] as const) {
 		const response = await post(body);
 		assert.equal(response.status, status);
@@ -403,11 +521,30 @@ test("the editor posts a grounded edition each partner reads with live sources a
 		"select payload -> 'edition' as edition from territory_radar_snapshot where week_of = '2027-01-04'",
 	);
 	assert.deepEqual(stored?.edition.lead_story?.item_ids, [hospital]);
-	assert.deepEqual(stored?.edition.briefs, []);
+	assert.deepEqual(
+		stored?.edition.briefs.map(({ item_ids }) => item_ids),
+		[[permit], [permit, hospital]],
+	);
 
 	const editorial = await read("example_a");
 	assert.equal(editorial.composed_by, "editorial");
 	assert.equal(editorial.lead_story?.headline, posted.lead_story?.headline);
+	assert.deepEqual(
+		editorial.briefs.map(({ sources }) =>
+			sources.map(({ item_id, source_url, my_state }) => [
+				item_id,
+				source_url,
+				my_state,
+			]),
+		),
+		[
+			[[permit, "https://records.example.test/4", null]],
+			[
+				[permit, "https://records.example.test/4", null],
+				[hospital, "https://records.example.test/1", null],
+			],
+		],
+	);
 	assert.deepEqual(
 		editorial.lead_story?.sources[0]?.live_matches?.targets.map(
 			({ name }) => name,
@@ -429,7 +566,9 @@ test("the editor posts a grounded edition each partner reads with live sources a
 		env,
 	);
 	assert.equal(dismiss.status, 200);
-	assert.equal((await read("example_a")).lead_story, null);
+	const dismissed = await read("example_a");
+	assert.equal(dismissed.lead_story, null);
+	assert.deepEqual(dismissed.briefs, []);
 	assert.equal(
 		(await read("example_b")).lead_story?.sources[0]?.item_id,
 		hospital,
