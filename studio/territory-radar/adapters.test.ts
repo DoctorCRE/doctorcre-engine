@@ -13,6 +13,7 @@ import { nwfwmdSignals, readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource, rssSignals } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
 import { agendaSignals, createAgendaReader, pdfToText } from "./agenda-text.ts";
+import { isDevelopmentSignal } from "./classify.ts";
 import arcgis from "./fixtures/arcgis-erp.json" with { type: "json" };
 import civicEvents from "./fixtures/civicclerk-events.json" with {
 	type: "json",
@@ -543,10 +544,26 @@ test("Agenda packets emit numbered development lines and stop at both run PDF li
 		"118.4  Medical gas outlets per patient room",
 		"12.  Each medical suite shall meet the Example Building Code.",
 		"4.1  Rezoning request for Harbor Retail pad site",
+		"4.2 Rezoning request for an Example Road retail site",
+		"12.5 acres of the retail site stay as open space",
+		"5. Site plan for a drive-thru restaurant with revised parking requirements",
+		"6. Public Hearing",
+		"   Site plan for a drive-thru restaurant on Example Road",
+		"7. Consent Agenda",
+		"   Rezoning request for an Example Road medical office",
+		"8. Adjournment",
 	].join("\n");
 	assert.deepEqual(
-		agendaSignals({ parent, text: codeBook }).map(({ title }) => title),
-		["4.1  Rezoning request for Harbor Retail pad site"],
+		agendaSignals({ parent, text: codeBook })
+			.filter(isDevelopmentSignal)
+			.map(({ title }) => title),
+		[
+			"4.1  Rezoning request for Harbor Retail pad site",
+			"4.2 Rezoning request for an Example Road retail site",
+			"5. Site plan for a drive-thru restaurant with revised parking requirements",
+			"6. Public Hearing: Site plan for a drive-thru restaurant on Example Road",
+			"7. Consent Agenda: Rezoning request for an Example Road medical office",
+		],
 	);
 
 	const extractorCalls: unknown[] = [];

@@ -310,6 +310,12 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 		officialSitePlan: "Example Medical Office Building site plan",
 		emergency: "Free-standing emergency department planned off Example Road",
 		school: "Medical school building approved on Example campus",
+		drivethru:
+			"New coffee drive-thru proposed on Example Road, traffic concerns raised",
+		bowling:
+			"New bowling and entertainment venue planned near Example High School",
+		restaurant: "New restaurant to open on Example Road",
+		grocery: "New grocery store to open on Example Road",
 	};
 	const thin = "Harbor Regional Hospital names new chief nursing officer";
 	const rss = [
@@ -320,7 +326,12 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 		development.tower,
 		development.emergency,
 		development.school,
+		development.drivethru,
+		development.bowling,
+		development.restaurant,
+		development.grocery,
 		thin,
+		"Hospital opens registration for annual holiday toy drive",
 		"Free baby supplies at Oakridge clinic this Saturday",
 		"Downtown holiday parade route announced",
 		"Harbor Regional Hospital volunteers host toy drive",
@@ -340,6 +351,14 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 		"Regular Meeting Agenda - January 6, 2027",
 		"2. Retail Business and Services:",
 		"Section 4. Medical Uses",
+		"449.2.2 The Guidelines for hospital design apply under the Example Building Code",
+		"Sec. 12-40 Medical office parking",
+		"Medical office parking in the Code of Ordinances",
+		"15.2.2 Finishes in the medical clinic",
+		"118.4 Medical gas outlets per patient room",
+		"§ 4-12 Clinic signage",
+		"Example Statutes on hospital licensure",
+		"FGI code for outpatient clinic finishes",
 		development.officialSitePlan,
 	]
 		.map((title, n) => `<a href="/documents/${n}">${title}</a>`)
@@ -387,6 +406,15 @@ test("weekly run drops procedural headings and community blurbs and ranks develo
 			(relevance.get(title) ?? 0) > (relevance.get(thin) ?? 100),
 			`${title} outranks a personnel note`,
 		);
+	assert.deepEqual(
+		[
+			development.drivethru,
+			development.bowling,
+			development.restaurant,
+			development.grocery,
+		].map((title) => relevance.get(title)),
+		[25, 30, 25, 30],
+	);
 });
 
 test("official records keep their category weight without an action word", async () => {
@@ -411,6 +439,23 @@ test("official records keep their category weight without an action word", async
 			summary: "",
 		}).relevance,
 		35,
+	);
+	assert.deepEqual(
+		[
+			"Bowling alley planned",
+			"Family entertainment center planned",
+			"Movie theater planned",
+			"Pickleball complex planned",
+			"Taproom planned",
+		].map(
+			(title) =>
+				classifySignal({
+					source: { ...official, default_confidence: "reported" },
+					title,
+					summary: "",
+				}).category,
+		),
+		["retail", "retail", "retail", "retail", "restaurant"],
 	);
 });
 

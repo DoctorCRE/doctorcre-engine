@@ -3,12 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { mentionsDevelopment } from "./classify.ts";
+import { isProcedural, mentionsDevelopment } from "./classify.ts";
 import type { RadarHttp, RadarSignal } from "./http.ts";
 
 // Agenda items run to two short levels (4, 4.1); deeper or longer numbers are building-code and statute sections.
-const numbered = /^\s*(\d{1,2}(?:\.\d{1,2})?)(?:[.)]\s+|\s{2,})(\S.*)/;
-const regulation = /\b(?:codes?|guidelines|requirements|shall|statutes?)\b|§/i;
+const numbered =
+	/^\s*(\d{1,2}(?:\.\d{1,2})?)(?:[.)]\s+|\s{2,}|(?<=\.\d{1,2})\s(?=\p{Lu}))(\S.*)/u;
 const location =
 	/\b\d{1,6}\s+(?:[\p{L}\d.'’-]+\s+){1,8}?(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|highway|hwy|lane|ln|parkway|pkwy|court|ct|way|circle|cir|place|pl|terrace|ter|trail|trl)\b|\bparcel(?:\s+(?:id|number|no\.?))?\s*[:#]?\s*(\d[\d.-]*\d)\b/iu;
 
@@ -23,13 +23,7 @@ export function agendaSignals({
 	return lines.flatMap((line, index) => {
 		const entry = numbered.exec(line);
 		const headline = entry?.[2];
-		if (
-			!entry ||
-			!headline ||
-			regulation.test(headline) ||
-			!mentionsDevelopment(headline)
-		)
-			return [];
+		if (!entry || !headline) return [];
 		const details = lines.slice(index + 1, index + 3);
 		const next = details.findIndex((detail) => numbered.test(detail));
 		const summary = details
@@ -37,7 +31,11 @@ export function agendaSignals({
 			.map((detail) => detail.trim())
 			.filter(Boolean)
 			.join(" ");
-		const title = line.trim();
+		if (!mentionsDevelopment(`${headline} ${summary}`)) return [];
+		const title =
+			summary && isProcedural(headline)
+				? `${line.trim()}: ${summary}`
+				: line.trim();
 		const match = location.exec(`${title} ${summary}`);
 		const locationText = match?.[1] ?? match?.[0];
 		const { pdf: _pdf, ...origin } = parent;

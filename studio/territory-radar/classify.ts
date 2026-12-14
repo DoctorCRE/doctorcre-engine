@@ -15,12 +15,12 @@ const categories: readonly [RadarCategory, number, RegExp][] = [
 	[
 		"restaurant",
 		10,
-		/\b(?:restaurant|drive-(?:thru|through)|coffee|cafe|eatery)\b/i,
+		/\b(?:restaurant|drive-(?:thru|through)|coffee|cafe|eatery|brewery|breweries|taproom)\b/i,
 	],
 	[
 		"retail",
 		15,
-		/\b(?:retail|shopping center|store|grocery|outparcels?|pad site|convenience)\b/i,
+		/\b(?:retail|shopping center|store|grocery|outparcels?|pad site|convenience|bowling|entertainment (?:venue|center|complex)|movie theaters?|cinemas?|pickleball|amusement)\b/i,
 	],
 	["hospitality", 5, /\b(?:hotel|motel|resort|inn|short-term rental)\b/i],
 	[
@@ -46,6 +46,7 @@ const categories: readonly [RadarCategory, number, RegExp][] = [
 	],
 ];
 
+const announced = /\b(?:announced|announces|plans|planned|proposed|coming)\b/i;
 const stages: readonly [RadarStage, RegExp][] = [
 	["withdrawn", /\b(?:withdrawn|withdraws|denied|denies)\b/i],
 	[
@@ -67,22 +68,32 @@ const stages: readonly [RadarStage, RegExp][] = [
 		/\b(?:application|notice of receipt|filed|submitted|rezoning request|site plan|letter of intent)\b/i,
 	],
 	["land_sold", /\b(?:sold|sale closed|purchased|acquired)\b/i],
-	["announced", /\b(?:announced|announces|plans|planned|proposed|coming)\b/i],
+	["announced", announced],
 ];
 
-const community =
-	/\b(?:parades?|festivals?|(?:toy|food|coat|blood|supply) drives?|charity|fundraisers?|donat\w*|giveaways?|free(?![- ]?standing)|volunteers?|holiday|christmas|santa|school|students?|football|basketball|baseball|tournaments?|police|sheriff|crash|traffic)\b/i;
+// Event words name what a notice is about, while nearby words often only place or qualify a project.
+const event =
+	/\b(?:parades?|festivals?|(?:toy|food|coat|blood|supply) drives?|charity|fundraisers?|donat\w*|giveaways?|free(?![- ]?standing)|volunteers?|holiday|christmas|santa|registration|enrollment)\b/i;
+const nearby =
+	/\b(?:school|students?|football|basketball|baseball|tournaments?|police|sheriff|crash|traffic)\b/i;
 const developmentAction =
-	/\b(?:expan\w*|construction|develop\w*|leases?|leased|permits?|acqui\w*|opens|opening|groundbreaking|rezon\w*|site plan|acres|square feet|sold|sale|purchased)\b/i;
+	/\b(?:expan\w*|construction|develop\w*|leases?|leased|permits?|acqui\w*|(?:opens|opened|opening|(?:to|will) open)\b(?!\s+(?:registration|enrollment|applications?|sign-?ups?)\b)|groundbreaking|rezon\w*|site plan|acres|square feet|sold|sale|purchased)\b/i;
 const proceduralWords =
 	/\b(?:agenda|minutes|packets?|meetings?|notices?|public|hearings?|regular|special|workshop|city|county|council|commission|board|committee|planning|zoning|call|to|order|roll|consent|adjournment|approval|of|the|and|january|february|march|april|may|june|july|august|september|october|november|december)\b|[^\p{L}]+/giu;
 const heading = /:\s*$|^\s*(?:section|article|chapter)\s+\d/i;
+// Building codes number clauses three levels deep (449.2.2) or past two digits (118.4); agenda items never do.
+const codeClause =
+	/^\s*(?:\d+\.\d+\.\d+|\d{3,}\.\d)|§|\b(?:(?:building|fgi) code|code of ordinances|statut\w*|sec\.\s*\d+-\d+)/i;
 
 export function mentionsDevelopment(text: string) {
 	return (
 		categories.some(([, , pattern]) => pattern.test(text)) ||
 		stages.some(([, pattern]) => pattern.test(text))
 	);
+}
+
+export function isProcedural(text: string) {
+	return text.replace(proceduralWords, "") === "";
 }
 
 export function isDevelopmentSignal({
@@ -92,15 +103,21 @@ export function isDevelopmentSignal({
 	title: string;
 	summary?: string;
 }) {
-	if (heading.test(title) || title.replace(proceduralWords, "") === "")
-		return false;
 	const text = `${title} ${summary}`;
-	return (
-		!community.test(text) ||
+	if (codeClause.test(title) || heading.test(title) || isProcedural(text))
+		return false;
+	if (
 		developmentAction.test(text) ||
 		stages.some(
 			([stage, pattern]) => stage !== "announced" && pattern.test(text),
 		)
+	)
+		return true;
+	if (event.test(text)) return false;
+	return (
+		!nearby.test(text) ||
+		(announced.test(text) &&
+			categories.some(([, , pattern]) => pattern.test(text)))
 	);
 }
 
