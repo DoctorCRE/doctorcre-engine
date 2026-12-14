@@ -194,7 +194,8 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-preview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .marketing-preview-actions > .v2-btn--quiet:first-child { margin-inline-start: -10px; }
 .marketing-preview-actions > .v2-btn--secondary { box-shadow: inset 0 0 0 1px var(--card-edge); }
-.marketing-preview-actions > .v2-btn--secondary:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.marketing-preview-actions > .v2-btn--secondary:is(:hover, [data-preview-state="hover"]):not(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
+.marketing-preview-actions > .v2-btn--secondary:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
 .marketing-caption { white-space: pre-wrap; }
 .marketing-caption-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-2); }
 .marketing-caption-label output { color: var(--fg-3); font-size: var(--font-size-small); }
@@ -237,7 +238,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   place-items: center;
   flex: none;
   inline-size: 48px;
-  block-size: 38px;
+  block-size: max(38px, var(--touch));
   padding: 0;
   overflow: hidden;
   border: 0;
@@ -267,7 +268,8 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-compare-notes { display: grid; gap: var(--space-1); }
 .marketing-detail .v2-pane-actions .v2-btn--primary { order: -1; }
 .marketing-detail .v2-pane-actions .v2-btn:not(.v2-btn--primary) { box-shadow: inset 0 0 0 1px var(--card-edge); }
-.marketing-detail .v2-pane-actions .v2-btn:not(.v2-btn--primary):hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.marketing-detail .v2-pane-actions .v2-btn:not(.v2-btn--primary):is(:hover, [data-preview-state="hover"]):not(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
+.marketing-detail .v2-pane-actions .v2-btn:not(.v2-btn--primary):is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
 
 @media (min-width: 1024px) {
   /* Three whole lines end in an ellipsis; Show more opens the rest. Feed's own fold is never clamped. */
@@ -522,6 +524,8 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
     display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; order: 1; gap: var(--space-1);
   }
   #appToolsSlot .marketing-strip > .v2-btn--quiet:not(.marketing-warning, [aria-pressed]) { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); }
+  #appToolsSlot .marketing-strip > .v2-btn--quiet:not(.marketing-warning, [aria-pressed]):is(:hover, [data-preview-state="hover"]):not(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
+  #appToolsSlot .marketing-strip > .v2-btn--quiet:not(.marketing-warning, [aria-pressed]):is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
   #appToolsSlot .marketing-band > .marketing-strip:empty { display: none; }
   #appToolsSlot .marketing-strip > .marketing-warning { padding: 0; order: 1; flex: none; margin-inline-start: auto; justify-content: center; }
   #appToolsSlot .marketing-strip > .marketing-warning > .v2-tag { min-block-size: 44px; padding-inline: 6px; font-size: var(--font-size-small); line-height: var(--line-height-small); }

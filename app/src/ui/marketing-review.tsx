@@ -933,7 +933,9 @@ export function Review({
         <dl className="v2-pane-facts marketing-facts">
           <dt>{post.status === "published" ? "Posted" : "Posts"}</dt>
           <dd>
-            {centralDay(post.scheduled_at)} at {centralTime(post.scheduled_at)} Central
+            {centralDay(post.status === "published" ? (post.published_at ?? post.scheduled_at) : post.scheduled_at)} at{" "}
+            {centralTime(post.status === "published" ? (post.published_at ?? post.scheduled_at) : post.scheduled_at)}{" "}
+            Central
           </dd>
           <dt>Format</dt>
           <dd>
