@@ -260,6 +260,7 @@ function renderSeat(
   badges: string[],
   ties: Camp["headTies"],
   head: boolean,
+  note?: string,
 ) {
   const { el } = dom;
   return el(
@@ -270,11 +271,14 @@ function renderSeat(
       node,
       nodeMeta,
       head ? "rel-node rel-card rel-card--head" : "rel-node rel-card",
-      el(
-        "span",
-        { class: "rel-card-badges" },
-        badges.map((badge) => el("span", { class: "v2-tag" }, badge)),
-      ),
+      badges.length
+        ? el(
+            "span",
+            { class: "rel-card-badges" },
+            badges.map((badge) => el("span", { class: "v2-tag" }, badge)),
+          )
+        : null,
+      note ? el("span", { class: "rel-card-note" }, note) : null,
     ),
     ties.length
       ? el(
@@ -350,7 +354,7 @@ export function renderTeams(
             "ul",
             { role: "list" },
             head && headBadge ? renderSeat(dom, head, nodeMeta, [headBadge], headTies, true) : null,
-            seats.map(({ node, badges, ties }) => renderSeat(dom, node, nodeMeta, badges, ties, false)),
+            seats.map(({ node, badges, note, ties }) => renderSeat(dom, node, nodeMeta, badges, ties, false, note)),
           ),
         );
       }),
@@ -493,5 +497,12 @@ export function playPivot(grid: HTMLElement, before: DOMRect) {
   );
   for (const side of grid.querySelectorAll(".rel-lens-side"))
     side.animate?.([{ opacity: 0.4 }, { opacity: 1 }], timing);
-  grid.querySelector(".rel-lens-wires")?.animate?.([{ opacity: 0 }, { opacity: 1 }], timing);
+  grid.querySelector(".rel-lens-wires")?.animate?.(
+    [
+      { opacity: 0, offset: 0 },
+      { opacity: 0, offset: 0.64 },
+      { opacity: 1, offset: 1 },
+    ],
+    timing,
+  );
 }

@@ -22,9 +22,10 @@
 #teamsTab { display: block; text-transform: lowercase; }
 #teamsTab::first-letter { text-transform: uppercase; }
 .rel-views .v2-tab:focus-visible { outline-offset: -2px; }
-/* A dark press on the chosen view sinks toward the ground, so it never reads as the lighter hover. */
+/* A dark press on the chosen view adds subtle depth without sinking into the ground or using inset shadows. */
 :root:not([data-theme="light"]) .rel-views .v2-tab[aria-selected="true"]:active {
-  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px color-mix(in srgb, var(--bg-app) 70%, transparent);
+  background-color: color-mix(in srgb, var(--bg-raised) 65%, var(--fg-1) 12%);
+  border-color: var(--ring-on-state);
 }
 #networkPaneToggle { margin-inline-start: auto; }
 
@@ -140,10 +141,12 @@
 .rel-lens-wires, .rel-camp-bridges {
   position: absolute;
   inset: 0;
+  z-index: 0;
   inline-size: 100%;
   block-size: 100%;
   pointer-events: none;
 }
+.rel-lens-side:has(:focus-visible), .rel-lens-centre:has(:focus-visible) { position: relative; z-index: 2; }
 .rel-edge { fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
 .rel-edge[data-edge="referred"] { stroke-width: 3; }
 .rel-edge[data-edge="can_introduce"] { stroke-dasharray: 6 4; }
@@ -197,10 +200,32 @@
   border-color: var(--ring-on-state);
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 6%);
 }
-.rel-card:active, .rel-path-node:active { box-shadow: inset 0 0 0 99px var(--pressed); }
+:root[data-theme="light"] .rel-lens-focus {
+  background-color: var(--bg-raised);
+  border-color: var(--ring-on-state);
+}
+:root[data-theme="light"] .rel-lens-focus:not(:focus-visible) {
+  outline: 1px solid var(--ring-on-state);
+  outline-offset: -1px;
+}
+.rel-lens-focus .rel-card-name { font-weight: var(--font-weight-strong); }
+.rel-card:active, .rel-path-node:active {
+  border-color: var(--ring-on-state);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 11%);
+}
+:root:not([data-theme="light"]) .rel-card:active .rel-card-offer { color: var(--fg-1); }
+.rel-card:focus-visible { position: relative; z-index: 2; }
 .rel-lens-anchor { min-inline-size: min(100%, 200px); max-inline-size: 100%; }
 .rel-lens-focus { padding: var(--space-3); border-radius: var(--radius-3); }
 .rel-card-offer { justify-self: start; margin-block-start: var(--space-1); }
+.rel-card-note {
+  margin-block-start: var(--space-1);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 :is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more):focus-visible {
   outline: 2px solid var(--focus);
@@ -323,22 +348,68 @@
   text-align: start;
 }
 .rel-row .v2-row-title { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
+.rel-row.is-selected { background-color: var(--selected); color: var(--fg-1); }
+.rel-row.is-selected:not(:focus-visible) { outline: 1px solid var(--ring); outline-offset: -1px; }
 .rel-row-name, .rel-row-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rel-row-cell { color: var(--fg-2); }
-.rel-intro.v2-row { grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) auto; }
-.rel-intro .rel-row-cell:last-child { color: var(--fg-3); }
+.rel-row-cell { color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.rel-route-hop { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }
+.rel-intro.v2-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  row-gap: 2px;
+  column-gap: var(--space-4);
+  padding-block: var(--space-2);
+}
+.rel-intro .v2-row-title {
+  display: block;
+  grid-column: 1;
+  grid-row: 1;
+  white-space: normal;
+  line-height: var(--line-height-body);
+}
+.rel-intro .rel-intro-reason {
+  grid-column: 1;
+  grid-row: 2;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+.rel-intro .rel-intro-status {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-body);
+  white-space: nowrap;
+}
 
 /* Pane: facts, the opened step or note, then the record's connections as rows that select them. */
 .rel-detail { display: grid; gap: var(--space-5); overflow-wrap: anywhere; }
 .rel-detail-lead { display: grid; gap: var(--space-3); justify-items: start; }
-.rel-detail-lead > .v2-pane-facts { justify-self: stretch; }
+.rel-detail-lead > .v2-pane-facts { justify-self: stretch; font-variant-numeric: tabular-nums; }
 .rel-detail-section { display: grid; gap: var(--space-2); }
 .rel-detail-section > h3 { display: flex; align-items: center; gap: var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
 .rel-detail-section > .v2-btn { justify-self: start; }
-.rel-connections { display: grid; gap: var(--space-1); margin-inline: calc(0px - var(--space-3)); }
+.rel-connections { display: grid; gap: var(--space-2); margin-inline: calc(0px - var(--space-3)); }
+.rel-connection { display: grid; gap: 2px; }
+.rel-connection + .rel-connection { border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-2); }
 .rel-connection > :not(.v2-row) { margin-inline: var(--space-3); }
 .rel-connections .v2-row { text-align: start; }
 .rel-connections .v2-row-meta { white-space: normal; }
+.rel-offers { margin-inline: 0; }
+.rel-offer-row.v2-row {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--radius-2);
+  background-color: var(--bg-raised);
+}
+.rel-offer-row.v2-row:hover {
+  border-color: var(--ring-on-state);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%);
+}
 .rel-connection time { display: block; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .rel-connection p, .rel-summary, .rel-detail details p { color: var(--fg-2); white-space: pre-wrap; }
 .rel-detail summary { display: flex; align-items: center; min-block-size: var(--touch); color: var(--fg-1); font-weight: var(--font-weight-medium); cursor: pointer; }
@@ -411,7 +482,7 @@ body.relationships-page > dialog.introduction-review {
 /* Phone: the views and band stay on one line each, rows read in two lines, and a record opens in the sheet. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .relationships-page #appMainSlot { padding: 0; }
-  #networkPaneToggle, .rel-centre-label, .rel-centre-hint, #networkSummary, #appToolsSlot #networkChips { display: none; }
+  #networkPaneToggle, .rel-centre-hint, #networkSummary, #appToolsSlot #networkChips { display: none; }
   /* The views take the band's first line and Owner and Filter the second, as on Deals and Invoices. */
   .relationships-page #appLayout > #appSheet { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
   .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-2); }
@@ -420,8 +491,9 @@ body.relationships-page > dialog.introduction-review {
   /* Until the script moves them to the band, the views would push the header sideways beside the shell's search. */
   .rel-header > #networkViews { display: none; }
   .rel-views .v2-tab { flex: 1 1 auto; padding-inline: var(--space-2); }
-  #appToolsSlot > .rel-band { gap: var(--space-1); }
-  #networkCentre { min-inline-size: var(--touch); max-inline-size: 150px; }
+  #appToolsSlot > .rel-band { flex-wrap: wrap; gap: var(--space-1); }
+  #networkCentre { flex: 1 0 100%; justify-content: flex-start; min-inline-size: var(--touch); max-inline-size: none; }
+  .rel-centre-label { display: inline; }
   /* Centering and the deal choice belong to the drawn views, so a phone's List and Referrals leave the band to Owner and Filter. */
   body:has(:is(#listTab, #referralsTab)[aria-selected="true"]) #networkCentre { display: none; }
   .rel-layout { grid-template-columns: minmax(0, 1fr); }
@@ -439,10 +511,20 @@ body.relationships-page > dialog.introduction-review {
     min-block-size: var(--touch);
   }
   .rel-table { padding-inline: var(--space-1); }
-  .rel-intro.v2-row { position: relative; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; justify-content: start; gap: 2px 6px; }
-  .rel-row.v2-row { position: relative; display: flex; flex-wrap: wrap; gap: 2px 6px; padding-inline-start: calc(var(--space-3) + 18px); padding-inline-end: calc(var(--space-3) + 12px); }
-  .rel-row .v2-row-title { flex: 1 0 100%; margin-inline-start: -18px; }
-  .rel-row-cell:not(:empty) ~ .rel-row-cell:not(:empty)::before { content: "·" / ""; margin-inline-end: 6px; color: var(--fg-3); }
+  .rel-row.v2-row:not(.rel-intro) { position: relative; display: flex; flex-wrap: wrap; gap: 2px 6px; padding-inline-start: calc(var(--space-3) + 18px); padding-inline-end: calc(var(--space-3) + 12px); }
+  .rel-row:not(.rel-intro) .v2-row-title { flex: 1 0 100%; margin-inline-start: -18px; }
+  .rel-row:not(.rel-intro) .rel-row-cell:not(:empty) ~ .rel-row-cell:not(:empty)::before { content: "·" / ""; margin-inline-end: 6px; color: var(--fg-3); }
+  .rel-intro.v2-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding-inline: var(--space-3) calc(var(--space-3) + 12px);
+    padding-block: var(--space-2);
+  }
+  .rel-intro .v2-row-title,
+  .rel-intro .rel-intro-reason,
+  .rel-intro .rel-intro-status { grid-column: 1; grid-row: auto; white-space: normal; }
   .rel-row.v2-row::after { content: "›" / ""; position: absolute; inset-block: 0; inset-inline-end: var(--space-3); display: grid; place-items: center; color: var(--fg-3); }
   .rel-group li + li { border-block-start: 0; }
   .rel-group li + li > .rel-row::before { content: ""; position: absolute; inset: 0 var(--space-3) auto; block-size: 1px; background-color: var(--line-1); pointer-events: none; }

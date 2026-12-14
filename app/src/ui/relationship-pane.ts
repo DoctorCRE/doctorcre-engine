@@ -186,6 +186,14 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     );
   }
 
+  function routeSegments(route: string): Child[] {
+    const parts = route.split(" → ");
+    return parts.flatMap((part, index) => [
+      index ? " " : "",
+      el("span", { class: "rel-route-hop" }, index < parts.length - 1 ? `${part} →` : part),
+    ]);
+  }
+
   function offerSection(offers: RelationshipRecordView["offers"]) {
     return offers.length
       ? section(
@@ -194,7 +202,7 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
           String(offers.length),
           el(
             "ul",
-            { class: "rel-connections" },
+            { class: "rel-connections rel-offers" },
             offers.map((offer) =>
               el(
                 "li",
@@ -203,12 +211,12 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
                   "button",
                   {
                     type: "button",
-                    class: "v2-row",
+                    class: "v2-row rel-offer-row",
                     "data-review-introduction": offer.id,
                     "data-card-key": `introduction:${offer.id}`,
                   },
                   el("span", { class: "v2-row-title" }, "Review introduction"),
-                  el("span", { class: "v2-row-meta" }, offer.route),
+                  el("span", { class: "v2-row-meta" }, ...routeSegments(offer.route)),
                 ),
               ),
             ),

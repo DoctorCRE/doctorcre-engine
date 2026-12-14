@@ -249,10 +249,11 @@ export function mountRelationshipNetwork({
   }, { capture: true, passive: true, signal: localEvents.signal });
 
   const highlight = () => {
+    const active = detail.open ? shownId() : focus;
     const selectedSeat = [...canvas.querySelectorAll(".rel-seat > .rel-node")].find((node) => node.dataset.node === focus);
     const ties = new Set([...selectedSeat?.parentElement.querySelectorAll(".rel-tie") ?? []].map((tie) => tie.dataset.node));
-    for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus), .rel-table [data-node]")) {
-      const current = node.dataset.node === focus;
+    for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus), .rel-table [data-node]:not(.rel-intro)")) {
+      const current = Boolean(active) && node.dataset.node === active;
       node.classList.toggle("is-selected", current);
       if (node.matches(".rel-node")) node.classList.toggle("is-near", ties.has(node.dataset.node));
       if (current) node.setAttribute("aria-current", "true");
@@ -375,16 +376,24 @@ export function mountRelationshipNetwork({
           ));
         }))
       : empty("No deal referrals recorded"));
+    const routeHops = (path) => {
+      const parts = introductionRouteLabel(path).split(" → ");
+      return parts.flatMap((part, index) => [
+        index ? " " : "",
+        el("span", { class: "rel-route-hop" }, index < parts.length - 1 ? `${part} →` : part),
+      ]);
+    };
     const intros = introductionSuggestions(filtered, { limit: 6 });
     $("networkIntroductionCount").textContent = String(intros.length);
     $("networkIntroductions").replaceChildren(intros.length
       ? el("ul", { role: "list" }, intros.map((s) => el("li", null,
           el("button", { type: "button", class: "v2-row rel-row rel-intro", "data-node": s.to },
-            el("span", { class: "v2-row-title" }, introductionRouteLabel(s.path)),
-            el("span", { class: "rel-row-cell" }, s.reason),
-            el("span", { class: "rel-row-cell" }, "Introducer willingness unconfirmed"),
+            el("span", { class: "v2-row-title" }, ...routeHops(s.path)),
+            el("span", { class: "rel-row-cell rel-intro-reason" }, s.reason),
+            el("span", { class: "rel-row-cell rel-intro-status" }, "Introducer willingness unconfirmed"),
           ))))
       : empty("No offered introductions"));
+    return { referrers: referrals.length, offers: intros.length };
   };
   const paintCentreControl = (teams) => {
     const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;
@@ -441,19 +450,25 @@ export function mountRelationshipNetwork({
     }
     const filtered = filterNetwork(snapshot, currentFilters);
     paintList(filtered);
-    paintReferrals(filtered);
+    const referralCounts = paintReferrals(filtered);
     if (DRAWN_VIEWS.has(view)) paintCanvas(filtered);
     else {
       canvasResize?.disconnect();
       canvas.replaceChildren();
-      $("networkSummary").textContent = `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
+      $("networkSummary").textContent =
+        view === "referrals"
+          ? `${referralCounts.referrers} ${referralCounts.referrers === 1 ? "referrer" : "referrers"} · ${referralCounts.offers} ${referralCounts.offers === 1 ? "offer" : "offers"}`
+          : `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
       highlight();
     }
   };
   const render = () => {
     const restoreFocus = preserveRelationshipFocus(document.activeElement);
     paintNetwork();
-    if (!focus && detail.open) showDetail();
+    if (!focus && detail.open) {
+      showDetail();
+      highlight();
+    }
     restoreFocus();
   };
   const paintOwners = () => {
@@ -542,7 +557,10 @@ export function mountRelationshipNetwork({
         paintChrome();
         highlight();
         detail.focusEntry();
-      } else if (paneOpen && !detail.open) showDetail();
+      } else if (paneOpen && !detail.open) {
+        showDetail();
+        highlight();
+      }
       paintChrome();
     } catch (error) {
       if (disposed || seq !== epoch) return;
