@@ -693,7 +693,7 @@ def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherite
     # Ungrounded inbound intent is unknown, so only a human reply or the partner's own Sent settles a step.
     classified = output.get("response") if isinstance(output.get("response"), dict) else {}
     grounded = ((outgoing and not partner_sent and classified.get("event") == "sent")
-                or (response or {}).get("event") == "human")
+                or not outgoing and (response or {}).get("event") == "human")
     steps = relevant_steps(mail, open_deals, open_steps)
     settled = settlements(mail, steps, output.get("reconciliations", [])) if grounded else {}
     statements = []
@@ -779,7 +779,8 @@ def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherite
                 result_deal = target_deal
                 filing_planned = True
                 seen.add(kind)
-                # The task follows the filing, so the filed deal's own refusals apply.
+                # The task follows the filing, so the filed deal's refusals replace the party's.
+                seen.discard("next_step")
                 seen |= home_refusals(config, {**mail, "deal_id": result_deal}, open_deals, open_steps, settled)
                 yield f"/jobs/activities/{event}/about", {
                     "idempotency_key": key("studio-mail-router", event, kind, result_deal, config.owner),

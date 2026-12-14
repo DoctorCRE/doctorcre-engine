@@ -1164,6 +1164,30 @@ class TypedMailTests(unittest.TestCase):
                     tasks = [body for _, path, body in door.calls if path == "/jobs/proposals"]
                     self.assertEqual([(task["deal_id"], task.get("party_id")) for task in tasks], [(DEAL, None)])
 
+    def test_an_automatic_filing_judges_the_task_by_the_filed_deal_not_the_party(self):
+        party_step = [{"id": STEP, "deal_id": None, "party_id": CLIENT, "what": "Send the survey"}]
+        deals = owned(parties=[CLIENT])
+        rows = writes(email(), deals, party_step, proposals=[STEP_ROW, FILE_ROW])
+        self.assertEqual([(path, body.get("deal_id")) for path, body in rows],
+                         [(ABOUT_PATH, None), ("/jobs/proposals", DEAL)])
+        deal_step = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the survey"}]
+        self.assertEqual([path for path, _ in writes(email(), deals, deal_step, proposals=[STEP_ROW, FILE_ROW])],
+                         [ABOUT_PATH])
+
+    def test_only_incoming_mail_settles_a_step_on_a_human_response(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
+        settle = {"next_step_id": STEP, "resolution": "done", "evidence": STEP_TEXT, "confidence": 1}
+        human = {**HUMAN, "proof": {"quote": BODY}}
+        two = email(deal=DEAL, outgoing=True)
+        two["recipients"].append({"address": "other@outside.test", "kind": "to", "internal": False})
+        other_partner = {**email(deal=DEAL, outgoing=True), "sender": {"address": PARTNER, "internal": True}}
+        for label, mail in (("two direct recipients", two), ("the other partner's Sent", other_partner)):
+            with self.subTest(label=label):
+                self.assertEqual(writes(mail, owned(), steps, proposals=[], reconciliations=[settle],
+                                        response=human), [])
+        self.assertEqual(kinds(writes(email(deal=DEAL), owned(), steps, proposals=[], reconciliations=[settle],
+                                      response=human)), ["reconcile"])
+
     def test_a_party_task_needs_the_one_outside_party_and_no_filing_in_view(self):
         self.assertEqual(kinds(self.posts(email(), [STEP_ROW])), ["next_step"])
         crowded = email()
