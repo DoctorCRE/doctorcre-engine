@@ -1,15 +1,9 @@
-import { Fragment, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { centralInstant } from "./central-time.ts";
+import { openDoc, setDocFocus } from "./doc-companion.ts";
 import { words } from "./knowledge-values.tsx";
-import {
-  type Api,
-  centralDay,
-  centralTime,
-  glyph,
-  type MarketingQueue,
-  platformLabels,
-  type QueuePost,
-} from "./marketing.tsx";
+import type { Api, MarketingQueue, QueuePost } from "./marketing.tsx";
+import { platformLabels } from "./marketing-ads-model.ts";
 import { Annotator, VisualComparison } from "./marketing-annotator.tsx";
 import {
   captionDiff,
@@ -18,6 +12,7 @@ import {
   scheduleInput,
   schedulePresets,
 } from "./marketing-calendar-model.ts";
+import { centralDay, centralTime, glyph, useMedia } from "./marketing-display.tsx";
 import { feedFold, hasFeedFold } from "./marketing-view.ts";
 import { toast } from "./primitives/index.ts";
 
@@ -39,6 +34,7 @@ const checkLabels: Record<string, string> = {
 const refusals: Record<string, string> = {
   version_conflict:
     "This post changed while you were editing. Your text is kept. Save again to replace the new version.",
+  guidance_changed: "The guidance for this post changed. Cancel it and prepare a fresh draft.",
   review_closed: "The review window has closed for this post.",
   already_final: "This post is already final.",
   not_your_account: "Only the account owner can change this post.",
@@ -116,12 +112,17 @@ export const BadgeView = ({ badge }: { badge: Badge }) =>
   );
 
 const mediaUrl = (documentId: string) => `/api/engine/marketing/media/${encodeURIComponent(documentId)}`;
-export const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
+const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
 const isVideo = (media: { media_type: string }) => media.media_type.startsWith("video/");
 const mediaTag = (media: { media_type: string }) =>
   media.media_type === "application/pdf" ? "PDF" : isVideo(media) ? "Video" : "File";
 
-export const captionOf = (post: QueuePost) => post.text?.body ?? "No text yet.";
+export function captionOf(post: QueuePost) {
+  const body = post.text?.body.trim().replace(/^(?:demo )?post \d+\.\s*/i, "");
+  const subject = body?.split(/\n|(?<=[.!?])\s/, 1)[0] || post.idea?.hook || "No text yet.";
+  if (subject.length <= 72 && /^\p{L}[\p{L}-]*\s+\p{L}[\p{L}-]*\.$/u.test(subject)) return subject.slice(0, -1);
+  return subject.length > 72 ? `${subject.slice(0, 72).replace(/\s+\S*$/, "")}…` : subject;
+}
 
 /** A 5:4 tile face: the first image, or the opening words on a quiet fill. */
 export function Thumbnail({ post }: { post: QueuePost }) {
@@ -146,7 +147,8 @@ export function Thumbnail({ post }: { post: QueuePost }) {
     return (
       <span className="marketing-thumb is-video">
         {glyph("M8 5l12 7-12 7z")}
-        <span className="sr-only">Video. {caption}</span>
+        <span className="marketing-thumb-kind">Video</span>
+        <span className="sr-only">{caption}</span>
       </span>
     );
   return (
@@ -158,14 +160,6 @@ export function Thumbnail({ post }: { post: QueuePost }) {
 }
 
 const share = (value: number) => `${Math.round(value * 100)}%`;
-const findingTexts = (findings: unknown) =>
-  (Array.isArray(findings) ? findings : []).flatMap((finding: unknown) =>
-    typeof finding === "string"
-      ? [finding]
-      : typeof finding === "object" && finding && "pattern" in finding && typeof finding.pattern === "string"
-        ? [finding.pattern]
-        : [],
-  );
 
 type Check = { badge: Badge; facts: string[]; findings: string[] };
 function checks(post: QueuePost): Check[] {
@@ -184,7 +178,7 @@ function checks(post: QueuePost): Check[] {
     rotation,
     ...post.quality_checks.map((check): Check => {
       const label = checkLabels[check.check_kind] ?? words(check.check_kind);
-      const findings = findingTexts(check.findings);
+      const findings = check.findings.map((finding) => (typeof finding === "string" ? finding : finding.pattern));
       const detector = check.check_kind === "ai_writing_detector";
       const detectorFacts = [
         ...(detector && check.threshold !== null ? [`Threshold ${share(check.threshold)}`] : []),
@@ -573,7 +567,6 @@ export function Review({
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"details" | "doc">("details");
   const [panel, setPanel] = useState<"cancel" | "schedule" | null>(null);
   const [reason, setReason] = useState("");
   const [time, setTime] = useState(() => scheduleInput(post.scheduled_at));
@@ -582,6 +575,9 @@ export function Review({
   const [safeZones, setSafeZones] = useState(false);
   const [vertical, setVertical] = useState(false);
   const [annotationPosition, setAnnotationPosition] = useState<number | null>(null);
+  const [captionOpen, setCaptionOpen] = useState(false);
+  const [captionClamped, setCaptionClamped] = useState(false);
+  const captionRef = useRef<HTMLElement>(null);
   const root = useRef<HTMLElement>(null);
   const open = mine && post.can_review && (post.status === "drafted" || post.status === "scheduled");
   const editing = open ? draft : null;
@@ -683,7 +679,12 @@ export function Review({
     );
   };
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (annotationPosition !== null || event.defaultPrevented) return;
+    if (
+      annotationPosition !== null ||
+      event.defaultPrevented ||
+      (event.target instanceof Element && event.target.closest("#docCompanion"))
+    )
+      return;
     if (event.key === "Escape") {
       if (!busy) onClose();
       return;
@@ -706,8 +707,34 @@ export function Review({
 
   const idea = post.idea;
   const platform = platformLabels[post.platform] ?? words(post.platform);
+  const docLabel = `${platform} · ${post.account_handle}`;
+  const caption = post.text?.body;
+  const question = caption
+    ? `Review this ${platform} caption against our approved voice. Flag unsupported claims and suggest a tighter version.\n\n${caption}`
+    : `Help me draft a caption for ${platform}. Ask me about the topic and audience first.`;
+  useEffect(
+    () =>
+      setDocFocus({
+        key: `post:${post.id}`,
+        label: docLabel,
+        href: "/doc-chats",
+        suggestions: [{ label: caption ? "Review this caption" : "Draft a caption", question }],
+      }),
+    [post.id, docLabel, caption, question],
+  );
   const feed = preview === "feed" && !editing;
   const fold = feed ? feedFold(post.platform, post.text?.body ?? "") : null;
+  const captionBody = post.text?.body ?? "";
+  const showingCaption = editing === null && fold === null;
+  useLayoutEffect(() => {
+    const node = captionRef.current;
+    if (!showingCaption || !node || captionOpen) return;
+    const measure = () => setCaptionClamped(captionBody.length > 0 && node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [captionOpen, showingCaption, captionBody]);
   const reshow = feed && post.platform === "instagram" && post.format === "photo_set" && post.media.length >= 2;
   const length = editing ? Array.from(editing.body).length : 0;
   const overLimit = post.platform === "x" && length > 280;
@@ -742,6 +769,8 @@ export function Review({
       </>
     ) : null;
 
+  const shortDesktop = useMedia("(min-width: 1024px) and (max-height: 760px)");
+  const pinQuality = shortDesktop && open;
   const details = (
     <>
       <p className="v2-pane-eyebrow">
@@ -834,15 +863,25 @@ export function Review({
         ) : (
           <>
             <section
-              className="marketing-caption"
+              ref={captionRef}
+              id="marketing-caption-text"
+              className={captionOpen ? "marketing-caption is-open" : "marketing-caption"}
               aria-label="Caption"
-              ref={(region) => {
-                if (region) region.tabIndex = 0;
-              }}
             >
               {fold?.shown ?? post.text?.body ?? "No text yet."}
               {fold && <span className="marketing-fold-more">… more</span>}
             </section>
+            {!fold && (captionOpen || captionClamped) && (
+              <button
+                className="v2-btn v2-btn--quiet"
+                type="button"
+                aria-expanded={captionOpen}
+                aria-controls="marketing-caption-text"
+                onClick={() => setCaptionOpen(!captionOpen)}
+              >
+                {captionOpen ? "Show less" : "Show more"}
+              </button>
+            )}
             {fold && (
               <p className="marketing-muted">
                 {platform} folds at {fold.limit} characters · {fold.hidden} hidden
@@ -861,7 +900,7 @@ export function Review({
           </button>
         )}
       </section>
-      <Quality post={post} />
+      {!pinQuality && <Quality post={post} />}
       {!post.can_review && <p className="marketing-muted">Read only. Owned by {post.owner.name}.</p>}
       {open && blocked && (
         <p className="marketing-muted" id="marketing-approval-block">
@@ -986,35 +1025,22 @@ export function Review({
   return (
     <article className="v2-pane marketing-detail" aria-label="Post detail" ref={root} tabIndex={-1}>
       <header className="v2-pane-band">
-        <fieldset className="v2-segmented" aria-label="Post view">
-          {(["details", "doc"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              className="v2-segment"
-              aria-pressed={view === value}
-              onClick={() => setView(value)}
-            >
-              {value === "details" ? "Details" : "Doc"}
-            </button>
-          ))}
-        </fieldset>
+        <button
+          type="button"
+          className="v2-btn v2-btn--quiet"
+          onClick={() => openDoc("/doc-chats", { question, label: docLabel })}
+        >
+          Ask Doc
+        </button>
         <button className="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Close" onClick={onClose}>
           <svg className="v2-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
             <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
           </svg>
         </button>
       </header>
-      <div className="v2-pane-body">
-        {view === "details" ? (
-          details
-        ) : (
-          <p className="marketing-muted">
-            Doc has no notes on this post. <a href="/doc-chats">Ask Doc</a>
-          </p>
-        )}
-      </div>
-      {open && view === "details" && (
+      <div className="v2-pane-body">{details}</div>
+      {pinQuality && <Quality post={post} />}
+      {open && (
         <footer className="v2-pane-actions">
           {feedback}
           {editing ? (

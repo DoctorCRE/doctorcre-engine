@@ -5,6 +5,7 @@ import { sourceInMailbox } from "../home-email-thread.ts";
 import { checkInWording, homeDayAt } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { nameOldRecords, readOldRecordNames } from "../old-record-names.ts";
+import { emailActivity } from "../plain-activity.ts";
 import { matchingContacts, matchingDealSubjects } from "../search/next-find.ts";
 
 async function activityCandidates(
@@ -116,7 +117,12 @@ export async function readNextRecentActivity(
 		order by a.calendar_review_key limit 5001`.execute(db);
 	if (calendar.rows.length > 5000)
 		return { error: "calendar_history_too_large" } as const;
-	const timeline = await sql<{ entry_kind: string; summary: string | null }>`
+	const timeline = await sql<{
+		entry_kind: string;
+		summary: string | null;
+		verb: string;
+		email_subject: string | null;
+	}>`
 		with filed_to as (${filedTo(kind, id, now)}),
 		filed as (
 			select distinct on (link.activity_id) link.activity_id, f.rank, f.kind, f.name
@@ -149,6 +155,9 @@ export async function readNextRecentActivity(
 		db,
 		timeline.rows.map(({ summary }) => summary),
 	);
+	const contacts = matching
+		.filter((match) => match.id === id)
+		.map(({ name, kind }) => ({ name, email: null, role: kind }));
 	return {
 		state: "completed",
 		query,
@@ -157,6 +166,14 @@ export async function readNextRecentActivity(
 			subject: { type: kind, id },
 			timeline: timeline.rows.map((row) => ({
 				...row,
+				...(row.verb === "email" &&
+					(kind === "client" || kind === "vendor") && {
+						email_line: emailActivity({
+							summary: row.summary,
+							subject: row.email_subject,
+							contacts,
+						}),
+					}),
 				summary:
 					row.summary &&
 					nameOldRecords(

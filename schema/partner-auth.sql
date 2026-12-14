@@ -57,8 +57,12 @@ create table doctorcre_auth.session (
 	"ipAddress" text,
 	"userAgent" text,
 	last_seen_at timestamptz,
+	-- Keep in sync with add-agent-verify-session.sql.
+	read_only boolean not null default false,
 	check ("expiresAt" > "createdAt" and "expiresAt" <= "createdAt" + interval '720 hours'),
-	check ("googleAuthenticatedAt" >= "createdAt" and "googleAuthenticatedAt" < "expiresAt")
+	check ("googleAuthenticatedAt" >= "createdAt" and "googleAuthenticatedAt" < "expiresAt"),
+	constraint session_read_only_short
+		check (not read_only or "expiresAt" <= "createdAt" + interval '30 minutes')
 );
 create index on doctorcre_auth.session ("userId");
 

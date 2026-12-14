@@ -615,7 +615,7 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 	);
 });
 
-test("a deal closed after its warning is created stays out of the morning summary while another deal stays open", async (t) => {
+test("the morning summary keeps warnings on won deals and excludes those on lost deals", async (t) => {
 	const fx = await digestFixture(t);
 	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 	t.mock.timers.enable({
@@ -639,8 +639,10 @@ test("a deal closed after its warning is created stays out of the morning summar
 	await fx.sweepWarningsAt("2026-03-08T12:29:00Z");
 	await fx.db.query(`begin;
 		set local engine.job = 'old_system';
-		insert into deal_phase_change (deal_id, happened_at, phase)
-		values ('${fx.dealTwo}', '2026-03-08T12:29:30Z', 'closed');
+		insert into phase (slug, label) values ('dead', 'Dead');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
+			('${fx.deal}', '2026-03-08T12:29:30Z', 'closed', null),
+			('${fx.dealTwo}', '2026-03-08T12:29:30Z', 'dead', 'Example withdrawal');
 		commit;`);
 
 	const summary = await fx.runAt("2026-03-08T12:30:00Z", sender);

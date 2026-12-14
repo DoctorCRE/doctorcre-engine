@@ -23,8 +23,11 @@ const UI_ENTRY = `${UI_SOURCE}/index.tsx`;
 const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 
 export const FORM_ENTRY = `${UI_SOURCE}/deal-room-forms.tsx`;
+const ACTIVITY_PHRASING_ENTRY = 'ui-activity-phrasing';
 export const UI_ENTRIES = {
   'ui-dom': 'dom',
+  'ui-plain-activity': 'plain-activity',
+  [ACTIVITY_PHRASING_ENTRY]: 'activity-phrasing',
   'ui-primitives': 'primitives/index',
   'ui-record-contracts': 'record-contracts',
   'ui-lead-reachability': 'lead-reachability',
@@ -86,6 +89,7 @@ export const UI_ENTRIES = {
   'ui-deal-prospects': 'deal-prospects',
   'ui-deal-documents': 'deal-documents',
   'ui-doc-chat': 'doc-chat',
+  'ui-doc-companion': 'doc-companion',
   'ui-knowledge': 'knowledge',
   'ui-marketing': 'marketing',
   'ui-workflow-todo': 'workflow-todo',
@@ -135,12 +139,14 @@ export async function uiBundle(readSource, entry = UI_ENTRY) {
 
 export async function uiAssets(readSource) {
   const result = await buildUi(readSource, {
-    entryPoints: Object.fromEntries(Object.entries(UI_ENTRIES).map(([name, path]) => [
-      name, `${UI_SOURCE}/${path}`,
-    ])),
+    entryPoints: Object.fromEntries(Object.entries(UI_ENTRIES)
+      .filter(([name]) => name !== ACTIVITY_PHRASING_ENTRY)
+      .map(([name, path]) => [name, `${UI_SOURCE}/${path}`])),
     splitting: true, outdir: 'js', entryNames: '[name].generated', chunkNames: 'ui-shared-[hash].generated',
   });
   const assets = new Map(result.outputFiles.map(file => [posix.relative(INSTALL, file.path), Buffer.from(file.contents)]));
+  // Deal deadlines read the static dependency graph under a bounded request budget.
+  assets.set(`js/${ACTIVITY_PHRASING_ENTRY}.generated.js`, await uiBundle(readSource, `${UI_SOURCE}/${UI_ENTRIES[ACTIVITY_PHRASING_ENTRY]}`));
   assets.set(PORTAL_DEAL_ASSET, await uiBundle(readSource, PORTAL_DEAL));
   const worker = await buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: 'iife' });
   assets.set('public-shell/sw.js', Buffer.from(worker.outputFiles[0].contents));

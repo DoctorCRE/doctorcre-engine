@@ -1070,15 +1070,16 @@ function visitKeys(entries: AuthorizedEntry[]): VisitKeys {
 	};
 }
 
+const receiptToken = () =>
+	Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+
 async function issueVisitReceipt(
 	writer: string,
 	userId: string,
 	response: Omit<RecordVisitSnapshot, "snapshot_receipt">,
 	keys: VisitKeys,
 ): Promise<RecordVisitSnapshot | Refusal> {
-	const token = Buffer.from(
-		crypto.getRandomValues(new Uint8Array(32)),
-	).toString("base64url");
+	const token = receiptToken();
 	const issued = await nextTransaction(writer, "save", async (tx) => {
 		await setNextReadViewer(tx, userId);
 		await sql`select pg_advisory_xact_lock(hashtextextended('record_visit_snapshot:' || ${userId}, 0))`.execute(
@@ -1265,7 +1266,11 @@ async function visitActor(tx: Transaction<DB>): Promise<string> {
 	return actor.id;
 }
 
-export const recordVisitReads = new Hono<WriterEnv>().get(
+type VisitReadEnv = WriterEnv & {
+	Variables: { partnerSession?: { readOnly: boolean } };
+};
+
+export const recordVisitReads = new Hono<VisitReadEnv>().get(
 	"/records/:kind/:id/visits",
 	async (c): Promise<Response> => {
 		const params = new URL(c.req.url).searchParams;
@@ -1296,6 +1301,9 @@ export const recordVisitReads = new Hono<WriterEnv>().get(
 				limit ?? DEFAULT_LIMIT,
 			);
 			if (snapshot instanceof Refusal) return snapshot;
+			// A read-only session cannot mark a visit, so its receipt is never stored.
+			if (c.get("partnerSession")?.readOnly)
+				return { ...snapshot.response, snapshot_receipt: receiptToken() };
 			return issueVisitReceipt(
 				writer.connectionString,
 				userId,

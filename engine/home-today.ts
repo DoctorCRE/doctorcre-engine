@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import type { CoveredByMeeting, HomeToday } from "../shared/home.ts";
+import type {
+	CoveredByMeeting,
+	HomeDealStakes,
+	HomeToday,
+} from "../shared/home.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
@@ -9,6 +13,7 @@ import { openDealExists, selectOpenDeals } from "./deals/next-read.ts";
 import { failureKind } from "./failure.ts";
 import { readCompletionReviews } from "./home-inbox-reviews-updates.ts";
 import {
+	dealStakesById,
 	linkMeetings,
 	meetingId,
 	noPreps,
@@ -308,11 +313,20 @@ export async function readAgendaPreps(
 	userId: string,
 	stored: unknown,
 	at: string,
+	watched?: ReadonlySet<string>,
 ) {
 	const window = prepMeetings(stored, at);
-	const addresses = [...new Set(window.upcoming.flatMap(emailsOf))];
+	const selected = watched
+		? [...window.upcoming, ...window.past].filter(
+				(m) =>
+					m.key &&
+					watched.has(m.key) &&
+					Date.parse(m.end) > Date.parse(at) - 86400000,
+			)
+		: window.upcoming;
+	const addresses = [...new Set(selected.flatMap(emailsOf))];
 	const matches = await readMeetingMatches(db, addresses);
-	const linked = linkMeetings(window.upcoming, matches);
+	const linked = linkMeetings(selected, matches);
 	return readMeetingPreps(db, userId, linked, window.past, matches, at);
 }
 
@@ -332,18 +346,30 @@ async function readTodayReminders(
 			(select a.id from activity a where a.id = s.call_activity_id) as call_id,
 			s.deal_id is not null and not ${openDealExists(db, sql.ref("s.deal_id"))} as deal_ended
 		${datedPartnerSteps(sql`${now_at}::timestamptz`)} and s.due_on <= ${requestDay}
-			and not ${stepOnHeldDeal}
+			and m.waiting_reason is null and not ${stepOnHeldDeal}
 			${owner === "all" ? sql`` : sql`and u.slug = ${owner}`}
 		`;
-	const { rows } = await sql<StepRow>`
-		select * from (${reminders}) as steps
-		where not call_follow_up or is_viewer or call_id is not null
-		order by due_on::date, not call_follow_up, id
+	const {
+		rows: [batch],
+	} = await sql<{
+		steps: StepRow[];
+		deal_stakes: Record<string, HomeDealStakes>;
+	}>`
+		with steps as materialized (
+			select * from (${reminders}) as reminders
+			where not call_follow_up or is_viewer or call_id is not null
+		), reminder_deals as materialized (
+			select distinct deal_id from steps where deal_id is not null
+		)
+		select coalesce((
+			select jsonb_agg(steps order by due_on::date, not call_follow_up, id) from steps
+		), '[]'::jsonb) as steps, ${dealStakesById("reminder_deals")} as deal_stakes
 	`.execute(db);
-	const shown = rows.filter(homeStepShown);
+	const { steps = [], deal_stakes = {} } = batch ?? {};
+	const shown = steps.filter(homeStepShown);
 	const viewerSteps = shown.filter((r) => r.is_viewer).map((r) => r.id);
 	const reviews = viewerSteps.length
-		? await readCompletionReviews(db, viewerSteps)
+		? await readCompletionReviews(db, viewerSteps, today)
 		: null;
 	const names = await readOldRecordNames(
 		db,
@@ -364,6 +390,7 @@ async function readTodayReminders(
 			late_label: r.days_late ? lateLabel(r.days_late) : null,
 			owner: r.owner,
 			deal_id: r.deal_id,
+			...(r.deal_id && deal_stakes[r.deal_id]),
 			...(r.deal_ended && { deal_ended: true as const }),
 			...(coveredBy && { covered_by_meeting: coveredBy }),
 			home_item_id: r.is_viewer ? stepItemId(r) : null,

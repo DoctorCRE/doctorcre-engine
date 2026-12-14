@@ -29,7 +29,7 @@ import {
 } from "./calendar.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
 import { decodeCursor, readChanges } from "./changes.ts";
-import { readClientFit } from "./client-fit.ts";
+import { readClientFit, readPracticeFeasibility } from "./client-fit.ts";
 import { readDealDetail } from "./detail.ts";
 import { dealDocumentComments } from "./document-comments.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
@@ -40,9 +40,11 @@ import {
 	readNextDealPage,
 } from "./next-detail.ts";
 import { lookupRefusal } from "./resolve.ts";
+import { rfpLoi } from "./rfp-loi.ts";
 
 export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 	.route("/", dealDocumentComments)
+	.route("/", rfpLoi)
 	.get("/calendar/list", async (c): Promise<Response> => {
 		const input = parseCalendarList(new URL(c.req.url).searchParams);
 		if (input instanceof Refusal) return refuse(c, input);
@@ -250,6 +252,26 @@ deals.get("/client-fit", async (c) => {
 		// The old system's limit error was not public, so it answered generically.
 		return "error" in fit ? new Refusal(422, "unhandled_verb_failure") : fit;
 	});
+});
+
+deals.get("/practice-feasibility", async (c) => {
+	const params = new URL(c.req.url).searchParams;
+	const refused = checkFields(params, ["deal_id"]);
+	if (refused) return refuse(c, refused);
+	const deal = params.get("deal_id");
+	if (!deal)
+		return refuse(
+			c,
+			new Refusal(400, "missing_required", { fields: ["deal_id"] }),
+		);
+	if (!isUuid(deal)) return refuse(c, new Refusal(400, "invalid_field_value"));
+	return answerNextRead(
+		c,
+		"read-practice-feasibility",
+		async (db) =>
+			(await readPracticeFeasibility(db, deal)) ??
+			new Refusal(404, "not_found"),
+	);
 });
 
 deals.get("/capture-queue", async (c) => {

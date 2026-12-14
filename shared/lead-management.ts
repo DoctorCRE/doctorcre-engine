@@ -24,6 +24,7 @@ import {
 
 export {
 	type ActionChannel,
+	EMAIL_VERIFIER_PROVIDERS,
 	type EmailCheckStatus,
 	LEAD_CAMPAIGNS_VERSION,
 	LEAD_HUB_CATEGORIES_VERSION,
@@ -250,6 +251,7 @@ export type LeadProfile = z.infer<typeof leadProfileSchema>;
 
 export const leadProfileV2Schema = leadProfileSchema.extend({
 	schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
+	can_convert: z.boolean().optional(),
 	enrolled_by: z
 		.strictObject({
 			first_name: text,

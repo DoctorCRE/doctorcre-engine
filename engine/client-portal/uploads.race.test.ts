@@ -15,13 +15,13 @@ const review = (decision: "accepted" | "needs_reupload") => ({
 	),
 });
 
-const upload = (f: Fixture) =>
+const upload = (f: Fixture, pdf = samplePdf()) =>
 	f.client(
 		`/deals/${f.deal}/requests/${f.request}/upload?attempt=${randomUUID()}&extension=pdf`,
 		{
 			method: "POST",
 			headers: { "Content-Type": "application/pdf" },
-			body: Uint8Array.from(samplePdf()),
+			body: Uint8Array.from(pdf),
 		},
 	);
 
@@ -130,7 +130,7 @@ test("a late accept of a returned file loses to the client's re-upload", async (
 	);
 	assert.equal(returned.status, 200);
 	const release = await holdRequest(f);
-	const reuploading = upload(f);
+	const reuploading = upload(f, samplePdf("/Example true"));
 	let accepting: ReturnType<typeof f.partner>;
 	try {
 		await lockWaiters(f, 1);

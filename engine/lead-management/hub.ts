@@ -14,8 +14,22 @@ import {
 	leadVerticalSchema,
 	leaseBucketSchema,
 } from "../../shared/lead-management.ts";
-import type { LeadEnrolledBy } from "../../shared/lead-management-wire.ts";
+import {
+	type LEAD_HUB_CATEGORIES_V2_VERSION,
+	LEASE_RENEWAL_WINDOW,
+	type LeadEnrolledBy,
+	type LeadHubCategoriesV2,
+} from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
+import {
+	candidateBlock,
+	candidateEmail,
+	candidateField,
+	candidateIdentity,
+	clearedCandidate,
+	type ProspectBlock,
+	trimmed,
+} from "../prospect-eligibility.ts";
 import {
 	candidateFields,
 	classifyCandidate,
@@ -31,7 +45,9 @@ export const candidateQuery = z.strictObject({
 	email_status: emailCheckStatusSchema.optional(),
 	county: z.string().trim().toLowerCase().optional(),
 	state: z.string().trim().toUpperCase().optional(),
-	lease_window: z.union([leaseBucketSchema, z.literal("24m")]).optional(),
+	lease_window: z
+		.union([leaseBucketSchema, z.literal(LEASE_RENEWAL_WINDOW)])
+		.optional(),
 	q: z.string().trim().toLowerCase().max(200).optional(),
 	cursor: z.uuid().optional(),
 	limit: z.coerce.number().int().min(1).max(50).default(50),
@@ -60,17 +76,10 @@ export type CandidateRow = StoredClassification & {
 	lease_estimate_source: string | null;
 };
 
-export const sourceEmail = sql`lower(coalesce(c.source_row->>'email', c.source_row#>>'{pool,email}', c.source_row->>'address'))`;
+export const sourceEmail = candidateEmail(sql.ref("c.source_row"));
 
-function sourceField(keys: string[]) {
-	return sql`(
-		select btrim(facts ->> key)
-		from (values (1, c.source_row), (2, c.source_row->'pool'), (3, c.source_row->'row')) source(priority, facts)
-		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
-		where jsonb_typeof(facts -> key) = 'string' and btrim(facts ->> key) <> ''
-		order by source.priority, alias.priority limit 1
-	)`;
-}
+const sourceField = (keys: string[]) =>
+	candidateField(sql.ref("c.source_row"), keys);
 
 export const sourcePractice = sql`coalesce(
 	${sourceField(["practice_name", "org_name", "organization_name"])},
@@ -79,7 +88,7 @@ export const sourcePractice = sql`coalesce(
 export const reservoirEmailStatus = sql`coalesce(ch.status, 'unverified')`;
 export const reservoirRows = sql`
 	from candidate c
-	left join candidate_email_check ch on ch.email = btrim(${sourceEmail})
+	left join candidate_email_check ch on ch.email = ${trimmed(sourceEmail)}
 `;
 const activeSequence = sql`exists (
 	select from lead_sequence_enrollment e where e.candidate_id = c.id and e.status = 'active'
@@ -121,41 +130,52 @@ function leaseFilter(
 			return sql`c.estimated_lease_on >= ${endYearOne}::date and c.estimated_lease_on < ${endYearTwo}::date`;
 		case "24_36m":
 			return sql`c.estimated_lease_on >= ${endYearTwo}::date and c.estimated_lease_on < ${endYearThree}::date`;
-		case "24m":
+		case LEASE_RENEWAL_WINDOW:
 			return sql`c.estimated_lease_on >= ${start}::date and c.estimated_lease_on < ${endYearTwo}::date`;
 		default:
 			return sql`true`;
 	}
 }
 
+export function categories(tx: Transaction<DB>): Promise<LeadHubCategories>;
+export function categories(
+	tx: Transaction<DB>,
+	contract: typeof LEAD_HUB_CATEGORIES_V2_VERSION,
+): Promise<LeadHubCategoriesV2>;
 export async function categories(
 	tx: Transaction<DB>,
-): Promise<LeadHubCategories> {
+	contract?: typeof LEAD_HUB_CATEGORIES_V2_VERSION,
+): Promise<LeadHubCategories | LeadHubCategoriesV2> {
+	const withinRenewalWindow = leaseFilter(LEASE_RENEWAL_WINDOW, new Date());
 	const { rows } = await sql<
 		ReturnType<typeof blankCounts> & {
 			play_category: LeadPlayCategory;
 			vertical: LeadVertical | null;
+			renewal_window: boolean;
 		}
 	>`
-		select c.play_category, c.vertical, count(*)::int as total,
+		select c.play_category, c.vertical, scope.renewal_window, count(*)::int as total,
 			count(*) filter (where c.action_channel = 'email' and ch.status in ('verified', 'mx_ok'))::int as email_ready,
 			count(*) filter (where c.action_channel = 'email' and ch.status = 'verified')::int as verified_email,
 			count(*) filter (where c.action_channel = 'walk_in')::int as walk_in,
 			count(*) filter (where ${activeSequence})::int as in_sequence,
-			count(*) filter (where ${leaseFilter("24m", new Date())})::int as lease_24m
+			count(*) filter (where ${withinRenewalWindow})::int as lease_24m
 		${reservoirRows}
-		where c.status = 'unreviewed'
-		group by grouping sets ((c.play_category), (c.play_category, c.vertical))
-		limit ${LEAD_PLAY_CATEGORIES.length * (1 + LEAD_VERTICALS.length)}
+		cross join lateral (
+			select false as renewal_window
+			${contract ? sql`union all select true where c.play_category = 'lease_renewal' and (${withinRenewalWindow})` : sql``}
+		) scope
+		where c.status = 'unreviewed' and ${clearedCandidate}
+		group by scope.renewal_window, grouping sets ((c.play_category), (c.play_category, c.vertical))
+		having not scope.renewal_window or grouping(c.vertical) = 1
 	`.execute(tx);
-	const lookup = new Map(
-		rows.map(({ play_category, vertical, ...counts }) => [
-			`${play_category}:${vertical ?? ""}`,
-			counts,
-		]),
-	);
-	return {
-		schema_version: LEAD_HUB_CATEGORIES_VERSION,
+	const lookup = new Map<string, ReturnType<typeof blankCounts>>();
+	let renewalCounts = blankCounts();
+	for (const { play_category, vertical, renewal_window, ...counts } of rows) {
+		if (renewal_window) renewalCounts = counts;
+		else lookup.set(`${play_category}:${vertical ?? ""}`, counts);
+	}
+	const tiles = {
 		categories: LEAD_PLAY_CATEGORIES.map((play_category) => ({
 			play_category,
 			...(lookup.get(`${play_category}:`) ?? blankCounts()),
@@ -165,6 +185,9 @@ export async function categories(
 			...(lookup.get(`associate:${vertical}`) ?? blankCounts()),
 		})),
 	};
+	return contract
+		? { ...tiles, schema_version: contract, lease_renewal_24m: renewalCounts }
+		: { ...tiles, schema_version: LEAD_HUB_CATEGORIES_VERSION };
 }
 
 export async function candidates(
@@ -187,6 +210,7 @@ export async function candidates(
 	const { rows } = await sql<
 		CandidateRow & {
 			email_status: z.infer<typeof emailCheckStatusSchema>;
+			do_not_contact: boolean;
 			in_sequence: boolean;
 			enrolled_by: LeadEnrolledBy | null;
 		}
@@ -194,9 +218,11 @@ export async function candidates(
 		select c.id, c.name, c.source, c.source_row, c.qualification, c.created_at, c.status, c.reason,
 			c.promoted_party_id, c.estimated_lease_on::text, c.lease_estimate_source, ${classificationColumns},
 			${reservoirEmailStatus} as email_status, ${activeSequence} as in_sequence,
-			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = btrim(${sourceEmail})`)}) h) as enrolled_by
+			coalesce(restriction.block = 'do_not_contact', false) as do_not_contact,
+			(select row_to_json(h) from (${heldEnrollment(sql`e.candidate_id = c.id or e.recipient_email = ${trimmed(sourceEmail)}`)}) h) as enrolled_by
 		${reservoirRows}
-		where c.status = 'unreviewed'
+		cross join lateral (select ${candidateBlock} as block) restriction
+		where c.status = 'unreviewed' and restriction.block is null
 			${play ? sql`and c.play_category = ${play}` : sql``}
 			${vertical ? sql`and c.vertical = ${vertical}` : sql``}
 			${action_channel ? sql`and c.action_channel = ${action_channel}` : sql``}
@@ -209,6 +235,7 @@ export async function candidates(
 					? sql`and (
 				strpos(lower(c.name), ${q}) > 0 or strpos(lower(${sourcePractice}), ${q}) > 0
 				or strpos(lower(c.city), ${q}) > 0
+				or strpos(lower(c.county), ${q.replace(/ county$/, "")}) > 0
 				or (c.action_channel = 'email' and strpos(${sourceEmail}, ${q}) > 0)
 			)`
 					: sql``
@@ -236,7 +263,7 @@ export function candidateById(tx: Transaction<DB>, id: string, lock = false) {
 		.then(({ rows }) => rows[0]);
 }
 
-async function setCandidateStatus(
+export async function setCandidateStatus(
 	tx: Transaction<DB>,
 	{
 		id,
@@ -255,18 +282,51 @@ async function setCandidateStatus(
 		set status = ${status},
 			reason = coalesce(${reason}, reason),
 			promoted_party_id = coalesce(${promotedPartyId}::uuid, promoted_party_id)
-		where id = ${id} and status = 'unreviewed'
+		where id = ${id} and (status = 'unreviewed' or (status = 'suppressed' and ${status} = 'suppressed'))
 	`.execute(tx);
 }
 
-export async function promoteCandidate(
+// Email edits and promotions take the same bare address lock.
+async function promotionBlock(tx: Transaction<DB>, id: string) {
+	const identity = candidateIdentity(sql.ref("c.source_row"));
+	await sql`
+		select pg_advisory_xact_lock(hashtextextended(key, 0))
+		from (
+			select distinct key from candidate c
+			cross join lateral (values (${identity.email}), ('prospect identity phone ' || ${identity.phone}),
+				('prospect identity npi ' || ${identity.npi})) k(key)
+			where c.id = ${id} and key is not null order by key
+		) keys
+	`.execute(tx);
+	const {
+		rows: [row],
+	} = await sql<{ block: ProspectBlock | null }>`
+		select ${candidateBlock} as block
+		from candidate c where c.id = ${id}
+	`.execute(tx);
+	return row?.block ?? null;
+}
+
+type ClaimInput = { id: string; owner: string; stage: "new" | "engaged" };
+
+export async function promoteCandidate(tx: Transaction<DB>, input: ClaimInput) {
+	const claimed = await claimCandidate(tx, input);
+	if ("block" in claimed) throw new LeadManagementError(409, claimed.block);
+	return claimed;
+}
+
+export async function claimCandidate(
 	tx: Transaction<DB>,
-	{ id, owner, stage }: { id: string; owner: string; stage: "new" | "engaged" },
-) {
+	{ id, owner, stage }: ClaimInput,
+): Promise<{ party_id: string; promoted: boolean } | { block: ProspectBlock }> {
 	const candidate = await candidateById(tx, id, true);
 	if (!candidate) throw new LeadManagementError(404, "not_found");
 	if (candidate.promoted_party_id)
 		return { party_id: candidate.promoted_party_id, promoted: false };
+	const reviewable =
+		candidate.status === "unreviewed" || candidate.status === "suppressed";
+	const block = reviewable ? await promotionBlock(tx, id) : null;
+	if (block) return { block };
 	if (candidate.status !== "unreviewed")
 		throw new LeadManagementError(409, "candidate_already_reviewed");
 
@@ -407,7 +467,11 @@ export async function markProfileDnc(
 		`.execute(tx);
 		if (!saved.numAffectedRows) throw new LeadManagementError(404, "not_found");
 	}
-	if (candidate?.status === "unreviewed")
+	if (
+		candidate?.status === "unreviewed" ||
+		(candidate?.status === "suppressed" &&
+			candidate.reason !== "do_not_contact")
+	)
 		await setCandidateStatus(tx, {
 			id,
 			status: "suppressed",

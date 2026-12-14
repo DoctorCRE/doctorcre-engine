@@ -4,6 +4,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -18,6 +19,8 @@ import type {
   KnowledgeRevisionKey as RevisionKey,
 } from "../../../shared/knowledge.ts";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { openDoc, setDocFocus } from "./doc-companion.ts";
+import { Coverage } from "./knowledge-coverage.tsx";
 import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
 import { PlaybookResourceItem } from "./playbook-resource.tsx";
 import { type IconName, icon } from "./primitives/icons.ts";
@@ -212,6 +215,7 @@ type TownReviewCard = {
 type Client = {
   listKnowledge: (filters: Record<string, string>) => Promise<unknown>;
   getKnowledge: (itemId: string, version: number) => Promise<unknown>;
+  getKnowledgeCoverage: () => Promise<unknown>;
   getStaleKnowledge: () => Promise<unknown>;
   getTownConfirmation: (id: string) => Promise<TownReviewCard>;
   decideKnowledge: (itemId: string, version: number, args: object) => Promise<unknown>;
@@ -404,41 +408,54 @@ function DraftEditor({
 }
 
 function RevisionView({ revision }: { revision: Revision }) {
-  const data: [string, string | null | undefined][] = [
-    ["Effective on", revision.effective_on],
-    ["Last checked on", revision.last_checked_on],
-    ["Expires on", revision.expires_on],
-    ["Review due", revision.due_on],
+  const facts: [string, string, string][] = [];
+  const dates: [string, string, string | null | undefined][] = [
+    ["effective", "Effective", revision.effective_on],
+    ["checked", "Last checked", revision.last_checked_on],
+    ["expires", "Expires", revision.expires_on],
+    ["due", "Review due", revision.due_on],
   ];
-  const dates = data.filter(([, date]) => date);
+  for (const [key, label, date] of dates) {
+    if (date) facts.push([key, label, knowledgeDate(date)]);
+  }
+  if (revision.changed_by) {
+    facts.push([
+      "changed-by",
+      "Changed by",
+      `${partnerName(revision.changed_by)} · ${knowledgeDate(revision.changed_at)}`,
+    ]);
+  }
+  if (revision.changed_by_job) {
+    facts.push([
+      "changed-by-job",
+      "Changed by",
+      `${words(revision.changed_by_job)} · ${knowledgeDate(revision.changed_at)}`,
+    ]);
+  }
+  if (revision.approved_by) {
+    facts.push([
+      "approved-by",
+      "Approved by",
+      `${partnerName(revision.approved_by)} · ${knowledgeDate(revision.approved_at)}`,
+    ]);
+  }
+  if (revision.topics.length > 0) {
+    facts.push(["topics", "Topics", revision.topics.map(({ topic }) => words(topic)).join(", ")]);
+  }
   const amount = shownValue(revision);
   return (
     <>
       {revision.notes && <p>{revision.notes}</p>}
       {(revision.measure || amount) && <p>{[words(revision.measure), amount].filter(Boolean).join(" · ")}</p>}
-      {dates.length > 0 && (
+      {facts.length > 0 && (
         <dl className="v2-pane-facts">
-          {dates.map(([label, date]) => (
-            <DateFact key={label} label={label} date={date} />
+          {facts.map(([key, label, value]) => (
+            <div className="knowledge-fact" key={key}>
+              <dt>{label}</dt> <dd>{value}</dd>
+            </div>
           ))}
         </dl>
       )}
-      {revision.changed_by && (
-        <p>
-          Changed by {partnerName(revision.changed_by)} · {knowledgeDate(revision.changed_at)}
-        </p>
-      )}
-      {revision.changed_by_job && (
-        <p>
-          Changed by {words(revision.changed_by_job)} · {knowledgeDate(revision.changed_at)}
-        </p>
-      )}
-      {revision.approved_by && (
-        <p>
-          Approved by {partnerName(revision.approved_by)} · {knowledgeDate(revision.approved_at)}
-        </p>
-      )}
-      {revision.topics.length > 0 && <p>Topics · {revision.topics.map(({ topic }) => words(topic)).join(", ")}</p>}
       <KnowledgeSources sources={revision.sources} />
       <WorkflowReview revision={revision} />
       {revision.scopes.length > 0 && (
@@ -591,8 +608,9 @@ function ReadingPane({
       </header>
       <div className="v2-pane-body knowledge-detail-body">
         {body}
-        <AskDoc subject={subject} />
+        {phone && <AskDoc key={subject} subject={subject} />}
       </div>
+      {!phone && <AskDoc key={subject} subject={subject} />}
       {actions && <footer className="v2-pane-actions knowledge-decide">{actions}</footer>}
     </>
   );
@@ -631,7 +649,7 @@ function AskDoc({ subject }: { subject: string | null }) {
           return;
         }
         const typed = subject ? `About "${subject}": ${question}` : question;
-        location.assign(`/doc-chats#${new URLSearchParams({ question: typed })}`);
+        openDoc(`/doc-chats#${new URLSearchParams({ question: typed })}`, { label: subject ?? "Knowledge" });
       }}
     >
       <label className="knowledge-ask-label" htmlFor={field}>
@@ -688,7 +706,7 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
     };
   }, [client, id]);
   useEffect(() => {
-    if (review.state === "ready") heading.current?.focus();
+    if (review.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [review.state]);
   return (
     <ReadingPane
@@ -724,8 +742,14 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
 const reviewDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const reviewDate = (date: string | null, today: string) =>
   knowledgeDate(date, date?.slice(0, 4) === today.slice(0, 4) ? reviewDay : undefined);
-const staleText = (reasons: string[], due: string) =>
-  [...reasons.map((reason) => staleLabels[reason] ?? words(reason)), due].filter(Boolean).join(" · ");
+// A revision drops the year from both of its dates only when both fall this year, so the row and pane read alike.
+const revisionDay = (revision: Pick<Revision, "due_on" | "last_checked_on">, today: string) => {
+  const short = [revision.due_on, revision.last_checked_on].every(
+    (date) => !date || date.slice(0, 4) === today.slice(0, 4),
+  );
+  return (date: string | null) => knowledgeDate(date, short ? reviewDay : undefined);
+};
+const staleText = (reasons: string[]) => reasons.map((reason) => staleLabels[reason] ?? words(reason)).join(" · ");
 const overdue = (due: string | null, today: string) => Boolean(due && due.slice(0, 10) < today);
 const oldestOverdueFirst = (today: string) => (a: { due_on: string | null }, b: { due_on: string | null }) =>
   (a.due_on && overdue(a.due_on, today) ? a.due_on : today).localeCompare(
@@ -783,13 +807,52 @@ function tiles(
   );
 }
 
+function ReviewBadge({ status, children }: { status: "danger" | "warn"; children: ReactNode }) {
+  return (
+    <span className="v2-tag knowledge-due" data-status={status}>
+      <span className="v2-status-glyph" aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+function ReviewContext({
+  review,
+  today,
+  day,
+  shelf,
+  pane = false,
+}: {
+  review: Pick<Revision, "due_on" | "stale_reasons">;
+  today: string;
+  day: (date: string | null) => string;
+  shelf?: string;
+  pane?: boolean;
+}) {
+  const { due_on, stale_reasons } = review;
+  const late = overdue(due_on, today);
+  const dueToday = due_on?.slice(0, 10) === today;
+  const reasons =
+    late || dueToday
+      ? stale_reasons.filter((reason) => reason !== "check_due" && reason !== "review_due")
+      : stale_reasons;
+  const deadline = late ? `Overdue · ${day(due_on)}` : dueToday ? "Due today" : reasons.length ? day(due_on) : "";
+  const context = [shelf, staleText(reasons)].filter(Boolean).join(" · ");
+  return (
+    <span className={pane ? "knowledge-row-context knowledge-pane-due" : "knowledge-row-context"}>
+      {deadline && <ReviewBadge status={late ? "danger" : "warn"}>{deadline}</ReviewBadge>}
+      {context && <span className="knowledge-row-reason">{context}</span>}
+    </span>
+  );
+}
+
 function RevisionRows({
   rows,
   openId,
   open,
   today,
 }: {
-  rows: readonly Revision[];
+  rows: readonly ListedRevision[];
   openId: string | null;
   open: (row: RevisionKey) => void;
   today: string;
@@ -797,10 +860,7 @@ function RevisionRows({
   return (
     <>
       {rows.map((row) => {
-        const short = [row.due_on, row.last_checked_on].every(
-          (date) => !date || date.slice(0, 4) === today.slice(0, 4),
-        );
-        const day = (date: string | null) => knowledgeDate(date, short ? reviewDay : undefined);
+        const day = revisionDay(row, today);
         return (
           <li key={revisionId(row)}>
             <button
@@ -811,21 +871,17 @@ function RevisionRows({
               onClick={() => open(row)}
             >
               <span className="v2-row-title">{row.title}</span>
-              <span className="v2-row-meta">
-                {(row.due_on === today || row.stale_reasons.length > 0) && (
-                  <span className="v2-tag knowledge-due" data-status={overdue(row.due_on, today) ? "danger" : "warn"}>
-                    {row.due_on === today
-                      ? "Due today"
-                      : overdue(row.due_on, today)
-                        ? `Overdue · ${day(row.due_on)}`
-                        : staleText(row.stale_reasons, day(row.due_on))}
-                  </span>
-                )}
-                <span>
+              <ReviewContext review={row} today={today} day={day} shelf={shelfOf(row)} />
+              <span className="knowledge-row-evidence">
+                <span className="knowledge-row-version">
                   {row.current ? `Version ${row.version}` : revisionLabel(row)}
-                  {" · "}
+                </span>
+                <span className="knowledge-row-checked">
                   {row.last_checked_on ? `Last checked ${day(row.last_checked_on)}` : "Never checked"}
                 </span>
+              </span>
+              <span className="knowledge-row-chevron">
+                <Glyph name="right" />
               </span>
             </button>
           </li>
@@ -835,17 +891,16 @@ function RevisionRows({
   );
 }
 
-function TownConfirmationRows({ towns, today }: { towns: NonNullable<List["town_confirmations"]>; today: string }) {
+function TownConfirmationRows({ towns, today }: { towns: readonly Town[]; today: string }) {
+  const day = (date: string | null) => reviewDate(date, today);
   return (
     <>
-      {towns.map((town) => (
-        <li key={`${town.property_id}:${town.market_id}`} className="v2-row">
+      {[...towns].sort(oldestOverdueFirst(today)).map((town) => (
+        <li key={`${town.property_id}:${town.market_id}`} className="v2-row knowledge-town">
           <span className="v2-row-title">{town.city}</span>
-          <span className="v2-row-meta">
-            <span className="v2-tag knowledge-due" data-status="warn">
-              {town.due_on === today ? "Due today" : staleText(town.stale_reasons, reviewDate(town.due_on, today))}
-            </span>
-            <span>{town.source_locator}</span>
+          <ReviewContext review={town} today={today} day={day} />
+          <span className="knowledge-row-evidence">
+            <span className="knowledge-row-version">{town.source_locator}</span>
           </span>
         </li>
       ))}
@@ -872,15 +927,9 @@ function TileGrid({ label, entries, choose }: { label: string; entries: Tile[]; 
             <span className="knowledge-tile-meta">
               <span>{plural(tile.count, "item")}</span>
               {tile.overdue > 0 ? (
-                <span className="v2-tag" data-status="danger">
-                  {tile.overdue} overdue
-                </span>
+                <ReviewBadge status="danger">{tile.overdue} overdue</ReviewBadge>
               ) : (
-                tile.due > 0 && (
-                  <span className="v2-tag" data-status="warn">
-                    {tile.due} due
-                  </span>
-                )
+                tile.due > 0 && <ReviewBadge status="warn">{tile.due} due</ReviewBadge>
               )}
             </span>
           </button>
@@ -935,7 +984,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const [confirmation, setConfirmation] = useState(params.get("confirmation"));
   const [catalog, setCatalog] = useState<Revision[]>([]);
   const [filters, setFilters] = useState<Record<string, string>>({});
-  const [stale, setStale] = useState(false);
+  const [scope, setScope] = useState<"all" | "review" | "coverage">("all");
+  const stale = scope === "review";
+  const coverage = scope === "coverage";
   const [filtering, setFiltering] = useState(false);
   const [query, setQuery] = useState("");
   const [paneShown, setPaneShown] = useState(true);
@@ -969,7 +1020,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const openingEditor = editor?.state === "loading" && Boolean(editLabel);
   const opened = Boolean(selected || confirmation);
   // A phone sheet covers the list, so the list is read once the sheet closes.
-  const listShown = !opened || !phone;
+  const listShown = !coverage && (!opened || !phone);
 
   // A phone header holds only the title, so the view tabs move down to the band.
   useEffect(() => {
@@ -1044,14 +1095,45 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   }, [client, revision, openingEditor, expired]);
 
   useEffect(() => {
-    if (selected && detail.state === "ready") heading.current?.focus();
+    if (selected && detail.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [selected, detail.state]);
 
-  // A revision opened from a link shows its row in the list beside it.
   const openId = selected && revisionId(selected);
-  useEffect(() => {
-    if (!phone && openId && list.state === "ready")
-      rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+  // Snap before the reveal scan translates rows below the fold.
+  useLayoutEffect(() => {
+    if (phone || !openId || list.state !== "ready") return;
+    const scroller = rows.current;
+    const row = scroller?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!scroller || !row) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const crumbs = scroller.querySelector<HTMLElement>(".knowledge-crumbs");
+    const groupHeading = row.closest(".knowledge-group")?.querySelector<HTMLElement>(".knowledge-group-heading");
+    const stickyHeight = (crumbs?.offsetHeight ?? 0) + (groupHeading?.offsetHeight ?? 0);
+    const rowTop = rowRect.top - scrollerRect.top + scroller.scrollTop;
+    if (
+      rowTop >= scroller.scrollTop + stickyHeight &&
+      rowTop + row.offsetHeight <= scroller.scrollTop + scroller.clientHeight
+    ) {
+      return;
+    }
+    const visible = Math.max(0, scroller.clientHeight - stickyHeight);
+    const ideal = Math.max(0, rowTop - stickyHeight - (visible - row.offsetHeight) / 2);
+    const minScroll = Math.max(0, rowTop + row.offsetHeight - scroller.clientHeight);
+    const maxScroll = Math.max(0, rowTop - stickyHeight);
+    let snapped = Math.min(Math.max(ideal, minScroll), maxScroll);
+    let bestDist = Infinity;
+    for (const item of scroller.querySelectorAll<HTMLElement>(".knowledge-list > li")) {
+      const top = item.getBoundingClientRect().top - scrollerRect.top + scroller.scrollTop;
+      const candidate = Math.max(0, top - stickyHeight);
+      if (candidate < minScroll || candidate > maxScroll) continue;
+      const dist = Math.abs(candidate - ideal);
+      if (dist < bestDist) {
+        bestDist = dist;
+        snapped = candidate;
+      }
+    }
+    scroller.scrollTop = Math.round(snapped);
   }, [phone, openId, list.state]);
 
   // Closing a revision returns focus to its row.
@@ -1115,9 +1197,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     returning.current = selected && revisionId(selected);
     open(null);
   };
-  const chooseView = (next: boolean) => {
-    setStale(next);
-    if (next) setFiltering(false);
+  const chooseView = (next: typeof scope) => {
+    setScope(next);
+    if (next !== "all") setFiltering(false);
   };
 
   async function submit(operation: () => Promise<void>, conflictMessage?: () => ReactNode) {
@@ -1160,9 +1242,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const towns = (!shelf || shelf === everything || shelf === townShelf ? allTowns : []).filter(
     (town) => !needle || town.city.toLowerCase().includes(needle),
   );
+  const shelfTiles = tiles(read, shelfOf, today);
+  const shelfCount = shelfTiles.length + (allTowns.length ? 1 : 0);
   const shelves: Tile[] = [
-    { name: everything, count: read.length + allTowns.length, due: 0, overdue: 0, parts: ["All shelves"] },
-    ...tiles(read, shelfOf, today),
+    {
+      name: everything,
+      count: read.length + allTowns.length,
+      due: 0,
+      overdue: 0,
+      parts: [shelfCount ? `${shelfCount} ${shelfCount === 1 ? "shelf" : "shelves"}` : "All shelves"],
+    },
+    ...shelfTiles,
     ...(allTowns.length
       ? [
           {
@@ -1193,14 +1283,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const bar = (
     <fieldset ref={views} className="knowledge-bar" aria-label="Revision views">
       <fieldset className="v2-segmented" aria-label="Scope">
-        <button className="v2-segment" type="button" aria-pressed={!stale} onClick={() => chooseView(false)}>
+        <button className="v2-segment" type="button" aria-pressed={scope === "all"} onClick={() => chooseView("all")}>
           All revisions
         </button>
-        <button className="v2-segment" type="button" aria-pressed={stale} onClick={() => chooseView(true)}>
+        <button className="v2-segment" type="button" aria-pressed={stale} onClick={() => chooseView("review")}>
           Needs review
         </button>
+        <button className="v2-segment" type="button" aria-pressed={coverage} onClick={() => chooseView("coverage")}>
+          Coverage
+        </button>
       </fieldset>
-      {!stale && (
+      {scope === "all" && (
         <button
           ref={filterButton}
           className="v2-btn v2-btn--quiet"
@@ -1212,42 +1305,53 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           {applied ? `Filter · ${applied}` : "Filter"}
         </button>
       )}
-      <span className="knowledge-search">
-        <Glyph name="search" />
-        <input
-          className="v2-field"
-          type="search"
-          aria-label="Search revisions"
-          placeholder="Search"
-          autoComplete="off"
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-        />
-      </span>
-      {list.state === "ready" && (
-        <output className="v2-count knowledge-count">
-          {plural(showShelves ? read.length + allTowns.length : listed.length + towns.length, "item")}
-        </output>
+      {!coverage && (
+        <span className="knowledge-query">
+          <span className="knowledge-search">
+            <Glyph name="search" />
+            <input
+              className="v2-field"
+              type="search"
+              aria-label="Search revisions"
+              placeholder="Search"
+              autoComplete="off"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+            />
+          </span>
+          {list.state === "ready" && (
+            <output className="v2-count knowledge-count">
+              {plural(showShelves ? read.length + allTowns.length : listed.length + towns.length, "item")}
+            </output>
+          )}
+        </span>
       )}
     </fieldset>
   );
+  const scopeBar = tabSlot && !phone ? createPortal(bar, tabSlot) : bar;
+  if (coverage)
+    return (
+      <div className="knowledge-review">
+        {scopeBar}
+        <Coverage client={client} />
+      </div>
+    );
   const paneToggle = (
     <button
-      className="v2-btn v2-btn--quiet v2-btn--icon knowledge-pane-toggle"
+      className="v2-btn v2-btn--quiet knowledge-pane-toggle"
       type="button"
-      aria-label="Revision details"
       aria-expanded={showPane}
-      disabled={!opened}
       onClick={() => setPaneShown(!paneShown)}
     >
       <Glyph name="pane" />
+      <span className="knowledge-pane-label">Reading pane</span>
     </button>
   );
 
   return (
     <div className="knowledge-review" data-open={showPane ? "" : undefined}>
-      {tabSlot && !phone ? createPortal(bar, tabSlot) : bar}
-      {actionSlot && !phone && createPortal(paneToggle, actionSlot)}
+      {scopeBar}
+      {actionSlot && !phone && opened && createPortal(paneToggle, actionSlot)}
       {!stale && filtering && (
         <form
           className="knowledge-filters"
@@ -1417,6 +1521,21 @@ function RevisionReview({
   const editorRevision = editor?.state === "ready" ? editor.data : null;
   const buttons = revision && !editorRevision ? actions(revision.status, revision.kind) : [];
   const shown = editorRevision ?? revision;
+  const subject = shown && `${shown.title} · Version ${shown.version}`;
+  useEffect(() => {
+    if (!shown || !subject) return;
+    return setDocFocus({
+      key: `knowledge:${revisionId(shown)}`,
+      label: subject,
+      href: "/doc-chats",
+      suggestions: [
+        {
+          label: "Check this revision",
+          question: `What evidence supports "${subject}"? Which details should I verify before using it?`,
+        },
+      ],
+    });
+  }, [shown, subject]);
   const formId = useId();
   function decide(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1449,7 +1568,7 @@ function RevisionReview({
     <ReadingPane
       phone={phone}
       label="Revision review"
-      subject={shown?.title ?? null}
+      subject={subject}
       closeDisabled={busy}
       close={close}
       actions={
@@ -1493,14 +1612,7 @@ function RevisionReview({
                 {revisionLabel(shown)}
                 {shown.private && " · Private"}
               </p>
-              {shown.stale_reasons.length > 0 && (
-                <p className="v2-tag knowledge-due" data-status="warn">
-                  {shown.last_checked_on
-                    ? `Last checked ${knowledgeDate(shown.last_checked_on)} · `
-                    : "Never checked · "}
-                  {staleText(shown.stale_reasons, reviewDate(shown.due_on, today))}
-                </p>
-              )}
+              <ReviewContext review={shown} today={today} day={revisionDay(shown, today)} pane />
             </>
           )}
           {buttons.some((action) => dated.has(action)) && (

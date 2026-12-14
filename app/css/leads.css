@@ -8,17 +8,29 @@
 .leads-body #appToolsSlot > .leads-band { flex: 1; flex-wrap: nowrap; min-inline-size: 0; }
 .leads-body #appToolsSlot > .leads-band > .v2-segmented { flex: none; }
 .leads-band .v2-segment { flex: none; }
-/* On a narrow screen the owners give way first and scroll inside their control. */
-.leads-body #appToolsSlot > .leads-band > #ownerScope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
-/* That strip clips, so an owner draws its ring inside its own edge; this outranks the shell's outside ring. */
+/* On a phone or a window under 1024px the owners scroll inside their strip; on a computer they always show whole. */
+.leads-body #appToolsSlot > .leads-band > #ownerScope { flex: none; }
+@media (max-width: 1023px) {
+  .leads-body #appToolsSlot > .leads-band > #ownerScope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
+}
+/* An owner draws its ring inside its own edge; this outranks the shell's outside ring. */
 .app-layout #ownerScope .v2-segment:focus-visible { outline-offset: -2px; }
+.leads-body #appToolsSlot > .leads-band > #showInquiries { margin-inline-end: var(--space-1); }
 .leads-search { position: relative; display: flex; flex: 0 1 11rem; align-items: center; min-inline-size: 8rem; }
 .leads-search > .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .leads-body #appToolsSlot #leadSearch { inline-size: 100%; max-inline-size: none; block-size: 28px; padding-inline-start: calc(var(--space-2) + 22px); }
 #leadFilter, #quietFilter, #showInquiries { white-space: nowrap; }
+/* Needs attention is a toggle with a warning mark, drawn as a quiet pill like Marketing's approval count. */
+#quietFilter { display: inline-flex; align-items: center; gap: 6px; padding-inline: var(--space-2); }
+#quietFilter:enabled:not(:active, :hover, [aria-pressed="true"]) { background-color: var(--fill); }
+#quietFilter:enabled:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+#quietFilter:disabled .v2-status-glyph { background-color: var(--fg-4); }
+#showInquiries:enabled:not(:active) { background-color: var(--fill); color: var(--fg-1); }
+#showInquiries:enabled:is(:hover, [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
 #leadChips { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow: auto; scrollbar-width: none; padding: 2px; }
 /* The shell lays out every div in the tools slot, so the empty rule names the slot to outrank it. */
 #leadChips:empty, #appToolsSlot #leadChips:empty { display: none; }
+.leads-body #appToolsSlot #leadView[hidden] { display: none; }
 #leadCount { margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 .leads-filter-panel { inline-size: 16rem; padding: var(--space-2); }
 .leads-filter-panel:popover-open { display: grid; gap: var(--space-2); }
@@ -43,6 +55,15 @@
 .lead-surface { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto auto; min-block-size: 0; }
 .lead-main { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; }
 #leadBoard { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
+/* Lanes take their width from the whole workspace, not the board beside an open pane, so opening a lead
+ * never squeezes them or rewraps a name; the board scrolls sideways instead. The 48px is the well's
+ * inset and padding on both sides; each step is that many 176px lanes and their gaps. */
+@property --lead-lane { syntax: "<length>"; inherits: true; initial-value: 176px; }
+.leads-workspace { container: leads-workspace / inline-size; }
+#leadBoard { --lanes: 5; --lead-lane: calc((100cqi - 48px - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); }
+@container leads-workspace (width < 976px) { #leadBoard { --lanes: 4; } }
+@container leads-workspace (width < 788px) { #leadBoard { --lanes: 3; } }
+@container leads-workspace (width < 600px) { #leadBoard { --lanes: 2; } }
 .leads-workspace p { margin: 0; }
 
 /* The board is a well on the ground tone; five borderless lanes each scroll their own cards (owner, 2026-12-04)
@@ -50,7 +71,6 @@
  * As many whole lanes as fit share the well's width and the rest wait one snap to the side, so a lane never shows
  * as a sliver beside the pane; the gap matches the well's inset so the next lane starts exactly past its edge. */
 #leadBoard .stage-columns {
-  --lanes: 5;
   container-type: inline-size scroll-state;
   display: flex;
   flex: 1;
@@ -65,20 +85,17 @@
   scroll-snap-type: x mandatory;
   scroll-padding-inline: var(--space-3);
 }
+/* The cue is a strip of the well at its trailing edge, so a partly shown lane ends cleanly under it. */
 #leadBoard .stage-columns::after {
-  content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 2; display: none; flex: none;
-  align-self: start; place-items: center; inline-size: var(--space-5); block-size: var(--touch);
+  content: "›" / ""; position: sticky; inset-inline-end: calc(-1 * var(--space-3)); z-index: 2; display: none; flex: none;
+  align-self: stretch; place-items: start center; inline-size: var(--space-5); padding-block-start: var(--space-1);
   margin-inline-start: calc(-1 * (var(--space-5) + var(--space-3)));
-  border-radius: var(--radius-2); background-color: var(--bg-app); color: var(--fg-3);
+  background-color: var(--bg-app); color: var(--fg-2); font-size: var(--font-size-title);
 }
 @container scroll-state(scrollable: inline-end) {
   #leadBoard .stage-columns::after { display: grid; }
 }
-/* Each step is that many 172px lanes and their gaps, so a computer keeps four lanes beside the open pane. */
-@container (width < 908px) { #leadBoard .stage-column { --lanes: 4; } }
-@container (width < 724px) { #leadBoard .stage-column { --lanes: 3; } }
-@container (width < 540px) { #leadBoard .stage-column { --lanes: 2; } }
-.stage-column.v2-lane { display: flex; flex: 0 0 calc((100cqi - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); scroll-snap-align: start; flex-direction: column; min-inline-size: 172px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
+.stage-column.v2-lane { display: flex; flex: 0 0 max(176px, var(--lead-lane)); scroll-snap-align: start; flex-direction: column; min-inline-size: 176px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .stage-column.v2-lane { container-type: scroll-state; }
 .stage-column.v2-lane::after {
   content: ""; position: sticky; inset-block-end: calc(-1 * var(--space-3)); z-index: 2;
@@ -88,10 +105,10 @@
 @container scroll-state(scrollable: block-end) {
   .stage-column.v2-lane::after { display: block; }
 }
-.stage-column > .v2-lane-heading { position: sticky; inset-block-start: 0; z-index: 1; display: flex; flex: none; align-items: center; gap: 6px; margin: 0; background-color: var(--bg-app); font-size: var(--font-size-body); }
+.stage-column > .v2-lane-heading { position: sticky; inset-block-start: 0; z-index: 1; display: flex; flex: none; align-items: center; gap: 6px; margin: 0; background-color: var(--bg-app); color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
 .stage-column[data-drop-active="true"] .lead-stack::after { content: ""; block-size: 64px; border: 1px dashed var(--ring); border-radius: var(--radius-2); }
 .lead-stack { display: flex; flex-direction: column; gap: var(--space-2); }
-.lead-stack > .v2-btn { align-self: flex-start; min-block-size: var(--touch); }
+.lead-stack > .v2-btn { align-self: flex-start; min-block-size: var(--touch); padding-inline: var(--space-2); }
 
 /* The last control on a short screen needs the lane's padding for content. */
 @media (min-width: 761px) and (max-height: 700px) {
@@ -105,7 +122,8 @@
   .lead-card.v2-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--selected); }
 }
 /* The name keeps the Deals card's line pitch. */
-.lead-card .v2-card-title { margin: 0; font-size: var(--font-size-body); line-height: var(--leading-body); }
+.lead-card .v2-card-title { margin: 0; font-size: var(--font-size-body); line-height: var(--leading-body); text-wrap: pretty; }
+.lead-card [data-lead-name] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* The name's button covers the whole card, so a click anywhere selects the lead; Claim sits above it. */
 .lead-card .lead-open { display: block; inline-size: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .lead-card .lead-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-2); }
@@ -118,23 +136,22 @@
 :root:not([data-theme="light"]) .lead-unclaimed { outline-color: var(--fg-2); }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
-/* Every card ends on one row: the source, then the owner's initial, Unclaimed or Claim at its end, as a Deals card
- * keeps its owner in one trailing column. A tag waits on its own line above, so the owner never moves. */
+/* Specialty and place share one line with a middle dot and truncate together. */
+.lead-specialty + .lead-place::before { content: "·" / ""; margin-inline-end: var(--space-1); color: var(--fg-3); }
+:is(.lead-card, .lead-row .lead-open):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
+.lead-card:active, .lead-row .lead-open:active { translate: 0 1px; }
 .lead-card.v2-card {
   display: grid;
-  grid-template: "title title" auto "tags tags" auto "source owner" auto "note note" auto / minmax(0, 1fr) auto;
+  /* The owner column keeps Claim's width on every card, so the avatar and Claim line up lane to lane. */
+  grid-template: "tags tags" auto "title title" auto "source owner" auto "note note" auto / minmax(0, 1fr) minmax(3.5rem, auto);
   align-items: center;
   column-gap: var(--space-2);
 }
 .lead-card > .v2-card-title { grid-area: title; }
-.lead-card > .lead-tags { grid-area: tags; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-inline-size: 0; margin-block-start: var(--space-1); }
+.lead-card > .lead-tags { grid-area: tags; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-inline-size: 0; margin-block-end: var(--space-1); }
 .lead-card > .lead-source[id] { grid-area: source; }
 .lead-card > .lead-source:not([id]) { grid-area: note; }
 .lead-card > .v2-card-meta { grid-area: owner; justify-content: flex-end; margin-block-start: var(--space-2); }
-.lead-card > .v2-card-meta > .lead-unclaimed {
-  display: inline-block; inline-size: 20px; min-inline-size: 20px; block-size: 20px;
-  padding: 0; border-radius: var(--radius-round); overflow: hidden; text-indent: 100%; white-space: nowrap;
-}
 .lead-card[aria-grabbed="true"] { box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
 .lead-skeleton { display: grid; gap: var(--space-2); min-block-size: 64px; }
 .skeleton-line { display: block; inline-size: 65%; block-size: 12px; border-radius: var(--radius-1); background-color: var(--fill); }
@@ -142,21 +159,19 @@
 .directory-select { display: inline-grid; place-items: center; inline-size: 24px; block-size: 24px; cursor: pointer; }
 .directory-select input { margin: 0; inline-size: 16px; block-size: 16px; cursor: inherit; }
 
-/* List: one flat list grouped by stage under quiet headings. */
 .lead-list { flex: 1; min-block-size: 0; padding: var(--space-2) var(--space-3) var(--space-4); overflow: auto; }
 .lead-group + .lead-group { margin-block-start: var(--space-3); }
 .lead-group-heading { display: flex; align-items: center; gap: 6px; min-block-size: 36px; margin: 0; padding-inline: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
 .lead-rows { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.lead-row { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
-.lead-row > .v2-row { flex: 1; min-inline-size: 0; overflow: hidden; }
-.lead-row .v2-row-title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.lead-row .v2-row-meta { overflow: hidden; }
-/* The owner and the tag keep their words whole; only the source gives way, with an ellipsis. */
+.lead-row { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; align-items: center; column-gap: var(--space-2); min-inline-size: 0; }
+.lead-row > * { grid-row: 1 / 4; }
+.lead-row > .v2-row { grid-column: 1; display: grid; grid-template-rows: subgrid; align-self: stretch; min-inline-size: 0; overflow: hidden; }
+.lead-row > .lead-badge { grid-area: 1 / 1; justify-self: start; margin: var(--space-2) var(--space-3) var(--space-1); pointer-events: none; z-index: 1; }
+.lead-row .v2-row-title { grid-row: 2; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lead-row .v2-row-meta { grid-area: 3 / 1; margin: var(--space-1) var(--space-3) var(--space-2); flex-wrap: wrap; pointer-events: none; }
+.lead-row-stage { font-weight: var(--font-weight-medium); }
 .lead-row .v2-row-meta > :not(.lead-source) { flex: none; }
 .lead-row .v2-row-meta .lead-source { min-inline-size: 0; margin: 0; }
-/* A partner's name and the specialty are both plain text, so a dot keeps them two facts. */
-.lead-row .lead-owner-name ~ .lead-source::before { content: "·" / ""; margin-inline-end: 6px; }
-.lead-row > [data-claim] { flex: none; }
 .filtered-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-4) var(--space-5); color: var(--fg-2); }
 
 /* ------------------------------------------------------ territory, docked under the board */
@@ -353,12 +368,12 @@
   :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
-  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(140px, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
-  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; max-inline-size: 100%; }
-  .leads-search { grid-area: 2 / 1; }
+  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
+  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .leads-search { grid-area: 2 / 1; min-inline-size: 0; }
   #leadFilter { grid-area: 2 / 2; }
   #showInquiries { grid-area: 2 / 3; }
-  #quietFilter { grid-area: 3 / 1; justify-self: start; }
+  #quietFilter { grid-area: 3 / 1 / 4 / -1; justify-self: start; }
   @media (max-width: 360px) {
     .leads-body #appToolsSlot #leadSearch { padding-inline-start: var(--space-1); }
     .leads-search > .v2-icon { display: none; }
@@ -368,7 +383,7 @@
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
   #ownerScope .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
   #leadFilter.v2-btn { padding-inline: var(--space-1); }
-  #quietFilter.v2-btn { min-inline-size: 44px; padding-inline: 0 var(--space-3); }
+  #quietFilter.v2-btn { min-inline-size: 44px; padding-inline: var(--space-3); }
   #showInquiries.v2-btn { padding-inline: var(--space-3); }
   .leads-workspace { block-size: auto; }
   .lead-surface { display: block; }
@@ -376,7 +391,12 @@
   .lead-row > .v2-row { min-block-size: 56px; }
   /* A long name wraps to a second line so the place that tells two practices apart stays in view. */
   .lead-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .lead-row .v2-row-meta { flex-wrap: wrap; gap: 2px 6px; }
+  /* Owner, specialty and place read as one truncated line split by middle dots. */
+  .lead-row .v2-row-meta { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .lead-row .v2-row-meta > * + *::before { content: "·" / ""; margin-inline: var(--space-1); color: var(--fg-3); }
+  .lead-row .v2-row-meta .lead-source { display: inline; }
+  .lead-group-heading { min-block-size: 28px; }
+  .lead-group-more { margin-inline-start: var(--space-1); min-block-size: 44px; }
   /* Claim keeps the same 16px from the screen's edge as the name on the left. */
   .lead-rows { gap: 0; }
   .lead-row { position: relative; padding-inline-end: var(--space-3); }
@@ -405,3 +425,6 @@
   #leadDetail.v2-pane[open]:not([data-view="page"]) { animation: none; }
 }
 :root[data-motion="reduced"] #leadDetail.v2-pane[open]:not([data-view="page"]) { animation: none; }
+
+.inquiry-response, .inquiry-response form, .inquiry-response label { display: grid; gap: var(--space-2); min-inline-size: 0; }
+.inquiry-response input, .inquiry-response select { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }

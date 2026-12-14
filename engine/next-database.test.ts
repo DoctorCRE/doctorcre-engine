@@ -9,7 +9,12 @@ import {
 	dropTestDatabase,
 	testDatabaseName,
 } from "../scripts/test-database.ts";
-import { copyTest, readSchema } from "./test-copy.ts";
+import {
+	copyTest,
+	PRE_DIRECT_FILING_SETTLEMENT,
+	RAW_PHASE_CLIENT_STATUS,
+	readSchema,
+} from "./test-copy.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -2614,6 +2619,13 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	deal_mail_change: [
+		"decided_at",
+		"decided_by",
+		"decision",
+		"offer_id",
+		"tour_plan_id",
+	],
 	ad: [
 		"final_at",
 		"launch_claimed_at",
@@ -2751,6 +2763,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"filed_vendor_id",
 		"filing_reason",
 		"status",
+		"withdrawn_reason",
 	],
 	reply_draft: [
 		"body",
@@ -2870,6 +2883,18 @@ const CHANGEABLE: Record<string, string[]> = {
 		"weekday_mask",
 	],
 	doc_standing_occurrence: ["finished_at", "result_conversation_id", "turn_id"],
+	doc_watch: [
+		"checked_at",
+		"doc_only",
+		"ended",
+		"history",
+		"note",
+		"note_revision",
+		"paused",
+		"revision",
+		"snoozed_until",
+		"version",
+	],
 	doc_turn: [
 		"answer",
 		"answered_by",
@@ -2962,6 +2987,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"hold_until",
 		"item_bullets",
 		"owner_party_id",
+		"purpose",
 		"repeat_cadence",
 		"resolution",
 		"resolution_reason",
@@ -3140,6 +3166,8 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	deal_mail_change: ["created_at", "decided_at", "decided_by", "id"],
+	marketing_inquiry_response: ["first_revision", "recorded_at"],
 	doc_skill_push_event: [
 		"sweep_deliver_after",
 		"sweep_exempt",
@@ -4662,6 +4690,7 @@ test("everything about the LOI deal comes back in one read, each list in order",
 				repeat_anchor_on: null,
 				repeat_cadence: null,
 				repeat_predecessor_id: null,
+				purpose: null,
 				resolution: "done",
 				resolved_at: null,
 				resolution_reason: null,
@@ -4683,6 +4712,7 @@ test("everything about the LOI deal comes back in one read, each list in order",
 				completion_outcome: null,
 				repeat_cadence: null,
 				repeat_predecessor_id: null,
+				purpose: null,
 				resolution: null,
 				resolved_at: null,
 				resolution_reason: null,
@@ -7451,7 +7481,7 @@ test("clients derive active and past status from deals, keeping the manual statu
 		assert.equal(await status(), "past_client");
 		await db.query(`insert into deal_phase_change values ('${id(710)}', '2026-05-01', 'dead', 'Example');
 		update client set status = 'paused', client_type = 'independent' where party_id = '${NEXT_BRAND}'`);
-		assert.equal(await status(), "past_client");
+		assert.equal(await status(), "paused");
 		await db.query(
 			`insert into deal_phase_change values ('${id(710)}', '2026-06-01', 'legal', null)`,
 		);
@@ -7460,6 +7490,69 @@ test("clients derive active and past status from deals, keeping the manual statu
 			`delete from deal_party where deal_id = '${id(710)}' and role = 'client'`,
 		);
 		assert.equal(await status(), "paused");
+	});
+});
+
+test("client status ignores parked and lost deals and counts a deal the imported board closed", async () => {
+	await rolledBack(async () => {
+		const clients = {
+			parkedOnly: id(9200),
+			parkedAndOpen: id(9201),
+			invoicedPhase: id(9202),
+			importedWon: id(9203),
+			lostOnly: id(9204),
+		};
+		const deal = (n: number) => id(9210 + n);
+		const ids = Object.values(clients);
+		await db.query(`${asUser(USER)};
+		insert into phase values ('closed', 'Closed'), ('invoiced', 'Invoiced');
+		insert into party (id, kind, name, how_found)
+		select client, 'company', 'Example Status Clinic ' || n, 'referral' from (values ${ids
+			.map((client, n) => `('${client}'::uuid, ${n})`)
+			.join(", ")}) as c (client, n);
+		insert into party_role (party_id, role) values ${ids.map((client) => `('${client}', 'client')`).join(", ")};
+		insert into client (party_id, status) values ${ids.map((client) => `('${client}', 'engaged')`).join(", ")};
+		update client set status = 'roster' where party_id = '${clients.parkedOnly}';
+		insert into deal (id, name, owner_user_id, parking_reason) values
+			('${deal(0)}', 'Example Parked Deal', '${USER}', 'other'),
+			('${deal(1)}', 'Example Second Parked Deal', '${USER}', 'client_paused'),
+			('${deal(2)}', 'Example Working Deal', '${USER}', null),
+			('${deal(3)}', 'Example Invoiced Deal', '${USER}', null),
+			('${deal(4)}', 'Example Imported Won Deal', '${USER}', null),
+			('${deal(5)}', 'Example Parked Beside Won Deal', '${USER}', 'other'),
+			('${deal(6)}', 'Example Lost Deal', '${USER}', null);
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal(0)}', '${clients.parkedOnly}', 'client'),
+			('${deal(1)}', '${clients.parkedAndOpen}', 'client'),
+			('${deal(2)}', '${clients.parkedAndOpen}', 'client'),
+			('${deal(3)}', '${clients.invoicedPhase}', 'client'),
+			('${deal(4)}', '${clients.importedWon}', 'client'),
+			('${deal(5)}', '${clients.importedWon}', 'client'),
+			('${deal(6)}', '${clients.lostOnly}', 'client');
+		insert into deal_phase_change values
+			('${deal(0)}', '2026-03-01', 'negotiation', null),
+			('${deal(1)}', '2026-03-01', 'negotiation', null),
+			('${deal(2)}', '2026-03-01', 'legal', null),
+			('${deal(3)}', '2026-03-01', 'invoiced', null),
+			('${deal(5)}', '2026-03-01', 'legal', null),
+			('${deal(6)}', '2026-03-01', 'dead', 'Example fell through');
+		set local role none;
+		${asJob("old_system")};
+		insert into deal_phase_change values ('${deal(4)}', '2026-03-02', 'legal', null);
+		insert into imported_deal_board (deal_id, phase, outcome, closed_on, phase_at)
+		values ('${deal(4)}', 'invoiced', 'won', '2026-03-01', '2026-03-02');
+		set local role engine`);
+		const { rows } = await db.query(
+			"select party_id, status from client_status where party_id = any($1) order by party_id",
+			[ids],
+		);
+		assert.deepEqual(rows, [
+			{ party_id: clients.parkedOnly, status: "roster" },
+			{ party_id: clients.parkedAndOpen, status: "active_deal" },
+			{ party_id: clients.invoicedPhase, status: "past_client" },
+			{ party_id: clients.importedWon, status: "past_client" },
+			{ party_id: clients.lostOnly, status: "engaged" },
+		]);
 	});
 });
 
@@ -8216,10 +8309,59 @@ insert into deal (id, name, owner_user_id) values
 	('${DIED}', 'Example Reopened Deal', '${USER}'), ('${TEAMMATES}', 'Example Teammate Deal', '${TEAMMATE}'),
 	('${THIRD}', 'Example Third Deal', '${USER}');
 insert into deal_phase_change values
-	('${FIRST}', '2019-03-01T15:00:00+00:00', 'closed', null), ('${SECOND}', '2019-09-01T15:00:00+00:00', 'closed', null),
+	('${FIRST}', '2019-03-01T15:00:00+00:00', 'closed', null), ('${SECOND}', '2026-02-01T15:00:00+00:00', 'closed', null),
 	('${DIED}', '2025-01-01T15:00:00+00:00', 'closed', null), ('${DIED}', '2025-06-01T15:00:00+00:00', 'dead', 'Example fell through'),
 	('${TEAMMATES}', '2025-03-01T15:00:00+00:00', 'closed', null), ('${THIRD}', '2026-02-01T15:00:00+00:00', 'closed', null);
 `;
+const TIER_BOUNDARY = `${LADDER}; ${CLOSED_DEALS};
+	insert into commission (deal_id, gross) values ('${SECOND}', 10000), ('${THIRD}', 20000)`;
+const BEFORE_IMPORT = id(763);
+const AFTER_IMPORT = id(764);
+const IMPORT_WITHOUT_CLOSE = id(765);
+const IMPORT_WITH_HISTORY = id(766);
+const LOST_IMPORT = id(767);
+const UNDATED_IMPORT = id(768);
+const IMPORTED_COMMISSION_DEALS = `
+${tiers([1, 0.9], [2, 0.8], [3, 0.7], [4, 0.6])};
+insert into phase values ('closed', 'Closed'), ('invoiced', 'Invoiced');
+insert into deal (id, name, owner_user_id) values
+	('${BEFORE_IMPORT}', 'Example Native Before', '${USER}'),
+	('${AFTER_IMPORT}', 'Example Native After', '${USER}'),
+	('${IMPORT_WITHOUT_CLOSE}', 'Example Invoiced Deal', '${USER}'),
+	('${IMPORT_WITH_HISTORY}', 'Example Invoiced Deal with History', '${USER}'),
+	('${LOST_IMPORT}', 'Example Lost Import', '${USER}'),
+	('${UNDATED_IMPORT}', 'Example Undated Import', '${USER}');
+insert into deal_phase_change values
+	('${BEFORE_IMPORT}', '2026-02-01T05:59:59Z', 'closed', null),
+	('${AFTER_IMPORT}', '2026-02-01T06:00:01Z', 'closed', null);
+${asJob("old_system")};
+insert into deal_phase_change values
+	-- The imported board can say Invoiced while its last saved event still says Legal.
+	('${IMPORT_WITHOUT_CLOSE}', '2026-02-10', 'legal', null),
+	('${IMPORT_WITH_HISTORY}', '2026-02-02', 'closed', null),
+	('${IMPORT_WITH_HISTORY}', '2026-02-09', 'invoiced', null),
+	('${LOST_IMPORT}', '2026-02-09', 'dead', 'Example fell through'),
+	('${UNDATED_IMPORT}', '2026-02-09', 'invoiced', null);
+insert into imported_deal_board (deal_id, phase, outcome, closed_on, phase_at) values
+	('${IMPORT_WITHOUT_CLOSE}', 'invoiced', 'won', '2026-02-01', '2026-02-10'),
+	('${IMPORT_WITH_HISTORY}', 'invoiced', 'won', '2026-02-01', '2026-02-09'),
+	('${LOST_IMPORT}', 'invoiced', 'lost', '2026-01-01', '2026-02-09'),
+	('${UNDATED_IMPORT}', 'invoiced', 'won', null, '2026-02-09');
+${asUser(USER)};
+insert into commission (deal_id, gross) select id, 100.01 from deal
+where id in ('${BEFORE_IMPORT}', '${AFTER_IMPORT}', '${IMPORT_WITHOUT_CLOSE}', '${IMPORT_WITH_HISTORY}', '${LOST_IMPORT}', '${UNDATED_IMPORT}');`;
+const IMPORTED_CLOSING_SHARES = `select deal_id, share::float8, amount::text from commission_split
+	where kind = 'closing_user' and deal_id between '${BEFORE_IMPORT}' and '${UNDATED_IMPORT}' order by deal_id`;
+const importedClosingShares = [
+	{ deal_id: BEFORE_IMPORT, share: 0.9, amount: "90.01" },
+	{ deal_id: AFTER_IMPORT, share: 0.6, amount: "60.01" },
+	{ deal_id: IMPORT_WITHOUT_CLOSE, share: 0.8, amount: "80.01" },
+	{ deal_id: IMPORT_WITH_HISTORY, share: 0.7, amount: "70.01" },
+	{ deal_id: LOST_IMPORT, share: null, amount: null },
+	{ deal_id: UNDATED_IMPORT, share: null, amount: null },
+];
+const commissionView = `select oid, relowner, relacl, pg_get_viewdef(oid) as definition
+	from pg_class where oid = 'commission_split'::regclass`;
 const split = async (deal: string) =>
 	(
 		await db.query(
@@ -8249,6 +8391,110 @@ test("each user's share comes from their ladder, by their lifetime count of clos
 			},
 		]);
 	}));
+
+test("a reopened deal leaves the ladder and a genuine reclose takes a new place", () =>
+	rolledBack(async () => {
+		await db.query(`${TIER_BOUNDARY};
+			insert into deal_phase_change values ('${SECOND}', '2026-02-03', 'legal', null)`);
+		assert.deepEqual(await split(SECOND), [
+			{ kind: "closing_user", party_id: USER, share: null, amount: null },
+			{ kind: "partner", party_id: TEAMMATE, share: null, amount: null },
+		]);
+		assert.deepEqual(await split(THIRD), [
+			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "18000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "2000.00" },
+		]);
+
+		await db.query(`insert into deal_phase_change values
+			('${SECOND}', '2026-02-05', 'closed', null),
+			('${THIRD}', '2026-02-06', 'closed', 'Example later installment')`);
+		assert.deepEqual(await split(SECOND), [
+			{ kind: "closing_user", party_id: USER, share: 0.7, amount: "7000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "3000.00" },
+		]);
+		assert.deepEqual(await split(THIRD), [
+			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "18000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "2000.00" },
+		]);
+	}));
+
+test("the commission order migration corrects existing splits and preserves view access on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const viewAccess = `select oid, relowner, relacl from pg_class where oid = 'commission_split'::regclass`;
+	const access = (await legacy.db.query(viewAccess)).rows;
+	await legacy.db.query(await readSchema("add-deal-invoice-occurrence.sql"));
+	await legacy.db.query(`begin; ${asJob("old_system")}; ${USERS}; ${asUser(USER)};
+		insert into phase values ('dead', 'Dead');
+		${TIER_BOUNDARY};
+		insert into deal_phase_change values ('${SECOND}', '2026-04-01', 'closed', 'Example later installment');
+		commit`);
+	const closingShares = async () => {
+		await legacy.db.query("set role engine_reader");
+		try {
+			return (
+				await legacy.db.query(`select deal_id, share::float8, amount::text from commission_split
+					where kind = 'closing_user' order by deal_id`)
+			).rows;
+		} finally {
+			await legacy.db.query("reset role");
+		}
+	};
+	assert.deepEqual(await closingShares(), [
+		{ deal_id: SECOND, share: 0.7, amount: "7000.00" },
+		{ deal_id: THIRD, share: 0.9, amount: "18000.00" },
+	]);
+	const migration = await readSchema("stabilize-commission-order.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(
+			(await legacy.db.query(viewAccess)).rows,
+			access,
+			`migration run ${run}`,
+		);
+		assert.deepEqual(await closingShares(), [
+			{ deal_id: SECOND, share: 0.9, amount: "9000.00" },
+			{ deal_id: THIRD, share: 0.7, amount: "14000.00" },
+		]);
+	}
+});
+
+test("the imported commission order migration ranks imports on replay with the same view and grants as a fresh database", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const fresh = (await legacy.db.query(commissionView)).rows;
+	await legacy.db.query(await readSchema("stabilize-commission-order.sql"));
+	await legacy.db.query(`begin; ${asJob("old_system")}; ${USERS}; ${asUser(USER)};
+		insert into phase values ('dead', 'Dead'), ('legal', 'Legal'); ${IMPORTED_COMMISSION_DEALS}; commit`);
+	const closingShares = async () => {
+		await legacy.db.query("set role engine_reader");
+		try {
+			return (await legacy.db.query(IMPORTED_CLOSING_SHARES)).rows;
+		} finally {
+			await legacy.db.query("reset role");
+		}
+	};
+	assert.deepEqual((await closingShares()).slice(0, 4), [
+		{ deal_id: BEFORE_IMPORT, share: 0.9, amount: "90.01" },
+		{ deal_id: AFTER_IMPORT, share: 0.8, amount: "80.01" },
+		{ deal_id: IMPORT_WITHOUT_CLOSE, share: null, amount: null },
+		{ deal_id: IMPORT_WITH_HISTORY, share: null, amount: null },
+	]);
+	const migration = await readSchema(
+		"count-invoiced-imports-in-commission-order.sql",
+	);
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(
+			(await legacy.db.query(commissionView)).rows,
+			fresh,
+			`migration run ${run}`,
+		);
+		assert.deepEqual(await closingShares(), importedClosingShares);
+	}
+});
 
 test("a deal's own split overrides the ladder, and the amounts add up to the gross to the cent", () =>
 	rolledBack(async () => {
@@ -9862,6 +10108,97 @@ const APPLY_RESEND = `update invoice_email set status = 'applied' where id = '${
 const APPLY_INVOICE = `update invoice_email set status = 'applied' where id = '${INVOICE}'`;
 const UNDO_INVOICE = `update invoice_email set status = 'undone' where id = '${INVOICE}'`;
 
+test("an invoice on a closed deal and its undo preserve both deals' commission splits", () =>
+	rolledBack(async () => {
+		const setup = `${TIER_BOUNDARY};
+			${payment({ id: INVOICE_PAYMENT, deal_id: SECOND })};
+			${invoiceEmail({ deal_id: SECOND })}; ${CHECK_AT_COMMIT}`;
+		for (const step of [setup, APPLY_INVOICE, UNDO_INVOICE]) {
+			await db.query(step);
+			assert.deepEqual(await split(SECOND), [
+				{ kind: "closing_user", party_id: USER, share: 0.9, amount: "9000.00" },
+				{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "1000.00" },
+			]);
+			assert.deepEqual(await split(THIRD), [
+				{
+					kind: "closing_user",
+					party_id: USER,
+					share: 0.7,
+					amount: "14000.00",
+				},
+				{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "6000.00" },
+			]);
+		}
+	}));
+
+test("invoiced imports keep their original ladder places through installment apply and undo, until reopening", () =>
+	rolledBack(async () => {
+		await db.query(
+			`set local role none; ${IMPORTED_COMMISSION_DEALS}; set local role engine`,
+		);
+		const closingShares = async () =>
+			(await db.query(IMPORTED_CLOSING_SHARES)).rows;
+		assert.deepEqual(await closingShares(), importedClosingShares);
+
+		for (const deal of [IMPORT_WITHOUT_CLOSE, IMPORT_WITH_HISTORY]) {
+			await db.query(`
+				${payment({ id: deal, deal_id: deal, amount: 50 })};
+				${invoiceEmail({ id: deal, deal_id: deal, payment_id: deal, evidence_ref: `example-invoice:${deal}` })};
+				${CHECK_AT_COMMIT}`);
+			for (const [status, invoiced_on, phase] of [
+				["applied", "2026-04-01", "closed"],
+				["undone", null, "invoiced"],
+			]) {
+				await db.query("update invoice_email set status = $1 where id = $2", [
+					status,
+					deal,
+				]);
+				const { rows } = await db.query(
+					`select i.status, p.invoiced_on::text,
+					(select phase from deal_phase_change where deal_id = i.deal_id order by happened_at desc limit 1)
+					from invoice_email i join commission_payment p on p.id = i.payment_id where i.id = $1`,
+					[deal],
+				);
+				assert.deepEqual(rows, [{ status, invoiced_on, phase }]);
+				assert.deepEqual(await closingShares(), importedClosingShares);
+			}
+		}
+
+		await db.query(
+			`insert into deal_phase_change (deal_id, happened_at, phase)
+			select $1, max(happened_at) + interval '1 second', 'legal' from deal_phase_change where deal_id = $1`,
+			[IMPORT_WITHOUT_CLOSE],
+		);
+		const reopenedShares = [
+			importedClosingShares[0],
+			{ deal_id: AFTER_IMPORT, share: 0.7, amount: "70.01" },
+			{ deal_id: IMPORT_WITHOUT_CLOSE, share: null, amount: null },
+			{ deal_id: IMPORT_WITH_HISTORY, share: 0.8, amount: "80.01" },
+			...importedClosingShares.slice(4),
+		];
+		assert.deepEqual(await closingShares(), reopenedShares);
+		await db.query(
+			`insert into deal_phase_change (deal_id, happened_at, phase)
+			select $1, max(happened_at) + interval '1 second', 'closed' from deal_phase_change where deal_id = $1`,
+			[IMPORT_WITHOUT_CLOSE],
+		);
+		reopenedShares[2] = {
+			deal_id: IMPORT_WITHOUT_CLOSE,
+			share: 0.6,
+			amount: "60.01",
+		};
+		assert.deepEqual(await closingShares(), reopenedShares);
+
+		await db.query(
+			"update commission set closing_share = 0.5 where deal_id = $1",
+			[IMPORT_WITH_HISTORY],
+		);
+		assert.deepEqual(await split(IMPORT_WITH_HISTORY), [
+			{ kind: "closing_user", party_id: USER, share: 0.5, amount: "50.01" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.5, amount: "50.00" },
+		]);
+	}));
+
 // biome-ignore format: one row per refusal
 const INVOICE_REFUSALS: Case[] = [
 	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${asJob("mail_capture", USER)}; ${APPLY_INVOICE}`, "invoice_email_apply_job"],
@@ -10017,6 +10354,108 @@ test("the payment receipt migration installs the schema and preserves evidence a
 				changed_by_job: "mail_capture",
 			},
 		],
+	);
+});
+
+test("the mail change migration matches the fresh schema and keeps held changes on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const changes = async () => {
+		await legacy.db.query("set search_path = pg_catalog");
+		const catalog = (await readOntologyCatalog(legacy.db)).filter(
+			({ object }) => object.startsWith("next.deal_mail_change"),
+		);
+		const { rows: indexes } = await legacy.db.query(
+			"select indexdef from pg_indexes where schemaname = 'next' and tablename = 'deal_mail_change' order by indexname",
+		);
+		return { catalog, indexes };
+	};
+	const fresh = await changes();
+	await legacy.db.query("drop table next.deal_mail_change");
+	const migration = await readSchema("add-deal-mail-change.sql");
+	await legacy.db.query(migration);
+	assert.deepEqual(await changes(), fresh);
+	await legacy.db.query(
+		`set search_path = next, pg_catalog; set engine.user_id = '${USER}'; ${USERS}`,
+	);
+	await legacy.db.query(`set role engine; ${SEED}; reset role;
+		insert into deal_mail_change (deal_id, activity_id, kind, evidence, report, report_hash, decision)
+		values ('${DEAL}', '${EMAIL}', 'offer', 'Rent is now $28.', '{}', '${"a".repeat(64)}', 'pending')`);
+	await legacy.db.query(migration);
+	assert.deepEqual(await changes(), fresh);
+	assert.deepEqual(
+		(
+			await legacy.db.query(
+				"select decision from next.deal_mail_change where activity_id = $1",
+				[EMAIL],
+			)
+		).rows,
+		[{ decision: "pending" }],
+	);
+});
+
+test("the client status migration replaces the raw phase view, keeps its grants and replays", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const view = async () => {
+		await legacy.db.query("set search_path = pg_catalog");
+		const catalog = (await readOntologyCatalog(legacy.db)).filter(
+			({ object }) => object === "next.client_status",
+		);
+		const { rows } =
+			await legacy.db.query(`select pg_get_viewdef(oid) as definition, relacl::text as acl
+			from pg_class where oid = 'next.client_status'::regclass`);
+		return { catalog, rows };
+	};
+	const fresh = await view();
+	await legacy.db.query(RAW_PHASE_CLIENT_STATUS);
+	assert.notDeepEqual((await view()).rows, fresh.rows);
+	const migration = await readSchema("fix-client-status-view.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(await view(), fresh, `migration run ${run}`);
+	}
+});
+
+test("the direct deal filing migration installs the settlement, keeps saved requests and replays", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const settlement = async () =>
+		(
+			await legacy.db.query(`select
+				(select pg_get_constraintdef(oid) from pg_constraint
+					where conrelid = 'next.proposal'::regclass and conname = 'proposal_superseded_reason') as reason,
+				array(select pg_get_functiondef(oid) from pg_proc where pronamespace = 'next'::regnamespace
+					and proname in ('supersede_filing', 'settle_answered_request', 'settle_filed_requests', 'lock_filed_email')
+					order by proname) as functions,
+				array(select pg_get_triggerdef(oid) from pg_trigger
+					where tgname in ('settle_answered_request', 'settle_filed_requests', 'lock_filed_email') order by tgname) as triggers`)
+		).rows;
+	const fresh = await settlement();
+	await legacy.db.query(PRE_DIRECT_FILING_SETTLEMENT);
+	assert.notDeepEqual(await settlement(), fresh);
+	const saved = id(3081);
+	await legacy.db.query(`begin; set local search_path = next, pg_catalog; ${asJob("old_system")}; ${USERS}; ${SEED};
+		${asJob("mail_capture")};
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job)
+		values ('${saved}', 'file_to_deal', '${EMAIL}', 'email', '${DEAL}', 'Saved before the migration.', 'mail_capture');
+		commit;`);
+	const migration = await readSchema("settle-direct-deal-filing.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(await settlement(), fresh, `migration run ${run}`);
+	}
+	assert.deepEqual(
+		(
+			await legacy.db.query(
+				"select status, decided_at from next.proposal where id = $1",
+				[saved],
+			)
+		).rows,
+		[{ status: "pending", decided_at: null }],
 	);
 });
 

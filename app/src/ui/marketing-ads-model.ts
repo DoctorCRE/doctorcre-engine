@@ -67,8 +67,9 @@ export const adsSchema = z.object({
   can_approve: z.boolean(),
   ads: z.array(ad),
   promotable_posts: z.array(z.object({ id: z.string(), handle: z.string(), format: z.string(), text: z.string() })),
+  inquiry_offers: z.array(z.object({ slug: z.string(), label: z.string() })).optional(),
 });
-const conversations = {
+const stageReadings = {
   // During an Engine rollout, missing readings show an em dash.
   page_views: z.int().nonnegative().optional(),
   qualified_conversations: z.int().nonnegative().optional(),
@@ -81,7 +82,7 @@ const results = z.object({
   human_clicks: z.int(),
   leads: z.int(),
   cost_per_lead_cents: money.nullable(),
-  ...conversations,
+  ...stageReadings,
 });
 const inquiryCounts = z.object({
   new_lead: z.int().nonnegative(),
@@ -94,7 +95,7 @@ export const paidScorecardSchema = z.object({
   hub_views: z.int().nonnegative().optional(),
   paid: results.extend({ inquiries: inquiryCounts.optional() }),
   organic: results.pick({ human_clicks: true, leads: true }).extend({
-    ...conversations,
+    ...stageReadings,
     cost_per_qualified_conversation_cents: money
       .nullable()
       .transform(() => null)
@@ -270,20 +271,22 @@ export const clickRate = (clicks: number, impressions: number) =>
 export const costPer = (spentCents: number, results: number) =>
   results > 0 ? dollars(Math.round(spentCents / results)) : "—";
 
-type Conversations = Pick<PaidScorecard["paid"], keyof typeof conversations>;
-type Results = Pick<PaidScorecard["paid"], "spend_cents" | "impressions" | "link_clicks" | "leads"> & Conversations;
-export const noResults: Results = { spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 };
+type StageReadings = Pick<PaidScorecard["paid"], keyof typeof stageReadings>;
+type Results = Pick<PaidScorecard["paid"], "spend_cents" | "impressions" | "link_clicks" | "leads"> & StageReadings;
 
-export function conversationFacts(results: Conversations | null) {
+export const stageEstimateNote =
+  "Stage estimates include existing clients and leads past New. A PDF request can count even if nobody spoke.";
+
+export function stageReadingFacts(results: StageReadings | null) {
   const { page_views, qualified_conversations, cost_per_qualified_conversation_cents } = results ?? {};
   return [
     { label: "Page views", value: page_views === undefined ? "—" : countText(page_views) },
     {
-      label: "Qualified conversations",
+      label: "People by stage (estimate)",
       value: qualified_conversations === undefined ? "—" : countText(qualified_conversations),
     },
     {
-      label: "Cost per qualified conversation",
+      label: "Cost per person (estimate)",
       value: cost_per_qualified_conversation_cents == null ? "—" : dollars(cost_per_qualified_conversation_cents),
     },
   ];
@@ -298,7 +301,7 @@ export function summarizePaidDashboard(paid: Results | null) {
     { label: "CTR", value: paid ? clickRate(paid.link_clicks, paid.impressions) : "—" },
     { label: "Leads", value: paid ? countText(paid.leads) : "—" },
     { label: "Cost per lead", value: paid ? costPer(paid.spend_cents, paid.leads) : "—" },
-    ...conversationFacts(paid),
+    ...stageReadingFacts(paid),
   ];
 }
 

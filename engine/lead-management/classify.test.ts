@@ -4,6 +4,7 @@ import type {
 	LeadPlayCategory,
 	LeadVertical,
 } from "../../shared/lead-management.ts";
+import { leadAttention } from "../../shared/lead-priority.ts";
 import { copyTest } from "../test-copy.ts";
 import { classifyCandidate } from "./classify.ts";
 
@@ -12,6 +13,33 @@ const classify = (
 	source_row: unknown,
 	estimated_lease_on: string | null = null,
 ) => classifyCandidate({ source_row, estimated_lease_on }, today);
+
+test("a recorded lease estimate remains a possible reason and carries the estimate confidence", () => {
+	const attention = leadAttention(
+		{
+			segment: "T2 Lease Events",
+			est_lease_event: "2027-05-01",
+			event_confidence: "high",
+		},
+		{
+			quiet: undefined,
+			today: "2026-12-11",
+			nextActionDay: null,
+			emailAcknowledged: false,
+		},
+	);
+	assert.deepEqual(attention.reason, {
+		kind: "lease_renewal",
+		confidence: "possible",
+		label: "Possible renewal",
+		evidence: {
+			kind: "lease_estimate",
+			date: "2027-05-01",
+			confidence: "high",
+		},
+	});
+	assert.equal(attention.needsAttention, false);
+});
 
 test("stored classification keeps the Batch 1 plays, specialties and channels", async (t) => {
 	const database = copyTest();

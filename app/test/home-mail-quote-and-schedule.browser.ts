@@ -6,6 +6,7 @@ import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { answeredTurn, conversation, docSocket } from "./doc-chat-fixture.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -26,6 +27,7 @@ after(async () => {
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const today = "2026-12-01";
 const draftId = id(3100);
+const readySender = { state: "ready", sender: "reply@example.test" };
 const dealId = id(99);
 const firstEmailId = id(319);
 const secondEmailId = id(320);
@@ -57,10 +59,14 @@ async function openHomePage(
   options: {
     viewport?: { width: number; height: number };
     theme?: "light" | "dark";
+    liveDoc?: boolean;
+    empty?: boolean;
     draft?: DraftFixture;
+    sender?: Record<string, unknown>;
     thread?: {
       activity_id: string;
       sender_name: string;
+      summary?: string;
       happened_at: string;
       body: string;
       folded: string | null;
@@ -192,9 +198,9 @@ async function openHomePage(
   });
   await page.route("**/api/engine/doc/link/status", (route) => route.fulfill({ json: { status: "ready" } }));
   await page.route("**/api/engine/home/inbox*", (route) => {
-    const card = makeCard();
-    const waiting = card.tile === "waiting" ? [card] : [];
-    const inbox = card.tile === "inbox" ? [card] : [];
+    const card = options.empty ? null : makeCard();
+    const waiting = card?.tile === "waiting" ? [card] : [];
+    const inbox = card?.tile === "inbox" ? [card] : [];
     return route.fulfill({
       json: {
         ok: true,
@@ -274,7 +280,7 @@ async function openHomePage(
     const { name, arguments: args } = call.params;
     let result: unknown = { ok: true, items: [], deals: [], leads: [], proposals: [] };
     if (name === "read-home-inbox-v5") {
-      const card = makeCard();
+      const items = options.empty ? [] : [makeCard()];
       result = {
         ok: true,
         schema_version: "home-inbox.v5",
@@ -282,10 +288,11 @@ async function openHomePage(
         limit: 1000,
         working_collapsed: true,
         engine_marks: true,
-        items: [card],
+        items,
       };
     } else if (name === "read-engine-home-draft") {
       result = {
+        managed_sender: options.sender ?? readySender,
         ...draft,
         source_activity: { id: secondEmailId, kind: "email", subject: "LOI Terms Update" },
         thread,
@@ -314,9 +321,10 @@ async function openHomePage(
     });
   });
 
+  const live = options.liveDoc ? await docSocket(page) : undefined;
   await page.goto(`${appOrigin}/`);
   await page.locator("#homeRoot[data-home-ready]").waitFor();
-  return { page, draft, getUpdatesCountCalls: () => updatesCountCalls };
+  return { page, draft, live, getUpdatesCountCalls: () => updatesCountCalls };
 }
 
 async function selectSubstringInLocator(page: Page, selector: string, substring: string) {
@@ -352,6 +360,28 @@ async function selectSubstringInLocator(page: Page, selector: string, substring:
   );
 }
 
+test("An expired Outlook check keeps the reply editable without offering delivery", async (t) => {
+  const { page } = await openHomePage(t, {
+    sender: { state: "stale" },
+    draft: {
+      draft_id: draftId,
+      version: 1,
+      status: "pending",
+      subject: "Re: LOI Terms Update",
+      body: "This reply stays saved.",
+      to: "doctor@example.test",
+      cc: "partner@example.test",
+      attachments: [],
+    },
+  });
+  await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+  const dialog = page.locator(".home-focus-host");
+  await expect(dialog.getByText(/Outlook sender check expired/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Send (reply|later)$/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(dialog.getByLabel("Message", { exact: true })).toHaveValue("This reply stays saved.");
+});
+
 test("Home lists no Updates destination and reads no Updates count", async (t) => {
   const { page, getUpdatesCountCalls } = await openHomePage(t);
   await page.getByRole("region", { name: "Your Moves", exact: true }).waitFor();
@@ -359,8 +389,196 @@ test("Home lists no Updates destination and reads no Updates count", async (t) =
   assert.equal(getUpdatesCountCalls(), 0);
 });
 
-test("#1730 selecting text in the second same-subject email quotes into reply and hands off exact span to Doc", async (t) => {
+for (const width of [390, 1440]) {
+  test(`Home shows dated points until earlier emails are opened at ${width}px`, async (t) => {
+    const base = { folded: null, send_outcome: null };
+    const { page } = await openHomePage(t, {
+      viewport: { width, height: 844 },
+      thread: [
+        {
+          ...base,
+          activity_id: firstEmailId,
+          sender_name: "Lee Example",
+          happened_at: "2024-12-12T02:00:00Z",
+          body: "Hi Sam,\n\nSend plans &amp; rates? Include photos.\nThanks,\nLee\nFrom: Pat Example",
+        },
+        {
+          ...base,
+          activity_id: id(321),
+          sender_name: "Pat Example",
+          happened_at: "2025-12-12T16:00:00Z",
+          body: "Full parking terms.",
+          summary: "Pat confirmed parking. More details follow.",
+        },
+        {
+          ...base,
+          activity_id: secondEmailId,
+          sender_name: "Sam Example",
+          happened_at: "2026-12-01T16:00:00Z",
+          body: "Plans attached.",
+        },
+      ],
+    });
+    await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+    const thread = page.getByRole("region", { name: "Email thread" });
+    const emails = thread.getByRole("article");
+    await emails.getByText("Plans attached.").waitFor();
+    assert.equal(await emails.count(), 1);
+    const points = thread.getByRole("listitem");
+    assert.deepEqual(await points.locator("span").allTextContents(), [
+      "Pat confirmed parking.",
+      "Lee: Send plans & rates?",
+    ]);
+    assert.deepEqual(await points.locator("time").allTextContents(), ["Dec 12, 2025", "Dec 11, 2024"]);
+    assert.equal(await points.last().locator("time").getAttribute("datetime"), "2024-12-12T02:00:00Z");
+    assert.ok(
+      await thread.evaluate((node) => {
+        const article = node.querySelector("article")?.getBoundingClientRect();
+        const list = node.querySelector("ul")?.getBoundingClientRect();
+        const dates = [...node.querySelectorAll("li time")];
+        return (
+          article &&
+          list &&
+          list.top >= article.bottom &&
+          node.scrollWidth <= node.clientWidth &&
+          dates.every((date) => Math.abs(date.getBoundingClientRect().right - list.right) < 1)
+        );
+      }),
+    );
+    const show = thread.getByRole("button", { name: "Show earlier emails (2)" });
+    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await show.click();
+    assert.deepEqual(await emails.evaluateAll((nodes) => nodes.map((node) => node.id)), [
+      `email-msg-${secondEmailId}`,
+      `email-msg-${id(321)}`,
+      `email-msg-${firstEmailId}`,
+    ]);
+    await expect(emails.nth(1)).toContainText("Full parking terms.");
+    await expect(emails.last()).toContainText("Include photos.");
+    await thread.getByRole("button", { name: "Hide earlier emails" }).click();
+    await expect(emails).toHaveCount(1);
+    await expect(points).toHaveCount(2);
+  });
+}
+
+test("Jump to quoted email reopens and focuses the earlier message", async (t) => {
   const { page } = await openHomePage(t);
+  await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+  const thread = page.getByRole("region", { name: "Email thread" });
+  await thread.getByRole("button", { name: "Show earlier emails (1)" }).click();
+  await selectSubstringInLocator(page, `[data-email-quote-source="${firstEmailId}"]`, "Base rent is $38/SF.");
+  await expect(thread.getByRole("link", { name: "Ask Doc about quote" })).toHaveAttribute(
+    "href",
+    new RegExp(firstEmailId),
+  );
+  await thread.getByRole("button", { name: "Quote in reply" }).click();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/> Base rent is \$38\/SF\./);
+  await thread.getByRole("button", { name: "Hide earlier emails" }).click();
+  await page.getByRole("button", { name: /Jump to quoted email/ }).click();
+  await expect(thread.locator(`#email-msg-${firstEmailId}`)).toBeFocused();
+  await expect(thread.getByRole("button", { name: "Hide earlier emails" })).toHaveAttribute("aria-expanded", "true");
+});
+
+test("Ask Doc on Home respects modified clicks and keeps drafts and arriving answers across Escape", async (t) => {
+  const { page, live } = await openHomePage(t, { liveDoc: true, empty: true });
+  assert.ok(live);
+  const home = page.url();
+  const link = page.locator("#askDocLink");
+  const companion = page.locator("dialog#docCompanion");
+  const question = companion.getByLabel("Question for Doc");
+  const sent: Record<string, unknown>[] = [];
+  const draft = answeredTurn.question;
+  const answer = () => ({ ...answeredTurn, question: draft, idempotency_key: sent[0]?.idempotency_key });
+  await page.route("**/api/engine/doc/conversations*", (route) =>
+    route.fulfill({
+      json: {
+        conversations: [{ ...conversation, id: id(701), title: "Review lease terms", state: "waiting_ok" }],
+        next_before: null,
+      },
+    }),
+  );
+  await page.route(`**/api/engine/doc/conversations/${conversation.id}*`, (route) =>
+    route.fulfill({ json: { conversation, turns: [answer()], child_jobs: [] } }),
+  );
+  const reads: string[] = [];
+  await page.route(`**/api/engine/doc/conversations/${conversation.id}/seen`, (route) => {
+    reads.push(route.request().method());
+    return route.fulfill({ json: { id: conversation.id } });
+  });
+  await page.route("**/api/engine/doc/shares*", (route) => route.fulfill({ json: { shares: [] } }));
+  await page.route("**/api/engine/doc/turns*", (route) => {
+    sent.push(asRecord(route.request().postDataJSON()));
+    return route.fulfill({
+      status: 202,
+      json: { conversation_id: conversation.id, turn: { ...answer(), state: "working", answer: null } },
+    });
+  });
+  await expect(link).toHaveAttribute("href", "/doc-chats");
+  // Observe the browser's default action after the shell handlers, then suppress opening a real tab.
+  const intercepted = await link.evaluate((anchor) => {
+    const prevented: boolean[] = [];
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      window.addEventListener(
+        "click",
+        (event) => {
+          prevented.push(event.defaultPrevented);
+          event.preventDefault();
+        },
+        { once: true },
+      );
+      anchor.dispatchEvent(new MouseEvent("click", { ...modifier, bubbles: true, cancelable: true }));
+    }
+    return prevented;
+  });
+  assert.deepEqual(intercepted, [false, false]);
+  await expect(companion).toBeHidden();
+
+  await link.click();
+  await expect(question).toBeEditable();
+  await expect(companion.getByRole("link", { name: "Needs review · Review lease terms" })).toHaveAttribute(
+    "href",
+    `/doc-chats?chat=${id(701)}`,
+  );
+  await companion.getByRole("button", { name: "Recent chats" }).click();
+  await companion.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(companion).toBeHidden();
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(link).not.toBeFocused();
+  await link.click();
+  await page.keyboard.press("Escape");
+  await companion.getByRole("button", { name: "Plan my day" }).click();
+  await expect(question).toHaveValue(/tackle first today/);
+  await question.fill(draft);
+  await question.press("Escape");
+  await expect(companion).toBeHidden();
+  await expect(page.getByRole("region", { name: "Your Moves", exact: true })).toBeVisible();
+  await link.click();
+  await expect(question).toBeVisible();
+  await expect(question).toHaveValue(draft);
+  assert.equal(page.url(), home);
+  assert.equal(sent.length, 0);
+  await expect(companion.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+  await question.press("Enter");
+  await expect(companion.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
+  await expect(link).toHaveAttribute("title", "Doc is working");
+  await question.press("Escape");
+  await expect(companion).toBeHidden();
+  await live.notice();
+  await expect(link).toHaveAttribute("title", "Answer ready");
+  assert.deepEqual(reads, []);
+  await link.click();
+  await expect(companion.getByText(answeredTurn.answer.text)).toBeVisible();
+  await expect(link).not.toHaveAttribute("title", "Answer ready");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.question, draft);
+  assert.equal(page.url(), home);
+  await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
+  await expect(companion).toBeHidden();
+});
+
+test("#1730 a phone reply keeps its edits while Doc answers about the exact quote in a second same-subject email", async (t) => {
+  const { page } = await openHomePage(t, { viewport: { width: 390, height: 844 } });
   await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
   const dialog = page.locator(".home-focus-host");
   await dialog.getByText("Second email body: Landlord offers $45/SF TI allowance 🏢.").waitFor();
@@ -393,10 +611,9 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
   assert.equal(parsedDocUrl.searchParams.get("deal"), dealId);
   assert.equal(parsedDocUrl.searchParams.has("quote"), false);
 
-  // Set up Doc API mocks and navigate via the Ask Doc link.
+  const home = page.url();
   const postedAsks: Record<string, unknown>[] = [];
   const convId = id(901);
-  const turnId = id(902);
   let turnContextResponse: Record<string, unknown> = {
     kind: "email",
     id: secondEmailId,
@@ -417,27 +634,33 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
       json: { choice: { first: { provider: "claude", model: "sonnet", effort: "medium" }, second: null } },
     }),
   );
+  function turn(body: Record<string, unknown>, index: number) {
+    return {
+      id: id(902 + index),
+      position: index + 1,
+      created_at: "2026-12-01T16:00:00.000Z",
+      question: body.question,
+      idempotency_key: body.idempotency_key,
+      context: index === 0 ? turnContextResponse : null,
+      draft_review: null,
+      state: "answered",
+      answer: {
+        kind: "answer",
+        text: index === 0 ? "Yes, counter at $50/SF." : "That adds $5/SF.",
+        sources: [],
+        proposal: null,
+      },
+      confirmation: null,
+      waiting_reason: null,
+    };
+  }
   await page.route("**/api/engine/doc/conversations**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith(`/${convId}`)) {
       return route.fulfill({
         json: {
           conversation: { id: convId, title: "LOI Terms Update", created_at: "2026-12-01T16:00:00.000Z" },
-          turns: [
-            {
-              id: turnId,
-              position: 1,
-              created_at: "2026-12-01T16:00:00.000Z",
-              question: "Should we counter on TI?",
-              idempotency_key: id(903),
-              context: turnContextResponse,
-              draft_review: null,
-              state: "answered",
-              answer: { kind: "answer", text: "Yes, counter at $50/SF.", sources: [], proposal: null },
-              confirmation: null,
-              waiting_reason: null,
-            },
-          ],
+          turns: postedAsks.map(turn),
           child_jobs: [],
         },
       });
@@ -450,37 +673,22 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
     postedAsks.push(body);
     return route.fulfill({
       status: 202,
-      json: {
-        conversation_id: convId,
-        turn: {
-          id: turnId,
-          position: 1,
-          created_at: "2026-12-01T16:00:00.000Z",
-          question: body.question,
-          idempotency_key: body.idempotency_key,
-          context: turnContextResponse,
-          draft_review: null,
-          state: "answered",
-          answer: { kind: "answer", text: "Yes, counter at $50/SF.", sources: [], proposal: null },
-          confirmation: null,
-          waiting_reason: null,
-        },
-      },
+      json: { conversation_id: convId, turn: turn(body, postedAsks.length - 1) },
     });
   });
 
   await askDoc.click();
-  await page.waitForURL("**/doc-chats*");
-  const composerQuote = page.getByRole("region", { name: "Quoted email", exact: true });
-  await composerQuote.waitFor();
-  assert.ok((await composerQuote.textContent())?.includes(quote));
+  const companion = page.locator("dialog#docCompanion");
+  await expect(companion.getByRole("region", { name: "Quoted email", exact: true })).toContainText(quote);
+  assert.equal(page.url(), home);
+  assert.equal(postedAsks.length, 0);
 
-  const questionInput = page.getByLabel("Question for Doc");
+  const questionInput = companion.getByLabel("Question for Doc");
   assert.equal(await questionInput.inputValue(), "");
   await questionInput.fill("Should we counter on TI?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await companion.getByRole("button", { name: "Send", exact: true }).click();
 
-  await page.getByText("Yes, counter at $50/SF.").waitFor();
+  await companion.getByText("Yes, counter at $50/SF.").waitFor();
   assert.equal(postedAsks.length, 1);
   assert.equal(postedAsks[0]?.question, "Should we counter on TI?");
   assert.deepEqual(postedAsks[0]?.context, {
@@ -491,14 +699,32 @@ test("#1730 selecting text in the second same-subject email quotes into reply an
   });
 
   // Projected source chip returns to exact message and shows exact quote.
-  const sourceLink = page.getByRole("link", { name: /LOI Terms Update/ });
+  const sourceLink = companion.getByRole("link", { name: /LOI Terms Update/ });
   await sourceLink.waitFor();
   assert.equal(await sourceLink.getAttribute("href"), `/deals?deal=${dealId}&email=${secondEmailId}`);
-  await page.getByText(quote, { exact: true }).waitFor();
+  await companion.getByText(quote, { exact: true }).waitFor();
+  await questionInput.fill("How much more is that?");
+  await companion.getByRole("button", { name: "Send", exact: true }).click();
+  await companion.getByText("That adds $5/SF.").waitFor();
+  assert.equal(postedAsks.length, 2);
+  assert.equal(postedAsks[1]?.conversation_id, convId);
+  assert.equal(postedAsks[1]?.context, undefined);
+  assert.equal(page.url(), home);
+  const full = await companion.getByRole("link", { name: "Open full Ask Doc" }).getAttribute("href");
+  assert.ok(full);
+  const chat = new URL(full, home);
+  assert.equal(chat.pathname, "/doc-chats");
+  assert.equal(chat.searchParams.get("chat"), convId);
+  assert.equal(chat.hash, "");
+  await questionInput.press("Escape");
+  await expect(companion).toBeHidden();
+  await expect(bodyField).toBeVisible();
+  await expect(bodyField).toHaveValue(bodyValue);
+  assert.equal(page.url(), home);
 
   // Access removed: Engine returns { kind: "email", unavailable: true } -> no quote text or link leaked.
   turnContextResponse = { kind: "email", unavailable: true };
-  await page.reload();
+  await page.goto(chat.href);
   await page.getByText("Quoted email unavailable.").waitFor();
   assert.equal(await page.getByText(quote, { exact: true }).count(), 0);
 });
@@ -698,7 +924,6 @@ test("#1739 stale 409 conflict on Cancel surfaces Review updated card and Doc re
     },
   });
   const { page } = ctx;
-  await page.getByText(/^Waiting [1-9]/).click();
   await page.getByRole("button", { name: "Reply scheduled to Sam" }).click();
   const dialog = page.locator(".home-focus-host");
   await dialog.getByText(/Scheduled for Mon, Jul 6.*8:00 AM/).waitFor();
@@ -726,7 +951,9 @@ test("#1739 stale 409 conflict on Cancel surfaces Review updated card and Doc re
       json: { choice: { first: { provider: "claude", model: "sonnet", effort: "medium" }, second: null } },
     }),
   );
-  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) => route.fulfill({ json: docDraftState }));
+  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) =>
+    route.fulfill({ json: { ...docDraftState, managed_sender: readySender } }),
+  );
   await page.route(`**/api/engine/reply-drafts/${draftId}/submission`, (route) => {
     const body = asRecord(route.request().postDataJSON());
     assert.equal(body.delivery_contract, "managed");
@@ -880,7 +1107,6 @@ test("#1739 HM12 newer_partner_reply on Send now exits waiting read-only state o
     },
   });
   const { page } = ctx;
-  await page.getByText(/^Waiting [1-9]/).click();
   await page.getByRole("button", { name: "Reply scheduled to Sam" }).click();
   const dialog = page.locator(".home-focus-host");
   await dialog.getByRole("button", { name: "Send now", exact: true }).click();
@@ -928,7 +1154,9 @@ test("#1739 HM12 newer_partner_reply on Send now exits waiting read-only state o
       json: { choice: { first: { provider: "claude", model: "sonnet", effort: "medium" }, second: null } },
     }),
   );
-  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) => route.fulfill({ json: docDraft }));
+  await page.route(`**/api/engine/reply-drafts/${draftId}`, (route) =>
+    route.fulfill({ json: { ...docDraft, managed_sender: readySender } }),
+  );
   await page.route(`**/api/engine/reply-drafts/${draftId}/send-now`, (route) => {
     docDraft = {
       ...docDraft,
@@ -1119,6 +1347,7 @@ test("#1739 DocReplySchedulePreview reloads after Save revision to submit v2, an
     }
     return route.fulfill({
       json: {
+        managed_sender: readySender,
         draft_id: draftId,
         status: "pending",
         version: draftVersion,

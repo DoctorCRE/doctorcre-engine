@@ -27,6 +27,7 @@ export type LensCard = {
   node: LensNode;
   links: LensLink[];
   wire: "referred" | "can_introduce" | "connection";
+  directed: boolean;
   offered: boolean;
 };
 export type Lens = { centre: LensNode; inbound: LensCard[]; outbound: LensCard[]; offers: number | null };
@@ -44,7 +45,7 @@ export type Camp = {
   head: LensNode | null;
   headBadge: string | null;
   headTies: Tie[];
-  seats: { node: LensNode; badges: string[]; ties: Tie[] }[];
+  seats: { node: LensNode; badges: string[]; note?: string; ties: Tie[] }[];
 };
 type Team = {
   deal: LensNode;
@@ -130,9 +131,17 @@ export function egoLens(network: LensNetwork, focus: string | null): Lens | null
   const cards = new Map<string, LensCard & { inbound: boolean }>();
   function add(node: LensNode | undefined, inbound: boolean, link: LensLink) {
     if (!node || node.id === centre?.id) return;
-    const card = cards.get(node.id) ?? { node, links: [], wire: "connection", offered: offered.has(node.id), inbound };
+    const card = cards.get(node.id) ?? {
+      node,
+      links: [],
+      wire: "connection",
+      directed: false,
+      offered: offered.has(node.id),
+      inbound,
+    };
     card.links.push(link);
     card.inbound ||= inbound;
+    card.directed ||= directional.has(link.kind);
     if (link.kind === "referred" || link.kind === "referral") card.wire = "referred";
     else if (link.kind === "can_introduce" && card.wire === "connection") card.wire = "can_introduce";
     cards.set(node.id, card);
@@ -327,6 +336,13 @@ function assignCamps(
   return people;
 }
 
+function seatAnnotation(edge: LensEdge | undefined): { badge?: string; note?: string } {
+  if (!edge) return {};
+  const summary = edge.summary?.trim();
+  if (summary && (summary.length > 28 || /[.!?]$/.test(summary))) return { note: summary };
+  return { badge: summary || EDGE_LABELS[edge.kind] || edge.kind };
+}
+
 export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: string) => string): Camp[] {
   const { client, deal, referrer } = team;
   const referrerCamp: Camp = {
@@ -364,19 +380,40 @@ export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: st
   for (const node of team.members) {
     const camp = people.get(node.id);
     if (!camp) continue;
-    const badges = [];
-    if (camp.key === "referrer") badges.push(referrerCamp.title);
-    if (camp.key === "client") badges.push(clientCamp.title);
-    const edge = roles.get(node.id);
-    if (edge) badges.push(edge.summary?.trim() || EDGE_LABELS[edge.kind] || edge.kind);
-    camp.seats.push({ node, badges, ties: ties(node.id) });
+    const { badge, note } = seatAnnotation(roles.get(node.id));
+    const badges = [camp.key === "referrer" ? referrerCamp.title : "", badge ?? ""].filter(Boolean);
+    camp.seats.push({ node, badges, ...(note ? { note } : {}), ties: ties(node.id) });
+  }
+  if (referrerCamp.head && !referrerCamp.seats.length) {
+    referrerCamp.title = "Referrer";
+    referrerCamp.headBadge = null;
   }
   return [referrerCamp, ownerCamp, clientCamp].filter(({ head, seats }) => head || seats.length);
 }
 
+export function wirePath(from: Point, to: Point): string {
+  const middle = (from.x + to.x) / 2;
+  return `M ${from.x} ${from.y} C ${middle} ${from.y}, ${middle} ${to.y}, ${to.x} ${to.y}`;
+}
+
 export function fanPaths(anchor: Point, ends: Point[]): string[] {
-  return ends.map(({ x, y }) => {
-    const middle = (anchor.x + x) / 2;
-    return `M ${anchor.x} ${anchor.y} C ${middle} ${anchor.y}, ${middle} ${y}, ${x} ${y}`;
-  });
+  return ends.map((end) => wirePath(anchor, end));
+}
+
+/** Spreads wire starts down one card edge, at most 8px apart, so curves leave from separate points. */
+export function fanAnchors({ x, top, bottom }: { x: number; top: number; bottom: number }, count: number): Point[] {
+  const middle = (top + bottom) / 2;
+  const step = count > 1 ? Math.min(8, Math.max(0, bottom - top - 16) / (count - 1)) : 0;
+  return Array.from({ length: count }, (_, i) => ({ x, y: middle + (i - (count - 1) / 2) * step }));
+}
+
+export function edgeEnd({ x, y }: Point, directed: boolean): string {
+  return directed
+    ? `M ${x} ${y} L ${x - 7} ${y - 3.5} L ${x - 7} ${y + 3.5} Z`
+    : `M ${x - 2.5} ${y} a 2.5 2.5 0 1 0 5 0 a 2.5 2.5 0 1 0 -5 0`;
+}
+
+export function pathTag(path: WarmPath): string {
+  if (path.offered) return "Introduction on offer";
+  return path.shape === "fork" ? `${path.hops} hops · ${path.routes} routes` : `${path.hops} hops`;
 }

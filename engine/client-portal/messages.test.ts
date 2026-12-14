@@ -14,6 +14,7 @@ import {
 } from "./notices.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
+import { laneCFixture } from "./uploads.test-support.ts";
 
 const origin = "https://client.example.test";
 const appOrigin = "https://app.example.test";
@@ -222,10 +223,41 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	});
 
 	await t.test(
-		"MS-2 and MS-7 co-contacts share one thread; only a real read marks it seen",
+		"MS-2 and MS-7 HEAD leaves the thread unread and GET marks it seen for just that contact",
 		async () => {
-			const first = await thread(tokens.b);
+			const path = `/deals/${deal}/messages`;
+			const markers = async () =>
+				(
+					await db.query<{ party_id: string; last_seen_at: string }>(
+						"select party_id, last_seen_at::text from portal_message_seen where deal_id = $1 order by party_id",
+						[deal],
+					)
+				).rows;
+			const before = await markers();
+			assert.equal(
+				(await read(await check(`/deals/${deal}`, tokens.b))).unread,
+				1,
+			);
+			const head = await check(path, tokens.b, { method: "HEAD" });
+			assert.equal(head.status, 200);
+			assert.equal(head.headers.get("cache-control"), "private, no-store");
+			assert.ok(head.headers.get("x-portal-csrf"));
+			assert.equal(head.body, null);
+			assert.deepEqual(await markers(), before);
+
+			const get = await check(path, tokens.b);
+			assert.equal(get.status, 200);
+			assert.deepEqual([...get.headers], [...head.headers]);
+			const first = await read(get);
+			assert.ok(first.composer);
 			assert.equal(first.last_seen_at, null);
+			assert.equal(first.unread, 1);
+			const after = await markers();
+			assert.ok(after.some(({ party_id }) => party_id === contactB));
+			assert.deepEqual(
+				after.filter(({ party_id }) => party_id !== contactB),
+				before,
+			);
 			assert.deepEqual(
 				first.messages.map(
 					({ author, author_kind, body }: Record<string, string>) => ({
@@ -244,6 +276,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			);
 			const again = await thread(tokens.b);
 			assert.ok(again.last_seen_at);
+			assert.equal(again.unread, 0);
 			const unread = await check(`/deals/${deal}`, tokens.b);
 			assert.equal((await read(unread)).unread, 0);
 		},
@@ -367,5 +400,92 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			assert.ok(!invite.text?.includes("Example Deal"));
 			assert.ok(!/\/l\//.test(invite.text ?? ""));
 		},
+	);
+});
+
+test("S03 two contacts' differing replies both stay visible and each reaches the deal owner", async (t) => {
+	const f = await laneCFixture(t);
+	const partnerB = randomUUID();
+	await f.db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${partnerB}', 'person', 'Example second partner');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerB}', 'partner_b', true);
+		commit;`);
+	const reply = (who: "member" | "other", body: string) =>
+		f.client(
+			`/deals/${f.deal}/messages`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({ body, idempotency_key: randomUUID() }),
+			},
+			who,
+		);
+	assert.equal(
+		(await reply("member", "Example yes, the lease works")).status,
+		303,
+	);
+	assert.equal(
+		(await reply("other", "Example no, wait for the new terms")).status,
+		303,
+	);
+	await f.pending();
+
+	const thread = await partnerThread(f.connectionString, f.deal);
+	assert.deepEqual(
+		thread.messages.map(({ author, author_kind, body }) => ({
+			author,
+			author_kind,
+			body,
+		})),
+		[
+			{
+				author: "Example client",
+				author_kind: "client",
+				body: "Example yes, the lease works",
+			},
+			{
+				author: "Example co-contact",
+				author_kind: "client",
+				body: "Example no, wait for the new terms",
+			},
+		],
+	);
+	assert.deepEqual(thread.awaiting_reply, [
+		"Example client",
+		"Example co-contact",
+	]);
+	for (const who of ["member", "other"] as const) {
+		const seen = await read(
+			await f.client(`/deals/${f.deal}/messages`, {}, who),
+		);
+		assert.deepEqual(
+			seen.messages.map(({ author, body }) => `${author}: ${body}`),
+			[
+				"Example client: Example yes, the lease works",
+				"Example co-contact: Example no, wait for the new terms",
+			],
+		);
+	}
+	const { rows } = await f.db.query(
+		"select user_id, what from home_update where deal_id = $1 order by created_at, id",
+		[f.deal],
+	);
+	assert.deepEqual(rows, [
+		{ user_id: f.owner, what: "New client portal message" },
+		{ user_id: f.owner, what: "New client portal message" },
+	]);
+
+	assert.ok(
+		await sendPartnerMessage(
+			f.connectionString,
+			f.deal,
+			f.owner,
+			"Example both noted",
+		),
+	);
+	assert.deepEqual(
+		(await partnerThread(f.connectionString, f.deal)).awaiting_reply,
+		[],
 	);
 });

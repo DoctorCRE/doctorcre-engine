@@ -4,7 +4,10 @@ import { sql, type Transaction } from "kysely";
 import type { DB } from "../next-database.d.ts";
 import { connect } from "../reader.ts";
 import { copyTest } from "../test-copy.ts";
-import { readQuietFollowUps } from "./quiet-follow-ups.ts";
+import {
+	partnerQuietFollowUps,
+	readQuietFollowUps,
+} from "./quiet-follow-ups.ts";
 
 const uuid = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -259,13 +262,21 @@ test("each row names its latest email, call or meeting and what it said", () =>
 			13,
 			"2026-01-02T12:00:00Z",
 			" \n ",
-			"Lease  timing\nquestion",
+			"Fwd: Re: Lease  timing\nquestion",
 		);
 		await lead(tx, 14);
 		await touch(tx, 14, "2026-01-02T12:00:00Z", "call", null);
 		await lead(tx, 15);
 		await touch(tx, 15, "2026-01-02T12:00:00Z", "call", "x".repeat(200));
 		await vendor(tx, 16);
+		await lead(tx, 17);
+		await touch(
+			tx,
+			17,
+			"2026-01-02T12:00:00Z",
+			"call",
+			`${"a".repeat(150)} parking garage, level two`,
+		);
 		const quiet = await read(tx);
 		const contacts = new Map(
 			quiet.proposals.map((p) => [
@@ -279,8 +290,9 @@ test("each row names its latest email, call or meeting and what it said", () =>
 			[uuid(12)]: ["email", "Sent the lease draft."],
 			[uuid(13)]: ["email", "Lease timing question"],
 			[uuid(14)]: ["call", null],
-			[uuid(15)]: ["call", "x".repeat(160)],
+			[uuid(15)]: ["call", `${"x".repeat(159)}…`],
 			[uuid(16)]: [null, null],
+			[uuid(17)]: ["call", `${"a".repeat(150)} parking…`],
 		});
 	}));
 
@@ -291,6 +303,13 @@ test("leads count only in open stages when contact is allowed", () =>
 		for (const [i, stage] of open.entries()) await lead(tx, 10 + i, { stage });
 		await lead(tx, 30, { stage: "opportunity" });
 		await lead(tx, 31, { restricted: true });
+		await lead(tx, 32);
+		await sql`insert into party_email (party_id, address, label)
+			values (${uuid(32)}, 'stopped@example.test', 'work')`.execute(tx);
+		await sql`insert into candidate (source, source_key, source_row, name, qualification, status, reason)
+			values ('example', 'stopped', '{"email":"stopped@example.test"}', 'Example', 'Example', 'suppressed', 'do_not_contact')`.execute(
+			tx,
+		);
 		assert.deepEqual(await ids(tx), [10, 11, 12, 13, 14].map(uuid));
 	}));
 
@@ -307,35 +326,157 @@ test("vendors count only when live and active, on their own cadence", () =>
 		);
 	}));
 
-test("a lead linked to a cold or paused client is left out", () =>
+test("a client, linked client or deal client never takes a prospect's slot", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
 		await client(tx, 1000, "engaged");
-		await client(tx, 1001, "roster");
-		await client(tx, 1002, "cold");
-		await client(tx, 1003, "paused");
-		for (const n of [0, 1, 2, 3]) await lead(tx, 10 + n, { client: 1000 + n });
-		const quiet = await read(tx);
+		await client(tx, 1001, "cold");
+		for (const n of [0, 1])
+			await lead(tx, 10 + n, { client: 1000 + n, owner: 1 });
+		await lead(tx, 12, { owner: 1 });
+		await sql`with role as (insert into party_role (party_id, role) values (${uuid(12)}, 'client'))
+			insert into client (party_id, status) values (${uuid(12)}, 'engaged')`.execute(
+			tx,
+		);
+		await lead(tx, 13, { owner: 1 });
+		await sql`with added as (insert into deal (name, owner_user_id) values ('Example Deal', ${uuid(1)}) returning id)
+			insert into deal_party (deal_id, party_id, role) select id, ${uuid(13)}, 'client' from added`.execute(
+			tx,
+		);
+		await lead(tx, 14, { owner: 1, created_at: "2025-01-01 12:00:00+00" });
+		await lead(tx, 15, { owner: 1, created_at: "2025-02-01 12:00:00+00" });
+		assert.deepEqual(await ids(tx), [14, 15].map(uuid));
+		const { rows } = await sql<{ items: { subject_id: string }[] }>`
+			select (${partnerQuietFollowUps(uuid(1), 2)}) as items`.execute(tx);
 		assert.deepEqual(
-			quiet.proposals.map((p) => [p.subject_id, p.client_id]),
+			rows[0]?.items.map((item) => item.subject_id),
+			[14, 15].map(uuid),
+		);
+	}));
+
+test("a vendor under any contact hold is left out", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await vendor(tx, 10);
+		await vendor(tx, 11);
+		await sql`with company as (insert into party (id, kind, name)
+				values (${uuid(900)}, 'company', 'Example Held Company') returning id),
+			hold as (insert into do_not_contact (party_id, reason) select id, 'Example request' from company)
+			insert into party_company (person_id, company_id) select ${uuid(11)}, id from company`.execute(
+			tx,
+		);
+		await vendor(tx, 12);
+		await sql`insert into party_email (party_id, address, label)
+			values (${uuid(12)}, 'refused@example.test', 'work')`.execute(tx);
+		await sql`insert into candidate (source, source_key, source_row, name, qualification, status, reason)
+			values ('example', 'refused', '{"email":"refused@example.test"}', 'Example', 'Example', 'suppressed', 'do_not_contact')`.execute(
+			tx,
+		);
+		assert.deepEqual(await ids(tx), [uuid(10)]);
+	}));
+
+test("a quiet lead never offers an address a held party shares", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 14, { owner: 1 });
+		await lead(tx, 15, { owner: 1 });
+		await sql`with company as (insert into party (id, kind, name)
+				values (${uuid(900)}, 'company', 'Example Held Company') returning id),
+			hold as (insert into do_not_contact (party_id, reason) select id, 'Example request' from company)
+			insert into party_email (party_id, address, label, is_primary)
+			select party_id::uuid, address, 'work', true from (values
+				((select id from company)::text, 'shared@example.test'),
+				(${uuid(14)}, 'shared@example.test'),
+				(${uuid(15)}, 'own@example.test')) v(party_id, address)`.execute(tx);
+		const { rows } = await sql<{
+			items: { subject_id: string; contact: { email: string | null } }[];
+		}>`select (${partnerQuietFollowUps(uuid(1), 5)}) as items`.execute(tx);
+		assert.deepEqual(
+			rows[0]?.items.map((item) => [item.subject_id, item.contact.email]),
 			[
-				[uuid(10), uuid(1000)],
-				[uuid(11), uuid(1001)],
+				[uuid(14), null],
+				[uuid(15), "own@example.test"],
 			],
 		);
 	}));
 
-test("an open next action on the record or its client leaves it out", () =>
+test("a booked visit replaces a vendor's quiet follow-up in both reads", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
-		await client(tx, 1000, "engaged");
+		await vendor(tx, 10, { owner: 1 });
+		await vendor(tx, 11, { owner: 1 });
+		await lead(tx, 12, { owner: 1 });
+		await vendor(tx, 13, { owner: 1 });
+		await vendor(tx, 14, { owner: 1 });
+		await party(tx, 20);
+		await sql`update party set kind = 'company' where id = ${uuid(10)}`.execute(
+			tx,
+		);
+		await sql`insert into party_company (person_id, company_id) values (${uuid(20)}, ${uuid(10)})`.execute(
+			tx,
+		);
+		await sql`insert into party_email (party_id, address, label)
+			values (${uuid(20)}, 'visit@example.test', 'work'),
+				(${uuid(11)}, 'cancelled@example.test', 'work'),
+				(${uuid(12)}, 'lead@example.test', 'work'),
+				(${uuid(13)}, 'past@example.test', 'work'),
+				(${uuid(14)}, 'private@example.test', 'work')`.execute(tx);
+		const starts = new Date(Date.now() + 86_400_000).toISOString();
+		const ends = new Date(Date.now() + 90_000_000).toISOString();
+		const visit = { title: "Example visit", start: starts, end: ends };
+		const own = [
+			{
+				...visit,
+				attendees: [
+					{ email: "Visit@Example.Test" },
+					{ email: "lead@example.test" },
+				],
+			},
+			{
+				...visit,
+				key: "abcd1234abcd1234",
+				organizer: { email: "cancelled@example.test" },
+			},
+			{
+				...visit,
+				start: "2020-01-01T10:00:00Z",
+				end: "2020-01-01T11:00:00Z",
+				organizer: { email: "past@example.test" },
+			},
+		];
+		const other = [{ ...visit, organizer: { email: "private@example.test" } }];
+		for (const [partner, items] of [
+			[1, own],
+			[2, other],
+		] as const) {
+			const snapshot = { schema: "carr-calendar-agenda.v1", items };
+			await sql`insert into calendar_agenda (user_id, observed_at, snapshot)
+				values (${uuid(partner)}, now(), ${JSON.stringify(snapshot)}::json)`.execute(
+				tx,
+			);
+		}
+		await sql`insert into calendar_occurrence (user_id, key, revision, status, starts_at, ends_at, observed_at)
+			values (${uuid(1)}, 'abcd1234abcd1234', 2, 'cancelled', ${starts}, ${ends}, now())`.execute(
+			tx,
+		);
+		const expected = [uuid(12), uuid(11), uuid(13), uuid(14)];
+		assert.deepEqual(await ids(tx, DEFAULT, "joe"), expected);
+		const { rows } = await sql<{ items: { subject_id: string }[] }>`
+			select (${partnerQuietFollowUps(uuid(1), 10)}) as items`.execute(tx);
+		assert.deepEqual(
+			rows[0]?.items.map((item) => item.subject_id),
+			expected,
+		);
+	}));
+
+test("an open next action on the record leaves it out", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
 		await lead(tx, 10);
 		await lead(tx, 11);
-		await lead(tx, 12, { client: 1000 });
 		await vendor(tx, 13);
 		await vendor(tx, 14);
 		await nextAction(tx, 11);
-		await nextAction(tx, 1000);
 		await nextAction(tx, 14);
 		await nextAction(tx, 10, "done");
 		await nextAction(tx, 13, "expired");

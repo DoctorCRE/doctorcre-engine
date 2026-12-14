@@ -5,19 +5,21 @@ import {
 	type Transaction,
 } from "kysely";
 import { jsonObjectFrom } from "kysely/helpers/postgres";
+import type { HomeDisplayDeal } from "../shared/home.ts";
 import { callFollowUpFor } from "./activity/call-recorder.ts";
 import {
+	filedDealRequest,
 	filingChoices,
 	filingReviewEvidence,
 	filingReviewTitle,
 	filingScope,
-	pendingFilingReviewEligible,
 } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import {
 	attentionReleaseAllows,
 	type ReleasedAttentionItem,
 } from "./attention-sweeps.ts";
+import { homeDisplayDeal } from "./home-deal-context.ts";
 import {
 	decisionPosition,
 	decisionSource,
@@ -31,19 +33,25 @@ import {
 import {
 	currentEmailSummary,
 	emailSuggestionTitle,
+	filingEmailTitle,
 	savedEmailAction,
 	savedEmailTitle,
 } from "./home-email-title.ts";
 import {
-	homeDate,
+	type HomeActivity,
+	homeContactLabel,
+	homeDay,
 	homeDisplayText,
 	homeStepText,
+	homeTaskCategory,
 	homeWhy,
 } from "./home-steps.ts";
 import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
 import { callSuggestionCurrentStep } from "./open-step.ts";
-import { replacedDraftReason } from "./reply-drafts.ts";
+import { activityDay, activityWhen, emailTopic } from "./plain-activity.ts";
+import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
+import { replacedDraftReason } from "./reply-dismissal.ts";
 
 type ReviewRow = {
 	id: string;
@@ -58,6 +66,9 @@ type ReviewRow = {
 type DraftStatus = "pending" | "approved" | "failed" | "sent";
 
 type EmailContext = {
+	display_deal: HomeDisplayDeal | null;
+	reference_party_id: string | null;
+	party_facts: PartyFacts | null;
 	email_sender: string | null;
 	email_at: string | null;
 	email_summary: string | null;
@@ -148,6 +159,32 @@ type Suggestion = ReviewRow &
 		member_ids: string[];
 	};
 
+type PartyFacts = {
+	role: string | null;
+	vendor: boolean;
+	prospect: boolean;
+	warm: boolean;
+};
+
+// The few cards a read returns probe their own party by key instead of hashing every role and link.
+const reviewPartyFacts = (
+	party: Expression<string | null>,
+) => sql<PartyFacts | null>`
+	case when ${party} is not null then jsonb_build_object(
+		'role', (select min(r.role) from party_role r
+			where r.party_id = ${party} and r.role in (select slug from role where category_of is null)
+			having count(*) = 1),
+		'vendor', exists (select from party_role r where r.party_id = ${party} and r.role = 'vendor')
+			or exists (select from party_company pc join party_role r on r.party_id = pc.company_id and r.role = 'vendor'
+				where pc.person_id = ${party} and (pc.started_on is null or pc.started_on <= ${homeDay})
+					and (pc.ended_on is null or pc.ended_on > ${homeDay})),
+		'prospect', exists (select from party_role r where r.party_id = ${party} and r.role = 'lead'
+			and r.stage = 'opportunity' and not exists (select from deal_party dp where dp.party_id = r.party_id)),
+		'warm', exists (select from party_role r where r.party_id = ${party} and r.role = 'vendor' and r.relationship_level >= 2)
+			or exists (select from activity_about link join activity a on a.id = link.activity_id
+				where link.party_id = ${party} and a.kind in ('email', 'call', 'meeting'))
+	) end`;
+
 export const replacedStepReason =
 	"Replaced by the accepted next step for this person";
 const mailSource = sql<
@@ -229,13 +266,7 @@ export const visibleSuggestion = (
 ) => sql<boolean>`
 	case
 		when p.kind = 'workflow_step' then false
-		when p.status = 'pending' and not ${pendingFilingReviewEligible("p")} then false
-		when p.kind = 'email_lead' and p.status = 'pending' and exists (
-			select from candidate c join party_email pe on pe.address = c.source_row->>'address'
-			left join app_user u on u.id = pe.party_id where c.id = p.candidate_id
-			having count(*) = 1 and bool_or(u.is_account_partner)
-		) then false
-		when p.status = 'pending' then ${isHolder}
+		when p.status = 'pending' then ${pendingProposalReviewEligible("p")} and ${isHolder}
 		when p.decided_by_user_id = ${userId}::uuid then true
 		when p.kind = 'next_step' and p.owner_party_id is not null then p.owner_party_id = ${userId}::uuid
 		when p.kind = 'email_lead' then p.changed_for_user_id = ${userId}::uuid
@@ -626,9 +657,33 @@ const cardSummary = (activityId: string) =>
 const draftOrder = sql`sent_confirmed, activity_at desc, id`;
 const suggestionOrder = sql`activity_at desc, id`;
 
+const cardDeal = (reference: string) => (field: string) =>
+	sql<string | null>`(${sql.ref(reference)}->>${field})::uuid`;
+
+// What the draft's own email's suggestions name. A suggestion on another email in the thread is not evidence,
+// and an open filing question is the doubt itself rather than an answer. Two distinct values already mean doubt.
+const draftEvidence = (field: string) => sql`
+	select distinct (ref->>${field})::uuid from jsonb_array_elements(coalesce(card.suggestions, '[]')) ref
+	where (ref->>'activity_id')::uuid = card.email_activity_id and ref->>${field} is not null
+		and ref->>'kind' not in ('file_to_deal', 'possible_new_deal')
+	limit 2`;
+
+const draftParty = sql<string | null>`(
+	select min(party::text)::uuid from (${draftEvidence("party_id")}) evidence(party) having count(distinct party) = 1
+)`;
+
 function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
 	return sql<Draft>`
-		select card.*, ${summaryFields} from draft_cards card
+		select card.*, ${summaryFields},
+			${homeDisplayDeal({
+				explicit: draftEvidence("deal_id"),
+				building: draftEvidence("property_id"),
+				source: sql.ref("card.email_activity_id"),
+				party: draftEvidence("party_id"),
+			})} as display_deal,
+			${draftParty} as reference_party_id,
+			${reviewPartyFacts(draftParty)} as party_facts
+		from draft_cards card
 		${cardSummary("card.email_activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
 		order by ${draftOrder} limit ${limit}
@@ -636,12 +691,45 @@ function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
 }
 
 function suggestionCards(limit: number | null, filter?: RawBuilder<boolean>) {
+	const target = cardDeal("card.reference");
 	return sql<Suggestion>`
-		select card.*, ${summaryFields} from suggestion_cards card
+		select card.*, ${summaryFields},
+			${homeDisplayDeal({
+				explicit: target("deal_id"),
+				building: target("property_id"),
+				source: sql.ref("card.activity_id"),
+				party: target("party_id"),
+			})} as display_deal,
+			${target("party_id")} as reference_party_id,
+			${reviewPartyFacts(target("party_id"))} as party_facts
+		from suggestion_cards card
 		${cardSummary("card.activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
 		order by ${suggestionOrder} limit ${limit}
 	`;
+}
+
+// A review about a known contact with no deal leads with that contact's domain; its action stays the subtag.
+function reviewPartyCategory(
+	card: Pick<
+		EmailContext,
+		"display_deal" | "reference_party_id" | "party_facts"
+	>,
+) {
+	const party_id = card.reference_party_id;
+	const facts = card.party_facts;
+	if (!party_id || !facts || card.display_deal) return {};
+	const task_category = homeTaskCategory({
+		deal_id: null,
+		building_deal_id: null,
+		property_id: null,
+		party_id,
+		party_role: facts.role,
+		has_vendor_role: facts.vendor,
+		prospect: facts.prospect,
+		vendor_warm: facts.warm,
+	});
+	return task_category === "Task" ? {} : { task_category };
 }
 
 type ReviewSource = "email_proposal" | "capture_session" | "notification";
@@ -659,10 +747,19 @@ function markedReviews<Row extends ReviewRow>(
 	userId: string,
 	kind: ReviewKind,
 ) {
+	// A filing question the email has since answered leaves the card, but a snooze it carried still holds the card.
 	const members =
-		kind === "proposal" ? sql`card.member_ids` : sql`array[card.id]`;
+		kind === "proposal"
+			? sql`card.member_ids || array(select answered.id from answered
+				where card.activity_kind = 'email' and answered.mail_group = card.mail_group)`
+			: sql`array[card.id]`;
 	return sql<Row & ReviewMark>`select * from (
-		with cards as (${rows}), marks as materialized (
+		with cards as (${rows}), answered as materialized (
+			select answered.id, ${mailGroup} as mail_group
+			from proposal answered join email e on e.activity_id = answered.activity_id
+			where ${kind} = 'proposal' and answered.status = 'pending'
+				and answered.kind in ('file_to_deal', 'possible_new_deal') and ${filedDealRequest("answered")}
+		), marks as materialized (
 			select (h.record ->> 'item_id')::uuid as item_id, max(h.id) as mark_version
 			from change h
 			where h.table_name = 'home_mark' and h.record = any(array(
@@ -780,9 +877,10 @@ function reviewCard(
 function conversationReviewText(
 	suggestion: Suggestion,
 	kind: "Call" | "Meeting",
+	activity: HomeActivity,
 ) {
-	const contact = homeDisplayText(suggestion.contact_name);
-	const date = suggestion.source_at ? homeDate(suggestion.source_at) : null;
+	const contact = homeContactLabel(suggestion.contact_name, activity);
+	const when = activityWhen(suggestion.source_at, activity.today);
 	const proposed = homeDisplayText(suggestion.suggestion_title);
 	const evidence =
 		homeDisplayText(suggestion.evidence) ||
@@ -795,8 +893,8 @@ function conversationReviewText(
 			homeDisplayText(suggestion.decision_label),
 		),
 		why: homeWhy(
-			date ? `${kind}${contact ? ` with ${contact}` : ""} on ${date}` : null,
 			evidence || proposed || "Source details unavailable",
+			when ? `${kind}${contact ? ` with ${contact}` : ""} ${when}` : null,
 			proposed &&
 				evidence &&
 				evidence.replace(/\.$/, "") !== proposed.replace(/\.$/, "")
@@ -842,17 +940,26 @@ function shortEmailExcerpt(evidence: string | null) {
 }
 
 function emailRequest(email: EmailContext) {
-	const summary = homeDisplayText(email.email_summary);
-	return {
-		summary,
-		quote: summary ? "" : shortEmailExcerpt(email.email_quote),
-	};
+	return (
+		homeDisplayText(emailTopic(email.email_summary, [])) ||
+		shortEmailExcerpt(email.email_quote)
+	);
 }
 
-function receivedEmail(source: string, receivedAt: string | null) {
-	return receivedAt && Number.isFinite(Date.parse(receivedAt))
-		? `${source} received on ${homeDate(receivedAt)}`
-		: source;
+function receivedEmail(
+	email: EmailContext,
+	request: string,
+	activity: HomeActivity,
+) {
+	const sender = homeContactLabel(email.email_sender, activity);
+	const from =
+		sender && !request.startsWith(`${sender} `) ? ` from ${sender}` : "";
+	const at = email.email_at;
+	const when =
+		at && Number.isFinite(Date.parse(at))
+			? activityWhen(at, activity.today)
+			: "";
+	return [`Email${from}`, when].filter(Boolean).join(" ");
 }
 
 const emailActions = {
@@ -866,17 +973,34 @@ const emailActions = {
 	log_call: "Review call note",
 } as const;
 
-function emailSuggestionText(suggestion: Suggestion & ReviewMark) {
-	const sender = homeDisplayText(suggestion.email_sender);
+function suggestionCardTitle(
+	suggestion: Suggestion & ReviewMark,
+	filingReview: boolean,
+) {
+	if (filingReview) return filingEmailTitle({ ...suggestion, review: true });
+	const saved = savedEmailTitle(suggestion.email_action_title);
+	if (saved) return saved;
+	return suggestion.kind === "file_to_deal" ||
+		suggestion.kind === "possible_new_deal"
+		? filingEmailTitle({ ...suggestion, review: false })
+		: emailSuggestionTitle(suggestion);
+}
+
+function emailSuggestionText(
+	suggestion: Suggestion & ReviewMark,
+	activity: HomeActivity,
+) {
 	const target = homeDisplayText(suggestion.context_label);
 	const destination = homeDisplayText(suggestion.decision_label);
 	const proposed = homeStepText(suggestion.suggestion_title ?? "");
-	const evidence = suggestion.email_quote
-		? ""
-		: homeDisplayText(suggestion.evidence);
-	const { summary, quote } = emailRequest(suggestion);
-	const request = summary || quote;
-	const source = sender ? `Email from ${sender}` : "Email";
+	const evidence =
+		suggestion.email_quote || suggestion.kind === "next_step"
+			? ""
+			: homeDisplayText(emailTopic(suggestion.evidence, []));
+	const request =
+		emailRequest(suggestion) ||
+		evidence ||
+		homeDisplayText(emailTopic(suggestion.email_subject, []));
 	const choices = filingChoices(suggestion.filing_scope);
 	const action =
 		choices.length > 1
@@ -895,10 +1019,11 @@ function emailSuggestionText(suggestion: Suggestion & ReviewMark) {
 	const count = suggestion.suggestions.length;
 	const filingReview = choices.length > 0;
 	return {
-		title: filingReview ? filingReviewTitle : emailSuggestionTitle(suggestion),
+		title: suggestionCardTitle(suggestion, filingReview),
 		why: homeWhy(
-			request || receivedEmail(source, suggestion.email_at),
-			suggestion.kind !== "next_step" && evidence !== request ? evidence : null,
+			request,
+			receivedEmail(suggestion, request, activity),
+			evidence !== request ? evidence : null,
 			details || (request ? null : action),
 			count > 1 ? `${count} decisions to review` : null,
 		),
@@ -951,19 +1076,22 @@ function deliveryWhy(reason: string | null) {
 	}
 }
 
-function draftReviewText(draft: Draft & ReviewMark, dashboard: boolean) {
+function draftReviewText(
+	draft: Draft & ReviewMark,
+	dashboard: boolean,
+	activity: HomeActivity,
+) {
 	const status =
 		draft.status === "sent" && !draft.sent_confirmed
 			? "approved"
 			: draft.status;
 	const sender = homeDisplayText(draft.email_sender);
 	const target = draft.deal_id ? homeDisplayText(draft.context_label) : "";
-	const source = sender ? `Email from ${sender}` : "Email";
-	const { summary, quote } = emailRequest(draft);
-	const request = summary || quote;
+	const request = emailRequest(draft);
 	const decisions = dashboard ? (draft.suggestions?.length ?? 0) : 0;
 	const why = homeWhy(
-		request || receivedEmail(source, draft.email_at),
+		request,
+		receivedEmail(draft, request, activity),
 		!request && draft.status === "pending" ? "Review the drafted reply" : null,
 		decisions > 1 ? `${decisions} decisions to review` : null,
 	);
@@ -998,6 +1126,10 @@ export async function readHomeReviewCards(
 	at?: string,
 	released?: readonly ReleasedAttentionItem[],
 	requireMailbox = false,
+	activity: HomeActivity = {
+		today: activityDay(at ?? new Date().toISOString()),
+		contacts: [],
+	},
 ) {
 	const emailActivityIds =
 		scope?.kind === "email_sources" ? scope.activityIds : undefined;
@@ -1075,7 +1207,7 @@ export async function readHomeReviewCards(
 							: "needs_attention",
 				draft.sent_confirmed ? draft.sent_at : null,
 			),
-			...draftReviewText(draft, dashboard),
+			...draftReviewText(draft, dashboard, activity),
 			late_target:
 				draft.late_target &&
 				!!draft.suggestions &&
@@ -1086,6 +1218,8 @@ export async function readHomeReviewCards(
 			}),
 			kind_label: "Reply draft",
 			deal_id: null,
+			...(draft.display_deal && { display_deal: draft.display_deal }),
+			...reviewPartyCategory(draft),
 			due_on: dashboard && !draft.suggestions ? null : draft.due_on,
 			merged_source_ids: [
 				draft.id,
@@ -1128,10 +1262,18 @@ export async function readHomeReviewCards(
 						`${suggestion.activity_kind}:${suggestion.activity_id ?? suggestion.id}`,
 				}),
 				...(call || meeting
-					? conversationReviewText(suggestion, call ? "Call" : "Meeting")
-					: emailSuggestionText(suggestion)),
+					? conversationReviewText(
+							suggestion,
+							call ? "Call" : "Meeting",
+							activity,
+						)
+					: emailSuggestionText(suggestion, activity)),
 				kind_label: call ? "Call" : "Suggestion",
 				deal_id: null,
+				...(suggestion.display_deal && {
+					display_deal: suggestion.display_deal,
+				}),
+				...reviewPartyCategory(suggestion),
 				due_on: suggestion.due_on,
 				proposal_id: suggestion.id,
 				ball_user_id: suggestion.ball_user_id,

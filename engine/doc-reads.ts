@@ -12,6 +12,7 @@ import {
 import { criticalDatesOf } from "./deals/plan-read.ts";
 import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
+import { playbookChoiceField } from "./doc-playbook-choice.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
 import { containing, docText } from "./doc-text.ts";
 import { checkInWording } from "./home-steps.ts";
@@ -31,7 +32,7 @@ import { isUuid, UUID } from "./uuid.ts";
 const recordKind = z.enum(["deal", "lead", "client"]);
 type RecordKind = z.infer<typeof recordKind>;
 type RecordSourceKind = RecordKind | "contact";
-const comparisonPick = z.strictObject({
+export const docRecordPick = z.strictObject({
 	kind: recordKind,
 	id: z
 		.string()
@@ -41,7 +42,7 @@ const comparisonPick = z.strictObject({
 export const comparisonContext = z
 	.strictObject({
 		kind: z.literal("comparison"),
-		records: z.tuple([comparisonPick, comparisonPick]),
+		records: z.tuple([docRecordPick, docRecordPick]),
 	})
 	.refine(
 		({ records: [first, second] }) =>
@@ -49,11 +50,12 @@ export const comparisonContext = z
 	);
 export type ComparisonPicks = z.infer<typeof comparisonContext>["records"];
 
-const exactId = comparisonPick.shape.id;
+const exactId = docRecordPick.shape.id;
 export const catchUpContext = z.strictObject({
 	kind: z.literal("deal"),
 	id: exactId,
 	skill: z.literal("catch_me_up"),
+	...playbookChoiceField,
 });
 export const tourStopKind = z.enum([
 	"status",
@@ -848,6 +850,15 @@ export const documentSearchInput = z.strictObject({
 	limit: z.int().min(1).max(20).default(10),
 });
 
+const extracted = (status: string) =>
+	sql`exists (select from document_extraction e where e.document_id = doc.id and e.status = ${status})`;
+// A scan with no text layer must reach Doc as unread, never as an empty but successful read.
+const textReview = sql<
+	"readable" | "needs_ocr_or_transcription" | "unreadable" | null
+>`case when ${extracted("produced")} then 'readable'
+	when ${extracted("no_text")} then 'needs_ocr_or_transcription'
+	when ${extracted("unavailable")} then 'unreadable' end`;
+
 // Both partners share deal files; an unfiled attachment can be private mail, so it stays out.
 export async function findDocDocuments(
 	db: Transaction<DB>,
@@ -904,6 +915,7 @@ export async function findDocDocuments(
 				.orderBy("text.id", "desc")
 				.limit(1)
 				.as("extraction_id"),
+			textReview.as("text_review"),
 		])
 		.orderBy("doc.created_at", "desc")
 		.orderBy("doc.id", "desc")

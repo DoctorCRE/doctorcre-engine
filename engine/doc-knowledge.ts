@@ -17,6 +17,12 @@ import {
 import type { DB } from "./next-database.d.ts";
 import { sortedHash } from "./save.ts";
 import { UUID } from "./uuid.ts";
+import {
+	financingBrief,
+	matchLenders,
+	readFinancingContext,
+	withDatedTermsWithheld,
+} from "./vendors/financing.ts";
 
 const key = z
 	.string()
@@ -149,7 +155,13 @@ export const matchingDealScope = sql`${matchingKnowledgeTraits()}
 	and (s.market_city is null or market_town_current(s.market_id, s.market_city))
 	and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)`;
 
-const scopeRank = sql`array[(s.deal_id is not null)::int, (s.client_party_id is not null)::int,
+export const matchingDealGuidance = sql`${matchingDealScope}
+	and (s.phase is null or s.phase = (${phaseOfDeal}))
+	and (s.concept is null or exists (
+		select from deal_active_concepts(traits.deal_id) active where active.concept = s.concept
+	))`;
+
+export const scopeRank = sql`array[(s.deal_id is not null)::int, (s.client_party_id is not null)::int,
 	(s.concept is not null)::int, (s.phase is not null)::int, (s.practice_type is not null)::int,
 	(s.practice_stage is not null)::int, (s.market_city is not null)::int, (s.market_id is not null)::int,
 	(s.deal_kind is not null)::int]`;
@@ -185,7 +197,7 @@ async function matchingRevisions(
 	db: Transaction<DB>,
 	filters: Filters,
 	workflow: Workflow | null,
-	playbook: boolean,
+	playbook: boolean | "task",
 ) {
 	const {
 		topic = null,
@@ -197,11 +209,6 @@ async function matchingRevisions(
 		? dealKnowledgeTraits(sql.val(deal_id))
 		: sql`select null::uuid as deal_id, ${deal_kind}::text as deal_kind,
 			null::uuid as client_party_id, ${practice_type}::text as practice_type, null::text as practice_stage`;
-	const matches = sql`${matchingDealScope}
-		and (s.phase is null or s.phase = (${phaseOfDeal}))
-		and (s.concept is null or exists (
-			select from deal_active_concepts(traits.deal_id) active where active.concept = s.concept
-		))`;
 	const overrides =
 		workflow && !playbook
 			? sql`(select coalesce(jsonb_agg(to_jsonb(exception) ||
@@ -209,7 +216,7 @@ async function matchingRevisions(
 			from (
 				select distinct s.todo_key from knowledge_scope s
 				where (s.item_id, s.version) = (r.item_id, r.version)
-					and s.todo_key is not null and ${matches}
+					and s.todo_key is not null and ${matchingDealGuidance}
 			) placement
 			cross join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception)`
 			: sql`'[]'::jsonb`;
@@ -222,7 +229,7 @@ async function matchingRevisions(
 		) then to_jsonb(revision) end as revision,
 		exists (
 			select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
-				and s.deal_id = traits.deal_id and (${matches}) is not true
+				and s.deal_id = traits.deal_id and (${matchingDealGuidance}) is not true
 		) as needs_review
 		from knowledge_item i
 		cross join lateral live_knowledge_revision(i.id) r
@@ -231,19 +238,23 @@ async function matchingRevisions(
 		cross join lateral (
 			select array_agg(t.topic order by t.topic collate "C") as topics from knowledge_revision_topic t
 			where (t.item_id, t.version) = (r.item_id, r.version)
-				and (${topic}::text is null or t.topic = ${topic})
+				and (${topic}::text is null or t.topic = ${topic} or (
+					${playbook === "task" && !!deal_id} and t.topic = 'doc_behavior' and i.kind <> 'playbook'
+					and exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+				))
 			having count(*) > 0
 		) topics
 		left join lateral (
 			select ${scopeRank} as rank
-			from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version) and ${matches}
+			from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version) and ${matchingDealGuidance}
 			order by rank desc limit 1
 		) scope on true
 		cross join lateral (
 			select ${sourcedRevisionFields}, topics.topics, r.vendor_party_id, r.loan_program,
 				coalesce(scope.rank, ${globalScopeRank}) as rank, ${overrides} as overrides
 		) revision
-		where case when ${playbook} then i.kind = 'playbook'
+		where case when ${playbook === "task"} then i.kind in ('playbook', 'company_rule', 'procedure', 'doctrine', 'rubric', 'rule_of_thumb')
+			when ${playbook === true} then i.kind = 'playbook'
 			else i.kind not in ('playbook', 'workflow', 'lesson') end
 		order by topics.topics[1] collate "C", r.title collate "C", r.item_id
 	`.execute(db);
@@ -296,15 +307,43 @@ function evidenceDetails(
 }
 
 function withEvidence(
-	{ rank: _rank, overrides: _overrides, ...revision }: Revision,
+	{ rank: _rank, overrides: _overrides, ...stored }: Revision,
 	remember: (record: KnowledgeEvidence) => unknown,
 ) {
+	const revision = withDatedTermsWithheld(stored);
 	const details = evidenceDetails(revision);
 	return {
 		...revision,
 		sources: rememberSources(revision, remember),
 		...details,
 		evidence: remember({ ...evidenceFor(revision), ...details }),
+	};
+}
+
+async function dealFinancing(
+	db: Transaction<DB>,
+	deal: string,
+	remember: (record: KnowledgeEvidence) => unknown,
+) {
+	const { need, candidates, introductions } = await readFinancingContext(
+		db,
+		deal,
+	);
+	const { items } = await matchingRevisions(db, { deal_id: deal }, null, false);
+	const terms = items.filter(({ kind }) => kind === "lender_term");
+	const brief = financingBrief(
+		matchLenders(need, candidates, terms),
+		introductions,
+	);
+	return {
+		...brief,
+		lenders: brief.lenders.map((lender) => ({
+			...lender,
+			programs: lender.programs.map((program) => ({
+				...program,
+				terms: program.terms.map((term) => withEvidence(term, remember)),
+			})),
+		})),
 	};
 }
 
@@ -388,7 +427,8 @@ export async function readKnowledgeItems(
 		cross join lateral (select ${sourcedRevisionFields}) revision
 		order by requested.position
 	`.execute(db);
-	const items = rows.map(({ item: revision }) => {
+	const items = rows.map(({ item: stored }) => {
+		const revision = withDatedTermsWithheld(stored);
 		const details = evidenceDetails(revision);
 		return {
 			...revision,
@@ -683,6 +723,10 @@ export async function readDocStandingGuidance(tx: Transaction<DB>) {
 		from knowledge_item i
 		cross join lateral live_knowledge_revision(i.id) r
 		where i.kind in ('company_rule', 'procedure', 'playbook', 'rule_of_thumb')
+			and r.last_checked_on + 365 > knowledge_business_day()
+			and not exists (
+				select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+			)
 			and exists (
 				select from knowledge_revision_topic t
 				where (t.item_id, t.version, t.topic) = (r.item_id, r.version, 'doc_behavior')
@@ -691,6 +735,71 @@ export async function readDocStandingGuidance(tx: Transaction<DB>) {
 		limit 20
 	`.execute(tx);
 	return rows;
+}
+
+export async function readTaskGuidance(
+	tx: Transaction<DB>,
+	topic: string,
+	deal_id?: string,
+) {
+	const filters = { topic, deal_id };
+	const { items, scope_needs_review } = await matchingRevisions(
+		tx,
+		filters,
+		null,
+		"task",
+	);
+	const playbooks = items.filter(({ kind }) => kind === "playbook");
+	const best = playbooks.map(rankOf).sort().at(-1);
+	const top = playbooks.filter((item) => rankOf(item) === best);
+	const eligible = items.filter(
+		(item) => item.kind !== "playbook" || (top.length === 1 && top[0] === item),
+	);
+	const current = eligible.filter((item) => !item.freshness.stale);
+	let status = "current";
+	if (scope_needs_review) status = "review";
+	else if (top.length > 1) status = "ambiguous";
+	else if (current.length !== eligible.length) status = "stale";
+	else if (current.length > 10) status = "narrow";
+	else if (!current.length) status = "missing";
+	return {
+		topic,
+		deal_id,
+		status,
+		choices:
+			top.length > 1
+				? top.map(({ item_id, version, title }) => ({
+						item_id,
+						version,
+						title,
+					}))
+				: [],
+		guidance: current
+			.slice(0, 10)
+			.map(
+				({
+					item_id,
+					version,
+					title,
+					notes,
+					kind,
+					sources,
+					last_checked_on,
+					measure,
+					amount,
+					unit,
+				}) => ({
+					item_id,
+					version,
+					title,
+					notes,
+					kind,
+					last_checked_on,
+					...(measure && { measure, amount, unit }),
+					source_ids: sources.map(({ id }) => id),
+				}),
+			),
+	};
 }
 
 export async function readDocKnowledge(
@@ -738,6 +847,10 @@ export async function readDocKnowledge(
 			: -1;
 		if (query.cursor && (page?.signature !== signature || after < 0))
 			return { status: "restart" };
+		const financing =
+			deal && filters.topic === "financing" && !query.cursor
+				? await dealFinancing(db, deal, remember)
+				: null;
 		const visible = items.slice(after + 1, after + 11);
 		const last = visible.at(-1);
 		const next_cursor =
@@ -759,6 +872,7 @@ export async function readDocKnowledge(
 			})),
 			next_cursor,
 			scope_needs_review,
+			financing: financing ?? undefined,
 		};
 	}
 

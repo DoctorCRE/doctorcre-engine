@@ -31,3 +31,18 @@ test('the Home fixture supplies a valid waiting identity', async () => {
   assert.equal(api.parseSnapshot(snapshot).schema_version, 'home-inbox.v5');
   assert.ok(snapshot.items.every(item => Number.isSafeInteger(item.waiting_version)));
 });
+
+test('v5 accepts only scalar waiting kinds and names for available identities', async () => {
+  const snapshot = await fixtureInboxRpc()('read-home-inbox-v5', {});
+  const row = snapshot.items[0];
+  const party = { kind: 'party', id: row.action_id, available: true, display_name: 'Example Company' };
+  function parse(identity) {
+    const waiting_on = { identity, version: 1, reason: 'Awaiting terms', evidence: ['Requested terms'] };
+    const items = [{ ...row, waiting_version: 1, waiting_on }];
+    return api.parseSnapshot({ ...snapshot, items }).items[0].waiting_on.identity;
+  }
+  const actor = { ...party, kind: 'actor', available: false, display_name: null };
+  for (const identity of [party, actor]) assert.deepEqual(parse(identity), identity);
+  for (const identity of [{ ...party, kind: ['party'] }, { ...party, available: false }, { ...actor, available: true }])
+    assert.throws(() => parse(identity), /Waiting identity unavailable/);
+});

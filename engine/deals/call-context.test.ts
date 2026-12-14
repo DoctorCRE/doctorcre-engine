@@ -255,12 +255,17 @@ function nativeCall(source: string, claim = id(900), started_at = startedAt) {
 		call,
 		claim: () => call("", { started_at, deal_ids: [id(10), id(11)] }),
 		upload: (items: object[]) =>
-			call("/candidates", { transfer_hash: reportHash, candidates: items }),
+			call("/candidates", {
+				consent: "all_participants",
+				transfer_hash: reportHash,
+				candidates: items,
+			}),
 		file: (extra: object = {}) =>
 			call("/report", {
 				transfer_hash: reportHash,
 				deal_ids: [id(10), id(11)],
 				summary: "Example two-deal call.",
+				consent: "all_participants",
 				...extra,
 			}),
 	};
@@ -609,6 +614,45 @@ test("PostgreSQL protects both established capture batch hashes from the engine 
 	assert.equal((await session.upload([])).status, 200);
 });
 
+test("the candidate and report each require consent before writing a call effect", async () => {
+	const session = nativeCall(id(922));
+	assert.equal((await session.claim()).status, 201);
+	const candidates = [
+		{
+			kind: "next_step",
+			automatic: true,
+			effect_key: "one",
+			deal_id: id(10),
+			evidence: "Example",
+			what: "Example action",
+		},
+	];
+	for (const consent of [undefined, "not_obtained"]) {
+		assert.equal(
+			(
+				await session.call("/candidates", {
+					consent,
+					transfer_hash: reportHash,
+					candidates,
+				})
+			).status,
+			422,
+		);
+	}
+	assert.equal((await session.upload(candidates)).status, 201);
+	for (const consent of [undefined, "not_obtained"])
+		assert.equal((await session.file({ consent })).status, 422);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select activity_id from call_capture_session where source_session_id=$1",
+				[id(922)],
+			)
+		).rows,
+		[{ activity_id: null }],
+	);
+});
+
 test("a consented call proves only the named deal and replay cannot change its purpose", async () => {
 	const session = nativeCall(id(920), id(900), "2026-11-19T02:00:00Z");
 	assert.equal((await session.claim()).status, 201);
@@ -620,7 +664,7 @@ test("a consented call proves only the named deal and replay cannot change its p
 	};
 	const consent = "all_participants";
 	for (const input of [
-		{ purposes: [purpose] },
+		{ consent: undefined, purposes: [purpose] },
 		{ consent, purposes: [{ ...purpose, deal_id: id(14) }] },
 		{
 			consent,
@@ -683,13 +727,14 @@ test("a consented call proves only the named deal and replay cannot change its p
 		consent: "not_obtained",
 		purposes: [purpose],
 	});
-	assert.equal(filed.status, 201);
+	assert.equal(filed.status, 422);
 	assert.deepEqual(
 		(
-			await db.query("select from call_purpose where activity_id = $1", [
-				filed.body.activity_id,
-			])
+			await db.query(
+				"select activity_id from call_capture_session where source_session_id=$1",
+				[id(921)],
+			)
 		).rows,
-		[],
+		[{ activity_id: null }],
 	);
 });

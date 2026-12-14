@@ -8,7 +8,6 @@ import type { DB, Json, JsonObject } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
 import { fit, isUuid } from "../request-shape.ts";
-import { openDealExists, selectOpenDeals } from "./next-read.ts";
 
 export type WarningOffsetGroup =
 	| "option_notice"
@@ -315,6 +314,21 @@ type CandidateWarning = {
 	kind: string;
 };
 
+export function selectDateDeals(db: Transaction<DB>) {
+	return db
+		.selectFrom("deal as d")
+		.innerJoin("deal_state as state", "state.deal_id", "d.id")
+		.where((eb) =>
+			eb.or([
+				eb("state.cohort", "=", "closed_won"),
+				eb.and([
+					eb("state.cohort", "=", "open"),
+					eb("state.parked", "=", false),
+				]),
+			]),
+		);
+}
+
 async function sweepContractDateWarnings(
 	tx: Transaction<DB>,
 	now = new Date(),
@@ -322,10 +336,7 @@ async function sweepContractDateWarnings(
 	if (!(await hasWarningStorage(tx)))
 		return { summary: { created: 0, existing: 0 }, criticalDateIds: [] };
 	const nowIso = now.toISOString();
-	const activeDeals = selectOpenDeals(tx, { activeOnly: true }).select([
-		"d.id",
-		"d.owner_user_id",
-	]);
+	const dateDeals = selectDateDeals(tx).select(["d.id", "d.owner_user_id"]);
 	const { rows: candidates } = await sql<CandidateWarning>`
 		with clock as (
 			select (${nowIso}::timestamptz at time zone 'America/Chicago')::date as today
@@ -336,7 +347,7 @@ async function sweepContractDateWarnings(
 				((cd.due_on - offsets.offset_days) + coalesce(pref.delivery_time, time '08:00'))
 					at time zone 'America/Chicago' as scheduled_for,
 				pref.effective_from
-			from (${activeDeals}) d
+			from (${dateDeals}) d
 			join app_user owner on owner.id = d.owner_user_id and owner.is_account_partner
 			join critical_date cd on cd.deal_id = d.id and cd.status = 'open' and isfinite(cd.due_on)
 			left join contract_date_warning_preference pref on pref.user_id = d.owner_user_id
@@ -402,7 +413,7 @@ async function sweepContractDateWarnings(
 		), near_deadlines as (
 			select d.owner_user_id as user_id, d.id as deal_id, 'critical-date:' || cd.id as checklist_item_ref,
 				cd.due_on, 'Critical date needs attention' as what, true as urgent
-			from (${activeDeals}) d
+			from (${dateDeals}) d
 			join app_user owner on owner.id = d.owner_user_id and owner.is_account_partner
 			join critical_date cd on cd.deal_id = d.id and cd.status = 'open'
 			cross join lateral (select (${nowIso}::timestamptz at time zone 'America/Chicago')::date as today) clock
@@ -577,7 +588,7 @@ async function claimNextWarningPush(
 				and cd.due_on = w.applicable_due_on
 				and d.owner_user_id = w.owner_id
 				and owner.is_account_partner
-				and ${openDealExists(tx, sql.ref("d.id"), { activeOnly: true })}
+				and d.id in (${selectDateDeals(tx).select("d.id")})
 				and w.offset_days = any(${activeOffsetsSql})
 			) as still_eligible,
 			(
@@ -833,7 +844,7 @@ export async function readCalendarDateWarnings(
 			and owner.is_account_partner
 			and w.warning_on <= ${today}::date
 			and cd.due_on >= ${today}::date
-			and ${openDealExists(db, sql.ref("d.id"), { activeOnly: true })}
+			and d.id in (${selectDateDeals(db).select("d.id")})
 		order by w.warning_on, cd.due_on, w.offset_days desc, w.id
 	`.execute(db);
 

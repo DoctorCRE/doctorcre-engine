@@ -204,7 +204,7 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 	const { rows } = await db.query("select status from proposal where id = $1", [
 		filing,
 	]);
-	assert.deepEqual(rows, [{ status: "pending" }]);
+	assert.deepEqual(rows, [{ status: "superseded" }]);
 });
 
 test("conversation filing needs the exact conversation ID and accepts a new outside participant", async () => {
@@ -776,7 +776,8 @@ for (const reason of ["unlink", "dismissal", "conflict", "unverified"]) {
 			await db.query(`begin; select set_config('engine.user_id', '${partnerA}', true);
 				delete from activity_about where activity_id = '${activity}' and deal_id = '${deal}'; commit`);
 		if (reason === "dismissal") {
-			const proposal = await propose(activity);
+			// A request for the deal the email is already on is saved settled.
+			const proposal = await propose(activity, otherDeal);
 			const [status] = await save(partner, `proposals/${proposal}/decision`, {
 				idempotency_key: randomUUID(),
 				decision: "dismiss",
@@ -806,7 +807,10 @@ for (const reason of ["unlink", "dismissal", "conflict", "unverified"]) {
 		const reviews = await cards(...rows.map(({ id }) => id));
 		assert.equal(reviews.length, unresolved ? 1 : 0);
 		if (unresolved)
-			assert.equal(reviews[0]?.title, "Review where to file this email");
+			assert.equal(
+				reviews[0]?.title,
+				"Where to file Example Contact's email — Floor plan",
+			);
 	});
 }
 
@@ -961,7 +965,7 @@ test("an affiliation ending before the email was sent leaves filing for review",
 		await cards(...(await filingProposals(activity))),
 		[
 			{
-				title: "Review where to file this email",
+				title: "Where to file Former Vendor Contact's email — Floor plan",
 				primary_action: "Choose vendor",
 			},
 		],
@@ -977,7 +981,7 @@ test("a vendor-only fallback offers and accepts a vendor choice", async () => {
 	assert.ok(proposal);
 	assert.partialDeepStrictEqual(await cards(proposal), [
 		{
-			title: "Review where to file this email",
+			title: "Where to file Second Vendor Contact's email — Floor plan",
 			primary_action: "Choose vendor",
 		},
 	]);
@@ -1046,7 +1050,7 @@ test("Home offers both filing choices when the email has both kinds of destinati
 		await cards(...(await filingProposals(activity))),
 		[
 			{
-				title: "Review where to file this email",
+				title: "Where to file Example Vendor Contact's email — Floor plan",
 				primary_action: "Review filing",
 				filing_choices: [
 					{ kind: "deal", label: "Choose deal" },

@@ -7,16 +7,41 @@ import type {
   EditTourPlan,
   TourCancellationReceipt,
   TourCompletionReceipt,
+  TourDebrief,
   TourPlanDetail,
   TourPropertySearch,
   TourStop,
   TourStopList,
 } from "../../../shared/tours.ts";
+import { centralToday } from "./central-time.ts";
+import { renderTourPlanning, tourPlanning } from "./deal-tours-planning.ts";
 import { bindNoteBullets } from "./note-bullets.ts";
 
 type TourProperty = TourPropertySearch["properties"][number];
 type TourPlace = Pick<TourProperty, "address" | "name">;
 const place = z.object({ address: z.string(), name: z.string().nullable() }) satisfies z.ZodType<TourPlace>;
+const respondent = z.string().nullable();
+const debrief = z.object({
+  packet_notes: z.string().nullable(),
+  stops: z.array(
+    place.extend({
+      property_id: z.uuid(),
+      notes: z.array(z.object({ respondent, note: z.string() })),
+      reactions: z.array(
+        z.object({
+          respondent,
+          reaction: z.enum(["love", "maybe", "pass"]),
+          note: z.string().nullable(),
+          tags: z.array(z.string()),
+        }),
+      ),
+      fit: z.enum(["Mixed feedback", "Favorite", "Maybe", "Pass", "Unrated"]),
+      follow_up: z.string(),
+      broker_question: z.string(),
+      next_round: z.enum(["shortlist", "rfp", "drop"]),
+    }),
+  ),
+}) satisfies z.ZodType<TourDebrief>;
 const plans = z.object({
   tours: z.array(
     z.object({ id: z.uuid(), planned_on: z.iso.date(), planned_start_time: z.string().nullable().default(null) }),
@@ -35,7 +60,8 @@ const tour = planReceipt.extend({
   planned_on: z.iso.date(),
   planned_start_time: z.string().nullable().default(null),
   notes: z.string().nullable(),
-  stops: z.array(place.extend({ property_id: z.uuid() })),
+  stops: z.array(place.extend({ property_id: z.uuid(), planned_start_time: z.string().nullable().default(null) })),
+  planning: tourPlanning.optional(),
   completed_activity_id: z.uuid().nullable(),
   cancelled_at: z.string().nullable(),
 }) satisfies z.ZodType<
@@ -77,15 +103,16 @@ const refusal = z.object({
 });
 const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
 const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
-/** "December 3, 2026 at 2:30 PM", or the date alone when the tour has no start time. */
-const tourWhen = (day: string, start: string | null) =>
-  `${date.format(new Date(day))}${start ? ` at ${clock.format(new Date(`1970-01-01T${start}Z`))}` : ""}`;
+const tourWhen = (day: string, start: string | null) => {
+  const scheduled = `${date.format(new Date(day))}${start ? ` at ${clock.format(new Date(`1970-01-01T${start}Z`))}` : ""}`;
+  return day < centralToday(new Date()) ? `${scheduled} · Past scheduled date. Mark done or cancel` : scheduled;
+};
 const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "America/Chicago" });
 
 type Tour = z.infer<typeof tour>;
 type WebsiteProperty = z.infer<typeof websiteProperty>;
-type Editor = { mode: "plan" } | { mode: "edit" | "complete"; saved: Tour };
-type DraftStop = { property: TourPlace; stop: TourStop };
+type Editor = { mode: "plan" } | { mode: "edit"; saved: Tour; order?: number[] } | { mode: "complete"; saved: Tour };
+type DraftStop = { property: TourPlace; stop: TourStop; time?: HTMLInputElement };
 type Read = <T>(schema: z.ZodType<T>, path: string, init?: RequestInit) => Promise<T>;
 const label = ({ name, address }: TourPlace) => (name ? `${name}, ${address}` : address);
 const area = new Intl.NumberFormat("en-US");
@@ -309,7 +336,7 @@ function planForm(
     button.disabled = isSelected(property.id);
     return button;
   }
-  function addStop(property: TourPlace, stop: TourStop) {
+  function addStop(property: TourPlace, stop: TourStop, plannedTime?: string | null) {
     const id = "property_id" in stop ? stop.property_id : undefined;
     if (id && isSelected(id)) return false;
     const row = element("li", label(property));
@@ -334,12 +361,21 @@ function planForm(
     row.append(
       Object.assign(element("div", ...(complete ? [remove] : [up, down, remove])), { className: "deal-tour-actions" }),
     );
-    stops.set(row, { property, stop });
+    if (complete) stops.set(row, { property, stop });
+    else {
+      const time = Object.assign(element("input"), { type: "time", name: "stop-time", value: plannedTime ?? "" });
+      row.append(element("label", "Stop time", time));
+      stops.set(row, { property, stop, time });
+    }
     list.append(row);
     updatePropertyChoices();
     return true;
   }
-  for (const stop of saved?.stops ?? []) addStop(stop, { property_id: stop.property_id });
+  const initialStops = saved?.stops ?? [];
+  const order = editor.mode === "edit" ? editor.order : undefined;
+  for (const stop of order?.map((position) => initialStops[position - 1]) ?? initialStops) {
+    if (stop) addStop(stop, { property_id: stop.property_id }, stop.planned_start_time);
+  }
   function addDraftStop(property: TourPlace, stop: TourStop) {
     if (!addStop(property, stop)) return false;
     dirty();
@@ -461,7 +497,7 @@ function planForm(
         planned_on,
         planned_start_time: start || null,
         notes: notes.trim() ? notes : null,
-        stops: selected,
+        stops: ordered.map(({ stop, time }) => (time?.value ? { ...stop, planned_start_time: time.value } : stop)),
       };
       body =
         editor.mode === "edit"
@@ -550,6 +586,7 @@ function previewButton(content: HTMLElement, read: Read, path: string) {
 function tourRow(
   read: Read,
   path: string,
+  dealId: string,
   heading: string,
   open: (editor: Editor) => void,
   reconcile: (reopen?: string) => void,
@@ -578,7 +615,13 @@ function tourRow(
       list.setAttribute("aria-label", "Tour stops");
       body.replaceChildren(list);
       if (notes) body.append(Object.assign(element("p", notes), { className: "note-original" }));
-      previewButton(body, read, path);
+      if (saved.planning) {
+        body.append(
+          renderTourPlanning({ ...saved, planning: saved.planning }, read, path, dealId, (order) =>
+            open({ mode: "edit", saved, order }),
+          ),
+        );
+      } else previewButton(body, read, path);
       const controls = [
         action("Edit tour", () => open({ mode: "edit", saved })),
         action("Mark done", () => open({ mode: "complete", saved })),
@@ -620,15 +663,85 @@ function tourRow(
   return row;
 }
 
-function pastTours(tours: z.infer<typeof plans>["past_tours"]) {
+const reactionLabel = { love: "Love", maybe: "Maybe", pass: "Pass" };
+
+function recapStop(stop: TourDebrief["stops"][number], change: () => void) {
+  const item = element("li", element("strong", label(stop)), ` · ${stop.fit}`);
+  for (const { respondent, note } of stop.notes) item.append(element("p", `${respondent ?? "Note"}: ${note}`));
+  for (const { respondent, reaction, note, tags } of stop.reactions)
+    item.append(
+      element(
+        "p",
+        [respondent ?? "Shared response", reactionLabel[reaction], note, ...tags].filter(Boolean).join(" · "),
+      ),
+    );
+  const dropped = stop.next_round === "drop";
+  if (!dropped) item.append(element("p", element("strong", "Ask the broker "), stop.broker_question));
+  item.append(element("p", stop.follow_up), action(dropped ? "Restore to draft" : "Drop from draft", change));
+  return item;
+}
+
+function debriefPanel(read: Read, endpoint: string, summary: HTMLElement) {
+  const panel = element("div");
+  panel.className = "tour-debrief";
+  const status = element("p");
+  status.role = "status";
+  const content = element("div");
+  panel.append(content, status);
+  function close() {
+    summary.hidden = false;
+    content.replaceChildren(action("Tour debrief", () => void load([])));
+    status.replaceChildren();
+  }
+  async function load(drops: string[]) {
+    const reload = () => void load(drops);
+    const params = new URLSearchParams();
+    for (const id of drops) params.append("drop", id);
+    const buttons = content.querySelectorAll("button");
+    for (const button of buttons) button.disabled = true;
+    status.replaceChildren("Loading debrief…");
+    try {
+      const { stops, packet_notes } = await read(debrief, params.size ? `${endpoint}?${params}` : endpoint);
+      const shortlist = stops.filter((stop) => stop.next_round !== "drop").map(label);
+      const candidates = stops.filter((stop) => stop.next_round === "rfp").map(label);
+      const recap = element("ol");
+      for (const stop of stops) {
+        const id = stop.property_id;
+        recap.append(
+          recapStop(stop, () => void load(drops.includes(id) ? drops.filter((key) => key !== id) : [...drops, id])),
+        );
+      }
+      summary.hidden = true;
+      content.replaceChildren(
+        action("Close debrief", close),
+        element("p", element("strong", "Proposed shortlist "), shortlist.join(" · ") || "None"),
+        element("p", element("strong", "RFP candidates "), candidates.join(" · ") || "None"),
+        element("p", "Draft only. Changes clear when you leave this debrief."),
+        element("strong", "Tour recap"),
+        ...(packet_notes ? [element("p", `Packet notes: ${packet_notes}`)] : []),
+        recap,
+      );
+      status.replaceChildren();
+    } catch {
+      for (const button of buttons) button.disabled = false;
+      status.replaceChildren("Could not load the debrief. ", action("Reload debrief", reload));
+    }
+  }
+  close();
+  return panel;
+}
+
+function pastTours(read: Read, path: string, tours: z.infer<typeof plans>["past_tours"]) {
   const list = tours.length
     ? element("ul")
     : Object.assign(element("p", "No past tours."), { className: "tour-empty" });
-  for (const { happened_at, properties } of tours) {
+  for (const { id, happened_at, properties } of tours) {
     const stops = properties.length
       ? element("ol", ...properties.map((property) => element("li", label(property))))
       : element("p", "No visited properties recorded.");
-    list.append(element("li", element("h4", happened.format(new Date(happened_at))), stops));
+    const row = element("li", element("h4", happened.format(new Date(happened_at))), stops);
+    if (properties.length) row.append(debriefPanel(read, `${path}/${id}/debrief`, stops));
+    list.append(row);
   }
   return Object.assign(element("section", element("h3", "Past tours"), list), {
     className: "deal-past-tours",
@@ -794,12 +907,12 @@ export function mountDealTourPlans(
       const planned = Object.assign(element("div"), { className: "tour-plan-list" });
       for (const { id, planned_on, planned_start_time } of tours) {
         const title = tourWhen(planned_on, planned_start_time);
-        const row = tourRow(read, `${path}/${id}`, title, open, reconcile);
+        const row = tourRow(read, `${path}/${id}`, options.dealId, title, open, reconcile);
         planned.append(row);
         row.open = id === saved;
       }
       if (!tours.length) planned.append(Object.assign(element("p", "No planned tours."), { className: "tour-empty" }));
-      body.replaceChildren(planned, pastTours(past_tours));
+      body.replaceChildren(planned, pastTours(read, path, past_tours));
     } catch {
       if (!loading.isConnected) return;
       const message = changed ? "Tour updated. Reload tours to see the change." : "Could not load tours.";

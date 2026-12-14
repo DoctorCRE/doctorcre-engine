@@ -22,15 +22,14 @@ export const icons = {
   clock: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   find: "M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14M20 20l-4-4",
-  findInChat:
-    "M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M15 11a4 4 0 1 1-8 0 4 4 0 0 1 8 0M14 14l3 3",
+  findInChat: "M3 6h11M3 11h6M3 16h6M16 17a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7M21 21l-2.3-2.3",
   share: "M12 3v12M7 8l5-5 5 5M5 13v7h14v-7",
   addJobs: "M3 6h12M3 12h12M3 18h7M18 14v8M14 18h8",
   previous: "m6 15 6-6 6 6",
   next: "m6 9 6 6 6-6",
   latest: "M12 5v14M5 12l7 7 7-7",
   send: "M12 19V5M5 12l7-7 7 7",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
+  more: "M12 5v.01M12 12v.01M12 19v.01",
   pin: "M12 16v5M8 4h8l-1 6 3 3v3H6v-3l3-3z",
   archive: "M3 4h18v4H3zM5 8v12h14V8m-9 5h4",
 };

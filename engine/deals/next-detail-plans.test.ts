@@ -9,8 +9,14 @@ import type { DB } from "../next-database.d.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
+import { groundLeaseReadings, leaseReadingsOf } from "./lease-candidate.ts";
+import { storedEvidence } from "./lease-projection.ts";
 import { readFlaggedBoardDeals, readNextBoard } from "./next-board.ts";
-import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
+import {
+	nextDealDetailQuery,
+	readNextDealDetail,
+	readNextDealPage,
+} from "./next-detail.ts";
 import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const { db, setup, cleanup, connectionString, readerUrl, save } = doorTest();
@@ -687,5 +693,844 @@ test("readNextDealDetail filters correspondence by the deal's links without dedu
 		dedupedLinks.map((node) => node["Node Type"]),
 		[],
 		"a union of activity links sorts or hashes every link before activity is read",
+	);
+});
+
+test("the signed-in plan separates diligence decisions, stale proof and conditional placements", async () => {
+	const purchase = randomUUID();
+	const land = randomUUID();
+	const oldFile = randomUUID();
+	const lateFile = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('purchase','Purchase'), ('land','Land'), ('other','Other') on conflict do nothing;
+		select seed_knowledge_workflows();
+		insert into deal (id, kind, name, owner_user_id) values
+			('${purchase}', 'purchase', 'Example purchase', '${joe}'), ('${land}', 'land', 'Example site', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values ('${purchase}', '${client}', 'client'), ('${land}', '${client}', 'client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${purchase}', '2026-01-02', 'due_diligence'), ('${land}', '2026-01-03', 'legal');
+		insert into document_kind (slug, label) values ('other', 'Other') on conflict do nothing;
+		insert into document (id, name, r2_key, deal_id, kind,content_type,sha256,bytes) values
+			('${oldFile}', 'Example agreement', 'example/contract', '${purchase}', 'other','application/pdf',repeat('a',64),12);
+		insert into critical_date (deal_id, kind, due_on, source, document_id) values
+			('${purchase}', 'due_diligence', '2026-04-02', 'Example agreement', '${oldFile}');
+		commit;`);
+	const review = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		assert.ok(result.plan.contract_review);
+		return result.plan.contract_review;
+	};
+	assert.deepEqual((await review(purchase)).steps, []);
+	const workflows = await db.query<{ id: string }>(
+		"select id from workflow where deal_kind in ('purchase','other')",
+	);
+	await db.query(`
+		update playbook_step set owner_role = 'counsel', track = 'alongside', subtasks = array['Example objection review']
+			where todo_key = 'inspections' and workflow_id in (select id from workflow where deal_kind = 'purchase');
+		insert into playbook_step (workflow_id,version,todo_key,phase,position,label,common,track)
+			select id,1,'feasibility','legal',35,'Example conditional site review',true,'conditional' from workflow where deal_kind='other';`);
+	for (const workflow of workflows.rows) await approve(workflow.id, 1);
+	const first = await review(purchase);
+	assert.deepEqual(first.lenders, []);
+	assert.partialDeepStrictEqual(
+		first.steps.find((step) => step.key === "inspections"),
+		{
+			owner_role: "counsel",
+			subtasks: ["Example objection review"],
+			track: "alongside",
+		},
+	);
+	assert.ok(first.steps.some((step) => step.key === "financing_commitment"));
+	assert.equal(
+		first.steps.some((step) => step.key === "feasibility"),
+		false,
+	);
+	assert.partialDeepStrictEqual(first.dates, [
+		{
+			status: "proposed",
+			source: "Example agreement",
+			conflict: false,
+			outdated: false,
+		},
+	]);
+	const site = await review(land);
+	assert.equal(site.kind, "land");
+	assert.ok(
+		site.steps.some(
+			(step) => step.key === "feasibility" && step.track === "conditional",
+		),
+	);
+	assert.equal(
+		site.steps.some((step) => step.key === "entitlements"),
+		false,
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('lender','Lender') on conflict do nothing;
+		insert into deal_party (deal_id, party_id, role) values ('${purchase}', '${listingAgent}', 'lender');
+		insert into document (id,name,r2_key,deal_id,kind,version,supersedes_id,content_type,sha256,bytes) values
+			('${lateFile}','Example amendment','example/amendment','${purchase}','other',2,'${oldFile}','application/pdf',repeat('b',64),12);
+		insert into critical_date (deal_id,kind,due_on,source,document_id) values
+			('${purchase}','due_diligence','2026-04-06','Example revised date','${lateFile}');
+		commit;`);
+	const revised = await review(purchase);
+	assert.deepEqual(revised.lenders, ["Example Owner Co"]);
+	assert.partialDeepStrictEqual(revised.dates, [
+		{ on: "2026-04-02", outdated: true, conflict: true },
+		{ on: "2026-04-06", outdated: false, conflict: true },
+	]);
+	assert.deepEqual(
+		(
+			await db.query("select status from critical_date where deal_id=$1", [
+				purchase,
+			])
+		).rows,
+		[{ status: "proposed" }, { status: "proposed" }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select todo_key from deal_todo_progress where deal_id=$1",
+				[purchase],
+			)
+		).rows,
+		[],
+	);
+});
+
+test("lease improvements and relative rent follow the current lease version without inferring possession", async () => {
+	const leaseId = randomUUID();
+	const leaseDeal = randomUUID();
+	const doc = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id,kind,name,owner_user_id) values ('${leaseDeal}','lease','Example build-out','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${leaseDeal}','${client}','client');
+		insert into deal_property (deal_id,property_id) values ('${leaseDeal}','${property}');
+		insert into document(id,name,r2_key) values ('${doc}','Example signed lease','example/review-lease');
+		insert into lease (id, party_id, property_id, deal_id) values ('${leaseId}', '${client}', '${property}', '${leaseDeal}');
+		insert into lease_version(lease_id,version,document_id,executed_on,expiration_on,ti_per_sf,rent_days_after_delivery)
+			values ('${leaseId}',1,'${doc}','2026-03-01','2031-03-01',36.75,45);
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, leaseDeal, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const review = result.plan.contract_review;
+	assert.ok(review);
+	assert.equal(review.kind, "lease");
+	assert.partialDeepStrictEqual(review.terms, {
+		version: 1,
+		ti_per_sf: 36.75,
+		rent_days_after_delivery: 45,
+		rent_starts_on: null,
+		commencement_on: null,
+	});
+	assert.equal(
+		review.steps.some((step) => step.key === "feasibility"),
+		false,
+	);
+});
+
+test("a filed redline is compared with the accepted round and the prior lease version without saving anything", async () => {
+	const dealId = randomUUID();
+	const leaseId = randomUUID();
+	const signed = randomUUID();
+	const redline = randomUUID();
+	const attorney = randomUUID();
+	const accepted = randomUUID();
+	const purchase = randomUUID();
+	const contract = randomUUID();
+	const otherProperty = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('attorney','Attorney') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into document_kind (slug, label) values ('lease','Lease'), ('other','Other') on conflict do nothing;
+		insert into party (id, kind, name) values ('${attorney}', 'person', 'Example Counsel');
+		insert into party_email (party_id, address, label) values ('${attorney}', 'counsel@example.test', 'work');
+		insert into deal (id,kind,name,owner_user_id) values
+			('${dealId}','lease','Example Dental Suite','${joe}'), ('${purchase}','purchase','Example Lot','${joe}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${dealId}','${client}','client'), ('${dealId}','${attorney}','attorney'), ('${purchase}','${client}','client');
+		insert into deal_property (deal_id,property_id) values ('${dealId}','${property}'), ('${purchase}','${property}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${dealId}', '2026-01-02', 'legal'), ('${purchase}', '2026-01-02', 'due_diligence');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status,
+			rent_per_sf_yr, ti_per_sf, other_terms) values
+			('${accepted}', '${dealId}', '${property}', 1, '${client}', 'client', '2026-01-05T15:00Z', 'accepted',
+				30.00, 40.00, 'Personal guaranty capped at 12 months of base rent.'),
+			('${randomUUID()}', '${purchase}', '${property}', 1, '${client}', 'client', '2026-01-05T15:00Z', 'accepted',
+				null, null, 'Buyer may assign to an affiliate before closing.');
+		insert into document (id,name,r2_key,deal_id,kind,version,supersedes_id,content_type,sha256,bytes) values
+			('${signed}','Example lease','example/lease-1','${dealId}','lease',1,null,'application/pdf',repeat('c',64),12),
+			('${redline}','Example lease redline','example/lease-2','${dealId}','lease',2,'${signed}','application/pdf',repeat('d',64),12),
+			('${contract}','Example purchase agreement','example/purchase','${purchase}','other',1,null,'application/pdf',repeat('e',64),12);
+		insert into lease (id, party_id, property_id, deal_id) values ('${leaseId}', '${client}', '${property}', '${dealId}');
+		with v as (insert into lease_version (lease_id,version,offer_id,document_id,expiration_on,rent_per_sf_yr,ti_per_sf,other_terms)
+			values ('${leaseId}',1,'${accepted}','${signed}','2032-01-31',30.00,40.00,'Personal guaranty capped at 12 months of base rent.')
+			returning id)
+		insert into lease_option (lease_version_id,number,kind,notice_on,terms)
+			select id, 1, 'renewal', '2031-06-30', 'Five years at market' from v;
+		commit;`);
+	// The stored reading is the real reader's, grounded on the page text it cites.
+	const extract = async (
+		deal: string,
+		document: string,
+		coverage: string,
+		pages: string[],
+		at: string,
+	) => {
+		await db.query("begin; set local engine.job = 'old_system'");
+		await db.query(
+			`with e as (insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+					text_format_version, status, pages)
+				values ($1, $2, $3, 'pdf_text', $8, 'pages-v1', $4, $5) returning id)
+			insert into document_extraction_projection (extraction_id, coverage, grounded) select id, $6, $7 from e`,
+			[
+				deal,
+				document,
+				at,
+				pages.some((page) => page.trim()) ? "produced" : coverage,
+				pages,
+				coverage,
+				coverage === "complete" || coverage === "partial"
+					? JSON.stringify(
+							storedEvidence(
+								groundLeaseReadings(pages, leaseReadingsOf(pages)),
+							),
+						)
+					: null,
+				`pdf-${at}`,
+			],
+		);
+		await db.query("commit");
+	};
+	const review = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		return result.plan.contract_review?.comparison;
+	};
+	const blank = "Intentionally left blank.";
+	await extract(
+		dealId,
+		redline,
+		"complete",
+		[
+			"LEASE AGREEMENT\nGuaranty: Unlimited",
+			blank,
+			"Base rent: $32.00 per square foot per year",
+			blank,
+			"Option 1 kind: renewal\nOption 1 notice date: 2031-03-31",
+		],
+		"2026-02-01T12:00Z",
+	);
+	const readable = await review(dealId);
+	assert.ok(readable);
+	assert.equal(readable.draft, "Example lease redline version 2");
+	assert.deepEqual(readable.against, [
+		"Accepted offer round 1",
+		"Lease version 1",
+	]);
+	assert.deepEqual(readable.unreadable_documents, []);
+	assert.partialDeepStrictEqual(
+		readable.findings.filter(({ clause }) => clause === "rent"),
+		[
+			{
+				kind: "change",
+				page: 3,
+				agreed_citation: "Accepted offer round 1: $30.00 per sq ft per year",
+				draft_citation:
+					"Example lease redline version 2, page 3: $32.00 per sq ft per year",
+			},
+			{
+				kind: "change",
+				page: 3,
+				agreed_citation: "Lease version 1: $30.00 per sq ft per year",
+			},
+		],
+	);
+	assert.partialDeepStrictEqual(
+		readable.findings.find(({ clause }) => clause === "options"),
+		{
+			kind: "change",
+			page: 5,
+			agreed_citation:
+				"Lease version 1, option 1: renewal, notice by 2031-06-30, Five years at market",
+			draft_citation:
+				"Example lease redline version 2, page 5: notice by 2031-03-31",
+		},
+	);
+	assert.partialDeepStrictEqual(
+		readable.findings.find(({ clause }) => clause === "expiration"),
+		{
+			kind: "omission",
+			draft_citation:
+				"Example lease redline version 2: Not found in readable pages",
+		},
+	);
+	assert.equal(readable.transmittal.to, "Example Counsel");
+	assert.deepEqual(readable.transmittal.emails, ["counsel@example.test"]);
+	assert.match(
+		readable.transmittal.subject,
+		/^Example Dental Suite: review of Example lease redline version 2$/,
+	);
+	assert.partialDeepStrictEqual(
+		readable.findings.find(({ clause }) => clause === "guaranty"),
+		{
+			kind: "change",
+			page: 1,
+			agreed_citation:
+				'Accepted offer round 1: "Personal guaranty capped at 12 months of base rent."',
+			draft_citation:
+				'Example lease redline version 2, page 1: "LEASE AGREEMENT Guaranty: Unlimited"',
+		},
+	);
+
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into property (id, address) values ('${otherProperty}', '200 Example Ave');
+		insert into deal_property (deal_id, property_id) values ('${dealId}', '${otherProperty}');
+		update offer set status = 'superseded' where id = '${accepted}';
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status, rent_per_sf_yr)
+		values ('${randomUUID()}', '${dealId}', '${otherProperty}', 2, '${client}', 'client', '2026-02-01T15:00Z', 'accepted', 50.00);
+		commit;`);
+	const linked = await review(dealId);
+	assert.deepEqual(
+		linked?.against,
+		["Accepted offer round 1", "Lease version 1"],
+		"the lease's own round stands over a later round for another property",
+	);
+	assert.equal(
+		linked?.findings.find(({ clause }) => clause === "rent")?.agreed_citation,
+		"Accepted offer round 1: $30.00 per sq ft per year",
+	);
+
+	await extract(dealId, redline, "no_text", [], "2026-02-02T12:00Z");
+	const scanned = await review(dealId);
+	assert.ok(scanned);
+	assert.deepEqual(scanned.unreadable_documents, [
+		{
+			id: redline,
+			name: "Example lease redline",
+			version: 2,
+			coverage: "no_text",
+			reason: "no page has readable text",
+		},
+	]);
+	assert.equal(
+		scanned.findings.some(({ kind }) => kind === "omission"),
+		false,
+	);
+	assert.partialDeepStrictEqual(
+		scanned.findings.find(({ clause }) => clause === "expiration"),
+		{
+			kind: "unreadable",
+			draft_citation:
+				"Example lease redline version 2: Unreadable scan (no page has readable text)",
+		},
+	);
+
+	await extract(
+		purchase,
+		contract,
+		"partial",
+		["PURCHASE AGREEMENT", ""],
+		"2026-02-01T12:00Z",
+	);
+	const agreement = await review(purchase);
+	assert.ok(agreement);
+	assert.equal(agreement.draft, "Example purchase agreement version 1");
+	assert.deepEqual(agreement.against, ["Accepted offer round 1"]);
+	assert.partialDeepStrictEqual(agreement.findings, [
+		{
+			clause: "assignment",
+			kind: "unreadable",
+			agreed_citation:
+				'Accepted offer round 1: "Buyer may assign to an affiliate before closing."',
+		},
+	]);
+	assert.equal(agreement.transmittal.to, "Counsel");
+
+	const { rows } = await db.query(
+		`select (select count(*) from lease_version where lease_id = $1)::int as versions,
+			(select count(*) from offer where deal_id = $2 and status = 'accepted')::int as accepted,
+			(select count(*) from deal_todo_progress where deal_id = $2)::int as progress`,
+		[leaseId, dealId],
+	);
+	assert.deepEqual(rows, [{ versions: 1, accepted: 1, progress: 0 }]);
+});
+
+test("the closing room reads filed signatures and payment changes without sending, sharing or closing", async () => {
+	const dealId = randomUUID();
+	const counsel = randomUUID();
+	const title = randomUUID();
+	const statement = randomUUID();
+	const agreement = randomUUID();
+	const letter = randomUUID();
+	const firstWire = randomUUID();
+	const changedWire = randomUUID();
+	const tourNote = randomUUID();
+	const dellOnly = randomUUID();
+	const unowned = randomUUID();
+	const revoked = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('attorney','Attorney'), ('title','Title') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into document_kind (slug, label) values ('other','Other') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${counsel}', 'person', 'Example Closing Counsel'), ('${title}', 'company', 'Example Title Co');
+		insert into party_email (party_id, address, label) values
+			('${counsel}', 'closing-counsel@example.test', 'work'), ('${title}', 'title@example.test', 'work');
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','purchase','Example Clinic Building','${joe}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${dealId}','${client}','client'), ('${dealId}','${counsel}','attorney'), ('${dealId}','${title}','title');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'closing');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${statement}','Example settlement statement','example/settlement','${dealId}','other',1,'application/pdf',repeat('f',64),12),
+			('${agreement}','Example purchase agreement','example/psa','${dealId}','other',1,'application/pdf',repeat('0',64),12),
+			('${letter}','Example payment letter.pdf','example/payment-letter','${dealId}','other',1,'application/pdf',repeat('c',64),12);
+		insert into activity (id, kind, happened_at) values
+			('${firstWire}', 'email', '2026-01-10T15:00:00Z'),
+			('${changedWire}', 'email', '2026-01-12T15:00:00Z'),
+			('${tourNote}', 'email', '2026-01-11T15:00:00Z'),
+			('${dellOnly}', 'email', '2026-01-12T16:00:00Z'),
+			('${unowned}', 'email', '2026-01-12T17:00:00Z'),
+			('${revoked}', 'email', '2026-01-12T18:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${firstWire}', '<wire-1@example.test>', 'escrow@example.test', 'Wire instructions',
+				'Routing number 999990002, account number 123456789.'),
+			('${changedWire}', '<wire-2@example.test>', 'escrow@example.test', 'Updated wire instructions',
+				'Please disregard the previous instructions. New routing 999990003, account number 987654321.'),
+			('${tourNote}', '<tour@example.test>', 'joe@example.test', 'Tour follow-up', 'Thanks for walking the building.'),
+			('${dellOnly}', '<wire-dell@example.test>', 'escrow@example.test', 'Changed wire instructions',
+				'New routing 999990004, account number 111122223333.'),
+			('${unowned}', '<wire-unowned@example.test>', 'escrow@example.test', 'Revised wire instructions',
+				'New routing 999990005, account number 444455556666.'),
+			('${revoked}', '<wire-revoked@example.test>', 'escrow@example.test', 'Replacement wire instructions',
+				'New routing 999990006, account number 777788889999.');
+		insert into activity_about (activity_id, deal_id) values
+			('${firstWire}', '${dealId}'), ('${changedWire}', '${dealId}'), ('${tourNote}', '${dealId}'),
+			('${dellOnly}', '${dealId}'), ('${unowned}', '${dealId}'), ('${revoked}', '${dealId}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${firstWire}', '${joe}'), ('${changedWire}', '${joe}'), ('${tourNote}', '${joe}'),
+			('${dellOnly}', '${dell}'), ('${revoked}', '${joe}');
+		delete from email_mailbox where activity_id = '${revoked}';
+		commit;`);
+	const extract = async (document: string, pages: string[]) => {
+		await db.query("begin; set local engine.job = 'old_system'");
+		await db.query(
+			`with e as (insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+					text_format_version, status, pages)
+				values ($1, $2, '2026-01-13T12:00Z', 'pdf_text', 'pdf-closing', 'pages-v1', 'produced', $3) returning id)
+			insert into document_extraction_projection (extraction_id, coverage, grounded) select id, 'complete', $4 from e`,
+			[
+				dealId,
+				document,
+				pages,
+				JSON.stringify(
+					storedEvidence(groundLeaseReadings(pages, leaseReadingsOf(pages))),
+				),
+			],
+		);
+		await db.query("commit");
+	};
+	await extract(statement, [
+		"SETTLEMENT STATEMENT\nBuyer: ____________\nSeller: ____________",
+	]);
+	await extract(agreement, [
+		"PURCHASE AGREEMENT\nBuyer: Example Client",
+		"DocuSign Envelope ID: 0000\nSigned by: Example Client",
+	]);
+	await extract(letter, [
+		"Updated payment instructions\nPlease use these for the deposit.",
+	]);
+	const page = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		return result.plan;
+	};
+	const room = (await page(dealId)).closing_room;
+	assert.ok(room);
+	assert.partialDeepStrictEqual(room.closing_statement, {
+		state: "unsigned",
+		blocks_won: true,
+		message: "Unsigned closing statement — cannot mark deal won",
+		document: { id: statement, name: "Example settlement statement" },
+	});
+	assert.partialDeepStrictEqual(room.final_agreements, [
+		{ id: agreement, signature: "signed", version: 1 },
+	]);
+	const states = new Map(room.readiness.map(({ key, state }) => [key, state]));
+	assert.equal(states.get("entity"), "ready");
+	assert.equal(states.get("attorney"), "ready");
+	assert.equal(states.get("title"), "ready");
+	assert.equal(states.get("signatures"), "missing");
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind }) => kind),
+		["changed", "changed", "conflicting", "conflicting"],
+	);
+	assert.deepEqual(room.payment.alerts[1]?.sources, [
+		"Example payment letter.pdf",
+	]);
+	assert.equal(
+		room.payment.mentions,
+		3,
+		"only Joe's own mailbox and the filed letter are read",
+	);
+	assert.doesNotMatch(
+		JSON.stringify(room),
+		/999990002|999990003|123456789|987654321|ending (?:0004|0005|0006|3333|6666|9999)|Changed wire|Revised wire|Replacement wire/,
+	);
+	assert.equal(
+		room.packets.closing.to,
+		"Example Closing Counsel, Example Title Co, Example Client",
+	);
+	assert.deepEqual(room.packets.closing.emails, [
+		"closing-counsel@example.test",
+		"title@example.test",
+	]);
+	assert.match(
+		room.packets.documents.body,
+		/Example purchase agreement · Other · version 1 · Signed/,
+	);
+
+	const { result: unsigned } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, dealId),
+		() => false,
+	);
+	assert.ok(!("error" in unsigned));
+	assert.equal(
+		"closing_room" in unsigned.plan,
+		false,
+		"only the signed-in page reads the closing room",
+	);
+	assert.equal(
+		(await page(batchedDeal)).closing_room,
+		undefined,
+		"an early deal has no closing room",
+	);
+
+	const { rows } = await db.query(
+		`select d.closed_value,
+			(select count(*) from deal_phase_change p where p.deal_id = d.id)::int as phase_moves,
+			(select count(*) from reply_draft r where r.email_activity_id in ($2, $3))::int as drafts,
+			(select count(*) from portal_release r where r.deal_id = d.id)::int as releases
+		from deal d where d.id = $1`,
+		[dealId, firstWire, changedWire],
+	);
+	assert.deepEqual(rows, [
+		{ closed_value: null, phase_moves: 1, drafts: 0, releases: 0 },
+	]);
+});
+
+test("a fully executed lease opens the closing room before Legal, and reworded payment changes in mail are caught", async () => {
+	const dealId = randomUUID();
+	const lease = randomUUID();
+	const updated = randomUUID();
+	const changed = randomUUID();
+	const bare = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease','Lease') on conflict do nothing;
+		insert into document_kind (slug, label) values ('lease','Lease') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','lease','Example Suite Lease','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${dealId}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'negotiation');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${lease}','Example suite lease - fully executed','example/lease-executed','${dealId}','lease',1,'application/pdf',repeat('e',64),12);
+		insert into activity (id, kind, happened_at) values
+			('${updated}', 'email', '2026-01-10T15:00:00Z'),
+			('${changed}', 'email', '2026-01-11T15:00:00Z'),
+			('${bare}', 'email', '2026-01-12T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${updated}', '<pay-1@example.test>', 'landlord@example.test', 'Updated payment instructions', 'Please use these going forward.'),
+			('${changed}', '<pay-2@example.test>', 'landlord@example.test', 'Funding', 'Our wire instructions changed this week.'),
+			('${bare}', '<pay-3@example.test>', 'landlord@example.test', 'Deposit', 'Account: 33334444');
+		insert into activity_about (activity_id, deal_id) values
+			('${updated}', '${dealId}'), ('${changed}', '${dealId}'), ('${bare}', '${dealId}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${updated}', '${joe}'), ('${changed}', '${joe}'), ('${bare}', '${joe}');
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, dealId, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const room = result.plan.closing_room;
+	assert.ok(room, "a fully executed lease opens the closing room");
+	assert.partialDeepStrictEqual(room.final_agreements, [
+		{ id: lease, name: "Example suite lease - fully executed" },
+	]);
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind, sources }) => ({ kind, sources })),
+		[
+			{
+				kind: "changed",
+				sources: [
+					'the email "Funding" from landlord@example.test on 2026-01-11',
+				],
+			},
+			{
+				kind: "changed",
+				sources: [
+					'the email "Updated payment instructions" from landlord@example.test on 2026-01-10',
+				],
+			},
+		],
+	);
+	assert.equal(room.payment.mentions, 3);
+});
+
+test("an underscored executed lease opens the closing room, and a changed bank account in mail is caught", async () => {
+	const dealId = randomUUID();
+	const lease = randomUUID();
+	const changed = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease','Lease') on conflict do nothing;
+		insert into document_kind (slug, label) values ('lease','Lease') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','lease','Example Annex Lease','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${dealId}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'negotiation');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${lease}','Lease_Fully_Executed.pdf','example/lease-underscored','${dealId}','lease',1,'application/pdf',repeat('d',64),12);
+		insert into activity (id, kind, happened_at) values ('${changed}', 'email', '2026-01-11T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${changed}', '<bank@example.test>', 'landlord@example.test', 'Deposit', 'Our bank account has changed.');
+		insert into activity_about (activity_id, deal_id) values ('${changed}', '${dealId}');
+		insert into email_mailbox (activity_id, user_id) values ('${changed}', '${joe}');
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, dealId, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const room = result.plan.closing_room;
+	assert.ok(room, "an underscored executed lease opens the closing room");
+	assert.partialDeepStrictEqual(room.final_agreements, [{ id: lease }]);
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind, sources }) => ({ kind, sources })),
+		[
+			{
+				kind: "changed",
+				sources: [
+					'the email "Deposit" from landlord@example.test on 2026-01-11',
+				],
+			},
+		],
+	);
+});
+
+test("account numbers in filed closing names reach neither the room nor either packet", async () => {
+	const dealId = randomUUID();
+	const statement = randomUUID();
+	const agreement = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into document_kind (slug, label) values ('other','Other') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','purchase','Example Account Building','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${dealId}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'closing');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${statement}','Closing statement AccountNo: 1111-2222.pdf','example/account-statement','${dealId}','other',1,'application/pdf',repeat('a',64),12),
+			('${agreement}','Purchase agreement account 1111-2222_final.pdf','example/account-psa','${dealId}','other',1,'application/pdf',repeat('b',64),12);
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, dealId, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const room = result.plan.closing_room;
+	assert.ok(room);
+	assert.equal(
+		room.closing_statement.document?.name,
+		"Closing statement AccountNo: ending 2222.pdf",
+	);
+	assert.partialDeepStrictEqual(room.final_agreements, [
+		{ id: agreement, name: "Purchase agreement account ending 2222_final.pdf" },
+	]);
+	for (const body of [room.packets.closing.body, room.packets.documents.body]) {
+		assert.match(body, /Closing statement AccountNo: ending 2222\.pdf/);
+		assert.match(body, /Purchase agreement account ending 2222_final\.pdf/);
+	}
+	assert.doesNotMatch(JSON.stringify(room), /1111/);
+});
+
+test("account numbers grouped with spaced separators in mail still raise a conflict", async () => {
+	const dealId = randomUUID();
+	const first = randomUUID();
+	const second = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','purchase','Example Spaced Account Building','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${dealId}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'closing');
+		insert into activity (id, kind, happened_at) values
+			('${first}', 'email', '2026-01-10T15:00:00Z'),
+			('${second}', 'email', '2026-01-11T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${first}', '<spaced-1@example.test>', 'escrow@example.test', 'Wire instructions', 'Account number 1111 - 2222'),
+			('${second}', '<spaced-2@example.test>', 'escrow@example.test', 'Wire instructions', 'Account number 1111 - 3333');
+		insert into activity_about (activity_id, deal_id) values ('${first}', '${dealId}'), ('${second}', '${dealId}');
+		insert into email_mailbox (activity_id, user_id) values ('${first}', '${joe}'), ('${second}', '${joe}');
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, dealId, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const room = result.plan.closing_room;
+	assert.ok(room);
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind }) => kind),
+		["conflicting"],
+	);
+	assert.match(
+		room.payment.alerts[0]?.summary ?? "",
+		/ending 2222, ending 3333|ending 3333, ending 2222/,
+	);
+	assert.doesNotMatch(JSON.stringify(room), /1111/);
+});
+
+test("intake prep reads representation, recipients, feasibility, team and market gaps without writing anything", async () => {
+	const dealId = randomUUID();
+	const laterDeal = randomUUID();
+	const owner = randomUUID();
+	const counsel = randomUUID();
+	const market = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug,label) values ('attorney','Attorney'), ('contractor','Contractor') on conflict do nothing;
+		insert into deal_reason (slug, label) values ('relocation','Relocation') on conflict do nothing;
+		insert into document_kind (slug, label) values ('representation_agreement','Representation agreement') on conflict do nothing;
+		insert into market (id, name) values ('${market}', 'Example Intake City');
+		insert into market_county (market_id, county_fips) values ('${market}', '01001');
+		insert into party (id, kind, name, how_found) values
+			('${owner}', 'company', 'Example Intake Dental', 'referral'),
+			('${counsel}', 'person', 'Example Intake Counsel', null);
+		insert into party_role (party_id, role) values ('${owner}', 'client');
+		insert into party_email (party_id, address, label) values
+			('${owner}', 'intake-client@example.test', 'work'), ('${counsel}', 'intake-counsel@example.test', 'work');
+		insert into deal (id,kind,reason,name,owner_user_id,market_id) values
+			('${dealId}','lease','relocation','Example Intake Relocation','${joe}','${market}'),
+			('${laterDeal}','lease','relocation','Example Intake In Legal','${joe}','${market}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${dealId}','${owner}','client'), ('${dealId}','${counsel}','attorney'), ('${laterDeal}','${owner}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${dealId}', '2026-01-02', 'research'), ('${laterDeal}', '2026-01-02', 'legal');
+		insert into space_need (deal_id, name, min_sf, max_sf, space_type, max_rate_sf_yr) values
+			('${dealId}', 'Example intake need', 2200, 2800, 'Medical office', 27.25);
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${randomUUID()}','Example representation agreement','example/rep','${dealId}','representation_agreement',1,'application/pdf',repeat('a',64),12);
+		commit;`);
+	const writes = () =>
+		db.query(
+			`select (select count(*) from deal_party where deal_id = $1)::int as parties,
+				(select count(*) from deal_phase_change where deal_id = $1)::int as phases,
+				(select count(*) from reply_draft)::int as drafts,
+				(select count(*) from change)::int as changes`,
+			[dealId],
+		);
+	const before = (await writes()).rows;
+	const read = async (deal: string) => {
+		const { result } = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe),
+			() => false,
+		);
+		assert.ok(!("error" in result));
+		return result.plan;
+	};
+	const prep = (await read(dealId)).intake_prep;
+	assert.ok(prep);
+	assert.partialDeepStrictEqual(prep.representation, {
+		state: "awaiting_signature",
+	});
+	assert.match(prep.holds.join(" "), /not signed yet/);
+	assert.deepEqual(prep.welcome.emails, ["intake-client@example.test"]);
+	assert.partialDeepStrictEqual(prep.feasibility.verified, [
+		{ label: "Deal type", value: "Lease · Relocation" },
+		{
+			label: "Size",
+			value: "2,200–2,800 SF",
+			source: "Space need “Example intake need”",
+		},
+	]);
+	assert.deepEqual(
+		prep.feasibility.unverified.map(({ label }) => label),
+		["Target move-in"],
+	);
+	const [attorney, contractor] = prep.team;
+	assert.deepEqual(attorney?.introduction.emails, [
+		"intake-counsel@example.test",
+	]);
+	assert.equal(contractor?.role, "contractor");
+	assert.deepEqual(contractor?.introduction.emails, [
+		"intake-client@example.test",
+	]);
+	assert.deepEqual(
+		prep.market.map(({ label, state }) => `${label}:${state}`),
+		["Target market:ready", "Location criteria:ready", "Market survey:missing"],
+	);
+	assert.equal(
+		prep.market.at(-1)?.detail,
+		"Missing survey inputs: property being priced.",
+		"a survey needs a linked property to price",
+	);
+	assert.deepEqual(
+		(await writes()).rows,
+		before,
+		"reading intake prep saves nothing",
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_todo_progress (deal_id, todo_key, skip_reason)
+		values ('${dealId}', 'representation', 'Example client declined an agreement');
+		commit;`);
+	assert.deepEqual((await read(dealId)).intake_prep?.representation, {
+		state: "skipped",
+		detail: "Skipped: Example client declined an agreement",
+	});
+
+	assert.equal(
+		(await read(laterDeal)).intake_prep,
+		undefined,
+		"a deal in Legal belongs to the closing room",
+	);
+	const { result: anonymous } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, dealId),
+		() => false,
+	);
+	assert.ok(!("error" in anonymous));
+	assert.equal(
+		"intake_prep" in anonymous.plan,
+		false,
+		"only the signed-in page reads intake prep",
 	);
 });

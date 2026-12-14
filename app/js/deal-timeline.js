@@ -8,6 +8,7 @@ import { escapeText, fieldLabel, readableValue } from './change-receipts.mjs';
 import { sourceTime } from './email-source-line.js';
 import { concise, isEngineDealDetail, PARKING_REASONS } from './local-deals-model.js';
 import { ACTOR_LABEL, authorLabel, dealTypeLabel, knownAuthor } from './client.js';
+import { dealActivityContacts, emailActivity, isEmailActivity, recentDay } from './ui-activity-phrasing.generated.js';
 
 const DAY = 86400000;
 const esc = escapeText;
@@ -53,6 +54,16 @@ export function countdown(date, now = Date.now()) {
 }
 const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 const spanText = days => days > 60 ? plural(Math.round(days / 30.4), 'month') : plural(days, 'day');
+function dateReview(date) {
+  if (date.review_reason === 'conflict') return 'Review the confirmed date before accepting this proposal.';
+  if (date.review_reason === 'overdue') return 'Review this overdue proposal before confirming.';
+  if (date.review_reason === 'superseded') return date.status === 'proposed'
+    ? 'Review the newer terms. This proposal no longer applies.'
+    : 'Review the changed terms. This confirmed date stays active until resolved.';
+  return '';
+}
+const canConfirm = date => date.review_reason !== 'superseded' && date.review_reason !== 'conflict';
+
 export function dealTimeline(detail, now = Date.now(), dateDecisions = false) {
   const entryByPhase = new Map();
   for (const [phase, value] of Object.entries(detail.deal.phase_started_on || {})) {
@@ -75,7 +86,8 @@ export function dealTimeline(detail, now = Date.now(), dateDecisions = false) {
     const kindLabel = criticalDateLabel(row.kind, definition);
     return {dateState:calendarDay(value) ? 'dated' : value == null || value === '' ? 'missing' : 'invalid',id:row.id || `date-${i}`,kind:definition?.kind || row.kind,label:namedOther || kindLabel || row.label || 'Date',
       day:calendarDay(value),original:namedOther ? '' : original,
-      evidence:row.source || '',status:row.status,deadline:Boolean(definition?.deadline)};
+      evidence:row.source_reference || row.source || '',status:row.status,
+      ...(row.review_reason && { review_reason: row.review_reason }),deadline:Boolean(definition?.deadline)};
   });
   // Co-located dates share a card, preserving every original and status.
   const grouped = new Map();
@@ -84,7 +96,7 @@ export function dealTimeline(detail, now = Date.now(), dateDecisions = false) {
     const key = dateDecisions && isSavedDate(row) ? row.id
       : JSON.stringify([row.kind, row.day, row.status || '', row.kind === 'other' ? row.original || row.label : null]);
     const existing = grouped.get(key);
-    const references = [row.original,row.evidence].filter(Boolean);
+    const references = [dateReview(row),row.original,row.evidence].filter(Boolean);
     if (existing) existing.references.push(...references);
     else grouped.set(key,{...row,references});
   }
@@ -106,14 +118,14 @@ function dateDecisionsHtml(date) {
   const open = date.status === 'open';
   const proposed = date.status === 'proposed';
   return open || proposed ? `
-    <form id="${esc(dateFormId(date.id))}" data-date-decision="${esc(date.id)}">
+    <form id="${esc(dateFormId(date.id))}" data-date-decision="${esc(date.id)}"${proposed ? ' data-proposal="true"' : ''}>
       <div class="date-reason" hidden>
         <label>Reason <input name="reason" required maxlength="1000" data-detail-focus="date-reason:${esc(date.id)}"></label>
         <button type="submit" class="btn"></button>
         <button type="button" class="btn btn-quiet" data-date-ask="">Cancel</button>
       </div>
       <div class="date-actions">
-        ${proposed ? '<button type="submit" class="btn" value="confirm" formnovalidate>Confirm</button>' : dateAsk('done')}
+        ${open ? dateAsk('done') : canConfirm(date) ? '<button type="submit" class="btn" value="confirm" formnovalidate>Confirm</button>' : ''}
         ${dateAsk('dropped')}
         ${open ? dateAsk('passed') : ''}
       </div>
@@ -141,7 +153,7 @@ function tileDay(day, now) {
 function dateTile(d, body, { proposed = false, panel }) {
   const panelId = `critical-date-${d.id}`;
   return `<article class="critical-date" data-date-id="${esc(d.id)}" data-state="${body.state}">
-    <h3><button type="button" class="date-open" popovertarget="${esc(panelId)}" data-detail-focus="date-open:${esc(d.id)}">${esc(d.label)}</button>${proposed ? '<span class="date-proposed">proposed</span>' : ''}</h3>
+    <h3><button type="button" class="date-open" popovertarget="${esc(panelId)}" data-detail-focus="date-open:${esc(d.id)}">${esc(d.label)}</button>${d.review_reason ? '<span class="date-proposed">Review</span>' : proposed ? '<span class="date-proposed">proposed</span>' : ''}</h3>
     ${body.html}
     <div popover id="${esc(panelId)}" class="date-panel" role="dialog" aria-label="${esc(d.label)}">${panel}</div></article>`;
 }
@@ -158,7 +170,7 @@ function datedTile(d, now, dateDecisions) {
   const count = countdown(d, now);
   const day = `<time datetime="${esc(d.day)}">${esc(tileDay(d.day, now))}</time>`;
   const until = `<strong data-countdown="${esc(d.day)}" data-deadline="${Boolean(d.deadline)}" data-date-status="${esc(d.status || '')}">${esc(count.text)}</strong>`;
-  const confirm = proposed ? `<button type="submit" class="btn date-confirm" form="${esc(dateFormId(d.id))}" value="confirm" formnovalidate>Confirm</button>` : '';
+  const confirm = proposed && canConfirm(d) ? `<button type="submit" class="btn date-confirm" form="${esc(dateFormId(d.id))}" value="confirm" formnovalidate>Confirm</button>` : '';
   return dateTile(d, { state: count.state, html: `<p>${day}<span>${until}${confirm}</span></p>` },
     { proposed, panel: datePanel(d, decided && DATE_STATES.get(d.status), decided) });
 }
@@ -357,6 +369,26 @@ export function renderDealTimeline(detail, now = Date.now()) {
   const view = dealTimeline(detail,now);
   return `<section class="deal-timeline" data-detail-read="timeline" aria-label="Deal phases and timeline"><h3>Phase timeline</h3><ol class="phase-rail">${view.phases.map(p => `<li${p.current ? ' aria-current="step"' : ''}><span>${esc(p.label)}</span>${p.day ? `<time datetime="${esc(p.day)}">${esc(dateCaption(p.day))}</time>` : ''}</li>`).join('')}</ol></section>`;
 }
+
+function updatePreview(entries, detail, now) {
+  const [entry] = entries;
+  const count = `${entries.length} update${entries.length === 1 ? '' : 's'}`;
+  if (isEmailActivity(entry.kind ?? '')) {
+    const summary = emailActivity({
+      summary: entry.summary,
+      contacts: dealActivityContacts(detail.participants, detail.deal),
+      properties: detail.properties ?? [],
+    });
+    const when = recentDay(entry.when, today(now)) || 'Date not recorded';
+    return `${concise(summary, 72)} ${when} · ${count}`;
+  }
+  const date = new Date(entry.when || NaN);
+  const day = Number.isFinite(date.getTime())
+    ? date.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' })
+    : 'Date not recorded';
+  return `${count} · ${day} · ${concise(entry.summary, 72)}`;
+}
+
 export function renderDealUpdates(detail, now = Date.now(), { engineSignIn = false, noteHtml = esc } = {}) {
   const entries = (detail.entries || []).filter(e => e.source !== 'document' && (e.source !== 'hold' || calendarDay(e.holdUntil) > today(now)))
     .map(e => e.source === 'hold' ? {...e, kind:`Held until ${dateCaption(calendarDay(e.holdUntil))}`} : e);
@@ -365,13 +397,10 @@ export function renderDealUpdates(detail, now = Date.now(), { engineSignIn = fal
   const activityIds = new Set([...(detail.activities || []), ...notes]
     .map(activity => activity.id)
     .filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)));
-  const overview = concise(entries[0]?.summary, 72);
-  const latestDate = new Date(entries[0].when || NaN);
-  const latestDay = Number.isFinite(latestDate.getTime()) ? latestDate.toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}) : 'Date not recorded';
   const attribution = id => activityIds.has(id)
     ? `<button type="button" class="btn" data-attribution-id="${esc(id)}" aria-expanded="false">Show deal attribution</button>`
     : '';
-  return `<section class="deal-updates" data-detail-read="updates" aria-label="Deal updates"><h3>Updates</h3>${entries.length ? `<details class="updates-history"><summary data-detail-focus="update-history"><span>${entries.length} update${entries.length === 1 ? '' : 's'} · ${esc(latestDay)} · ${esc(overview)}</span></summary>${(detail.activities || []).length >= 50 ? '<p class="updates-scope">Includes the latest 50 activities; older activities may be omitted.</p>' : ''}${entries.map(e => `<article class="deal-note" data-id="${esc(e.id)}" data-kind="${esc(e.kind)}"><div class="timeline-entry-top"><b>${esc(authorLabel(e.actor))}</b><time datetime="${esc(e.when || '')}">${esc(sourceTime(e.when, undefined, 'Date not recorded'))}</time></div><small>${esc(e.kind)}</small><p>${noteHtml(e.summary)}</p>${attribution(e.id)}${e.original && e.original !== e.summary ? `<details><summary data-detail-focus="entry-original:${esc(e.id)}">Read full update</summary><p class="note-original">${noteHtml(e.original)}</p></details>` : ''}</article>`).join('')}</details>` : '<p>No updates recorded.</p>'}</section>`;
+  return `<section class="deal-updates" data-detail-read="updates" aria-label="Deal updates"><h3>Updates</h3>${entries.length ? `<details class="updates-history"><summary data-detail-focus="update-history"><span>${esc(updatePreview(entries, detail, now))}</span></summary>${(detail.activities || []).length >= 50 ? '<p class="updates-scope">Includes the latest 50 activities; older activities may be omitted.</p>' : ''}${entries.map(e => `<article class="deal-note" data-id="${esc(e.id)}" data-kind="${esc(e.kind)}"><div class="timeline-entry-top"><b>${esc(authorLabel(e.actor))}</b><time datetime="${esc(e.when || '')}">${esc(sourceTime(e.when, undefined, 'Date not recorded'))}</time></div><small>${esc(e.kind)}</small><p>${noteHtml(e.summary)}</p>${attribution(e.id)}${e.original && e.original !== e.summary ? `<details><summary data-detail-focus="entry-original:${esc(e.id)}">Read full update</summary><p class="note-original">${noteHtml(e.original)}</p></details>` : ''}</article>`).join('')}</details>` : '<p>No updates recorded.</p>'}</section>`;
 }
 export function updateCountdowns(root, now = Date.now()) {
   for (const node of root.querySelectorAll('[data-countdown]')) {
@@ -451,7 +480,7 @@ const dateAskNode = (el, resolution) => el("button", { "type": "button", "class"
 function dateDecisionNodes(el, date) {
   const open = date.status === 'open';
   const proposed = date.status === 'proposed';
-  return open || proposed ? el("form", { "id": dateFormId(date.id), "data-date-decision": date.id },
+  return open || proposed ? el("form", { "id": dateFormId(date.id), "data-date-decision": date.id, "data-proposal": proposed ? "true" : null },
     el("div", { "class": "date-reason", "hidden": "" },
       el("label", null,
         "Reason ",
@@ -462,7 +491,7 @@ function dateDecisionNodes(el, date) {
     ),
     el("div", { "class": "date-actions" },
       "\n        ",
-      proposed ? el("button", { "type": "submit", "class": "btn", "value": "confirm", "formnovalidate": "" }, "Confirm") : dateAskNode(el, 'done'),
+      open ? dateAskNode(el, 'done') : canConfirm(date) ? el("button", { "type": "submit", "class": "btn", "value": "confirm", "formnovalidate": "" }, "Confirm") : '',
       "\n        ",
       dateAskNode(el, 'dropped'),
       "\n        ",
@@ -477,7 +506,7 @@ function dateTileNode(el, d, body, { proposed = false, panel }) {
   return el("article", { "class": "critical-date", "data-date-id": d.id, "data-state": body.state },
     el("h3", null,
       el("button", { "type": "button", "class": "date-open", "popovertarget": panelId, "data-detail-focus": `date-open:${d.id}` }, d.label),
-      proposed ? el("span", { "class": "date-proposed" }, "proposed") : '',
+      proposed || d.review_reason ? el("span", { "class": "date-proposed" }, d.review_reason ? "Review" : "proposed") : '',
     ),
     "\n    ",
     body.content,
@@ -496,7 +525,7 @@ function datedTileNode(el, d, now, dateDecisions) {
   const count = countdown(d, now);
   const day = el("time", { "datetime": d.day }, tileDay(d.day, now));
   const until = el("strong", { "data-countdown": d.day, "data-deadline": Boolean(d.deadline), "data-date-status": d.status || '' }, count.text);
-  const confirm = proposed ? el("button", { "type": "submit", "class": "btn date-confirm", "form": dateFormId(d.id), "value": "confirm", "formnovalidate": "" },
+  const confirm = proposed && canConfirm(d) ? el("button", { "type": "submit", "class": "btn date-confirm", "form": dateFormId(d.id), "value": "confirm", "formnovalidate": "" },
     "Confirm",
   ) : '';
   return dateTileNode(el, d, { state: count.state, content: el("p", null, day, el("span", null, until, confirm)) },
@@ -546,9 +575,6 @@ export function dealUpdateNodes(el, detail, now = Date.now(), { engineSignIn = f
   const activityIds = new Set([...(detail.activities || []), ...notes]
     .map(activity => activity.id)
     .filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)));
-  const overview = concise(entries[0]?.summary, 72);
-  const latestDate = new Date(entries[0].when || NaN);
-  const latestDay = Number.isFinite(latestDate.getTime()) ? latestDate.toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}) : 'Date not recorded';
   const attribution = id => activityIds.has(id)
     ? el("button", { "type": "button", "class": "btn", "data-attribution-id": id, "aria-expanded": "false" }, "Show deal attribution")
     : '';
@@ -556,7 +582,7 @@ export function dealUpdateNodes(el, detail, now = Date.now(), { engineSignIn = f
     el("h3", null, "Updates"),
     entries.length ? el("details", { "class": "updates-history" },
       el("summary", { "data-detail-focus": "update-history" },
-        el("span", null, entries.length, " update", entries.length === 1 ? '' : 's', " · ", latestDay, " · ", overview),
+        el("span", null, updatePreview(entries, detail, now)),
       ),
       (detail.activities || []).length >= 50 ? el("p", { "class": "updates-scope" }, "Includes the latest 50 activities; older activities may be omitted.") : '',
       entries.map(e => el("article", { "class": "deal-note", "data-id": e.id, "data-kind": e.kind },

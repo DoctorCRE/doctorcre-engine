@@ -93,10 +93,10 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await openingPage.waitFor();
       const devicePush = page.getByRole("switch", { name: "Device push" });
       await devicePush.waitFor();
-      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Addressed to me · Applies on save");
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Account alerts. Save preferences to apply.");
       assert.equal(await devicePush.getAttribute("aria-describedby"), "deviceOptInHint");
       assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
-      await page.getByText("Applies on this device", { exact: true }).waitFor();
+      await page.getByText("Applies now on this device", { exact: true }).waitFor();
       assert.equal(await selected(), "Home");
       assert.deepEqual(await openingPage.locator("option").allTextContents(), ["Home", "Deals", "Calendar"]);
       await openingPage.selectOption({ label: launchPage });
@@ -209,6 +209,12 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
       await page.goto(`${server.origin}/settings`);
       await page.locator("#prefForm:not([hidden])").waitFor();
       await page.evaluate(() => document.fonts.ready);
+      assert.equal(await page.locator("#openingPageHint").textContent(), "Applies now on this device");
+      assert.equal(await page.locator("#singleKeySettingHint").textContent(), "Use J or K alone on this device");
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Account alerts. Save preferences to apply.");
+      assert.equal(await page.locator("#quietHoursHint").textContent(), "Hold alerts, e.g. 10:00 PM–7:00 AM");
+      assert.equal(await page.getByLabel("Quiet hours start").getAttribute("placeholder"), "Start");
+      assert.equal(await page.getByLabel("Quiet hours end").getAttribute("placeholder"), "End");
       const lines = (id: string) =>
         page
           .locator(id)
@@ -216,12 +222,24 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
             Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight)),
           );
       assert.equal(await lines("#deviceOptInHint"), 1, "Device push hint uses one line");
+      await page.locator('.settings-nav a[href="#phonePush"]').waitFor();
+      const navFit = await page.locator(".settings-nav").evaluate((bar) =>
+        [...bar.querySelectorAll("a")]
+          .filter((item) => item.checkVisibility())
+          .map((item) => {
+            const { right, height, width } = item.getBoundingClientRect();
+            return right <= bar.getBoundingClientRect().right && height >= 44 && width >= 44;
+          }),
+      );
+      assert.deepEqual(navFit, [true, true, true, true]);
       assert.equal(await lines("#quietHoursHint"), 1, "Quiet hours hint uses one line");
       const save = await page.getByRole("button", { name: "Save preferences" }).boundingBox();
       const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
       assert.ok(save && nav);
       const bottom = save.y + save.height;
-      assert.ok(bottom <= nav.y, `Save ends at ${bottom}, the nav starts at ${nav.y}`);
+      const summary = await page.locator("#prefSummary").boundingBox();
+      assert.ok(summary && summary.y + summary.height <= save.y);
+      assert.ok(bottom <= nav.y - 16, `Save ends at ${bottom}, the nav starts at ${nav.y}`);
       t.diagnostic(`Save ends at ${bottom}px, the nav starts at ${nav.y}px.`);
     });
 });
@@ -302,21 +320,22 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
         const panes = page.locator(".settings-panes");
         await panes.waitFor();
         const alignment = await panes.evaluate((node) => {
-          const { left, right } = node.getBoundingClientRect();
-          const sheet = document.querySelector("#appSheet")?.getBoundingClientRect() ?? new DOMRect();
+          const { left } = node.getBoundingClientRect();
+          const sheet =
+            document.querySelector("#appTopbar .app-layout-title")?.getBoundingClientRect() ?? new DOMRect();
           return {
-            imbalance: Math.abs(left - sheet.left - (sheet.right - right)),
+            offset: Math.abs(left - sheet.left),
             overflow: document.documentElement.scrollWidth - innerWidth,
           };
         });
         assert.equal(alignment.overflow, 0);
-        if (width === 1440) assert.ok(alignment.imbalance <= 2, JSON.stringify(alignment));
+        if (width === 1440) assert.ok(alignment.offset <= 2, JSON.stringify(alignment));
         const shortcuts = page.locator("#openOn > .setting-row").nth(1);
         await shortcuts.getByRole("switch", { name: "Single-key shortcuts" }).waitFor();
         assert.equal(await shortcuts.evaluate((row) => getComputedStyle(row).borderTopWidth), "1px");
         if (width === 390) {
           const [status, topbar] = await Promise.all([
-            page.locator("#appStatusTitle").boundingBox(),
+            page.locator("#appStatusHeadline").boundingBox(),
             page.locator("#appTopbar .app-layout-title").boundingBox(),
           ]);
           assert.ok(status && topbar && Math.abs(status.x - topbar.x) <= 0.5, "App status aligns with the page title");
@@ -459,7 +478,9 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
   for (const key of ["f", "Space", "e"]) await page.keyboard.press(key);
   assert.equal(await page.locator('#appActionsSlot [data-invoked="true"]').count(), 3);
 
-  await setting.uncheck();
+  await setting.focus();
+  await setting.press("Space");
+  assert.equal(await setting.isChecked(), false);
   await page.reload();
   assert.equal(await setting.isChecked(), false);
   await addControls();
@@ -483,6 +504,25 @@ test("The settings band marks the section in view as its selected tab", async (t
   const current = () => band.locator('[aria-current="true"]').allTextContents();
   await band.locator('[aria-current="true"]').waitFor();
   assert.deepEqual(await current(), ["App status"], "the first section starts selected");
+  const selected = band.getByRole("link", { name: "App status" });
+  const shape = await selected.evaluate(async (link) => {
+    const label = link.firstElementChild;
+    if (!label) throw Error("Missing Settings link label");
+    await Promise.all(label.getAnimations().map((animation) => animation.finished));
+    const target = link.getBoundingClientRect();
+    const mark = label.getBoundingClientRect();
+    return {
+      linkShadow: getComputedStyle(link).boxShadow,
+      labelShadow: getComputedStyle(label).boxShadow,
+      labelHeight: mark.height,
+      offset: Math.abs((target.top + target.bottom - mark.top - mark.bottom) / 2),
+    };
+  });
+  assert.equal(shape.linkShadow, "none");
+  assert.match(shape.labelShadow, /1px/);
+  assert.equal(shape.labelHeight, 28);
+  assert.ok(shape.offset <= 0.5);
+
   await band.getByRole("link", { name: "Notifications", exact: true }).click();
   await page.waitForFunction(
     () => document.querySelector('.settings-nav [aria-current="true"]')?.textContent === "Notifications",

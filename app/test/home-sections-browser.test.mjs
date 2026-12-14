@@ -716,6 +716,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
               status: action === 'edit' ? 'pending' : 'approved' };
           }
           return Response.json({
+            managed_sender: { state: 'ready', sender: 'reply@example.test' },
             ...state.draft, to: 'sender@example.test', cc: 'partner@example.test', attachments: [],
             source_activity: mailSource, thread: mailThread,
           });
@@ -731,6 +732,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
   const draftUrl = path(draft.item_id);
   await open(suggestionUrl);
   const thread = page.getByRole('region', { name: 'Email thread' });
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
   await thread.getByText(mailThread[0].body, { exact: true }).waitFor();
   await page.getByRole('region', { name: 'Deal progress', exact: true }).getByRole('button', { name: 'Accept' }).waitFor();
   assert.equal(await thread.getByText(mailThread[0].body, { exact: true }).count(), 1);
@@ -742,6 +744,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
   await page.getByText('First draft.', { exact: true }).waitFor();
   const filing = page.getByRole('region', { name: 'File this email', exact: true });
   await filing.getByText('The sender named the suite.', { exact: true }).waitFor();
+  await thread.getByRole('button', { name: /Show earlier emails/ }).click();
   assert.equal(await thread.getByText(mailThread[0].body, { exact: true }).count(), 1);
   await filing.getByRole('button', { name: 'Accept' }).click();
   await page.getByText('Suggestion accepted.', { exact: true }).waitFor();
@@ -858,6 +861,7 @@ for (const width of [390, 1440]) {
     state.linkedDisposition = leading;
     await open(path);
     await filing.getByRole('button', { name: 'Choose vendor', exact: true }).waitFor();
+    await page.getByRole('button', { name: /Show earlier emails/ }).click();
     await page.getByRole('region', { name: 'Email thread' }).getByText(mailThread[0].body, { exact: true }).waitFor();
     await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
     await filing.getByRole('combobox', { name: 'Selected deal', exact: true }).selectOption({ label: 'Sample clinic' });
@@ -1051,12 +1055,12 @@ async function logMeeting(review) {
 test('Home meetings rolls over at Central midnight even when the refresh fails, with no sync note', async t => {
   const calendar = { items: [scheduledMeeting] };
   const { page, meetings } = await meetingDashboard(t, calendar, new Date('2026-11-04T05:59:50Z'));
-  await meetings.locator('summary').filter({ hasText: scheduledMeeting.title }).waitFor();
+  await meetings.locator('.home-schedule-chip').filter({ hasText: scheduledMeeting.title }).waitFor();
   calendar.unavailable = true;
   await page.clock.fastForward(20_000);
-  await meetings.locator('summary').first().waitFor({ state: 'detached' });
+  await meetings.locator('.home-schedule-chip').first().waitFor({ state: 'detached' });
   await refreshOnReturn(page);
-  await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
+  await meetings.getByText('Meetings unavailable.', { exact: true }).waitFor();
   assert.equal(await page.getByText(/Last synced/).count(), 0);
 });
 
@@ -1072,7 +1076,7 @@ test('Home keeps an empty Your Moves until the meeting reviews read lands, and s
   assert.equal(await page.getByText('No open moves', { exact: true }).count(), 0, 'an unread meeting review is not called empty');
   release();
   await queue.getByText('Meeting reviews unavailable.', { exact: true }).waitFor();
-  await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
+  await page.getByRole('region', { name: "Today's Schedule", exact: true }).getByText('Meetings unavailable.', { exact: true }).waitFor();
   assert.equal(await queue.count(), 1, 'an unknown queue is never hidden as empty');
 });
 
@@ -1084,8 +1088,9 @@ test('Home reviews a review-only meeting in Inbox and keeps its row after the an
     calendar.follow_up_reviews = [];
     return route.fulfill({ status: 201, json: { activity_id: id(91), existing: false } });
   });
-  const row = meetings.locator('summary').filter({ hasText: title });
-  await row.getByText('Ended', { exact: true }).waitFor();
+  const row = meetings.locator('.home-schedule-chip').filter({ hasText: title });
+  await row.waitFor();
+  assert.equal(await row.getAttribute('data-ended'), 'true');
   assert.equal(await meetings.getByRole('button', { name: 'It happened', exact: true }).count(), 0);
   const review = inboxReview(page, scheduledMeeting.key);
   const confirm = review.getByRole('button', { name: `Confirm ${title}`, exact: true });
@@ -1111,8 +1116,7 @@ test('Home replaces meeting details with the newest row for the same key and rev
   const location = 'Cedar Suite lobby';
   const calendar = { items: [{ ...scheduledMeeting, open_url, location, attendees: [{ name: 'Pat Example' }] }] };
   const { page, meetings } = await meetingDashboard(t, calendar);
-  await meetings.locator('summary').filter({ hasText: scheduledMeeting.title }).press('Enter');
-  await meetings.getByText('Pat Example', { exact: true }).waitFor();
+  await meetings.locator('.home-schedule-chip').filter({ hasText: scheduledMeeting.title }).waitFor();
 
   const { key, title, start, end } = {
     ...scheduledMeeting, title: 'Cedar Suite walkthrough',
@@ -1128,12 +1132,10 @@ test('Home replaces meeting details with the newest row for the same key and rev
   }];
   await refreshOnReturn(page);
 
-  const updated = meetings.locator('details[open]').filter({ has: page.locator('summary').filter({ hasText: title }) });
+  const updated = meetings.locator('.home-schedule-chip').filter({ hasText: title });
   await updated.waitFor();
-  assert.equal(await updated.locator('summary time').getAttribute('datetime'), start);
-  assert.equal(await updated.getByText('Pat Example', { exact: true }).count(), 0);
-  assert.equal(await updated.getByText(location, { exact: true }).count(), 0);
-  assert.equal(await updated.getByRole('link', { name: 'Open deal' }).count(), 0);
+  assert.equal(await meetings.locator('.home-schedule-chip').count(), 1);
+  assert.equal(await updated.locator('time').getAttribute('datetime'), start);
   assert.equal(await meetings.getByRole('button', { name: 'It happened', exact: true }).count(), 0);
   assert.equal(await inboxReview(page, key).locator('time').getAttribute('datetime'), start);
 });
@@ -1144,7 +1146,7 @@ test('Home reviews an overnight meeting in Inbox while the tile lists it', async
     items: [overnight], follow_up_reviews: [{ ...meetingOutcome, ...overnight }],
   });
   await inboxReview(page, overnight.key).getByRole('button', { name: `Confirm ${overnight.title}` }).waitFor();
-  await meetings.locator('summary').filter({ hasText: overnight.title }).press('Enter');
+  await meetings.locator('.home-schedule-chip').filter({ hasText: overnight.title }).waitFor();
   assert.equal(await meetings.getByRole('button', { name: 'It happened', exact: true }).count(), 0);
 });
 
@@ -1153,17 +1155,15 @@ test('Home keeps same-time Outlook invites separate when attendees and outcomes 
   const lee = { ...scheduledMeeting, attendees: [{ name: 'Lee Example' }] };
   const calendar = { items: [pat, lee] };
   const { page, meetings } = await meetingDashboard(t, calendar);
-  await meetings.getByRole('heading', { name: "Today's Schedule 2" }).waitFor();
-  for (const summary of await meetings.locator('summary').all()) await summary.press('Enter');
-  await meetings.getByText('Lee Example', { exact: true }).waitFor();
+  await meetings.locator('.home-schedule-chip').nth(1).waitFor();
+  assert.equal(await meetings.locator('.home-schedule-chip').count(), 2);
 
   calendar.items = [pat, { ...lee, attendees: [{ name: 'Sam Example' }] }];
   calendar.follow_up_reviews = [meetingOutcome];
   await refreshOnReturn(page);
-  await meetings.getByText('Sam Example', { exact: true }).waitFor();
   await inboxReview(page, lee.key).waitFor();
   assert.equal(await inboxReview(page, pat.key).count(), 0);
-  assert.equal(await meetings.locator('summary').count(), 2);
+  assert.equal(await meetings.locator('.home-schedule-chip').count(), 2);
 });
 
 test('Home keeps a legacy invite separate from an outcome with the same title and times', async t => {
@@ -1172,7 +1172,7 @@ test('Home keeps a legacy invite separate from an outcome with the same title an
     items: [legacy], follow_up_reviews: [meetingOutcome],
   });
   await inboxReview(page, meetingOutcome.key).waitFor();
-  assert.equal(await meetings.locator('summary').count(), 2);
+  assert.equal(await meetings.locator('.home-schedule-chip').count(), 2);
   assert.equal(await page.locator('[data-review]').count(), 1);
 });
 
@@ -1194,7 +1194,8 @@ test('Home keeps the meeting deal picker focused when earlier meetings arrive an
   calendar.items = [...earlier, scheduledMeeting];
   deal.next_step = 'Confirm the site visit';
   await refreshOnReturn(page);
-  await meetings.getByRole('heading', { name: "Today's Schedule 4" }).waitFor();
+  await meetings.locator('.home-schedule-chip').nth(3).waitFor();
+  assert.equal(await meetings.locator('.home-schedule-chip').count(), 4);
   assert.deepEqual(await choice.evaluate(pickerOptions), options);
   assert.equal(await choice.inputValue(), deal.id);
   assert.deepEqual(await focusedPicker.evaluate(node => ({
@@ -1219,10 +1220,10 @@ test('Home shows a meeting moved to today once, asks about it in Inbox once it s
   const { key } = movedMeeting;
   const { page, meetings } = await meetingDashboard(t, { items: [movedMeeting], follow_up_reviews: [movedReview] });
   const writes = await meetingWrites(page);
-  const summary = meetings.locator('summary').filter({ hasText: movedMeeting.title });
-  await summary.waitFor();
-  assert.equal(await summary.count(), 1);
-  assert.equal(await summary.locator('time').getAttribute('datetime'), movedMeeting.start);
+  const chip = meetings.locator('.home-schedule-chip').filter({ hasText: movedMeeting.title });
+  await chip.waitFor();
+  assert.equal(await chip.count(), 1);
+  assert.equal(await chip.locator('time').getAttribute('datetime'), movedMeeting.start);
   assert.equal(await page.locator(`[data-review="${key}"]`).count(), 0);
 
   await page.clock.fastForward('03:30:00');
@@ -1241,10 +1242,10 @@ test('Home logs the tile time when a meeting and its outcome are both today at d
   const item = { ...scheduledMeeting, start: '2026-11-03T15:00:00Z', end: '2026-11-03T16:00:00Z' };
   const { page, meetings } = await meetingDashboard(t, { items: [item], follow_up_reviews: [meetingOutcome] });
   const writes = await meetingWrites(page);
-  const summary = meetings.locator('summary');
-  await summary.filter({ hasText: item.title }).waitFor();
-  assert.equal(await summary.count(), 1);
-  assert.equal(await summary.locator('time').getAttribute('datetime'), item.start);
+  const chip = meetings.locator('.home-schedule-chip');
+  await chip.filter({ hasText: item.title }).waitFor();
+  assert.equal(await chip.count(), 1);
+  assert.equal(await chip.locator('time').getAttribute('datetime'), item.start);
   await logMeeting(inboxReview(page, item.key));
   await page.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();
   assert.equal(writes.length, 1);
@@ -1261,7 +1262,7 @@ test('Home keeps an earlier outcome in Inbox and a later one off Home', async t 
   const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   const earlierReview = inboxReview(page, earlier.key);
   await earlierReview.waitFor();
-  await meetings.locator('summary').filter({ hasText: scheduledMeeting.title }).waitFor();
+  await meetings.locator('.home-schedule-chip').filter({ hasText: scheduledMeeting.title }).waitFor();
   assert.equal(await page.locator(`[data-review="${earlier.key}"]`).count(), 1);
   assert.equal(await meetings.getByText(earlier.title).count(), 0);
   assert.equal(await page.locator(`[data-review="${later.key}"]`).count(), 0);
@@ -1279,12 +1280,12 @@ test('Home keeps an unanswered moved meeting in Inbox through Central midnight',
   const calendar = { items: [movedMeeting], follow_up_reviews: [movedReview] };
   const { page, meetings } = await meetingDashboard(t, calendar, new Date('2026-11-04T05:59:50Z'));
   const review = inboxReview(page, key);
-  await meetings.locator('summary').filter({ hasText: movedMeeting.title }).waitFor();
+  await meetings.locator('.home-schedule-chip').filter({ hasText: movedMeeting.title }).waitFor();
   assert.equal(await review.locator('time').getAttribute('datetime'), movedMeeting.start);
   calendar.items = [];
   await page.clock.fastForward(20_000);
   await refreshOnReturn(page);
-  await meetings.locator('summary').first().waitFor({ state: 'detached' });
+  await meetings.locator('.home-schedule-chip').first().waitFor({ state: 'detached' });
   assert.equal(await page.locator(`[data-review="${key}"]`).count(), 1);
   assert.equal(await review.locator('time').getAttribute('datetime'), movedReview.start);
 });
@@ -1294,9 +1295,9 @@ test('Home with meetings and a late reminder keeps the Today rail hidden and nev
   const { page, meetings } = await meetingDashboard(t, { items: [movedMeeting], follow_up_reviews: [movedReview, earlier] },
     NOW, [step(1, 'Send the signed lease', { due_on: '2026-10-31', days_late: 3 })]);
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await reminders.getByText(/3 days late/).waitFor();
+  await reminders.locator('.home-move-list').getByText(/3 days late/).waitFor();
   await reminders.locator(`[data-inbox-row="meeting:${earlier.key}"]`).waitFor();
-  await meetings.locator('summary').filter({ hasText: movedMeeting.title }).waitFor();
+  await meetings.locator('.home-schedule-chip').filter({ hasText: movedMeeting.title }).waitFor();
   assert.equal(await page.locator('#appToday').isVisible(), false);
   assert.equal(await page.getByRole('heading', { name: 'Meetings', exact: true }).count(), 0);
   const overdue = reminders.locator('.home-move-group').filter({ has: page.getByRole('heading', { name: /^Overdue/ }) });
@@ -1330,11 +1331,12 @@ async function homeDropFixture(t, width, { items, invalidDrop = false, theme, pa
           return Response.json({ ok: true, item_id: body.item_id });
         }
         const card = state.items.find(item => item.item_id === body.item_id);
+        const priorUntil = card.snoozed_until;
         const snoozed = body.action === 'snooze';
         Object.assign(card, { base_version: `${card.base_version}+`, disposition: snoozed ? 'snoozed' : 'inbox',
           section: snoozed ? 'snoozed' : 'inbox', snoozed_until: snoozed ? body.until : null, waiting_reason: snoozed ? 'Snoozed' : null });
         return Response.json({ ok: true, item_id: body.item_id, base_version: card.base_version,
-          previous: { disposition: snoozed ? null : 'snoozed', snoozed_until: null } });
+          previous: { disposition: priorUntil ? 'snoozed' : null, snoozed_until: priorUntil } });
       }
       const proposal = path.match(/^\/api\/engine\/proposals\/([^/]+)\/decision$/);
       if (proposal) {

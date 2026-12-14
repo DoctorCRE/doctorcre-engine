@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { Refusal, refuse } from "../answer.ts";
+import { heldEmails } from "../contact-holds.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
@@ -41,16 +42,8 @@ export const mailContactPolicy = new Hono<NextSaveEnv>().post(
 				"job",
 				async (tx) => {
 					await stampNextSave(tx, stamp);
-					return tx
-						.selectFrom("party_email")
-						.innerJoin(
-							"active_do_not_contact",
-							"active_do_not_contact.party_id",
-							"party_email.party_id",
-						)
-						.select("party_email.address")
-						.where("party_email.address", "in", emails)
-						.execute();
+					const { rows } = await heldEmails(emails).execute(tx);
+					return rows;
 				},
 			);
 			const blocked = new Set(restricted.map(({ address }) => address));

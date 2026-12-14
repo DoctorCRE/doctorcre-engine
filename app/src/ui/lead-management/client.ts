@@ -8,27 +8,30 @@ import {
   type EmailCheckStatus,
   type EmailVerifierSummary,
   LEAD_CAMPAIGN_SCORECARD_VERSION,
-  LEAD_HUB_CATEGORIES_VERSION,
+  LEAD_HUB_CATEGORIES_V2_VERSION,
   LEAD_PLAY_CATEGORIES,
   LEAD_PROFILE_V2_VERSION,
   LEAD_PROFILE_VERSION,
   LEAD_SOPS_VERSION,
   LEAD_VERTICALS,
+  type LEASE_RENEWAL_WINDOW,
   type LeadCampaignScorecard,
   type LeadEnrolledBy,
-  type LeadHubCategories,
+  type LeadHubCategoriesV2,
   type LeadPlayCategory,
   type LeadProfileV2,
   type LeadSops,
   type LeadVertical,
+  type LeaseBucket,
   OUTREACH_HARD_CAP,
   OUTREACH_SEND_STATUSES,
   SOP_IDS,
   WALK_IN_OUTCOMES,
 } from "../../../../shared/lead-management-wire.ts";
+import { setDocFocus } from "../doc-companion.ts";
 
 export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
-export const leadVerticalSchema = z.enum(LEAD_VERTICALS);
+const leadVerticalSchema = z.enum(LEAD_VERTICALS);
 const actionChannelSchema = z.enum(ACTION_CHANNELS);
 export const emailCheckStatusSchema = z.enum(EMAIL_CHECK_STATUSES);
 const outreachSendStatusSchema = z.enum(OUTREACH_SEND_STATUSES);
@@ -50,10 +53,11 @@ const tileCounts = {
   lease_24m: count,
 };
 
-const leadHubCategoriesSchema: z.ZodType<LeadHubCategories> = z.strictObject({
-  schema_version: z.literal(LEAD_HUB_CATEGORIES_VERSION),
+const leadHubCategoriesSchema: z.ZodType<LeadHubCategoriesV2> = z.strictObject({
+  schema_version: z.literal(LEAD_HUB_CATEGORIES_V2_VERSION),
   categories: z.array(z.strictObject({ play_category: leadPlayCategorySchema, ...tileCounts })),
   associate_verticals: z.array(z.strictObject({ vertical: leadVerticalSchema, ...tileCounts })),
+  lease_renewal_24m: z.strictObject(tileCounts),
 });
 
 const enrolledBy: z.ZodType<LeadEnrolledBy> = z.strictObject({
@@ -154,6 +158,7 @@ const leadProfileFields = z.strictObject({
 
 const leadProfileV2Schema: z.ZodType<LeadProfileV2> = leadProfileFields.extend({
   schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
+  can_convert: z.boolean().default(false),
   enrolled_by: enrolledBy.nullable().default(null),
 });
 const leadProfileV1Schema = leadProfileFields
@@ -203,13 +208,26 @@ const candidateSchema = z.object({
   practice_name: z.string().nullable(),
   county: z.string().nullable(),
   state: z.string().nullable(),
+  play_category: leadPlayCategorySchema,
   vertical: leadVerticalSchema,
+  estimated_lease_on: date.nullable(),
   action_channel: actionChannelSchema,
   email_status: emailCheckStatusSchema,
+  do_not_contact: z.boolean().nullable().default(null),
   enrolled_by: enrolledBy.nullable().default(null),
 });
 const candidatePage = z.object({ candidates: z.array(candidateSchema), next_cursor: z.string().nullable() });
 export type Candidate = z.infer<typeof candidateSchema>;
+type ProspectQuery = {
+  q?: string | undefined;
+  county?: string | undefined;
+  vertical?: LeadVertical | undefined;
+  email_status?: EmailCheckStatus | undefined;
+  action_channel?: ActionChannel | undefined;
+  lease_window?: LeaseBucket | typeof LEASE_RENEWAL_WINDOW | undefined;
+  play?: LeadPlayCategory | undefined;
+  cursor?: string | undefined;
+};
 
 const sequenceList = z.object({
   sequences: z.array(
@@ -264,10 +282,13 @@ const outreachQueue = z.object({
 });
 const enrollmentPreview = z.object({
   batch_id: z.uuid(),
+  sender: text.optional(),
+  preview_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   previews: z.array(
     z.object({
       recipient_email: z.string(),
       step_order: z.number(),
+      delay_days: count,
       subject: z.string(),
       body: z.string(),
       email_status: emailCheckStatusSchema.default("unverified"),
@@ -348,7 +369,7 @@ type WalkIn = {
   promote: boolean;
 } & ({ candidate_id: string } | { party_id: string });
 
-type EnrollmentSelection =
+export type EnrollmentSelection =
   | { candidate_ids: string[] }
   | { party_ids: string[] }
   | { play: LeadPlayCategory; verticals: LeadVertical[]; counties: string[] };
@@ -371,6 +392,8 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
             throw new Error("Another partner is already working this lead. Refresh the preview.");
           case "batch_superseded":
             throw new Error("A newer draft replaced this batch. Preview the batch again.");
+          case "batch_preview_changed":
+            throw new Error("This batch changed. Preview the batch again from selection.");
           case "invalid_csv":
             throw new Error("This file could not be read. Choose a Florida licensure CSV or TSV file.");
         }
@@ -381,8 +404,8 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       throw new Error("The Engine declined this request. Check the selections and try again.");
     throw new Error("Lead Management is temporarily unavailable.");
   }
-  async function read<Data>(path: string, schema: z.ZodType<Data>, signal: AbortSignal) {
-    const response = await send(path, { signal });
+  async function read<Data>(path: string, schema: z.ZodType<Data>, signal: AbortSignal, init?: RequestInit) {
+    const response = await send(path, { ...init, signal });
     return schema.parse(await response.json());
   }
   function post(path: string, payload: unknown) {
@@ -400,10 +423,20 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     });
   }
   return {
-    categories: (signal: AbortSignal) => read("/categories", leadHubCategoriesSchema, signal),
-    candidates: (params: URLSearchParams, signal: AbortSignal) => read(`/candidates?${params}`, candidatePage, signal),
+    categories: (signal: AbortSignal) =>
+      read(`/categories?contract=${LEAD_HUB_CATEGORIES_V2_VERSION}`, leadHubCategoriesSchema, signal),
+    candidates: (query: ProspectQuery, signal: AbortSignal) =>
+      read("/candidates/search", candidatePage, signal, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(query),
+      }),
     profile: (id: string, signal: AbortSignal) =>
-      read(`/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}`, leadProfileSchema, signal),
+      read(
+        `/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}&conversion=1`,
+        leadProfileSchema,
+        signal,
+      ),
     sops: (signal: AbortSignal) => read("/sops", leadSopsSchema, signal),
     sources: (signal: AbortSignal) => read("/sources", sourceHealth, signal),
     scorecard: (signal: AbortSignal) => read("/campaigns/scorecard", campaignScorecard, signal),
@@ -429,10 +462,16 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
         ...selection,
         allow_mx_only: allowMxOnly,
       });
-      return enrollmentPreview.parse(await response.json());
+      const preview = enrollmentPreview.safeParse(await response.json());
+      if (!preview.success) throw new Error("Campaign preview is unavailable. Refresh and preview the batch again.");
+      return preview.data;
     },
-    async approve(batchId: string, allowMxOnly: boolean) {
-      const response = await post("/campaigns/approve-batch", { batch_id: batchId, allow_mx_only: allowMxOnly });
+    async approve(preview: EnrollmentPreview, allowMxOnly: boolean) {
+      const response = await post("/campaigns/approve-batch", {
+        batch_id: preview.batch_id,
+        preview_fingerprint: preview.preview_fingerprint,
+        allow_mx_only: allowMxOnly,
+      });
       return z
         .union([
           z.object({ approved: z.number().int().nonnegative(), sends_queued: z.number().int().nonnegative() }),
@@ -458,6 +497,29 @@ const readError = (error: unknown) =>
   error instanceof Error && !(error instanceof z.ZodError) && error.name === "Error"
     ? error.message
     : "Lead Management could not read the latest information.";
+
+export function useLeadDocFocus(profile: Pick<LeadProfileV2, "party_id" | "name" | "do_not_contact">) {
+  useEffect(() => {
+    if (!profile.party_id) return;
+    return setDocFocus({
+      key: `lead:${profile.party_id}`,
+      label: profile.name,
+      href: `/doc-chats?lead=${encodeURIComponent(profile.party_id)}`,
+      suggestions: [
+        profile.do_not_contact
+          ? {
+              label: "Review contact restrictions",
+              question: "Review the do-not-contact restriction on this lead. List internal steps only.",
+            }
+          : {
+              label: "Prepare a lead brief",
+              question:
+                "Summarize the lease window, recent contact and outstanding questions for this lead. Flag contact restrictions.",
+            },
+      ],
+    });
+  }, [profile.party_id, profile.name, profile.do_not_contact]);
+}
 
 export function useLeadRead<Data>(read: (signal: AbortSignal) => Promise<Data>) {
   const [result, setResult] = useState<{ read: typeof read; state: ReadState<Data> }>();

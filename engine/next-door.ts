@@ -13,6 +13,18 @@ import { isArguments } from "./save-door.ts";
 
 export type NextSaveEnv = WriterEnv & { Variables: { stamp: Stamp } };
 
+const constraintRefusals = new Map([
+	["deal_open_name_unique", new Refusal(409, "deal_name_exists")],
+	[
+		"email_lead_sender_known",
+		new Refusal(409, "version_conflict", { rule: "email_lead_sender_known" }),
+	],
+	[
+		"knowledge_shared_evidence",
+		new Refusal(422, "knowledge_source_unavailable"),
+	],
+]);
+
 export const userStamp = createMiddleware<
 	NextSaveEnv & { Variables: { partner: { slug: string } } }
 >(async (c, next) => {
@@ -88,11 +100,11 @@ export async function answerNextSave<Request extends JsonObject>(
 		return c.json(result, outcome);
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refused(error.refusal);
-		if (
+		const named =
 			error instanceof pg.DatabaseError &&
-			error.constraint === "deal_open_name_unique"
-		)
-			return refused(new Refusal(409, "deal_name_exists"));
+			error.constraint &&
+			constraintRefusals.get(error.constraint);
+		if (named) return refused(named);
 		console.warn("save failed:", correlation_id, failureKind(error));
 		if (error instanceof pg.DatabaseError && sqlState(error)?.startsWith("23"))
 			return refused(

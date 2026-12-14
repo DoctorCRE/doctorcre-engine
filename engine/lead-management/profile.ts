@@ -6,7 +6,16 @@ import {
 	leadProfileV2Schema,
 } from "../../shared/lead-management.ts";
 import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
+import { prospectReason } from "../../shared/lead-priority.ts";
+import { contactHolds } from "../contact-holds.ts";
+import { currentLeadPractice, leadSpecialty } from "../leads/board.ts";
 import type { DB } from "../next-database.d.ts";
+import {
+	candidateIdentity,
+	type ProspectBlock,
+	prospectBlock,
+} from "../prospect-eligibility.ts";
+import { conversionStages } from "../prospects/membership.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
 import {
@@ -22,17 +31,24 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 	const { rows } = await sql<{
 		id: string;
 		name: string;
+		practice_name: string | null;
+		specialty: string | null;
 		city: string | null;
 		npi: string | null;
 		estimated_lease_on: string | null;
 		lease_estimate_source: string | null;
 		segment: string | null;
 		how_found: string | null;
+		can_convert: boolean;
 		created_at: string;
 	}>`
 		select p.id, p.name, p.city, p.npi, p.how_found, p.created_at,
-			r.estimated_lease_on::text, r.lease_estimate_source, r.segment
+			r.estimated_lease_on::text, r.lease_estimate_source, r.segment,
+			practice.name as practice_name, specialty.label as specialty,
+			(r.stage in (${sql.join(conversionStages)}) and not exists(select from deal_party dp where dp.party_id = p.id)) as can_convert
 		from party p join party_role r on r.party_id = p.id and r.role = 'lead'
+		left join ${currentLeadPractice} practice on practice.person_id = p.id
+		left join ${leadSpecialty} specialty on specialty.person_id = p.id
 		where p.id = coalesce((select survivor_id from merged_party where id = ${id}), ${id}::uuid)
 		limit 1
 	`.execute(tx);
@@ -124,35 +140,17 @@ async function nearbyRadar(
 type WorkedLead = NonNullable<Awaited<ReturnType<typeof workedLead>>>;
 type ProfileFacts = ReturnType<typeof classifyCandidate> & StoredClassification;
 
-const workedLeadPlays: [StoredClassification["play_category"], RegExp][] = [
-	["relocating", /\b(relocat\w*|out of state|inbound move\w*)\b/],
-	[
-		"lease_renewal",
-		/\b(lease renew\w*|lease expir\w*|lease event\w*|t[123])\b/,
-	],
-	["associate", /\bassociate\w*\b/],
-	[
-		"transition",
-		/\b(transition\w*|exit\w*|post sale|retir\w*|winding down|practice sale)\b/,
-	],
-	[
-		"startup",
-		/\b(start ?ups?|new entit\w*|new formation\w*|pre entity|new practice)\b/,
-	],
-	[
-		"expansion",
-		/\b(expansion|practice owners?|owner occup\w*|institutional|national accounts?|second location|2nd location|additional location)\b/,
-	],
-];
-
 function workedLeadClassification(party?: WorkedLead): StoredClassification {
 	const segment = (party?.segment ?? "")
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, " ")
 		.trim();
+	const reason = prospectReason({
+		segment: party?.segment ?? null,
+		est_lease_event: party?.estimated_lease_on ?? null,
+	});
 	const play_category =
-		workedLeadPlays.find(([, pattern]) => pattern.test(segment))?.[0] ??
-		(party?.estimated_lease_on ? "lease_renewal" : "unclassified");
+		reason.kind === "unknown" ? "unclassified" : reason.kind;
 	return {
 		play_category,
 		vertical: "other",
@@ -203,7 +201,11 @@ async function loadProfileEvidence(
 	const candidateId = candidate?.id ?? null;
 	const [contact, signals, promotion, territory_radar, timeline] =
 		await Promise.all([
-			sql<Pick<LeadProfile, "emails" | "phones" | "do_not_contact">>`
+			sql<
+				Pick<LeadProfile, "emails" | "phones" | "do_not_contact"> & {
+					block: ProspectBlock | null;
+				}
+			>`
 			with addresses as (
 				select address::text as email, is_primary from party_email where party_id = ${partyId}
 				union all select ${facts.email}::text, true where ${partyId}::uuid is null and ${facts.email}::text is not null
@@ -213,11 +215,14 @@ async function loadProfileEvidence(
 					order by a.is_primary desc, a.email) from addresses a left join candidate_email_check ch using (email)), '[]') as emails,
 				coalesce((select array_agg(number::text order by is_primary desc, number) from party_phone where party_id = ${partyId}),
 					case when ${partyId}::uuid is null and ${facts.phone}::text is not null then array[${facts.phone}::text] else '{}' end) as phones,
-				exists(select from active_do_not_contact where party_id = ${partyId})
-				or exists(select from addresses a join party_email e on e.address = a.email
-					join active_do_not_contact d on d.party_id = e.party_id)
-				or exists(select from lead_sequence_enrollment e join addresses a on a.email = e.recipient_email
-					where e.status = 'stopped_dnc') as do_not_contact
+				exists(select from (${contactHolds}) h
+					where h.party_id = ${partyId} or h.address in (select email from addresses)) as do_not_contact,
+				${prospectBlock({
+					party: sql`${partyId}::uuid`,
+					...candidateIdentity(
+						sql`(select source_row from candidate where id = ${candidateId}::uuid)`,
+					),
+				})} as block
 		`.execute(tx),
 			sql<LeadProfile["provenance"]["signals"][number]>`
 			select id, source_id, signal_kind, signal_date::text, summary, source_url, payload
@@ -257,6 +262,29 @@ function normalizeNpi(value: string | null | undefined) {
 	return value && /^\d{10}$/.test(value) ? value : null;
 }
 
+const reviewSummaries: Partial<Record<ProspectBlock, string>> = {
+	existing_party:
+		"Email, phone or NPI matches an existing contact. Review before claiming.",
+	shared_phone: "Several people share this phone. Review before claiming.",
+};
+
+// The live identity check, shown beside the evidence so a hidden prospect says why.
+function reviewSignal(id: string | null, block: ProspectBlock | null) {
+	const summary = block && reviewSummaries[block];
+	if (!id || !summary) return [];
+	return [
+		{
+			id,
+			source_id: "identity_check",
+			signal_kind: "needs_review",
+			signal_date: null,
+			summary,
+			source_url: null,
+			payload: { reason: block },
+		},
+	];
+}
+
 function buildProvenance(
 	candidate: CandidateRow | undefined,
 	party: WorkedLead | undefined,
@@ -266,7 +294,10 @@ function buildProvenance(
 	return {
 		source: candidate?.source ?? party?.how_found ?? null,
 		first_seen_at: firstSeen ? radarTimestamp(firstSeen) : null,
-		signals: evidence.signals,
+		signals: [
+			...reviewSignal(candidate?.id ?? null, evidence.reachable?.block ?? null),
+			...evidence.signals,
+		],
 		promotion: evidence.promotion
 			? {
 					...evidence.promotion,
@@ -276,10 +307,30 @@ function buildProvenance(
 	};
 }
 
+async function profileWithEnrollment(
+	tx: Transaction<DB>,
+	profile: LeadProfile,
+	canConvert: boolean | undefined,
+) {
+	const {
+		rows: [enrolled_by],
+	} = await heldEnrollment(sql`
+		e.candidate_id = ${profile.candidate_id} or e.party_id = ${profile.party_id}
+		or e.recipient_email = any(${profile.emails.map(({ email }) => email)}::text[])
+	`).execute(tx);
+	return leadProfileV2Schema.parse({
+		...profile,
+		schema_version: LEAD_PROFILE_V2_VERSION,
+		enrolled_by: enrolled_by ?? null,
+		...(canConvert !== undefined && { can_convert: canConvert }),
+	});
+}
+
 export async function leadProfile(
 	tx: Transaction<DB>,
 	id: string,
 	contract?: string,
+	conversion = false,
 ) {
 	const resolved = await resolveProfileRecords(tx, id);
 	if (!resolved) return null;
@@ -312,7 +363,7 @@ export async function leadProfile(
 		candidate_id: candidateId,
 		party_id: partyId,
 		name: party?.name ?? candidate?.name,
-		practice_name: facts.practice_name,
+		practice_name: facts.practice_name ?? party?.practice_name ?? null,
 		play_category: facts.play_category,
 		vertical: facts.vertical,
 		county: facts.county,
@@ -320,7 +371,7 @@ export async function leadProfile(
 		state: facts.state,
 		license: field("license", "license_number"),
 		npi: normalizeNpi(party?.npi ?? field("npi")),
-		specialty: field("specialty", "taxonomy_label"),
+		specialty: field("specialty", "taxonomy_label") ?? party?.specialty ?? null,
 		estimated_lease_on,
 		lease_estimate_source:
 			party?.lease_estimate_source ?? candidate?.lease_estimate_source ?? null,
@@ -333,21 +384,16 @@ export async function leadProfile(
 		address: address === facts.email ? null : address,
 		do_not_contact:
 			candidate?.reason === "do_not_contact" ||
-			reachable?.do_not_contact === true,
+			reachable?.do_not_contact === true ||
+			reachable?.block === "do_not_contact",
 		provenance: buildProvenance(candidate, party, evidence),
 		territory_radar: evidence.territory_radar,
 		timeline: evidence.timeline,
 	});
 	if (contract !== LEAD_PROFILE_V2_VERSION) return profile;
-	const {
-		rows: [enrolled_by],
-	} = await heldEnrollment(sql`
-		e.candidate_id = ${candidateId} or e.party_id = ${partyId}
-		or e.recipient_email = any(${profile.emails.map(({ email }) => email)}::text[])
-	`).execute(tx);
-	return leadProfileV2Schema.parse({
-		...profile,
-		schema_version: LEAD_PROFILE_V2_VERSION,
-		enrolled_by: enrolled_by ?? null,
-	});
+	return profileWithEnrollment(
+		tx,
+		profile,
+		conversion ? party?.can_convert === true : undefined,
+	);
 }

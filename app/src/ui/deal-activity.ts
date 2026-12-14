@@ -8,11 +8,20 @@ import type {
   NextDealChangeEvent,
   NextDealTimeline,
 } from "../../../shared/deals.ts";
+import { type BrokerRequestSource, brokerRequestsPanel } from "./deal-broker-requests.ts";
 import { disclosureChevron } from "./deal-path.ts";
 import { type Child as DomChild, dom, revealHorizontalChild } from "./dom.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote } from "./home/email-quote.ts";
 import type { EmailThread } from "./home/email-thread.ts";
 import { mapConversationParagraphs, sourceExcerptText } from "./home/source-excerpt.ts";
+import {
+  activitySender,
+  activityWhen,
+  dealActivityContacts,
+  emailActivity,
+  emailTopic,
+  isEmailActivity,
+} from "./plain-activity.ts";
 import { filedSendOutcome } from "./send-outcome.ts";
 
 type Child = Node | string | number | null | undefined | Child[];
@@ -75,9 +84,8 @@ type ActivityItem = {
   filter: ActivityFilter;
   when: string;
   who: string;
+  displayWho?: string;
   title: string;
-  /** Authorized saved email summary for Overview Communication; falls back to `title` when absent. */
-  summary?: string;
   /** The whole text the open item shows: its first line heads it, the rest is its body. */
   text: string;
   /** A filed email, opened as its conversation. */
@@ -100,7 +108,7 @@ type ItemFacts = Pick<ActivityItem, "id" | "filter" | "who" | "title"> &
   Partial<
     Pick<
       ActivityItem,
-      | "summary"
+      | "displayWho"
       | "text"
       | "email"
       | "sendOutcome"
@@ -165,7 +173,9 @@ const plainEmail: EmailFold = (body) => ({ text: body });
 const activityOf = (id: unknown) => (typeof id === "string" && id ? { activity: id } : {});
 
 type WireFields<T> = { [K in T extends unknown ? keyof T : never]?: unknown };
-type ActivityDetail = WireFields<Omit<NextDealTimeline, "events"> & { history: NextDealTimeline["events"] }>;
+type ActivityDetail = WireFields<
+  Omit<NextDealTimeline, "events"> & { history: NextDealTimeline["events"]; deal: unknown; client_name: unknown }
+>;
 type NoteLink = { activity_id?: unknown; call_id?: unknown };
 type ActivityNote = WireFields<DealNote> & NoteLink & { at?: unknown; recorded_at?: unknown; origin?: unknown };
 const QUIET_ORIGINS = new Set<unknown>(["ai_import", "system"]);
@@ -182,6 +192,11 @@ function propertyLine(
   return address ? [name ? `${name}, ${address}` : address] : [];
 }
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+/** A note's row leads with its whole opening sentence; the row's width decides where it ends. */
+function noteTopic(note: string): string {
+  const line = oneLine(note);
+  return line.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? line;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -264,12 +279,13 @@ function sameDocument(event: WireFields<NextDealChangeEvent>, ids: Set<string>, 
 }
 
 function push(items: ActivityItem[], row: ItemFacts, now: Date, ports: ActivityPorts, undated = false): void {
-  const title = oneLine(row.title);
+  const title = row.filter === "notes" ? noteTopic(row.title) : oneLine(row.title);
   if (!title) return;
   const stamp = stamped(row.when, now, ports) ?? (undated ? { when: "", day: "", caption: "Date not recorded" } : null);
   if (!stamp) return;
   const key = `${row.filter}:${row.id || items.length}`;
-  items.push({ ...row, ...stamp, key, title, text: row.text?.trim() || row.title.trim() });
+  const fullText = row.email ? (row.text ?? row.title) : row.text?.trim() || row.title.trim();
+  items.push({ ...row, ...stamp, key, title, text: fullText });
 }
 
 function collapseRepeats(items: ActivityItem[], digests: unknown): ActivityItem[] {
@@ -281,8 +297,8 @@ function collapseRepeats(items: ActivityItem[], digests: unknown): ActivityItem[
     const [newest, ...older] = members;
     const label = text(digest.text);
     if (!newest || !older.length || !label) continue;
-    const title = newest.title.toLowerCase();
-    if (older.some((item) => item.title.toLowerCase() !== title)) continue;
+    const body = oneLine(newest.text).toLowerCase();
+    if (older.some((item) => oneLine(item.text).toLowerCase() !== body)) continue;
     newest.title = label;
     for (const item of older) dropped.add(item);
   }
@@ -298,6 +314,23 @@ export function activityItems(
   const fold = options.fold ?? plainEmail;
   const { ports } = options;
   const planTours = options.planTours ?? false;
+  const deal = record(source.deal);
+  const contacts = dealActivityContacts(
+    rows<NextDealTimeline["participants"][number]>(source.participants).map((party) => ({
+      name: text(party.name),
+      email: text(party.email),
+      role: text(party.role),
+      actor: text(party.actor),
+    })),
+    {
+      client_name: text(source.client_name) ?? text(deal?.client_name),
+      client_email: text(source.client_email) ?? text(deal?.client_email),
+    },
+  );
+  const properties = rows<NextDealTimeline["properties"][number]>(source.properties).flatMap((property) => {
+    const address = text(property.address);
+    return address === null ? [] : [{ name: text(property.name), address }];
+  });
   const notes: ActivityNote[] = rows<DealNote>(source.thread);
   const noteIds = values(notes, "id");
   const correspondence: ActivityCorrespondence[] = rows<DealCorrespondence>(source.correspondence);
@@ -339,9 +372,11 @@ export function activityItems(
     const id = text(entry.activity_id) ?? "";
     if (id && seenCorrespondence.has(id)) continue;
     if (id) seenCorrespondence.add(id);
-    const title = meeting ? text(entry.title)?.trim() || "Untitled meeting" : ports.emailSubject(entry.subject);
+    const subject = text(entry.subject);
+    const title = meeting ? text(entry.title)?.trim() || "Untitled meeting" : subject || ports.emailSubject(subject);
     const activity = activitiesById.get(id);
     const summary = (meeting && ports.noteText(activity?.summary)) || ports.noteText(entry.summary);
+    const sender = { sender_name: text(entry.sender_name), sender: text(entry.sender) };
     const detail = ports.noteText(activity?.notes) || ports.noteText(activity?.detail);
     const callText = [...new Set([title, summary, detail].filter(Boolean))].join("\n");
     const visited = planTours && meeting ? rows(entry.properties).flatMap(propertyLine) : [];
@@ -355,9 +390,10 @@ export function activityItems(
           ? activity?.actor !== undefined
             ? ports.timelineActor(activity.actor)
             : ""
-          : text(entry.sender_name) || text(entry.sender) || "Unknown sender",
-        title,
-        ...(summary ? { summary: oneLine(summary) } : {}),
+          : sender.sender_name || sender.sender || "Unknown sender",
+        title: meeting
+          ? title
+          : emailTopic(summary, properties) || emailTopic(subject, properties) || "Email without a subject",
         ...activityOf(id),
         ...(meeting
           ? {
@@ -365,7 +401,7 @@ export function activityItems(
               callText: summary || detail ? callText : undefined,
               noteId: text(entry.note_id) ?? text(activity?.note_id) ?? undefined,
             }
-          : { email: id, sendOutcome: entry.send_outcome }),
+          : { email: id, text: title, displayWho: activitySender(sender, contacts), sendOutcome: entry.send_outcome }),
         ...(visited.length ? { properties: visited } : {}),
       },
       now,
@@ -383,8 +419,9 @@ export function activityItems(
     const summary = ports.noteText(activity.summary).trim();
     const detail = (ports.noteText(activity.notes) || ports.noteText(activity.detail)).trim();
     const raw = summary || detail;
-    const email = kind === "email";
-    const sender = text(activity.sender_name)?.trim() || text(activity.sender)?.trim() || null;
+    const email = isEmailActivity(kind);
+    const mailSender = { sender_name: text(activity.sender_name), sender: text(activity.sender) };
+    const sender = mailSender.sender_name?.trim() || mailSender.sender?.trim() || null;
     const cleaned = email && raw ? fold(raw, sender).text : raw;
     const callText = [...new Set([summary, detail].filter(Boolean))].join("\n");
     const linked =
@@ -398,8 +435,13 @@ export function activityItems(
         filter: email ? "emails" : call ? "calls" : note ? "notes" : "changes",
         when: activity.occurred_at,
         who: email ? sender || ports.timelineActor(activity.actor) : ports.timelineActor(activity.actor),
-        title: call ? cleaned.split("\n")[0] || (linked ? (kind === "call" ? "Call" : "Meeting") : "") : cleaned,
+        title: email
+          ? emailActivity({ summary: cleaned, contacts, properties })
+          : call
+            ? cleaned.split("\n")[0] || (linked ? (kind === "call" ? "Call" : "Meeting") : "")
+            : cleaned,
         ...activityOf(id),
+        ...(email && { text: cleaned, displayWho: activitySender(mailSender, contacts) }),
         ...(call && { callText, text: callText, noteId: text(activity.note_id) ?? undefined }),
         ...(note && { callId: text(activity.activity_id) ?? text(activity.call_id) ?? undefined }),
       },
@@ -593,29 +635,31 @@ type ActivityOptions = {
   ports: ActivityPorts;
 };
 
-function activityMeta(document: Document, el: ElementBuilder, item: ActivityItem) {
-  const actor = item.who && el("span", null, item.who);
-  const time = item.when ? el("time", { datetime: item.when }, item.caption) : item.caption;
+function activityMeta(document: Document, el: ElementBuilder, item: ActivityItem, today: string) {
+  const who = item.displayWho || item.who;
+  const actor = who && el("span", null, who);
+  const time = item.when ? el("time", { datetime: item.when }, activityWhen(item.day, today)) : item.caption;
   const [first, second] = item.filter === "calls" ? [time, actor] : [actor, time];
   return el(
     "span",
     { class: "activity-meta" },
     filedSendOutcome(document, item.sendOutcome, item.email),
     first,
-    first && second ? " · " : null,
+    first && second ? (item.filter === "emails" ? " " : " · ") : null,
     second,
   );
 }
 
 type RowOptions = {
   now: Date;
+  today: string;
   ports: ActivityPorts;
   selected: string;
   open: string | null;
   targets: ReadonlyMap<string, string>;
 };
 
-function activityRow(document: Document, item: ActivityItem, { selected, open, targets }: RowOptions) {
+function activityRow(document: Document, item: ActivityItem, { selected, open, targets, today }: RowOptions) {
   const { el } = dom(document);
   return el(
     "li",
@@ -629,7 +673,7 @@ function activityRow(document: Document, item: ActivityItem, { selected, open, t
         "aria-current": item.key === open ? "true" : null,
       },
       el("span", { class: "activity-title" }, item.title),
-      activityMeta(document, el, item),
+      activityMeta(document, el, item, today),
       el("span", { class: "v2-row-next", "aria-hidden": "true" }),
     ),
   );
@@ -723,6 +767,24 @@ function activityEmptyLine(
   );
 }
 
+function activityBrokerRequests(document: Document, detail: unknown) {
+  const source = record(detail);
+  const deal = text(record(source?.deal)?.id);
+  if (!deal || source?.next_deal_saves !== true) return null;
+  const sources: BrokerRequestSource[] = [];
+  for (const item of rows<DealCorrespondence>(source.correspondence)) {
+    const id = text(item.activity_id);
+    const name = text(item.subject);
+    if (item.kind === "email" && id && name) sources.push({ id, name, kind: "reply" });
+  }
+  for (const item of rows(source.documents)) {
+    const id = text(item.id);
+    const name = text(item.name);
+    if (id && name) sources.push({ id, name, kind: "document" });
+  }
+  return brokerRequestsPanel(document, deal, sources);
+}
+
 export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
   const { el } = dom(document);
   const now = options.now ?? new Date();
@@ -744,13 +806,15 @@ export function renderDealActivity(document: Document, detail: unknown, options:
       el(
         "div",
         { class: "chip-bar", role: "group", "aria-label": "Activity filter" },
-        FILTERS.map(([id, label]) =>
-          el(
+        FILTERS.map(([id, label]) => {
+          const count = items.filter((item) => item.filter === id).length;
+          return el(
             "button",
             { type: "button", class: "chip", "data-activity-filter": id, "aria-pressed": selected === id },
             label,
-          ),
-        ),
+            count ? el("span", { class: "v2-count", "aria-hidden": "true" }, String(count)) : null,
+          );
+        }),
       ),
       known
         ? null
@@ -763,8 +827,9 @@ export function renderDealActivity(document: Document, detail: unknown, options:
       el(
         "div",
         { class: "activity-list" },
-        activityRows(document, items, { now, ports, selected, open, targets }),
+        activityRows(document, items, { now, today: ports.businessDay(now), ports, selected, open, targets }),
         activityEmptyLine(el, { source, known, items, selected }),
+        activityBrokerRequests(document, detail),
       ),
     ),
     opened ? openActivityItem(document, opened, options) : null,
@@ -821,9 +886,9 @@ function openActivityItem(
   { link = (text) => text, emailNodes }: ActivityOptions,
 ) {
   const { el } = dom(document);
-  const meta = [item.who, item.caption].filter(Boolean).join(" · ");
+  const time = item.when ? el("time", { datetime: item.when }, item.caption) : item.caption;
   const doc = (question?: string) =>
-    `/doc-chats?${new URLSearchParams({ email: item.email ?? "" })}${question ? `#${new URLSearchParams({ question })}` : ""}`;
+    `/doc-chats?${new URLSearchParams({ email: item.email ?? "", ...(question && { workflow: "email_reply" }) })}${question ? `#${new URLSearchParams({ question })}` : ""}`;
   const actions = item.email
     ? [
         el("a", { class: "btn", href: doc("Draft a reply to this email.") }, "Reply"),
@@ -852,7 +917,7 @@ function openActivityItem(
     el(
       "header",
       { class: "activity-pane-head" },
-      el("h3", { id: "activityPaneTitle", tabindex: -1 }, oneLine(heading)),
+      el("h3", { id: "activityPaneTitle", tabindex: -1 }, item.email ? item.text : oneLine(heading)),
       el(
         "div",
         { class: "activity-pane-actions" },
@@ -865,7 +930,14 @@ function openActivityItem(
         ),
       ),
     ),
-    el("p", { class: "activity-meta" }, filedSendOutcome(document, item.sendOutcome, item.email), meta),
+    el(
+      "p",
+      { class: "activity-meta" },
+      filedSendOutcome(document, item.sendOutcome, item.email),
+      item.who,
+      item.who && " · ",
+      time,
+    ),
     el("div", { class: "activity-pane-body" }, body, visited),
     attribution,
   );

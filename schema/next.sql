@@ -1353,16 +1353,6 @@ create table national_account_owner (
 	exclude using gist (account_id with =, daterange(started_on, ended_on) with &&)
 );
 
-create view client_status as
-select c.party_id, case
-	when exists (select from deal_party dp where dp.party_id = c.party_id and dp.role = 'client'
-		and coalesce((select phase from deal_phase_change p where p.deal_id = dp.deal_id
-			order by happened_at desc limit 1), '') not in ('closed', 'dead')) then 'active_deal'
-	when exists (select from deal_party dp join deal_phase_change p using (deal_id)
-		where dp.party_id = c.party_id and dp.role = 'client' and p.phase = 'closed') then 'past_client'
-	else c.status end as status
-from client c;
-
 create table activity (
 	id uuid primary key default gen_random_uuid(),
 	kind text not null check (kind in ('email', 'call', 'meeting', 'note')),
@@ -2063,9 +2053,10 @@ create table proposal (
 		(status = 'pending' and decided_by_user_id is null and decided_at is null)
 		or (status in ('accepted', 'dismissed') and decided_by_user_id is not null and decided_at is not null)
 		or (status = 'superseded' and decided_at is not null and kind in ('file_to_deal', 'possible_new_deal'))),
-	constraint proposal_superseded_reason check (
-		superseded_reason is not distinct from case when status = 'superseded' then
-			case when decided_by_user_id is null then 'Moved to Leads' else 'Filing decided' end end),
+	constraint proposal_superseded_reason check ((case when status = 'superseded' then
+		superseded_reason = 'Filed to deal'
+		or superseded_reason = case when decided_by_user_id is null then 'Moved to Leads' else 'Filing decided' end
+		else superseded_reason is null end) is true),
 	constraint proposal_stated_phase check (case when phase_stated then
 		kind = 'phase_move' and activity_kind in ('call', 'meeting') else phase_on is null end),
 	constraint proposal_held_step check (case when kind = 'next_step_done' then
@@ -2326,21 +2317,30 @@ language plpgsql as $$
 declare
 	acting_job text := nullif(current_setting('engine.job', true), '');
 	acting_user uuid := nullif(current_setting('engine.user_id', true), '');
+	answered boolean := new.kind = 'file_to_deal' and exists (select from activity_about filed
+			where filed.activity_id = new.activity_id and filed.deal_id = new.deal_id)
+		or new.kind = 'possible_new_deal' and coalesce(new.filing_scope, 'deal') = 'deal' and exists (
+			select from activity_about filed where filed.activity_id = new.activity_id
+				and filed.deal_id is not null and filed.created_at >= new.created_at);
 begin
-	if tg_op <> 'UPDATE' or old.status <> 'pending'
-		or new.kind not in ('file_to_deal', 'possible_new_deal') then
+	if new.kind not in ('file_to_deal', 'possible_new_deal')
+		or (tg_op = 'UPDATE' and old.status <> 'pending') or (tg_op = 'INSERT' and not answered) then
 		raise exception 'only a pending filing can be superseded'
 			using errcode = 'check_violation', constraint = 'proposal_final';
 	end if;
-	if acting_job is null and acting_user is not null and exists (
+	if tg_op = 'UPDATE' and acting_job is null and acting_user is not null and exists (
 		select from proposal p where p.activity_id = new.activity_id
 			and p.kind in ('file_to_deal', 'possible_new_deal') and p.status in ('accepted', 'dismissed')
 			and p.decided_by_user_id = acting_user
 	) then
 		new.decided_by_user_id := acting_user;
 		new.superseded_reason := 'Filing decided';
-	elsif acting_job = 'mail_capture' and exists (select from lead_email_source where activity_id = new.activity_id) then
+	elsif tg_op = 'UPDATE' and acting_job = 'mail_capture'
+		and exists (select from lead_email_source where activity_id = new.activity_id) then
 		new.superseded_reason := 'Moved to Leads';
+	elsif answered then
+		new.decided_by_user_id := case when acting_job is null then acting_user end;
+		new.superseded_reason := 'Filed to deal';
 	else
 		raise exception 'the email needs a filing decision or a lead link'
 			using errcode = 'check_violation', constraint = 'proposal_filing_supersede';
@@ -2351,6 +2351,56 @@ end $$;
 
 create trigger supersede_filing before insert or update of status, filed_deal_id, filing_reason, dismiss_reason on proposal
 	for each row when (new.status = 'superseded') execute function supersede_filing();
+
+-- A request the email's deal filing already answers is saved settled. A question asked after the filing is a correction.
+create function settle_answered_request() returns trigger
+language plpgsql as $$
+begin
+	if new.kind = 'file_to_deal' and exists (select from activity_about filed
+			where filed.activity_id = new.activity_id and filed.deal_id = new.deal_id)
+		or new.kind = 'possible_new_deal' and coalesce(new.filing_scope, 'deal') = 'deal' and exists (
+			select from activity_about filed where filed.activity_id = new.activity_id
+				and filed.deal_id is not null and filed.created_at > new.created_at) then
+		new.status := 'superseded';
+	end if;
+	return new;
+end $$;
+
+-- Named to run after decide_proposal checks the new request and before supersede_filing settles it.
+create trigger settle_answered_request before insert on proposal
+	for each row when (new.status = 'pending' and new.kind in ('file_to_deal', 'possible_new_deal'))
+	execute function settle_answered_request();
+
+-- The Engine's writers take the email lock before anything else. A link another trigger writes, such as Doc's
+-- Sent copy, takes it here, before its deal reference is checked, so it queues behind a decision on that deal.
+create function lock_filed_email() returns trigger
+language plpgsql as $$
+begin
+	if pg_trigger_depth() > 1 then
+		perform pg_advisory_xact_lock(hashtextextended('email ' || coalesce(e.message_id, e.activity_id::text), 0))
+		from email e where e.activity_id = new.activity_id;
+	end if;
+	return new;
+end $$;
+
+create trigger lock_filed_email before insert on activity_about
+	for each row when (new.deal_id is not null) execute function lock_filed_email();
+
+-- A partner's filing decision writes its link from its own trigger and settles the other requests once it is saved.
+create function settle_filed_requests() returns trigger
+language plpgsql as $$
+begin
+	if pg_trigger_depth() > 1 and nullif(current_setting('engine.job', true), '') is null then return null; end if;
+	update proposal p set status = 'superseded'
+	where p.activity_id = new.activity_id and p.status = 'pending'
+		and (p.kind = 'file_to_deal' and p.deal_id = new.deal_id
+			or p.kind = 'possible_new_deal' and coalesce(p.filing_scope, 'deal') = 'deal'
+				and p.created_at <= new.created_at);
+	return null;
+end $$;
+
+create trigger settle_filed_requests after insert on activity_about
+	for each row when (new.deal_id is not null) execute function settle_filed_requests();
 
 create function settle_filing_proposals() returns trigger
 language plpgsql as $$
@@ -2368,10 +2418,10 @@ create trigger settle_filing_proposals after update of status on proposal
 -- A call's resolution can keep the current date until a new ordinary step takes its place.
 create view deal_next_date with (security_invoker = true) as
 	select distinct on (s.deal_id) s.deal_id, s.due_on from next_step s
-	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
-		select from proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
+	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or (
+		(s.id, s.done_at) in (select p.next_step_id, p.decided_at from proposal p where p.keeps_deal_date)
 		and not exists (select from next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at
+			and newer.item_title is null and newer.created_at > s.done_at
 			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
 	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
@@ -3364,6 +3414,7 @@ create table post_quality_check (
 	findings jsonb not null default '[]',
 	primary key (post_id, text_version, check_kind, attempt),
 	foreign key (post_id, text_version) references post_text,
+	constraint post_quality_check_findings_array check (jsonb_typeof(findings) = 'array'),
 	constraint post_quality_check_result check (
 		(result <> 'not_scored_short' or check_kind = 'ai_writing_detector' and score is null)
 		and (score is null or threshold is not null and (result = 'flagged') = (score > threshold))
@@ -3787,14 +3838,28 @@ create constraint trigger commission_ladder_holds after update of owner_user_id 
 	initially deferred for each row execute function commission_ladder_holds();
 
 -- Everyone's share of each deal's commission and its amount. The users' come from here, never typed.
--- A user's count of closed deals is lifetime, so it never resets.
+-- A user's lifetime count orders currently closed deals by the start of their current closure.
 create view commission_split as
 with closed as (
-	select d.id as deal_id, row_number() over (partition by d.owner_user_id order by last.happened_at, d.id) as number
-	from deal d cross join lateral (
-		select phase, happened_at from deal_phase_change where deal_id = d.id order by happened_at desc limit 1
-	) last
-	where last.phase = 'closed'
+	select d.id as deal_id, row_number() over (partition by d.owner_user_id
+		order by coalesce(imported.closed_on::timestamp at time zone 'America/Chicago', closure.happened_at), d.id) as number
+	from deal d
+	left join imported_deal_board imported on imported.deal_id = d.id
+		and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
+		and not exists (
+			select from deal_phase_change where deal_id = d.id and phase not in ('closed', 'invoiced')
+				and happened_at > coalesce(imported.phase_at, '-infinity')
+		)
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase <> 'closed'
+		order by happened_at desc limit 1
+	) last_nonclosed on true
+	left join lateral (
+		select happened_at from deal_phase_change where deal_id = d.id and phase = 'closed'
+			and (last_nonclosed.happened_at is null or happened_at > last_nonclosed.happened_at)
+		order by happened_at limit 1
+	) closure on true
+	where imported.closed_on is not null or closure.happened_at is not null
 ),
 users as (
 	select m.deal_id, d.owner_user_id, ladder.partner_user_id,
@@ -4173,8 +4238,13 @@ begin
 			raise exception 'newer work prevents undo' using errcode = 'check_violation', constraint = 'invoice_email_undo_current';
 		end if;
 		insert into deal_phase_change (deal_id, happened_at, phase, reason)
-		select deal_id, greatest(clock_timestamp(), latest.happened_at + interval '1 microsecond'), phase, 'Invoice close undone'
-		from deal_phase_change where deal_id = old.deal_id and happened_at = old.prior_phase_at;
+		-- A copied Invoiced snapshot can supersede the last recorded phase at that instant.
+		select prior.deal_id, greatest(clock_timestamp(), latest.happened_at + interval '1 microsecond'),
+			coalesce(imported.phase, prior.phase), 'Invoice close undone'
+		from deal_phase_change prior
+		left join imported_deal_board imported on imported.deal_id = prior.deal_id and imported.phase_at = prior.happened_at
+			and imported.phase = 'invoiced' and imported.outcome = 'won' and imported.closed_on is not null
+		where prior.deal_id = old.deal_id and prior.happened_at = old.prior_phase_at;
 		update commission_payment set invoiced_on = old.prior_invoiced_on where id = old.payment_id;
 	end if;
 	return new;
@@ -4938,6 +5008,75 @@ begin atomic
 	where d.id = wanted;
 end;
 
+create view deal_state as
+with history as (
+	select pc as event, pc.deal_id, pc.phase, pc.happened_at,
+		pc.source_event_id is not null or pc.changed_by_job is not distinct from 'old_system' as imported,
+		lead(pc.phase) over (partition by pc.deal_id order by pc.happened_at desc) as prior_phase
+	from deal_phase_change pc
+), phases as (
+	select deal_id, array_agg(event order by happened_at desc) as events,
+		max(happened_at) filter (where phase = 'closed' and phase is distinct from prior_phase) as last_closed_at,
+		max(happened_at) filter (where phase not in ('closed', 'invoiced')) as last_open_or_lost_at,
+		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
+		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
+		count(*) = 1 as only_event
+	from history group by deal_id
+)
+select d.id as deal_id, state.phase, state.outcome, state.closed_on, invoice.invoiced_on,
+	case when state.outcome = 'lost' then 'lost'
+		when state.outcome is null and state.closed_on is null and invoice.invoiced_on is null
+			and (state.phase is null or state.phase not in ('closed', 'invoiced', 'dead')) then 'open'
+		else 'closed_won' end as cohort,
+	d.parking_reason is not null as parked,
+	case when basis.overlay or latest.source_event_id is not null or latest.changed_by_job = 'old_system'
+		then 'imported' else 'native' end as phase_source,
+	case when not basis.seeded then (case when basis.overlay then imported.phase_at else p.entered_at end
+		at time zone 'America/Chicago')::date end as phase_entered_on,
+	case when basis.seeded then 'seeded_unknown'
+		when basis.overlay or p.entered_at = p.imported_entry_at then 'imported_history'
+		else 'recorded_move' end as phase_entry_basis,
+	p.events as phase_events
+from deal d
+left join phases p on p.deal_id = d.id
+left join deal_invoiced invoice on invoice.deal_id = d.id
+left join imported_deal_board imported on imported.deal_id = d.id
+cross join lateral (
+	select (p.events[1]).phase as phase, (p.events[1]).happened_at as happened_at,
+		(p.events[1]).changed_at as changed_at, (p.events[1]).changed_by_job as changed_by_job,
+		(p.events[1]).source_event_id as source_event_id
+) latest
+cross join lateral (
+	select imported.phase is not null and imported.phase_at is not distinct from latest.happened_at as overlay,
+		latest.happened_at is null or (p.only_event and latest.changed_by_job is not distinct from 'old_system'
+			and latest.happened_at = latest.changed_at and latest.source_event_id is null) as seeded
+) basis
+cross join lateral (
+	select case when basis.overlay then imported.phase else latest.phase end as phase,
+		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
+			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
+		case when basis.overlay then imported.closed_on
+			when latest.phase = 'closed' and imported.phase = 'closed'
+				and imported.phase_at >= p.last_closed_at and imported.outcome is distinct from 'lost'
+				then imported.closed_on
+			when latest.phase in ('closed', 'invoiced') and imported.phase = 'invoiced'
+				and imported.closed_on is not null and imported.outcome is distinct from 'lost'
+				and coalesce(p.last_open_or_lost_at, '-infinity') <= imported.phase_at
+				then imported.closed_on
+			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
+			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
+		end as closed_on
+) state;
+
+create view client_status as
+select c.party_id, case
+	when exists (select from deal_party dp join deal_state ds using (deal_id)
+		where dp.party_id = c.party_id and dp.role = 'client' and ds.cohort = 'open' and not ds.parked) then 'active_deal'
+	when exists (select from deal_party dp join deal_state ds using (deal_id)
+		where dp.party_id = c.party_id and dp.role = 'client' and ds.cohort = 'closed_won') then 'past_client'
+	else c.status end as status
+from client c;
+
 create function everything_about_party(wanted uuid) returns jsonb
 language sql stable
 begin atomic
@@ -5121,7 +5260,7 @@ revoke insert on app_user, job from engine;
 revoke insert on lead_source_sender from engine;
 -- Only a merge leaves a pointer.
 revoke insert on merged_party from engine;
-revoke insert on deal_open_name, deal_invoice from engine;
+revoke insert on deal_open_name, deal_invoice, deal_state from engine;
 revoke insert on deal_plan_date from engine;
 -- Only a change to a row writes history, so the engine never adds, rewrites or removes it.
 revoke insert on change, imported_change, imported_deal_history from engine;
@@ -6100,10 +6239,10 @@ create view next_partner.deal_imported_history as
 
 create view next_partner.deal_next_date as
 	select distinct on (s.deal_id) s.deal_id, s.due_on from next_partner.next_step s
-	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
-		select from next_partner.proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
+	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or (
+		(s.id, s.done_at) in (select p.next_step_id, p.decided_at from next_partner.proposal p where p.keeps_deal_date)
 		and not exists (select from next_partner.next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at
+			and newer.item_title is null and newer.created_at > s.done_at
 			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
 	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
@@ -6701,6 +6840,38 @@ $$;
 
 revoke execute on function lock_knowledge_draft_sources(jsonb) from public;
 grant execute on function lock_knowledge_draft_sources(jsonb) to engine;
+
+create or replace function knowledge_shared_evidence_missing(wanted_item uuid, wanted_version integer) returns boolean
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	select knowledge_partner() is not null
+		and exists (select from knowledge_item item where item.id = wanted_item and item.private_to_user_id is null)
+		and (
+			not exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version))
+			or exists (select from knowledge_source source
+				where (source.item_id, source.version) = (wanted_item, wanted_version) and exists (
+					select from app_user u where u.is_account_partner and not knowledge_source_accessible_to(
+						u.id, source.activity_id, source.document_id, source.deal_id)))
+		);
+$$;
+
+revoke execute on function knowledge_shared_evidence_missing(uuid, integer) from public;
+
+create or replace function require_shared_knowledge_evidence() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if knowledge_shared_evidence_missing(new.item_id, new.version) then
+		raise exception 'Shared knowledge needs evidence both partners can open'
+			using errcode = 'check_violation', constraint = 'knowledge_shared_evidence';
+	end if;
+	return new;
+end $$;
+
+revoke execute on function require_shared_knowledge_evidence() from public;
+
+create or replace trigger require_shared_knowledge_evidence before update on knowledge_revision
+	for each row when (new.status = 'approved' and old.status <> 'approved')
+	execute function require_shared_knowledge_evidence();
 
 create function current_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())
 returns setof knowledge_revision
@@ -7893,60 +8064,6 @@ begin atomic
 		and conname = 'workflow_proposal_requires_key' and convalidated);
 end;
 
-create view deal_state as
-with history as (
-	select pc as event, pc.deal_id, pc.phase, pc.happened_at,
-		pc.source_event_id is not null or pc.changed_by_job is not distinct from 'old_system' as imported,
-		lead(pc.phase) over (partition by pc.deal_id order by pc.happened_at desc) as prior_phase
-	from deal_phase_change pc
-), phases as (
-	select deal_id, array_agg(event order by happened_at desc) as events,
-		max(happened_at) filter (where phase = 'closed') as last_closed_at,
-		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
-		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
-		count(*) = 1 as only_event
-	from history group by deal_id
-)
-select d.id as deal_id, state.phase, state.outcome, state.closed_on, invoice.invoiced_on,
-	case when state.outcome = 'lost' then 'lost'
-		when state.outcome is null and state.closed_on is null and invoice.invoiced_on is null
-			and (state.phase is null or state.phase not in ('closed', 'invoiced', 'dead')) then 'open'
-		else 'closed_won' end as cohort,
-	d.parking_reason is not null as parked,
-	case when basis.overlay or latest.source_event_id is not null or latest.changed_by_job = 'old_system'
-		then 'imported' else 'native' end as phase_source,
-	case when not basis.seeded then (case when basis.overlay then imported.phase_at else p.entered_at end
-		at time zone 'America/Chicago')::date end as phase_entered_on,
-	case when basis.seeded then 'seeded_unknown'
-		when basis.overlay or p.entered_at = p.imported_entry_at then 'imported_history'
-		else 'recorded_move' end as phase_entry_basis,
-	p.events as phase_events
-from deal d
-left join phases p on p.deal_id = d.id
-left join deal_invoiced invoice on invoice.deal_id = d.id
-left join imported_deal_board imported on imported.deal_id = d.id
-cross join lateral (
-	select (p.events[1]).phase as phase, (p.events[1]).happened_at as happened_at,
-		(p.events[1]).changed_at as changed_at, (p.events[1]).changed_by_job as changed_by_job,
-		(p.events[1]).source_event_id as source_event_id
-) latest
-cross join lateral (
-	select imported.phase is not null and imported.phase_at is not distinct from latest.happened_at as overlay,
-		latest.happened_at is null or (p.only_event and latest.changed_by_job is not distinct from 'old_system'
-			and latest.happened_at = latest.changed_at and latest.source_event_id is null) as seeded
-) basis
-cross join lateral (
-	select case when basis.overlay then imported.phase else latest.phase end as phase,
-		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
-			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
-		case when basis.overlay then imported.closed_on
-			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
-			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
-		end as closed_on
-) state;
-
-grant select on deal_state to engine, engine_reader;
-
 create function deal_step_evidence(wanted_deal uuid)
 returns table (todo_key text, source_kind text, source_id text, occurred_on date, detail text)
 language sql stable security definer
@@ -8370,12 +8487,13 @@ begin
 			using errcode = 'check_violation', constraint = 'proposal_withdrawal_actor';
 	end if;
 	new.decided_at := clock_timestamp();
-	new.withdrawn_reason := 'To-do is no longer eligible for this deal';
+	new.withdrawn_reason := coalesce(new.withdrawn_reason, 'To-do is no longer eligible for this deal');
 	return new;
 end $$;
 
-create trigger withdraw_workflow_suggestion before insert or update of status on proposal
+create trigger withdraw_workflow_suggestion before insert or update of status, withdrawn_reason on proposal
 	for each row when (new.status = 'withdrawn') execute function withdraw_workflow_suggestion();
+grant update (withdrawn_reason) on proposal to engine;
 
 create view workflow_suggestion as
 	select id, deal_id, todo_key, status, what, evidence, due_on, created_at
@@ -13136,6 +13254,28 @@ alter table marketing_inquiry add column practice_type text
 	check (practice_type in ('dental', 'medical', 'veterinary', 'optometry', 'physical_therapy', 'other'));
 alter table marketing_inquiry add column brief_opt_in boolean not null default false;
 
+-- A responder belongs to one request. An additional offer is a separate request.
+create table marketing_inquiry_response (
+	inquiry_id uuid not null references marketing_inquiry,
+	revision integer not null check (revision > 0),
+	responder_id uuid not null references app_user,
+	action text not null check (action in ('claim', 'zone', 'email', 'call', 'text', 'reached', 'replied', 'opt_out', 'prepared', 'reviewed', 'delivered')),
+	recorded_at timestamptz not null default clock_timestamp(),
+	detail text check (detail ~ '\S' and length(detail) <= 300),
+	primary key (inquiry_id, revision),
+	check ((revision = 1) = (action = 'claim')),
+	check ((action in ('zone', 'prepared', 'delivered')) = (detail is not null)),
+	check (action <> 'zone' or detail in ('America/New_York', 'America/Chicago')),
+	unique (inquiry_id, responder_id, revision),
+	first_revision integer generated always as (1) stored,
+	foreign key (inquiry_id, responder_id, first_revision)
+		references marketing_inquiry_response (inquiry_id, responder_id, revision)
+);
+create unique index marketing_inquiry_once on marketing_inquiry_response (inquiry_id, action)
+	where action in ('reached', 'replied', 'opt_out', 'prepared', 'reviewed', 'delivered');
+grant select on marketing_inquiry_response to engine, engine_reader;
+grant insert (inquiry_id, revision, responder_id, action, detail) on marketing_inquiry_response to engine;
+
 create table inquiry_page_view (
 	id uuid primary key default gen_random_uuid(),
 	link_code text references tracked_link (code),
@@ -13340,12 +13480,83 @@ end $$;
 
 revoke execute on function marketing_week(uuid,date) from public;
 grant execute on function marketing_week(uuid,date) to engine, engine_reader;
+-- Older drafts have no recorded guidance. New Studio drafts pin the account and its applicable evidence.
+
+create or replace function marketing_guidance(account uuid) returns jsonb
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	with audience as (
+		select p.id, p.kind = 'company' as shared
+		from social_account a join party p on p.id = a.owner_party_id
+		where a.id = account
+			and (p.kind = 'company' or exists (select from app_user u where u.id = p.id and u.is_account_partner))
+			and (
+				current_setting('engine.job', true) = 'intake'
+				or (knowledge_partner() is not null and (p.kind = 'company' or p.id = knowledge_partner()))
+			)
+	), marketing as (
+		select item_id, version, min(topic) as topic from knowledge_revision_topic
+		where topic in ('marketing_claims','marketing_voice','marketing_playbook','marketing_visuals','marketing_learning')
+		group by item_id, version
+	), candidates as (
+		select item_id from marketing
+		union select s.item_id from knowledge_supersession s join marketing m on m.item_id = s.supersedes_item_id
+	), current_rules as materialized (
+		select i.kind, r.item_id, r.version, r.title, r.notes, r.status, r.gate_on,
+			r.last_checked_on + case when i.kind = 'lender_term' or r.measure in ('asking_rent', 'vacant_area')
+				then 90 else 365 end as review_due
+		from audience a join knowledge_item i on i.private_to_user_id is null or i.private_to_user_id = a.id
+		join candidates c on c.item_id = i.id
+		cross join lateral (
+			select r.* from knowledge_revision r
+			where r.item_id = i.id and r.status in ('approved', 'retired') and r.effective_on <= knowledge_business_day()
+			order by r.version desc limit 1
+		) r
+		where r.status = 'approved' and (r.expires_on is null or r.expires_on > knowledge_business_day())
+			and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version))
+			and not exists (
+				select from knowledge_source s cross join app_user viewer
+				where (s.item_id, s.version) = (r.item_id, r.version)
+					and viewer.is_account_partner and (a.shared or viewer.id = a.id)
+					and not knowledge_source_accessible_to(viewer.id, s.activity_id, s.document_id, s.deal_id)
+			)
+	), applicable as (
+		select r.item_id, r.version, r.status, r.title, r.notes, r.kind, t.topic
+		from current_rules r join marketing t using (item_id, version)
+		where r.review_due > knowledge_business_day()
+			and (r.kind <> 'company_rule' or 'marketing_post' = any(r.gate_on))
+			and not exists (
+				select from knowledge_supersession s join current_rules newer using (item_id, version)
+				where s.supersedes_item_id = r.item_id
+			)
+			-- An organic slot has no trusted deal, practice, market or workflow selectors, so only an unscoped rule
+			-- or one scoped to every deal kind and nothing else applies.
+			and not exists (
+				select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+					and num_nonnulls(s.practice_type, s.practice_stage, s.market_id, s.client_party_id, s.deal_id,
+						s.workflow_id, s.todo_key, s.phase, s.concept) > 0
+			)
+			and (
+				not exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+				or not exists (
+					select from deal_kind k where not exists (
+						select from knowledge_scope s where (s.item_id, s.version, s.deal_kind) = (r.item_id, r.version, k.slug)
+					)
+				)
+			)
+	)
+	select coalesce(jsonb_agg(a order by a.item_id), '[]') from applicable a;
+$$;
+
+revoke execute on function marketing_guidance(uuid) from public;
+grant execute on function marketing_guidance(uuid) to engine;
+
 -- Marketing Brain ranks each channel's mature posts from the same day-7 readings.
 grant execute on function post_day_7(timestamptz) to engine_reader;
 
 -- A partner can pause a post or ask for a slide to be redrawn; either keeps it drafted until a partner approves it again.
 alter table post add column paused_at timestamptz,
 	add constraint post_paused_is_drafted check (paused_at is null or status = 'drafted');
+alter table post add column if not exists guidance_hash text check (guidance_hash ~ '^[0-9a-f]{64}$');
 
 create table post_visual_revision (
 	id uuid primary key default gen_random_uuid(),
@@ -14079,4 +14290,460 @@ I do not want to crowd your inbox, so I will leave it here for now.
 If you want to map out when to tour, sign, and build out around {{city}} for your target opening month, reply anytime and we will be glad to help.$body$, 'Timeline Audit')
 	) as touch(slug, step_order, delay_days, subject, body, offer) using (slug);
 	perform set_config('engine.job', previous_job, true), set_config('engine.user_id', previous_user, true);
+end $$;
+
+-- A filed message can report two distinct rounds. Keep the original quote inside mailbox scope.
+create table deal_mail_change (
+	id uuid primary key default gen_random_uuid(),
+	created_at timestamptz not null default now(),
+	deal_id uuid not null references deal,
+	activity_id uuid not null references email,
+	kind text not null check (kind in ('offer', 'tour')),
+	evidence text not null check (length(evidence) between 10 and 2000),
+	report jsonb not null check (jsonb_typeof(report) = 'object'),
+	report_hash text not null check (report_hash ~ '^[0-9a-f]{64}$'),
+	original jsonb check (jsonb_typeof(original) = 'object'),
+	decision text not null check (decision in ('pending', 'filed', 'duplicate', 'dismiss', 'round', 'replace', 'separate')),
+	offer_id uuid,
+	tour_plan_id uuid references tour_plan,
+	decided_at timestamptz,
+	decided_by uuid references app_user,
+	unique (deal_id, activity_id, kind, report_hash),
+	foreign key (offer_id, deal_id) references offer (id, deal_id),
+	check (num_nonnulls(decided_at, decided_by) =
+		case when decision in ('pending', 'filed', 'duplicate') then 0 else 2 end),
+	check (case when kind = 'offer' then tour_plan_id is null and decision not in ('replace', 'separate')
+		else offer_id is null and decision <> 'round' end),
+	check (num_nonnulls(offer_id, tour_plan_id) = case when decision in ('pending', 'dismiss') then 0 else 1 end)
+);
+
+create index deal_mail_change_pending on deal_mail_change (deal_id, created_at) where decision = 'pending';
+alter table deal_mail_change enable row level security;
+create policy mail_capture_reports on deal_mail_change for insert to engine with check (
+	current_setting('engine.job', true) = 'mail_capture' and decision in ('pending', 'filed', 'duplicate')
+);
+create policy mail_capture_read on deal_mail_change for select to engine using (
+	current_setting('engine.job', true) = 'mail_capture'
+);
+create policy review_filed_mail on deal_mail_change to engine, engine_reader using (
+	exists (select from email_mailbox m join activity_about a on a.activity_id = m.activity_id
+		where m.activity_id = deal_mail_change.activity_id and a.deal_id = deal_mail_change.deal_id
+			and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid)
+) with check (
+	decided_by = nullif(current_setting('engine.user_id', true), '')::uuid
+	and decision in ('round', 'replace', 'separate', 'dismiss')
+);
+
+grant select on deal_mail_change to engine, engine_reader;
+grant insert (deal_id, activity_id, kind, evidence, report, report_hash, original, decision, offer_id, tour_plan_id)
+	on deal_mail_change to engine;
+grant update (decision, decided_by, decided_at, offer_id, tour_plan_id) on deal_mail_change to engine;
+
+-- Each new attempt's grounded evidence, written once beside it. A missing row means the attempt predates this table.
+-- It keeps its parent's stamps and change record, and its own grants, so raw history stays separate.
+create table if not exists document_extraction_projection (
+	extraction_id uuid primary key references document_extraction (id),
+	source_id uuid unique references document_extraction (id),
+	coverage text,
+	grounded jsonb,
+	check (source_id is distinct from extraction_id),
+	check ((source_id is null) = (coverage is not null)),
+	check (coverage in ('complete', 'partial', 'no_text', 'unavailable', 'unknown')),
+	check ((grounded is not null) = (source_id is not null or coverage in ('complete', 'partial', 'unknown'))),
+	check (grounded is null or (
+		jsonb_typeof(grounded) = 'object' and grounded @> '{"v":1}'
+		and jsonb_typeof(grounded -> 'readings') = 'array'
+		and jsonb_typeof(grounded -> 'problems') = 'array') is true)
+);
+create index if not exists document_extraction_latest_pdf
+	on document_extraction (document_id, extracted_at desc, id desc)
+	where method = 'pdf_text';
+
+alter table document_extraction_projection enable row level security;
+revoke all on document_extraction_projection from public, engine_reader, engine;
+grant select, insert on document_extraction_projection to engine;
+
+-- Mail capture projects its own attempt on a current filed PDF from this partner's mailbox.
+drop policy if exists mail_capture_projects on document_extraction_projection;
+create policy mail_capture_projects on document_extraction_projection for insert to engine with check (
+	current_setting('engine.job', true) = 'mail_capture'
+	and nullif(current_setting('engine.user_id', true), '') is not null
+	and exists (
+		select from document_extraction e
+		join document d on d.id = e.document_id and d.deal_id = e.deal_id
+		where e.id = document_extraction_projection.extraction_id
+			and e.changed_by_job = 'mail_capture'
+			and e.changed_for_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+			and d.content_type = 'application/pdf'
+			and not exists (select from document successor where successor.supersedes_id = d.id)
+			and exists (
+				select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+				where ed.document_id = d.id and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid)
+			and case e.method
+				when 'pdf_text' then e.model is null and document_extraction_projection.source_id is null
+					and e.status = case when document_extraction_projection.coverage in ('complete', 'partial', 'unknown')
+						then 'produced' else document_extraction_projection.coverage end
+				when 'structured_extraction' then e.model is not null and e.status = 'receipt_only'
+					and exists (
+						select from document_extraction s
+						where s.id = document_extraction_projection.source_id and s.method = 'pdf_text'
+							and s.status = 'produced' and s.document_id = e.document_id and s.deal_id = e.deal_id
+							and s.text_format_version = e.text_format_version)
+				else false
+			end)
+);
+
+-- Partners read every shared filed PDF. A job reads only through its own partner's mailbox.
+drop policy if exists current_pdf_projection on document_extraction_projection;
+create policy current_pdf_projection on document_extraction_projection for select to engine using (
+	exists (
+		select from document_extraction e
+		join document d on d.id = e.document_id and d.deal_id = e.deal_id
+		where e.id = document_extraction_projection.extraction_id
+			and d.content_type = 'application/pdf'
+			and not exists (select from document successor where successor.supersedes_id = d.id)
+			and (knowledge_partner() is not null
+				or current_setting('engine.job', true) = 'mail_capture' and exists (
+					select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+					where ed.document_id = d.id and m.user_id = nullif(current_setting('engine.user_id', true), '')::uuid)))
+);
+
+-- The owner bypasses row security, so the view repeats the partner and current filed PDF checks.
+create or replace view next_partner.lease_projection with (security_barrier = true) as
+select d.deal_id, d.id as document_id, e.id as extraction_id, p.coverage,
+	p.grounded as pdf_grounded, s.grounded as structured_grounded
+from document d
+cross join lateral (
+	select pdf.id, pdf.text_format_version from document_extraction pdf
+	where pdf.document_id = d.id and pdf.deal_id = d.deal_id and pdf.method = 'pdf_text'
+	order by pdf.extracted_at desc, pdf.id desc
+	limit 1
+) e
+left join document_extraction_projection p on p.extraction_id = e.id and p.source_id is null
+left join (document_extraction_projection s
+	join document_extraction r on r.id = s.extraction_id and r.method = 'structured_extraction'
+		and r.status = 'receipt_only')
+	on s.source_id = e.id and r.document_id = d.id and r.deal_id = d.deal_id
+		and r.text_format_version = e.text_format_version
+where knowledge_partner() is not null and d.deal_id is not null and d.content_type = 'application/pdf'
+	and not exists (select from document successor where successor.supersedes_id = d.id);
+
+revoke all on next_partner.lease_projection from public, engine;
+grant select on next_partner.lease_projection to engine_reader;
+
+-- Private partner watches. Wording is computed on read. Only status, source fingerprints and private edits are stored.
+create table if not exists doc_watch (
+	id uuid primary key default gen_random_uuid(),
+	owner_user_id uuid not null,
+	is_account_partner boolean not null generated always as (true) stored,
+	target text not null check (char_length(target) between 1 and 200),
+	settings jsonb not null check (jsonb_typeof(settings) = 'object'),
+	version integer not null default 1 check (version > 0),
+	paused boolean not null default false,
+	ended boolean not null default false,
+	snoozed_until timestamptz,
+	doc_only boolean not null default false,
+	note text check (note ~ '\S' and char_length(note) <= 4000),
+	note_revision text check (note_revision ~ '^[0-9a-f]{64}$'),
+	revision text check (revision ~ '^[0-9a-f]{64}$'),
+	checked_at timestamptz,
+	history jsonb not null default '[]'::jsonb
+		check (jsonb_typeof(history) = 'array' and jsonb_array_length(history) <= 12),
+	constraint doc_watch_target check ((settings -> 'key') is not distinct from to_jsonb(target)),
+	constraint doc_watch_note check ((note is null) = (note_revision is null)),
+	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
+);
+create unique index if not exists doc_watch_active on doc_watch (owner_user_id, target) where not ended;
+
+alter table doc_watch enable row level security;
+drop policy if exists doc_watch_owner on doc_watch;
+create policy doc_watch_owner on doc_watch to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+revoke all on doc_watch from public, engine_reader;
+grant select, insert on doc_watch to engine;
+grant update (version, paused, ended, snoozed_until, doc_only, note, note_revision, revision, checked_at, history)
+	on doc_watch to engine;
+
+-- Who owes a mailed action. Keep this section in sync with add-mail-task-purpose.sql.
+alter table proposal add column if not exists mail_event text
+	constraint proposal_mail_event check (mail_event is null or (
+		kind = 'next_step' and activity_kind = 'email' and proposed_by_job = 'mail_capture'
+		and owner_party_id is not null and (deal_id is not null or party_id is not null)
+		and mail_event in ('inbound_request', 'sent_promise', 'inbound_promise', 'sent_request')
+	) is true);
+alter table next_step add column if not exists purpose text
+	constraint next_step_purpose check (purpose in ('fulfill', 'follow_up', 'vendor_hunt', 'vendor_nurture'));
+grant insert (purpose), update (purpose) on next_step to engine;
+
+create or replace view next_partner.next_step as
+	select s.call_activity_id, s.call_contact_party_id, s.call_kind, s.changed_at, s.changed_by_job,
+		s.changed_by_user_id, s.changed_for_user_id, s.created_at, s.deal_id, s.done_at, s.due_on, s.hold_until,
+		s.home_call_follow_up_id, s.home_step_id, s.id, s.item_bullets, s.item_title, s.owner_party_id, s.party_id,
+		s.property_id, s.resolution, s.resolution_event_id, s.resolved_at, s.source_ref,
+		s.status, s.what, s.call_evidence_quote, s.resolution_reason, s.repeat_cadence, s.repeat_predecessor_id, s.purpose
+	from next_step s;
+
+create or replace function decide_proposal() returns trigger
+language plpgsql as $$
+declare
+	acting_job text := nullif(current_setting('engine.job', true), '');
+	acting_user uuid := nullif(current_setting('engine.user_id', true), '');
+	current_phase text;
+	phase_started_at timestamptz;
+	move_at timestamptz;
+	today date;
+	sender_name text;
+	sender_address email_address;
+	lead_party_id uuid;
+	held_step next_step%rowtype;
+begin
+	if tg_op = 'INSERT' then
+		if new.status <> 'pending' or new.decided_by_user_id is not null or new.decided_at is not null
+			or acting_job is distinct from new.proposed_by_job then
+			raise exception 'a job creates a pending proposal' using errcode = 'check_violation', constraint = 'proposal_starts_pending';
+		end if;
+		if new.kind = 'email_lead' and (acting_job <> 'mail_capture' or acting_user is null or not exists (
+			select from candidate where id = new.candidate_id and source = 'outlook-intake' and status = 'unreviewed'
+			and changed_for_user_id = acting_user and source_row->>'address' is not null
+		)) then
+			raise exception 'mail capture proposes an unreviewed candidate for its mailbox owner'
+				using errcode = 'check_violation', constraint = 'email_lead_proposal_source';
+		end if;
+		if new.kind = 'workflow_step' and acting_job <> 'workflow_suggestions' then
+			raise exception 'the workflow suggestions job proposes the next checklist step'
+				using errcode = 'check_violation', constraint = 'workflow_step_proposal_source';
+		end if;
+		if new.kind = 'next_step_done' then
+			perform from deal where id = new.deal_id for no key update;
+			select * into held_step from next_step where id = new.next_step_id and deal_id = new.deal_id for no key update;
+			new.step_seen_at := held_step.changed_at;
+			if not exists (select from proposal where kind = new.kind and activity_id = new.activity_id
+					and deal_id = new.deal_id and next_step_id = new.next_step_id)
+				and (acting_user is null or held_step.owner_party_id is distinct from acting_user
+					or held_step.status <> 'open' or held_step.item_title is not null
+					or held_step.due_on is null or held_step.due_on >= (select
+						(happened_at at time zone 'America/Chicago')::date from activity where id = new.activity_id)) then
+				raise exception 'a hold names the sponsoring partner''s overdue open step'
+					using errcode = 'check_violation', constraint = 'proposal_step_overdue';
+			end if;
+		end if;
+		return new;
+	end if;
+	if old.status <> 'pending' or new.status not in ('accepted', 'dismissed') then
+		raise exception 'a pending proposal is decided once' using errcode = 'check_violation', constraint = 'proposal_final';
+	end if;
+	if acting_job is not null or acting_user is null then
+		raise exception 'only a direct user decides a proposal' using errcode = 'check_violation', constraint = 'proposal_user_decides';
+	end if;
+	new.decided_by_user_id := acting_user;
+	new.decided_at := clock_timestamp();
+	if new.kind = 'next_step_done' then
+		perform from deal where id = new.deal_id for no key update;
+		perform from next_step where deal_id = new.deal_id and (status = 'open' or id = new.next_step_id)
+			order by id for no key update;
+		select * into held_step from next_step where id = new.next_step_id;
+		if held_step.owner_party_id is distinct from acting_user then
+			raise exception 'the step owner decides the hold'
+				using errcode = 'check_violation', constraint = 'proposal_step_owner_decides';
+		end if;
+		if new.status = 'dismissed' then return new; end if;
+		if held_step.status <> 'open' or held_step.changed_at is distinct from new.step_seen_at then
+			raise exception 'the held step has changed'
+				using errcode = 'check_violation', constraint = 'proposal_step_changed';
+		end if;
+		new.keeps_deal_date := new.activity_kind in ('call', 'meeting') and new.next_step_id = (
+			select id from next_step where deal_id = new.deal_id and status = 'open' and item_title is null
+				and (call_activity_id is not null) = (held_step.call_activity_id is not null)
+			order by created_at desc, id desc limit 1);
+		perform complete_next_step(new.next_step_id, new.decided_at, null);
+		return new;
+	end if;
+	if new.kind = 'email_lead' then
+		if acting_user is distinct from old.changed_for_user_id then
+			raise exception 'the mailbox owner decides the email lead'
+				using errcode = 'check_violation', constraint = 'email_lead_owner_decides';
+		end if;
+		select name, source_row->>'address' into sender_name, sender_address from candidate
+			where id = new.candidate_id and status = 'unreviewed' for update;
+		if not found then
+			raise exception 'the email lead candidate is already reviewed'
+				using errcode = 'check_violation', constraint = 'email_lead_candidate_pending';
+		end if;
+		if new.status = 'dismissed' then
+			update candidate set status = 'declined', reason = coalesce(new.dismiss_reason, 'Dismissed by mailbox owner')
+			where id = new.candidate_id;
+		else
+			perform pg_advisory_xact_lock(hashtextextended(sender_address, 0));
+			if exists (select from party_email where address = sender_address) then
+				raise exception 'a contact already has the sender address'
+					using errcode = 'check_violation', constraint = 'email_lead_sender_known';
+			end if;
+			insert into party (kind, name, how_found) values ('person', sender_name, 'inbound') returning id into lead_party_id;
+			insert into party_email (party_id, address, label, is_primary) values (lead_party_id, sender_address, 'work', true);
+			insert into party_role (party_id, role, stage, owner_user_id) values (lead_party_id, 'lead', 'new', acting_user);
+			update candidate set status = 'promoted', promoted_party_id = lead_party_id where id = new.candidate_id;
+		end if;
+		return new;
+	end if;
+	if new.status = 'dismissed' then return new; end if;
+	case new.kind
+	when 'log_call' then
+		if exists (select from activity where id = new.activity_id and changed_by_job = 'old_system'
+			and changed_by_user_id is null and changed_for_user_id is null) then
+			insert into activity (id, kind, happened_at, summary)
+			select new.id, 'note', happened_at, new.what from activity where id = new.activity_id;
+			insert into activity_about (activity_id, deal_id, party_id)
+			values (new.id, new.deal_id, new.party_id);
+		else
+			update activity set summary = case when summary is null or summary = '' then new.what
+				else summary || E'\n\n' || new.what end
+			where id = new.activity_id;
+		end if;
+	when 'next_step', 'workflow_step' then
+		new.merged_step_id := nullif(current_setting('engine.proposal_merged_step', true), '')::uuid;
+		if new.merged_step_id is not null then return new; end if;
+		perform from deal where id = new.deal_id for no key update;
+		-- The decision can override the step owner without changing the suggestion.
+		insert into next_step (id, what, owner_party_id, due_on, deal_id, party_id, property_id,
+			call_activity_id, call_evidence_quote, purpose)
+		values (new.id, new.what, coalesce(nullif(current_setting('engine.proposal_step_owner', true), '')::uuid, new.owner_party_id),
+			new.due_on, new.deal_id, new.party_id, new.property_id,
+			case when new.activity_kind = 'call' and new.deal_id is not null then new.activity_id end,
+			case when new.activity_kind = 'call' and new.deal_id is not null then new.evidence end,
+			case new.mail_event when 'inbound_request' then 'fulfill' when 'sent_promise' then 'fulfill'
+				when 'inbound_promise' then 'follow_up' when 'sent_request' then 'follow_up' end);
+	when 'phase_move' then
+		-- Two acceptances cannot both pass the stale-phase check.
+		perform from deal where id = new.deal_id for update;
+		select phase, happened_at into current_phase, phase_started_at
+			from deal_phase_change where deal_id = new.deal_id order by happened_at desc limit 1;
+		if current_phase is distinct from new.from_phase then
+			raise exception 'the deal has moved' using errcode = 'check_violation', constraint = 'proposal_current_phase';
+		end if;
+		move_at := new.decided_at;
+		if new.phase_on is not null then
+			today := (move_at at time zone 'America/Chicago')::date;
+			if new.phase_on > today or new.phase_on < (phase_started_at at time zone 'America/Chicago')::date then
+				raise exception 'phase date falls outside the current phase'
+					using errcode = 'check_violation', constraint = 'proposal_phase_date';
+			end if;
+			move_at := greatest(phase_started_at + interval '1 microsecond',
+				case when new.phase_on = today then move_at
+					else new.phase_on::timestamp at time zone 'America/Chicago' end);
+		end if;
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+		values (new.deal_id, move_at, new.to_phase, new.reason);
+	when 'file_to_deal', 'possible_new_deal' then
+		new.filed_deal_id := coalesce(new.filed_deal_id, new.deal_id);
+		perform from deal where id = new.filed_deal_id for update;
+		select phase into current_phase from deal_phase_change where deal_id = new.filed_deal_id order by happened_at desc limit 1;
+		if new.filed_deal_id is null or current_phase in ('closed', 'dead') then
+			raise exception 'filing needs an open deal' using errcode = 'check_violation', constraint = 'proposal_filing_open_deal';
+		end if;
+		if new.filing_reason is null and deal_filing_reason(new.activity_id, new.filed_deal_id) is not null then
+			raise exception 'a corrected filing needs a reason' using errcode = 'check_violation', constraint = 'proposal_filing_reason';
+		end if;
+		delete from activity_about where activity_id = new.activity_id and deal_id <> new.filed_deal_id;
+		insert into activity_about (activity_id, deal_id) values (new.activity_id, new.filed_deal_id) on conflict do nothing;
+	when 'new_lead' then
+		update party set how_found = new.how_found, how_found_detail = null where id = new.party_id
+			and (how_found is null or (how_found = 'not_recorded' and new.how_found <> 'not_recorded'));
+		insert into party_role (party_id, role, stage) values (new.party_id, 'lead', new.to_stage);
+	when 'lead_stage_move' then
+		insert into lead_stage_move (id, party_id, from_stage, to_stage, activity_id, evidence_ref, strength, reason)
+		values (new.id, new.party_id, new.from_stage, new.to_stage, new.activity_id, new.evidence, new.strength, new.reason);
+	end case;
+	return new;
+end $$;
+
+create or replace function complete_next_step(step_id uuid, completed_at timestamptz, reason text, outcome text) returns void
+language plpgsql as $$
+declare
+	completed next_step%rowtype;
+	successor_id uuid;
+	next_due date;
+begin
+	perform from deal d join next_step s on s.deal_id = d.id where s.id = step_id for no key update of d;
+	update next_step set resolution = 'done', done_at = completed_at, resolution_reason = reason,
+		completion_outcome = outcome
+	where id = step_id and status = 'open'
+	returning * into completed;
+	if not found then
+		raise exception 'the occurrence has already ended'
+			using errcode = 'check_violation', constraint = 'next_step_completion_open';
+	end if;
+	if completed.repeat_cadence is null then return; end if;
+
+	next_due := next_step_repeat_due(completed.repeat_anchor_on,
+		greatest(completed.due_on, (completed_at at time zone 'America/Chicago')::date), completed.repeat_cadence);
+	insert into next_step (created_at, what, owner_party_id, due_on, deal_id, party_id, property_id,
+		repeat_cadence, repeat_anchor_on, repeat_predecessor_id, purpose)
+	values (clock_timestamp(), completed.what, completed.owner_party_id, next_due,
+		completed.deal_id, completed.party_id, completed.property_id,
+		completed.repeat_cadence, completed.repeat_anchor_on, completed.id, completed.purpose)
+	returning id into successor_id;
+
+	insert into activity (id, kind, happened_at, summary)
+	values (successor_id, 'note', completed_at, 'Next repeating step due ' || to_char(next_due, 'YYYY-MM-DD') || ': ' || completed.what);
+	insert into activity_about (activity_id, deal_id, party_id, property_id)
+	values (successor_id, completed.deal_id, completed.party_id, completed.property_id);
+end $$;
+
+create or replace function settle_next_step_by_email(step_id uuid, email_id uuid, outcome text, quote text, reason text)
+returns void
+language plpgsql security definer set search_path = next, pg_temp as $$
+declare
+	acting uuid := nullif(current_setting('engine.user_id', true), '')::uuid;
+	began timestamptz;
+	sent_at timestamptz;
+	settled next_step%rowtype;
+	successor_id uuid;
+	next_due date;
+begin
+	select created_at into began from next_step
+	where id = step_id and owner_party_id = acting and status = 'open' for update;
+	if not found then
+		raise exception 'only the partner''s own open step is settled by email'
+			using errcode = 'check_violation', constraint = 'next_step_settled_open';
+	end if;
+	select a.happened_at into sent_at from email e
+	join activity a on a.id = e.activity_id
+	join email_mailbox m on m.activity_id = e.activity_id and m.user_id = acting
+	where e.activity_id = email_id
+		and char_length(btrim(quote)) >= 10 and (strpos(e.subject, quote) > 0 or strpos(e.body, quote) > 0);
+	if not found then
+		raise exception 'the settling email is in the partner''s mailbox and quotes its proof'
+			using errcode = 'check_violation', constraint = 'next_step_settling_email_quoted';
+	end if;
+	if sent_at < began - interval '1 hour' then
+		raise exception 'the settling email comes after the step began'
+			using errcode = 'check_violation', constraint = 'next_step_settling_email_after_step';
+	end if;
+	if outcome not in ('done', 'cancelled') then
+		raise exception 'an email marks a step done or cancelled'
+			using errcode = 'check_violation', constraint = 'next_step_settled_outcome';
+	end if;
+	perform from deal d join next_step s on s.deal_id = d.id where s.id = step_id for no key update of d;
+	-- One update keeps the email on the same change Home reads to offer an undo.
+	update next_step set resolution = outcome, resolution_event_id = email_id, resolution_reason = reason,
+		done_at = case when outcome = 'done' then sent_at end,
+		resolved_at = case when outcome = 'cancelled' then now() end
+	where id = step_id
+	returning * into settled;
+	if outcome = 'cancelled' or settled.repeat_cadence is null then return; end if;
+
+	next_due := next_step_repeat_due(settled.repeat_anchor_on,
+		greatest(settled.due_on, (sent_at at time zone 'America/Chicago')::date), settled.repeat_cadence);
+	insert into next_step (created_at, what, owner_party_id, due_on, deal_id, party_id, property_id,
+		repeat_cadence, repeat_anchor_on, repeat_predecessor_id, purpose)
+	values (clock_timestamp(), settled.what, settled.owner_party_id, next_due,
+		settled.deal_id, settled.party_id, settled.property_id,
+		settled.repeat_cadence, settled.repeat_anchor_on, settled.id, settled.purpose)
+	returning id into successor_id;
+	insert into activity (id, kind, happened_at, summary)
+	values (successor_id, 'note', sent_at, 'Next repeating step due ' || to_char(next_due, 'YYYY-MM-DD') || ': ' || settled.what);
+	insert into activity_about (activity_id, deal_id, party_id, property_id)
+	values (successor_id, settled.deal_id, settled.party_id, settled.property_id);
 end $$;

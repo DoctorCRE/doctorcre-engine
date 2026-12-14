@@ -40,7 +40,7 @@ async function reminderDeal(t: TestContext) {
 	return { db, request, save, queue, user, deal };
 }
 
-test("Home and Updates show reminders only while the date and deal are open", async (t) => {
+test("Home and Updates show open date reminders on active and won deals only", async (t) => {
 	const { db, request, save, queue, user, deal } = await reminderDeal(t);
 	t.mock.timers.enable({
 		apis: ["Date"],
@@ -91,9 +91,16 @@ test("Home and Updates show reminders only while the date and deal are open", as
 	);
 	await expectReminders([]);
 	await db.query("update deal set parking_reason = null where id = $1", [deal]);
-	await db.query("insert into phase (slug, label) values ('closed', 'Closed')");
+	await db.query(
+		"insert into phase (slug, label) values ('closed', 'Closed'), ('dead', 'Dead')",
+	);
 	await db.query(
 		"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2000-01-02', 'closed')",
+		[deal],
+	);
+	await expectReminders([nextRef]);
+	await db.query(
+		"insert into deal_phase_change (deal_id, happened_at, phase, reason) values ($1, '2000-01-03', 'dead', 'Example withdrawal')",
 		[deal],
 	);
 	await expectReminders([]);

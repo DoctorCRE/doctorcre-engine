@@ -4,8 +4,8 @@ import {
 	contractDateCalendarUrl,
 	contractDateOpenUrl,
 	parseContractDateWarningRef,
+	selectDateDeals,
 } from "./deals/date-warnings.ts";
-import { openDealExists } from "./deals/next-read.ts";
 import {
 	type DocSkillEvent,
 	docSkillDestination,
@@ -22,8 +22,11 @@ import {
 } from "./home-steps.ts";
 import { homeTitle, shortHomeTitle } from "./home-title.ts";
 import { stagePartnerPing } from "./live/partner-ping.ts";
+import { mailReviewId, reviewEmail, reviewStep } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
+import { activityWhen, capitalize } from "./plain-activity.ts";
+import { askedProposalCurrent } from "./proposal-review-eligibility.ts";
 import { type Fitted, fitting, isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 
@@ -98,6 +101,7 @@ export type CompletionReview = Omit<DealNotice, "title"> & {
 export async function readCompletionReviews(
 	db: Transaction<DB>,
 	stepIds: string[],
+	today: string,
 ) {
 	const { rows } = await sql<CompletionReview>`
 		with latest as (
@@ -121,20 +125,19 @@ export async function readCompletionReviews(
 	return new Map(
 		rows.map((review) => [
 			review.next_step_id,
-			{ ...review, ...completionReviewText(review) },
+			{ ...review, ...completionReviewText(review, today) },
 		]),
 	);
 }
 
-export function completionReviewText(review: CompletionReview) {
+export function completionReviewText(review: CompletionReview, today: string) {
 	return {
 		title: homeTitle("next_step_done", homeDisplayText(review.deal_name)),
 		why: homeWhy(
-			homeDisplayText(review.evidence) ||
-				homeDisplayText(review.summary) ||
-				(review.happened_at
-					? `The ${review.activity_kind} was recorded on ${homeDate(review.happened_at)}`
-					: null),
+			homeDisplayText(review.evidence) || homeDisplayText(review.summary),
+			review.happened_at && review.activity_kind
+				? `${capitalize(review.activity_kind)} ${activityWhen(review.happened_at, today)}`
+				: null,
 			homeStepText(review.what),
 		),
 	};
@@ -182,6 +185,7 @@ export function completionReviewCard(
 }
 
 type HomeUpdate = Omit<DealNotice, "deal_id"> & {
+	mail_review_id: string | null;
 	checklist_item_ref: string | null;
 	checklist_item_title: string | null;
 	dashboard_eligible: boolean;
@@ -220,10 +224,19 @@ const viewFilters = {
 	updates: sql``,
 };
 
+export const dateReminderRef = sql<boolean>`coalesce(u.checklist_item_ref, '') ~ '^(contract-date-warning|critical-date):'`;
+
+export function homeUpdateDealEligible(db: Transaction<DB>) {
+	return sql<boolean>`exists (
+		select from (${selectDateDeals(db).select(["d.id", "state.cohort"])}) eligible
+		where eligible.id = u.deal_id and (eligible.cohort = 'open' or ${dateReminderRef})
+	)`;
+}
+
 export function homeUpdateAvailable(db: Transaction<DB>) {
 	return sql`(u.held_until is null or u.held_until <= now())
 		and (u.checklist_item_ref is null or (
-			${openDealExists(db, sql.ref("u.deal_id"), { activeOnly: true })}
+			${homeUpdateDealEligible(db)}
 			and coalesce(
 				(select status = 'open' from next_step
 					where deal_id = u.deal_id and 'deal-item:' || id = u.checklist_item_ref
@@ -319,6 +332,7 @@ export async function readHomeUpdates(
 			u.event_key, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id, ${docSkillTarget},
 			u.created_at as activity_at, u.checklist_item_ref, u.property_id,
 			item.item_title as checklist_item_title,
+			null::uuid as mail_review_id,
 			dashboard.eligible as dashboard_eligible,
 			coalesce(property.name, property.address) as property_label,
 			coalesce(update_change.id, 0)::text as source_version,
@@ -351,6 +365,22 @@ export async function readHomeUpdates(
 			on mark_change.record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
 		${pageFirst ? order : sql`${where} ${order} limit ${limit}`}
 	`.execute(db);
+	const reviews = rows.filter(
+		(row) => row.title === reviewEmail || row.title === reviewStep,
+	);
+	if (reviews.length) {
+		const { rows: matches } = await sql<{ id: string; activity_id: string }>`
+			select u.id, m.activity_id from next_partner.home_update u
+			join email_mailbox m on m.user_id = u.user_id and u.id = ${mailReviewId}
+			join activity_about a on a.activity_id = m.activity_id and a.deal_id = u.deal_id
+			where u.user_id = ${userId} and u.id = any(${reviews.map((row) => row.id)}::uuid[])
+		`.execute(db);
+		const links = new Map(matches.map((row) => [row.id, row.activity_id]));
+		for (const review of reviews) {
+			review.mail_review_id = links.get(review.id) ?? null;
+			if (review.mail_review_id) review.dashboard_eligible = true;
+		}
+	}
 	return rows.map((update) => {
 		const tourFeedback = update.kind === "tour_feedback";
 		const warning =
@@ -361,9 +391,15 @@ export async function readHomeUpdates(
 			update.kind === "doc_skill_question" || update.kind === "doc_skill_result"
 				? docSkillDestination(update)
 				: null;
+		const mail =
+			update.mail_review_id &&
+			(update.title === reviewEmail
+				? `/doc-chats?email=${update.mail_review_id}&workflow=email_reply`
+				: `/doc-chats?email=${update.mail_review_id}#question=What+next+step+does+this+email+support%3F`);
 		const card = noticeCard(update, {
 			item_id: `notification:${update.id}`,
 			open_url:
+				mail ??
 				doc?.open_url ??
 				(warning && update.deal_id
 					? contractDateOpenUrl(update.deal_id, warning.critical_date_id)
@@ -371,7 +407,7 @@ export async function readHomeUpdates(
 						? `/deals?deal=${update.deal_id}&property=${update.property_id}`
 						: `/deals?deal=${update.deal_id}`),
 			kind_label: tourFeedback ? "Tour feedback" : "Update",
-			tile: tourFeedback || doc ? "inbox" : "reminders",
+			tile: tourFeedback || doc || mail ? "inbox" : "reminders",
 			source_version: update.source_version,
 			snoozed_until: update.snoozed_until,
 		});
@@ -657,7 +693,12 @@ export async function readPartnerAsks(
 		left join party p on p.id = a.party_id
 		where ${askScope(sql`${userId}::uuid`)}
 			${id ? sql`and a.id = ${id}` : sql``}
-			${home ? sql`and a.resolved_at is null and (a.proposal_id is not null or a.note_id is not null or a.first_read_at is null)` : sql``}
+			${
+				home
+					? sql`and a.resolved_at is null and (a.proposal_id is not null or a.note_id is not null or a.first_read_at is null)
+				and (a.proposal_id is null or ${askedProposalCurrent(sql.ref("a.proposal_id"))})`
+					: sql``
+			}
 			${page?.unreadOnly ? sql`and ${unreadAsk}` : sql``}
 			${afterUpdatePosition("a", page?.before)}
 		order by a.created_at desc, a.id

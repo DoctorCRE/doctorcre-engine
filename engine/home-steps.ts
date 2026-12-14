@@ -1,4 +1,6 @@
 import { sql, type Transaction } from "kysely";
+import type { StepPurpose } from "../shared/deals.ts";
+import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import type { DB, Json } from "./next-database.d.ts";
@@ -7,6 +9,13 @@ import {
 	nameOldRecords,
 	type OldRecordNames,
 } from "./old-record-names.ts";
+import {
+	type ActivityContact,
+	activitySender,
+	activityWhen,
+	capitalize,
+	emailTopic,
+} from "./plain-activity.ts";
 
 const stepMetadata =
 	/\b(?:[CL]-\d+|V-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+|T\s*[-−]\s*\d+\s*(?:days?|weeks?|months?|years?)|loop\s*#\s*\d+)\b/gi;
@@ -90,6 +99,7 @@ type StepEvidence = {
 	set_by: string | null;
 	source_kind: "call" | "email" | "meeting" | null;
 	source_evidence: string | null;
+	source_at: string | null;
 };
 
 function stepInstruction(what: string) {
@@ -136,7 +146,7 @@ function stepInstruction(what: string) {
 // The old nightly cadence saved its rule templates, "<Prefix> touch — {subject} ({ref}). N-day <role> cadence."
 const cadencePrefixes = ["Relationship", "Nurture", "Periodic"];
 const cadenceTouch = new RegExp(
-	String.raw`^(?:${cadencePrefixes.join("|")}) touch\s*[—–:-]\s*(?<subject>.+?)(?:\.\s*\d+-day (?<role>\p{L}[\p{L} -]*?) cadence(?:\.\s*(?<rest>.*?))?)?\.?$`,
+	String.raw`^(?:${cadencePrefixes.join("|")}) touch\s*[—–:-]\s*(?<subject>.+?)(?:\.\s*(?<days>\d+)-day (?<role>\p{L}[\p{L} -]*?) cadence(?:\.\s*(?<rest>.*?))?)?\.?$`,
 	"u",
 );
 const refAside = /\s*\([^()]*\)$/;
@@ -193,13 +203,93 @@ export function stepCopy(
 	};
 }
 
+export function homeTaskCategory(
+	step: HomeStepTarget & {
+		party_id: string | null;
+		party_role?: string | null;
+		prospect: boolean;
+		vendor_warm?: boolean;
+		purpose?: StepPurpose | null;
+	},
+): HomeTaskCategory {
+	if (homeStepTarget(step) === "deal") return "Deals";
+	if (!step.party_id) return step.property_id ? "Buildings" : "Task";
+	if (step.party_role === "client") return "Clients";
+	if (
+		step.party_role === "lead" ||
+		(step.party_role === undefined && step.prospect && !step.has_vendor_role)
+	)
+		return "Leads";
+	if (step.has_vendor_role && step.purpose === "vendor_hunt")
+		return "Vendor Hunt";
+	if (step.has_vendor_role && step.purpose === "vendor_nurture")
+		return "Vendor Nurture";
+	// Warmth comes from a recorded touch or an established relationship, never a service category or the wording.
+	if (step.has_vendor_role)
+		return step.vendor_warm ? "Vendor Nurture" : "Vendor Hunt";
+	return "Task";
+}
+
+function taskCopy(step: HomeStep, names: OldRecordNames) {
+	const copy = stepCopy(step, names);
+	if (step.item_title) return copy;
+	const cadence = step.what.trim().match(cadenceTouch)?.groups;
+	if (cadence && copy.title.startsWith("Check in with ")) {
+		const reason = cadence.days
+			? `The ${cadence.days}-day ${cadence.role} cadence calls for a check-in.`
+			: copy.title;
+		return copy.instruction && copy.instruction.length <= 60
+			? { title: copy.instruction, instruction: reason }
+			: { title: "Check in", instruction: homeWhy(reason, copy.instruction) };
+	}
+	const full = copy.instruction ?? copy.title;
+	const first = full.split(
+		/(?<!\b(?:Dr|Mr|Mrs|Ms|St|Ft))[.!?]\s+(?=[A-Z])/,
+		1,
+	)[0];
+	if (!first) return copy;
+	if (first.length > 60) {
+		const clause = first.split(
+			/\s+(?:for|with|before|about|and|by|to)\s+/i,
+			1,
+		)[0];
+		const title =
+			clause?.includes(" ") && clause.length <= 60
+				? clause
+				: "Review the next action";
+		return { title, instruction: full };
+	}
+	return first === full
+		? copy
+		: { title: first, instruction: full.slice(first.length + 1).trim() };
+}
+
+export type HomeActivity = {
+	today: string;
+	contacts: readonly ActivityContact[];
+};
+
+export function homeContactLabel(
+	name: string | null,
+	{ contacts }: HomeActivity,
+) {
+	return homeDisplayText(
+		activitySender({ sender: null, sender_name: name }, contacts),
+	);
+}
+
 export function homeStepCopy(
 	step: HomeStep,
 	evidence: StepEvidence,
 	names: OldRecordNames,
+	activity: HomeActivity,
 	heading?: string,
+	category?: HomeTaskCategory,
 ) {
-	const { title, instruction } = stepCopy(step, names, heading);
+	const { title, instruction } =
+		category && !heading
+			? taskCopy(step, names)
+			: stepCopy(step, names, heading);
 	const hold =
 		step.status === "open" && step.hold_until
 			? `Held until ${homeDate(step.hold_until)}`
@@ -212,28 +302,46 @@ export function homeStepCopy(
 			? null
 			: text;
 	};
+	if (step.call_at) {
+		const contact = homeContactLabel(step.call_contact, activity);
+		const summary =
+			homeDisplayText(evidence.call_quote) ||
+			homeDisplayText(evidence.call_summary);
+		const call = `Call${contact ? ` with ${contact}` : ""} ${activityWhen(step.call_at, activity.today)}`;
+		return {
+			title,
+			why: homeWhy(
+				instruction,
+				extraEvidence(summary),
+				call,
+				summary ? null : "No call details",
+				hold,
+			),
+		};
+	}
 	const setter = homeDisplayText(evidence.set_by);
-	const set = evidence.source_kind
-		? `From ${evidence.source_kind}`
+	const source = evidence.source_kind
+		? [
+				capitalize(evidence.source_kind),
+				activityWhen(evidence.source_at, activity.today),
+			]
+				.filter(Boolean)
+				.join(" ")
 		: setter
 			? `Set by ${setter}`
 			: `Set ${homeDate(evidence.created_at)}`;
-	const contact = homeDisplayText(step.call_contact);
-	const details = step.call_at
-		? homeWhy(
-				`Call${contact ? ` — ${contact}` : ""}, ${homeDate(step.call_at)}`,
-				extraEvidence(
-					homeDisplayText(evidence.call_quote) ||
-						homeDisplayText(evidence.call_summary) ||
-						"No call details",
-				),
-				hold,
-			)
-		: homeWhy(
-				hold || set,
-				extraEvidence(homeDisplayText(evidence.source_evidence)),
-			);
-	return { title, why: homeWhy(instruction, details) };
+	const detail =
+		evidence.source_kind === "email"
+			? emailTopic(evidence.source_evidence, [])
+			: evidence.source_evidence;
+	return {
+		title,
+		why: homeWhy(
+			instruction,
+			extraEvidence(homeDisplayText(detail)),
+			hold || source,
+		),
+	};
 }
 
 const dateLabel = new Intl.DateTimeFormat("en-US", {
@@ -324,10 +432,11 @@ export type HomeStepTarget = {
 	building_deal_id: string | null;
 	property_id: string | null;
 	has_vendor_role: boolean;
+	display_deal?: HomeDisplayDeal | null;
 };
 
 export function homeStepTarget(step: HomeStepTarget) {
-	if (step.deal_id || step.building_deal_id) return "deal";
+	if (step.deal_id || step.building_deal_id || step.display_deal) return "deal";
 	if (step.has_vendor_role) return "vendor";
 	if (step.property_id) return "building";
 	return "other";

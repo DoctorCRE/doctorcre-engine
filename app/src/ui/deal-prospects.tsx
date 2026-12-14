@@ -33,10 +33,7 @@ type AuthorLabel = (by: string | null) => string;
 type StepOriginLabel = (step: ReturnType<typeof parseStep>) => string;
 type ProspectActions = {
   addDeal: (client: { id: string; name: string }) => void;
-  turnIntoDeal: (
-    prospect: Pick<ReturnType<typeof parseProspect>, "party_id" | "name" | "latest_note" | "owner">,
-    completed: () => void,
-  ) => void;
+  turnIntoDeal: (prospect: Detail, completed: () => void) => void;
   backToReview: (() => void) | null;
 };
 type Filters = { owner: string; attention: boolean; actor: Partner | null; canSave: boolean };
@@ -194,6 +191,36 @@ function useProspectRead<T>(
   return state;
 }
 
+function conversionReview(value: unknown, row: ReturnType<typeof parseProspect>) {
+  if (value === undefined) return;
+  if (!record(value)) return invalid();
+  const { client, inquiry, practice, city, estimated_lease_on: lease, lease_estimate_source: source } = value;
+  if (
+    client !== null &&
+    (!record(client) || typeof client.id !== "string" || !uuid.test(client.id) || typeof client.name !== "string")
+  )
+    return invalid();
+  const linked =
+    record(client) && typeof client.id === "string" && typeof client.name === "string"
+      ? { id: client.id, name: client.name }
+      : undefined;
+  const details = [`Lead source · ${howFound[row.how_found ?? ""] ?? "Unknown"}`];
+  const office = [practice, city].filter((field) => typeof field === "string").join(" · ");
+  if (office) details.push(`Lead record · ${office}`);
+  if (typeof lease === "string" && typeof source === "string")
+    details.push(`Estimated lease date · ${lease} · ${source}`);
+  if (record(inquiry)) {
+    const timing = typeof inquiry.timing === "string" ? inquiry.timing.replaceAll("_", " ") : null;
+    const request = [inquiry.offer, inquiry.practice, inquiry.city, timing]
+      .filter((field) => typeof field === "string")
+      .join(" · ");
+    if (request) details.push(`Latest inquiry · ${request}`);
+  }
+  for (const step of row.follow_ups)
+    details.push(`Follow-up · ${partners[step.owner]} · ${step.title} · ${step.due_on ?? "No date"}`);
+  return { changeId: row.change_id, client: linked, details };
+}
+
 function parseDetail(value: Record<string, unknown>) {
   if (!Array.isArray(value.notes)) return invalid();
   const notes = value.notes.map((note: unknown) => {
@@ -202,7 +229,9 @@ function parseDetail(value: Record<string, unknown>) {
   });
   const dropped = value.state === "dropped" ? parseDrop(value.dropped) : null;
   const completed = value.completed_follow_up == null ? null : parseStep(value.completed_follow_up);
-  return { ...parseProspect(value), notes, dropped, completed };
+  const stage = typeof value.stage === "string" ? value.stage : null;
+  const row = parseProspect(value);
+  return { ...row, notes, dropped, completed, stage, review: conversionReview(value.conversion, row) };
 }
 
 function parseDrop(value: unknown) {
@@ -213,7 +242,7 @@ function parseDrop(value: unknown) {
 
 type Detail = ReturnType<typeof parseDetail>;
 function refreshNotes(current: Detail, incoming: Detail): Detail {
-  if (Boolean(current.dropped) !== Boolean(incoming.dropped)) return incoming;
+  if (current.stage !== incoming.stage || Boolean(current.dropped) !== Boolean(incoming.dropped)) return incoming;
   // Keep the edit versions from the opened prospect until an explicit reload or save.
   return { ...current, notes: incoming.notes, latest_note: incoming.latest_note, dropped: incoming.dropped };
 }
@@ -326,15 +355,17 @@ function ProspectDetail({
   const linkedStep = useRef<HTMLLIElement>(null);
   const [revision, update] = useState(0);
   const detailPath = `${prospectsPath}/${id}`;
+  const [initialReadPath] = useState(() => (convert ? `${detailPath}?convert=1` : detailPath));
   const { value: row, unavailable } = useProspectRead(
     client.prospectRequest,
-    stepId && uuid.test(stepId) ? `${detailPath}?step=${stepId}` : detailPath,
+    stepId && uuid.test(stepId) ? `${detailPath}?step=${stepId}` : initialReadPath,
     revision,
     parseDetail,
     refreshNotes,
   );
   const loaded = row !== undefined;
   const canSave = filters.canSave && !row?.dropped;
+  const canManage = canSave && row?.stage !== "qualified";
   const followUpsInView = row?.completed ? [row.completed, ...row.follow_ups] : (row?.follow_ups ?? []);
   useEffect(() => {
     dialog.current?.showModal();
@@ -351,6 +382,7 @@ function ProspectDetail({
     converting.current = false;
     const url = new URL(location.href);
     url.searchParams.delete("convert");
+    if (row.stage === "qualified") url.searchParams.delete("prospect");
     history.replaceState(history.state, "", url);
     turnIntoDeal(row);
   }, [row, canSave, filters.actor, turnIntoDeal]);
@@ -383,7 +415,7 @@ function ProspectDetail({
         {row && (
           <>
             {row.dropped && <p>{dropCaption(row.dropped)}</p>}
-            {canSave && <ProspectNote id={id} client={client} saved={saved} />}
+            {canManage && <ProspectNote id={id} client={client} saved={saved} />}
             <p>
               How found ·{" "}
               {row.how_found && Object.hasOwn(howFound, row.how_found) ? howFound[row.how_found] : "Unknown"}
@@ -415,7 +447,7 @@ function ProspectDetail({
             ) : (
               <p>No follow-up set</p>
             )}
-            {canSave && filters.actor && (
+            {canManage && filters.actor && (
               <ProspectFollowUp
                 id={id}
                 client={client}
@@ -424,7 +456,7 @@ function ProspectDetail({
                 reload={reload}
               />
             )}
-            {canSave && filters.actor && (
+            {canManage && filters.actor && (
               <ManageProspect
                 row={row}
                 actor={filters.actor}

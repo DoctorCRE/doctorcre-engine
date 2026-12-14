@@ -850,6 +850,60 @@ test("the mail job saves partial and dated results, replays, and retains the fir
 	}
 });
 
+test("the mail job cannot complete representation from an unsigned agreement", async () => {
+	const job = { job: "mail_capture", for_user: "joe" };
+	const deal = id(9);
+	const todo = "representation";
+	await db.query(`
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example agreement deal', 'lease', '${joe}');
+		insert into document_kind (slug, label) values
+			('representation_agreement', 'Representation agreement'),
+			('signed_representation_agreement', 'Signed representation agreement');
+		insert into document (id, deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${id(10)}', '${deal}', 'Example agreement.pdf', 'deal_documents', 'example/sent', 'application/pdf',
+			repeat('a', 64), 10, 'representation_agreement', '2026-12-01');
+		set engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${id(961)}', 'email', '2026-12-01T16:00:00Z'), ('${id(962)}', 'email', '2026-12-02T16:00:00Z');
+		insert into email (activity_id, sender, subject, body, message_id)
+			select id, 'demo@example.test', 'Example agreement', '${evidence}', id::text
+			from activity where id in ('${id(961)}', '${id(962)}');
+		insert into email_mailbox (activity_id, user_id) values ('${id(961)}', '${joe}'), ('${id(962)}', '${joe}');
+		insert into activity_about (activity_id, deal_id) values ('${id(961)}', '${deal}'), ('${id(962)}', '${deal}');
+		set engine.job = '';
+	`);
+	const complete = (source: number) =>
+		jobSave(job, todoPath(deal, todo, "result").slice(1), {
+			...mail(source),
+			idempotency_key: randomUUID(),
+			result_summary: "Agreement attached",
+			result_detail: "The email attached the example agreement.",
+			completed: true,
+		});
+	const completedAt = async () =>
+		(
+			await db.query(
+				"select completed_at from deal_todo_progress where deal_id = $1 and todo_key = $2",
+				[deal, todo],
+			)
+		).rows[0]?.completed_at;
+	assert.deepEqual(await complete(961), [
+		200,
+		{ deal_id: deal, todo_key: todo, status: "saved", completed: false },
+	]);
+	assert.equal(await completedAt(), null);
+	await db.query(`
+		insert into document (id, deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${id(11)}', '${deal}', 'Example signed agreement.pdf', 'deal_documents', 'example/signed', 'application/pdf',
+			repeat('b', 64), 10, 'signed_representation_agreement', '2026-12-01');
+	`);
+	assert.deepEqual(await complete(962), [
+		200,
+		{ deal_id: deal, todo_key: todo, status: "saved", completed: true },
+	]);
+	assert.ok(await completedAt());
+});
+
 test("the mail job preserves skipped and partner-edited tasks and refuses inapplicable results", async () => {
 	const job = { job: "mail_capture", for_user: "joe" };
 	const skipped = "representation";

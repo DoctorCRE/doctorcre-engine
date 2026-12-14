@@ -8,6 +8,7 @@ import { filedEmails } from "./activity/filed-emails.ts";
 import { mailContactPolicy } from "./activity/mail-contact-policy.ts";
 import { activityDoor } from "./activity/next-record.ts";
 import { activity } from "./activity/routes.ts";
+import { agentVerifyMint, agentVerifyRedemption } from "./agent-verify.ts";
 import { attachmentFiles, attachments, dealDocuments } from "./attachments.ts";
 import { cadence } from "./cadence.ts";
 import { calendarDismissal, nextAgenda } from "./calendar/next-agenda.ts";
@@ -20,7 +21,7 @@ import { dealClosing } from "./deal-closing.ts";
 import { dealField } from "./deal-field.ts";
 import { dealUpdate } from "./deal-update.ts";
 import { attentionAlertJobs } from "./deals/attention-alerts.ts";
-import { autoOfferTour } from "./deals/auto-offer-tour.ts";
+import { autoOfferTour, mailChanges } from "./deals/auto-offer-tour.ts";
 import { callCaptureJobs, callCaptureReview } from "./deals/call-capture.ts";
 import { callContextJobs, dealCallContext } from "./deals/call-context.ts";
 import { dealCallOutcomes } from "./deals/call-outcomes.ts";
@@ -37,6 +38,7 @@ import {
 	leaseExtractions,
 	leaseSaves,
 } from "./deals/lease-intake.ts";
+import { marketSurvey } from "./deals/market-survey.ts";
 import { marketTerms } from "./deals/market-terms.ts";
 import { nationalAccounts } from "./deals/national-accounts.ts";
 import {
@@ -82,6 +84,7 @@ import { invoices } from "./invoices.ts";
 import { jobRuns } from "./job-runs.ts";
 import { knowledgeDrafts } from "./knowledge/drafts.ts";
 import { marketKnowledge } from "./knowledge/market.ts";
+import { knowledgeRefresh } from "./knowledge/refresh.ts";
 import { knowledgeReview } from "./knowledge/review.ts";
 import { playbookSnapshots } from "./knowledge/snapshots.ts";
 import {
@@ -130,7 +133,10 @@ import {
 	claudeResource,
 	type OwnClaudeEnv,
 } from "./own-claude/routes.ts";
-import { contactEnrichment } from "./parties/contact-enrichment.ts";
+import {
+	contactEnrichment,
+	partyContactChannels,
+} from "./parties/contact-enrichment.ts";
 import { introductions } from "./parties/introductions.ts";
 import { partyLinks } from "./parties/links.ts";
 import { partyRoles } from "./parties/roles.ts";
@@ -274,6 +280,7 @@ partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine", territoryRadar);
 partnerApi.route("/api/engine", leadManagement);
 partnerApi.route("/api/engine", dealTours);
+partnerApi.route("/api/engine", mailChanges);
 partnerApi.route("/api/engine", dealSourceReads);
 partnerApi.route("/api/engine", leaseCandidates);
 partnerApi.route("/api/engine", leaseSaves);
@@ -290,6 +297,7 @@ partnerApi.route("/api/engine", callCaptureReview);
 partnerApi.route("/api/engine", leadChanges);
 partnerApi.route("/api/engine", partySearch);
 partnerApi.route("/api/engine", parties);
+partnerApi.route("/api/engine", partyContactChannels);
 partnerApi.route("/api/engine", partyRoles);
 partnerApi.route("/api/engine", corporateVendorPromotion);
 partnerApi.route("/api/engine", partyLinks);
@@ -297,6 +305,7 @@ partnerApi.route("/api/engine", introductions);
 partnerApi.route("/api/engine", propertySearch);
 partnerApi.route("/api/engine", clientLeases);
 partnerApi.route("/api/engine", clientDeals);
+partnerApi.route("/api/engine", marketSurvey);
 partnerApi.route("/api/engine", marketTerms);
 partnerApi.route("/api/engine", closingAnniversaries);
 partnerApi.route("/api/engine", prospectReads);
@@ -333,6 +342,7 @@ partnerApi.route("/api/engine", updateReads);
 partnerApi.route("/api/engine", preferenceSaves);
 partnerApi.route("/api/engine", workflowSaves);
 partnerApi.route("/api/engine", knowledgeReview);
+partnerApi.route("/api/engine", knowledgeRefresh);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);
@@ -372,6 +382,7 @@ app.all("/api/engine/*", (c) =>
 	c.json(sessionRefusals[401](), 401, { "Cache-Control": "no-store" }),
 );
 partnerApp.route("/", partnerGoogle);
+partnerApp.route("/", agentVerifyRedemption);
 partnerApp.get("/auth/session", requirePartnerSession, partnerSessionStatus);
 partnerApp.get("/auth/sessions", requirePartnerSession, partnerSessions);
 partnerApp.post(
@@ -462,5 +473,6 @@ app.route("/jobs", mailContactPolicy);
 app.route("/jobs", invoiceEvidence);
 app.route("/jobs", paymentReceiptEvidence);
 app.route("/jobs", signInFixtures);
+app.route("/jobs", agentVerifyMint);
 
 export default app;

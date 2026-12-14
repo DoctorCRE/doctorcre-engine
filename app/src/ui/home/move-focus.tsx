@@ -1,12 +1,17 @@
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { openDoc, setDocFocus } from "../doc-companion.ts";
 import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
+import { DocWatches } from "../doc-watches.tsx";
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
-import { askDocHref, askDocSuggestion } from "./ask-doc.ts";
-import type { HomeMove } from "./move-queue.ts";
+import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.ts";
+import { object } from "./inbox.tsx";
+import { type HomeMove, paneHeader, type QueueMove } from "./move-queue.ts";
+
+let previousDesktopMoveId: string | null = null;
 
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
@@ -22,6 +27,17 @@ function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   return undefined;
 }
 
+export function watchScope(move: QueueMove | undefined): string | undefined {
+  if (move?.kind === "prep") return move.prep.meeting_id;
+  if (move?.kind === "date") return move.date.dealId;
+  if (move?.kind !== "item") return undefined;
+  const source = "source_activity" in move.item ? move.item.source_activity : null;
+  if (object(source) && source.kind === "email" && typeof source.id === "string") return source.id;
+  return move.item.deal_id ?? undefined;
+}
+
+const conversationHref = (id: string) => `/doc-chats?chat=${encodeURIComponent(id)}`;
+
 function MoveDoc({
   move,
   scope,
@@ -32,6 +48,7 @@ function MoveDoc({
   request: DocLinkRequest | undefined;
 }) {
   const suggestion = askDocSuggestion(move);
+  const suggestionLabel = askDocSuggestionLabel(move);
   // A quiet contact's one obvious next move is a check-in, so its question starts written.
   const [question, setQuestion] = useState(move.kind === "quiet" ? suggestion : "");
   const field = useRef<HTMLInputElement>(null);
@@ -54,17 +71,20 @@ function MoveDoc({
     const text = question.trim();
     if (!text || answer.isPending || answer.data) return;
     if (!scope || !request) {
-      location.assign(askDocHref(move.title, text));
+      openDoc(askDocHref(move.title, text), { label: move.record ?? move.title });
       return;
     }
     if (attempt.current?.question !== text) attempt.current = { question: text, key: crypto.randomUUID() };
-    answer.mutate({ request, scope, ...attempt.current });
+    answer.mutate(
+      { request, scope, ...attempt.current },
+      { onSuccess: (id) => openDoc(conversationHref(id), { label: move.record ?? move.title }) },
+    );
   }
 
   if (answer.data)
     return (
       <div className="home-ask-doc">
-        <a className="v2-btn v2-btn--secondary" href={`/doc-chats?chat=${encodeURIComponent(answer.data)}`}>
+        <a className="v2-btn v2-btn--secondary" href={conversationHref(answer.data)}>
           Open conversation
         </a>
       </div>
@@ -88,7 +108,23 @@ function MoveDoc({
             field.current?.focus();
           }}
         >
-          {suggestion}
+          <svg
+            className="v2-icon home-ask-doc-prompt-icon"
+            viewBox="0 0 24 24"
+            width="15"
+            height="15"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            <path d="M12 7v6" />
+            <path d="M9 10h6" />
+          </svg>
+          {suggestionLabel}
         </button>
       )}
       <div className="v2-field home-ask-doc-box">
@@ -101,11 +137,7 @@ function MoveDoc({
           maxLength={4000}
           onChange={(event) => setQuestion(event.currentTarget.value)}
         />
-        <button
-          className={`v2-btn ${question.trim() ? "v2-btn--primary" : "v2-btn--secondary"}`}
-          type="submit"
-          disabled={!question.trim() || answer.isPending}
-        >
+        <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || answer.isPending}>
           {answer.isPending ? "Sending…" : "Send"}
         </button>
       </div>
@@ -116,6 +148,7 @@ function MoveDoc({
 
 export function MoveFocus({
   move,
+  selected,
   phone,
   close,
   locked,
@@ -125,6 +158,7 @@ export function MoveFocus({
   children,
 }: {
   move: HomeMove;
+  selected: boolean;
   phone: boolean;
   close: () => void;
   locked: boolean;
@@ -192,6 +226,13 @@ export function MoveFocus({
     anchor.current?.append(surface);
     surfaceRef.current = surface;
     if (surface instanceof HTMLDialogElement) surface.showModal();
+    else if (previousDesktopMoveId !== null && previousDesktopMoveId !== first.move.id) {
+      const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      const band = surface.querySelector<HTMLElement>(".v2-pane-band");
+      if (body) body.dataset.entering = "";
+      if (band) band.dataset.entering = "";
+    }
+    if (!phone) previousDesktopMoveId = first.move.id;
     return () => surface.remove();
   }, [details, doc, footer, phone]);
 
@@ -202,14 +243,16 @@ export function MoveFocus({
     const title = surface?.querySelector(".v2-pane-title");
     const band = surface?.querySelector(".v2-pane-band--controls");
     const context = band?.querySelector(".home-focus-context");
-    if (band && move.record) {
+    const header = paneHeader(move);
+    if (band && header) {
       const label = context ?? document.createElement("span");
       label.className = "home-focus-context";
-      label.textContent = move.record;
+      label.textContent = header;
       if (!context) band.prepend(label);
     } else context?.remove();
     const key = JSON.stringify([phone, move.title, move.category, move.status, record.facts]);
     if (!surface || !title || key === shown.current) return;
+    const switched = shown.current !== "";
     shown.current = key;
     surface.setAttribute("aria-label", move.title);
     title.textContent = move.title;
@@ -219,14 +262,52 @@ export function MoveFocus({
     if (current && next.childElementCount) current.replaceWith(next);
     else if (current) current.remove();
     else if (next.childElementCount) title.after(next);
-  }, [move.title, move.category, move.record, move.status, record.facts, phone]);
+    if (switched && !phone) {
+      const body = surface.querySelector<HTMLElement>(".v2-pane-body");
+      const band = surface.querySelector<HTMLElement>(".v2-pane-band");
+      if (body) {
+        delete body.dataset.entering;
+        void body.offsetWidth;
+        body.dataset.entering = "";
+      }
+      if (band) {
+        delete band.dataset.entering;
+        void band.offsetWidth;
+        band.dataset.entering = "";
+      }
+    }
+  }, [move, record.facts, phone]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
+  const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
+  const suggestion = askDocSuggestion(move);
+  useLayoutEffect(() => {
+    if (!selected) return;
+    const label =
+      move.kind === "prep"
+        ? "Prepare for this meeting"
+        : move.kind === "date"
+          ? "Check this deadline"
+          : move.filter === "email"
+            ? "Draft a reply"
+            : "Draft a follow-up";
+    return setDocFocus({
+      key: `move:${move.id}`,
+      label: move.title,
+      href,
+      suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
+    });
+  }, [selected, href, move.id, move.title, move.kind, move.filter, suggestion]);
   return (
     <div className="home-focus-host" ref={anchor}>
       {createPortal(children, details)}
       {createPortal(
-        <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />,
+        <>
+          {request && (move.kind === "prep" || move.filter === "email" || move.kind === "date") && (
+            <DocWatches request={request} move home scope={watchScope(move)} />
+          )}
+          <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />
+        </>,
         doc,
       )}
       {createPortal(actions, footer)}

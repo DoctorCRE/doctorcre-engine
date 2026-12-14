@@ -11,14 +11,15 @@ const propertyId = '33333333-3333-4333-8333-333333333333';
 const properties = [{ id: propertyId, name: null, address }];
 const toursPath = `/api/engine/deals/${deal.id}/tours`;
 const detailPath = `${toursPath}/${tourId}`;
-const plannedOn = '2026-11-26';
+const plannedOn = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+const plannedLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(plannedOn));
 const notes = 'Bring the updated sample floor plan.';
 
-async function engineTours(t, { holdSave = false, listUnavailable = false } = {}) {
+async function engineTours(t, { holdSave = false, listUnavailable = false, existing } = {}) {
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
   const writes = [];
-  let tour;
+  let tour = existing;
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -88,7 +89,7 @@ test('deal Tours lists, opens, starts and recovers on the fixture server', async
       assert.equal(writes[0].notes, notes);
       await page.reload();
       await page.getByRole('tab', { name: 'Tours', exact: true }).or(page.getByRole('button', { name: 'Plan a tour' })).filter({ visible: true }).click();
-      await page.locator('.tour-plan > summary').filter({ hasText: 'November 26, 2026' }).click();
+      await page.locator('.tour-plan > summary').filter({ hasText: plannedLabel }).click();
       await assertSaved(page);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(writes.length, 1);
@@ -140,7 +141,7 @@ test('creation and pending-write departures preserve history and saved notes', a
       await page.locator('.card-open').filter({ hasText: deal.name }).waitFor();
       await page.goForward();
       await page.getByRole('tab', { name: 'Tours', exact: true }).or(page.getByRole('button', { name: 'Plan a tour' })).filter({ visible: true }).click();
-      await page.locator('.tour-plan > summary').filter({ hasText: 'November 26, 2026' }).click();
+      await page.locator('.tour-plan > summary').filter({ hasText: plannedLabel }).click();
       await assertSaved(page);
       assert.equal(writes.length, 1);
     } finally {
@@ -149,4 +150,46 @@ test('creation and pending-write departures preserve history and saved notes', a
     }
   });
 });
+});
+
+test('an infeasible saved tour shows exact blockers, draft details and separate replies', async t => {
+  const brokerId = "44444444-4444-4444-8444-444444444444";
+  const existing = {
+    id: tourId, revision: 7, planned_on: plannedOn, planned_start_time: null,
+    notes: 'Private offer ceiling', completed_activity_id: null, cancelled_at: null,
+    stops: [{ property_id: propertyId, name: null, address, position: 1 }],
+    planning: {
+      can_finalize: false, buffer_minutes: 10, suggested_order: [1],
+      issues: [{ kind: 'access', from: null, to: 1, message: '100 Example Way is outside its access window.' }],
+      stops: [{ position: 1, fingerprint: 'fixture' }],
+      broker_drafts: [{ party_id: brokerId, name: 'Example broker', email: 'broker@example.test', positions: [1], text: 'Please confirm 100 Example Way.' }],
+      map_sheet: '100 Example Way', client_itinerary: '100 Example Way',
+    },
+  };
+  const { url, writes } = await engineTours(t, { existing });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+  await page.route(target => target.origin !== url, route => route.abort());
+  await page.route(`**/client-portal/tours/list`, route => route.fulfill({ json: { tours: [{
+    id: tourId, broker_responses: [{ party_id: brokerId, position: 1, status: 'needs_reconfirmation' }], client_responses: [
+      { name: 'Alex Example', response: 'confirmed', note: null, stops: [{ position: 1, status: 'confirmed' }] },
+      { name: 'Blair Example', response: 'needs_reschedule', note: null, stops: [{ position: 1, status: 'needs_reschedule' }] },
+    ],
+  }] } }));
+  await page.goto(`${url}/deals?deal=${deal.id}&tab=tours&tour=${tourId}&mode=live`);
+  await page.getByText('Publishing blocked', { exact: true }).waitFor();
+  await page.getByText('100 Example Way is outside its access window.', { exact: true }).waitFor();
+  await page.getByText('Client responses', { exact: true }).click();
+  await page.getByText('Alex Example · Confirmed', { exact: true }).waitFor();
+  await page.getByText('Blair Example · Needs to reschedule', { exact: true }).waitFor();
+  await page.getByText('Client itinerary', { exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Publish client itinerary' }).isDisabled(), true);
+  await page.getByText('Broker confirmation drafts', { exact: true }).click();
+  await page.getByText('Broker needs to reconfirm', { exact: true }).waitFor();
+  const message = await page.getByLabel('Draft to broker@example.test').inputValue();
+  assert.match(message, /100 Example Way/);
+  assert.doesNotMatch(message, /Private offer ceiling/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(writes, []);
 });

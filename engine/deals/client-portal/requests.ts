@@ -1,6 +1,11 @@
 import type { Context } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	chaseFor,
+	filedAs,
+	isFilingKind,
+} from "../../../shared/client-portal-requests.ts";
 import { isCalendarDate } from "../../calendar-date.ts";
 import { streamPortalObject } from "../../client-portal/documents.ts";
 import { fileTypes, isFileType } from "../../client-portal/file-check.ts";
@@ -38,6 +43,10 @@ const reviewRequest = z.discriminatedUnion("decision", [
 		.strict(),
 ]);
 
+const fileRequest = z
+	.object({ kind: z.string().refine(isFilingKind) })
+	.strict();
+
 async function listRequests(db: Db, deal: string) {
 	const contacts = await db
 		.selectFrom("portal_enrollment as e")
@@ -66,23 +75,33 @@ async function listRequests(db: Db, deal: string) {
 		.orderBy("r.id")
 		.execute();
 	const uploads = await db
-		.selectFrom("portal_upload")
-		.select(["id", "request_id", "state", "created_at", "review_note"])
-		.where("deal_id", "=", deal)
-		.where("state", "!=", "checking")
-		.orderBy("created_at", "desc")
-		.orderBy("id", "desc")
+		.selectFrom("portal_upload as u")
+		.leftJoin("document as d", "d.id", "u.document_id")
+		.select([
+			"u.id",
+			"u.request_id",
+			"u.state",
+			"u.created_at",
+			"u.review_note",
+			"d.kind",
+		])
+		.where("u.deal_id", "=", deal)
+		.where("u.state", "!=", "checking")
+		.orderBy("u.created_at", "desc")
+		.orderBy("u.id", "desc")
 		.execute();
-	const byRequest = new Map<string, typeof uploads>();
-	for (const upload of uploads) {
-		const prior = byRequest.get(upload.request_id) ?? [];
-		prior.push(upload);
-		byRequest.set(upload.request_id, prior);
-	}
+	const byRequest = Map.groupBy(
+		uploads.map(({ kind, ...upload }) => ({
+			...upload,
+			filed_as: filedAs(kind),
+		})),
+		(upload) => upload.request_id,
+	);
 	return Response.json({
 		contacts,
 		requests: requests.map((request) => ({
 			...request,
+			chase: chaseFor(request.state),
 			uploads: byRequest.get(request.id) ?? [],
 		})),
 	});
@@ -207,6 +226,41 @@ async function reviewUpload(
 	});
 }
 
+/** Files a confirmed upload's document under a kind, once; confirming it left the kind "other". */
+async function fileUpload(db: Db, request: Request, deal: string, id: string) {
+	const input = fileRequest.safeParse(
+		await request.json().catch(() => undefined),
+	);
+	if (!input.success)
+		return Response.json({ error: "invalid_request" }, { status: 400 });
+	const { kind } = input.data;
+	const filed = await db
+		.updateTable("document")
+		.set({ kind })
+		.from("portal_upload as u")
+		.whereRef("u.document_id", "=", "document.id")
+		.where("u.id", "=", id)
+		.where("u.deal_id", "=", deal)
+		.where("document.kind", "=", "other")
+		.returning("document.id")
+		.executeTakeFirst();
+	if (filed) return Response.json({ filed_as: kind });
+	const current = await db
+		.selectFrom("portal_upload as u")
+		.innerJoin("document as d", "d.id", "u.document_id")
+		.select("d.kind")
+		.where("u.id", "=", id)
+		.where("u.deal_id", "=", deal)
+		.executeTakeFirst();
+	if (!current) return portalNotFound();
+	return current.kind === kind
+		? Response.json({ filed_as: kind })
+		: Response.json(
+				{ error: "already_filed", filed_as: current.kind },
+				{ status: 409 },
+			);
+}
+
 function uploadFile(db: Db, deal: string, id: string) {
 	return db
 		.selectFrom("portal_upload as u")
@@ -265,6 +319,8 @@ export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
 			return requestDocument(db, request, deal);
 		if (isUuid(id) && action === "review" && suffix.length === 2)
 			return reviewUpload(db, request, deal, id);
+		if (isUuid(id) && action === "filing" && suffix.length === 2)
+			return fileUpload(db, request, deal, id);
 		return portalNotFound();
 	});
 }

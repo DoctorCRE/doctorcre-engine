@@ -16,6 +16,7 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
+import { icon } from "./primitives/icons.ts";
 import {
   arrowPath,
   DAY_WIDTH,
@@ -205,7 +206,7 @@ const UNDATED_TAIL_DAYS = 4;
 const DEFAULT_ROW_HEIGHT = 34;
 const DIAMOND_HALF = 8.5;
 const BESIDE_CUTOUT_OFFSET = 13;
-const DIAMOND_LABEL_OFFSET = 13;
+const DIAMOND_LABEL_OFFSET = 14;
 const GROUP_LABEL_OFFSET = 9;
 // A folded date's name either covers its bar's end or leaves at least this much bar after it.
 const LABEL_TAIL = 24;
@@ -271,7 +272,11 @@ function foldedDateOverlapsSigning(label: HTMLElement, bounds: DOMRect, cue: num
 }
 
 // Hide labels whose text would be cut off by the sticky list column.
-function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefObject<HTMLElement | null>) {
+function useCoveredLabels(
+  scroller: RefObject<HTMLElement | null>,
+  corner: RefObject<HTMLElement | null>,
+  board: boolean | undefined,
+) {
   const cover = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
@@ -279,6 +284,8 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     const right = node.getBoundingClientRect().left + node.clientWidth;
     const cue = right - scrollCueWidth(node);
     for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
+      const foldedDate = label.classList.contains("timeline-group-date-label");
+      if (board && foldedDate) continue;
       const { monthWidth } = label.dataset;
       if (monthWidth) {
         const fits = label.getBoundingClientRect().left + Number(monthWidth) <= cue - 2;
@@ -287,7 +294,6 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
       const bounds = label.getBoundingClientRect();
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
       const monthSpan = label.matches(".timeline-month > span");
-      const foldedDate = label.classList.contains("timeline-group-date-label");
       const overlapsSigning = foldedDate && foldedDateOverlapsSigning(label, bounds, cue);
       if (
         monthSpan
@@ -300,7 +306,7 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
         label.dataset.covered = "";
       else delete label.dataset.covered;
     }
-  }, [scroller, corner]);
+  }, [scroller, corner, board]);
 
   useLayoutEffect(cover);
 
@@ -316,14 +322,67 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
   }, [scroller, cover]);
 }
 
-function useSigningSides(scroller: RefObject<HTMLElement | null>, corner: RefObject<HTMLElement | null>) {
+function positionBoardCaptions(node: HTMLElement, left: number, right: number) {
+  const today = node.querySelector(".timeline-now")?.getBoundingClientRect();
+  const cue = right - scrollCueWidth(node);
+  const edgeGap = 8;
+  const gap = 4;
+  const placements: { caption: HTMLElement; left: string }[] = [];
+  for (const track of node.querySelectorAll(".timeline-group .timeline-track:has(.timeline-glyph-diamond)")) {
+    const bounds = track.getBoundingClientRect();
+    const visibleLeft = Math.max(left, bounds.left);
+    const visibleRight = Math.min(cue, bounds.right);
+    // Critical names take the available space in date order before the signing forecast.
+    const marks = [
+      ...track.querySelectorAll(".timeline-group-date"),
+      ...track.querySelectorAll(".timeline-group-signing"),
+    ].flatMap((mark) => {
+      const glyph = mark.querySelector(".timeline-glyph-diamond");
+      const caption = mark.querySelector<HTMLElement>(".timeline-group-date-label, .timeline-signing-date");
+      return glyph && caption
+        ? [{ anchor: mark.getBoundingClientRect().left, glyph: glyph.getBoundingClientRect(), caption }]
+        : [];
+    });
+    const occupied = marks.map(({ glyph }) => ({ left: glyph.left, right: glyph.right }));
+    if (today) occupied.push(today);
+    for (const { anchor, glyph, caption } of marks) {
+      const width = caption.getBoundingClientRect().width;
+      const fits = (x: number) =>
+        x >= visibleLeft + edgeGap &&
+        x + width <= visibleRight - edgeGap &&
+        occupied.every((box) => x + width + gap <= box.left || x >= box.right + gap);
+      const x =
+        glyph.left >= visibleLeft && glyph.right <= visibleRight
+          ? [glyph.right + gap, glyph.left - gap - width].find(fits)
+          : undefined;
+      if (x !== undefined) occupied.push({ left: x, right: x + width });
+      placements.push({ caption, left: x === undefined ? "" : `${x - anchor}px` });
+    }
+  }
+  for (const { caption, left } of placements) {
+    caption.style.left = left;
+    caption.toggleAttribute("data-covered", !left);
+  }
+}
+
+function useSigningSides(
+  scroller: RefObject<HTMLElement | null>,
+  corner: RefObject<HTMLElement | null>,
+  board: boolean | undefined,
+) {
   const position = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
     const box = node.getBoundingClientRect();
+    const edge = corner.current?.getBoundingClientRect().right ?? box.left;
+    const end = box.left + node.clientWidth;
+    if (board) {
+      positionBoardCaptions(node, edge, end);
+      return;
+    }
     const edgeGap = 8;
-    const right = box.left + node.clientWidth - edgeGap;
-    const left = (corner.current?.getBoundingClientRect().right ?? box.left) + edgeGap;
+    const right = end - edgeGap;
+    const left = edge + edgeGap;
     for (const mark of node.querySelectorAll<HTMLElement>(".timeline-group-signing")) {
       const diamond = mark.querySelector(".timeline-glyph-diamond")?.getBoundingClientRect();
       const date = mark.querySelector<HTMLElement>(".timeline-signing-date");
@@ -339,7 +398,7 @@ function useSigningSides(scroller: RefObject<HTMLElement | null>, corner: RefObj
       mark.toggleAttribute("data-flip", flip);
       date.toggleAttribute("data-covered", !visible || (!fitsRight && !flip));
     }
-  }, [scroller, corner]);
+  }, [scroller, corner, board]);
 
   useLayoutEffect(position);
 
@@ -421,7 +480,7 @@ const CheckIcon = ({ size, className }: { size: number; className?: string }) =>
 );
 
 // A row's mark for its kind and state; a list without owner columns marks a step by its state alone.
-export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: boolean }) {
+export function RowGlyph({ row, owner = true, tone }: { row: TimelineRow; owner?: boolean; tone?: Tone | undefined }) {
   if (row.kind === "step" && owner) {
     return (
       <span className="timeline-owner" role="img" aria-label={row.owner}>
@@ -431,7 +490,12 @@ export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: bool
   }
   const inner =
     row.kind === "date" ? (
-      <i className="timeline-glyph-diamond" data-phase={row.phase} data-state={row.state} />
+      <i
+        className="timeline-glyph-diamond"
+        data-phase={row.phase}
+        data-state={row.state}
+        data-tone={tone ? optTone(tone) : undefined}
+      />
     ) : row.state === "done" || row.state === "checked" ? (
       <CheckIcon size={14} className="timeline-glyph-check" />
     ) : (
@@ -501,9 +565,11 @@ function PhaseBar({ bar, start, now, px }: { bar: TimelinePhaseBar; start: numbe
   const startDay = dayOf(bar.start);
   const { left, width } = spanBox(startDay, dayOf(bar.end), start, px);
   const spent = spentWidth(startDay, width, now, px);
+  const recorded = spent >= width ? "full" : spent > 0 ? "partial" : undefined;
   return (
-    <span className="timeline-phase-bar" data-phase={bar.phase} style={{ left, width }}>
+    <span className="timeline-phase-bar" data-phase={bar.phase} data-recorded={recorded} style={{ left, width }}>
       {spent > 0 && <i className="timeline-phase-spent" style={{ width: spent }} />}
+      {spent < width && <i className="timeline-continuation" aria-hidden="true" />}
     </span>
   );
 }
@@ -805,11 +871,13 @@ function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
   }
   const { row, spec } = box;
   const fullFill = spec.spent !== undefined && spec.spent >= spec.width - 1;
+  const partialFill = spec.spent !== undefined && spec.spent > 0 && !fullFill;
   return (
     <button
       type="button"
       className={spec.step ? "timeline-bar timeline-step" : "timeline-bar"}
       data-mark={spec.mark}
+      data-partial={partialFill ? "" : undefined}
       data-label-pos={spec.outside ? "beside" : "inside"}
       {...events}
       style={{ left: spec.left, width: spec.width }}
@@ -1093,12 +1161,31 @@ function DateGrip({
   );
 }
 
-function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
+/** A group's phase line reads in sentence case ("Due diligence"); the phase list itself keeps its title-case names. */
+const sentenceCase = (text: string) => text.charAt(0) + text.slice(1).toLowerCase();
+
+export function TimelineAttentionIcon() {
+  return (
+    <span className="timeline-attention" aria-hidden="true" ref={(node) => node?.replaceChildren(icon("alert"))} />
+  );
+}
+
+function nextMilestone(group: TimelineGroup, today: string) {
+  const signing = group.signing;
+  const dates = group.rows.filter((row) => row.kind === "date");
+  const next = dates.filter((row) => row.day >= today).sort((a, b) => a.day.localeCompare(b.day))[0];
+  if (signing && signing.day >= today && (!next || signing.day < next.day))
+    return { name: signing.recorded ? "Lease signed" : "Est. signing", day: signing.day };
+  return next;
+}
+
+function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: string }) {
+  const next = group.href && nextMilestone(group, today);
   return (
     <>
       <span className="timeline-group-title">
         {group.href ? (
-          <a className="timeline-name" href={group.href} title={group.name}>
+          <a className="timeline-name" href={group.href} title={group.name} aria-description={group.attention}>
             <span className="timeline-name-text">{group.name}</span>
           </a>
         ) : (
@@ -1109,11 +1196,15 @@ function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
       </span>
       {(group.count || group.attention || group.done) && (
         <span className="timeline-group-meta">
-          {group.count && <span className="timeline-when">{group.count}</span>}
-          {group.attention && (
-            <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
-          )}
+          {group.count && <span className="timeline-when">{sentenceCase(group.count)}</span>}
+          {group.attention && <TimelineAttentionIcon />}
           {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
+        </span>
+      )}
+      {next && (
+        <span className="timeline-next">
+          <span>{next.name}</span>
+          <time dateTime={next.day}> · {shortDate(dayOf(next.day), yearOf(dayOf(today)))}</time>
         </span>
       )}
       {group.owner && (
@@ -1201,12 +1292,14 @@ export function Timeline({
     void document.fonts?.ready.then(read);
   }, []);
   const measure = useMemo(() => textMeasurer(font), [font]);
-  useSigningSides(scroller, corner);
-  useCoveredLabels(scroller, corner);
+  const foldedPhone =
+    board &&
+    matchMedia("(pointer: coarse) and (max-width: 760px)").matches &&
+    groups.every((group) => folds[group.id] ?? group.startsFolded);
 
   useLayoutEffect(() => {
     const node = scroller.current;
-    const visible = visibleTrack(node, corner.current);
+    const visible = foldedPhone ? 0 : visibleTrack(node, corner.current);
     if (!fitted.current && opening && visible > 0) {
       fitted.current = true;
       const fit = fitView(opening, visible);
@@ -1225,7 +1318,10 @@ export function Timeline({
         ? [now + 0.5, todayInset - Math.min(cue, Math.max(0, todayInset - todayClearance))]
         : [view.middle, visible / 2];
     node?.scrollTo({ left: Math.max(0, (day - start) * DAY_WIDTH[view.zoom] - inset) });
-  }, [view, now, start, opening]);
+  }, [view, now, start, opening, foldedPhone]);
+
+  useSigningSides(scroller, corner, board);
+  useCoveredLabels(scroller, corner, board);
 
   useLayoutEffect(() => {
     if (!reveal || reveal === handledReveal.current || !scroller.current) return;
@@ -1389,7 +1485,7 @@ export function Timeline({
                   ),
               )}
               <span ref={pill} className="timeline-today" style={{ left: x(now) + px / 2 }}>
-                Today
+                {/^\d{4}-\d{2}-(\d{2})$/.test(today) ? `Today ${Number(today.slice(8, 10))}` : "Today"}
               </span>
             </div>
           </div>
@@ -1452,7 +1548,7 @@ export function Timeline({
                         ) : (
                           <span className="timeline-chevron-gap" aria-hidden="true" />
                         )}
-                        <TimelineGroupHeading group={group} />
+                        <TimelineGroupHeading group={group} today={today} />
                       </div>
                     ) : group.rows.length > 0 ? (
                       <button
@@ -1466,12 +1562,12 @@ export function Timeline({
                         <svg className="timeline-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M10 6l6 6-6 6" />
                         </svg>
-                        <TimelineGroupHeading group={group} />
+                        <TimelineGroupHeading group={group} today={today} />
                       </button>
                     ) : (
                       <div className="timeline-label timeline-label-static">
                         <span className="timeline-chevron-gap" aria-hidden="true" />
-                        <TimelineGroupHeading group={group} />
+                        <TimelineGroupHeading group={group} today={today} />
                       </div>
                     )}
                     {datesId && (
@@ -1493,7 +1589,7 @@ export function Timeline({
                             className="timeline-glyph-diamond"
                             data-state={group.signing.recorded ? "confirmed" : "expected"}
                           />
-                          <span className="timeline-signing-date">
+                          <span className="timeline-signing-date" data-covered={board ? "" : undefined}>
                             {group.signing.recorded ? "" : "Est. "}
                             {shortDate(dayOf(group.signing.day), yearOf(now))}
                           </span>
@@ -1512,7 +1608,11 @@ export function Timeline({
                             data-state={mark.state}
                             data-tone={optTone(mark.tone)}
                           />
-                          {mark.label && <span className="timeline-group-date-label">{mark.name}</span>}
+                          {(board || mark.label) && (
+                            <span className="timeline-group-date-label" data-covered={board ? "" : undefined}>
+                              {mark.name}
+                            </span>
+                          )}
                         </span>
                       ))}
                     </div>
@@ -1531,7 +1631,7 @@ export function Timeline({
                           data-quiet={quiet ? "" : undefined}
                         >
                           <div className="timeline-label">
-                            <RowGlyph row={row} />
+                            <RowGlyph row={row} tone={tone} />
                             {onOpen ? (
                               <button
                                 type="button"
@@ -1556,7 +1656,7 @@ export function Timeline({
                                 className="timeline-when"
                                 data-tone={optTone(row.kind === "todo" && row.proofConflict ? "soon" : tone)}
                               >
-                                {when}
+                                {row.kind === "step" && tone === "late" ? `Overdue · ${when}` : when}
                               </span>
                             )}
                           </div>

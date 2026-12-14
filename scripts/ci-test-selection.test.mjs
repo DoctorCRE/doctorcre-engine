@@ -4,6 +4,7 @@ import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import audit from "../.perf-audit.json" with { type: "json" };
 import {
 	changedFiles,
 	regressionFiles,
@@ -54,7 +55,10 @@ test("Home pulls only its browser cases, regressions and shared smoke", () => {
 		browser.every(({ lane }) => lane === "shard" || lane === "regressions"),
 	);
 	const regressionJobs = browser.filter(({ lane }) => lane === "regressions");
-	assert.equal(new Set(regressionJobs.map(({ target }) => target)).size, 4);
+	assert.deepEqual(
+		[...new Set(regressionJobs.map(({ target }) => target))],
+		["app-desktop-dark", "app-phone-light"],
+	);
 	for (const target of new Set(regressionJobs.map((job) => job.target))) {
 		assert.deepEqual(
 			regressionJobs
@@ -125,13 +129,16 @@ test("single-screen paths select the owning specs for each supported screen", ()
 			({ lane }) => lane === "regressions",
 		);
 		assert.ok(
-			jobs.every(({ wallMilliseconds }) => wallMilliseconds <= 220_000),
+			jobs.every(
+				({ wallMilliseconds }) =>
+					wallMilliseconds <= audit.shards.maxBrowserWallMs,
+			),
 		);
 		for (const target of new Set(jobs.map((job) => job.target))) {
 			const files = jobs
 				.filter((job) => job.target === target)
 				.flatMap((job) => job.files);
-			assert.deepEqual([...new Set(files)].sort(), selected.regressions);
+			assert.deepEqual(files.sort(), selected.regressions);
 		}
 	}
 });
@@ -166,6 +173,26 @@ test("Doc selects both chat suites and gives each its own native shard", () => {
 	assert.notEqual(shards[0][0].shard, shards[1][0].shard);
 });
 
+test("an Engine change alongside a single screen keeps all Engine tests and that screen's App checks", () => {
+	const screen = edit("app/css/leads.css");
+	const event = "pull_request";
+	const changes = [screen, edit("engine/core.ts"), edit("docs/system.md")];
+	const selected = selectTests({ event, changes });
+	assert.deepEqual(selected, selectTests({ event, changes: [screen] }));
+	assert.ok(
+		selected.regressions.includes(
+			"tests/regressions/lead-prospect-list.e2e.ts",
+		),
+	);
+	assert.ok(
+		selected.regressions.includes(
+			"tests/regressions/lead-campaign-results.e2e.ts",
+		),
+	);
+	assert.equal(runApp(event, changes), true);
+	assert.equal(runEngine(event, changes), true);
+});
+
 test("shared, uncertain and mixed-scope PRs keep all browser and regression files", () => {
 	const cases = [
 		".github/workflows/check.yml",
@@ -183,13 +210,29 @@ test("shared, uncertain and mixed-scope PRs keep all browser and regression file
 		"app/css/unknown.css",
 		"engine/deal/price.ts",
 	].map((path) => [edit(path)]);
-	cases.push([edit("app/css/home-dashboard.css"), edit("app/css/leads.css")]);
+	for (const path of [
+		"app/css/leads.css",
+		"shared/types.ts",
+		"app/src/ui/unknown.ts",
+		"scripts/ci-test-shards.mjs",
+	]) {
+		cases.push([edit("app/css/home-dashboard.css"), edit(path)]);
+	}
+	cases.push([
+		edit("app/css/home-dashboard.css"),
+		{ status: "D", path: "engine/deleted.ts" },
+	]);
 	for (const changes of cases) {
 		const path = changes.map((change) => change.path).join(", ");
 		const selected = selectTests({ event: "pull_request", changes });
 		assert.equal(selected.screen, undefined, path);
 		assert.deepEqual(selected.browser, browserFiles(), path);
 		assert.deepEqual(selected.regressions, regressionFiles(), path);
+		assert.deepEqual(
+			selected.targets,
+			["app-desktop-dark", "app-phone-light"],
+			path,
+		);
 	}
 });
 
@@ -202,6 +245,12 @@ test("merge group and main push keep the full matrix for any diff", () => {
 			null,
 		]) {
 			const selected = selectTests({ event, changes });
+			assert.deepEqual(selected.targets, [
+				"app-desktop-dark",
+				"app-desktop-light",
+				"app-phone-dark",
+				"app-phone-light",
+			]);
 			assert.deepEqual(selected.engine, engineFiles());
 			assert.deepEqual(selected.browser, browserFiles());
 			assert.deepEqual(selected.regressions, regressionFiles());

@@ -1,5 +1,9 @@
 import { sql, type Transaction } from "kysely";
 import {
+	readRepresentation,
+	readRepresentations,
+} from "./deals/representation.ts";
+import {
 	type ActiveConcept,
 	knowledgeKey,
 	matchingDealScope,
@@ -50,15 +54,20 @@ async function applicableRules(
 	db: Transaction<DB>,
 	deals: string[],
 	gate:
-		| { actions: MandatoryAction[] | null; concepts?: readonly string[] }
+		| {
+				actions: MandatoryAction[] | null;
+				concepts?: readonly string[];
+				packageScope?: true;
+		  }
 		| { questionConcepts: string[] },
 ) {
 	const advisory = "questionConcepts" in gate;
 	const concepts = advisory ? gate.questionConcepts : (gate.concepts ?? []);
 	const actions = advisory ? null : gate.actions;
+	const packageScope = !advisory && gate.packageScope === true;
 	const { rows } = await sql<Rule>`
 		with ${dealContext(deals)}, matched as (
-			select concept from active union select unnest(${[...concepts]}::text[])
+			select concept from active where not ${packageScope} union select unnest(${[...concepts]}::text[])
 		)
 		select r.item_id, r.version, r.title, r.gate_on,
 			coalesce(scope.concept, linked.concept) as concept
@@ -122,7 +131,55 @@ export async function readBrokerageContext(db: Transaction<DB>, deal: string) {
 	return {
 		...rows[0],
 		mandatory_rules: await applicableRules(db, [deal], { actions: null }),
+		representation: await readRepresentation(db, deal),
 	};
+}
+
+const counterpartyRoles = [
+	"listing_agent",
+	"landlord",
+	"property_owner",
+	"landlord_rep",
+];
+
+// Refuses a draft to a deal's counterparty until a signed agreement or a partner's waiver settles who we represent.
+export async function checkRepresentationBeforeOutreach(
+	db: Transaction<DB>,
+	proposal: unknown,
+	context: unknown,
+) {
+	if (!isArguments(proposal) || !Array.isArray(proposal.recipients))
+		return null;
+	const recipients = proposal.recipients.filter(
+		(address): address is string => typeof address === "string",
+	);
+	const deals = [...(await actionTargets(db, proposal, context))].flatMap(
+		([deal, actions]) =>
+			deal && actions.includes("email_draft") ? [deal] : [],
+	);
+	if (!deals.length) return null;
+	const { rows } = await sql<{ deal_id: string }>`
+		select distinct dp.deal_id from deal_party dp
+		where dp.deal_id = any(${deals}::uuid[]) and dp.role = any(${counterpartyRoles}::text[])
+			and exists (
+				select from party_email e
+				where e.address = any(${recipients}::text[])
+					and (e.party_id = dp.party_id
+						or e.party_id in (select person_id from party_company where company_id = dp.party_id))
+			)
+		limit 100
+	`.execute(db);
+	const reads = await readRepresentations(
+		db,
+		rows.map(({ deal_id }) => deal_id),
+	);
+	for (const { agreement, outreach } of reads.values())
+		if (outreach === "unconfirmed")
+			return {
+				error: "representation_unconfirmed",
+				agreement: agreement.status,
+			};
+	return null;
 }
 
 function unreadRules(rules: Rule[], sources: object) {
@@ -377,4 +434,29 @@ export async function unreadAdvisoryRules(
 		await readQuestionAdvisories(db, question, deals),
 		sources,
 	);
+}
+
+export async function readPackageKnowledge(
+	db: Transaction<DB>,
+	deal: string,
+	concepts: string[],
+) {
+	const rules = await applicableRules(db, [deal], {
+		actions: ["document_draft", "email_draft"],
+		concepts,
+		packageScope: true,
+	});
+	const { rows: unresolved } = await sql<{ label: string }>`
+		select distinct k.label
+		from knowledge_concept_link l
+		join knowledge_concept k on k.slug = l.concept
+		join knowledge_item i on i.id = l.knowledge_item_id
+		where l.enforcement = 'mandatory_read' and l.concept = any(${concepts}::text[])
+			and not exists (select from live_knowledge_revision(i.id))
+		order by k.label
+	`.execute(db);
+	return {
+		rules: rules.map(({ gate_on: _actions, ...rule }) => rule),
+		unresolved: unresolved.map(({ label }) => label),
+	};
 }

@@ -48,10 +48,15 @@ test("Home splits email items from every other item and tags each row by its kin
     title: "Recheck the town for Sample profile",
   });
   assert.equal(isEmailItem(notice), false);
-  assert.deepEqual(queueTagForItem(notice, "Dell"), { label: "Doc", tone: "doc" });
-  assert.equal(isEmailItem(baseItem({ item_id: "suggestion:3", title: "File the sample lease" })), true);
+  assert.deepEqual(queueTagForItem(notice, "Dell"), { label: "Review", tone: "doc" });
+  // A title word is no filing; the decision's own kind is.
+  assert.equal(isEmailItem(baseItem({ item_id: "suggestion:3", title: "File the sample lease" })), false);
+  assert.equal(
+    isEmailItem(baseItem({ item_id: "suggestion:3", title: "Sample lease", suggestions: [{ kind: "file_to_deal" }] })),
+    true,
+  );
 
-  assert.deepEqual(workTagForItem(doc, "Dell", "inbox"), { label: "Doc", tone: "doc" });
+  assert.deepEqual(workTagForItem(doc, "Dell", "inbox"), { label: "Review", tone: "doc" });
   assert.deepEqual(workTagForItem(baseItem({ days_late: 2 }), "Dell", "reminders"), {
     label: "Overdue",
     tone: "danger",
@@ -92,6 +97,7 @@ test("queueTagForItem classifies replies, partner asks, failed deliveries, filin
     label: "Reply",
     tone: "danger",
   });
+  // An older draft beside a decision reports its delivery; it never turns the decision into a reply.
   assert.deepEqual(
     queueTagForItem(
       baseItem({
@@ -100,23 +106,25 @@ test("queueTagForItem classifies replies, partner asks, failed deliveries, filin
       }),
       "Dell",
     ),
-    { label: "Draft ready", tone: "reply" },
+    { label: "Review", tone: "doc" },
   );
   assert.equal(
     isReplyQueueItem(
       baseItem({ kind_label: "Update", fallback_reply_draft: { id: "d1", version: "1", status: "failed" } }),
     ),
-    true,
+    false,
   );
   assert.deepEqual(
     queueTagForItem(
       baseItem({
-        kind_label: "Update",
+        kind_label: "Suggestion",
+        title: "Where to file Pat Example's email",
+        suggestions: [{ kind: "possible_new_deal" }],
         fallback_reply_draft: { id: "d1", version: "1", status: "failed" },
       }),
       "Dell",
     ),
-    { label: "Reply", tone: "danger" },
+    { label: "File email", tone: "danger" },
   );
   assert.deepEqual(
     queueTagForItem(
@@ -130,13 +138,16 @@ test("queueTagForItem classifies replies, partner asks, failed deliveries, filin
     { label: "From Dell", tone: "partner" },
   );
   assert.deepEqual(
-    queueTagForItem(baseItem({ kind_label: "Suggestion", title: "Confirm deal for Maya's email" }), "Dell"),
+    queueTagForItem(
+      baseItem({ kind_label: "Suggestion", title: "Maya's email", filing_choices: [{ kind: "deal" }] }),
+      "Dell",
+    ),
     { label: "File email", tone: "file" },
   );
-  assert.deepEqual(queueTagForItem(baseItem({ kind_label: "Suggestion", title: "Step may be done" }), "Dell"), {
-    label: "Doc",
-    tone: "doc",
-  });
+  assert.deepEqual(
+    queueTagForItem(baseItem({ kind_label: "Suggestion", title: "Confirm deal for Maya's email" }), "Dell"),
+    { label: "Review", tone: "doc" },
+  );
 });
 
 test("movesSummary and filterMoves separate late, today, no date, and >14d folded items", () => {

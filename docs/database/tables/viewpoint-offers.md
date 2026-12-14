@@ -2,6 +2,29 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Deal mail change
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal mail change"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Email (area)"]
+  center --- n1
+  n2["Offer"]
+  center --- n2
+  n3["Tours (area)"]
+  center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
+```
+
 ### Offer
 
 ```mermaid
@@ -13,19 +36,21 @@ config:
 ---
 flowchart LR
   center["Offer"]
-  n0["Deals (area)"]
+  n0["Deal mail change"]
   center --- n0
-  n1["Leases (area)"]
+  n1["Deals (area)"]
   center --- n1
+  n2["Leases (area)"]
+  center --- n2
   center --- center
-  n3["Offer claim"]
-  center --- n3
-  n4["Offer document"]
+  n4["Offer claim"]
   center --- n4
-  n5["Property (area)"]
+  n5["Offer document"]
   center --- n5
-  n6["Users and jobs (area)"]
+  n6["Property (area)"]
   center --- n6
+  n7["Users and jobs (area)"]
+  center --- n7
 ```
 
 ### Offer claim
@@ -113,6 +138,11 @@ flowchart LR
 | From table and columns                                                   | To table and columns                                                 |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------- |
 | [critical_date](next.critical_date.md) (`offer_id`, `deal_id`)           | [offer](next.offer.md) (`id`, `deal_id`)                             |
+| [deal_mail_change](next.deal_mail_change.md) (`decided_by`)              | [app_user](next.app_user.md) (`id`)                                  |
+| [deal_mail_change](next.deal_mail_change.md) (`deal_id`)                 | [deal](next.deal.md) (`id`)                                          |
+| [deal_mail_change](next.deal_mail_change.md) (`activity_id`)             | [email](next.email.md) (`activity_id`)                               |
+| [deal_mail_change](next.deal_mail_change.md) (`offer_id`, `deal_id`)     | [offer](next.offer.md) (`id`, `deal_id`)                             |
+| [deal_mail_change](next.deal_mail_change.md) (`tour_plan_id`)            | [tour_plan](next.tour_plan.md) (`id`)                                |
 | [home_mark](next.home_mark.md) (`proposal_id`)                           | [proposal](next.proposal.md) (`id`)                                  |
 | [lease_version](next.lease_version.md) (`offer_id`)                      | [offer](next.offer.md) (`id`)                                        |
 | [offer](next.offer.md) (`changed_by_user_id`)                            | [app_user](next.app_user.md) (`id`)                                  |
@@ -163,10 +193,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (7) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (8) · [Documents](viewpoint-documents.md) (1) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 
+- [Deal mail change](next.deal_mail_change.md)
 - [Offer](next.offer.md)
 - [Offer claim](next.offer_claim.md)
 - [Offer document](next.offer_document.md)

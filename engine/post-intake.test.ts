@@ -660,6 +660,46 @@ test("Friday intake publishes committed media and post changes once and skips a 
 	assert.equal(batches.length, 2);
 });
 
+const flaggedPost = (index: number, findings: unknown) => ({
+	...photoPost(810 + index, []),
+	format: "text",
+	scheduled_at: new Date(Date.UTC(2027, 3, 6 + 7 * index, 15)).toISOString(),
+	approval_reasons: ["quality_warning"],
+	quality_checks: [
+		{ ...checks([])[0], result: "flagged", findings },
+		...checks([]).slice(1),
+	],
+});
+
+for (const [index, findings] of [
+	{ pattern: "Long setup" },
+	["Long setup", { pattern: 1 }],
+	null,
+].entries()) {
+	test(`intake refuses ${JSON.stringify(findings)} without saving the post`, async () => {
+		const post = flaggedPost(index, findings);
+		assert.deepEqual(await refusal(await create(post)), [400, "invalid_post"]);
+		assert.equal((await read(`/posts/${post.id}`)).status, 404);
+	});
+}
+
+test("intake keeps finding metadata and defaults omitted findings to an empty list", async (t) => {
+	const findings = [
+		"Long setup",
+		{ pattern: "Generic opener", span: "An example." },
+	];
+	const post = flaggedPost(3, findings);
+	assert.equal((await create(post)).status, 201);
+	const db = new pg.Client({ connectionString: target.href });
+	await db.connect();
+	t.after(() => db.end());
+	const { rows } = await db.query(
+		"select findings from post_quality_check where post_id = $1 order by check_kind",
+		[post.id],
+	);
+	assert.deepEqual(rows, [{ findings: [] }, { findings: [] }, { findings }]);
+});
+
 test("intake refuses stored identifiers and unknown nested fields", async (t) => {
 	const db = new pg.Client({ connectionString: target.href });
 	await db.connect();

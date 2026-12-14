@@ -1,4 +1,5 @@
-import { dom as createDom, sameChildren } from "./ui-dom.generated.js";
+import { openDoc } from "./ui-doc-companion.generated.js";
+import { dom as createDom, revealHorizontalChild, sameChildren } from "./ui-dom.generated.js";
 import { mountPartyStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspace-app.js";
 import { quickAddParty } from "./ui-quick-add.generated.js";
@@ -37,18 +38,18 @@ import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 import {
   DATASET_LABEL, DATASET_ROUTE, DATASET_SINGULAR, MAX_QUERY_LENGTH,
   SOURCE_LABEL, acceptsResponse, cachedPayload, clientNoteText, createBusinessState, datasetForPath, defaultQuery,
-  CLIENT_STAGE_WORDS, CLIENT_TILE_LABEL, clientTiles, echoesQuery, emptyCopy, isPracticeTile, practiceTileAnswer, practiceTileTypes, expireSession, filterChips, freshnessSignature, hasActiveFilters,
+  CLIENT_STAGE_WORDS, CLIENT_TILE_LABEL, clientTile, clientTiles, echoesQuery, emptyCopy, isPracticeTile, practiceTileAnswer, practiceTileTypes, expireSession, filterChips, freshnessSignature, hasActiveFilters, splitClientTiles,
   isSessionExpiry, listPhase, listRequestUrl, ownerPresentation, pageSummary,
   parseViewState, partyKindText, recordRequestUrl, recordSections, recordedCode, recordedValue, refusalCopy,
   accountCountsUrl, accountsFrom, chosenRelationships, groupRows, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, defaultSort, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsTiles, showsVendorTiles, sourceIsFresh,
-  tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorTiles, viewHref,
+  tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorsInSeveralCategories, vendorTileMix, vendorTiles, viewHref,
 } from "./workspace-business-model.js";
 import { icon } from "./ui-primitives.generated.js";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.js";
 import { mountNotificationBadge } from "./shell.js";
 import { TOUCH_LAYOUT, pageScroller } from "./touch-layout.js";
-import { emailConversation } from './ui-deal-suggestion-email.generated.js';
-import { activityCopy, activityRequest, activityState } from "./record-activity-model.js";
+import { isEmailActivity, recentDay, vendorEmailThread } from './ui-plain-activity.generated.js';
+import { activityCopy, activityRequest, activityState, vendorActivity } from "./record-activity-model.js";
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const { el, fragment } = createDom(document);
@@ -78,11 +79,11 @@ const dom = {
   listRegion: document.querySelector("#listRegion"),
   vendorTiles: document.querySelector("#vendorTiles"),
   vendorScope: document.querySelector("#vendorScope"),
+  renewals: document.querySelector("#clientRenewals"),
   anniversaries: document.querySelector("#clientAnniversaries"),
   list: document.querySelector("#recordList"),
   panel: document.querySelector("#recordPanel"),
   sheet: document.querySelector("#recordSheet"),
-  panelTabs: document.querySelector("#recordTabs"),
   panelOpen: document.querySelector("#recordOpen"),
   panelScroll: document.querySelector("#recordScroll"),
   panelTitle: document.querySelector("#recordTitle"),
@@ -146,6 +147,33 @@ function clearVendorMeetings() {
 
 // A card's diagram section (a client's Deals, a vendor's Relationships) keeps its own state, such as an opened view, across card repaints.
 let cardSection = null;
+const loadedCardMounts = {};
+let prefetchedClientDeals = null;
+
+function preloadCardMount(dataset) {
+  const kind = CARD_SECTIONS[dataset];
+  if (!kind) return null;
+  if (loadedCardMounts[dataset]) return Promise.resolve(loadedCardMounts[dataset]);
+  return kind.mount().then(mount => { loadedCardMounts[dataset] = mount; return mount; });
+}
+
+function prefetchClientDealsFor(id, sequence) {
+  if (!UUID.test(id ?? "")) return;
+  if (cardSection?.key === `clients:${id}`) {
+    prefetchedClientDeals = null;
+    return;
+  }
+  if (prefetchedClientDeals?.id === id && prefetchedClientDeals.sequence === sequence && !prefetchedClientDeals.consumed) return;
+  const entry = { id, sequence, count: null, settled: false, consumed: false, error: null, promise: null };
+  entry.promise = readCardSection(CARD_SECTIONS.clients, id).then(
+    deals => { entry.count = deals.length; entry.settled = true; return deals; },
+    error => { entry.settled = true; throw error; },
+  );
+  // Prevent unhandled rejection if the user navigates away before cardSectionHost consumes the prefetch.
+  entry.promise.catch(error => { entry.error = error; });
+  prefetchedClientDeals = entry;
+  void preloadCardMount("clients");
+}
 
 const CARD_SECTIONS = {
   clients: {
@@ -266,6 +294,7 @@ function cardSectionHost(dataset, record) {
   const clientWorkflow = dataset === "clients" && (demoWorkflow || (dealPartySavesOn() && Object.hasOwn(record, "practice_stage")));
   const subject = { id, name: record.name, ...(dataset === "vendors" && { relationship: vendorRelationship(record).key }) };
   if (cardSection?.key === key) {
+    if (prefetchedClientDeals?.id === id) prefetchedClientDeals = null;
     cardSection.subject = subject;
     cardSection.handle?.update(subject);
     return cardSection.host;
@@ -275,15 +304,34 @@ function cardSectionHost(dataset, record) {
   cardSection = section;
   section.host.className = `record-section ${kind.className}`;
   section.host.id = "recordCardSection";
+  const prefetched = dataset === "clients" && !demoWorkflow
+    && prefetchedClientDeals?.id === id
+    && prefetchedClientDeals.sequence === view.record.sequence
+    && !prefetchedClientDeals.consumed
+    ? prefetchedClientDeals
+    : null;
+  if (prefetched) prefetchedClientDeals = null;
+  if (prefetched?.settled && prefetched.count > 0) {
+    section.host.dataset.dealsLoading = prefetched.count >= 2 ? "2" : "1";
+  }
   section.stage.className = "client-deal-stage";
   dom.listRegion.closest(".result-column").append(section.stage);
   new MutationObserver(() => followCardStage(section)).observe(section.stage, { childList: true });
-  kind.mount().then(mount => {
+  const load = signal => {
+    if (demoWorkflow) return dealroomClient().then(client => client.getFixtureClientDeals(id));
+    if (prefetched && !prefetched.consumed) {
+      prefetched.consumed = true;
+      return prefetched.promise;
+    }
+    return readCardSection(kind, id, signal);
+  };
+  const mountNow = mount => {
     if (cardSection !== section) return;
     section.handle = mount(section.host, { subject: section.subject, stage: section.stage, doors: kind.doors?.(),
-      openWorkflow: clientWorkflow ? openClientWorkflow : undefined,
-      load: signal => demoWorkflow ? dealroomClient().then(client => client.getFixtureClientDeals(id)) : readCardSection(kind, id, signal) });
-  }, () => { section.host.textContent = kind.failed; });
+      openWorkflow: clientWorkflow ? openClientWorkflow : undefined, load });
+  };
+  if (loadedCardMounts[dataset]) mountNow(loadedCardMounts[dataset]);
+  else preloadCardMount(dataset).then(mountNow, () => { section.host.textContent = kind.failed; });
   return section.host;
 }
 
@@ -465,7 +513,11 @@ function renderControls({ syncSearch = false } = {}) {
   }
   if (dom.resultsTitle) dom.resultsTitle.textContent = DATASET_LABEL[dataset];
   dom.addRecord.textContent = dataset === "clients" ? "Add client" : "Add vendor";
-  dom.addRecord.hidden = !partyEditor;
+  dom.addRecord.hidden = !partyEditor && dataset !== "vendors";
+  dom.addRecord.disabled = !partyEditor;
+  if (dataset === "vendors" && !partyEditor) {
+    dom.addRecord.title = partySavesOn() ? "Waiting for vendor saves to load." : "Vendor saves are unavailable on this page.";
+  } else dom.addRecord.removeAttribute("title");
   for (const [buttons, key, value] of [[scopeButtons, "owner", query.owner], [groupButtons, "group", query.group]]) {
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset[key] === value));
   }
@@ -484,6 +536,7 @@ function renderTabs() {
       tab("Active", { "data-tab-status": "active_deal" }, !query.tab && query.status === "active_deal"),
       tab("Past", { "data-tab-status": "past_client" }, !query.tab && query.status === "past_client"),
       tab("Closing anniversaries", { "data-tab-anniversaries": "" }, query.tab === "anniversaries"),
+      tab("Renewals", { "data-tab-renewals": "" }, query.tab === "renewals"),
     ]
     : [
       tab("Categories", { "data-tab-categories": "" }, !meetings),
@@ -693,7 +746,8 @@ async function launchVendorEmail() {
     const result = response.ok && vendorOutreachSession.safeParse(body).data;
     if (!result || result.record.ref.id !== action.vendorId || !result.conversation_id)
       throw new Error("Vendor outreach unavailable");
-    location.assign(outreachHref(result.conversation_id));
+    setPanelStatus("");
+    openDoc(outreachHref(result.conversation_id), { label: result.record.label });
   } catch {
     if (current()) setPanelStatus("Couldn’t open Ask Doc. Try again.");
   } finally {
@@ -706,10 +760,13 @@ async function launchVendorEmail() {
 }
 
 function vendorContactsHtml(record) {
-  const contacts = (record.people || []).map(({ company, contact, office }) => el("li", null,
+  const vendorName = withoutRecordCodes(record.name);
+  const contacts = (record.people || []).map(({ company, contact, office }) => {
+    const companyName = company ? withoutRecordCodes(company.name) : "";
+    return el("li", null,
       el("h4", null, withoutRecordCodes(contact.name)),
       "\n      ",
-      company ? el("p", { "class": "note-summary" }, withoutRecordCodes(company.name)) : '',
+      companyName && companyName !== vendorName ? el("p", { "class": "note-summary" }, companyName) : '',
       "\n      ",
       el("dl", null,
         "\n        ",
@@ -730,7 +787,8 @@ function vendorContactsHtml(record) {
         office.expires_on ? ` · Expires ${office.expires_on}` : '',
       ) : '',
       "\n    ",
-    ));
+    );
+  });
   if (!contacts.length) return "";
   return el("section", { "class": "record-section vendor-contacts-section", "aria-label": "Vendor contacts" },
     el("h3", null, "Contacts & offices"),
@@ -738,45 +796,50 @@ function vendorContactsHtml(record) {
   );
 }
 
+function activityTime(at) {
+  return el("time", { datetime: at, title: formatMoment(at) }, recentDay(at));
+}
+
 function vendorEmailThreadHtml(thread) {
-  const messages = thread?.filter(message => message.paragraphs.length || message.earlier.length).map(message => el("article", null,
-    el("p", null, "From ", message.sender, " · ", el("time", { "datetime": message.occurredAt }, message.sent)),
-    "\n      ",
-    message.paragraphs.map(text => el("p", { "class": "entry-detail" }, text)),
-    "\n      ",
-    message.earlier.length ? el("details", { "class": "record-details" },
+  const messages = thread?.messages.filter(message => message.body || message.folded?.trim()).map(message => el("article", null,
+    el("p", null, "From ", message.sender || "an unknown sender", " · ", el("time", { datetime: message.occurredAt }, formatMoment(message.occurredAt))),
+    message.body ? el("p", { "class": "entry-detail" }, message.body) : '',
+    message.folded?.trim() ? el("details", { "class": "record-details" },
       el("summary", null, "Earlier text"),
-      el("p", { "class": "entry-detail" }, message.earlier.join('\n\n')),
+      el("p", { "class": "entry-detail" }, message.folded.trim()),
     ) : '',
-    "\n    ",
   ));
   const fallback = thread === undefined ? "Loading the conversation…" : thread === null
     ? "This email couldn't be loaded." : "This email's text isn't in your mailbox.";
-  return messages?.length ? messages : el("p", { "role": "status" }, fallback);
-}
-
-function linkedVendorEmailHtml(email, entry, thread) {
-  const title = vendorNote(entry?.summary) || "Filed email";
-  return el("li", { "data-vendor-entry": email },
-    el("details", { "class": "record-details", "data-details-key": `entry-${email}` },
-      el("summary", null, title),
-      el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(thread)),
-    ),
-  );
+  return messages?.length ? [thread.subject ? el("p", null, thread.subject) : "", messages] : el("p", { "role": "status" }, fallback);
 }
 
 function conversationsHtml(record) {
   const entries = record.relationship?.recent_entries || [];
   const email = view.filedEmail;
-  const linked = email ? linkedVendorEmailHtml(email, entries.find(entry => entry.id === email), view.record.emailThread) : '';
-  const recent = entries.filter(entry => entry.id !== email).sort((a,b) => compareInstants(a.when,b.when)).map(entry => el("li", { "data-vendor-entry": entry.id },
-      vendorNote(entry.summary) ? el("p", { "class": "note-summary" }, shortNote(vendorNote(entry.summary))) : '',
-      entry.when ? el("time", null, formatMoment(entry.when)) : '',
-      vendorNote(entry.detail) ? el("details", { "class": "record-details", "data-details-key": `entry-${entry.id}` },
+  const filed = entries.find(entry => entry.id === email);
+  const linked = email ? el("li", { "data-vendor-entry": email },
+    el("details", { "class": "record-details", "data-details-key": `entry-${email}` },
+      el("summary", null, filed ? vendorActivity(record, vendorNote(filed.summary)) : "Filed email",
+        filed?.when ? [" ", activityTime(filed.when)] : ""),
+      el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(view.record.emailThread)),
+    ),
+  ) : "";
+  const recent = entries.filter(entry => entry.id !== email).sort((a,b) => compareInstants(a.when,b.when)).map(entry => {
+    const mail = isEmailActivity(entry.kind);
+    const note = vendorNote(entry.summary);
+    const detail = mail ? entry.detail : vendorNote(entry.detail);
+    return el("li", { "data-vendor-entry": entry.id },
+      note ? el("p", { "class": "note-summary" }, shortNote(mail ? vendorActivity(record, note) : note)) : '',
+      entry.when ? activityTime(entry.when) : '',
+      detail ? el("details", { "class": "record-details", "data-details-key": `entry-${entry.id}` },
         el("summary", null, "Details"),
-        el("p", { "class": "entry-detail" }, vendorNote(entry.detail)),
+        mail ? el("p", null, entry.summary) : "",
+        mail && entry.when ? el("time", { datetime: entry.when }, formatMoment(entry.when)) : "",
+        el("p", { "class": "entry-detail" }, detail),
       ) : '',
-    ));
+    );
+  });
   return linked || recent.length ? el("section", { "class": "record-section record-conversations" }, el("h3", null, "Conversations"), el("ol", { "class": "network-list" }, linked, recent)) : '';
 }
 
@@ -804,9 +867,10 @@ function partnershipHtml(record) {
     ['Deals referred', stats.deals_referred],
     ['Deals worked', stats.deals_worked],
     [stats.win_rate == null ? 'Win rate' : `Win rate · ${stats.won} won / ${stats.won + stats.lost} resolved`, stats.win_rate == null ? null : winRate(stats)],
-    ['Last contacted', stats.last_contacted_at && formatMoment(stats.last_contacted_at)],
+    ['Last contacted', stats.last_contacted_at && activityTime(stats.last_contacted_at)],
   ].filter(([, value]) => value != null && value !== 0);
-  const contactNote = shortNote(vendorNote(stats.last_contact_note));
+  const note = vendorNote(stats.last_contact_note);
+  const contactNote = note && shortNote(vendorActivity(record, note));
   return [metrics.length || contactNote ? el("section", { "class": "record-section relationship-section", "aria-labelledby": "partnershipTitle" },
     el("h3", { "id": "partnershipTitle" }, "Partnership"),
     "\n    ",
@@ -1057,18 +1121,19 @@ async function readPlaceCounts(key) {
   const previous = view.tiles.key === key ? view.tiles.payload : null;
   Object.assign(view.tiles, { key, status: "loading", payload: previous });
   let payload = null;
+  let bodies;
   try {
     const responses = await Promise.all(tilesRequestUrls({ dataset, owner: query.owner }).map((url) =>
       fetchRead(url, { headers: { accept: "application/json" }, cache: "no-store" })));
     if (responses.some((response) => response.status === 401)) return expireNow();
-    const bodies = responses.every((response) => response.ok) ? await Promise.all(responses.map((response) => response.json())) : null;
+    bodies = responses.every((response) => response.ok) ? await Promise.all(responses.map((response) => response.json())) : null;
     payload = bodies && tilesFrom(dataset, ...bodies);
-    // An empty practice tile still answers as a list; the counts' own read is the one it answers with.
-    if (payload && dataset === "clients") view.tiles.base = bodies[0];
   } catch {
     payload = null;
   }
   if (sequence !== view.tiles.sequence) return;
+  // Keep recent rows and the empty practice list on the same owner scope as the counts.
+  if (payload && dataset === "clients") view.tiles.base = bodies[0];
   Object.assign(view.tiles, { status: payload ? "ready" : "error", payload: payload ?? previous, ...(payload && { at: new Date().toISOString() }) });
   if (dataset !== view.dataset) return;
   // The new and edit forms list the categories; a vendor tab may open before the list that usually carries them.
@@ -1138,19 +1203,43 @@ async function loadMore() {
 }
 
 
+let unmountRenewals;
+async function showRenewals() {
+  try {
+    const { mountClientRenewals } = await import("./ui-client-anniversaries.generated.js");
+    if (!dom.renewals.hidden && !unmountRenewals && !view.signedOut) unmountRenewals = mountClientRenewals(dom.renewals, sessionFetch);
+  } catch (error) {
+    reportDirectoryFailure("open renewals", error);
+    dom.renewals.textContent = "Couldn’t load renewals. Reload Clients to try again.";
+  }
+}
+
 function renderList() {
   const { dataset, list, query } = view;
   renderVendorTerritories();
   const anniversaries = query.tab === "anniversaries" && !view.signedOut;
+  const enteringAnniversaries = anniversaries && dom.anniversaries.hidden;
+  const renewals = query.tab === "renewals" && !view.signedOut;
   const tiles = showsTiles(query) && !view.signedOut;
-  document.body.dataset.directoryTab = anniversaries ? "anniversaries" : tiles ? "tiles" : "list";
-  dom.listRegion.hidden = anniversaries || tiles;
+  document.body.dataset.directoryTab = anniversaries || renewals ? query.tab : tiles ? "tiles" : "list";
+  dom.listRegion.hidden = anniversaries || renewals || tiles;
+  dom.renewals.hidden = !renewals;
   dom.anniversaries.hidden = !anniversaries;
   dom.vendorTiles.hidden = !tiles;
+  if (renewals) {
+    renderScope();
+    dom.summary.textContent = "";
+    dom.observedAt.textContent = "";
+    renderNotices([]);
+    return void showRenewals();
+  }
+  unmountRenewals?.();
+  unmountRenewals = null;
   if (anniversaries) {
+    renderScope();
     dom.summary.textContent = "";
     renderNotices([]);
-    return void mountAnniversaries();
+    return void mountAnniversaries(enteringAnniversaries);
   }
   if (tiles) return renderTiles();
   const phase = listPhase({ status: list.status, payload: list.payload, query, dataset, signedOut: view.signedOut, now: Date.now });
@@ -1216,7 +1305,7 @@ const clientStagePlurals = { open_deal: "Open deals", past_client: "Past clients
 const CLIENT_STAGE_MARKS = {
   open_deal: () => svg("circle", { cx: 6, cy: 6, r: 5.4, fill: "currentColor" }),
   past_client: () => svg("rect", { x: 1.2, y: 1.2, width: 9.6, height: 9.6, rx: 1.6, fill: "currentColor" }),
-  no_deal_yet: () => svg("circle", { cx: 6, cy: 6, r: 4.7, fill: "none", stroke: "currentColor", "stroke-width": 1.4, "stroke-dasharray": "2.2 2.2" }),
+  no_deal_yet: () => svg("circle", { cx: 6, cy: 6, r: 4.7, fill: "currentColor", "fill-opacity": 0.18, stroke: "currentColor", "stroke-width": 1.6, "stroke-dasharray": "2.2 2.2" }),
 };
 const clientStageShape = key => svg("svg", { "class": "rel-shape", "viewBox": "0 0 12 12", "aria-hidden": "true" }, CLIENT_STAGE_MARKS[key]());
 
@@ -1226,13 +1315,36 @@ function tileMixHtml(tile) {
   const counts = vendors ? tile.relationship : tile.mix;
   const parts = (vendors ? stageOrder : clientStages).filter((key) => counts[key] > 0);
   const kind = vendors ? "data-relationship" : "data-client-stage";
+  const strip = el("span", { "class": "vendor-tile-strip", "aria-hidden": "true" },
+    parts.map((key) => el("span", { [kind]: key, "data-share": counts[key] })));
+  if (vendors) {
+    const { pipeline, held } = vendorTileMix(tile.relationship);
+    const entry = ({ key, n }) => el("li", { "data-relationship": key, "data-empty": n === 0 ? "" : null },
+      relationshipShape(key), el("span", { "class": "vendor-tile-n" }, n), " ", RELATIONSHIP_WORDS[key]);
+    return [
+      strip,
+      el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, tile.count > 0 ? pipeline.map(entry) : []),
+      held.length ? el("ul", { "class": "vendor-tile-held", "aria-label": "Not rated, parked or avoided" }, held.map(entry)) : null,
+    ];
+  }
   return [
-    el("span", { "class": "vendor-tile-strip", "aria-hidden": "true" },
-      parts.map((key) => el("span", { [kind]: key, "data-share": counts[key] }))),
+    strip,
     el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, parts.map((key) =>
-      el("li", { [kind]: key }, vendors ? relationshipShape(key) : clientStageShape(key), el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
-        vendors ? RELATIONSHIP_WORDS[key] : (counts[key] === 1 ? CLIENT_STAGE_WORDS : clientStagePlurals)[key]))),
+      el("li", { [kind]: key }, clientStageShape(key), el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
+        (counts[key] === 1 ? CLIENT_STAGE_WORDS : clientStagePlurals)[key]))),
   ];
+}
+
+function recentClients(rows) {
+  return el("section", { class: "recent-clients", "aria-labelledby": "recentClientsTitle" },
+    el("h2", { id: "recentClientsTitle" }, "Recently updated clients"),
+    rows.slice(0, 8).map(row => {
+      const category = CLIENT_TILE_LABEL[clientTile(row)] ?? row.vertical;
+      const location = [row.city, row.state].filter(Boolean).join(", ");
+      return el("a", { href: viewHref(view.query, row.id) },
+        el("span", { class: "row-name" }, row.name),
+        el("span", null, [category, location, row.recorded_status_label].filter(Boolean).join(" · ")));
+    }));
 }
 
 function renderTiles() {
@@ -1261,12 +1373,21 @@ function renderTiles() {
   dom.summary.textContent = `${all} ${(all === 1 ? DATASET_SINGULAR : DATASET_LABEL)[view.dataset].toLowerCase()}`;
   dom.observedAt.textContent = view.tiles.at ? updatedLabel(view.tiles.at, BUSINESS_TIME_ZONE) : "";
   const focused = document.activeElement?.closest?.("#vendorTiles [data-tile]")?.dataset.tile;
-  const content = fragment(el("ul", { "class": "vendor-tile-grid" }, tiles.map((tile) =>
+  const tileItem = (tile) =>
     el("li", null, el("a", { "class": "vendor-tile", "href": viewHref({ ...tilesPlace(), ...tile.place }), "data-tile": tile.key },
       el("span", { "class": "vendor-tile-head" },
         el("h2", { "class": "vendor-tile-name" }, tile.label),
         el("span", { "class": "vendor-tile-count" }, tile.count)),
-      tileMixHtml(tile))))));
+      tileMixHtml(tile)));
+  const { populated, empty } = vendors ? { populated: tiles, empty: [] } : splitClientTiles(tiles);
+  const content = fragment(el("ul", { "class": "vendor-tile-grid" }, populated.map(tileItem)));
+  if (empty.length) {
+    content.append(el("ul", { "class": "client-tiles-empty", "aria-label": "Empty categories" }, empty.map(tileItem)));
+  }
+  if (!vendors && view.tiles.base.rows.length) content.append(recentClients(view.tiles.base.rows));
+  if (vendors && vendorsInSeveralCategories(summary)) {
+    content.append(el("p", { "class": "vendor-tiles-note" }, "Some vendors are in more than one category."));
+  }
   if (sameChildren(dom.vendorTiles, content)) return;
   dom.vendorTiles.replaceChildren(content);
   for (const share of dom.vendorTiles.querySelectorAll("[data-share]")) share.style.setProperty("--share", share.dataset.share);
@@ -1317,6 +1438,17 @@ function clientScopeCount() {
   return payload ? el("span", { "class": "v2-count" }, payload.total) : "";
 }
 
+/** Keep the stage chip bar's scroll position across DOM replacement and reveal the active chip when selection changes. */
+function syncStageChipScroll(bar, unchanged, prevScroll, focus) {
+  if (!bar || unchanged) return;
+  bar.scrollLeft = prevScroll;
+  const focusTarget = focus ? dom.vendorScope.querySelector(focus) : null;
+  const activeChip = focusTarget?.closest(".stage-chips") === bar
+    ? focusTarget
+    : bar.querySelector('.stage-chip[aria-pressed="true"]');
+  if (activeChip) revealHorizontalChild(bar, activeChip, 8);
+}
+
 /** The open list's scope: back to the tiles, its name and count, and a vendor list's stage chips once every vendor in it is read. */
 function renderScope() {
   const vendors = view.dataset === "vendors";
@@ -1327,25 +1459,29 @@ function renderScope() {
   const chosen = chosenRelationships(view.query);
   const shown = rows && rows.filter((row) => !chosen.length || chosen.includes(vendorRelationship(row).key)).length;
   const focus = scopeFocus();
+  const count = vendors ? (rows ? el("span", { "class": "v2-count" }, shown) : "") : clientScopeCount();
   const content = fragment([
     el("div", { "class": "vendor-scope-head" },
       el("a", { "class": "v2-btn v2-btn--quiet vendor-scope-back", "href": viewHref(tilesPlace()), "data-tiles-back": "" }, icon("left"), "Categories"),
-      el("h2", { "class": "vendor-scope-title", "id": "vendorScopeTitle", "tabindex": "-1" }, scopeTitle(view.query),
-        vendors ? (rows ? el("span", { "class": "v2-count" }, shown) : "") : clientScopeCount())),
+      el("h2", { "class": "vendor-scope-title", "id": "vendorScopeTitle", "tabindex": "-1" }, scopeTitle(view.query), count)),
     rows ? stageChipsHtml(rows, chosen) : "",
   ]);
-  if (sameChildren(dom.vendorScope, content)) return;
-  dom.vendorScope.replaceChildren(content);
-  if (focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
+  const prevScroll = dom.vendorScope.querySelector(".stage-chips")?.scrollLeft ?? 0;
+  const unchanged = sameChildren(dom.vendorScope, content);
+  if (!unchanged) dom.vendorScope.replaceChildren(content);
+  syncStageChipScroll(dom.vendorScope.querySelector(".stage-chips"), unchanged, prevScroll, focus);
+  if (!unchanged && focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
 }
 
-// Closing anniversaries is its own read and table, mounted once into its tab. The footer says when its rows last
+// Closing anniversaries is its own read and table, mounted once into its tab and read again on each return, so a
+// hold or finished check-in since the last visit takes its drafts away. The footer says when its rows last
 // settled, since the shared list read that usually stamps it never runs here.
 let anniversariesMounted = false;
+let anniversariesPanel = null;
 let anniversariesFreshness = "Checking…";
-function mountAnniversaries() {
+function mountAnniversaries(entering) {
   dom.observedAt.textContent = anniversariesFreshness;
-  if (anniversariesMounted) return;
+  if (anniversariesMounted) return void (entering && anniversariesPanel?.refresh());
   anniversariesMounted = true;
   let reading = true;
   new MutationObserver(() => {
@@ -1356,7 +1492,7 @@ function mountAnniversaries() {
     anniversariesFreshness = dom.anniversaries.querySelector('[role="alert"]') ? "" : updatedLabel(new Date().toISOString(), BUSINESS_TIME_ZONE);
     if (document.body.dataset.directoryTab === "anniversaries") dom.observedAt.textContent = anniversariesFreshness;
   }).observe(dom.anniversaries, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-busy"] });
-  import("./ui-client-anniversaries.generated.js").then(({ mountClientAnniversaries }) => mountClientAnniversaries(dom.anniversaries),
+  import("./ui-client-anniversaries.generated.js").then(({ mountClientAnniversaries }) => { anniversariesPanel = mountClientAnniversaries(dom.anniversaries); },
     (error) => { anniversariesMounted = false; reportDirectoryFailure("open closing anniversaries", error); });
 }
 
@@ -1631,6 +1767,7 @@ function renderRecordPanel() {
   const { record, dataset } = view;
   if (!view.signedOut) capturePanelState();
   if (!view.recordId) {
+    prefetchedClientDeals = null;
     disposeSinceLastVisit();
     clearCardSection();
     closePanelMenu();
@@ -1769,39 +1906,34 @@ function renderRecordPanel() {
 
 const paneButton = (label, attrs = {}) => el("button", { "type": "button", "class": "v2-btn v2-btn--secondary", ...attrs }, label);
 
-const docHref = (question) =>
-  `/doc-chats${new URLSearchParams(location.search).get("mode") === "live" ? "?mode=live" : ""}#${new URLSearchParams({ question })}`;
+/** Client questions carry a party ID. Vendor links start outreach, so a general question names the vendor in the editable text. */
+function docHref(question, record) {
+  const params = new URLSearchParams();
+  if (view.dataset === "clients") params.set("client", record.party_id ?? record.id);
+  if (new URLSearchParams(location.search).get("mode") === "live") params.set("mode", "live");
+  return `/doc-chats${params.size ? `?${params}` : ""}#${new URLSearchParams({ question })}`;
+}
 
-/** A vendor's Ask Doc sits under its details with a question already typed; Doc opens with it, ready to send. */
-function vendorAskDocHtml(name) {
-  return el("form", { "class": "vendor-ask-doc", "data-ask-doc": "", "aria-labelledby": "vendorAskDocTitle" },
-    el("h3", { "id": "vendorAskDocTitle" }, "Ask Doc"),
-    el("label", { "class": "visually-hidden", "for": "vendorAskDocQuestion" }, `Question for Doc about ${name}`),
-    el("textarea", { "class": "v2-field", "id": "vendorAskDocQuestion", "name": "question", "rows": "3", "maxlength": "2000", "required": "" },
-      `Catch me up on ${name}: recent deals, notes and outreach.`),
+function recordAskDoc(name) {
+  const prompt = view.dataset === "clients"
+    ? `What did we last promise ${name}? Check recent emails and notes.`
+    : `Catch me up on ${name}: recent deals, notes and outreach.`;
+  return el("form", { "class": "record-ask-doc", "data-ask-doc": "", "aria-labelledby": "recordAskDocTitle" },
+    el("h3", { "id": "recordAskDocTitle" }, "Ask Doc"),
+    el("label", { "class": "visually-hidden", "for": "recordAskDocQuestion" }, `Question for Doc about ${name}`),
+    el("textarea", { "class": "v2-field", "id": "recordAskDocQuestion", "name": "question", "rows": "3", "maxlength": "2000", "required": "" }, prompt),
     el("button", { "type": "submit", "class": "v2-btn v2-btn--primary" }, "Ask Doc"));
 }
 
-/**
- * The band's Open goes to the record's full page, Doc asks about it, and the
- * action bar reaches its email and its note form. An action this record cannot
- * take yet stays in place, disabled, so the bar never shifts between records.
- */
+/** Keep details, Doc and the same record actions together on the pane, page and phone sheet. */
 function paintPaneChrome(record) {
   dom.panelOpen.href = viewHref(view.query, view.recordId, { recordView: "page" });
   dom.panelOpen.hidden = view.recordView === "page";
-  // A vendor asks Doc under its details; a client's Doc tab shows only its own part of the body, and no action bar.
-  const vendor = view.dataset === "vendors";
-  dom.panelTabs.hidden = vendor;
-  dom.panel.dataset.recordTab = vendor ? "details" : dom.panelTabs.querySelector('[aria-pressed="true"]').dataset.recordTab;
   const name = record ? withoutRecordCodes(record.name) : "";
   // A question being typed survives the record's redraws.
-  const docKey = record ? `${view.dataset}:${record.id}:${name}` : "";
+  const docKey = record ? `${view.dataset}:${record.party_id ?? record.id}:${name}` : "";
   if (dom.panelDoc.dataset.docKey !== docKey) {
-    dom.panelDoc.replaceChildren(fragment(!record ? [] : vendor ? vendorAskDocHtml(name) : [
-      el("p", null, `Ask Doc about ${name}.`),
-      el("a", { "class": "v2-btn v2-btn--secondary", "href": docHref(`About ${name}: `) }, "Open Doc"),
-    ]));
+    dom.panelDoc.replaceChildren(fragment(record ? recordAskDoc(name) : []));
     dom.panelDoc.dataset.docKey = docKey;
   }
   const outreach = record && dom.panelBody.querySelector("[data-launch-vendor-email]");
@@ -1816,12 +1948,6 @@ function paintPaneChrome(record) {
   ];
   const content = fragment(actions);
   if (!sameChildren(dom.panelFooter, content)) dom.panelFooter.replaceChildren(content);
-}
-
-function showRecordTab(tab) {
-  for (const button of dom.panelTabs.querySelectorAll("[data-record-tab]")) button.setAttribute("aria-pressed", String(button.dataset.recordTab === tab));
-  paintPaneChrome(view.record.status === "ready" ? view.record.payload?.record : null);
-  dom.panelScroll.scrollTop = 0;
 }
 
 // Log a call and Add note open the record's own note form, a call starting its line for the partner.
@@ -1842,7 +1968,10 @@ function clientActivityList(rows) {
     const disclosure = row.email
       ? el("details", { "data-details-key": `email-${row.when ?? ""}-${index}` },
           el("summary", null, link ? "Read email" : text),
-          el("p", { class: "entry-detail" }, row.email))
+          row.email.subject ? el("p", null, row.email.subject) : "",
+          row.email.header ? el("p", null, row.email.header) : "",
+          row.when ? el("time", { datetime: row.when }, formatMoment(row.when)) : "",
+          el("p", { class: "entry-detail" }, row.email.body))
       : null;
     const where = [row.stepOwner, row.filedOn].filter(Boolean).map(part => `· ${part}`).join(" ");
     const entry = [link || disclosure ? [link, disclosure] : text,
@@ -1850,7 +1979,7 @@ function clientActivityList(rows) {
     return el("li", { "class": "activity-row" },
         el("span", { "class": "activity-dot", "aria-hidden": "true" }),
         el("div", { "class": "activity-what" }, entry),
-        row.when ? el("time", { "class": "activity-when" }, formatMoment(row.when), row.actor ? ` · ${row.actor}` : "") : "",
+        row.when ? el("time", { "class": "activity-when", datetime: row.when, title: formatMoment(row.when) }, recentDay(row.when), row.actor ? ` · ${row.actor}` : "") : "",
       );
   }),
   );
@@ -1873,7 +2002,7 @@ function activityHtml(recordId) {
       state.rows.map((row) => el("li", { "class": "activity-row", "data-kind": row.kind },
           el("span", { "class": "activity-dot", "aria-hidden": "true" }),
           el("span", { "class": "activity-what" }, row.what, row.owed ? [" ", el("b", null, "· owed: ", row.owed)] : ""),
-          el("span", { "class": "activity-when" }, row.when ? formatMoment(row.when) : "an unknown time", row.actor ? ` · ${row.actor}` : ""),
+          el("span", { "class": "activity-when" }, row.when ? activityTime(row.when) : "an unknown time", row.actor ? ` · ${row.actor}` : ""),
         )),
     )
     : el("p", { "class": "record-note activity-note", "data-state": state.state },
@@ -1932,6 +2061,7 @@ async function loadActivity(id, record) {
  * generations — and repaints as signed out.
  */
 function expireNow() {
+  prefetchedClientDeals = null;
   reopenLastRecord?.clear();
   pageOriginHref = null;
   vendorSharedNote = null;
@@ -2105,7 +2235,7 @@ async function loadVendorEmail(id, email, sequence) {
   try {
     const response = await fetchRead(path, { headers: { accept: "application/json" }, cache: "no-store" });
     if (response.status === 401) return expireNow();
-    if (response.ok) thread = emailConversation(await response.json());
+    if (response.ok) thread = vendorEmailThread(await response.json());
   } catch (error) {
     if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
     reportDirectoryFailure("read vendor conversation", error);
@@ -2126,6 +2256,7 @@ async function loadRecord(id, { focusOnOpen = false, relationshipRuling = null }
   view.record.id = id;
   if (view.record.payload?.record?.id !== id) { view.record.status = "loading"; view.record.payload = null; }
   view.record.code = null;
+  if (view.dataset === "clients") prefetchClientDealsFor(id, sequence);
   renderRecordPanel();
   if (focusOnOpen) focusWithoutScrolling(dom.panelTitle);
   const settle = (status, code, payload = null) => {
@@ -2343,6 +2474,7 @@ function wireControls() {
     if (document.body.dataset.directoryView === "meetings") showDirectoryView("list");
     const base = { ...view.query, page: 1 };
     if ("tabStatus" in tab.dataset) return navigate(viewHref({ ...base, tab: "", status: tab.dataset.tabStatus }));
+    if ("tabRenewals" in tab.dataset) return navigate(viewHref({ ...base, tab: "renewals" }));
     if ("tabAnniversaries" in tab.dataset) return navigate(viewHref({ ...base, tab: "anniversaries" }));
     if ("tabCategories" in tab.dataset) navigate(viewHref(tilesPlace()));
   });
@@ -2499,14 +2631,14 @@ function wireControls() {
   });
 
   dom.panelClose?.addEventListener("click", () => closeRecord());
-  dom.panelTabs.addEventListener("click", (event) => {
-    const tab = event.target.closest("[data-record-tab]")?.dataset.recordTab;
-    if (tab) showRecordTab(tab);
-  });
   dom.panelDoc.addEventListener("submit", (event) => {
     event.preventDefault();
     const question = event.target.elements.question?.value.trim();
-    if (question) location.assign(docHref(question));
+    const record = view.record.payload?.record;
+    if (!question || !record || record.id !== view.recordId) return;
+    const label = withoutRecordCodes(record.name);
+    const text = view.dataset === "vendors" && !question.includes(label) ? `About "${label}": ${question}` : question;
+    openDoc(docHref(text, record), { label });
   });
   dom.panelFooter.addEventListener("click", (event) => {
     const note = event.target.closest("[data-pane-note]");

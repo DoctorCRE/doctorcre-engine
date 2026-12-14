@@ -276,7 +276,15 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       const titles = () => activity.locator(".activity-row:not([hidden]) .activity-title").allTextContents();
       const categories = ["Emails", "Notes", "Calls and meetings", "Files", "Changes"];
       const chips = activity.getByRole("group", { name: "Activity filter" });
-      assert.deepEqual(await chips.getByRole("button").allTextContents(), categories);
+      // Each filter names its kind and shows how many items it holds.
+      assert.deepEqual(
+        await chips
+          .getByRole("button")
+          .evaluateAll((nodes) =>
+            nodes.map((node) => [node.firstChild?.textContent, node.querySelector(".v2-count")?.textContent]),
+          ),
+        categories.map((name, index) => [name, ["2", "2", "2", "1", "3"][index]]),
+      );
       const fit = await chips.evaluate((bar, phone) => {
         const edge = bar.getBoundingClientRect();
         const clipped = [...bar.querySelectorAll(phone ? "button[aria-pressed='true']" : "button")]
@@ -298,6 +306,15 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       ] as const) {
         await chips.getByRole("button", { name: category, exact: true }).click();
         assert.deepEqual(await titles(), expected);
+        if (category === "Notes") {
+          const preview = activity.locator(".activity-row:not([hidden]) .activity-title").first();
+          const measure = await preview.evaluate((node) => ({
+            width: node.closest("button")?.getBoundingClientRect().width ?? Infinity,
+            clamp: getComputedStyle(node).webkitLineClamp,
+          }));
+          if (width >= 1024) assert.ok(measure.width <= 832, JSON.stringify(measure));
+          else assert.equal(measure.clamp, "2");
+        }
       }
       await chips.getByRole("button", { name: "Changes", exact: true }).click();
       assert.deepEqual((await titles()).slice(0, 2), [
@@ -356,9 +373,10 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         assert.ok(Math.abs(insets.right - insets.left) <= 1, JSON.stringify(insets));
         await chips.getByRole("button", { name: "Calls and meetings", exact: true }).click();
         const call = activity.getByRole("button", { name: /Called the landlord/ });
-        assert.match((await call.locator("time").textContent()) ?? "", /Nov 15.*9:00 AM/);
+        assert.equal(await call.locator("time").textContent(), "on Sunday");
         await call.click();
         await activity.locator("#activityPaneTitle:focus").waitFor();
+        assert.match((await activity.locator(".activity-pane time").textContent()) ?? "", /Nov 15.*9:00 AM/);
         assert.equal(
           await chips.getByRole("button", { name: "Notes", exact: true }).getAttribute("aria-pressed"),
           "true",
@@ -478,6 +496,8 @@ function opened() {
   const deal = many();
   return {
     ...deal,
+    properties: [{ id: "lot-1", name: "Example Clinic", address: "10 Example Way" }],
+    participants: [{ name: "Example Counsel", role: "attorney" }],
     correspondence: [
       ...deal.correspondence.map((entry) =>
         entry.kind === "meeting"
@@ -516,8 +536,8 @@ function opened() {
       {
         kind: "email",
         activity_id: "mail-2",
-        subject: "Example parking question",
-        sender_name: "Example Broker",
+        subject: "Re: Fwd: 10 Example Way - Example parking question",
+        sender_name: "Example Counsel",
         happened_at: "2026-11-14T21:00:00Z",
       },
     ],
@@ -608,7 +628,8 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
           body: Buffer.from(await reply.arrayBuffer()),
         });
       });
-      await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=mail-1`);
+      const tab = width === 1440 && theme === "light" ? "timeline" : "activity";
+      await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=${tab}&email=mail-1`);
       const activity = page.getByRole("tabpanel", { name: "Activity" }).locator(".deal-activity");
       const shot = async (name: string) => {
         await page.screenshot({ path: `${shots}/di-C2-${name}-${width}-${theme}.png`, animations: "disabled" });
@@ -648,7 +669,7 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       assert.ok(suggestionTop < firstMessageTop, "the suggestion sits above the conversation");
       assert.equal(
         await pane.getByRole("link", { name: "Reply" }).getAttribute("href"),
-        `/doc-chats?email=mail-1#${new URLSearchParams({ question: "Draft a reply to this email." })}`,
+        `/doc-chats?email=mail-1&workflow=email_reply#${new URLSearchParams({ question: "Draft a reply to this email." })}`,
       );
       assert.equal(await pane.getByRole("link", { name: "Ask Doc" }).getAttribute("href"), "/doc-chats?email=mail-1");
       assert.equal(await pane.getByText("On Mon, Nov 2, Rob Example wrote:").isVisible(), false);
@@ -657,9 +678,15 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       await pane.getByText("On Mon, Nov 2, Rob Example wrote:").waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       const reopenCollapsed = async () => {
-        await activity.getByRole("button", { name: /^Example parking question/ }).click();
-        const other = activity.getByRole("region", { name: "Example parking question" });
+        const row = activity.getByRole("button", { name: /^Example parking question.*Attorney on Saturday/ });
+        assert.equal(await row.locator("time").getAttribute("datetime"), "2026-11-14T21:00:00Z");
+        await row.click();
+        const other = activity.getByRole("region", { name: "Re: Fwd: 10 Example Way - Example parking question" });
         await other.getByText("Here is the plan.", { exact: true }).waitFor();
+        assert.match(
+          (await other.locator(".activity-pane-head + .activity-meta").textContent()) ?? "",
+          /Example Counsel · Nov 14.*3:00 PM/,
+        );
         assert.equal(
           await other.getByRole("button", { name: "Show the full emails" }).getAttribute("aria-expanded"),
           "false",
@@ -1439,7 +1466,8 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
     const small = () =>
       panel.evaluate((root) =>
         [...root.querySelectorAll("button, a, input, textarea, .chip")]
-          .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 44)
+          // Chromium can round a translated 44px target to 43.999992px.
+          .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 43.99)
           .map(
             (node) =>
               `${node.textContent?.trim() || node.getAttribute("aria-label")} ${node.getBoundingClientRect().height}`,

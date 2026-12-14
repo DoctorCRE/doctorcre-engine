@@ -1,4 +1,9 @@
 import { type RawBuilder, sql } from "kysely";
+import type { QuietFollowUp } from "../../shared/leads.ts";
+import { clipWords } from "../home-title.ts";
+import { emailTopic } from "../plain-activity.ts";
+
+const SUMMARY_LIMIT = 160;
 
 export const openPartySteps = (partyId?: RawBuilder<unknown>) =>
 	sql`select n.id, n.party_id, n.due_on from next_step n
@@ -21,12 +26,25 @@ const oneLine = (text: RawBuilder<unknown>) =>
 // An email without a summary shows its subject.
 export const lastContactSummary = (partyId: RawBuilder<unknown>) =>
 	sql`select a.kind as last_contact_kind,
-		left(coalesce(${oneLine(sql.ref("a.summary"))}, ${oneLine(sql.ref("e.subject"))}), 160) as last_contact_summary
+		left(coalesce(${oneLine(sql.ref("a.summary"))}, ${oneLine(sql.ref("e.subject"))}), ${SUMMARY_LIMIT * 2}) as last_contact_summary
 	from activity_about link join activity a on a.id = link.activity_id
 	left join email e on e.activity_id = a.id
 	where link.party_id = ${partyId} and a.kind in ('email', 'call', 'meeting')
 	order by a.happened_at desc, a.id desc
 	limit 1`;
+
+export function contactSummary(
+	row: Pick<
+		Required<QuietFollowUp>,
+		"last_contact_kind" | "last_contact_summary"
+	>,
+) {
+	const text =
+		row.last_contact_kind === "email"
+			? emailTopic(row.last_contact_summary, [])
+			: row.last_contact_summary;
+	return text ? clipWords(text, SUMMARY_LIMIT) : null;
+}
 
 export const chicagoDay = (at: RawBuilder<unknown>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;

@@ -8,10 +8,12 @@ import {
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
 import { Refusal, refuse } from "../answer.ts";
+import { contactHolds } from "../contact-holds.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, stampNextSave } from "../next-save.ts";
+import { clearedCandidate, isProspect } from "../prospect-eligibility.ts";
 import { SaveRefusal } from "../save.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import {
@@ -155,11 +157,23 @@ leadManagementJobs.get("/lead-radar/email-checks/pending", async (c) => {
 		order by coalesce(created.changed_at, e.changed_at) desc, created.id desc nulls last, e.id desc limit ${limit}
 	`
 			: sql<{ email: string }>`
-		select distinct btrim(${sourceEmail}) as email from candidate c
-		where c.status = 'unreviewed' and btrim(${sourceEmail}) like '%@%'
-			and btrim(${sourceEmail}) !~ '[[:space:]]'
-			and not exists (select from candidate_email_check e where e.email = btrim(${sourceEmail})
-				and e.status <> 'unverified')
+		with worked_addresses as (
+			-- Match the exact address selected by campaign enrollment (primary first, then address).
+			select distinct on (r.party_id) a.address::text as email
+			from party_role r join party_email a on a.party_id = r.party_id
+			where r.role = 'lead' and ${isProspect(sql.ref("r.party_id"))}
+			order by r.party_id, a.is_primary desc, a.address
+		), addresses as (
+			select btrim(${sourceEmail}) as email from candidate c where c.status = 'unreviewed' and ${clearedCandidate}
+			union
+			select email from worked_addresses
+		)
+		select a.email from addresses a
+		where a.email like '%@%' and a.email !~ '[[:space:]]'
+			and not exists (select from candidate_email_check ch where ch.email = a.email and ch.status <> 'unverified')
+			and not exists (select from (${contactHolds}) h where h.address = a.email)
+			and not exists (select from lead_sequence_enrollment e where e.recipient_email = a.email
+				and e.status in ('draft_batch', 'active'))
 		order by email limit ${limit}
 	`
 		).execute(tx),

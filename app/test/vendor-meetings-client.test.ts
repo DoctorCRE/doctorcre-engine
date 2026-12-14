@@ -55,3 +55,30 @@ test("researchReason names the Parked or Avoid relationship", () => {
   assert.equal(reason, "Vendor is marked Parked or Avoid");
   assert.equal(reason.includes("workable"), false);
 });
+
+test("a held vendor cannot supply a copyable request", () => {
+  const [row] = recordings.research.items;
+  assert.throws(() =>
+    parseMeetingPage(
+      {
+        ...recordings.research,
+        items: [
+          {
+            ...row,
+            plan: {
+              status: "hold",
+              draft: { subject: "Example request", body: "Can we meet?" },
+              suggested_time: null,
+              last_contact: null,
+              open_steps: [],
+              territories: [],
+              cadence: { default_days: 90 },
+              quiet_follow_up: false,
+            },
+          },
+        ],
+      },
+      5,
+    ),
+  );
+});

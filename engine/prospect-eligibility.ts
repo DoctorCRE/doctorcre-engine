@@ -1,0 +1,135 @@
+import { type RawBuilder, sql } from "kysely";
+import { contactHolds, heldParties, refusedPhone } from "./contact-holds.ts";
+
+const RECENT_CONTACT_DAYS = 30;
+
+export type ProspectBlock =
+	| "do_not_contact"
+	| "existing_client"
+	| "archived_lead"
+	| "recently_contacted"
+	| "existing_party"
+	| "shared_phone";
+
+const clientRelationship = (party: RawBuilder<unknown>) =>
+	sql`(exists (select from client where party_id = ${party})
+		or exists (select from deal_party dp join deal_state ds using (deal_id)
+			where dp.party_id = ${party} and dp.role in ('client', 'client_contact')
+				and (ds.cohort = 'closed_won' or (ds.cohort = 'open' and not ds.parked)))
+		or exists (select from party_role where party_id = ${party} and role = 'lead' and lead_client_id is not null))`;
+
+const archivedLead = (party: RawBuilder<unknown>) =>
+	sql`exists (select from party_role where party_id = ${party} and role = 'lead' and stage = 'archived')`;
+
+// An uncorrelated IN list is hashed once per query, not rescanned per row.
+export const held = (party: RawBuilder<unknown>) =>
+	sql`coalesce(${party} in (select party_id from (${heldParties}) h), false)`;
+
+export const isProspect = (party: RawBuilder<unknown>) =>
+	sql<boolean>`not ${clientRelationship(party)} and not ${archivedLead(party)} and not ${held(party)}`;
+
+// Outreach sends are not a partner's own contact.
+const recentPartnerContact = (party: RawBuilder<unknown>) =>
+	sql`exists (select from activity_about link join activity a on a.id = link.activity_id
+		where link.party_id = ${party} and a.kind in ('email', 'call', 'meeting')
+			and a.happened_at > now() - make_interval(days => ${RECENT_CONTACT_DAYS})
+			and a.changed_by_job is distinct from 'lead_outreach'
+			and (a.changed_by_user_id is not null or a.from_party_id in (select id from app_user)))`;
+
+// The same E.164 form as contactPhone, so a source phone finds a saved one.
+const e164 = (phone: RawBuilder<unknown>) =>
+	sql<string | null>`(select case when raw like '+%' then '+' || digits
+		when length(digits) = 10 then '+1' || digits
+		when length(digits) = 11 and digits like '1%' then '+' || digits end
+	from (select btrim(r) as raw, nullif(regexp_replace(r, '\\D', '', 'g'), '') as digits
+		from (values (${phone}::text)) v(r)) p)`;
+
+// Every character String.prototype.trim strips; btrim alone strips only spaces.
+const jsWhitespace =
+	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+export const trimmed = (value: RawBuilder<unknown>) =>
+	sql<string>`btrim(${value}, ${sql.lit(jsWhitespace)})`;
+
+// candidate_field, written out because the partner reader cannot execute it.
+export function candidateField(row: RawBuilder<unknown>, keys: string[]) {
+	const value = trimmed(sql`facts ->> key`);
+	return sql`(
+		select ${value}
+		from (values (1, ${row}), (2, ${row}->'pool'), (3, ${row}->'row')) source(priority, facts)
+		cross join unnest(${keys}::text[]) with ordinality alias(key, priority)
+		where jsonb_typeof(facts -> key) = 'string' and ${value} <> ''
+		order by source.priority, alias.priority limit 1
+	)`;
+}
+
+type Identity = Record<"email" | "phone" | "npi", RawBuilder<unknown>>;
+export const prospectPhoneFields = [
+	"phone",
+	"telephone",
+	"contact_phone",
+	"tenant_phone",
+];
+
+// The one recipient every outreach step reads, in classifyCandidate's order.
+export const candidateEmail = (row: RawBuilder<unknown>) =>
+	sql<
+		string | null
+	>`lower(${candidateField(row, ["email", "email_address", "address"])})`;
+
+export const candidateIdentity = (row: RawBuilder<unknown>): Identity => ({
+	email: candidateEmail(row),
+	phone: e164(candidateField(row, prospectPhoneFields)),
+	npi: candidateField(row, ["npi"]),
+});
+
+// A phone that names one person identifies them; a phone several people
+// share names none of them, so its holds and relationships stay theirs.
+const identityMatches = ({ email, phone, npi }: Identity) =>
+	sql`(select party_id, true as definite from party_email where address = ${email}::text limit 100)
+		union all (select id, true from party where npi = ${npi}::text limit 100)
+		union all select any_value(party_id), count(distinct party_id) = 1
+			from party_phone where number = ${phone}::text having count(*) > 0`;
+
+const clientAtAddress = (email: RawBuilder<unknown>) =>
+	sql`exists (select from party_email o where o.address = ${email}::text and ${clientRelationship(sql.ref("o.party_id"))})`;
+
+// A prospect with its own party is judged by that party, and by any client
+// sharing its address, since holds already follow the address. One without is
+// judged by whoever its email, phone or NPI already names; a phone that
+// names several people is a shared line someone has to review.
+export const prospectBlock = ({
+	party,
+	...identity
+}: { party: RawBuilder<unknown> } & Identity) => sql<ProspectBlock | null>`(
+	select case
+		when coalesce(${identity.email}::text in (select address from (${contactHolds}) h where address is not null), false)
+			then 'do_not_contact'
+		when ${party}::uuid is null and ${refusedPhone(identity.phone)}
+			then 'do_not_contact'
+		when ${party}::uuid is not null then case
+			when ${held(party)} then 'do_not_contact'
+			when ${clientRelationship(party)} or ${clientAtAddress(identity.email)} then 'existing_client'
+			when ${archivedLead(party)} then 'archived_lead'
+			when ${recentPartnerContact(party)} then 'recently_contacted' end
+		else (
+			select case
+				when bool_or(m.definite and ${held(sql.ref("m.party_id"))}) then 'do_not_contact'
+				when bool_or(m.definite) then 'existing_party'
+				when count(*) > 0 then 'shared_phone' end
+			from (${identityMatches(identity)}) m
+		)
+	end
+)`;
+
+export const candidateBlock = prospectBlock({
+	party: sql.ref("c.promoted_party_id"),
+	...candidateIdentity(sql.ref("c.source_row")),
+});
+
+export const clearedCandidate = sql<boolean>`${candidateBlock} is null`;
+
+// A shared inbox can be held through another party: offer the person without it.
+export const offeredContact = (contact: RawBuilder<unknown>) =>
+	sql`(select case when offered->>'email' in (select address from (${contactHolds}) h where address is not null)
+		then jsonb_set(offered, '{email}', 'null') else offered end
+	from (values (${contact}::jsonb)) v(offered))`;

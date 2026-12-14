@@ -20,6 +20,12 @@ The Engine runs Better Auth because its callback can bind reauthentication to th
 
 Consent starts on the matching App origin and uses its Google-backed partner session. Use environment-specific issuer and resource origins and separate auth stores. Revoking a connector grant ends the connector's access under that grant. The connector continues to observe the record and mailbox limits of the consenting partner. [Own Claude](own-claude.md), [OAuth storage](../schema/add-own-claude-oauth.sql)
 
+## Automated verification signs in read-only
+
+The verification service token can request a one-time sign-in link to Joe's view through the jobs door. The Engine accepts only the Access client ID named in `AGENT_VERIFY_ACCESS_CLIENT_ID` and refuses every link while that setting is empty. The link works once, within one minute, and opens a 30-minute read-only session on the App origin. That session reads every screen and API as Joe. It may sign itself out and can change nothing else, including reads that would otherwise settle Doc work, keep a visit receipt or start a social sign-in. Reauthentication and Claude consent treat it as signed out. Settings lists it as an automated verification sign-in that Joe can revoke. [Read-only sessions](../schema/add-agent-verify-session.sql)
+
+An Engine version from before read-only sessions would accept their cookies as full sign-ins. Before rolling back to one, stop issuing and redeeming links, then remove every active verification session with `delete from doctorcre_auth.session where read_only`. Applying the schema before the Engine release needs no drain, because no verification session exists yet.
+
 ## Rehearsal records on staging
 
 Use the [staging rehearsal setup](../schema/staging-sign-in-fixtures.sql) after provisioning or refreshing the staging database. Use the designated actor and a caller-generated run ID so cleanup addresses the exact synthetic fixtures. Clean up by that run ID even if the prepare response timed out. Verify the sign-in, page and record navigation, sign-out and the cleanup receipt. This rehearsal belongs on staging.

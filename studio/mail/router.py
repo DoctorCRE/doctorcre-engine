@@ -20,18 +20,34 @@ OFFER_AMOUNTS = {"rent_per_sf_yr": 99999999.99, "nnn_per_sf_yr": 99999999.99, "t
 OFFER_INTS = {"answers_round": 1, "term_months": 0, "commencement_days_after_delivery": 0}
 OFFER_DATES = ("expires_on", "commencement_on")
 EVIDENCE_FIELDS = {"evidence": {"type": "string"}, "confidence": {"type": "number", "minimum": .85, "maximum": 1}}
+QUOTE = {"type": "object", "required": ["quote"], "additionalProperties": False,
+         "properties": {"quote": {"type": "string"}}}
+OPTIONAL_QUOTE = {"anyOf": [QUOTE, {"type": "null"}]}
+RESPONSE_EVENTS = {"human": {"interested", "decline", "other"}, "automatic": {None}, "bounce": {None},
+                   "complaint": {None}, "opt_out": {None}, "unknown": {None}, "sent": {None}}
+RESPONSE = {"type": "object", "required": ["event", "intent", "proof"], "additionalProperties": False,
+            "properties": {"event": {"enum": sorted(RESPONSE_EVENTS)},
+                           "intent": {"enum": ["interested", "decline", "other", None]}, "proof": OPTIONAL_QUOTE}}
+DUTY = {"type": "object", "additionalProperties": False,
+        "required": ["act", "speaker", "obligor", "beneficiary", "polarity", "condition", "statement", "object",
+                     "date", "draft_intent"],
+        "properties": {"act": {"enum": ["request", "promise"]}, "speaker": {"enum": ["sender"]},
+                       "obligor": {"enum": ["sender", "to"]}, "beneficiary": {"enum": ["sender", "to"]},
+                       "polarity": {"enum": ["affirmed", "negated", "unclear"]},
+                       "condition": {"enum": ["unconditional", "conditional", "reported", "unclear"]},
+                       "statement": QUOTE, "object": QUOTE, "date": OPTIONAL_QUOTE,
+                       "draft_intent": {"enum": ["answer", "chase", None]}}}
 TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]"
                      r"(?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-SCHEMA = {"type": "object", "required": ["proposals"], "additionalProperties": False,
-          "properties": {"proposals": {"type": "array", "maxItems": 6, "items": {
+SCHEMA = {"type": "object", "required": ["response", "proposals"], "additionalProperties": False,
+          "properties": {"response": RESPONSE, "proposals": {"type": "array", "maxItems": 6, "items": {
               "type": "object", "required": ["kind", "evidence", "confidence"],
               "additionalProperties": False, "properties": {
                   "kind": {"enum": sorted(KINDS)}, "evidence": {"type": "string"},
                   "confidence": {"type": "number"}, "body": {"type": "string"},
-                  "deal_id": {"type": "string"}, "what": {"type": "string"},
-                  "due_on": {"type": "string"},
+                  "deal_id": {"type": "string"}, "what": {"type": "string"}, "duty": DUTY,
               },
           }}, "reconciliations": {"type": "array", "maxItems": 6, "items": {
               "type": "object", "required": ["next_step_id", "resolution", "evidence", "confidence"],
@@ -88,7 +104,8 @@ possible_new_deal only for a genuinely separate transaction. Suggest email_lead 
 concrete new business enquiry from an unknown external sender. Use what for its short
 factual summary. Suggest phase_move only for a reported tour, offer or lease milestone on
 the filed deal. Suggest next_step only for a concrete action the partner owes apart from
-replying. Use what for the action and due_on for its date. A reply the partner owes is a
+replying, or for the partner's follow-up when another person promised or was asked for
+something. Use what for the partner's action. A reply the partner owes is a
 reply_draft, with body containing a grounded draft for review. Avoid invented claims,
 commitments and responses to notifications. Keep evidence verbatim from the message body.
 Use the fewest possible words in next_step and email_lead what,
@@ -122,13 +139,27 @@ property tour itinerary. Use YYYY-MM-DD for planned_on, HH:MM in 24-hour time fo
 start times, exact property_id values from the deal's properties, stops in itinerary order,
 and brief notes if needed. Each offer or tour needs confidence of at least 0.85 and a verbatim
 quote from the subject or body that supports the extraction.
+Return response for the message's own author: human with intent interested, decline or
+other and proof quoted verbatim from the author's own words; automatic, bounce, complaint or
+opt_out with proof; unknown when unclear; sent when the mailbox partner wrote it.
+Give each next_step and reply_draft a duty for one statement the sender wrote in this message,
+never in quoted history. Set act to request or promise, speaker to sender, and obligor and
+beneficiary to sender or to. Quote statement verbatim and use it as evidence. Quote object and
+any stated date verbatim from inside the statement. Set draft_intent to answer for a question a
+reply alone answers, chase for the partner's follow-up on someone else's promise or request,
+otherwise null. Mark negated, conditional or reported statements as such.
 Return confidence from 0 to 1 and empty arrays when nothing applies."""
 
 CHICAGO = ZoneInfo("America/Chicago")
 
 
 def classify(binary, model, mail, deals, steps, today):
-    data = {**mail, "body": (mail.get("body") or "")[:12000]}
+    body = mail.get("body") or ""
+    source = authored_source(mail)
+    data = {**{k: v for k, v in mail.items() if k != "mail_source"}, "body": body[:MODEL_TEXT],
+            "authored": [[start, min(end, MODEL_TEXT)] for start, end in (source or {}).get("authored", [])
+                         if start < MODEL_TEXT] if source else None,
+            "truncated": len(body) > MODEL_TEXT}
     cmd = [str(binary), "-p", "--model", model, "--no-session-persistence", "--tools", "",
            "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
            "--exclude-dynamic-system-prompt-sections", "--output-format", "json",
@@ -145,9 +176,21 @@ def classify(binary, model, mail, deals, steps, today):
             or not isinstance(output.setdefault("todo_results", []), list)
             or not isinstance(output.setdefault("contact_updates", []), list)
             or not isinstance(output.setdefault("offers", []), list)
-            or not isinstance(output.setdefault("tour_plans", []), list)):
+            or not isinstance(output.setdefault("tour_plans", []), list)
+            or not valid_response(output.get("response"))):
         raise JobError("router_model_unavailable")
     return output
+
+
+def valid_response(response):
+    if not isinstance(response, dict) or set(response) != {"event", "intent", "proof"}:
+        return False
+    event, intent, proof = response["event"], response["intent"], response["proof"]
+    if not isinstance(event, str) or not (intent is None or isinstance(intent, str)):
+        return False
+    return (intent in RESPONSE_EVENTS.get(event, ())
+            and (proof is None if event in {"unknown", "sent"}
+                 else isinstance(proof, dict) and set(proof) == {"quote"} and isinstance(proof["quote"], str)))
 
 
 def people(mail):
@@ -206,13 +249,18 @@ def thread_predecessor(mail, open_deals):
     return prior
 
 
-CANCELED_MEETING = re.compile(r"^\s*cancell?ed\s*:\s*(\S.*?)\s*$", re.I)
-REPLY_ACTION = re.compile(r"^\s*(?:reply|respond)\b", re.I)
+MODEL_TEXT = 12000
 DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"))
 
 
 def contact(mail):
     return next((p for p in people(mail) if p.get("party_id") and not p.get("internal")), {})
+
+
+def sole_party(mail):
+    """The one outside party on the email, or None when there are several."""
+    parties = {p["party_id"] for p in people(mail) if p.get("party_id") and not p.get("internal")}
+    return next(iter(parties)) if len(parties) == 1 else None
 
 
 def contact_parties(mail):
@@ -227,17 +275,29 @@ def has_competing_open_deal(mail, open_deals, target_deal):
                for deal_id, deal in open_deals.items())
 
 
+def filing_review(mail):
+    return bool(mail.get("filing_review"))
+
+
+def new_engagement(mail):
+    return next((c for c in mail.get("filing_choices") or [] if c.get("kind") == "new_engagement"), None)
+
+
 def to_addresses(mail):
     return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "to"]
+
+
+def cc_addresses(mail):
+    return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "cc"]
 
 
 def home_refusals(config, mail, open_deals, open_steps, settled):
     to = to_addresses(mail)
     alone = to == [config.account]
     sender = (mail["sender"].get("address") or "").casefold()
-    copied = to and config.account not in to
+    copied = config.account not in to and (to or config.account in cc_addresses(mail))
     partner_led = mail["sender"].get("internal") and sender != config.account and not alone
-    if not mail.get("outgoing") and (copied or partner_led):
+    if mail.get("several_deals") or not mail.get("outgoing") and (copied or partner_led):
         return {"next_step", "reply_draft"}
     deal, parties = mail.get("deal_id"), contact_parties(mail)
     if deal:
@@ -284,15 +344,9 @@ def relevant_steps(mail, open_deals, open_steps):
             or s.get("party_id") in parties or step_name_matches_mail(s, open_deals, mail_text)]
 
 
-def settlements(mail, steps, open_steps, rows):
+def settlements(mail, steps, rows):
     subject, text = mail.get("subject") or "", mail.get("body") or ""
     chosen = {}
-    title = CANCELED_MEETING.match(subject)
-    meetings = [s for s in open_steps if title and (not mail.get("deal_id") or s.get("deal_id") == mail["deal_id"])
-                and (s.get("what") or "").casefold().endswith(": " + title[1].casefold())]
-    if len(meetings) == 1 and len(subject.strip()) >= 10:
-        chosen[meetings[0]["id"]] = {"resolution": "cancelled", "evidence": subject[:2000],
-                                     "reason": "The meeting was canceled."}
     known = {s["id"] for s in steps}
     for row in rows:
         step, resolution, evidence = row.get("next_step_id"), row.get("resolution"), row.get("evidence")
@@ -340,7 +394,8 @@ def is_result(endpoint):
 
 def old_plan(plan):
     """A pending result saved before its source fields existed would be refused, so classify the mail again."""
-    return any(is_result(endpoint) and "evidence" not in request for endpoint, request in plan)
+    return isinstance(plan, dict) and any(is_result(endpoint) and "evidence" not in request
+                                          for endpoint, request in plan.get("remaining", []))
 
 
 class VersionMismatch(JobError):
@@ -476,8 +531,8 @@ def offer_writes(mail, deal, open_deals, offers):
     context = open_deals.get(deal, {})
     properties = {p["property_id"] for p in context.get("properties", [])}
     participants = {(p["party_id"], p["role"]) for p in context.get("participants", [])}
-    existing = {(o["property_id"], o["from_party_id"], central_offer_day(o["offered_at"]))
-                for o in context.get("offers", [])}
+    # Only the Engine has the complete filed terms and current itinerary under lock.
+    provided = set()
     for item in offers[:2]:
         if not isinstance(item, dict):
             continue
@@ -485,15 +540,16 @@ def offer_writes(mail, deal, open_deals, offers):
         property_id, party, role = item.get("property_id"), item.get("from_party_id"), item.get("from_role")
         day = central_offer_day(item.get("offered_at", mail.get("happened_at")))
         if (not evidence or not day or not all(isinstance(value, str) for value in (property_id, party, role))
-                or property_id not in properties or (party, role) not in participants
-                or (property_id, party, day) in existing):
+                or property_id not in properties or (party, role) not in participants):
             continue
         terms = offer_terms(item)
         if terms is None:
             continue
         fields = {"property_id": property_id, "from_party_id": party, "from_role": role, **terms}
-        existing.add((property_id, party, day))
-        yield f"/jobs/deals/{deal}/auto-offers", extraction_request(mail, deal, "auto-offer", evidence, fields)
+        request = extraction_request(mail, deal, "auto-offer", evidence, fields)
+        if request["idempotency_key"] not in provided:
+            provided.add(request["idempotency_key"])
+            yield f"/jobs/deals/{deal}/auto-offers", request
 
 
 def valid_tour_time(item):
@@ -506,13 +562,12 @@ def tour_plan_writes(mail, deal, open_deals, tour_plans):
         return
     context = open_deals.get(deal, {})
     properties = {p["property_id"] for p in context.get("properties", [])}
-    existing = {p["planned_on"] for p in context.get("tour_plans", []) if not p.get("cancelled_at")}
     for item in tour_plans[:1]:
         if not isinstance(item, dict):
             continue
         evidence = extraction_quote(mail, item)
         planned_on, stops = item.get("planned_on"), item.get("stops")
-        if (not evidence or not calendar_date(planned_on) or planned_on in existing
+        if (not evidence or not calendar_date(planned_on)
                 or not valid_tour_time(item) or not isinstance(stops, list) or not 1 <= len(stops) <= 20):
             continue
         if not all(isinstance(stop, dict) and isinstance(stop.get("property_id"), str)
@@ -531,20 +586,143 @@ def tour_plan_writes(mail, deal, open_deals, tour_plans):
         yield f"/jobs/deals/{deal}/auto-tour-plans", extraction_request(mail, deal, "auto-tour-plan", evidence, fields)
 
 
-def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), inherited=False, recheck=False):
+def new_engagement_write(mail, event, sent, seen):
+    choice = new_engagement(mail)
+    passage = (choice or {}).get("passage")
+    if (not passage or sent or "possible_new_deal" in seen or mail.get("deal_id") or mail.get("several_deals")
+            or mail.get("lead_source") or passage not in f"{mail.get('subject') or ''}\n{mail.get('body') or ''}"):
+        return
+    digest = sha256(passage.encode()).hexdigest()
+    yield "/jobs/proposals", {"activity_id": event, "evidence": passage[:2000], "kind": "possible_new_deal",
+                              "idempotency_key": key("studio-mail-router", event, "new-engagement", digest)}
+
+
+def python_index(text, offset):
+    # The Engine counts UTF-16 units; a range that splits a character is no evidence.
+    units = 0
+    for index, char in enumerate(text):
+        if units == offset:
+            return index
+        units += 2 if ord(char) > 0xFFFF else 1
+    return len(text) if units == offset else None
+
+
+def utf16_offset(text, index):
+    return len(text[:index].encode("utf-16-le")) // 2
+
+
+def authored_source(mail):
+    source, body = mail.get("mail_source") or {}, mail.get("body") or ""
+    ranges = source.get("authored")
+    if not isinstance(source.get("revision"), str) or not isinstance(ranges, list):
+        return None
+    authored = []
+    for item in ranges:
+        start = python_index(body, item.get("start")) if isinstance(item, dict) else None
+        end = python_index(body, item.get("end")) if isinstance(item, dict) else None
+        if start is None or end is None or start >= end:
+            return None
+        authored.append((start, end))
+    return {"revision": source["revision"], "body": body, "authored": authored,
+            "truncated": len(body) > MODEL_TEXT}
+
+
+def quoted(value):
+    return value.get("quote") if isinstance(value, dict) else None
+
+
+def ground(source, quote, within=None):
+    """The one verbatim place of a quote in the authored text, or inside a statement."""
+    if not isinstance(quote, str) or not quote:
+        return None
+    body = source["body"]
+    found = []
+    for start, end in [within] if within else source["authored"]:
+        at = body.find(quote, start, end)
+        while at >= 0:
+            found.append(at)
+            at = body.find(quote, at + 1, end)
+    if len(found) != 1:
+        return None
+    start, end = found[0], found[0] + len(quote)
+    return (start, end), {"start": utf16_offset(body, start), "end": utf16_offset(body, end), "quote": quote}
+
+
+def mail_direction(config, mail):
+    to, sender = to_addresses(mail), (mail["sender"].get("address") or "").casefold()
+    if len(to) != 1:
+        return None
+    if mail.get("outgoing") and sender == config.account and to[0] != config.account:
+        return "sent"
+    if not mail.get("outgoing") and to == [config.account] and sender != config.account:
+        return "inbound"
+    return None
+
+
+def typed_response(source, response, direction):
+    """A sent message needs nothing more; inbound mail needs a grounded human author who did not decline."""
+    if not source or source["truncated"] or not isinstance(response, dict):
+        return None
+    if response.get("event") == "sent" or direction == "sent":
+        return {"event": "sent", "intent": None, "proof": None} if response.get("event") == direction else None
+    proof = ground(source, quoted(response.get("proof")))
+    if response.get("event") != "human" or response.get("intent") not in {"interested", "other"} or not proof:
+        return None
+    return {"event": "human", "intent": response["intent"], "proof": proof[1]}
+
+
+MAIL_EVENTS = {("inbound", "request"): "inbound_request", ("sent", "promise"): "sent_promise",
+               ("inbound", "promise"): "inbound_promise", ("sent", "request"): "sent_request"}
+CHASED = {"inbound_promise", "sent_request"}
+
+
+def typed_duty(source, duty, evidence, direction, kind):
+    """A request obligates To for the sender; a promise obligates the sender for To."""
+    if (not isinstance(duty, dict) or duty.get("speaker") != "sender" or duty.get("polarity") != "affirmed"
+            or duty.get("condition") != "unconditional" or duty.get("act") not in ("request", "promise")):
+        return None
+    act = duty["act"]
+    obligor, beneficiary = ("to", "sender") if act == "request" else ("sender", "to")
+    statement = ground(source, quoted(duty.get("statement")))
+    if (duty.get("obligor") != obligor or duty.get("beneficiary") != beneficiary or not statement
+            or statement[1]["quote"] != evidence or not 10 <= len(evidence) <= 2000):
+        return None
+    thing = ground(source, quoted(duty.get("object")), within=statement[0])
+    date = ground(source, quoted(duty.get("date")), within=statement[0])
+    event = MAIL_EVENTS[(direction, act)]
+    intent = "answer" if kind == "reply_draft" else "chase" if event in CHASED else None
+    if not thing or duty.get("draft_intent") != intent or kind == "reply_draft" and event != "inbound_request":
+        return None
+    return {"act": act, "speaker": "sender", "obligor": obligor, "beneficiary": beneficiary,
+            "polarity": "affirmed", "condition": "unconditional", "statement": statement[1],
+            "object": thing[1], "date": date and date[1], "draft_intent": intent}
+
+
+def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherited=False, recheck=False):
     event, text, sender = mail["activity_id"], mail.get("body") or "", mail["sender"]
     outgoing = mail.get("outgoing")
-    deal, party = mail.get("deal_id"), contact(mail).get("party_id")
+    deal, party = mail.get("deal_id"), sole_party(mail)
     result_deal = deal
+    # A party task waits for any filing this email may still get.
+    filing_planned = filing_review(mail)
     partner_sent = outgoing and (sender.get("address") or "").casefold() != config.account
+    source, direction = authored_source(mail), mail_direction(config, mail)
+    response = typed_response(source, output.get("response"), direction)
+    # Ungrounded inbound intent is unknown, so only a human reply or the partner's own Sent settles a step.
+    classified = output.get("response") if isinstance(output.get("response"), dict) else {}
+    grounded = ((outgoing and not partner_sent and classified.get("event") == "sent")
+                or not outgoing and (response or {}).get("event") == "human")
     steps = relevant_steps(mail, open_deals, open_steps)
-    settled = {} if partner_sent else settlements(mail, steps, open_steps, output.get("reconciliations", []))
+    settled = settlements(mail, steps, output.get("reconciliations", [])) if grounded else {}
+    statements = []
     for step, settlement in settled.items():
         yield f"/jobs/next-steps/{step}/reconcile", {
             "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
     # A kind Home refuses counts as already proposed.
     seen = home_refusals(config, mail, open_deals, open_steps, settled)
-    for item in output["proposals"]:
+    # A requested filing must settle before the Engine can select reply guidance.
+    for item in sorted(output["proposals"],
+                       key=lambda row: row.get("kind") not in ("file_to_deal", "possible_new_deal")):
         kind = item.get("kind")
         evidence, confidence = item.get("evidence"), item.get("confidence")
         filing_match = kind == "file_to_deal"
@@ -557,6 +735,14 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         elif evidence[:2000] not in text:
             continue
         common = {"activity_id": event, "evidence": evidence[:2000]}
+        typed = None
+        if kind in {"next_step", "reply_draft"}:
+            duty = response and direction and typed_duty(source, item.get("duty"), evidence, direction, kind)
+            span = duty and (duty["statement"]["start"], duty["statement"]["end"])
+            # One statement earns one review, however the excerpt was trimmed.
+            if not duty or any(span[0] < end and start < span[1] for start, end in statements):
+                continue
+            typed = {"revision": source["revision"], "truncated": False, "response": response, "duty": duty}
         if (partner_sent and kind != "file_to_deal"
                 or outgoing and kind not in {"next_step", "file_to_deal", "possible_new_deal"}
                 or recheck and (kind != "reply_draft" or outgoing)
@@ -569,7 +755,10 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
             subject = subject if subject.lower().startswith("re:") else ("Re: " + subject).rstrip()
             if not isinstance(body, str) or not body.strip() or len(body) > 20_000 or len(subject) > 998:
                 continue
-            endpoint, request = "/jobs/reply-drafts", {**common, "body": body, "subject": subject}
+            endpoint, request = "/jobs/reply-drafts", {
+                **common, "body": body, "subject": subject, "mail": typed,
+                "idempotency_key": key("studio-mail-router-v2", config.owner, event, kind, typed["revision"], ""),
+            }
         elif kind == "email_lead":
             address, summary = sender.get("address") or "", item.get("what")
             if (not ADDRESS.fullmatch(address) or sender.get("internal") or sender.get("party_id")
@@ -589,24 +778,28 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
                 request["conversation_id"] = mail["conversation_id"]
             request["idempotency_key"] = key("engine", f"{config.owner}|{config.account}", "email-lead", address, ref)
         elif kind == "next_step":
-            action, due = item.get("what"), item.get("due_on") or today.isoformat()
-            if not (deal or party) or not isinstance(action, str) or not action.strip() or REPLY_ACTION.match(action):
+            action = item.get("what")
+            target = result_deal or (not filing_planned and party)
+            if not target or not isinstance(action, str) or not action.strip() or len(action) > 500:
                 continue
-            try:
-                date.fromisoformat(due)
-            except (ValueError, TypeError):
-                continue
-            record = {"deal_id": deal} if deal else {"party_id": party}
-            request = {**common, **record, "kind": kind, "what": action[:500], "due_on": due}
+            record = {"deal_id": result_deal} if result_deal else {"party_id": party}
+            request = {**common, **record, "kind": kind, "what": action, "mail": typed,
+                       "idempotency_key": key("studio-mail-router-v2", config.owner, event, kind, typed["revision"],
+                                              target)}
         elif kind == "phase_move" and deal:
             request = {**common, "kind": kind, "deal_id": deal}
         elif (kind == "file_to_deal" and not deal and not mail.get("several_deals") and not mail.get("lead_source")
                 and item.get("deal_id") in open_deals and item["deal_id"] not in mail.get("suppressed_deal_ids", [])):
             target_deal = item["deal_id"]
             high_confidence = confidence >= .85
-            if high_confidence and not has_competing_open_deal(mail, open_deals, target_deal):
+            if (high_confidence and not filing_review(mail)
+                    and not has_competing_open_deal(mail, open_deals, target_deal)):
                 result_deal = target_deal
+                filing_planned = True
                 seen.add(kind)
+                # The task follows the filing, so the filed deal's refusals replace the party's.
+                seen.discard("next_step")
+                seen |= home_refusals(config, {**mail, "deal_id": result_deal}, open_deals, open_steps, settled)
                 yield f"/jobs/activities/{event}/about", {
                     "idempotency_key": key("studio-mail-router", event, kind, result_deal, config.owner),
                     "about": [{"deal_id": result_deal}]}
@@ -619,8 +812,13 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         else:
             continue
         seen.add(kind)
+        if typed:
+            statements.append(span)
+        if kind in ("file_to_deal", "possible_new_deal"):
+            filing_planned = True
         request.setdefault("idempotency_key", key("studio-mail-router", event, kind, request.get("deal_id", "")))
         yield endpoint, request
+    yield from new_engagement_write(mail, event, partner_sent or outgoing or recheck, seen)
     if not mail.get("several_deals"):
         yield from workflow_results(mail, result_deal, open_deals, output.get("todo_results", []))
     yield from contact_enrichments(mail, result_deal, open_deals, output.get("contact_updates", []),
@@ -633,10 +831,105 @@ def deal_links(about):
     return {link["deal_id"] for link in about if link.get("deal_id")}
 
 
+def routing_scope(config, mail, deals, target):
+    # Keep a fingerprint, not another mailbox copy. A filing can add an about
+    # link without changing the message, so check that link separately.
+    source = {k: mail.get(k) for k in ("activity_id", "mailbox_user", "message_id", "conversation_id",
+                                       "happened_at", "subject", "body", "outgoing", "sender", "recipients",
+                                       "lead_source")}
+    row = deals.get(target, {})
+    authority = {k: row.get(k) for k in ("deal_id", "owner_user_id", "owned_by_mailbox_user", "parked",
+                                         "phase", "client_party_id", "party_ids", "properties")}
+    authority["participants"] = [(p["party_id"], p.get("role")) for p in row.get("participants", [])]
+    scope = [config.owner, config.account, config.account_id, source, target, authority]
+    return sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+
+
+def step_bindings(steps):
+    return {f"/jobs/next-steps/{s['id']}/reconcile": sha256(json.dumps(s, sort_keys=True).encode()).hexdigest()
+            for s in steps}
+
+
+def pending_plan(config, mail, deals, filing, writes, now, bindings, thread_refused):
+    target = mail["deal_id"]
+    for endpoint, request in writes:
+        if endpoint == filing:
+            target = request["about"][0]["deal_id"]
+        elif request.get("kind") == "file_to_deal":
+            target = request["deal_id"]
+    requested = thread_refused or any(endpoint == filing or request.get("kind") == "file_to_deal"
+                                      for endpoint, request in writes)
+    return {"scope": routing_scope(config, mail, deals, target), "target": target,
+            "filed": mail["deal_id"], "filing_requested": requested, "remaining": writes, "started_at": now.timestamp(),
+            "steps": {path: bindings[path] for path, _ in writes if path in bindings}}
+
+
+def can_resume(plan, config, mail, deals, filing):
+    # Legacy lists have neither a mailbox binding nor a confirmed target.
+    if not isinstance(plan, dict) or not isinstance(plan.get("remaining"), list) or mail["several_deals"]:
+        return False
+    target = plan.get("target")
+    if target and (target not in deals or target in mail.get("suppressed_deal_ids", [])):
+        return False
+    if plan.get("scope") != routing_scope(config, mail, deals, target):
+        return False
+    if plan.get("filed") == mail["deal_id"]:
+        return True
+    # A lost receipt may already have filed the message. Only the exact
+    # requested link can satisfy an outstanding filing.
+    return (not plan.get("filed") and target == mail["deal_id"]
+            and any(path == filing for path, _ in plan["remaining"]))
+
+
+def still_applicable(path, request, config, mail, deals, steps, filing, plan, bindings):
+    deal = mail["deal_id"]
+    if "mail" in request and request["mail"]["revision"] != (mail.get("mail_source") or {}).get("revision"):
+        return False
+    if path == filing:
+        return (not deal and not filing_review(mail)
+                and not has_competing_open_deal(mail, deals, request["about"][0]["deal_id"]))
+    if path.startswith("/jobs/next-steps/"):
+        return path in bindings and plan.get("steps", {}).get(path) == bindings[path]
+    if request.get("kind") == "next_step":
+        return ("next_step" not in home_refusals(config, mail, deals, steps, {})
+                and (not request.get("party_id") or request["party_id"] == sole_party(mail)))
+    if "/workflow/todos/" in path:
+        return any(path == f"/jobs/deals/{deal}/workflow/todos/{t['todo_key']}/result"
+                   and not t.get("partner_edited") and not t.get("skipped")
+                   for t in deals.get(deal, {}).get("workflow_todos", []))
+    return True
+
+
+def remaining_writes(plan, save):
+    # Resume the generator only after a definitive response or a local skip.
+    # An exception leaves this request and its original key at the front.
+    while plan["remaining"]:
+        yield plan["remaining"][0]
+        path, _ = plan["remaining"].pop(0)
+        plan["steps"].pop(path, None)
+        save()
+
+
+def routing_pages(door, unseen):
+    yield from pages(door, "/jobs/router-queue", "emails", query={"days": 3, "limit": 200})
+    # Only recover pending IDs outside the routine intake window. Never ask
+    # the classifier to process unrelated older messages.
+    if unseen:
+        for mails, cursor, response in pages(door, "/jobs/router-queue", "emails", query={"days": 7, "limit": 200}):
+            yield [row for row in mails if row["activity_id"] in unseen], cursor, response
+            if not unseen:
+                return
+
+
 def route(config, state, save, door, model, now, clock=monotonic):
     routed = state.setdefault("routed", {})
     attempts = state.setdefault("attempts", {})
     plans = state.setdefault("studio_pending", {})
+    review = state.setdefault("routing_review", {})
+    # Reserve room for new mail, and rotate the retry budget toward the least
+    # attempted messages so outages on the first page cannot starve the rest.
+    unseen = set(sorted(plans, key=lambda ident: attempts.get(ident, 0))[:10])
+    fresh_slots = 25 - len(unseen)
     if state.get("version") != 2:
         state.update(version=2, reply_recheck=routed.copy())
     recheck = state.setdefault("reply_recheck", {})
@@ -646,51 +939,90 @@ def route(config, state, save, door, model, now, clock=monotonic):
             del routed[ident]
             recheck.pop(ident, None)
     limit_at = clock() + 20 * 60
-    failed, count = False, 0
-    for mails, _, response in pages(door, "/jobs/router-queue", "emails", query={"days": 3, "limit": 200}):
+    failed = False
+    for mails, _, response in routing_pages(door, unseen):
         deals = {item["deal_id"]: item for item in response["open_deals"]}
         open_steps = response.get("open_steps", [])
+        bindings = step_bindings(open_steps)
         for mail in mails:
             ident = mail["activity_id"]
-            if count >= 25 or clock() >= limit_at:
+            if (not fresh_slots and not unseen) or clock() >= limit_at:
                 save()
                 return not failed
             if mail.get("mailbox_user") != config.owner:
                 raise JobError("router_mailbox_mismatch")
-            if ident in routed and ident not in recheck:
+            if ident in plans:
+                if ident not in unseen:
+                    continue
+                unseen.remove(ident)
+            elif ident in review or ident in routed and ident not in recheck or not fresh_slots:
                 continue
-            count += 1
+            else:
+                fresh_slots -= 1
             linked = deal_links([*(mail.get("deals") or []), *(mail.get("about") or [])])
             deal = next(iter(linked)) if len(linked) == 1 else None
             filing = f"/jobs/activities/{ident}/about"
-            inherited = False
+            # An unanswered thread filing saves only its deal. The next run
+            # rechecks the thread before it files, and a lost receipt counts.
+            thread_target = plans.pop(ident)["thread"] if "thread" in plans.get(ident, ()) else None
+            inherited = linked == {thread_target}
+            thread_refused = False
             try:
-                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans):
+                if not linked and not (mail.get("lead_source") or ident in recheck or ident in plans
+                                       or filing_review(mail)):
                     prior = thread_predecessor(mail, deals)
                     if prior:
                         target = prior["deal_id"]
-                        args = {"activity_id": ident, "thread_activity_id": prior["activity_id"]}
+                        args = {"activity_id": ident, "thread_activity_id": prior["activity_id"], "deal_id": target}
                         digest = sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
                         reply = door("POST", filing, {"idempotency_key": key(digest), "about": [{"deal_id": target}]})
                         if reply.retry:
+                            plans[ident] = {"thread": target}
                             raise JobError("thread_write_unanswered")
                         inherited = reply.ok and deal_links(reply.body.get("about", [])) == {target}
+                        thread_refused = not inherited
+                        if thread_refused:
+                            review[ident] = "filing_unconfirmed"
                         deal = target if inherited else None
                 context = {**mail, "deal_id": deal, "deal": deals.get(deal), "several_deals": len(linked) > 1}
-                if ident in plans and old_plan(plans[ident]):
+                if old_plan(plans.get(ident)):
                     del plans[ident]
-                if ident not in plans:
+                recovering = ident in plans
+                if recovering:
+                    plan = plans[ident]
+                    if not can_resume(plan, config, context, deals, filing):
+                        review[ident] = "stale_target"
+                        plans[ident] = {"remaining": []}
+                    elif plan.get("started_at", 0) < now.timestamp() - 7 * 86400:
+                        review[ident] = "recovery_expired"
+                        plan["remaining"].clear()
+                    else:
+                        plan["filed"] = deal
+                else:
                     today = now.astimezone(config.timezone).date()
                     output = model(context, list(deals.values()), relevant_steps(context, deals, open_steps), today)
-                    plans[ident] = list(proposed_writes(config, context, deals, today, output, open_steps=open_steps,
-                                                       inherited=inherited, recheck=ident in recheck))
+                    writes = list(proposed_writes(config, context, deals, output, open_steps=open_steps,
+                                                  inherited=inherited, recheck=ident in recheck))
+                    plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings,
+                                                thread_refused)
                     save()
-                for endpoint, request in plans[ident]:
+                for endpoint, request in remaining_writes(plans[ident], save):
+                    if recovering and not still_applicable(endpoint, request, config, {**context, "deal_id": deal},
+                                                            deals, open_steps, filing, plans[ident], bindings):
+                        if endpoint != filing or not deal:
+                            review[ident] = "stale_target"
+                        continue
                     if endpoint.startswith("/jobs/deals/") and not (
                             deal and endpoint.startswith(f"/jobs/deals/{deal}/")):
                         continue
                     if endpoint.startswith("/jobs/parties/") and not deal:
                         continue
+                    if endpoint == "/jobs/reply-drafts" or request.get("kind") == "next_step":
+                        if (context["several_deals"] or not deal and plans[ident].get("filing_requested")
+                                or request.get("activity_id") != ident
+                                or not request.get("evidence") or request["evidence"] not in (mail.get("body") or "")
+                                or request.get("deal_id") and request["deal_id"] != deal):
+                            continue
                     if endpoint == filing:
                         target = request["about"][0]["deal_id"]
                         if linked or target in mail.get("suppressed_deal_ids", []):
@@ -700,8 +1032,15 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         raise JobError("router_write_unanswered")
                     if is_result(endpoint) and reply.status == 400:
                         raise VersionMismatch("router_result_shape_refused")
-                    if endpoint == filing and reply.ok and deal_links(reply.body.get("about", [])) == {target}:
+                    if not reply.ok:
+                        review[ident] = "write_refused"
+                    elif reply.body.get("status") == "review_in_doc":
+                        review[ident] = "review_in_doc"
+                    elif endpoint == filing and deal_links(reply.body.get("about", [])) != {target}:
+                        review[ident] = "filing_unconfirmed"
+                    elif endpoint == filing:
                         deal = target
+                        plans[ident]["filed"] = target
             except VersionMismatch:
                 failed = True
                 save()
@@ -709,13 +1048,27 @@ def route(config, state, save, door, model, now, clock=monotonic):
             except (OSError, ValueError, JobError, subprocess.SubprocessError):
                 failed = True
                 attempts[ident] = attempts.get(ident, 0) + 1
-                if attempts[ident] < 3:
+                # The next run cannot tell an inherited link from a direct one.
+                if inherited and ident not in plans and attempts[ident] < 3:
+                    plans[ident] = {"thread": deal}
+                if ident in plans or attempts[ident] < 3:
                     save()
                     continue
+                review[ident] = "classification_unavailable"
             plans.pop(ident, None)
             attempts.pop(ident, None)
             recheck.pop(ident, None)
-            routed[ident] = now.timestamp()
+            if ident in review:
+                routed.pop(ident, None)
+            else:
+                routed[ident] = now.timestamp()
             save()
+    # Only a complete recovery scan proves the mailbox source is unavailable.
+    for ident in unseen:
+        review[ident] = "source_unavailable"
+        routed.pop(ident, None)
+        recheck.pop(ident, None)
+        plans.pop(ident, None)
+        attempts.pop(ident, None)
     save()
     return not failed

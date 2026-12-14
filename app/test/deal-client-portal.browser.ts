@@ -32,7 +32,64 @@ type PortalOptions = {
   closed?: boolean;
   recordedMarket?: boolean;
   websiteParity?: boolean;
+  overview?: boolean;
+  collecting?: boolean;
 };
+
+const confirmedUpload = "00000000-0000-4000-8000-00000000f301";
+const listedUpload = (
+  id: string,
+  state: string,
+  review_note: string | null = null,
+  filed_as: string | null = null,
+) => ({
+  id,
+  state,
+  created_at: "2026-12-10T15:00:00Z",
+  review_note,
+  filed_as,
+});
+const collection = (filed: boolean) => ({
+  contacts: [
+    { party_id: contactId, name: "Example Contact A" },
+    { party_id: "00000000-0000-4000-8000-00000000c172", name: "Example Contact B" },
+  ],
+  requests: [
+    {
+      id: "00000000-0000-4000-8000-00000000f201",
+      label: "Example signed lease",
+      contact: "Example Contact A",
+      due_on: null,
+      state: "accepted",
+      chase: "done",
+      review_note: null,
+      uploads: [
+        listedUpload(confirmedUpload, "accepted", null, filed ? "lease" : null),
+        listedUpload("00000000-0000-4000-8000-00000000f302", "needs_reupload", "Example page 2 is missing"),
+      ],
+    },
+    {
+      id: "00000000-0000-4000-8000-00000000f202",
+      label: "Example signed lease",
+      contact: "Example Contact B",
+      due_on: null,
+      state: "in_review",
+      chase: "paused",
+      review_note: null,
+      uploads: [listedUpload("00000000-0000-4000-8000-00000000f303", "in_review")],
+    },
+    {
+      id: "00000000-0000-4000-8000-00000000f203",
+      label: "Example tax return",
+      contact: "Example Contact A",
+      due_on: "2020-01-02",
+      state: "requested",
+      chase: "active",
+      review_note: null,
+      uploads: [],
+    },
+  ],
+});
 
 const originalCopy = "Review <space needs>\n  Space per operatory: 100–120 sq ft per operatory\n";
 const updatedCopy = "Review <space needs>\n  Space per operatory: 110–130 sq ft per operatory\n";
@@ -52,8 +109,11 @@ async function openPortal(
     closed = false,
     recordedMarket = true,
     websiteParity = false,
+    overview = false,
+    collecting = false,
   }: PortalOptions = {},
 ) {
+  const filings: unknown[] = [];
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -152,6 +212,7 @@ async function openPortal(
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
         if (path === "/auth/session") return Response.json(session);
+        if (path === `/api/engine/deals/${dealId}/held-invoices`) return Response.json({ invoices: [], payments: [] });
         if (path === `${portalPath}/sharing/state`)
           return Response.json({
             portal_url: `${clientPortal}/deals/${dealId}`,
@@ -168,6 +229,31 @@ async function openPortal(
             shareable: [],
             website_parity_revision: websiteParity ? 2 : null,
           });
+        if (collecting && path === `${portalPath}/requests/${confirmedUpload}/filing`) {
+          assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
+          filings.push(await request.json());
+          return Response.json({ filed_as: "lease" });
+        }
+        if (collecting && path === `${portalPath}/requests/list`) return Response.json(collection(filings.length > 0));
+        if (collecting && path === `${portalPath}/messages/thread`)
+          return Response.json({
+            visible_to: ["Example Contact A", "Example Contact B"],
+            awaiting_reply: ["Example Contact A", "Example Contact B"],
+            messages: [
+              {
+                author: "Example Contact A",
+                author_kind: "client",
+                body: "Example yes, sign it",
+                sent_at: "2026-12-10T15:00:00Z",
+              },
+              {
+                author: "Example Contact B",
+                author_kind: "client",
+                body: "Example no, wait for new terms",
+                sent_at: "2026-12-10T15:05:00Z",
+              },
+            ],
+          });
         if (path === `${portalPath}/requests/list`)
           return Response.json({
             contacts: [{ party_id: contactId, name: "Example Contact" }],
@@ -179,6 +265,7 @@ async function openPortal(
                     contact: "Example Contact",
                     due_on: null,
                     state: "requested",
+                    chase: "active",
                     review_note: null,
                     uploads: [],
                   },
@@ -318,14 +405,19 @@ async function openPortal(
   const mode = fixture ? "fixture" : "live";
   const id = fixture ? "00000000-0000-4000-8000-000000000101" : dealId;
   await page.goto(`${server.origin}/deals?mode=${mode}&deal=${id}`);
-  await page.getByRole("tab", { name: "Client portal" }).click();
-  await page.getByRole("tabpanel", { name: "Client portal", exact: true }).waitFor();
+  if (overview) {
+    await page.getByRole("tab", { name: "Client portal" }).waitFor();
+  } else {
+    await page.getByRole("tab", { name: "Client portal" }).click();
+    await page.getByRole("tabpanel", { name: "Client portal", exact: true }).waitFor();
+  }
   return {
     page,
     grants,
     previews,
     approvals,
     parityApprovals,
+    filings,
     loseWorkflow: () => {
       workflowAvailable = false;
     },
@@ -334,6 +426,81 @@ async function openPortal(
     },
   };
 }
+
+for (const width of [1440, 390]) {
+  test(`Preview portal opens this deal as the sole enrolled contact directly from Overview at ${width}px`, async (t) => {
+    const { page, previews, grants } = await openPortal(t, { width, overview: true, url: null });
+    const preview = page.getByRole("button", { name: /^Preview portal/ });
+    await expect(preview).toBeInViewport();
+    await expect(page.locator("deal-client-portal-access")).toHaveCount(0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.screenshot({ path: `${shots}/portal-overview-${width}.png` });
+    const exchange = `${clientPortal}/preview/exchange`;
+    const context = page.context();
+    await context.route(exchange, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Broker preview</title>" }),
+    );
+    const [tab, post] = await Promise.all([
+      context.waitForEvent("page"),
+      context.waitForEvent("request", (request) => request.url() === exchange),
+      preview.click(),
+    ]);
+    await tab.waitForURL(exchange);
+    assert.equal(post.method(), "POST");
+    assert.equal(await post.headerValue("origin"), new URL(page.url()).origin);
+    assert.equal(post.postData(), `grant=${previewGrant}`);
+    assert.deepEqual(previews, [{ party: contactId }]);
+    assert.deepEqual(grants, []);
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  });
+}
+
+test("Preview portal lets the partner choose an enrolled contact and opens Manage when nobody is enrolled", async (t) => {
+  const { page, previews } = await openPortal(t, { width: 390, overview: true });
+  const preview = page.getByRole("button", { name: /^Preview portal/ });
+  const other = "00000000-0000-4000-8000-00000000c172";
+  let contacts = [
+    { party_id: contactId, name: "Example Contact", enrolled: true },
+    { party_id: other, name: "Second <Contact>", enrolled: true },
+    { party_id: marketId, name: "Not enrolled", enrolled: false },
+  ];
+  await page.route("**/client-portal/sharing/state", (route) => route.fulfill({ json: { contacts } }));
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: "Preview portal" });
+  await expect(dialog).toBeVisible();
+  await page.screenshot({ path: `${shots}/portal-contacts.png` });
+  await expect(dialog.getByRole("button", { name: /^View as/ })).toHaveCount(2);
+  assert.deepEqual(previews, []);
+  const context = page.context();
+  await expect.poll(() => context.pages().length).toBe(1);
+  await context.route(`${clientPortal}/preview/exchange`, (route) => route.fulfill({ body: "Preview" }));
+  const [tab] = await Promise.all([
+    context.waitForEvent("page"),
+    dialog.getByRole("button", { name: /^View as Second <Contact>/ }).click(),
+  ]);
+  await tab.waitForURL(`${clientPortal}/preview/exchange`);
+  assert.deepEqual(previews, [{ party: other }]);
+  await tab.close();
+  contacts = contacts.filter((contact) => !contact.enrolled);
+  await preview.click();
+  await expect(page.getByRole("tabpanel", { name: "Client portal" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Manage", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Add a contact to the portal to view it as them.")).toBeVisible();
+  assert.deepEqual(previews, [{ party: other }]);
+  await expect.poll(() => context.pages().length).toBe(1);
+});
+
+test("a failed portal lookup stays on the deal and never requests a grant", async (t) => {
+  const { page, previews } = await openPortal(t, { overview: true });
+  await page.route("**/client-portal/sharing/state", (route) => route.fulfill({ status: 503, json: {} }));
+  const preview = page.getByRole("button", { name: /^Preview portal/ });
+  await preview.click();
+  await expect(page.getByRole("alert")).toContainText("Could not open the preview");
+  await expect(preview).toBeEnabled();
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.context().pages().length).toBe(1);
+  assert.deepEqual(previews, []);
+});
 
 test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
   const { page, grants, previews } = await openPortal(t);
@@ -382,7 +549,7 @@ test("the client website opens unlocked and the portal copies its link and opens
   await portal.getByRole("button", { name: /^View as Example Updated Contact/ }).waitFor();
 });
 
-test("the portal shows its website as a preview card, Manage beside Client view, and shared files as picture cards", async (t) => {
+test("the portal shows its website as a preview card, Manage beside Shared items, and shared files as picture cards", async (t) => {
   for (const [width, height, theme] of [
     [1440, 772, "dark"],
     [1280, 640, "light"],
@@ -396,12 +563,13 @@ test("the portal shows its website as a preview card, Manage beside Client view,
       });
       await expect(card.locator(".deal-client-portal-site-shot")).toBeVisible();
       await expect(card).toContainText("Example Cedar Dental website");
-      const views = page.getByRole("group", { name: "Manage the portal or see the client view" });
-      await expect(views.getByRole("button")).toHaveText(["Manage", "Client view"]);
+      await expect(page.getByRole("button", { name: /^View as Example Contact/ })).toBeInViewport({ ratio: 1 });
+      const views = page.getByRole("group", { name: "Portal management" });
+      await expect(views.getByRole("button")).toHaveText(["Manage", "Shared items"]);
       await expect(views.getByRole("button", { name: "Manage" })).toHaveAttribute("aria-pressed", "true");
 
-      await views.getByRole("button", { name: "Client view" }).click();
-      const client = page.getByRole("region", { name: "Client view" });
+      await views.getByRole("button", { name: "Shared items" }).click();
+      const client = page.getByRole("region", { name: "Shared items" });
       await expect(client.getByText("Nothing shared yet.", { exact: true })).toBeVisible();
 
       const file = "00000000-0000-4000-8000-00000000f171";
@@ -423,9 +591,10 @@ test("the portal shows its website as a preview card, Manage beside Client view,
         }),
       );
       await views.getByRole("button", { name: "Manage" }).click();
-      await views.getByRole("button", { name: "Client view" }).click();
+      await views.getByRole("button", { name: "Shared items" }).click();
       const files = client.locator('[data-document-list="portal-shared"]');
       await expect(files).toHaveAttribute("data-document-view", "grid");
+      await expect(page.getByRole("button", { name: /^View as/ })).toHaveCount(0);
       await expect(files.locator(".deal-doc-thumb[data-kind='pdf']")).toBeVisible();
       await expect(files.getByRole("link", { name: "Example floor plan.pdf" })).toHaveAttribute(
         "href",
@@ -674,9 +843,30 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   await property.waitFor();
   assert.equal(await property.evaluate((node) => node.childElementCount), 0);
   await review.getByText("love · Example saved note", { exact: true }).waitFor();
-  await review.getByRole("button", { name: "Matches", exact: true }).click();
+  await review.getByRole("button", { name: "Confirm match and publish", exact: true }).click();
   await review.getByRole("status").getByText("Website published in the client portal.").waitFor();
   assert.deepEqual(parityApprovals, [{ decision: "matches" }]);
+});
+
+test("S03 the partner sees paused and overdue reminders, both signers' replies, and files a confirmed file separately", async (t) => {
+  const { page, filings } = await openPortal(t, { collecting: true });
+  const requests = page.locator("partner-portal-requests");
+  const confirmed = requests.locator("article").filter({ hasText: "Example Contact A" }).first();
+  const inReview = requests.locator("article").filter({ hasText: "Example Contact B" });
+  await inReview.getByText("Reminders paused · file in review", { exact: true }).waitFor();
+  await inReview.getByRole("button", { name: "Confirm sufficient", exact: true }).waitFor();
+  await requests.getByText("Overdue · reminders on", { exact: true }).waitFor();
+  await confirmed.getByText("Example page 2 is missing", { exact: true }).waitFor();
+  await confirmed.getByText("Sufficient, not filed", { exact: true }).waitFor();
+  assert.deepEqual(filings, []);
+  await confirmed.getByLabel("File as").selectOption("lease");
+  await confirmed.getByRole("button", { name: "File to deal", exact: true }).click();
+  await requests.getByText("Filed as Lease", { exact: true }).waitFor();
+  assert.deepEqual(filings, [{ kind: "lease" }]);
+  const thread = page.locator("deal-client-portal-messages");
+  await thread.getByText("Example yes, sign it", { exact: true }).waitFor();
+  await thread.getByText("Example no, wait for new terms", { exact: true }).waitFor();
+  await thread.getByText("Needs a reply: Example Contact A, Example Contact B", { exact: true }).waitFor();
 });
 
 test("the client portal serves its standalone upload module and posts the selected file", async (t) => {

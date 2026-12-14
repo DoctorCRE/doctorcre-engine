@@ -36,6 +36,7 @@ const ideaSource = z.union([
 const enqueueRequest = z.strictObject({
 	id: z.uuid().optional(),
 	social_account_id: z.uuid(),
+	guidance_hash: z.hash("sha256").optional(),
 	platform,
 	format,
 	scheduled_at: z.iso.datetime({ offset: true }),
@@ -299,6 +300,7 @@ export async function enqueuePost(
 		jsonPost({
 			id: postId,
 			social_account_id: spec.social_account_id,
+			guidance_hash: spec.guidance_hash,
 			format: spec.format,
 			scheduled_at: spec.scheduled_at,
 			text: spec.text,

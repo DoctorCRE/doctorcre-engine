@@ -2,6 +2,12 @@
 
 Use a private checkout of this repository on the Mac Studio. Each configured job runs for one partner and reads that partner's existing Outlook profile. The intake job starts Outlook in the background if the process is absent. It captures through a disposable profile copy, replaces the mailbox's agenda, and runs the Engine router. The triage label runs the same router in the evening.
 
+## When a reply or next step needs Doc
+
+For each proposed reply or next step, the Engine checks the mailbox partner’s access, the message’s filed deals, current Knowledge for the task, required rules and any required reply template. The router gets no Knowledge text. An ambiguous filing, missing authority or applicable guidance leaves the message for partner review. The job receives `review_in_doc` without a stored draft or suggested step. A single filed deal gets one private Home reminder with a link to that email in Doc. For mail without a single deal, Doc can find the exact message in the partner’s mail priorities for seven days while mailbox access remains. The Engine checks guidance again before accepting a pending machine suggestion or approving a pending machine draft. A newly required rule leaves it pending for review. Filing and evidence extraction continue independently.
+
+The prepaid follow-up worker checks both reply and deal follow-up guidance before calling its provider and again before saving a pending reply. If review is required, the unanswered mail remains eligible for the existing deal warning. No outbound authorization changes.
+
 ## Prepare the new jobs
 
 1. Apply [the job registration migration](../../schema/add-carr-retirement-jobs.sql). The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.
@@ -45,9 +51,13 @@ The intake job writes `agenda.json` beside `state.json` with mode `0600` after e
 
 Lease intake needs page text and stable character positions for citations. `pypdf` supplies those through a pure-Python dependency. `pdfplumber` adds layout and table tooling, while PyMuPDF ships a native library and PDFKit would require a compiled Swift helper. [pypdf text extraction](https://pypdf.readthedocs.io/en/stable/user/extract-text.html)
 
-The runtime checks each recipient through the Engine's Jobs Access door at `POST /jobs/mail-contact-policy` under the `mail_capture` job. A failed check, missing answer, or active do-not-contact restriction prevents dispatch. Verify the door against both copied mailboxes before enabling the sender.
+The runtime checks each recipient through the Engine's Jobs Access door at `POST /jobs/mail-contact-policy` under the `mail_capture` job. A failed check, missing answer, active person or current firm restriction, prospect do-not-contact suppression or outreach opt-out prevents dispatch. An opt-out blocks the original address before promotion and follows a known or uniquely matched party to their other addresses. A shared address alone cannot identify a party. The answer contains only the requested addresses and their blocked flags. Verify the door against both copied mailboxes before enabling the sender.
 
 The AppleScript sender supports the existing approved-draft path. Managed drafts, including scheduled replies, need a saved-item transport whose binding the Outlook decoder can prove in the selected account's Sent folder. The installed decoder does not yet emit that binding. The runtime reports `managed_transport_unavailable` for due managed releases. Complete and rehearse that transport before switching managed delivery. The Engine owns the due time and publishes the wake notice.
+
+The Engine leaves `OUTLOOK_REPLY_SENDER` unbound. Its mailbox-specific readiness check requires one matching profile with a verified saved item and Sent copy and an unexpired check. The App reads only the verified sender or a hold reason. Missing or conflicting profiles block managed reply approval, retry, scheduling, claim and dispatch. Owners can still edit pending drafts and cancel before dispatch. Existing direct approved drafts and reconciliation stay on their own paths.
+
+Before binding a sender, rehearse on disposable Outlook profiles with synthetic recipients. Verify that a changed account cannot inherit another sender’s approval. Recheck the exact recipients, newest partner reply, suppression and frozen attachment bytes before release. Prove a single saved-item dispatch and its exact Sent copy, including a delayed copy and a lost receipt. An unknown outcome must remain pending. Do not switch to a different sender or retry automatically.
 
 ## Rehearse and cut over
 
@@ -116,6 +126,16 @@ launchctl bootout "$domain/com.doctorcre.outlook-intake-dell"
 launchctl print "$domain/com.doctorcre.outlook-outbox-dell"
 launchctl print "$domain/com.doctorcre.outlook-intake-dell"
 ```
+
+## Resume interrupted routing
+
+The router checkpoints each acknowledged write in the private state file. A retry keeps the original request and idempotency key for each unanswered write. The next run verifies the mailbox, message, filing and current deal access against the Engine queue before resuming. A confirmed filing can satisfy a lost receipt. Changes such as a removed link, reassigned deal, partner edit or new filing review hold prevent stale writes. A requested or thread filing that was refused or only proposed still blocks the reply draft and step after a restart. An unanswered thread filing rechecks the thread before it retries, and a message filed by its thread keeps the thread's limits through a classifier outage. Its key names the deal, so a thread moved to another deal files under a new key.
+
+A suggested step or reply draft needs the Doc split of what the sender wrote. The router proposes one only for an affirmed, unconditional request or promise it can quote once from that authored text, with a single direct recipient and a grounded human author. Mail sent by the mailbox partner counts as the partner's own. Each request carries the Engine's source revision, and a changed message, split or recipient list retires it. Without a split, or in a body longer than the 12,000 characters the classifier reads, the router abstains, files as before and does not retry. The Engine owns the task for the mailbox partner and derives any due date from the quoted words. Legacy saved requests keep their original keys.
+
+Normal intake covers three days. When a pending message is missing, the router checks up to seven days for that exact ID. An interrupted scan keeps the remaining work. Each run reserves up to ten of its 25 slots for the least attempted retries. An edit to a step, its date or its record prevents automatic settlement.
+
+Review the private router state’s `routing_review` entries against the original mailbox. They identify messages needing review after a refusal, changed target, unconfirmed filing, unavailable source or expired seven-day recovery period. Old pending lists lack a verifiable binding and also require review. These entries store a reason code and activity ID only. The sender’s delivery ledger is separate.
 
 ## Run the hermetic suite
 

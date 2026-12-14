@@ -80,6 +80,12 @@ test("partners see and manage prospects from Deals", async (t) => {
         latest_note: { ...note, by: "agent" },
         follow_ups: [{ ...step, owner: "dell", due_on: "2026-11-12" }],
       };
+      const qualified = {
+        ...birchProspect,
+        party_id: "00000000-0000-4000-8000-000000000012",
+        name: "Example Qualified Practice",
+        stage: "qualified",
+      };
       const known = { id: "00000000-0000-4000-8000-000000000002", display_name: "Known Example", kind: "person" };
       const matchedClient = {
         id: "00000000-0000-4000-8000-000000000004",
@@ -268,6 +274,10 @@ test("partners see and manage prospects from Deals", async (t) => {
                 ? Response.json({ count: prospects.length, prospects })
                 : Response.json({ error: "engine_unavailable" }, { status: 503 });
             }
+            if (path.endsWith(qualified.party_id))
+              return new URL(request.url).searchParams.get("convert") === "1"
+                ? Response.json({ ...qualified, notes: [qualified.latest_note] })
+                : Response.json({ error: "not_found" }, { status: 404 });
             if (path.endsWith(birchProspect.party_id))
               return converted
                 ? new Response(null, { status: 404 })
@@ -533,6 +543,21 @@ test("partners see and manage prospects from Deals", async (t) => {
       await unclaimedForm.getByRole("button", { name: "Cancel" }).click();
       await dialog.waitFor();
       assert.equal(await unclaimedForm.isVisible(), false);
+      const attemptsBeforeCancel = conversionAttempts;
+      await page.goto(`${server.origin}/deals?mode=live&prospect=${qualified.party_id}&convert=1`);
+      await unclaimedForm.waitFor();
+      assert.equal(await unclaimedForm.getByLabel("Deal name").inputValue(), qualified.name);
+      assert.equal(await unclaimedForm.getByLabel("Owner").inputValue(), qualified.owner);
+      assert.equal(await unclaimedForm.getByLabel("Notes").inputValue(), qualified.latest_note.summary);
+      await unclaimedForm.getByRole("button", { name: "Cancel" }).click();
+      const qualifiedDetail = page.getByRole("dialog", { name: qualified.name });
+      await qualifiedDetail.waitFor();
+      assert.deepEqual(await qualifiedDetail.getByRole("button").allTextContents(), [
+        "Reload prospect",
+        "Back to Deals",
+      ]);
+      assert.equal(await qualifiedDetail.getByRole("textbox").count(), 0);
+      assert.equal(conversionAttempts, attemptsBeforeCancel);
       await page.goto(listPage);
       await open.click();
       await dialog.waitFor();

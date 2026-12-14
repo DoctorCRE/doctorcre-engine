@@ -1,4 +1,5 @@
 import { z } from "zod/mini";
+import { type Chase, chases, filingKinds } from "../../../../shared/client-portal-requests.ts";
 import type { ClientPortalView } from "../deal-client-portal.ts";
 
 export function portalElement<K extends keyof HTMLElementTagNameMap>(
@@ -47,6 +48,7 @@ const requests = z.object({
       contact: z.string(),
       due_on: z.nullable(z.string()),
       state: z.string(),
+      chase: z.nullable(z.enum(chases)),
       review_note: z.nullable(z.string()),
       uploads: z.array(
         z.object({
@@ -54,6 +56,7 @@ const requests = z.object({
           state: z.string(),
           created_at: z.string(),
           review_note: z.nullable(z.string()),
+          filed_as: z.nullable(z.string()),
         }),
       ),
     }),
@@ -87,24 +90,77 @@ function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
     ]),
     "\n          ",
   );
+  const dueInput = el("input", { type: "date", name: "due", "data-empty": "" });
+  const syncDueEmpty = () => dueInput.toggleAttribute("data-empty", !dueInput.value);
+  dueInput.addEventListener("input", syncDueEmpty);
+  dueInput.addEventListener("change", syncDueEmpty);
   return el(
     "form",
     { "data-create": "" },
     "\n          ",
     el("label", {}, "Contact ", select),
     "\n          ",
-    el("label", {}, "Document to request ", el("input", { name: "label", required: "" })),
+    el(
+      "label",
+      {},
+      "Document to request ",
+      el("input", { name: "label", required: "", placeholder: "e.g. Financial summary" }),
+    ),
     "\n          ",
-    el("label", {}, "Due date ", el("input", { type: "date", name: "due" })),
+    el("label", {}, "Due date ", dueInput),
     "\n          ",
     formats,
     "\n          ",
-    el("button", { class: "btn btn-primary", type: "submit" }, "Request file"),
+    el("button", { class: "btn", type: "submit" }, "Request file"),
     "\n        ",
   );
 }
 
-function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][number]["uploads"][number]) {
+function uploadDateLabel(createdAt: string) {
+  const day = createdAt.slice(0, 10);
+  const parsed = new Date(`${day}T12:00:00Z`);
+  return Number.isFinite(parsed.getTime())
+    ? parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+    : day;
+}
+
+/** A confirmed file is filed by a second, explicit choice of where it goes in the deal's files. */
+function filing(upload: z.infer<typeof requests>["requests"][number]["uploads"][number]) {
+  if (upload.state !== "accepted") return "";
+  if (upload.filed_as) {
+    const label = filingKinds.find(([slug]) => slug === upload.filed_as)?.[1] ?? upload.filed_as;
+    return el("p", { class: "deal-client-portal-filing" }, `Filed as ${label}`);
+  }
+  return el(
+    "form",
+    { "data-filing": upload.id },
+    "\n              ",
+    el("p", { class: "deal-client-portal-filing" }, "Sufficient, not filed"),
+    "\n              ",
+    el(
+      "label",
+      {},
+      "File as ",
+      el("select", { name: "kind" }, ...filingKinds.map(([slug, label]) => el("option", { value: slug }, label))),
+    ),
+    "\n              ",
+    el("button", { class: "btn", type: "submit" }, "File to deal"),
+    "\n            ",
+  );
+}
+
+function chaseLabel(chase: Chase | null, dueOn: string | null, today: string) {
+  if (chase === "paused") return "Reminders paused · file in review";
+  if (chase !== "active") return null;
+  return dueOn && dueOn < today ? "Overdue · reminders on" : "Reminders on";
+}
+
+function uploadRow(
+  base: string,
+  upload: z.infer<typeof requests>["requests"][number]["uploads"][number],
+  requestNote: string | null,
+  requestState: string,
+) {
   const review =
     upload.state === "in_review"
       ? el(
@@ -113,39 +169,56 @@ function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][nu
           "\n              ",
           el("label", {}, "Re-upload note ", el("input", { name: "note" })),
           "\n              ",
-          el("button", { class: "btn btn-primary", type: "submit", value: "accepted" }, "Accept"),
+          el("button", { class: "btn btn-primary", type: "submit", value: "accepted" }, "Confirm sufficient"),
           "\n              ",
           el("button", { class: "btn", type: "submit", value: "needs_reupload" }, "Needs re-upload"),
           "\n            ",
         )
       : "";
+  const distinctNote =
+    upload.review_note && upload.review_note.trim() !== (requestNote ?? "").trim() ? upload.review_note : null;
+  const distinctStatus = upload.state !== requestState ? requestStatus(upload.state) : null;
   return el(
     "div",
     {},
     "\n            ",
-    el("a", { href: `${base}/${upload.id}/file` }, `Download upload from ${upload.created_at.slice(0, 10)}`),
+    el("a", { href: `${base}/${upload.id}/file` }, `Download file · ${uploadDateLabel(upload.created_at)}`),
     "\n            ",
-    el("span", {}, requestStatus(upload.state)),
+    distinctStatus ? el("span", { class: "deal-client-portal-upload-status" }, distinctStatus) : "",
     "\n            ",
-    upload.review_note ? el("p", {}, upload.review_note) : "",
+    distinctNote ? el("p", {}, distinctNote) : "",
     "\n            ",
     review,
+    filing(upload),
     "\n          ",
   );
 }
 
 function requestRow(base: string, request: z.infer<typeof requests>["requests"][number]) {
-  const { label, contact, due_on, state, review_note, uploads } = request;
+  const { label, contact, due_on, state, chase, review_note, uploads } = request;
+  const reminder = chaseLabel(chase, due_on, new Date().toLocaleDateString("en-CA"));
   return el(
     "article",
     {},
     "\n          ",
     el("h3", {}, label),
-    el("p", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""} · ${requestStatus(state)}`),
+    el(
+      "p",
+      {},
+      el("span", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""}`),
+      el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+      el("span", { class: "portal-request-status", "data-status": state }, requestStatus(state)),
+      ...(reminder
+        ? [
+            el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+            el("span", { class: "portal-request-chase", "data-chase": chase ?? "" }, reminder),
+          ]
+        : []),
+    ),
     "\n          ",
     review_note ? el("p", {}, review_note) : "",
     "\n          ",
-    ...uploads.map((upload) => uploadRow(base, upload)),
+    ...uploads.map((upload) => uploadRow(base, upload, review_note, state)),
     "\n        ",
   );
 }
@@ -195,6 +268,8 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
                   return;
                 }
                 void this.save(form, `${base}/${form.dataset.review}/review`, body);
+              } else if (form.dataset.filing) {
+                void this.save(form, `${base}/${form.dataset.filing}/filing`, { kind: values.get("kind") });
               } else {
                 const accepted_types = values.getAll("mime");
                 if (!accepted_types.length) {
@@ -242,6 +317,7 @@ export function requestStatus(state: string) {
       ["requested", "Requested"],
       ["in_review", "In review"],
       ["accepted", "Accepted"],
+      ["approved", "Approved"],
       ["needs_reupload", "Needs re-upload"],
     ]).get(state) ?? state
   );

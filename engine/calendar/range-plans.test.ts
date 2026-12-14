@@ -313,8 +313,7 @@ test("Calendar tours and critical dates read each table once, not once per open 
 			readerUrl,
 			joe,
 			(tx) => readNextCalendarDates(tx, joe, now),
-			(statement) =>
-				/^\s*select distinct\b.*\bcritical_date\b/s.test(statement.sql),
+			(statement) => /\bfrom\s+"?critical_date\b/i.test(statement.sql),
 		),
 	];
 	const [tours, dates] = runs;

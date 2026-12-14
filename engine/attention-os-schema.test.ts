@@ -396,7 +396,7 @@ const referenceRoutes = `select p.id as proposal_id, p.deal_id, p.ball_user_id, 
 async function routedLabels(routes: string) {
 	return (
 		await rows(`select p.evidence, r.* from (${routes}) r join proposal p on p.id = r.proposal_id
-			order by p.evidence`)
+			order by p.evidence collate "C"`)
 	).map(({ evidence, ...route }) => ({ evidence, ...route }));
 }
 
@@ -427,6 +427,7 @@ test("routes match both partners' route checks across every source, step and han
 	}
 	assert.deepEqual(routed, {
 		a: [
+			"Example evidence",
 			"call / ball a",
 			"call / ball b",
 			"email a by mail_capture for a / ball a",
@@ -439,7 +440,6 @@ test("routes match both partners' route checks across every source, step and han
 			"email both by old_system for b / ball a",
 			"email both by old_system for b / ball b",
 			"email none by old_system for a / ball a",
-			"Example evidence",
 			"lead a in mailbox a / ball a",
 			"lead a without mail / ball a",
 			"meeting byA for a / ball a",
@@ -452,6 +452,7 @@ test("routes match both partners' route checks across every source, step and han
 			"step a note / ball a",
 		],
 		b: [
+			"Example evidence",
 			"call / ball a",
 			"call / ball b",
 			"email b by mail_capture for a / ball b",
@@ -464,7 +465,6 @@ test("routes match both partners' route checks across every source, step and han
 			"email both by old_system for b / ball a",
 			"email both by old_system for b / ball b",
 			"email none by old_system for b / ball b",
-			"Example evidence",
 			"lead b in both mailboxes / ball b",
 			"meeting byA for b / ball a",
 			"meeting byA for b / ball b",
@@ -869,16 +869,15 @@ async function preparePreUpgrade() {
 		readSchema("add-attention-os.sql"),
 	]);
 	const section = schema.indexOf("-- Partner Attention OS.");
-	const leadSection = schema.indexOf(
-		"insert into job (slug, label) values\n\t('lead_radar'",
-	);
-	assert.ok(section > 0 && leadSection > section);
+	// Rewind only attention. Home still needs the independent inquiry schema.
+	const following = schema.indexOf("-- Exact ontology pins.");
+	assert.ok(section > 0 && following > section);
 	await preUpgrade.setup();
 	const { db } = preUpgrade;
 	await db.query("drop schema next_partner cascade");
 	await db.query("drop schema next cascade");
 	await db.query("create schema next");
-	await db.query(schema.slice(0, section) + schema.slice(leadSection));
+	await db.query(schema.slice(0, section) + schema.slice(following));
 	// PostgreSQL requires the template to have no connected sessions.
 	await db.end();
 	return migration;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import type { Page, Request, WebSocketRoute } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
@@ -12,7 +13,7 @@ let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
 before(async () => {
   const outDir = temporaryDirectory("home-bento-");
-  await buildArtifact({ root: process.cwd(), outDir });
+  await buildArtifact({ root: fileURLToPath(new URL("../", import.meta.url)), outDir });
   server = await ownedFixtureServer({ root: join(outDir, "site") });
   browser = await chromium.launch();
 });
@@ -461,7 +462,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
         item_id: args.item_id,
         base_version: "1:1:inbox",
         previous: {
-          disposition: "snoozed",
+          disposition: woken?.snoozed_until ? "snoozed" : null,
           snoozed_until: woken?.snoozed_until ?? null,
         },
       };
@@ -707,19 +708,12 @@ for (const [event, frame] of [
   });
 }
 
-test("Waiting expands only on request and wakes the exact selected move", async (t) => {
-  const marks: Record<string, unknown>[] = [];
-  const page = await openBentoHome(t, { width: 1440, height: 900, onMark: (body) => marks.push(body) });
+test("Snoozed moves stay off Your Moves with no Waiting dropdown", async (t) => {
+  const page = await openBentoHome(t, { width: 1440, height: 900 });
   const moves = page.getByRole("region", { name: "Your Moves", exact: true });
-  const waiting = moves.locator("details");
-  const item = waiting.getByRole("button", { name: /^Send parking study to landlord/ });
-  await expect(item).toBeHidden();
-  await waiting.locator("summary").click();
-  await item.click();
-  await page.locator(".home-focus-host").getByRole("button", { name: "Wake", exact: true }).click();
-  await expect(item).toHaveCount(0);
-  await expect(moves.getByRole("button", { name: /^Send parking study to landlord/ })).toBeVisible();
-  assert.equal(marks.at(-1)?.action, "unsnooze");
+  await moves.locator("[data-inbox-row]").first().waitFor();
+  assert.equal(await moves.locator("details").count(), 0);
+  await expect(moves.getByRole("button", { name: /Send parking study to landlord/ })).toHaveCount(0);
 });
 
 test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside the phone sheet", async (t) => {
@@ -780,21 +774,72 @@ test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside the
   await alert.getByText(/Request dismissed/i).waitFor();
 });
 
+test("Selected deal moves show stage, a distinct next step, and a clamped last contact", async (t) => {
+  const firstTitle = "Review the tour plan";
+  const nextTitle = "Call landlord";
+  const last = "The landlord sent a revised floor plan and confirmed the second tour.";
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    reminders: [
+      stepCard(1, firstTitle, { due_on: today, deal_id: id(101) }),
+      stepCard(2, nextTitle, { due_on: "2026-12-01", deal_id: id(101) }),
+    ],
+    inbox: [],
+    waiting: [],
+    deals: [
+      makeDeal(1, "Negotiation", {
+        open_actions: [{ description: "  CALL LANDLORD  ", due_on: "2026-12-04" }],
+        last_step: { summary: `Re: Fwd: ${last}`, occurred_at: "2026-11-27T02:00:00Z" },
+      }),
+    ],
+    dates: [
+      {
+        id: id(301),
+        deal_id: id(101),
+        deal_name: "Example Deal 1",
+        kind: "Due diligence ends",
+        due_on: "2026-12-02",
+        done: false,
+      },
+    ],
+  });
+  const pane = page.locator(".home-focus-host");
+  const facts = pane.locator(".v2-pane-facts");
+  const value = (label: string) => facts.getByText(label, { exact: true }).locator("+ dd");
+  await expect(pane.getByRole("heading", { name: firstTitle })).toBeVisible();
+  await expect(facts.locator("dt")).toHaveText(["Why now", "Due", "Stage", "Next step", "Last contact"]);
+  await expect(value("Stage")).toHaveText("Negotiating");
+  await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
+  await expect(value("Last contact")).toContainText(last);
+  await expect(value("Last contact")).toHaveText(`${last} (recorded on Thursday)`);
+  await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
+  await expect(value("Last contact")).toHaveCSS("-webkit-line-clamp", "2");
+
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  await queue.getByRole("button", { name: /^Deal .*Call landlord/ }).click();
+  await expect(value("Stage")).toHaveText("Negotiating");
+  await expect(value("Next step")).toHaveCount(0);
+  await expect(value("Last contact")).toContainText(last);
+
+  await queue.getByRole("button", { name: /^Deal · Dates .*Due diligence ends/ }).click();
+  await expect(value("Stage")).toHaveText("Negotiating");
+  await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
+  await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
+  assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
+});
+
+const dealSnapshot = ["1 Negotiating", "1 Site Selection", "2 Closing Soon"];
+
 test("Deal Board snapshot shows the board's real counts and each count links to Deals", async (t) => {
   const page = await openBentoHome(t, { width: 1440, height: 900 });
   const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
   // Research, Negotiation, Legal and Closing count; Prospects, parked deals and National Accounts do not.
-  assert.deepEqual(await snapshot.locator(".home-snapshot-count").allTextContents(), [
-    "4 Active",
-    "1 Negotiating",
-    "1 Site Selection",
-    "2 Closing Soon",
-  ]);
+  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
+  await expect(snapshot.locator(".home-snapshot-count")).toHaveText(dealSnapshot);
   // The full Deals Needing Attention list is no longer on Home.
   assert.equal(await page.getByRole("region", { name: "Deals Needing Attention" }).count(), 0);
-  // A count is independently clickable.
-  const count = (await snapshot.locator(".home-snapshot-count").first().boundingBox()) ?? assert.fail("counts drawn");
-  await page.mouse.click(count.x + 4, count.y + count.height / 2);
+  await snapshot.getByRole("link", { name: "1 Negotiating" }).click();
   await page.waitForURL((url) => url.pathname === "/deals");
 });
 
@@ -803,8 +848,7 @@ test("Lead Board snapshot shows funnel counts and clicking a metric opens Leads"
   const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
   const counts = snapshot.locator(".home-snapshot-count");
   await expect(counts).toHaveText(leadSnapshot);
-  const count = (await counts.first().boundingBox()) ?? assert.fail("counts drawn");
-  await page.mouse.click(count.x + 4, count.y + count.height / 2);
+  await snapshot.getByRole("link", { name: "7 Hot Leads" }).click();
   await page.waitForURL((url) => url.pathname === "/leads");
 });
 
@@ -850,10 +894,12 @@ test("A failed Deal Board refresh keeps its counts and says they may be out of d
   );
   const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
   const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(["4 Active", "1 Negotiating", "1 Site Selection", "2 Closing Soon"]);
+  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
+  await expect(counts).toHaveText(dealSnapshot);
   await reread();
   await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
-  await expect(counts).toHaveText(["4 Active", "1 Negotiating", "1 Site Selection", "2 Closing Soon"]);
+  await expect(snapshot.locator("h2 .v2-count")).toHaveText("4");
+  await expect(counts).toHaveText(dealSnapshot);
 });
 
 test("Lead Board snapshot says counts are unavailable rather than showing wrong numbers", async (t) => {
@@ -935,11 +981,12 @@ test("Today’s Schedule retains answered ended meetings after Outlook drops the
   await page.clock.fastForward(1000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const scheduleTile = page.getByRole("region", { name: "Today's Schedule", exact: true });
-  await scheduleTile.locator(".v2-row-title", { hasText: "Answered Morning Sync" }).waitFor();
+  await scheduleTile.getByText("Answered Morning Sync", { exact: true }).waitFor();
   await page.clock.fastForward(1000);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await scheduleTile.locator(".v2-row-title", { hasText: "Afternoon Site Walk" }).waitFor();
-  await scheduleTile.locator(".v2-row-title", { hasText: "Answered Morning Sync" }).waitFor();
+  await scheduleTile.getByText("Afternoon Site Walk", { exact: true }).waitFor();
+  await scheduleTile.getByText("Answered Morning Sync", { exact: true }).waitFor();
 
-  await expect(scheduleTile.locator("details").filter({ hasText: "Answered Morning Sync" })).toContainText("Ended");
+  const answered = scheduleTile.locator(".home-schedule-chip").filter({ hasText: "Answered Morning Sync" });
+  await expect(answered).toHaveAttribute("data-ended", "true");
 });

@@ -34,6 +34,8 @@ import {
   TERM_FIELD_ROWS,
 } from "./offer-rounds.ts";
 
+export { mountDealRfpLoi } from "./deal-rfp-loi";
+
 export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumentUploadProps) {
   const root = createRoot(element);
   const controller = new AbortController();
@@ -542,10 +544,7 @@ export function OfferRoundsPanel({
     <section className="offer-rounds" aria-label="Filed offer rounds">
       <div className="offer-rounds-header">
         <h2>Filed offer rounds</h2>
-        <p>
-          Ordered rounds grouped by property. Changes compare consecutive rounds on the same property only; recorded
-          zeros stay distinct from blank terms.
-        </p>
+        <p>Highlights show changes from the previous round. — means omitted. 0 means zero.</p>
       </div>
 
       {groups.map((group) => (
@@ -572,7 +571,9 @@ export function OfferRoundsPanel({
                     <header className="offer-round-head">
                       <div className="offer-round-title-row">
                         <h4>Round {offer.round}</h4>
-                        <span className="offer-status-pill">{entry.statusLabel}</span>
+                        <span className="offer-status-pill" data-status={offer.status}>
+                          {entry.statusLabel}
+                        </span>
                       </div>
                       <p className="offer-round-meta">
                         {entry.senderDisplay}
@@ -582,7 +583,11 @@ export function OfferRoundsPanel({
                         <time dateTime={offer.offered_at}>{formatOfferDate(offer.offered_at)}</time>
                         {offer.answers_round !== null ? ` · Answers Round ${offer.answers_round}` : ""}
                         {entry.previousRoundNumber !== null && entry.changedFieldCount > 0
-                          ? ` · ${entry.changedFieldCount} ${entry.changedFieldCount === 1 ? "change" : "changes"} vs Round ${entry.previousRoundNumber}`
+                          ? ` · ${entry.changedFieldCount} ${entry.changedFieldCount === 1 ? "change" : "changes"}${
+                              offer.answers_round === entry.previousRoundNumber
+                                ? ""
+                                : ` vs Round ${entry.previousRoundNumber}`
+                            }`
                           : ""}
                       </p>
                     </header>

@@ -17,16 +17,16 @@ for (const theme of ['light', 'dark']) for (const count of [0, 1, 2, 3, 6]) {
       end: new Date(fixtureTime + 3600000 * (index + 2)).toISOString(),
     }));
     const page = await openHome(t, 1440, 900, [], [], undefined, undefined, { theme, meetings });
-    const rail = page.getByRole("region", { name: "Today's Schedule", exact: true });
+    const schedule = page.getByRole("region", { name: "Today's Schedule", exact: true });
     for (const [width, height] of [[1440, 900], [1280, 640], [390, 844], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       if (width === 390) {
         await expect(page.getByRole('link', { name: /^Next / })).toBeVisible();
-        await expect(rail).toBeHidden();
+        await expect(schedule).toBeHidden();
       } else {
-        await expect(rail.locator('summary')).toHaveCount(count);
-        const day = page.locator('.home-day-rail');
-        assert.ok(await day.evaluate(node => node.scrollWidth <= node.clientWidth), `Day rail fits at ${width}×${height}`);
+        await expect(schedule.locator('.home-schedule-chip')).toHaveCount(count);
+        const day = page.getByRole('region', { name: 'Day Ribbon' });
+        assert.ok(await day.evaluate(node => node.scrollWidth <= node.clientWidth), `Day Ribbon fits at ${width}×${height}`);
         assert.ok(await page.locator('#appMainSlot').evaluate(node => node.scrollHeight <= node.clientHeight));
       }
     }

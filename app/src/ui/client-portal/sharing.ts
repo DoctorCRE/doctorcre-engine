@@ -114,9 +114,18 @@ function contactRow(contact: SharingState["contacts"][number]) {
     return el(
       "li",
       {},
-      el("span", {}, `${name} · In the portal${address ? ` as ${address}` : ""}`),
+      el(
+        "span",
+        {},
+        el("strong", { class: "deal-client-portal-person" }, name),
+        el("span", { class: "deal-client-portal-sep" }, " · "),
+        el("span", { class: "deal-client-portal-enrollment" }, `In the portal${address ? ` as ${address}` : ""}`),
+      ),
       "\n      ",
-      shareButton(`Remove ${name} from the portal`, { "data-unenroll": contact.party }),
+      shareButton("Remove from portal", {
+        "data-unenroll": contact.party,
+        "aria-label": `Remove from portal — ${name}`,
+      }),
     );
   }
   if (!contact.emails.length) return el("li", {}, el("span", {}, `${name} · Add an email to the contact first`));
@@ -155,28 +164,61 @@ function itemRow(
   item: SharingState["shareable"][number],
   release: SharingState["releases"][number] | undefined,
 ) {
-  const label = `${kindLabels[item.kind] ?? "Item"}: ${item.label}${item.due ? ` · ${item.due}` : ""}`;
+  const baseLabel = `${kindLabels[item.kind] ?? "Item"}: ${item.label}`;
+  const labelNodes = item.due
+    ? [
+        el("span", { class: "deal-client-portal-item-name" }, baseLabel),
+        " ",
+        el("span", { class: "deal-client-portal-date-suffix" }, `· ${item.due}`),
+      ]
+    : [el("span", { class: "deal-client-portal-item-name" }, baseLabel)];
   const href = sharedFileHref(deal, item.kind, item.subject);
   if (release)
     return el(
       "li",
       { "data-shared": release.id },
-      el("span", {}, href ? el("a", { href }, label) : label, " · Shared"),
+      el(
+        "span",
+        { class: "deal-client-portal-item" },
+        el(
+          "span",
+          { class: "deal-client-portal-item-label" },
+          ...(href ? [el("a", { href }, ...labelNodes)] : labelNodes),
+        ),
+        el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+        el("span", { class: "deal-client-portal-vis", "data-vis": "shared" }, "Shared"),
+      ),
       "\n        ",
-      shareButton("Stop sharing", { "data-stop": release.id }),
+      shareButton("Stop sharing", { "data-stop": release.id, "aria-label": `Stop sharing ${baseLabel}` }),
     );
   const action =
     item.kind === "property"
       ? [propertyForm(item.subject)]
       : [
           "\n        ",
-          shareButton("Share with client", { "data-share-kind": item.kind, "data-share-subject": item.subject }),
+          shareButton("Share with client", {
+            "data-share-kind": item.kind,
+            "data-share-subject": item.subject,
+            "aria-label": `Share with client: ${baseLabel}`,
+          }),
         ];
-  return el("li", {}, el("span", {}, `${label} · Private`), ...action);
+  return el(
+    "li",
+    {},
+    el(
+      "span",
+      { class: "deal-client-portal-item" },
+      el("span", { class: "deal-client-portal-item-label" }, ...labelNodes),
+      el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+      el("span", { class: "deal-client-portal-vis", "data-vis": "private" }, "Private"),
+    ),
+    ...action,
+  );
 }
 
 export function sharingContent(deal: string, state: SharingState) {
-  const contacts = state.contacts.map(contactRow);
+  const enrolledContacts = state.contacts.filter((contact) => contact.enrolled).map(contactRow);
+  const unenrolledContacts = state.contacts.filter((contact) => !contact.enrolled).map(contactRow);
   const items = state.shareable.map((item) =>
     itemRow(
       deal,
@@ -186,20 +228,38 @@ export function sharingContent(deal: string, state: SharingState) {
   );
   const list = (items: HTMLElement[]) => el("ul", { class: "deal-client-portal-list" }, ...items);
   const note = (message: string) => el("p", { class: "deal-client-portal-none" }, message);
+  const peopleBody =
+    enrolledContacts.length && unenrolledContacts.length
+      ? [
+          list(enrolledContacts),
+          "\n    ",
+          el("h3", { class: "deal-client-portal-subhead" }, "Not in the portal yet"),
+          "\n    ",
+          list(unenrolledContacts),
+        ]
+      : enrolledContacts.length
+        ? [list(enrolledContacts)]
+        : unenrolledContacts.length
+          ? [
+              el("h3", { class: "deal-client-portal-subhead" }, "Not in the portal yet"),
+              "\n    ",
+              list(unenrolledContacts),
+            ]
+          : [note("Add a client or client contact to the deal first.")];
   const people = el(
     "section",
     { class: "deal-client-portal", "aria-labelledby": "deal-portal-people" },
     "\n    ",
     el("h2", { id: "deal-portal-people" }, "People in the portal"),
     "\n    ",
-    contacts.length ? list(contacts) : note("Add a client or client contact to the deal first."),
+    ...peopleBody,
     "\n  ",
   );
   const shared = el(
     "section",
     { class: "deal-client-portal", "aria-labelledby": "deal-portal-shared" },
     "\n    ",
-    el("h2", { id: "deal-portal-shared" }, "What the client sees"),
+    el("h2", { id: "deal-portal-shared" }, "Choose what to share"),
     "\n    ",
     note(
       "Everything starts private. Progress, dates and next steps follow your edits once shared. Documents and client copies stay at the shared version.",

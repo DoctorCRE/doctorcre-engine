@@ -1,4 +1,6 @@
-import { createQuickAddButton, mountQuickAdd, openQuickAddDealForm, quickAddDeals, quickAddParty, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
+import { mountDocCompanion } from './ui-doc-companion.generated.js';
+import { currentDocFocus, pageDocContext } from './doc-context.js';
+import { createQuickAddButton, createQuickAddCapture, mountQuickAdd, openQuickAddDealForm, quickAddDeals, quickAddParty, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { isTextEntry } from './ui-keyboard-input.generated.js';
 import { mountKeyboardShortcuts, mountSingleKeySetting } from './ui-keyboard-shortcuts.generated.js';
 import { createMcpRequests } from './mcp-requests.mjs';
@@ -48,7 +50,24 @@ function mountShellQuickAdd(root, pathname) {
       return (result.sent.what ?? result.sent.summary) === draft ? 'saved' : 'previous';
     });
   }
+  let captureClient;
+  const liveClient = () => (captureClient ??= import('./live-client.js').then(({ createLiveClient }) => createLiveClient()));
+  const capture = createQuickAddCapture({
+    active() {
+      const target = activeParty() ?? quickAddDeals.forms?.activeRecord();
+      return target ? { kind: target.kind === 'deal' ? 'deal' : 'party', id: target.id, name: target.label, roles: [], city: null } : null;
+    },
+    async find(query) {
+      return (await liveClient()).find({ query }, { searchRecords: true });
+    },
+    async post(path, receipt, body) {
+      if (privateSession()?.revoked) return { ok: false };
+      const result = await (await liveClient()).savePartnerRecordOnce(path, receipt, body);
+      return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.problem?.error };
+    },
+  });
   const picker = mountQuickAdd(plus, {
+    capture,
     disabledReason(kind) {
       const party = activeParty();
       if (party && (kind === 'step' || kind === 'note')) {
@@ -95,6 +114,7 @@ function mountShellQuickAdd(root, pathname) {
   win.addEventListener('doctorcre-session-invalidated', () => {
     takeQuickAdd(null);
     partyClient = undefined;
+    captureClient = undefined;
     for (const trigger of root.querySelectorAll('[data-quick-add-trigger]')) trigger.disabled = true;
     picker.dispose();
   }, { once: true });
@@ -105,6 +125,11 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const location = globalThis.location;
   const host = mountNavigation(root, pathname, { location });
   if (!host) return;
+  if (privateSession() && pageDocContext && !root.querySelector('.doc-chat-page') && pathname !== '/doc-chats') {
+    mountDocCompanion(root, currentDocFocus, listener => pageDocContext.subscribe(snapshot => {
+      if (snapshot.state !== "updating") listener();
+    }), () => import('./ui-doc-chat.generated.js'));
+  }
   const engineSignIn = root.documentElement.dataset.partnerSignIn === 'engine';
   if (engineSignIn) {
     const scope = new URL('/tours/', location.href);
@@ -118,7 +143,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const warnRecents = () => console.warn('Could not record recent workspace destinations.');
   // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
   const track = () => root.defaultView.requestAnimationFrame(() => {
-    void Promise.all([history(), import('./doc-context.js')]).then(([{ rememberAddress, rememberDestination }, { pageDocContext }]) => {
+    void history().then(({ rememberAddress, rememberDestination }) => {
       if (retired) return;
       rememberAddress(location.href);
       pageDocContext?.subscribe(snapshot => {
@@ -136,13 +161,17 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const toggle = root.createElement('button');
   toggle.type = 'button';
   toggle.className = 'app-shell-search quick-switcher-toggle v2-btn v2-btn--quiet';
-  toggle.setAttribute('aria-label', 'Search and quick switcher');
   toggle.setAttribute('aria-haspopup', 'dialog');
   // On a Mac, Ctrl+K is the text fields' delete-to-end-of-line.
   const mac = /Mac|iPhone|iPad/.test(root.defaultView.navigator.platform);
   toggle.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
   toggle.title = mac ? 'Search (⌘K)' : 'Search (Ctrl+K)';
-  toggle.append(...Array.from(search.childNodes, (node) => node.cloneNode(true)));
+  const srLabel = root.createElement('span');
+  srLabel.className = 'sr-only';
+  srLabel.textContent = 'Search and quick switcher';
+  toggle.append(srLabel, ...Array.from(search.childNodes, (node) => node.cloneNode(true)));
+  toggle.querySelector('.app-shell-search-label')?.setAttribute('aria-hidden', 'true');
+  if (!mac) toggle.querySelector('kbd').textContent = 'Ctrl+K';
   if (search.hasAttribute("aria-current")) toggle.setAttribute("aria-current", "page");
   search.replaceWith(toggle);
   const { picker, plus } = mountShellQuickAdd(root, pathname);

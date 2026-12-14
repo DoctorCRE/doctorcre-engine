@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type FormEvent,
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -10,20 +11,27 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
+import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import type { DocLinkRequest } from "../doc-link";
+import { DocWatches } from "../doc-watches.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
+import type { RecordDetail } from "../primitives/pane.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
+import { DisclosureChevron } from "./board-snapshot.tsx";
+import { docsRead, stakesInPlay } from "./briefing.ts";
 import { useComingUpDates } from "./coming-up-tile";
 import {
   type AskAction,
@@ -36,6 +44,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
+import type { DealGlance } from "./deal-tiles.ts";
 import { DealBoardSnapshot, useHomeDeals } from "./deals-tile";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
@@ -49,6 +58,7 @@ import {
   hasEngineReview,
   openStepRefusal,
 } from "./engine-review.ts";
+import { type HomeView, readHomeView, saveHomeView } from "./home-view.ts";
 import {
   type Action,
   askRecordUrl,
@@ -74,16 +84,19 @@ import {
 import { LeadBoardSnapshot } from "./lead-snapshot.tsx";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
-import { MoveFocus } from "./move-focus.tsx";
+import { MoveFocus, watchScope } from "./move-focus.tsx";
 import {
   type HomeMove,
+  leadMove,
   type MoveFilter,
   moveGroups,
   moveMatches,
+  paneHeader,
   type QueueMove,
   queueMoves,
   type WarmReplyMove,
 } from "./move-queue.ts";
+import { OutreachDraft } from "./outreach-draft.tsx";
 import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
@@ -106,7 +119,8 @@ import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
 import { TerritoryRadarHomeCard } from "./territory-radar-card.tsx";
-import { DayRail, homeToursQueryKey, NextMeeting, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
+import type { MeetingRow } from "./today-lines.ts";
+import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useTodayTours } from "./today-meetings.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean };
@@ -127,6 +141,8 @@ const liveTileKeys = [
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
 const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
+const snapshotQuiet = (snapshot: InboxSnapshot | undefined) =>
+  snapshot && "quiet_follow_ups" in snapshot ? snapshot.quiet_follow_ups : EMPTY_QUIET;
 const EMPTY_WARM_REPLIES: readonly HomeWarmReply[] = [];
 const snapshotWarmReplies = (snapshot: InboxSnapshot | undefined) =>
   snapshot && "warm_replies" in snapshot ? snapshot.warm_replies : EMPTY_WARM_REPLIES;
@@ -489,16 +505,22 @@ function PartnerAskCard({
   );
 }
 
-const contactKind = { meeting: "Meeting", call: "Call", email: "Email" } as const;
+function lastContact(text: string | null, day: string | null, today: string, kind: string | null) {
+  const summary = emailTopic(text, []);
+  const when = activityWhen(day, today);
+  const source = [kind, when].filter(Boolean).join(" ");
+  if (!summary) return capitalize(source) || "None on record";
+  return source ? `${summary} (${source})` : summary;
+}
 
-function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>) {
-  const kind = quiet.last_contact_kind && contactKind[quiet.last_contact_kind];
-  const last = quiet.last_contact_on
-    ? [cardDate.format(new Date(quiet.last_contact_on)), kind].filter(Boolean).join(" · ")
-    : "None on record";
+function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>, today: string) {
+  const last = lastContact(quiet.last_contact_summary, quiet.last_contact_on, today, quiet.last_contact_kind);
   const facts = [
+    {
+      label: "Why reach out",
+      value: "The usual check-in date has passed. Ask what has changed since the last update.",
+    },
     { label: "Last contact", value: last },
-    { label: "Summary", value: quiet.last_contact_summary },
     { label: "Due", value: due, late: group === "Overdue" },
   ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
   return { facts, openHref: quiet.open_url };
@@ -529,7 +551,13 @@ function prepRecord(prep: Extract<HomeMove, { kind: "prep" }>["prep"], headerRec
   };
 }
 
-function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: string, headerRecord: string | null) {
+const STEP_DIRECTION_LABEL: Partial<Record<StepPurpose, string>> = { fulfill: "Action owed", follow_up: "Follow up" };
+
+function moveFacts(
+  move: Exclude<HomeMove, { kind: "quiet" | "prep" }>,
+  today: string,
+  headerRecord: string | null,
+): RecordDetail["facts"][number][] {
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
   const when = dates ? moveDay(dates, today) : null;
@@ -538,33 +566,99 @@ function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: s
   const why =
     item &&
     (snoozeLabel(item) || holdLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
-  const dealFact = item?.deal_id || move.kind === "date";
-  return [
-    { label: "Why now", value: why === move.title ? null : why },
-    { label: dealFact ? "Deal" : "Record", value: dealFact && move.record === headerRecord ? null : move.record },
+  const facts: { label: string; value: string | null | undefined; late?: boolean }[] = [
+    { label: move.contact ? "Why reach out" : "Why now", value: item?.taskWhy ?? (why === move.title ? null : why) },
+    { label: "Next step", value: move.contact && item?.title !== move.title ? item?.title : null },
+    { label: "Waiting", value: move.status === "hold" && item?.taskWhy && why !== item.taskWhy ? why : null },
+    { label: "Purpose", value: item?.stepDirection && STEP_DIRECTION_LABEL[item.stepDirection.purpose] },
+    ...recordFacts(move, headerRecord),
     {
       label: move.kind === "date" ? "Date" : "Due",
-      value: [when, relative].filter(Boolean).join(" · "),
+      // A typed step with no stated date stays in Today without claiming a due date.
+      value: item?.stepDirection && !dates ? null : [when, relative].filter(Boolean).join(" · "),
       late: move.group === "Overdue",
     },
-  ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
+  ];
+  return facts.flatMap(({ label, value, late }) =>
+    value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : [],
+  );
 }
 
-function moveRecord(move: HomeMove, today: string, headerRecord: string | null) {
-  if (move.kind === "quiet") return quietRecord(move);
+/** A move's record, read as its deal when it has one, and the resolved deal beside a contact's record. */
+function recordFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, headerRecord: string | null) {
+  const item = move.kind === "item" ? move.item : null;
+  if (item?.deal_id || move.kind === "date")
+    return [{ label: "Deal", value: move.record === headerRecord ? null : move.record }];
+  const deal = item?.display_deal?.name;
+  return [
+    { label: "Record", value: move.record === headerRecord ? null : move.record },
+    { label: "Deal", value: deal === headerRecord ? null : deal },
+  ];
+}
+
+function renderMoveTitle(title: string) {
+  if (!title.includes(" · ")) return title;
+  const parts = title.split(" · ");
+  let cursor = 0;
+  return parts.map((part, index) => {
+    const start = cursor;
+    cursor += part.length + 3;
+    if (index === parts.length - 1) return <Fragment key={`${start}:${part}`}>{part}</Fragment>;
+    const split = part.lastIndexOf(" ");
+    const head = split >= 0 ? part.slice(0, split + 1) : "";
+    const tail = split >= 0 ? part.slice(split + 1) : part;
+    return (
+      <Fragment key={`${start}:${part}`}>
+        {head}
+        <span className="home-middot">{tail} ·</span>{" "}
+      </Fragment>
+    );
+  });
+}
+
+function moveDealId(move: HomeMove) {
+  if (move.kind === "date") return move.date.dealId;
+  return move.kind === "item" ? (move.item.deal_id ?? move.item.display_deal?.id ?? null) : null;
+}
+
+function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
+  if (move.kind === "quiet") return quietRecord(move, today);
   if (move.kind === "prep") return prepRecord(move.prep, headerRecord);
   const item = move.kind === "item" ? move.item : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
-  const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
+  const dealId = moveDealId(move);
   const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
+  const facts = moveFacts(move, today, headerRecord);
+  if (glance) {
+    const { stage, next, last } = glance;
+    facts.push({ label: "Stage", value: stage });
+    if (next && next.text.trim().toLowerCase() !== (item?.title ?? move.title).trim().toLowerCase()) {
+      const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
+      facts.push({ label: "Next step", value });
+    }
+    if (last) {
+      const value = lastContact(last.text, last.day, today, last.text ? "recorded" : null);
+      facts.push({ label: "Last contact", value, clamp: true });
+    }
+  }
   return {
-    facts: moveFacts(move, today, headerRecord),
+    facts,
     ...(openHref && { openHref }),
     ...(dealId && { docScope: { kind: "deal" as const, id: dealId } }),
   };
 }
 
-function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: boolean; close: () => void }) {
+function WarmReplyFocus({
+  move,
+  actor,
+  phone,
+  close,
+}: {
+  move: WarmReplyMove;
+  actor: InboxProps["actor"];
+  phone: boolean;
+  close: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     if (phone) dialog.current?.showModal();
@@ -572,7 +666,7 @@ function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: bo
   const content = (
     <>
       <header className="v2-pane-band v2-pane-band--controls">
-        {move.record && <span className="home-focus-context">{move.record}</span>}
+        <span className="home-focus-context">{paneHeader(move)}</span>
         {phone && (
           <button className="v2-btn v2-btn--quiet" type="button" onClick={close} aria-label="Close">
             Close
@@ -582,6 +676,7 @@ function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: bo
       <div className="v2-pane-body">
         <div className="v2-pane-eyebrow">
           <span className="v2-tag" data-status={move.status}>
+            {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
             {move.category}
           </span>
         </div>
@@ -594,6 +689,7 @@ function WarmReplyFocus({ move, phone, close }: { move: WarmReplyMove; phone: bo
             </div>
           ))}
         </dl>
+        <OutreachDraft move={move} actor={actor} />
       </div>
       <footer className="v2-pane-actions">
         <a className="v2-btn v2-btn--primary" href={move.openHref}>
@@ -622,13 +718,15 @@ function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   const key = event.key.toLowerCase();
   const host = event.currentTarget;
   if (key === "f") {
-    host.querySelector<HTMLElement>("[data-shortcut-filter]")?.focus();
+    const filter = host.querySelector<HTMLElement>("[data-shortcut-filter]");
+    if (!filter) return false;
+    filter.focus();
     event.preventDefault();
     return true;
   }
   if (
     !(event.target instanceof Element) ||
-    !event.target.closest('.home-move-row[aria-pressed="true"], .home-focus-host')
+    !event.target.closest('.home-move-row:is([aria-pressed="true"], [aria-expanded="true"]), .home-focus-host')
   )
     return false;
   const action = key === "e" ? "[data-pane-primary]" : key === "s" ? "[data-home-snooze]" : null;
@@ -638,6 +736,70 @@ function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   event.preventDefault();
   button.click();
   return true;
+}
+
+function DocsRead({
+  moves,
+  today,
+  meetings,
+}: {
+  moves: readonly QueueMove[] | undefined;
+  today: string;
+  meetings: readonly MeetingRow[];
+}) {
+  const now = useScheduleClock(meetings);
+  const read = docsRead(moves, today, now, meetings);
+  if (!read) return null;
+  return (
+    <div className="home-docs-read">
+      <strong>Doc's read</strong>
+      <p>{read}</p>
+    </div>
+  );
+}
+
+function HomeViewSwitch({
+  view,
+  locked,
+  choose,
+}: {
+  view: HomeView;
+  locked: boolean;
+  choose: (view: HomeView) => void;
+}) {
+  const [slot, setSlot] = useState<Element | null>(null);
+  useLayoutEffect(() => {
+    setSlot(document.querySelector("#appTopbar .home-topbar-slot"));
+  }, []);
+  if (!slot) return null;
+  return createPortal(
+    <fieldset
+      className="v2-segmented home-view-switch"
+      aria-label="Home view"
+      onKeyDown={(event) => {
+        if (locked || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        const next = event.key === "ArrowLeft" ? "desk" : "memo";
+        event.preventDefault();
+        choose(next);
+        event.currentTarget.querySelector<HTMLButtonElement>(`button[value="${next}"]`)?.focus();
+      }}
+    >
+      {(["desk", "memo"] as const).map((option) => (
+        <button
+          key={option}
+          className="v2-segment"
+          type="button"
+          value={option}
+          aria-pressed={view === option}
+          disabled={locked}
+          onClick={() => choose(option)}
+        >
+          {option === "desk" ? "Desk" : "Memo"}
+        </button>
+      ))}
+    </fieldset>,
+    slot,
+  );
 }
 
 function Inbox({
@@ -656,16 +818,24 @@ function Inbox({
   const [moveId, setMoveId] = useState<string | null>(null);
   const [phone, setPhone] = useState(() => matchMedia(TOUCH_LAYOUT).matches);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [view, setView] = useState<HomeView>(() => (redesigned ? readHomeView() : "desk"));
+  const memo = view === "memo";
+  const activeFilter = memo ? "all" : filter;
+  // Moving the portal's container keeps the open review mounted when switching views.
+  const [moveDetail] = useState(() => document.createElement("div"));
+  const attachMoveDetail = useCallback(
+    (host: HTMLDivElement | null) => {
+      host?.append(moveDetail);
+    },
+    [moveDetail],
+  );
   const sheetOpener = useRef<HTMLElement | null>(null);
   const focusDetails = useRef(false);
-  const [waitingOpen, setWaitingOpen] = useState(false);
   useEffect(() => {
     const layout = matchMedia(TOUCH_LAYOUT);
     const update = () => {
       setPhone(layout.matches);
       setSheetOpen(false);
-      setScheduleOpen(false);
     };
     layout.addEventListener("change", update);
     return () => layout.removeEventListener("change", update);
@@ -718,8 +888,8 @@ function Inbox({
   });
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const deals = useHomeDeals(redesigned);
-  const comingUpDates = useComingUpDates(redesigned, meetingDay);
-  // The rail follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
+  const comingUpDates = useComingUpDates(redesigned, meetingDay, actor);
+  // The ribbon follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
   const agenda = meetings.data?.agenda;
   const scheduleDay = agenda?.day === "tomorrow" ? agenda.date : meetingDay;
   const scheduleTomorrow = scheduleDay !== meetingDay;
@@ -731,10 +901,19 @@ function Inbox({
     setNotice(message);
   }, []);
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
-  const quietFollowUps = (query.data && "quiet_follow_ups" in query.data && query.data.quiet_follow_ups) || EMPTY_QUIET;
+  const quietFollowUps = snapshotQuiet(query.data);
   const meetingPreps = snapshotPreps(query.data);
-  const queueKnown = !query.isPending && !query.isError && !meetings.isPending && !meetings.isError;
-  const scheduleModalRows = useMeetingRows(meetings.data, scheduleDay);
+  const incomplete = query.data && "grouped" in query.data ? query.data.incomplete : undefined;
+  const queueKnown =
+    query.isSuccess &&
+    !query.isFetching &&
+    !incomplete?.length &&
+    meetings.isSuccess &&
+    !meetings.isFetching &&
+    !meetings.data.incomplete &&
+    comingUpDates.loaded &&
+    !comingUpDates.isError;
+  const scheduleRows = useMeetingRows(meetings.isError ? undefined : meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
     const refreshes = new Map<string, "reading" | "queued">();
@@ -792,7 +971,7 @@ function Inbox({
     );
   }
   const [reviewing, setReviewing] = useState<InboxItem | null>(null);
-  // After a save from the open item: a card with decisions left stays open, else the row after it in its tile opens.
+  // A review with decisions left can stay open. A finished move gives way to the next lead.
   function moveOn(saved: InboxItem) {
     if (!home) {
       setReviewing(null);
@@ -805,28 +984,24 @@ function Inbox({
         rows,
         comingUpDates.rows,
         meetingOutcomes,
-        quietFollowUps,
+        snapshotQuiet(snapshot),
         meetingDay,
         partner,
         snapshotPreps(snapshot),
         snapshotWarmReplies(snapshot),
-      ).filter((move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"));
+      ).filter((move) => moveMatches(move, activeFilter));
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
       );
-      const at = visibleMoves.findIndex((move) => move.id === cardKey(saved));
-      const next =
-        kept ??
-        [...visibleMoves.slice(at + 1), ...visibleMoves.slice(0, Math.max(at, 0)).reverse()]
-          .map(({ id }) => live.find((move) => move.id === id && id !== cardKey(saved)))
-          .find(Boolean) ??
-        live.find((move) => move.id !== cardKey(saved));
-      setMoveId(next?.id ?? null);
+      const next = kept ?? leadMove(live, meetingDay)?.move;
+      setMoveId(kept?.id ?? null);
       setReviewing(next?.kind === "item" ? next.item : null);
       if (!next) {
         setSheetOpen(false);
         focusRow();
-      } else if (!phone && !kept) focusRow([next.kind === "item" ? next.item.item_id : next.id]);
+      } else if (!phone && !kept) {
+        focusRow([next.kind === "item" ? next.item.item_id : next.id]);
+      }
       return kept?.kind === "item" ? kept.item : null;
     }
     const live = rows[tileOf(saved)];
@@ -879,6 +1054,7 @@ function Inbox({
   function beginSave(save: Save) {
     const alone = !inFlight.current.size;
     inFlight.current.add(save);
+    if (redesigned && chosenMove) setMoveId(chosenMove.id);
     setSaving(new Set(inFlight.current));
     // A read running during another save is that save's own follow-up; cancelling it would strand its result.
     return alone ? cache.cancelQueries({ queryKey }) : Promise.resolve();
@@ -1094,7 +1270,8 @@ function Inbox({
         .map((id) => links.find((node) => node.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow === id))
         .find(Boolean) ||
       links[0] ||
-      root.current?.querySelector<HTMLElement>(".home-queue h2, .home-slice h2, .inbox-header button") ||
+      root.current?.querySelector<HTMLElement>(".home-queue h2, .home-slice h2") ||
+      document.querySelector<HTMLElement>("#inboxCommands button") ||
       root.current;
     target?.focus();
     target?.scrollIntoView({ block: "center" });
@@ -1177,7 +1354,7 @@ function Inbox({
           confirmSave(savedMessage(savedLabel(operation.request), operation.before));
           setPending(null);
         } else showNotice(coverFailure(operation.request.covers, results), true);
-        focusRow(neighbours);
+        if (!redesigned || saved !== results.length) focusRow(neighbours);
         return;
       }
       const successes = results.filter((result) => result.ok);
@@ -1236,7 +1413,8 @@ function Inbox({
         );
         if (!operation.undoing) setUndo([]);
         setPending(null);
-        focusRow(operation.undoing ? operation.before.map((item) => item.item_id) : neighbours);
+        if (operation.undoing) focusRow(operation.before.map((item) => item.item_id));
+        else if (!redesigned) focusRow(neighbours);
         return;
       }
       if ((successes.length || changed.length) && !operation.undoing) {
@@ -1374,9 +1552,18 @@ function Inbox({
     meetingPreps,
     snapshotWarmReplies(query.data),
   );
-  const filteredMoves = moves.filter((move) => moveMatches(move, filter));
-  const visibleMoves = filteredMoves.filter((move) => waitingOpen || move.group !== "Waiting");
-  const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
+  const visibleMoves = moves.filter((move) => moveMatches(move, activeFilter));
+  const emptyText =
+    activeFilter === "email" ? "No open email moves" : activeFilter === "tasks" ? "No open tasks" : "No open moves";
+  const selectedMove = visibleMoves.find(({ id }) => id === moveId);
+  const chosenMove = selectedMove ?? leadMove(visibleMoves, meetingDay)?.move;
+  if (redesigned && moveId && !selectedMove) setMoveId(null);
+  const briefingMoves =
+    query.data && !query.isError
+      ? moves.filter(
+          (move) => !(meetings.isError && move.kind === "meeting") && !(comingUpDates.isError && move.kind === "date"),
+        )
+      : undefined;
   const queue = redesigned
     ? visibleMoves.flatMap((move) => (move.kind === "item" ? [move.item] : []))
     : reviewing
@@ -1416,6 +1603,13 @@ function Inbox({
       ? undoChange(entry)
       : showNotice("This card changed after the save. Undo is unavailable; nothing was changed.", true);
   const placed = shelves(items, item_id);
+  const SHELF_LABELS = {
+    working: "Dr. CRE is working",
+    held: "Held",
+    done: "Done",
+    snoozed: "Snoozed",
+    settled: "Settled",
+  } as const;
   const visibleShelves = (["working", "held", "done", "snoozed", "settled"] as const).filter(
     (shelf) => shelf !== "settled" || !query.data?.engine_marks,
   );
@@ -1435,7 +1629,6 @@ function Inbox({
     (item: InboxItem, opener: HTMLElement | null) => {
       if (redesigned) {
         setMoveId(cardKey(item));
-        if (tileOf(item) === "waiting") setWaitingOpen(true);
         if (phone) {
           sheetOpener.current = opener;
           setSheetOpen(true);
@@ -1499,6 +1692,7 @@ function Inbox({
     const namedAction = presentation?.primaryAction;
     const feedbackReview = namedAction === "Review feedback";
     const open = reviewing?.item_id === item.item_id;
+    const decisionClass = `inbox-primary v2-btn ${item_id === item.item_id || selected.has(item.item_id) ? "v2-btn--primary" : "v2-btn--secondary"}`;
     const checklist = item.checklist && (
       <StepChecklist
         checklist={item.checklist}
@@ -1562,12 +1756,12 @@ function Inbox({
         : item.disposition === "settled"
           ? "Hidden from inbox by you"
           : item.source_state === "working"
-            ? "Dr. CRE is working."
+            ? (home || item.section !== "working") && "Dr. CRE is working."
             : item.source_state === "done"
               ? completionLabel(item)
               : item.source_state === "failed"
                 ? home && !presentation && !legacyFailedReply && "Open the card to review the failed action."
-                : !item.engine_marks && "Ready for your attention");
+                : home && !item.engine_marks && "Ready for your attention");
     const waitingOn =
       item.waiting_reason ??
       (item.waiting_on &&
@@ -1582,6 +1776,18 @@ function Inbox({
         ? `Returns ${snoozeDate.format(new Date(item.returns_at))}`
         : null;
     const hold = holdLabel(item);
+    const statusMark =
+      deliveryMark ||
+      (!item.engine_marks && item.source_state === "failed" && <span className="inbox-failed">Failed</span>);
+    const statusDetail = [
+      delivery?.failure_reason,
+      waitingOn,
+      detail,
+      returns,
+      hold || (item.section === "held" && "On hold"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const propertyFeedback =
       feedbackReview &&
       source &&
@@ -1615,10 +1821,12 @@ function Inbox({
           if (!openingLocked && !directUrl) openCard(item, event.currentTarget);
         }}
       >
-        {keepWordsWhole(item.title)}
+        {home ? keepWordsWhole(item.title) : item.title}
       </Link>
-    ) : (
+    ) : home ? (
       keepWordsWhole(item.title)
+    ) : (
+      item.title
     );
     const snoozeButton = snoozable && (
       <button
@@ -1774,7 +1982,6 @@ function Inbox({
           }
           if (keepOpen) {
             setReviewing((open) => (open && cardKey(open) === cardKey(current) ? current : open));
-            if (redesigned && tileOf(current) === "waiting") setWaitingOpen(true);
           }
           if (receipt)
             confirmSave(savedMessage(SAVED.complete, [current]), { action: "reopen", items: [current], receipt });
@@ -1882,7 +2089,13 @@ function Inbox({
         )}
       </ReviewCard>
     );
-    if (renderReviewOnly) return reviewElement;
+    if (renderReviewOnly)
+      return (
+        <>
+          {reviewClient && <h3 className="sr-only">Evidence and decisions</h3>}
+          {reviewElement}
+        </>
+      );
     return (
       <article
         key={cardKey(item)}
@@ -1977,35 +2190,20 @@ function Inbox({
               />
             </label>
             <div className="inbox-copy">
-              <p className="inbox-meta">
-                <span>{item.kind_label}</span>
-                {!item.engine_marks && (
-                  <span className={`inbox-badge inbox-${item.source_state}`}>
-                    {item.source_state.replaceAll("_", " ")}
-                  </span>
-                )}
-              </p>
-              <h3
-                className={presentation || open || item_id === item.item_id ? "inbox-title-expanded" : undefined}
-                tabIndex={canOpen ? undefined : -1}
-              >
-                {titleLink}
-              </h3>
+              <h3 tabIndex={canOpen ? undefined : -1}>{titleLink}</h3>
               {covered && <p className="inbox-detail">{covered}</p>}
-              {presentation && <p className="inbox-why">{presentation.why}</p>}
-              {(item.context_label || due || item.covers) && (
-                <p className="inbox-context">
-                  {item.context_label}
-                  {due && (
-                    <>
-                      {" "}
-                      {item.context_label && "· "}
-                      {dueCaption}
-                    </>
-                  )}
-                  {item.covers && ` · Covers ${item.covers.length} reminders`}
-                </p>
-              )}
+              <p className="inbox-context">
+                {item.kind_label}
+                {item.context_label && item.context_label !== item.title && ` · ${item.context_label}`}
+                {dueCaption && (
+                  <>
+                    {" "}
+                    · <span className={daysLate ? "inbox-failed" : undefined}>{dueCaption}</span>
+                  </>
+                )}
+                {item.covers && ` · Covers ${item.covers.length} reminders`}
+              </p>
+              {presentation && presentation.why !== item.title && <p className="inbox-why">{presentation.why}</p>}
               {callAt && !presentation && (
                 <p className="inbox-detail">
                   From your call{callContact && ` with ${callContact}`} on{" "}
@@ -2017,18 +2215,11 @@ function Inbox({
                   Received <time dateTime={emailAt}>{snoozeDate.format(new Date(emailAt))}</time>
                 </p>
               )}
-              {(delivery || detail || hold || waitingOn || returns || item.section === "held") && (
+              {(statusMark || statusDetail) && (
                 <p className="inbox-detail">
-                  {deliveryMark}
-                  {[
-                    delivery?.failure_reason,
-                    waitingOn,
-                    detail,
-                    returns,
-                    hold || (item.section === "held" && "On hold"),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  {statusMark}
+                  {statusMark && statusDetail && " · "}
+                  {statusDetail}
                 </p>
               )}
               {deepLinked}
@@ -2038,7 +2229,7 @@ function Inbox({
                 {!waitingCard && presentation && !(open && namedAction === "Mark done") && (
                   <button
                     type="button"
-                    className={open ? undefined : "inbox-primary"}
+                    className={open ? undefined : decisionClass}
                     aria-expanded={directUrl || namedAction === "Mark done" ? undefined : open}
                     disabled={namedAction === "Mark done" ? busy || !completable : openingLocked}
                     onClick={(event) => {
@@ -2052,7 +2243,7 @@ function Inbox({
                 {!presentation && !waitingCard && canOpen && (
                   <button
                     type="button"
-                    className={completable || tourDone || reviewLabel ? undefined : "inbox-primary"}
+                    className={completable || tourDone || reviewLabel ? undefined : decisionClass}
                     aria-expanded={directUrl ? undefined : open}
                     disabled={openingLocked}
                     onClick={(event) => openDetails(event.currentTarget)}
@@ -2063,7 +2254,7 @@ function Inbox({
                 {!presentation && reviewLabel && (
                   <button
                     type="button"
-                    className={open ? undefined : "inbox-primary"}
+                    className={open ? undefined : decisionClass}
                     aria-expanded={open}
                     disabled={openingLocked}
                     onClick={(event) => openCard(item, event.currentTarget)}
@@ -2083,7 +2274,7 @@ function Inbox({
                 {!presentation && (completable || tourDone) && !open && (
                   <button
                     type="button"
-                    className="inbox-primary"
+                    className={decisionClass}
                     disabled={busy || open}
                     onClick={() => finish(item, tourDone ? "done" : "complete")}
                   >
@@ -2096,8 +2287,14 @@ function Inbox({
                   </p>
                 )}
                 {wakeable && !open && (
-                  <button type="button" disabled={busy} onClick={() => act(markAction, [item])}>
-                    {primary}
+                  <button type="button" aria-label={primary} disabled={busy} onClick={() => act(markAction, [item])}>
+                    {primary === "Hide from inbox" ? (
+                      <>
+                        Hide<span className="inbox-hide-suffix"> from inbox</span>
+                      </>
+                    ) : (
+                      primary
+                    )}
                   </button>
                 )}
                 {!open && snoozeButton}
@@ -2166,6 +2363,13 @@ function Inbox({
     }
   });
 
+  const chosenId = chosenMove?.id;
+  useLayoutEffect(() => {
+    if (!memo || phone || !chosenId) return;
+    const expanded = root.current?.querySelector('.home-move-row[aria-expanded="true"]');
+    expanded?.scrollIntoView({ block: "nearest" });
+  }, [memo, phone, chosenId]);
+
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
     focusDetails.current = keyboard && !phone;
@@ -2179,43 +2383,50 @@ function Inbox({
       }
     }
   }
-  const stepsOnly = filteredMoves.every((move) => move.category === "Step");
   function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
+    const open = paneShown && chosenId === move.id;
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
         <button
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-pressed={paneShown && chosenMove?.id === move.id}
+          aria-pressed={!memo || phone ? open : undefined}
+          aria-expanded={memo && !phone ? open : undefined}
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
-          <span className="v2-row-title">{keepWordsWhole(move.title)}</span>
           <span className="v2-row-meta">
-            {!(stepsOnly && move.category === "Step") && (
-              <span className="v2-tag" data-status={move.status}>
-                {move.category}
-              </span>
+            <span className="v2-tag" data-status={move.status}>
+              {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
+              {move.category}
+            </span>
+            {move.kind === "item" && move.filter === "tasks" && move.item.source_state === "failed" && (
+              <span>Didn't go through</span>
             )}
             {move.record && <span className="home-move-record">{move.record}</span>}
             {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
+          <span className="v2-row-title">{renderMoveTitle(move.title)}</span>
+          <DisclosureChevron className="home-move-chevron" />
         </button>
+        {memo && open && <div ref={attachMoveDetail} />}
       </div>
     );
   }
   function renderMoveFocus(move: QueueMove) {
     if (move.kind === "warm_reply")
-      return <WarmReplyFocus key={move.id} move={move} phone={phone} close={closeSheet} />;
+      return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
-    const record = moveRecord(move, today, move.record);
+    const dealId = moveDealId(move);
+    const record = moveRecord(move, today, move.record, dealId ? deals.data?.context[dealId] : undefined);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus
         key={move.id}
         move={move}
+        selected
         phone={phone}
         locked={openingLocked}
         close={closeSheet}
@@ -2230,6 +2441,7 @@ function Inbox({
           </p>
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true })}
+        <OutreachDraft move={move} actor={actor} />
         {move.kind === "meeting" && <MeetingReview data={meetings.data} review={move.meeting} finish={finishMeeting} />}
         {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
         {move.kind === "date" && (
@@ -2242,6 +2454,8 @@ function Inbox({
       </MoveFocus>
     );
   }
+  const commandsSlot = !home && document.getElementById("inboxCommands");
+  const freshnessSlot = !home && document.getElementById("inboxFreshness");
   return (
     <section
       aria-label="Inbox cards"
@@ -2271,47 +2485,67 @@ function Inbox({
         <div className="home-surface">
           <HomeActions
             today={meetingDay}
-            tomorrow={scheduleTomorrow}
-            expanded={scheduleOpen}
-            toggleSchedule={() => setScheduleOpen(!scheduleOpen)}
             updatedAt={query.dataUpdatedAt}
             refreshing={query.isFetching}
             refresh={() => {
               void query.refetch();
               void meetings.refetch();
+              void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
+            }}
+          />
+          <HomeViewSwitch
+            view={view}
+            locked={openingLocked}
+            choose={(next) => {
+              if (openingLocked || next === view) return;
+              if (chosenMove) {
+                setMoveId(chosenMove.id);
+                if (next === "desk" && !moveMatches(chosenMove, filter)) setFilter("all");
+              }
+              setView(next);
+              saveHomeView(next);
             }}
           />
           {coverPartner && <CoverMenuItem partner={partner} disabled={openingLocked} cover={coverPartner} />}
         </div>
       )}
       {home && !redesigned && <h1 className="sr-only">Home</h1>}
-      {!home && (
-        <header className="inbox-header">
-          <div>
-            <h1>Inbox</h1>
-          </div>
-          <button
-            type="button"
-            disabled={query.isFetching || busy || !!pending || !online}
-            onClick={() => void query.refetch()}
-          >
-            Refresh inbox
-          </button>
-        </header>
-      )}
+      {commandsSlot &&
+        createPortal(
+          <>
+            <h2>Needs your attention{query.data && <span> {placed.inbox.length}</span>}</h2>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              disabled={query.isFetching || busy || !!pending || !online}
+              onClick={() => void query.refetch()}
+            >
+              Refresh inbox
+            </button>
+          </>,
+          commandsSlot,
+        )}
+      {freshnessSlot &&
+        query.dataUpdatedAt > 0 &&
+        createPortal(
+          <time dateTime={new Date(query.dataUpdatedAt).toISOString()}>
+            Updated {formatClock(new Date(query.dataUpdatedAt))}
+          </time>,
+          freshnessSlot,
+        )}
       {!home && (
         <div className="inbox-health" role="status">
           {!online
             ? "Offline · Inbox changes unavailable. Nothing will replay automatically."
-            : query.isFetching
+            : query.isFetching && query.data
               ? "Updating inbox…"
-              : query.isError
+              : query.isError && query.data
                 ? "Update unavailable"
-                : query.isStale
+                : query.isStale && query.data
                   ? "Snapshot may be stale · Refresh before acting."
-                  : "Up to date"}
+                  : null}
         </div>
       )}
       {!home && query.data && !query.data.engine_marks && !query.data.auto_settle_enabled && (
@@ -2345,33 +2579,12 @@ function Inbox({
           {!home && (
             <>
               <section className="inbox-section" aria-label="Inbox">
-                <div className="inbox-section-title">
-                  <h2>
-                    Needs your attention <span>{placed.inbox.length}</span>
-                  </h2>
-                </div>
-                {placed.inbox.length ? (
-                  placed.inbox.map(row)
-                ) : (
-                  <div className="inbox-empty">
-                    <h3>You’re all caught up.</h3>
-                  </div>
-                )}
+                {placed.inbox.length ? placed.inbox.map(row) : <p className="inbox-empty">You’re all caught up.</p>}
               </section>
               {visibleShelves.map((shelf) => (
                 <details className="inbox-shelf" key={shelf} open={placed.current?.section === shelf || undefined}>
                   <summary>
-                    <span>
-                      {shelf === "working"
-                        ? "Dr. CRE is working"
-                        : shelf === "held"
-                          ? "Held"
-                          : shelf === "done"
-                            ? "Done"
-                            : shelf === "snoozed"
-                              ? "Snoozed"
-                              : "Settled"}
-                    </span>
+                    <span>{SHELF_LABELS[shelf]}</span>
                     <span>{placed[shelf].length}</span>
                   </summary>
                   {placed[shelf].length ? (
@@ -2386,67 +2599,77 @@ function Inbox({
         </>
       )}
       {redesigned && (
-        <div className="home-workspace">
-          <NextMeeting
-            rows={scheduleModalRows}
+        <div className="home-workspace" data-view={view}>
+          <DayRibbon
+            rows={scheduleRows}
             today={scheduleDay}
             tomorrow={scheduleTomorrow}
-            className="home-next home-next-meeting"
-            unavailable={meetings.isError}
+            tours={todayTours.isError ? [] : (todayTours.data ?? [])}
             pending={meetings.isPending || todayTours.isPending}
-          />
-          <section className="home-queue" aria-label="Your Moves">
-            <header className="home-band">
-              <h2 tabIndex={-1}>Your Moves</h2>
-              <fieldset className="v2-segmented" aria-label="Filter Your Moves">
-                {(
-                  [
-                    ["all", "All"],
-                    ["email", "Email"],
-                    ["tasks", "Tasks"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="v2-segment"
-                    aria-pressed={filter === value}
-                    aria-disabled={openingLocked || undefined}
-                    data-shortcut-filter={value === filter ? "" : undefined}
-                    onClick={() => {
-                      if (openingLocked || value === filter) return;
-                      setFilter(value);
-                      setMoveId(null);
-                      setSheetOpen(false);
-                      setReviewing(null);
-                    }}
-                  >
-                    {label} <span className="v2-count">{moves.filter((move) => moveMatches(move, value)).length}</span>
-                  </button>
-                ))}
-              </fieldset>
-            </header>
+            failed={meetings.isError}
+            toursError={todayTours.isError}
+            stakes={stakesInPlay(briefingMoves)}
+          >
+            {docLinkRequest && (
+              <section className="home-ribbon-watch" aria-label="Doc watch">
+                <DocWatches request={docLinkRequest} home scope={watchScope(chosenMove)} />
+              </section>
+            )}
+          </DayRibbon>
+          <section className={memo ? "home-memo" : "home-queue"} aria-label={memo ? "Memo" : "Your Moves"}>
+            <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />
+            {memo ? (
+              <h2 className="sr-only">Memo</h2>
+            ) : (
+              <header className="home-band">
+                <h2 tabIndex={-1}>Your Moves</h2>
+                <fieldset className="v2-segmented" aria-label="Filter Your Moves">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["email", "Email"],
+                      ["tasks", "Tasks"],
+                    ] as const
+                  ).map(([value, label]) => {
+                    const count = moves.filter((move) => moveMatches(move, value)).length;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        className="v2-segment"
+                        aria-pressed={filter === value}
+                        aria-disabled={openingLocked || undefined}
+                        data-empty={count === 0 || undefined}
+                        data-shortcut-filter={value === filter ? "" : undefined}
+                        onClick={() => {
+                          if (openingLocked || value === filter) return;
+                          setFilter(value);
+                          setMoveId(null);
+                          setSheetOpen(false);
+                          setReviewing(null);
+                        }}
+                      >
+                        {label} <span className="v2-count">{count}</span>
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </header>
+            )}
             <div className="home-move-list">
+              {query.data && "inquiry_count" in query.data && query.data.inquiry_count && activeFilter !== "email" && (
+                <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
+                  Inquiries awaiting a response ({query.data.inquiry_count})
+                </a>
+              )}
               {moveGroups.map((group) => {
-                const rows = filteredMoves.filter((move) => move.group === group);
+                const rows = visibleMoves.filter((move) => move.group === group);
                 if (!rows.length) return null;
-                const heading = (
-                  <>
-                    {group} <span className="v2-count">{rows.length}</span>
-                  </>
-                );
-                return group === "Waiting" ? (
-                  <details
-                    key={group}
-                    open={waitingOpen}
-                    onToggle={(event) => setWaitingOpen(event.currentTarget.open)}
-                  >
-                    <summary className="home-group-heading">{heading}</summary>
-                    {rows.map(renderMove)}
-                  </details>
-                ) : (
+                return (
                   <section key={group} className="home-move-group">
-                    <h3 className="home-group-heading">{heading}</h3>
+                    <h3 className="home-group-heading">
+                      {group} {!memo && <span className="v2-count">{rows.length}</span>}
+                    </h3>
                     {rows.map(renderMove)}
                   </section>
                 );
@@ -2461,49 +2684,40 @@ function Inbox({
                   Meeting reviews unavailable.
                 </p>
               )}
-              {/* Meeting reviews are moves too, so the queue is empty only once they have been read. */}
-              {!visibleMoves.length && phone && queueKnown && <p className="home-read-message">No open moves</p>}
+              {!meetings.isError && meetings.data?.incomplete && (
+                <p className="home-read-message" role="status">
+                  Check Outlook for missing meetings.
+                </p>
+              )}
+              {incomplete?.map((label) => (
+                <p key={label} className="home-read-message" role="status">
+                  {label} unavailable.
+                </p>
+              ))}
+              {!chosenMove && queueKnown && <p className="home-read-message">{emptyText}</p>}
+            </div>
+            <div className="home-board-figures">
+              <DealBoardSnapshot
+                data={deals.data}
+                unavailable={deals.isError}
+                isPending={deals.isPending}
+                partner={actor ?? null}
+                controller={recordPanel}
+                panelRef={recordDialog}
+                readItem={readHomeEvidence}
+              />
+              <LeadBoardSnapshot enabled={redesigned} />
+              <TerritoryRadarHomeCard enabled={redesigned} />
             </div>
           </section>
-          <section className="home-focus" aria-label="Selected move">
-            {chosenMove && paneShown ? (
-              renderMoveFocus(chosenMove)
-            ) : (
-              <div className="home-focus-empty">
-                <div className="home-band" />
-                {queueKnown && (
-                  <>
-                    <p>No open moves</p>
-                    <NextMeeting rows={scheduleModalRows} today={scheduleDay} tomorrow={scheduleTomorrow} />
-                  </>
-                )}
-              </div>
-            )}
-          </section>
-          <DayRail
-            rows={scheduleModalRows}
-            today={scheduleDay}
-            tomorrow={scheduleTomorrow}
-            tours={todayTours.data ?? []}
-            pending={meetings.isPending || todayTours.isPending}
-            failed={meetings.isError}
-            toursError={todayTours.isError}
-            expanded={scheduleOpen}
-          >
-            <DealBoardSnapshot
-              data={deals.data}
-              unavailable={deals.isError}
-              isPending={deals.isPending}
-              partner={actor ?? null}
-              controller={recordPanel}
-              panelRef={recordDialog}
-              readItem={readHomeEvidence}
-            />
-            <LeadBoardSnapshot enabled={redesigned} />
-            <TerritoryRadarHomeCard enabled={redesigned} />
-          </DayRail>
+          {!memo && (
+            <section className="home-focus" aria-label="Selected move">
+              <div ref={attachMoveDetail} />
+            </section>
+          )}
         </div>
       )}
+      {redesigned && chosenMove && paneShown && createPortal(renderMoveFocus(chosenMove), moveDetail)}
       {redesigned && <dialog id="homeDealRecord" ref={recordDialog} className="shared-record-panel home-deal-record" />}
       {home && !redesigned && (
         <HomeGrid snapshot={query.data}>

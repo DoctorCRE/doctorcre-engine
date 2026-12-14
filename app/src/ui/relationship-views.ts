@@ -1,13 +1,17 @@
 import type { Child, dom } from "./dom.ts";
 import {
   type Camp,
+  edgeEnd,
+  fanAnchors,
   fanPaths,
   LENS_CAP,
   type Lens,
   type LensCard,
   type LensNode,
   type Point,
+  pathTag,
   type WarmPath,
+  wirePath,
 } from "./relationship-lens.ts";
 
 type Dom = Pick<ReturnType<typeof dom>, "el" | "svg">;
@@ -39,9 +43,10 @@ function recordCard({ el, svg }: Dom, node: LensNode, nodeMeta: CardMeta, classN
   );
 }
 
-function linkText({ links }: LensCard) {
+function linkText({ links, offered }: LensCard) {
   const labels = new Map<string, { vias: Set<string>; routes: Set<string> }>();
-  for (const { label, via, route } of links) {
+  for (const { kind, label: name, via, route } of links) {
+    const label = offered && kind === "can_introduce" ? "" : name;
     const text = labels.get(label) ?? { vias: new Set<string>(), routes: new Set<string>() };
     if (via) text.vias.add(via.name);
     if (route) text.routes.add(`${route.direction} ${route.node.name}`);
@@ -51,11 +56,13 @@ function linkText({ links }: LensCard) {
     .map(([label, { vias, routes }]) =>
       [label, vias.size ? `via ${[...vias].join(", ")}` : "", ...routes].filter(Boolean).join(" · "),
     )
+    .filter(Boolean)
     .join(" · ");
 }
 
 function lensSide(dom: Dom, side: Side, cards: LensCard[], expanded: boolean, nodeMeta: CardMeta) {
   const { el } = dom;
+  if (!cards.length) return null;
   const heading = side === "in" ? "lensIn" : "lensOut";
   return el(
     "section",
@@ -66,24 +73,24 @@ function lensSide(dom: Dom, side: Side, cards: LensCard[], expanded: boolean, no
       side === "in" ? "Connected from " : "Connects to ",
       el("span", { class: "v2-count" }, cards.length),
     ),
-    cards.length === 0
-      ? el("p", { class: "rel-lens-none" }, "None yet")
-      : el(
-          "ul",
-          { class: "rel-lens-list", role: "list" },
-          (expanded ? cards : cards.slice(0, LENS_CAP)).map((card) => {
-            const button = recordCard(
-              dom,
-              card.node,
-              nodeMeta,
-              "rel-node rel-card",
-              el("span", { class: "rel-card-link" }, linkText(card)),
-              card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
-            );
-            button.dataset.wire = card.wire;
-            return el("li", null, button);
-          }),
-        ),
+    el(
+      "ul",
+      { class: "rel-lens-list", role: "list" },
+      (expanded ? cards : cards.slice(0, LENS_CAP)).map((card) => {
+        const link = linkText(card);
+        const button = recordCard(
+          dom,
+          card.node,
+          nodeMeta,
+          "rel-node rel-card",
+          link ? el("span", { class: "rel-card-link" }, link) : null,
+          card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
+        );
+        button.dataset.wire = card.wire;
+        button.dataset.directed = String(card.directed);
+        return el("li", null, button);
+      }),
+    ),
     !expanded && cards.length > LENS_CAP
       ? el(
           "button",
@@ -98,13 +105,33 @@ function railArrow(el: Dom["el"], glyph: string, text: string) {
   return [el("span", { "aria-hidden": "true" }, glyph), el("span", { class: "sr-only" }, ` ${text} `)];
 }
 
-function renderPath(el: Dom["el"], centre: LensNode, path: WarmPath, active: boolean) {
+const PATH_KIND_LABELS: Record<string, string> = {
+  vendor: "Vendor",
+  client: "Client",
+  lead: "Lead",
+  contact: "Contact",
+  deal: "Deal",
+};
+
+// Each arrow is one hop out from the focused record, so the arrows count the same hops as the tag.
+function renderPath(dom: Dom, path: WarmPath, active: boolean) {
+  const { el, svg } = dom;
   const button = (node: LensNode) =>
-    el("button", { class: "rel-path-node", type: "button", "data-node": node.id }, el("span", null, node.name));
+    el(
+      "button",
+      {
+        class: "rel-path-node",
+        type: "button",
+        "data-node": node.id,
+        "aria-label": `${node.name}, ${PATH_KIND_LABELS[node.kind] ?? node.kind}`,
+      },
+      nodeGlyph(node.kind, svg),
+      el("span", null, node.name),
+    );
   const track =
     path.shape === "fork"
       ? [
-          railArrow(el, "⇉", "through"),
+          railArrow(el, "→", "through"),
           el(
             "span",
             { class: "rel-path-fork" },
@@ -114,18 +141,12 @@ function renderPath(el: Dom["el"], centre: LensNode, path: WarmPath, active: boo
           railArrow(el, "⇒", "to"),
           button(path.target),
         ]
-      : path.chain.map((node) => [railArrow(el, "→", "to"), button(node)]);
-  const tag = path.offered
-    ? "Introduction on offer"
-    : path.shape === "fork"
-      ? `${path.routes} routes`
-      : `${path.hops} hops`;
+      : path.chain.map((node, index) => [railArrow(el, "→", index ? "to" : "through"), button(node)]);
   return el(
     "li",
     { class: active ? "rel-path is-active" : "rel-path", "data-shape": path.shape },
-    el("span", { class: "rel-path-start" }, centre.name),
-    track,
-    el("span", { class: "v2-tag rel-path-tag" }, tag),
+    el("span", { class: "rel-path-track" }, track),
+    el("span", { class: "v2-tag rel-path-tag" }, pathTag(path)),
   );
 }
 
@@ -153,6 +174,7 @@ export function renderLens(
   dom: Dom,
   {
     lens,
+    deals,
     paths,
     trail,
     focus,
@@ -161,6 +183,7 @@ export function renderLens(
     ownerName,
   }: {
     lens: Lens;
+    deals: number;
     paths: WarmPath[];
     trail: LensNode[];
     focus: string | null;
@@ -177,6 +200,7 @@ export function renderLens(
     centre,
     nodeMeta,
     "rel-card rel-lens-focus",
+    deals ? el("span", { class: "rel-card-stat" }, `${deals} open ${deals === 1 ? "deal" : "deals"}`) : null,
     offers
       ? el("span", { class: "rel-card-stat" }, `${offers} ${offers === 1 ? "introduction" : "introductions"} on offer`)
       : null,
@@ -186,7 +210,12 @@ export function renderLens(
     "div",
     { class: "rel-lens-grid", "data-previous": previous },
     lensSide(dom, "in", inbound, expanded.in, nodeMeta),
-    el("div", { class: "rel-lens-centre" }, el("h3", { class: "sr-only" }, "Focused record"), focusCard),
+    el(
+      "div",
+      { class: "rel-lens-centre" },
+      el("h3", { class: "sr-only" }, "Focused record"),
+      el("div", { class: "rel-lens-anchor" }, focusCard),
+    ),
     lensSide(dom, "out", outbound, expanded.out, nodeMeta),
     svg("svg", { class: "rel-lens-wires", "aria-hidden": "true" }),
   );
@@ -194,31 +223,33 @@ export function renderLens(
   return el(
     "div",
     { class: "rel-lens", "data-view": "lens" },
-    el(
-      "nav",
-      { class: "rel-trail", "aria-label": "Trail" },
-      el(
-        "ol",
-        { role: "list" },
-        trail.map(({ id, name }, index) => [
-          index ? el("li", { "aria-hidden": "true" }, "→") : null,
+    trail.length > 1
+      ? el(
+          "nav",
+          { class: "rel-trail", "aria-label": "Trail" },
           el(
-            "li",
-            null,
-            el(
-              "button",
-              {
-                class: "rel-crumb",
-                type: "button",
-                "data-crumb": id,
-                "aria-current": id === centre.id ? "location" : null,
-              },
-              el("span", { class: "rel-crumb-name" }, name),
-            ),
+            "ol",
+            { role: "list" },
+            trail.map(({ id, name }, index) => [
+              index ? el("li", { "aria-hidden": "true" }, "→") : null,
+              el(
+                "li",
+                null,
+                el(
+                  "button",
+                  {
+                    class: "rel-crumb",
+                    type: "button",
+                    "data-crumb": id,
+                    "aria-current": id === centre.id ? "location" : null,
+                  },
+                  el("span", { class: "rel-crumb-name" }, name),
+                ),
+              ),
+            ]),
           ),
-        ]),
-      ),
-    ),
+        )
+      : null,
     grid,
     el(
       "section",
@@ -228,7 +259,7 @@ export function renderLens(
         ? el(
             "ol",
             { role: "list" },
-            paths.map((path) => renderPath(el, centre, path, focus === centre.id && path.target.id === previous)),
+            paths.map((path) => renderPath(dom, path, focus === centre.id && path.target.id === previous)),
           )
         : el("p", { class: "rel-path-empty" }, "No warm paths beyond direct connections"),
     ),
@@ -242,6 +273,7 @@ function renderSeat(
   badges: string[],
   ties: Camp["headTies"],
   head: boolean,
+  note?: string,
 ) {
   const { el } = dom;
   return el(
@@ -252,11 +284,14 @@ function renderSeat(
       node,
       nodeMeta,
       head ? "rel-node rel-card rel-card--head" : "rel-node rel-card",
-      el(
-        "span",
-        { class: "rel-card-badges" },
-        badges.map((badge) => el("span", { class: "v2-tag" }, badge)),
-      ),
+      badges.length
+        ? el(
+            "span",
+            { class: "rel-card-badges" },
+            badges.map((badge) => el("span", { class: "v2-tag" }, badge)),
+          )
+        : null,
+      note ? el("span", { class: "rel-card-note" }, note) : null,
     ),
     ties.length
       ? el(
@@ -310,8 +345,7 @@ export function renderTeams(
       referrer ? chip(referrer) : null,
       referrer && client ? arrow("referred") : null,
       client ? chip(client) : null,
-      deal.owner && (referrer || client) ? arrow("deal owned by") : null,
-      deal.owner ? el("li", null, ownerName(deal.owner)) : null,
+      deal.owner ? el("li", { class: "rel-provenance-owner" }, `Owner ${ownerName(deal.owner)}`) : null,
       deal.summary ? el("li", { class: "rel-provenance-phase" }, deal.summary) : null,
     ),
     el(
@@ -331,8 +365,8 @@ export function renderTeams(
           el(
             "ul",
             { role: "list" },
-            head && headBadge ? renderSeat(dom, head, nodeMeta, [headBadge], headTies, true) : null,
-            seats.map(({ node, badges, ties }) => renderSeat(dom, node, nodeMeta, badges, ties, false)),
+            head ? renderSeat(dom, head, nodeMeta, headBadge ? [headBadge] : [], headTies, true) : null,
+            seats.map(({ node, badges, note, ties }) => renderSeat(dom, node, nodeMeta, badges, ties, false, note)),
           ),
         );
       }),
@@ -351,46 +385,61 @@ function visibleAnchor(node: HTMLElement, grid: DOMRect, edge: "left" | "right")
   return { node, point: { x: box[edge] - grid.left, y: y - grid.top } };
 }
 
-function drawFan(
-  svg: Dom["svg"],
-  anchor: Point,
-  ends: Wire[],
-  centre: string | undefined,
-  previous: string | undefined,
-  inbound: boolean,
-) {
-  return fanPaths(
-    anchor,
-    ends.map(({ point }) => point),
-  ).map((d, index) => {
-    const wire = ends[index];
-    const id = wire?.node.dataset.node;
-    return svg("path", {
-      d,
-      class: id === previous ? "rel-edge is-active" : "rel-edge",
-      "data-edge": wire?.node.dataset.wire ?? "connection",
-      "data-edge-from": inbound ? id : centre,
-      "data-edge-to": inbound ? centre : id,
-    });
-  });
+/** Wires leave the focused card across its inset height, in the order of their ends, so they never pinch together. */
+function spreadAnchors(edge: { x: number; top: number; bottom: number }, count: number): Point[] {
+  const inset = 12;
+  const span = Math.max(0, edge.bottom - edge.top - 2 * inset);
+  if (count < 2 || span < 8 * (count - 1)) return fanAnchors(edge, count);
+  return Array.from({ length: count }, (_, i) => ({ x: edge.x, y: edge.top + inset + (i * span) / (count - 1) }));
 }
 
 export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
   const wires = grid.querySelector(".rel-lens-wires");
-  const centre = grid.querySelector<HTMLElement>(".rel-lens-centre");
-  const focus = centre?.querySelector<HTMLElement>(".rel-lens-focus");
-  if (!wires || !centre || !focus) return;
+  const anchor = grid.querySelector(".rel-lens-anchor");
+  const focus = anchor?.querySelector<HTMLElement>(".rel-lens-focus");
+  if (!wires || !anchor || !focus) return;
   const frame = grid.getBoundingClientRect();
-  const box = centre.getBoundingClientRect();
-  const y = (box.top + box.bottom) / 2 - frame.top;
+  const card = anchor.getBoundingClientRect();
+  const centreId = focus.dataset.node;
+  const previous = grid.dataset.previous;
   wires.replaceChildren(
     ...[true, false].flatMap((inbound) => {
       const side = inbound ? "in" : "out";
       const ends = [...grid.querySelectorAll<HTMLElement>(`[data-side="${side}"] .rel-node`)]
         .map((node) => visibleAnchor(node, frame, inbound ? "right" : "left"))
         .filter((wire) => wire !== null);
-      const x = (inbound ? box.left : box.right) - frame.left;
-      return drawFan(svg, { x, y }, ends, focus.dataset.node, grid.dataset.previous, inbound);
+      const anchors = spreadAnchors(
+        {
+          x: (inbound ? card.left : card.right) - frame.left,
+          top: card.top - frame.top,
+          bottom: card.bottom - frame.top,
+        },
+        ends.length,
+      );
+      return ends.flatMap((wire, index) => {
+        const anchor = anchors[index];
+        if (!anchor) return [];
+        const id = wire.node.dataset.node;
+        const active = id === previous;
+        const directed = wire.node.dataset.directed === "true";
+        const end = inbound ? anchor : wire.point;
+        const marker = directed ? end : { x: end.x - 2.5, y: end.y };
+        return [
+          svg("path", {
+            d: wirePath(anchor, wire.point),
+            class: active ? "rel-edge is-active" : "rel-edge",
+            "data-edge": wire.node.dataset.wire ?? "connection",
+            "data-edge-from": inbound ? id : centreId,
+            "data-edge-to": inbound ? centreId : id,
+          }),
+          svg("path", {
+            d: edgeEnd(marker, directed),
+            class: active ? "rel-edge-end is-active" : "rel-edge-end",
+            "data-edge": wire.node.dataset.wire ?? "connection",
+            "data-edge-end": directed ? "arrow" : "dot",
+          }),
+        ];
+      });
     }),
   );
 }
@@ -463,5 +512,12 @@ export function playPivot(grid: HTMLElement, before: DOMRect) {
   );
   for (const side of grid.querySelectorAll(".rel-lens-side"))
     side.animate?.([{ opacity: 0.4 }, { opacity: 1 }], timing);
-  grid.querySelector(".rel-lens-wires")?.animate?.([{ opacity: 0 }, { opacity: 1 }], timing);
+  grid.querySelector(".rel-lens-wires")?.animate?.(
+    [
+      { opacity: 0, offset: 0 },
+      { opacity: 0, offset: 0.64 },
+      { opacity: 1, offset: 1 },
+    ],
+    timing,
+  );
 }

@@ -1,3 +1,5 @@
+import type { KnowledgeSource } from "./knowledge.ts";
+
 export const DEAL_BOARD_VERSION = "local-deals-board.v2";
 export const DEAL_TIMELINE_VERSION = "deal-timeline.v1";
 export const DEAL_ITEMS_VERSION = "deal-items.v1";
@@ -235,6 +237,232 @@ export type LegacyDealTimeline = DealTimeline & {
 	})[];
 };
 
+export type PlanContractReview = {
+	kind: "purchase" | "land" | "lease";
+	workflow: { id: string; version: number } | null;
+	steps: {
+		key: string;
+		label: string;
+		track: "main" | "alongside" | "conditional";
+		owner_role: string;
+		subtasks: string[];
+	}[];
+	lenders: string[];
+	dates: {
+		id: string;
+		kind: string;
+		label: string;
+		source: string;
+		status: "open" | "proposed";
+		on: string;
+		outdated: boolean;
+		conflict: boolean;
+	}[];
+	terms: {
+		version: number;
+		executed_on: string | null;
+		ti_per_sf: number | null;
+		commencement_on: string | null;
+		rent_starts_on: string | null;
+		rent_days_after_delivery: number | null;
+	} | null;
+	offers: {
+		id: string;
+		round: number;
+		property: string;
+		ti_per_sf: number | null;
+		commencement_on: string | null;
+		commencement_days_after_delivery: number | null;
+	}[];
+	comparison?: ContractComparison;
+};
+
+export type ClosingSignature =
+	| "signed"
+	| "unsigned"
+	| "unreadable"
+	| "unverified";
+
+export type ClosingDocument = {
+	id: string;
+	name: string;
+	kind: string | null;
+	version: number;
+	signature: ClosingSignature;
+	reason: string;
+};
+
+export type ClosingPacket = {
+	to: string;
+	emails: string[];
+	subject: string;
+	body: string;
+};
+
+/** Read-only: nothing here is sent, signed, shared or closed. A partner does each step by hand. */
+export type PlanClosingRoom = {
+	readiness: {
+		key:
+			| "entity"
+			| "attorney"
+			| "title"
+			| "conditions"
+			| "signatures"
+			| "estoppel"
+			| "critical_dates"
+			| "final_agreements"
+			| "executed_comparable"
+			| "cpa_lease_back";
+		label: string;
+		state: "ready" | "missing" | "verify" | "not_applicable";
+		detail: string;
+	}[];
+	/** Only a signed closing statement can stand as proof that the deal closed. */
+	closing_statement: {
+		state: ClosingSignature | "missing";
+		document: ClosingDocument | null;
+		blocks_won: boolean;
+		message: string;
+	};
+	final_agreements: ClosingDocument[];
+	dates: {
+		id: string;
+		label: string;
+		on: string;
+		status: "confirmed" | "proposed";
+	}[];
+	conditions: string[];
+	questions: string[];
+	payment: {
+		/** Changed or conflicting instructions; each needs a callback to a number already on file. */
+		alerts: {
+			kind: "changed" | "conflicting";
+			summary: string;
+			sources: string[];
+		}[];
+		/** Emails and filed documents that mention payment instructions at all. */
+		mentions: number;
+		unreadable: { id: string; name: string; reason: string }[];
+	};
+	packets: { closing: ClosingPacket; documents: ClosingPacket };
+};
+
+/** A note a partner copies or opens in Mail. `emails` holds only reviewed addresses from the deal's own records. */
+export type IntakeDraft = {
+	to: string;
+	emails: string[];
+	subject: string;
+	body: string;
+};
+
+export type IntakeCheck = {
+	label: string;
+	state: "ready" | "missing" | "verify";
+	detail: string;
+};
+
+export type IntakeContact = {
+	name: string;
+	email: string | null;
+	phone: string | null;
+};
+
+export type ProfessionalRole =
+	| "attorney"
+	| "lender"
+	| "title"
+	| "cpa"
+	| "contractor"
+	| "architect"
+	| "equipment_it";
+
+/** Read-only: nothing here is sent, saved or added to the deal. A partner makes each decision by hand. */
+export type PlanIntakePrep = {
+	representation: {
+		state: "signed" | "awaiting_signature" | "skipped" | "missing";
+		detail: string;
+	};
+	/** Why outbound welcome or listing-side outreach waits. */
+	holds: string[];
+	welcome: IntakeDraft;
+	feasibility: {
+		verified: { label: string; value: string; source: string }[];
+		/** Assumptions a partner confirms before touring or offering. */
+		unverified: { label: string; question: string }[];
+	};
+	guidance: {
+		step: string;
+		title: string;
+		notes: string | null;
+		sources: KnowledgeSource[];
+		freshness: { due_on: string; stale: boolean };
+	}[];
+	/** Each draft goes to one side only: the professional on the deal, or the client when the role is missing. */
+	team: {
+		role: ProfessionalRole;
+		label: string;
+		reason: string;
+		on_deal: IntakeContact[];
+		introduction: IntakeDraft;
+	}[];
+	market: IntakeCheck[];
+};
+
+export type ContractClause =
+	| "rent"
+	| "operating_expenses"
+	| "term"
+	| "tenant_improvements"
+	| "free_rent"
+	| "escalation"
+	| "commencement"
+	| "rent_start"
+	| "expiration"
+	| "options"
+	| "use"
+	| "assignment"
+	| "guaranty"
+	| "exclusivity"
+	| "delivery";
+
+export type ContractFinding = {
+	clause: ContractClause;
+	kind: "omission" | "change" | "unreadable";
+	impact: "high" | "medium" | "low";
+	summary: string;
+	/** The printed page, counted from 1. */
+	page: number | null;
+	agreed_citation: string;
+	draft_citation: string;
+};
+
+/** Read-only: nothing here is sent or saved. Counsel or a partner records each resolution. */
+export type ContractComparison = {
+	draft: string;
+	against: string[];
+	findings: ContractFinding[];
+	unreadable_documents: {
+		id: string;
+		name: string;
+		version: number;
+		coverage:
+			| "complete"
+			| "partial"
+			| "no_text"
+			| "unavailable"
+			| "unknown"
+			| null;
+		reason: string;
+	}[];
+	questions: string[];
+	transmittal: {
+		to: string;
+		emails: string[];
+		subject: string;
+		body: string;
+	};
+};
+
 export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
 		client_phone: NullableText;
@@ -355,9 +583,13 @@ export type DealChangeReceipt = {
 	phase_changed_at?: string;
 } & ChangeVersionReceipt;
 
-export type DealCreateRequest = DealOpeningRequest & { client_id: string };
+export type DealCreateRequest = DealOpeningRequest & {
+	client_id: string;
+	seen_lease_version_id?: string | undefined;
+};
 export type ConvertDealProspectRequest = DealOpeningRequest & {
 	prospect_id: string;
+	seen_prospect_change_id?: number;
 } & (
 		| { client_id: string }
 		| {
@@ -388,18 +620,36 @@ const THUMBNAIL_TYPES = new Set([
 export const hasThumbnail = (contentType: string | null) =>
 	THUMBNAIL_TYPES.has(contentType?.split(";")[0]?.trim().toLowerCase() ?? "");
 
+export const CRITICAL_DATE_KINDS = [
+	"loi_expiry",
+	"option_notice",
+	"lease_commencement",
+	"rent_start",
+	"lease_end",
+	"due_diligence",
+	"phase_effective_date",
+	"other",
+] as const;
 export const CRITICAL_DATE_RESOLUTIONS = ["done", "dropped", "passed"] as const;
+export const CRITICAL_DATE_SAVED_STATUSES = [
+	"open",
+	...CRITICAL_DATE_RESOLUTIONS,
+] as const;
 export type CriticalDateAddRequest = DealSaveRequest & {
-	kind: string;
+	kind: (typeof CRITICAL_DATE_KINDS)[number];
 	due_on: string;
 	source: string;
 	note?: NullableText;
 };
 export type CriticalDateResolveRequest = DealSaveRequest & {
+	expected_status?: "proposed" | "open";
 	resolution: (typeof CRITICAL_DATE_RESOLUTIONS)[number];
 	reason: string;
 };
-export type CriticalDateReceipt = { critical_date_id: string; status: string };
+export type CriticalDateReceipt = {
+	critical_date_id: string;
+	status: (typeof CRITICAL_DATE_SAVED_STATUSES)[number];
+};
 
 export type NationalAccountOwner = "joe" | "dell";
 export type NationalAccountAddRequest = DealSaveRequest & {
@@ -420,6 +670,34 @@ export type NationalAccountAddReceipt = NationalAccountOwnerReceipt & {
 	name: string;
 };
 
+type LocationDeal = {
+	deal_id: string;
+	name: string;
+	owner: string;
+	referred_on: string;
+	phase: NullableText;
+	cohort: "open" | "closed_won" | "lost";
+	missing: { todo_key: string; label: string }[];
+	files: string[];
+};
+// One location's part of a brand update. It names nothing of another franchisee.
+type AccountLocation = {
+	location_id: string;
+	name: string;
+	member_since: string;
+	deals: LocationDeal[];
+};
+type TerritoryOverlap = {
+	market_id: string;
+	market: string;
+	location_ids: string[];
+};
+export type NationalAccountRollup = {
+	on: string;
+	locations: AccountLocation[];
+	territory_overlaps: TerritoryOverlap[];
+};
+
 export const STEP_BULLET_KINDS = [
 	"promised",
 	"call",
@@ -433,6 +711,15 @@ export const STEP_REPEAT_CADENCES = [
 	"every_quarter",
 	"every_year",
 ] as const;
+
+// Who owes the action: the partner fulfills it, or follows up on someone else's.
+export const STEP_PURPOSES = [
+	"fulfill",
+	"follow_up",
+	"vendor_hunt",
+	"vendor_nurture",
+] as const;
+export type StepPurpose = (typeof STEP_PURPOSES)[number];
 
 export type StepBullet =
 	| string
@@ -457,6 +744,7 @@ export type StepSubject = {
 };
 type StepFields = {
 	repeat_cadence?: (typeof STEP_REPEAT_CADENCES)[number] | null;
+	purpose?: StepPurpose | null;
 	what?: string;
 	owner_party_id?: NullableText;
 	due_on?: NullableText;
@@ -476,14 +764,24 @@ export type StepCreateRequest = DealSaveRequest &
 export type StepCompleteRequest = DealSaveRequest &
 	StepSubject & { seen_current_step?: SeenStep };
 export type StepChangeRequest = DealSaveRequest &
-	StepFields & {
-		seen_change_id: number;
-		strict_version?: true;
-		require_open?: true;
-		undo_move?: boolean;
-		item_bullets?: StepBullet[];
-		step_items?: StepItemEdit[];
-	};
+	Omit<StepFields, "purpose"> & { seen_change_id: number } & (
+		| {
+				strict_version: true;
+				require_open?: true;
+				undo_move?: boolean;
+				purpose?: StepPurpose | null;
+		  }
+		| {
+				strict_version?: never;
+				require_open?: never;
+				undo_move?: false;
+				purpose?: never;
+		  }
+	) &
+	(
+		| { item_bullets?: StepBullet[]; step_items?: never }
+		| { item_bullets?: never; step_items: StepItemEdit[] }
+	);
 export type StepTakeRequest = DealSaveRequest & { base_version: number };
 export type StepReopenRequest = DealSaveRequest & { base_version?: number };
 export type StepEndRequest = StepReopenRequest & {

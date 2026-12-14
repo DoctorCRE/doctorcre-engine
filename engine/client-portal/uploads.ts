@@ -20,6 +20,7 @@ import { portalTransaction } from "./transaction.ts";
 
 class FileTooLarge extends Error {}
 class FileIncomplete extends Error {}
+class ReturnedFileUnchecked extends Error {}
 
 const tooLarge = () =>
 	Response.json({ error: "file_too_large" }, { status: 413 });
@@ -28,6 +29,19 @@ const typeRefused = () =>
 		{ error: "file_type_refused", message: FILE_TYPE_MESSAGE },
 		{ status: 415 },
 	);
+
+const alreadyReturned = () =>
+	Response.json(
+		{
+			error: "file_already_returned",
+			message:
+				"This file was already returned for changes. Upload an updated file.",
+		},
+		{ status: 409 },
+	);
+
+const digest = (bytes: Buffer) =>
+	createHash("sha256").update(bytes).digest("hex");
 
 const PART_SIZE = 5 * 1024 * 1024;
 
@@ -95,14 +109,59 @@ type ScanVerdict = (file: {
 const invalid = () =>
 	Response.json({ error: "invalid_request" }, { status: 400 });
 
-function priorUpload(db: PortalDatabaseTransaction, key: string, id: string) {
+function requestUploads(db: PortalDatabaseTransaction, id: string) {
 	return db
 		.selectFrom("portal_files")
 		.innerJoin("portal_uploads", "portal_uploads.id", "portal_files.id")
-		.select(["portal_files.id", "portal_uploads.state"])
-		.where("portal_files.r2_key", "=", key)
+		.select([
+			"portal_files.id",
+			"portal_files.r2_key",
+			"portal_uploads.state",
+			"portal_uploads.bytes",
+		])
 		.where("portal_uploads.request_id", "=", id)
-		.executeTakeFirst();
+		.execute();
+}
+type RequestUpload = Awaited<ReturnType<typeof requestUploads>>[number];
+
+/** Reads each returned file of the same size from R2, outside any transaction; one it cannot read fails closed. */
+async function wasReturned(
+	bucket: R2Bucket,
+	returned: RequestUpload[],
+	{ bytes, sha256 }: { bytes: Buffer; sha256: string },
+) {
+	for (const upload of returned) {
+		if (upload.bytes !== bytes.length) continue;
+		const stored = upload.r2_key
+			? await bucket
+					.get(upload.r2_key)
+					.then((object) => object?.arrayBuffer())
+					.catch((cause) => {
+						throw new ReturnedFileUnchecked("Returned file unreadable", {
+							cause,
+						});
+					})
+			: undefined;
+		if (!stored) throw new ReturnedFileUnchecked();
+		if (digest(Buffer.from(stored)) === sha256) return true;
+	}
+	return false;
+}
+
+/** Under the request lock: a file returned of the same size since the R2 comparison was never compared. */
+async function returnedSinceCompared(
+	db: PortalDatabaseTransaction,
+	id: string,
+	compared: RequestUpload[],
+	bytes: number,
+) {
+	const checked = new Set(compared.map((upload) => upload.id));
+	return (await requestUploads(db, id)).some(
+		(upload) =>
+			upload.state === "needs_reupload" &&
+			upload.bytes === bytes &&
+			!checked.has(upload.id),
+	);
 }
 
 async function hasIdentity(db: PortalDatabaseTransaction) {
@@ -138,7 +197,7 @@ async function inspectUpload(
 	const bytes = Buffer.from(await object.arrayBuffer());
 	if (bytes.length !== object.size || !checkFile(bytes, mime))
 		throw new FileIncomplete();
-	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const sha256 = digest(bytes);
 	const verdict = scan_verdict
 		? await scan_verdict({ key, mime, sha256 }).catch(() => "checking" as const)
 		: "clean";
@@ -189,13 +248,15 @@ export async function portalUpload(
 				.executeTakeFirst();
 			if (!target) return portalNotFound();
 			if (!target.accepted_types?.includes(mime)) return typeRefused();
-			const prior = await priorUpload(db, key, id);
+			const uploads = await requestUploads(db, id);
+			const prior = uploads.find(({ r2_key }) => r2_key === key);
 			if (prior)
 				return Response.json({ upload_id: prior.id, state: prior.state });
 			if (target.state !== "requested") return portalNotFound();
+			return uploads.filter(({ state }) => state === "needs_reupload");
 		},
 	);
-	if (preflight) return preflight;
+	if (preflight instanceof Response) return preflight;
 
 	const body = request.body;
 	const stageKey = body ? `portal-quarantine/${randomUUID()}` : null;
@@ -217,6 +278,7 @@ export async function portalUpload(
 				if (file.verdict === "refused") return typeRefused();
 			}
 		}
+		if (await wasReturned(bucket, preflight, file)) return alreadyReturned();
 
 		const { bytes, sha256, verdict } = file;
 		const result = await portalTransaction(
@@ -228,7 +290,9 @@ export async function portalUpload(
 					db,
 				);
 				if (!(await hasIdentity(db))) return portalNotFound();
-				const prior = await priorUpload(db, key, id);
+				const prior = (await requestUploads(db, id)).find(
+					({ r2_key }) => r2_key === key,
+				);
 				if (prior)
 					return {
 						response: Response.json({
@@ -257,6 +321,11 @@ export async function portalUpload(
 					${key}, ${bytes.length}, ${sha256}, ${mime}) limit 1
 			`.execute(db);
 				if (!saved) return portalNotFound();
+				if (
+					saved.created &&
+					(await returnedSinceCompared(db, id, preflight, bytes.length))
+				)
+					throw new ReturnedFileUnchecked();
 				return {
 					response: Response.json(
 						{ upload_id: saved.upload_id, state: "in_review" },
@@ -279,6 +348,11 @@ export async function portalUpload(
 	} catch (error) {
 		if (error instanceof FileTooLarge) return tooLarge();
 		if (error instanceof FileIncomplete) return typeRefused();
+		if (error instanceof ReturnedFileUnchecked) {
+			// A retry of this attempt may already read or record the placed file.
+			keep = true;
+			return Response.json({ error: "portal_unavailable" }, { status: 503 });
+		}
 		throw error;
 	} finally {
 		const discard = stageKey ? [stageKey] : [];

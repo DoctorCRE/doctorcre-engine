@@ -7,9 +7,18 @@ import {
   type Plan,
   partner,
   plainText,
+  prerequisiteParents,
   proofRecordLabel,
   resultLine,
 } from "./deal-plan-model.ts";
+import {
+  activitySender,
+  dealActivityContacts,
+  emailActivity,
+  emailTopic,
+  isEmailActivity,
+  recentDay,
+} from "./plain-activity.ts";
 import { repeatMark } from "./repeat-cadence.ts";
 import type { TimelinePhase } from "./timeline.tsx";
 import { dayOf } from "./timeline-scale.ts";
@@ -61,6 +70,7 @@ export type CommandCenterInput = DealFacts & {
       id: string;
       name: string;
       phase: string | null;
+      outcome?: "won" | "lost" | null;
     };
   plan?: Plan | null;
   checklist?: {
@@ -105,7 +115,12 @@ export type CommandCenterInput = DealFacts & {
     | { kind: "meeting"; activity_id: string; happened_at: string; title: string | null }
   )[];
   thread?: readonly { text: string | null; created_at: string | null; origin?: NoteOrigin | null }[];
-  activities?: readonly { id?: string | null; summary: string | null; occurred_at: string | null }[];
+  activities?: readonly {
+    id?: string | null;
+    kind?: string | null;
+    summary: string | null;
+    occurred_at: string | null;
+  }[];
   properties?: readonly {
     id: string;
     name: string | null;
@@ -156,9 +171,9 @@ export type StepView = {
 export type PhaseView = {
   key: TrackPhase;
   name: string;
-  state: "done" | "active" | "upcoming";
+  state: "done" | "active" | "upcoming" | "ended";
   meta: string;
-  total: number;
+  todoProgress: { done: number; total: number };
   done: StepView[];
   active: StepView | null;
   upcoming: StepView[];
@@ -202,8 +217,8 @@ export type CommandCenter = {
   /** The phase tab the deal opens on: the focused step's phase, else the current phase. */
   openPhase: TrackPhase;
   stand: {
-    /** The open steps, each with who and when apart so a narrow line drops the title's end, never them. */
-    nextSteps: NextStepLine[];
+    /** Null when the selected Playbook already shows the open steps. */
+    nextSteps: NextStepLine[] | null;
     /** The latest note or movement in one short line. */
     lastNote: string | null;
     /** One short line of context, only when the Engine has one. */
@@ -248,12 +263,6 @@ const stageName = (phase: string | null) => (isTimelinePhase(phase) ? PHASES[pha
 const daysUntil = (day: string, today: string) => dayOf(day) - dayOf(today);
 const plural = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 
-const touchDay = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  month: "short",
-  day: "numeric",
-});
-
 export function relativeDays(days: number): string {
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
@@ -275,7 +284,13 @@ function shownPhase(phase: string | null): TrackPhase {
 /** Plan rows name a next step `step:<uuid>`; next actions and saves use the bare `<uuid>`. */
 const stepId = (id: string) => (id.startsWith("step:") ? id.slice("step:".length) : id);
 
-type Classified = { phase: TrackPhase | null; view: StepView; state: "done" | "open" | "skipped"; current: boolean };
+type Classified = {
+  kind: "todo" | "step";
+  phase: TrackPhase | null;
+  view: StepView;
+  state: "done" | "open" | "skipped";
+  current: boolean;
+};
 
 function todoSkipReason(row: TodoRow): string | null {
   const reason =
@@ -288,14 +303,14 @@ function todoSkipReason(row: TodoRow): string | null {
 }
 
 /** A finished workflow step's proof, or null while it is still open. */
-function todoProof(row: TodoRow, today: string): string | null {
-  const chart = chartRow(row, row.phase, today, new Map(), new Set());
-  if (!chart || chart.kind === "date" || (chart.state !== "done" && chart.state !== "checked")) return null;
+function todoProof(row: TodoRow, today: string, parent: TodoRow | undefined): string | null {
+  const chart = chartRow(row, row.phase, today, new Map(), new Set(), parent);
+  if (chart?.kind !== "todo" || (chart.state !== "done" && chart.state !== "checked")) return null;
   const { settlement } = row;
   if (settlement?.state === "proved_on_day" || settlement?.state === "proved_day_unknown")
     return proofRecordLabel(settlement.source, today);
   if (!settlement && chart.state === "done") return `Done ${chart.when}`;
-  return chart.when ?? "Done";
+  return chart.note ?? chart.when ?? "Done";
 }
 
 function dueFlags(due: string | null, today: string, ended = false) {
@@ -309,6 +324,7 @@ function classifyTodo(
   today: string,
   ended: boolean,
   cards: ReadonlyMap<string, string | null>,
+  parent: TodoRow | undefined,
 ): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : null;
   const result = cards.get(row.id);
@@ -329,11 +345,13 @@ function classifyTodo(
   };
   const skipReason = todoSkipReason(row);
   if (skipReason !== null)
-    return { phase, state: "skipped", current: false, view: { ...base, target: null, skipReason } };
-  const proof = todoProof(row, today);
-  if (proof !== null) return { phase, state: "done", current: false, view: { ...base, target: null, proof } };
+    return { kind: row.kind, phase, state: "skipped", current: false, view: { ...base, target: null, skipReason } };
+  const proof = todoProof(row, today, parent);
+  if (proof !== null)
+    return { kind: row.kind, phase, state: "done", current: false, view: { ...base, target: null, proof } };
   const due = row.state === "current" || row.state === "expected" ? row.expected_to_on : null;
   return {
+    kind: row.kind,
     phase,
     state: "open",
     current: row.state === "current",
@@ -371,6 +389,7 @@ function classifyStep(
   if (row.state === "done") {
     const end = row.done_on ?? row.to_on;
     return {
+      kind: row.kind,
       phase,
       state: "done",
       current: false,
@@ -378,6 +397,7 @@ function classifyStep(
     };
   }
   return {
+    kind: row.kind,
     phase,
     state: "open",
     current: true,
@@ -411,8 +431,8 @@ function unplannedSteps(input: CommandCenterInput, rows: readonly PlanRow[]): St
   );
 }
 
-function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null, today: string, counts: string) {
-  const span = plan?.phases.find((entry) => entry.phase === key);
+function phaseMeta(state: PhaseView["state"], span: Plan["phases"][number] | undefined, today: string, counts: string) {
+  if (state === "ended") return counts;
   if (state === "done") return span?.to_on ? `Done ${dayText(span.to_on, today)}` : "Done";
   if (state === "active") {
     const day = span?.from_on ? `Day ${daysUntil(today, span.from_on) + 1}` : null;
@@ -443,15 +463,26 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
   );
   const ended = input.deal.phase === "closed";
   const planRows = plan?.rows ?? [];
+  const todoRows = planRows.filter((row) => row.kind === "todo");
+  const parents = new Map(
+    TRACK.flatMap((phase) => [...prerequisiteParents(todoRows.filter((row) => row.phase === phase))]),
+  );
   const cards = workflowCards(input.checklist);
   const rows = [...planRows, ...unplannedSteps(input, planRows)].flatMap((row): Classified[] => {
-    if (row.kind === "todo") return [classifyTodo(row, input.today, ended, cards)];
+    if (row.kind === "todo") return [classifyTodo(row, input.today, ended, cards, parents.get(row.id))];
     if (row.kind === "step") return [classifyStep(row, current, input, titles, ended)];
     return [];
   });
   return TRACK.map((key, position) => {
-    const state: PhaseView["state"] = position < index ? "done" : position === index ? "active" : "upcoming";
+    const span = plan?.phases.find((entry) => entry.phase === key);
     const mine = rows.filter((row) => row.phase === key);
+    const todos = mine.filter((row) => row.kind === "todo" && row.state !== "skipped");
+    const todoProgress = { done: todos.filter((row) => row.state === "done").length, total: todos.length };
+    let state: PhaseView["state"] = position < index ? "done" : position === index ? "active" : "upcoming";
+    if (ended && input.deal.outcome === "lost") {
+      // Ending a phase records the exit even when that exit was a loss.
+      state = span?.to_on && todoProgress.total > 0 && todoProgress.done === todoProgress.total ? "done" : "ended";
+    }
     const done = mine.filter((row) => row.state === "done").map((row) => row.view);
     const open = mine.filter((row) => row.state === "open");
     const skipped = mine.filter((row) => row.state === "skipped").map((row) => row.view);
@@ -464,14 +495,13 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
     const focused = rest.findIndex((step) => step.target?.id === input.focus_step);
     const shown =
       focused < UPCOMING_SHOWN ? rest.slice(0, UPCOMING_SHOWN) : [...rest.slice(0, UPCOMING_SHOWN - 1), rest[focused]];
-    const total = done.length + open.length;
-    const counts = total ? `${done.length} of ${total} done` : "";
+    const counts = todoProgress.total ? `${todoProgress.done} of ${todoProgress.total} done` : "";
     return {
       key,
       name: PHASES[key],
       state,
-      meta: phaseMeta(key, state, plan, input.today, counts),
-      total,
+      meta: phaseMeta(state, span, input.today, counts),
+      todoProgress,
       done,
       active: lead?.view ?? null,
       upcoming: shown.filter((step) => step !== undefined),
@@ -492,7 +522,11 @@ function criticalDates(plan: Plan | null, today: string): CriticalDateView[] {
       const days = daysUntil(row.on, today);
       return {
         id: row.id,
-        label: row.label,
+        label: row.review_reason
+          ? `${row.label} · Review`
+          : row.status === "proposed"
+            ? `${row.label} · Proposed`
+            : row.label,
         when: dayText(row.on, today),
         relative: relativeDays(days),
         urgency: days < 0 ? "overdue" : days <= SOON_DAYS ? "soon" : null,
@@ -614,24 +648,14 @@ const touchDayKey = (at: string) => {
     ? at.slice(0, 10)
     : date.toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
 };
-const touchDayOf = (at: string) => {
-  const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? "" : touchDay.format(date);
-};
-
-function correspondenceTouch(entry: NonNullable<CommandCenterInput["correspondence"]>[number]): Touch | null {
-  const at = entry.happened_at;
-  if (entry.kind === "meeting")
-    return { kind: "meeting", text: plainText(entry.title) || "Meeting", at, source: touchDayOf(at) };
-  const text = plainText(entry.summary) || plainText(entry.subject);
-  const from = entry.sender_name?.trim() || entry.sender?.trim();
-  const day = touchDayOf(at);
-  return text ? { kind: "email", text, at, source: from ? `${from} · ${day}` : day } : null;
-}
-
-function recordTouch(kind: "note" | "activity", text: string | null, at: string | null | undefined): Touch | null {
+function recordTouch(
+  kind: "note" | "activity" | "email",
+  text: string | null,
+  at: string | null | undefined,
+  today: string,
+): Touch | null {
   const plain = plainText(text);
-  return plain && at ? { kind, text: plain, at, source: touchDayOf(at) } : null;
+  return plain && at ? { kind, text: plain, at, source: recentDay(at, today) } : null;
 }
 
 /** An activity the correspondence already shows, or a repeat of one, is left out as Activity does. */
@@ -650,12 +674,31 @@ const quietNote = (note: NonNullable<CommandCenterInput["thread"]>[number]) =>
   note.origin === "ai_import" || note.origin === "system";
 
 function touchpoints(input: CommandCenterInput): Touch[] {
+  const { today, properties = [] } = input;
+  const people = dealActivityContacts(input.participants, {
+    client_name: input.deal.client_name ?? null,
+    client_email: input.client_email ?? input.deal.client_email ?? null,
+  });
   return [
-    ...(input.correspondence ?? []).map(correspondenceTouch),
+    ...(input.correspondence ?? []).map((entry): Touch | null => {
+      const at = entry.happened_at;
+      const when = recentDay(at, today);
+      if (entry.kind === "meeting")
+        return { kind: "meeting", text: plainText(entry.title) || "Meeting", at, source: when };
+      const text = plainText(
+        emailTopic(entry.summary ?? null, properties) || emailTopic(entry.subject ?? null, properties),
+      );
+      const from = activitySender({ sender: entry.sender ?? null, sender_name: entry.sender_name ?? null }, people);
+      return text ? { kind: "email", text, at, source: [from, when].filter(Boolean).join(" ") } : null;
+    }),
     ...(input.thread ?? [])
       .filter((note) => !quietNote(note))
-      .map((note) => recordTouch("note", note.text, note.created_at)),
-    ...freshActivities(input).map((activity) => recordTouch("activity", activity.summary, activity.occurred_at)),
+      .map((note) => recordTouch("note", note.text, note.created_at, today)),
+    ...freshActivities(input).map(({ kind, summary, occurred_at }) =>
+      isEmailActivity(kind ?? "")
+        ? recordTouch("email", emailActivity({ summary, contacts: people, properties }), occurred_at, today)
+        : recordTouch("activity", summary, occurred_at, today),
+    ),
   ]
     .filter((touch): touch is Touch => touch !== null)
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
@@ -707,8 +750,18 @@ function stepLine(step: StepView): NextStepLine {
 }
 
 const OVERDUE_ISSUE = /\b(?:past due|overdue)\b/i;
+const ISSUE_STOP_WORDS = new Set(["past", "overdue", "with", "from", "that", "this", "have", "been", "needs"]);
 
-/** Drop any Engine "Next: …" segment when Next steps already lists open steps so Overview never repeats the same step. */
+function echoes(issue: string, title: string) {
+  const words = (text: string) => {
+    const matches = text.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+    return new Set(matches.filter((word) => !ISSUE_STOP_WORDS.has(word)));
+  };
+  const titleWords = words(title);
+  return [...words(issue)].filter((word) => titleWords.has(word)).length >= 2;
+}
+
+/** The open steps already give any Engine "Next: …" segment its own line. */
 function standContext(text: string | null | undefined, hasNextSteps: boolean): string | null {
   const line = shorthand(text);
   if (!line || !hasNextSteps) return line;
@@ -734,7 +787,13 @@ function waitingParty(waiting: DealSummaryBrief["waiting_on"] | undefined): Wait
 }
 
 /** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
-function stand(input: CommandCenterInput, note: Touch | undefined, holders: string[], hasNextSteps: boolean) {
+function stand(
+  input: CommandCenterInput,
+  note: Touch | undefined,
+  holders: string[],
+  hasNextSteps: boolean,
+  visibleOverdueTitle: string | null,
+) {
   const brief = input.deal_summary ?? input.deal.deal_summary;
   // Only older reads omit last_note. An explicit null suppresses the thread fallback.
   const decided = brief?.last_note !== undefined;
@@ -752,8 +811,9 @@ function stand(input: CommandCenterInput, note: Touch | undefined, holders: stri
     openIssues: (brief?.open_issues ?? [])
       .map((issue) => plainText(issue, 80))
       .filter(Boolean)
-      .slice(0, ISSUES_SHOWN)
-      .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) })),
+      .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) }))
+      .filter((issue) => !(issue.overdue && visibleOverdueTitle && echoes(issue.text, visibleOverdueTitle)))
+      .slice(0, ISSUES_SHOWN),
     updated: updated ? `Updated ${dayText(updated, input.today)}` : null,
     ballInCourt: ball.join(", ") || null,
   };
@@ -815,20 +875,25 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const holders = [
     ...new Set((input.proposal_ball_holders ?? []).map((holder) => holder.display_name.trim()).filter(Boolean)),
   ];
-  // Keep the lead step when everything actionable is already visible in the Playbook.
-  const partnerSteps = phaseViews.flatMap((phase) =>
-    [phase.active, ...phase.open].filter((step) => step?.target?.kind === "step"),
-  );
   const shown = new Set([playbook?.active?.id, ...(playbook?.upcoming.map((step) => step.id) ?? [])]);
-  const others = partnerSteps.filter((step) => step !== null && !shown.has(step.id));
-  const nextSteps = (others.length ? others : [active])
+  const leadShown = active !== null && shown.has(active.id);
+  const lead = (leadShown ? [] : [active]).filter((step) => step !== null);
+  const others = phaseViews
+    .flatMap((phase) => [phase.active, ...phase.open])
     .filter((step) => step !== null)
-    .slice(0, NEXT_STEPS_SHOWN)
-    .map(stepLine);
+    .filter((step) => step.target?.kind === "step" && !shown.has(step.id));
+  const listed = others.length ? others : lead;
+  const nextSteps = !listed.length && leadShown ? null : listed.slice(0, NEXT_STEPS_SHOWN).map(stepLine);
   const latestNote = touches.find((touch) => touch.kind === "note");
-  const { noteFromTouch, ...standing } = stand(input, latestNote, holders, nextSteps.length > 0);
-  const start = noteFromTouch && touches[0] === latestNote ? 1 : 0;
-  const recent = touches.slice(start, start + TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
+  const { noteFromTouch, ...standing } = stand(
+    input,
+    latestNote,
+    holders,
+    leadShown || listed.length > 0,
+    leadShown && active.overdue ? active.title : null,
+  );
+  const pool = noteFromTouch ? touches.filter((touch) => touch !== latestNote) : touches;
+  const recent = pool.slice(0, TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   return {
     dealName: input.deal.name,
     phases: phaseViews,

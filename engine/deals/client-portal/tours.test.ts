@@ -110,3 +110,116 @@ test("TR-6 partners see historical responses against their exact revision", asyn
 	assert.equal(past?.responses[0]?.name, "Example client");
 	assert.equal(past?.responses[0]?.response, "confirmed");
 });
+
+test("publishing overlapping stops is refused and never records attendance", async (t) => {
+	const f = await laneCFixture(t);
+	await f.db.query("begin; set local engine.job = 'old_system'");
+	await f.db.query(
+		"insert into tour_stop (tour_plan_id, property_id, position, planned_start_time) values ($1, $2, 2, '09:40')",
+		[f.plan, f.property],
+	);
+	await f.db.query("commit");
+	const published = await f.partner(
+		`tours/${f.plan}/publish`,
+		post({ time_zone: "America/Chicago" }),
+	);
+	assert.equal(published.status, 409);
+	assert.partialDeepStrictEqual(await published.json(), {
+		error: "tour_infeasible",
+		issues: [{ kind: "overlap", from: 1, to: 2 }],
+	});
+	assert.deepEqual(
+		(await f.db.query("select * from portal_tour_revision")).rows,
+		[],
+	);
+	assert.deepEqual(
+		(await f.db.query("select completed_activity_id from tour_plan")).rows,
+		[{ completed_activity_id: null }],
+	);
+});
+
+test("recorded broker confirmations stay scoped to unchanged stops and never prove attendance", async (t) => {
+	const f = await laneCFixture(t);
+	const broker = crypto.randomUUID();
+	await f.db.query("begin; set local engine.job = 'old_system'");
+	await f.db.query(
+		"insert into party (id, kind, name) values ($1, 'person', 'Example broker')",
+		[broker],
+	);
+	await f.db.query(
+		"insert into building_ownership (property_id, party_id, kind, source) values ($1, $2, 'listing_agent', 'Example listing')",
+		[f.property, broker],
+	);
+	await f.db.query(
+		"insert into tour_stop (tour_plan_id, property_id, position, planned_start_time) values ($1, $2, 2, '11:00')",
+		[f.plan, f.property],
+	);
+	await f.db.query("commit");
+	const publish = (body: object) =>
+		f.partner(
+			`tours/${f.plan}/publish`,
+			post({ time_zone: "America/Chicago", ...body }),
+		);
+	const confirm = (position: number, time: string) => ({
+		party_id: broker,
+		fingerprint: JSON.stringify([
+			"2030-01-01",
+			position,
+			f.property,
+			"1 Example Way",
+			time,
+			30,
+		]),
+	});
+	const receipt = await publish({
+		broker_confirmations: {
+			1: [confirm(1, "09:30")],
+			2: [confirm(2, "11:00")],
+		},
+	});
+	assert.equal(receipt.status, 201);
+	const read = async () => {
+		const listing = await (await f.partner("tours/list")).json<{
+			tours: { broker_responses: unknown[] }[];
+		}>();
+		return listing.tours[0]?.broker_responses;
+	};
+	assert.deepEqual(await read(), [
+		{ party_id: broker, position: 1, status: "confirmed" },
+		{ party_id: broker, position: 2, status: "confirmed" },
+	]);
+	await f.db.query("begin; set local engine.job = 'old_system'");
+	await f.db.query(
+		"update tour_stop set planned_start_time = '11:30' where tour_plan_id = $1 and position = 2",
+		[f.plan],
+	);
+	await f.db.query("commit");
+	assert.deepEqual(await read(), [
+		{ party_id: broker, position: 1, status: "confirmed" },
+		{ party_id: broker, position: 2, status: "needs_reconfirmation" },
+	]);
+	assert.equal(
+		(await publish({ broker_confirmations: { 2: [confirm(2, "11:00")] } }))
+			.status,
+		409,
+	);
+	assert.equal(
+		(await publish({ broker_confirmations: { 2: [confirm(2, "11:30")] } }))
+			.status,
+		201,
+	);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select completed_activity_id from tour_plan where id = $1",
+				[f.plan],
+			)
+		).rows,
+		[{ completed_activity_id: null }],
+	);
+	const client = await (await f.client(`/deals/${f.deal}/tours`)).json();
+	assert.doesNotMatch(
+		JSON.stringify(client),
+		/brokers_confirmed|invitation|Example broker/,
+	);
+});

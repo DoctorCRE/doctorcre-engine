@@ -49,12 +49,18 @@ test("CP2's composition keeps every section and adds the portal access bar first
   );
 });
 
-test("WS-7 and PV-1 copy the portal link and view only as enrolled contacts", () => {
-  const html = portalAccessBody(state);
+test("WS-7 and PV-1 copy the portal link and view only as enrolled contacts", (t) => {
+  const { window } = new JSDOM();
+  t.after(() => window.close());
+  const { document } = window;
+  const html = portalAccessBody(document, state).outerHTML;
   assert.match(html, /data-copy-client-link="https:\/\/client\.example\.test\/deals\/[^"]+">Copy client link/);
   assert.equal(html.match(/data-view-as=/g)?.length, 1);
   assert.match(html, /View as Example Contact<span class="sr-only"> \(opens in a new tab\)/);
-  const empty = portalAccessBody({ portalUrl: "javascript:alert(1)", contacts: [waiting] });
+  const empty = portalAccessBody(document, { portalUrl: "javascript:alert(1)", contacts: [waiting] }).outerHTML;
+  const named = portalAccessBody(document, { ...state, contacts: [{ ...contact, name: "<i>Example</i>" }] });
+  assert.equal(named.querySelector("i"), null);
+  assert.match(named.textContent ?? "", /View as <i>Example<\/i>/);
   assert.doesNotMatch(empty, /data-copy-client-link|data-view-as/);
   assert.match(empty, /Add a contact to the portal/);
 });
@@ -92,6 +98,7 @@ test("SH-1 to SH-5 the sharing list starts private and names each action", (t) =
 test("MS-1 the client composer names who sees it and cannot send to no one", () => {
   const html = threadHtml({
     visibleTo: ["Example Contact", "Second Contact"],
+    awaitingReply: [],
     messages: [
       { author: "Example Contact", broker: false, body: "Line one\n<i>two</i>", sentAt: "2026-12-01T14:00:00Z" },
     ],
@@ -100,8 +107,22 @@ test("MS-1 the client composer names who sees it and cannot send to no one", () 
   assert.match(html, /Visible to: Example Contact, Second Contact/);
   assert.match(html, /Line one\n&lt;i&gt;two&lt;\/i&gt;/);
   assert.doesNotMatch(html, /internal note/i);
-  const nobody = threadHtml({ visibleTo: [], messages: [] });
+  assert.doesNotMatch(html, /Needs a reply/);
+  const nobody = threadHtml({ visibleTo: [], awaitingReply: [], messages: [] });
   assert.match(nobody, /type="submit" disabled>Send to client/);
+});
+
+test("S03 two contacts' differing replies both show and both need a reply", () => {
+  const html = threadHtml({
+    visibleTo: ["Example Contact", "Second <Contact>"],
+    awaitingReply: ["Example Contact", "Second <Contact>"],
+    messages: [
+      { author: "Example Contact", broker: false, body: "Example yes", sentAt: "2026-12-01T14:00:00Z" },
+      { author: "Second <Contact>", broker: false, body: "Example no", sentAt: "2026-12-01T14:05:00Z" },
+    ],
+  });
+  assert.match(html, /Example yes[\s\S]*Example no/);
+  assert.match(html, /Needs a reply: Example Contact, Second &lt;Contact&gt;/);
 });
 
 test("Manage links each shared file to its download, as the client's portal does", (t) => {

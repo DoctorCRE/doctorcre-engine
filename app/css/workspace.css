@@ -11,7 +11,6 @@ button, input { font: inherit; }
 
 .brand { display: flex; align-items: center; gap: var(--space-2); min-width: max-content; text-decoration: none; font: var(--font-weight-strong) var(--font-size-body)/1 var(--font-text); }
 .brand small { display: block; margin-top: var(--space-1); color: var(--fg-muted); font: var(--font-weight-regular) var(--font-size-small) var(--font-text); }
-.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); color: var(--fg); font: var(--font-weight-strong) var(--font-size-title) var(--font-text); }
 
 .shell { width: min(1400px, 100%); margin: 0 auto; padding: var(--space-6) max(var(--space-4), 4vw) var(--space-7); }
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-6); margin-bottom: var(--space-6); }
@@ -34,20 +33,13 @@ button, input { font: inherit; }
 .skeleton-line { width: 70%; height: 10px; margin-top: var(--space-4); border-radius: var(--radius-round); background: var(--surface-3); animation: skeleton-fade 1.6s var(--ease-out) infinite alternate; }
 .skeleton-line.short { width: 42%; margin-top: var(--space-2); }
 
-.module-card { position: relative; min-height: 140px; padding: var(--space-5); border-radius: var(--radius-3); text-decoration: none; overflow: hidden; transition: border-color var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out); }
-.module-card:hover { border-color: var(--hairline-strong); background: var(--surface-2); }
-.module-card h2 { margin: var(--space-2) 0 var(--space-1); font: var(--font-weight-strong) var(--font-size-title)/var(--line-height-heading) var(--font-text); }
-.module-card p { max-width: 230px; margin: 0; color: var(--fg-muted); font-size: var(--font-size-small); line-height: var(--line-height-body); }
-
 @media (max-width: 680px) {
   .shell { padding-top: var(--space-6); }
   .hero { display: block; }
   .hero-meta { display: flex; align-items: center; justify-content: space-between; margin-top: var(--space-4); }
-  .module-card { min-height: 120px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .module-card { transition: none; }
 }
 
 .primary-action { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }

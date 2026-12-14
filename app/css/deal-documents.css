@@ -103,21 +103,12 @@
   min-width: 0;
 }
 
-@media (min-width: 720px) {
-  .offer-rounds-columns {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(13.5rem, 1fr);
-    grid-template-columns: none;
-    min-width: min-content;
-  }
-}
-
 .offer-round-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -126,8 +117,62 @@
   padding-inline-start: 0;
 }
 
+.offer-round-column:last-child {
+  padding-inline-end: 0;
+}
+
 .offer-round-column + .offer-round-column {
   border-inline-start: 1px solid var(--line-1);
+}
+
+@media (min-width: 720px) {
+  .offer-rounds-columns {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(13.5rem, 1fr);
+    grid-template-columns: none;
+    grid-template-rows: repeat(14, auto);
+    min-width: min-content;
+  }
+
+  .offer-round-column {
+    grid-row: 1 / -1;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+    align-items: stretch;
+  }
+
+  .offer-round-column + .offer-round-column {
+    padding-inline-start: var(--space-5);
+  }
+
+  .offer-round-column:last-child {
+    padding-inline-end: 0;
+  }
+
+  .offer-round-head {
+    align-content: start;
+    padding-block-end: var(--space-2);
+  }
+
+  .offer-terms-list {
+    grid-row: span 10;
+    grid-template-rows: subgrid;
+    align-items: stretch;
+  }
+
+  .offer-term-row {
+    align-content: start;
+  }
+
+  .offer-subsection {
+    align-content: start;
+    padding-block-start: var(--space-1);
+  }
+
+  .offer-try-btn {
+    align-self: end;
+    margin-block-start: var(--space-3);
+  }
 }
 
 @media (width < 720px) {
@@ -175,6 +220,12 @@
   font-weight: var(--font-weight-strong);
 }
 
+.offer-status-pill[data-status="open"] {
+  border-color: var(--info-ink);
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  color: var(--info-ink);
+}
+
 .offer-round-meta {
   margin: 0;
   color: var(--fg-2);
@@ -194,14 +245,20 @@
   grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr);
   align-items: baseline;
   gap: var(--space-2);
+  margin-block: 3px;
   padding: var(--space-1) var(--space-2);
-  border-block-end: 1px solid var(--line-1);
+  box-shadow: inset 0 -1px 0 var(--line-1);
   min-width: 0;
 }
 
 .offer-term-row[data-term-changed="true"] {
-  background: color-mix(in srgb, var(--info) 12%, var(--bg-sheet));
+  border-radius: var(--radius-2);
+  background-color: color-mix(in srgb, var(--info) 12%, var(--bg-sheet));
   box-shadow: inset 0 0 0 1px var(--info);
+}
+
+.offer-term-row:not([data-term-changed="true"]):has(+ .offer-term-row[data-term-changed="true"]) {
+  box-shadow: none;
 }
 
 .offer-term-row dt {
@@ -210,10 +267,9 @@
 }
 
 .offer-term-row dd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
+  display: grid;
+  justify-items: start;
+  gap: 2px;
   margin: 0;
   font-weight: var(--font-weight-strong);
 }
@@ -225,17 +281,16 @@
 
 .offer-change-badge {
   display: inline-flex;
-  align-items: center;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-round);
-  border: 1px solid var(--info);
+  align-items: baseline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   color: var(--info-ink);
   font-size: var(--font-size-small);
-  font-weight: var(--font-weight-strong);
+  font-weight: var(--font-weight-medium);
 }
 
 .offer-change-badge[data-change-kind="cleared"] {
-  border-color: var(--warn);
   color: var(--warn-ink);
 }
 
@@ -244,10 +299,20 @@
   gap: var(--space-1);
 }
 
+.offer-subsection:has(> .offer-round-meta) {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  box-shadow: inset 0 -1px 0 var(--line-1);
+}
+
 .offer-subsection h5 {
   margin: 0;
   color: var(--fg-2);
   font-size: var(--font-size-small);
+  font-weight: var(--font-weight-regular);
 }
 
 .offer-doc-links,
@@ -509,6 +574,14 @@
 :root #recordPanel #workspace-documents :is(.deal-document-upload select, .offer-counter-field input) {
   border-color: var(--documents-edge);
 }
+:root #recordPanel #workspace-documents select {
+  appearance: none;
+  padding-inline-end: var(--space-6);
+  background-image: var(--field-chevron);
+  background-repeat: no-repeat;
+  background-position: right var(--space-2) center;
+  background-size: 16px;
+}
 
 #workspace-documents .deal-file-drop[data-dragging] {
   border-color: var(--fg-1);
@@ -612,10 +685,14 @@
     grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
     min-height: 0;
     margin: 0;
-    border: 1px solid var(--line-1);
-    border-radius: var(--radius-3);
+    border: 0;
+    border-radius: 0;
     background: var(--bg-sheet);
     overflow: clip;
+  }
+
+  #panelBody > #workspace-documents:not([hidden]):has(> #dealOfferRounds:not(:empty)):has(> [data-detail-read="filed-documents"] .deal-document-list):not(:has(.deal-document-list > li:nth-child(5))) {
+    grid-template-rows: auto auto minmax(0, max-content) minmax(0, 1fr);
   }
 
   #workspace-documents:has(> [data-detail-read="filed-documents"]) > :where(:not(dialog)) {
@@ -653,14 +730,41 @@
 
   #workspace-documents > .workspace-tab-heading {
     flex-wrap: nowrap;
+    box-sizing: border-box;
+    block-size: 48px;
     min-height: 48px;
-    padding-inline: var(--space-3) var(--space-2);
+    padding-inline: 0;
     border-block-end: 1px solid var(--line-1);
   }
 
   #workspace-documents > .workspace-tab-heading > h2 {
     flex: none;
     margin: 0;
+  }
+
+  #workspace-documents .deal-freshness {
+    gap: 0;
+    color: var(--fg-3);
+  }
+
+  #workspace-documents .deal-freshness > button {
+    min-inline-size: 24px;
+    inline-size: 24px;
+    color: var(--fg-3);
+  }
+
+  #workspace-documents .deal-freshness > button:is(:hover, :focus-visible) {
+    color: var(--fg-1);
+  }
+
+  #workspace-documents .deal-freshness time {
+    position: static;
+    order: 1;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    color: var(--fg-3);
   }
 
   #workspace-documents > #detailReadStatus:not(:empty) {
@@ -685,6 +789,7 @@
 
   #workspace-documents > [data-detail-read="filed-documents"] {
     grid-area: 3 / 1;
+    padding-inline-end: var(--space-4);
   }
 
   #workspace-documents > [data-detail-read="filed-documents"] > p {
@@ -708,9 +813,16 @@
   /* The drop zone closes the files' column: a slim bar with the type and Upload on its line. */
   #workspace-documents > #deal-document-upload {
     grid-area: 4 / 1;
-    padding: var(--space-2) var(--space-3);
+    align-self: start;
+    padding: var(--space-3) var(--space-4) var(--space-2) 0;
     border-block-start: 1px solid var(--line-1);
     container-type: inline-size;
+  }
+
+  #workspace-documents .deal-document-upload :is(select, .btn) {
+    box-sizing: border-box;
+    block-size: 30px;
+    min-height: 30px;
   }
 
   #workspace-documents .deal-document-upload {
@@ -780,7 +892,7 @@
 
   #workspace-documents > #dealOfferRounds:not(:empty) {
     grid-area: 3 / 2 / 5 / 3;
-    padding: var(--space-2) var(--space-3) var(--space-3);
+    padding: var(--space-3) 0 var(--space-4) var(--space-4);
     border-inline-start: 1px solid var(--line-1);
   }
 
@@ -788,30 +900,6 @@
     margin: 0;
     padding: 0;
     border: 0;
-  }
-
-  /* A hairline fold marks files, rounds or text hidden below a pane's frame. */
-  #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds, .deal-documents)::after {
-    content: "";
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-    display: none;
-    flex: none;
-    height: 0;
-    margin-block-start: auto;
-    border-block-start: 1px solid var(--fg-3);
-  }
-
-  #workspace-documents > :is(#dealOfferRounds, .deal-documents)::after {
-    margin-inline: calc(-1 * var(--space-3));
-    bottom: calc(-1 * var(--space-3));
-  }
-
-  @container scroll-state(scrollable: bottom) {
-    #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds, .deal-documents)::after {
-      display: block;
-    }
   }
 
   /* A file's text opens over the deal at the screen's full height: its pages and its comments split it evenly, each scrolling itself. */
@@ -945,11 +1033,11 @@
   }
 
   #workspace-documents .deal-file-drop {
-    padding: var(--space-4) var(--space-3);
+    padding: var(--space-2) var(--space-3);
   }
 
   #workspace-documents > #deal-document-upload {
-    margin-block-start: var(--space-3);
+    margin-block-start: var(--space-1);
   }
 
   #workspace-documents .deal-document-text:has(.clause-viewer) .dialog-body {
@@ -1149,9 +1237,9 @@
 }
 
 /* Documents as picture cards (the default) or compact rows: filed files here and what the client portal shares. */
-.deal-doc-views { display: inline-flex; flex: none; align-self: flex-end; gap: 2px; min-width: 0; margin: 0; padding: 2px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
-.deal-doc-views > .btn { min-height: 28px; padding-inline: var(--space-3); border: 0; background: none; box-shadow: none; color: var(--fg-2); }
-.deal-doc-views > .btn[aria-pressed="true"] { padding-inline: calc(var(--space-3) - 1px); border: 1px solid var(--ring); background: var(--bg-sheet); color: var(--fg-1); font-weight: var(--font-weight-strong); }
+.deal-doc-views { display: inline-flex; flex: none; align-self: flex-end; gap: 2px; min-width: 0; margin: 0; padding: 2px; border: 0; border-radius: var(--radius-2); background: var(--fill); }
+.deal-doc-views > .btn { min-height: calc(var(--touch) - 4px); padding-inline: var(--space-3); border: 0; background: none; box-shadow: none; color: var(--fg-2); }
+.deal-doc-views > .btn[aria-pressed="true"] { padding-inline: calc(var(--space-3) - 1px); border: 1px solid var(--fg-3); background: var(--bg-thumb); box-shadow: none; color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .deal-doc-thumb { --doc-kind: var(--fg-2); display: grid; place-items: center; box-sizing: border-box; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
 .deal-doc-thumb[data-kind="pdf"] { --doc-kind: var(--danger-ink); }
 .deal-doc-thumb[data-kind="sheet"] { --doc-kind: var(--ok-ink); }
@@ -1169,7 +1257,7 @@
 .deal-document-list[data-document-view="grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); align-content: start; gap: var(--space-3); padding: var(--space-2) 0; }
 .deal-document-list[data-document-view="grid"] > li { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; padding: var(--space-2); border: 0; border-radius: var(--radius-3); }
 .deal-document-list[data-document-view="grid"] > li > * { grid-column: auto; grid-row: auto; margin: 0; }
-.deal-document-list[data-document-view="grid"] h3 { display: -webkit-box; overflow: hidden; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.deal-document-list[data-document-view="grid"] h3 { display: -webkit-box; overflow: hidden; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: 1.35; text-wrap: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* The card opens its file from anywhere on it; Open text stays its own button above that. */
 .deal-document-list[data-document-view="grid"] h3 a { color: var(--fg-1); text-decoration: none; }
 .deal-document-list[data-document-view="grid"] h3 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-3); }
@@ -1177,10 +1265,56 @@
 .deal-document-list[data-document-view="grid"] h3 a:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-document-list[data-document-view="grid"] > li > :is(button, details) { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; white-space: normal; text-align: start; }
 @media (hover: hover) { .deal-document-list[data-document-view="grid"] > li:hover { background: var(--bg-raised); } .deal-document-list[data-document-view="grid"] > li:hover .deal-doc-thumb { box-shadow: inset 0 0 0 1px var(--ring); } }
-#workspace-documents .deal-document-list[data-document-view="grid"] { padding: 0 var(--space-3) var(--space-2); }
+#workspace-documents .deal-document-list[data-document-view="grid"] { padding: var(--space-2) 0; align-items: stretch; }
 #workspace-documents .deal-document-list[data-document-view="grid"] > li { padding: var(--space-2); border-block-end: 0; }
-/* The view choice sits in the Documents heading beside Refresh, so the first file stays as high as before. */
+#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] .deal-doc-meta { margin-block-end: var(--space-1); }
+#workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > button { margin-block-start: auto; }
+@media (min-width: 1024px) {
+  #workspace-documents .deal-document-list[data-document-view="grid"] { row-gap: 4px; margin-inline: calc(-1 * var(--space-2)); padding-block-start: 0; }
+  #workspace-documents:has(> #dealOfferRounds:not(:empty)) .deal-document-list[data-document-view="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    align-content: start;
+    align-items: start;
+    justify-items: stretch;
+    row-gap: 4px;
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > .deal-doc-thumb {
+    inline-size: 100%;
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li > button {
+    justify-self: start;
+    margin-block-start: 0;
+  }
+}
+.deal-doc-meta-date,
+.deal-doc-meta-time {
+  white-space: nowrap;
+}
+@media (width < 1024px) {
+  #workspace-documents .deal-document-list[data-document-view="grid"] {
+    padding: 0 0 var(--space-1);
+    column-gap: var(--space-3);
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] > li {
+    padding: var(--space-1) 0;
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] .deal-doc-meta {
+    display: block;
+  }
+  #workspace-documents [data-detail-read="filed-documents"] .deal-document-list[data-document-view="grid"] :is(.deal-doc-meta-sep, .deal-doc-meta-time) {
+    display: none;
+  }
+}
+/* The view choice sits beside the Documents heading on desktop, and beside Refresh on phone. */
 #workspace-documents > .workspace-tab-heading > .deal-doc-views { align-self: center; margin-inline-start: auto; }
 #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: var(--space-2); }
+@media (min-width: 1024px) {
+  #workspace-documents > .workspace-tab-heading > .deal-doc-views { margin-inline-start: var(--space-3); }
+  #workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: auto; }
+}
 #workspace-documents:not(:has(.deal-document-list)) > .workspace-tab-heading > .deal-doc-views { display: none; }
 @media (pointer: coarse) { .deal-doc-views > .btn { min-height: 44px; } }

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
-import { animationsSettled } from "./browser-harness.mjs";
+import { PARTNERS } from "../../shared/directory.ts";
 import {
+  answerMoveQuestion,
   card,
   comingUpDates,
   criticalDate,
@@ -88,11 +89,13 @@ for (const [width, height] of [
           assert.ok(Math.abs(arrow.y + arrow.height / 2 - (strip.y + strip.height / 2)) <= 0.5);
         });
         const layout = await phoneLayout(page);
-        assert.ok(layout.first <= 205, JSON.stringify(layout));
+        assert.ok(layout.first < height / 2, JSON.stringify(layout));
         assert.ok(layout.sameRow);
         assert.ok(layout.nextFirst);
         assert.equal(layout.order, "0");
-        assert.equal((await first.boundingBox())?.height, 72);
+        assert.ok(((await first.boundingBox())?.height ?? 0) >= 56);
+        assert.equal(await first.locator(".v2-row-title").evaluate((el) => getComputedStyle(el).fontSize), "16px");
+        assert.equal(await page.locator("#appTopbar").evaluate((el) => el.getBoundingClientRect().height), 52);
         await first.click();
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
@@ -109,18 +112,8 @@ for (const [width, height] of [
         await expect(first).toHaveAttribute("aria-pressed", "false");
       } else {
         await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
-        await expect(schedule.getByText("Ended", { exact: true })).toBeVisible();
-        await expect(schedule.getByText("Now 10:00 AM", { exact: true })).toBeVisible();
-        await t.test("The schedule record fits beside its status", async () => {
-          const records = schedule.locator(".home-event-record");
-          await expect(records).toHaveText(["Example Family Practice Co"]);
-          assert.deepEqual(
-            await records.evaluateAll((nodes) =>
-              nodes.filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent),
-            ),
-            [],
-          );
-        });
+        await expect(schedule.locator("[data-ended]")).toContainText("Morning call");
+        await expect(schedule.locator("[data-next]")).toContainText("Sample site visit");
         const pane = page.locator(".home-focus-host > .v2-pane");
         await t.test("The pane combines the due date and timing", async () => {
           const facts = Object.fromEntries(
@@ -165,32 +158,7 @@ for (const [width, height] of [
           assert.equal(type.send, type.secondary);
         });
         if (width === 1440) {
-          const rail = page.locator(".home-day-rail");
-          const chevrons = schedule.locator(".home-today-row > summary > .home-today-chevron");
-          await expect(chevrons).toHaveCount(2);
-          const tour = schedule.getByRole("link", { name: /Example tour/ });
-          await expect(tour).toBeVisible();
-          await expect(tour.locator(".home-today-chevron")).toHaveCount(0);
-          const chevron = chevrons.first();
-          const angle = () =>
-            chevron.evaluate((el) => {
-              const transform = new DOMMatrix(getComputedStyle(el).transform);
-              return Math.round((Math.atan2(transform.b, transform.a) * 180) / Math.PI);
-            });
-          assert.equal(await angle(), -90);
-          await schedule.locator(".home-today-row > summary").first().click();
-          await animationsSettled(page);
-          assert.equal(await angle(), 0);
-          const [icon, frame, calendar] = await Promise.all([
-            chevron.boundingBox(),
-            rail.boundingBox(),
-            schedule.locator(".home-band .v2-icon").boundingBox(),
-          ]);
-          assert.ok(icon && frame && calendar);
-          assert.ok(Math.abs(icon.x + icon.width - (frame.x + frame.width - 16)) <= 0.5);
-          assert.ok(Math.abs(icon.x + icon.width - (calendar.x + calendar.width)) <= 0.5);
-          await page.emulateMedia({ reducedMotion: "reduce" });
-          await expect(chevron).toHaveCSS("transition-duration", "0s");
+          await expect(schedule.getByRole("link", { name: /Example tour/ })).toBeVisible();
         }
         const sizes = await page.evaluate(() => {
           const bounds = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
@@ -198,17 +166,16 @@ for (const [width, height] of [
           if (!main) throw Error("Missing workspace");
           return {
             queue: bounds(".home-queue")?.width,
-            day: bounds(".home-day-rail")?.width,
+            ribbon: bounds(".home-day-ribbon")?.bottom,
+            queueTop: bounds(".home-queue")?.top,
+            focusTop: bounds(".home-focus")?.top,
             scroll: main.scrollHeight - main.clientHeight,
-            bands: [".home-queue .home-band", ".home-focus-host .v2-pane-band", ".home-schedule .home-band"].map(
-              (selector) => bounds(selector)?.bottom,
-            ),
           };
         });
-        assert.equal(sizes.queue, 400);
-        assert.equal(sizes.day, 320);
+        assert.ok(sizes.queue && sizes.queue >= 360 && sizes.queue <= 380);
         assert.equal(sizes.scroll, 0);
-        assert.equal(new Set(sizes.bands).size, 1, JSON.stringify(sizes));
+        assert.equal(sizes.queueTop, sizes.ribbon);
+        assert.equal(sizes.focusTop, sizes.ribbon);
         const edges = await page.evaluate(() => {
           const filter = document.querySelector(".home-queue .home-band .v2-segmented");
           const row = document.querySelector(".home-move-row");
@@ -224,7 +191,7 @@ for (const [width, height] of [
       await expect(queue.getByRole("button", { name: /File the confirmation email/ })).toBeVisible();
       await expect(first).toHaveCount(0);
       await queue.getByRole("button", { name: /^Tasks/ }).click();
-      await expect(queue.getByText("Date", { exact: true }).first()).toBeVisible();
+      await expect(queue.getByText("Deal · Dates", { exact: true }).first()).toBeVisible();
       await expect(
         page.getByRole("region", { name: "Deal Board" }).getByRole("link", { name: /Site Selection/ }),
       ).toBeVisible();
@@ -240,7 +207,7 @@ test("Phone Home keeps Your Moves and its filter on one row at 320", async (t) =
   const page = await openHome(t, 320, 700, [], comingUpDates, home);
   const layout = await phoneLayout(page);
   assert.ok(layout.sameRow, JSON.stringify(layout));
-  assert.ok(layout.first <= 205, JSON.stringify(layout));
+  assert.ok(layout.first < 350, JSON.stringify(layout));
   const filter = page.locator(".home-queue .v2-segmented");
   const segments = await filter.getByRole("button").all();
   assert.equal(segments.length, 3);
@@ -259,148 +226,152 @@ const shortRailMeetings = [
   { title: "Example Dermatology buildout check-in", start: "2026-11-25T21:30:00Z", end: "2026-11-25T22:00:00Z" },
 ].map((meeting) => ({ ...meeting, context_label: "Example practice" }));
 
-for (const theme of ["light", "dark"] as const) {
-  test(`The short-laptop rail shows every board figure at 1280 × 640 in ${theme}`, async (t) => {
-    const meetings = [...shortRailMeetings];
-    const leadCounts = { schema_version: "lead-counts.v1", hot_leads: 14, engaged: 7, etl_sent: 3 };
-    const page = await openHome(t, 1280, 640, [], comingUpDates, home, leadCounts, { theme, meetings });
-    const rail = page.locator(".home-day-rail");
-    const etlSent = rail.getByRole("link", { name: /ETL Sent/ });
-    const summaries = rail.locator(".home-today-row > summary");
-    const scroll = (locator: Locator) => locator.evaluate((el) => el.scrollHeight - el.clientHeight);
-    const fold = () => rail.evaluate((el) => getComputedStyle(el, "::after").display);
-    const countOffsets = () =>
-      rail.locator(".home-snapshot-count").evaluateAll((counts) =>
-        counts.map((count) => {
-          const label = count.querySelector("span")?.getBoundingClientRect();
-          const number = count.querySelector("strong")?.getBoundingClientRect();
-          if (!label || !number) throw Error("Missing the count or label");
-          return label.top - number.bottom;
-        }),
-      );
-    const expectRailFits = async () => {
-      await expect(summaries).toHaveCount(4);
-      await expect(etlSent).toBeVisible();
-      assert.equal(await scroll(rail), 0);
-      const [link, frame] = await Promise.all([etlSent.boundingBox(), rail.boundingBox()]);
-      assert.ok(link && frame && link.y + link.height <= frame.y + frame.height);
-      assert.equal(await fold(), "none");
-      assert.equal(await scroll(page.locator("#appMainSlot")), 0);
-    };
-    await expectRailFits();
-    const inline = await countOffsets();
-    assert.equal(inline.length, 7);
-    assert.ok(
-      inline.every((offset) => offset < 0),
-      JSON.stringify(inline),
-    );
-    const edges = await rail.locator(".home-snapshot-count").evaluateAll((counts) =>
-      counts.map((count) => {
-        const range = document.createRange();
-        const number = count.querySelector("strong");
-        if (!number) throw Error("Missing the count");
-        range.selectNodeContents(number);
-        const label = count.querySelector("span")?.getBoundingClientRect().x ?? NaN;
-        return {
-          column: Math.round(count.getBoundingClientRect().x),
-          label,
-          gap: label - range.getBoundingClientRect().right,
-        };
-      }),
-    );
-    assert.ok(
-      edges.every(({ gap }) => Math.abs(gap - 8) <= 0.5),
-      JSON.stringify(edges),
-    );
-    const columns = Map.groupBy(edges, ({ column }) => column);
-    assert.equal(columns.size, 2);
-    for (const column of columns.values()) {
-      const xs = column.map(({ label }) => label);
-      assert.ok(Math.max(...xs) - Math.min(...xs) <= 0.5, JSON.stringify(edges));
-    }
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await expectRailFits();
-    await page.setViewportSize({ width: 1280, height: 640 });
+test("Home marks one upcoming schedule chip and lays out meetings in order", async (t) => {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, { meetings: shortRailMeetings });
+  const schedule = page.getByRole("region", { name: "Today's Schedule" });
+  const chips = schedule.locator("li.home-schedule-chip");
+  await expect(chips).toHaveCount(4);
+  await expect(chips.nth(0)).toHaveAttribute("data-ended", "true");
+  await expect(chips.nth(1)).toHaveAttribute("data-next", "true");
+  await expect(chips.nth(1)).toHaveText(/Next.*10:30 AM.*Example Family Practice LOI review/);
+  await expect(schedule.locator("[data-next]")).toHaveCount(1);
+  assert.equal(
+    await chips.evaluateAll((nodes) => new Set(nodes.map((node) => node.getBoundingClientRect().top)).size),
+    1,
+  );
+});
 
-    meetings.push(
-      ...shortRailMeetings.map((meeting, index) => ({
-        ...meeting,
-        title: `Example follow-up for practice ${index + 1}`,
-        start: new Date(Date.parse(meeting.start) + 60_000).toISOString(),
-      })),
-    );
-    await page.reload();
-    await expect(summaries).toHaveCount(8);
-    await expect(etlSent).toBeVisible();
-    assert.ok((await scroll(rail)) > 0);
-    const overflow = await rail.evaluate((el) => {
-      const style = getComputedStyle(el, "::after");
-      const probe = document.createElement("span");
-      probe.style.color = "var(--fg-3)";
-      el.append(probe);
-      const result = {
-        display: style.display,
-        height: style.height,
-        color: style.backgroundColor,
-        expectedColor: getComputedStyle(probe).color,
-        scrollbar: getComputedStyle(el).scrollbarWidth,
+test("Home separates moves with hairlines and uses quiet styling for empty filters and Ask Doc", async (t) => {
+  const reminders = group([
+    card(41, "Confirm the lease", { due_on: today }),
+    card(42, "Send the floor plan", { due_on: today }),
+    card(43, "Share the agenda", { due_on: today }),
+  ]);
+  const page = await openHome(t, 1440, 900, [], [], { ...home, reminders, inbox: group([]) });
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const pressed = queue.locator('.home-move-row[aria-pressed="true"]');
+  const empty = queue.getByRole("button", { name: "Email 0" });
+  const rows = queue.locator("[data-inbox-row]");
+  const suggestion = page.locator(".home-ask-doc-suggestion");
+  const context = page.locator(".home-focus-context");
+  const tokens = await page.locator(".home-queue").evaluate((queue) => {
+    const probe = document.createElement("span");
+    queue.append(probe);
+    const style = getComputedStyle(probe);
+    const transparent = style.backgroundColor;
+    probe.style.cssText = "color: var(--fg-3); background-color: var(--line-1); border-color: var(--selected)";
+    const result = { muted: style.color, divider: style.backgroundColor, selected: style.borderTopColor, transparent };
+    probe.remove();
+    return result;
+  });
+  const divider = (row: Locator) => row.evaluate((el) => getComputedStyle(el, "::before").backgroundColor);
+  await t.test("Dividers disappear on both sides of the selected move", async () => {
+    assert.equal(await divider(rows.nth(2)), tokens.divider);
+    await rows.nth(1).getByRole("button").click();
+    await expect(pressed).toContainText("Send the floor plan");
+    assert.equal(await divider(rows.nth(1)), tokens.transparent);
+    assert.equal(await divider(rows.nth(2)), tokens.transparent);
+  });
+  await t.test("Selection keeps its fill and uniform 1px selection ring", async () => {
+    await expect(pressed).toHaveCSS("outline-width", "1px");
+    await expect(pressed).toHaveCSS("background-color", tokens.selected);
+  });
+  await t.test("The Ask Doc suggestion has no rim and the record heading uses medium weight", async () => {
+    await expect(suggestion).toHaveCSS("box-shadow", "none");
+    await expect(context).toHaveCSS("font-weight", "500");
+  });
+  await t.test("An empty filter dims until selected", async () => {
+    await expect(empty).toHaveCSS("color", tokens.muted);
+    await empty.click();
+    await expect(empty).toHaveAttribute("aria-pressed", "true");
+    await expect(empty).not.toHaveCSS("color", tokens.muted);
+  });
+});
+
+async function expectBoardColumns(queue: Locator) {
+  const counts = queue.locator(".home-snapshot-count");
+  await expect(counts).toHaveCount(6);
+  const cells = await counts.evaluateAll((counts) =>
+    counts.map((count) => {
+      const number = count.querySelector("strong");
+      const label = count.querySelector("span");
+      if (!number || !label) throw Error("Missing the count or label");
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        x: label.getBoundingClientRect().x,
+        y: number.getBoundingClientRect().y,
+        stacked: label.getBoundingClientRect().top >= number.getBoundingClientRect().bottom,
+        labelLines: range.getClientRects().length,
+        labelFits: range.getBoundingClientRect().right <= count.getBoundingClientRect().right,
       };
-      probe.remove();
-      return result;
-    });
-    assert.equal(overflow.display, "block");
-    assert.equal(overflow.height, "1px");
-    assert.equal(overflow.color, overflow.expectedColor);
-    assert.equal(overflow.scrollbar, "thin");
-    await rail.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-    await expect.poll(fold).toBe("none");
+    }),
+  );
+  assert.ok(
+    cells.every(({ stacked, labelLines, labelFits }) => stacked && labelLines === 1 && labelFits),
+    JSON.stringify(cells),
+  );
+  const [dealColumns, leadColumns] = [cells.slice(0, 3), cells.slice(3)];
+  assert.equal(new Set(dealColumns.map(({ x }) => x)).size, 3);
+  assert.deepEqual(
+    dealColumns.map(({ x }) => x),
+    leadColumns.map(({ x }) => x),
+  );
+  assert.equal(new Set(dealColumns.map(({ y }) => y)).size, 1);
+  assert.equal(new Set(leadColumns.map(({ y }) => y)).size, 1);
+}
 
-    meetings.splice(shortRailMeetings.length);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.reload();
-    await expectRailFits();
-    const stacked = await countOffsets();
-    assert.equal(stacked.length, 7);
-    assert.ok(
-      stacked.every((offset) => offset >= -1),
-      JSON.stringify(stacked),
-    );
+for (const theme of ["light", "dark"] as const) {
+  test(`The boards follow the queue at 1280 × 640 in ${theme}`, async (t) => {
+    const page = await openHome(t, 1280, 640, [], comingUpDates, home, undefined, {
+      theme,
+      meetings: shortRailMeetings,
+    });
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    await expectBoardColumns(queue);
+    await queue.getByRole("link", { name: /ETL Sent/ }).scrollIntoViewIfNeeded();
+    assert.ok(await queue.evaluate((el) => el.scrollTop > 0));
+    assert.equal(await page.locator(".home-focus").evaluate((el) => el.scrollTop), 0);
+    assert.equal(await page.locator("#appMainSlot").evaluate((el) => el.scrollHeight - el.clientHeight), 0);
   });
 }
 
-test("The pinned sidebar tucks the day rail at 1280 × 640", async (t) => {
+test("The Day Ribbon stays visible with the sidebar expanded at 1280 × 640", async (t) => {
   const page = await openHome(t, 1280, 640, [], comingUpDates, home);
   await page.locator("html").evaluate((node) => node.setAttribute("data-sidebar-mode", "expanded"));
-  const toggle = page.getByRole("button", { name: "Today's Schedule", exact: true });
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
-  await expect(schedule).toBeHidden();
-  await toggle.click();
   await expect(schedule).toBeVisible();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await toggle.click();
-  await expect(schedule).toBeHidden();
+  await expect(page.getByRole("button", { name: "Today's Schedule" })).toHaveCount(0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1280);
 });
 
 test("Doc submits only on Enter and uses the selected deal", async (t) => {
-  const calls: unknown[] = [];
+  const calls: { question?: string }[] = [];
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
-    configure: async (page) => {
-      await page.route("**/api/engine/doc/turns", async (route) => {
-        calls.push(route.request().postDataJSON());
-        await route.fulfill({ json: { conversation_id: id(85) } });
-      });
-    },
+    configure: (page) => answerMoveQuestion(page, id(85), calls),
   });
   page.setDefaultTimeout(5000);
   const focus = page.getByRole("complementary", { name: overdue.title });
   await expect(focus.getByRole("group", { name: "Record view" })).toHaveCount(0);
   await expect(focus.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
+  const dock = page.locator("#docCompanion");
+  await page.getByRole("button", { name: overdue.title }).click();
+  await page.keyboard.press("Alt+j");
+  const expand = dock.getByRole("link", { name: "Open full Ask Doc" });
+  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${id(99)}&mode=live`);
+  await page.getByRole("button", { name: step.title }).click();
+  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${id(99)}&mode=live`);
+  await dock.getByRole("button", { name: "Draft a follow-up" }).click();
+  await expect(dock.getByLabel("Question for Doc")).toHaveValue(new RegExp(step.title));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: overdue.title }).click();
   const question = focus.getByRole("textbox", { name: "Ask Doc" });
   await question.fill("When does the lease expire?");
   assert.equal(calls.length, 0);
+  const origin = page.url();
   await question.press("Enter");
+  await expect(page.locator("#docCompanion").getByText("Check the sample lease.")).toBeVisible();
+  assert.equal(page.url(), origin);
   await expect(page.getByRole("link", { name: "Open conversation" })).toHaveAttribute(
     "href",
     `/doc-chats?chat=${id(85)}`,
@@ -414,12 +385,7 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
 test("Ask Doc sits under a move's details with a suggestion that fills the question", async (t) => {
   const calls: { question?: string }[] = [];
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
-    configure: async (page) => {
-      await page.route("**/api/engine/doc/turns", async (route) => {
-        calls.push(route.request().postDataJSON());
-        await route.fulfill({ json: { conversation_id: id(86) } });
-      });
-    },
+    configure: (page) => answerMoveQuestion(page, id(86), calls),
   });
   page.setDefaultTimeout(5000);
   const focus = page.getByRole("complementary", { name: overdue.title });
@@ -427,7 +393,7 @@ test("Ask Doc sits under a move's details with a suggestion that fills the quest
   const details = await focus.locator(".v2-pane-body").boundingBox();
   const box = await ask.boundingBox();
   assert.ok(details && box && box.y >= details.y + details.height - 1, "Ask Doc sits under the details");
-  const suggestion = ask.getByRole("button", { name: "Gather the details and draft the follow-up." });
+  const suggestion = ask.getByRole("button", { name: "Insert follow-up question" });
   await suggestion.click();
   const question = ask.getByRole("textbox", { name: "Ask Doc" });
   await expect(question).toHaveValue("Gather the details and draft the follow-up.");
@@ -445,7 +411,7 @@ for (const [width, height] of [
   [1440, 900],
   [390, 844],
 ] as const) {
-  test(`Home rolls the meetings rail to tomorrow when the Engine says so at ${width} × ${height}`, async (t) => {
+  test(`Home rolls the schedule ribbon to tomorrow when the Engine says so at ${width} × ${height}`, async (t) => {
     const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
       now: "2026-11-26T00:30:00Z",
       meetings: [
@@ -460,20 +426,22 @@ for (const [width, height] of [
       return;
     }
     const schedule = page.getByRole("region", { name: "Tomorrow's Schedule" });
-    await expect(schedule.getByRole("heading", { name: /Tomorrow's Schedule/ })).toBeVisible();
-    await expect(schedule.locator(".v2-row-title", { hasText: "Tomorrow tour" })).toBeVisible();
+    await expect(schedule.getByRole("link", { name: "Open Calendar" })).toHaveAttribute(
+      "href",
+      "/calendar?view=day&d=2026-11-26",
+    );
+    await expect(schedule.getByText("Tomorrow tour", { exact: true })).toBeVisible();
     await expect(schedule.getByText("Morning call", { exact: true })).toHaveCount(0);
-    await expect(schedule.locator(".home-now-line")).toHaveCount(0);
   });
 }
 
-test("Home keeps today's meetings rail when the Engine sends no agenda day", async (t) => {
+test("Home keeps today's Schedule when the Engine sends no agenda day", async (t) => {
   const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
     meetings: [{ title: "Tomorrow tour", start: "2026-11-26T15:00:00Z", end: "2026-11-26T16:00:00Z" }, sampleMeeting],
   });
   page.setDefaultTimeout(5000);
   const schedule = page.getByRole("region", { name: "Today's Schedule" });
-  await expect(schedule.locator(".v2-row-title", { hasText: "Sample site visit" })).toBeVisible();
+  await expect(schedule.getByText("Sample site visit", { exact: true })).toBeVisible();
   await expect(schedule.getByText("Tomorrow tour", { exact: true })).toHaveCount(0);
 });
 
@@ -571,9 +539,9 @@ test("Home keeps Cover in the account menu and opens Reports from the sidebar", 
   await expect(page).toHaveURL(/view=charts/);
 });
 
-/** Tasks holds steps, meetings and dates together; a date row carries the Date label. */
+/** Tasks holds steps, meetings and dates together; a date row carries the Dates label. */
 const dateRows = (moves: Locator) =>
-  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Date", { exact: true }) });
+  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Deal · Dates", { exact: true }) });
 
 test("Shared critical dates show proposals on Calendar and confirmed dates on Home", async (t) => {
   const proposed = {
@@ -667,14 +635,357 @@ test("The critical-date and schedule reads remain available when the move read f
   await moves.getByRole("button", { name: /^Tasks/ }).click();
   await expect(dateRows(moves)).toHaveCount(2);
   await expect(
-    page.getByRole("region", { name: "Today's Schedule" }).locator("summary").getByText(sampleMeeting.title),
+    page.getByRole("region", { name: "Today's Schedule" }).getByText(sampleMeeting.title, { exact: true }),
   ).toBeVisible();
 });
 
 test("An empty queue shows one line and the next meeting", async (t) => {
   const page = await openHome(t, 1440, 900, [], [], { ...home, reminders: group([]), inbox: group([]) });
   const focus = page.getByRole("region", { name: "Selected move" });
-  await expect(focus.getByText("No open moves", { exact: true })).toHaveCount(1);
-  await expect(focus.getByRole("link", { name: /^Next 2:00 PM Sample site visit$/ })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Your Moves" }).getByText("No open moves", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Day Ribbon" }).locator("[data-next]")).toHaveText(
+    /Next.*2:00 PM.*Sample site visit/,
+  );
   await expect(focus.getByRole("button", { name: "Mark done" })).toHaveCount(0);
+});
+
+for (const width of [1440, 1280, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Category-first outreach and reviewable mail at ${width} in ${theme}`, async (t) => {
+      const contact = {
+        name: "Alex Rivera",
+        kind: "person",
+        email: "alex+demo@example.test",
+        company: "Meridian Dental Advisors",
+        vertical: "Practice Management",
+        location: "Tampa, FL",
+      };
+      const identity = "Alex Rivera · Meridian Dental Advisors / Practice Management · Tampa, FL";
+      const why = "These firms hear about expansions early. Ask about upcoming moves.";
+      const vendor = {
+        contact,
+        context_label: contact.name,
+        deal_id: null,
+        open_url: `/relationships?node=party:${id(71)}`,
+      };
+      const reminders = group([
+        card(71, "First contact", { ...vendor, task_category: "Vendor Hunt", why }),
+        card(72, "Do not schedule lunch", {
+          ...vendor,
+          task_category: "Vendor Nurture",
+          contact: { ...contact, email: null, company: contact.name, location: null },
+          why: "No lender introduction or lease renewal.",
+        }),
+        { ...step, party_id: id(71), task_category: "Deals", contact },
+      ]);
+      const actor = theme === "light" ? PARTNERS[0] : PARTNERS[1];
+      const page = await openHome(t, width, 844, [], [], { ...home, reminders, inbox: group([]) }, undefined, {
+        theme,
+        actor,
+      });
+      const rows = page.locator(".home-move-row");
+      await expect(rows).toHaveCount(3);
+      assert.deepEqual(await rows.locator(".v2-tag").allTextContents(), ["Vendor Outreach", "Vendor Nurture", "Deal"]);
+      assert.deepEqual(await rows.locator(".v2-row-title").allTextContents(), [
+        identity,
+        "Alex Rivera · Practice Management",
+        step.title,
+      ]);
+      assert.ok(
+        await rows.evaluateAll((nodes) =>
+          nodes.every((node) => {
+            const tag = node.querySelector(".v2-tag");
+            const title = node.querySelector(".v2-row-title");
+            return (
+              tag &&
+              title &&
+              tag.getBoundingClientRect().top < title.getBoundingClientRect().top &&
+              node.clientHeight >= 36 &&
+              node.clientHeight <= 88 &&
+              node.getBoundingClientRect().bottom - title.getBoundingClientRect().bottom >= 7.5 &&
+              node.scrollWidth <= node.clientWidth &&
+              title.scrollHeight <= title.clientHeight &&
+              node.scrollHeight <= node.clientHeight
+            );
+          }),
+        ),
+      );
+      await rows.first().click();
+      const pane = page.locator(".home-focus-host");
+      await expect(pane.locator(".v2-pane-eyebrow")).toHaveText("Vendor Outreach");
+      await expect(pane.locator(".v2-pane-title")).toHaveText(identity);
+      await expect(pane.getByText("Why reach out", { exact: true })).toBeVisible();
+      await expect(pane.getByText(why, { exact: true })).toHaveCount(1);
+      await expect(pane.getByText("Next step", { exact: true })).toBeVisible();
+      const draft = pane.getByRole("region", { name: "Draft email" });
+      await expect(draft).toContainText(contact.email);
+      const subject = draft.getByLabel("Subject");
+      const message = draft.getByLabel("Message");
+      assert.ok(await subject.inputValue());
+      const body = await message.inputValue();
+      assert.match(body, /Hi Alex,/);
+      assert.match(body, /Meridian Dental Advisors/);
+      assert.match(body, /practice management/i);
+      assert.match(body, /Tampa, FL/);
+      assert.match(body, /Best,\n[A-Z][a-z]+$/);
+      assert.equal(body.split("\n").at(-1)?.toLowerCase(), actor);
+      assert.ok(!body.includes(why));
+      await subject.fill("Hello & welcome");
+      await message.fill("Hello Alex,\n\nLunch #2?");
+      const link = new URL((await draft.getByRole("link", { name: "Open in Mail" }).getAttribute("href")) ?? "");
+      assert.equal(link.protocol, "mailto:");
+      assert.equal(decodeURIComponent(link.pathname), contact.email);
+      assert.equal(link.searchParams.get("subject"), "Hello & welcome");
+      assert.equal(link.searchParams.get("body"), "Hello Alex,\n\nLunch #2?");
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await draft.getByRole("button", { name: "Copy draft" }).click();
+      await expect(draft.getByText("Copied", { exact: true })).toBeVisible();
+      assert.equal(
+        await page.evaluate(() => navigator.clipboard.readText()),
+        "Subject: Hello & welcome\n\nHello Alex,\n\nLunch #2?",
+      );
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
+      await rows.nth(1).click();
+      await expect(draft).toContainText("Add email on record");
+      await expect(draft.getByRole("link")).toHaveCount(0);
+      assert.doesNotMatch(
+        [await subject.inputValue(), await message.inputValue()].join(" "),
+        /lunch|introduction|lease|renewal/i,
+      );
+      if (width === 390) await pane.getByRole("button", { name: "Close", exact: true }).click();
+      await rows.last().click();
+      await expect(draft).toHaveCount(0);
+      await expect(pane.locator(".home-focus-context")).toHaveText(step.context_label);
+      await expect(pane.getByText("Why now", { exact: true })).toBeVisible();
+    });
+  }
+}
+
+test("An incomplete decision list keeps the failure visible and never claims all clear", async (t) => {
+  const empty = { ...home, reminders: group([]), inbox: group([]) };
+  const page = await openHome(t, 1440, 900, [], [], empty, undefined, { failedRead: "critical dates" });
+  await expect(page.getByText("Critical dates unavailable.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
+  await page.route("**/api/engine/calendar/critical-dates", (route) =>
+    route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
+  );
+  await page.getByRole("button", { name: "Refresh Home" }).click();
+  await expect(page.getByText("No open moves", { exact: true })).toBeVisible();
+  await page.route("**/api/engine/home/today", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        today,
+        viewer: null,
+        meetings: { state: "partial", meetings_may_be_missing: true, items: [] },
+      },
+    }),
+  );
+  await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ status: 503 }));
+  await page.reload();
+  await waitForHome(page);
+  await expect(page.getByText("Check Outlook for missing meetings.")).toBeVisible();
+  await expect(page.getByText(/Automatic completions unavailable/)).toBeVisible();
+  await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
+});
+
+test("Snoozed work stays off Home until it returns, with no Waiting section", async (t) => {
+  const page = await openHome(t, 1440, 900, [], [], { ...dashboard, reminders: group([]), inbox: group([]) });
+  await expect(page.getByText("No open moves", { exact: true })).toBeVisible();
+  const queue = page.getByRole("region", { name: "Your Moves", exact: true });
+  await expect(queue.locator("summary")).toHaveCount(0);
+  await expect(queue.getByRole("button", { name: /Send the sample parking study/ })).toHaveCount(0);
+});
+
+for (const width of [390, 1440])
+  test(`Doc watches a thread in place, holds stale edits, and drops private wording with access at ${width}px`, async (t) => {
+    const page = await openHome(t, width, 900, [], comingUpDates, home, undefined, {
+      configure: async (page) => {
+        await answerMoveQuestion(page, id(85), []);
+      },
+    });
+    page.setDefaultTimeout(4000);
+    const choice = {
+      kind: "thread",
+      key: `thread:${id(40)}`,
+      title: "Clinic plan",
+      source: "Example Studio",
+      scope: [id(40)],
+      href: `/doc-chats?email=${id(40)}`,
+    };
+    const item: { choice: typeof choice | null; draft: string | null; note: string | null; [field: string]: unknown } =
+      {
+        choice,
+        id: id(21),
+        state: "ready",
+        version: 1,
+        summary: "No new message",
+        draft: "Please send the fit.",
+        note: "Saved private wording",
+        stale: false,
+        checked: "2026-12-14T15:00:00Z",
+        snoozed: null,
+        docOnly: false,
+        history: [],
+      };
+    const writes: string[] = [];
+    await page.route("**/api/engine/doc/watches*", (route) => {
+      if (route.request().method() === "POST") {
+        const command = route.request().postDataJSON();
+        writes.push(command.action);
+        assert.equal(command.key, choice.key);
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.fulfill({ json: { choices: [choice], items: writes.length ? [item] : [] } });
+    });
+    await page.keyboard.press("Alt+j");
+    const panel = page.locator("#docCompanion");
+    const path = page.url();
+    await panel.getByRole("button", { name: "Watch this" }).click();
+    const dialog = page.getByRole("dialog", { name: "Doc watches" });
+    await dialog.getByLabel("Waiting for").fill("the test fit");
+    await dialog.getByLabel("Check after").fill("2026-12-14T09:00");
+    await dialog.getByRole("button", { name: "Start watching" }).click();
+    await dialog.getByRole("button", { name: "Review draft" }).click();
+    await expect(dialog.getByLabel("Private draft")).toHaveValue("Saved private wording");
+    await dialog.getByLabel("Private draft").fill("Keep my edits");
+    item.version = 2;
+    item.state = "withdrawn";
+    item.summary = "New reply";
+    await dialog.getByRole("button", { name: "Refresh" }).click();
+    await expect(dialog.getByText("New reply")).toBeVisible();
+    await expect(dialog.getByLabel("Private draft")).toHaveValue("Keep my edits");
+    await expect(dialog.getByRole("button", { name: "Save private draft" })).toBeDisabled();
+    for (const [n, state] of (["paused", "ended", "unavailable"] as const).entries()) {
+      if (n) {
+        Object.assign(item, { choice, draft: "Please send the fit.", note: "Saved private wording" });
+        Object.assign(item, { version: 2 * n + 2, state: "ready", summary: "No new message" });
+        await dialog.getByRole("button", { name: "Refresh" }).click();
+        await dialog.getByRole("button", { name: "Review draft" }).click();
+        await dialog.getByLabel("Private draft").fill("Keep my edits");
+      }
+      Object.assign(item, {
+        choice: null,
+        draft: null,
+        note: null,
+        version: 2 * n + 3,
+        state,
+        summary: "Gone " + state,
+      });
+      await dialog.getByRole("button", { name: "Refresh" }).click();
+      await expect(dialog.getByText("Gone " + state)).toBeVisible();
+      await expect(dialog.getByLabel("Private draft")).toHaveCount(0);
+      await expect(dialog).not.toContainText(/Keep my edits|Saved private wording/);
+    }
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeVisible();
+    assert.equal(page.url(), path);
+    assert.deepEqual(writes, ["create"]);
+  });
+
+test("Home Watch this starts from the email or lease behind the move", async (t) => {
+  const source = (kind: string, key: string, title: string, scope: string[]) => ({
+    kind,
+    key,
+    title,
+    source: "Example source",
+    scope,
+    href: `/deals?deal=${scope[0]}`,
+  });
+  const meeting = source("meeting", `meeting:a000000000000001:${id(63)}:none`, "Unrelated call", [id(63)]);
+  const thread = source("thread", `thread:${id(60)}`, "Sample reply thread", [id(60)]);
+  const lease = source("lease", `lease:${id(61)}:1:renewal`, "Example Plaza", [id(62), id(61), id(101)]);
+  const watch = (n: number, choice: typeof meeting) => ({
+    choice,
+    id: id(n),
+    state: "ready",
+    version: 1,
+    summary: "Ready",
+    draft: null,
+    note: null,
+    stale: false,
+    checked: null,
+    snoozed: null,
+    docOnly: false,
+    history: [],
+  });
+  const emailMove = {
+    ...reply(64, "Answer the sample reply"),
+    source_activity: { kind: "email", id: id(60), happened_at: "2026-11-25T15:00:00Z" },
+  };
+  const homeData = { ...dashboard, reminders: group([]), inbox: group([emailMove]), waiting: group([]) };
+  const page = await openHome(t, 1440, 900, [], [criticalDate(4, today)], homeData, undefined, {
+    meetings: [],
+    configure: async (page) => {
+      await page.route("**/api/engine/doc/watches*", (route) =>
+        route.fulfill({
+          json: new URL(route.request().url()).searchParams.has("choose")
+            ? { items: [], choices: [meeting, thread, lease] }
+            : { items: [watch(65, meeting), watch(66, thread)], choices: [] },
+        }),
+      );
+    },
+  });
+  page.setDefaultTimeout(4000);
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const rail = page.locator(".home-ribbon-watch .watch-launch");
+  const dialog = page.getByRole("dialog", { name: "Doc watches" });
+  const choose = async (move: RegExp, key: string) => {
+    await queue.getByRole("button", { name: move }).click();
+    await page.getByRole("button", { name: /^Watch this/ }).click();
+    await expect(dialog.getByLabel("Watch this")).toHaveValue(key);
+    await dialog.getByRole("button", { name: "Close" }).click();
+  };
+  await choose(/Answer the sample reply/, thread.key);
+  await expect(rail).toContainText(thread.title);
+  await choose(/Due diligence ends/, lease.key);
+});
+
+test("A typed step says who owes it and never claims an unstated due date", async (t) => {
+  const owed = card(31, "Send the sample lease abstract", { purpose: "fulfill" });
+  const chase = card(32, "Check on the sample survey", {
+    purpose: "follow_up",
+    draft_intent: "chase",
+    due_on: "2026-11-27",
+  });
+  const unpaired = card(33, "Review the sample estoppel", { purpose: "follow_up" });
+  const forged = card(34, "Call the sample landlord", { purpose: "owed", stepDirection: { purpose: "fulfill" } });
+  const page = await openHome(t, 1440, 900, [], [], {
+    ...dashboard,
+    reminders: group([owed, chase, unpaired, forged]),
+    inbox: group([]),
+    waiting: group([]),
+  });
+  page.setDefaultTimeout(5000);
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const pane = page.locator(".home-focus-host > .v2-pane");
+  const facts = async (title: string) => {
+    await queue.getByRole("button", { name: new RegExp(title) }).click();
+    await expect(pane.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    return Object.fromEntries(
+      await pane
+        .locator(".v2-pane-facts dt")
+        .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
+    );
+  };
+  const todayGroup = queue.locator(".home-move-group").filter({ has: page.getByRole("heading", { name: /^Today/ }) });
+  await expect(todayGroup.getByRole("button", { name: /Send the sample lease abstract/ })).toBeVisible();
+  const owedFacts = await facts(owed.title);
+  assert.equal(owedFacts.Purpose, "Action owed");
+  assert.equal(owedFacts.Due, undefined);
+  const chaseFacts = await facts(chase.title);
+  assert.equal(chaseFacts.Purpose, "Follow up");
+  assert.match(chaseFacts.Due ?? "", /^Nov 27/);
+  const unpairedFacts = await facts(unpaired.title);
+  assert.equal(unpairedFacts.Purpose, undefined);
+  assert.equal(unpairedFacts.Due, "Today");
+  await expect(pane.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
+  const forgedFacts = await facts(forged.title);
+  assert.equal(forgedFacts.Purpose, undefined);
+  assert.equal(forgedFacts.Due, "Today");
 });

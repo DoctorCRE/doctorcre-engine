@@ -263,6 +263,7 @@ async function openDropHome(
       payload = { proposal_id: args.id, status: "dismissed" };
     } else if (name === "read-engine-home-draft") {
       payload = {
+        managed_sender: { state: "ready", sender: "reply@example.test" },
         draft_id: id(12),
         subject: "Re: Sample tour",
         body: "Thanks, we will send the updated plan.",
@@ -400,6 +401,7 @@ test("When the drop-reasons read fails, Drop shows only the text box with no err
   assert.equal((await failedRead).status(), 500);
   const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
   await dialog.waitFor();
+  await dialog.locator(".drop-chips").waitFor({ state: "detached" });
   assert.equal(await dialog.getByRole("group", { name: "Common reasons" }).count(), 0);
   assert.equal(await dialog.locator(".drop-chips").count(), 0);
   assert.equal(await dialog.getByRole("alert").count(), 0);

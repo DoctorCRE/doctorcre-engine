@@ -2,29 +2,29 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children                                                      | Parents                                   | Comment |
-| ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------------- | ----------------------------------------- | ------- |
-| brief_opt_in        | boolean                  | false   | false    |                                                               |                                           |         |
-| city                | text                     |         | true     |                                                               |                                           |         |
-| email               | email_address            |         | true     |                                                               |                                           |         |
-| heard_about         | text                     |         | true     |                                                               |                                           |         |
-| id                  | uuid                     |         | false    | [next.marketing_inquiry_seen](next.marketing_inquiry_seen.md) |                                           |         |
-| link_code           | text                     |         | false    |                                                               | [next.tracked_link](next.tracked_link.md) |         |
-| name                | text                     |         | false    |                                                               |                                           |         |
-| note                | text                     |         | true     |                                                               |                                           |         |
-| offer               | text                     |         | false    |                                                               | [next.tracked_link](next.tracked_link.md) |         |
-| outcome             | text                     |         | false    |                                                               |                                           |         |
-| party_id            | uuid                     |         | true     |                                                               | [next.party](next.party.md)               |         |
-| phone               | phone_number             |         | true     |                                                               |                                           |         |
-| post_id             | uuid                     |         | false    |                                                               | [next.tracked_link](next.tracked_link.md) |         |
-| practice_name       | text                     |         | true     |                                                               |                                           |         |
-| practice_type       | text                     |         | true     |                                                               |                                           |         |
-| received_at         | timestamp with time zone | now()   | false    |                                                               |                                           |         |
-| sms_consent_version | text                     |         | true     |                                                               |                                           |         |
-| sms_opt_in          | boolean                  | false   | false    |                                                               |                                           |         |
-| sms_opt_in_at       | timestamp with time zone |         | true     |                                                               |                                           |         |
-| sms_opt_in_route    | text                     |         | true     |                                                               |                                           |         |
-| timing              | text                     |         | true     |                                                               |                                           |         |
+| Name                | Type                     | Default | Nullable | Children                                                                                                                            | Parents                                   | Comment |
+| ------------------- | ------------------------ | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------- |
+| brief_opt_in        | boolean                  | false   | false    |                                                                                                                                     |                                           |         |
+| city                | text                     |         | true     |                                                                                                                                     |                                           |         |
+| email               | email_address            |         | true     |                                                                                                                                     |                                           |         |
+| heard_about         | text                     |         | true     |                                                                                                                                     |                                           |         |
+| id                  | uuid                     |         | false    | [next.marketing_inquiry_response](next.marketing_inquiry_response.md) [next.marketing_inquiry_seen](next.marketing_inquiry_seen.md) |                                           |         |
+| link_code           | text                     |         | false    |                                                                                                                                     | [next.tracked_link](next.tracked_link.md) |         |
+| name                | text                     |         | false    |                                                                                                                                     |                                           |         |
+| note                | text                     |         | true     |                                                                                                                                     |                                           |         |
+| offer               | text                     |         | false    |                                                                                                                                     | [next.tracked_link](next.tracked_link.md) |         |
+| outcome             | text                     |         | false    |                                                                                                                                     |                                           |         |
+| party_id            | uuid                     |         | true     |                                                                                                                                     | [next.party](next.party.md)               |         |
+| phone               | phone_number             |         | true     |                                                                                                                                     |                                           |         |
+| post_id             | uuid                     |         | false    |                                                                                                                                     | [next.tracked_link](next.tracked_link.md) |         |
+| practice_name       | text                     |         | true     |                                                                                                                                     |                                           |         |
+| practice_type       | text                     |         | true     |                                                                                                                                     |                                           |         |
+| received_at         | timestamp with time zone | now()   | false    |                                                                                                                                     |                                           |         |
+| sms_consent_version | text                     |         | true     |                                                                                                                                     |                                           |         |
+| sms_opt_in          | boolean                  | false   | false    |                                                                                                                                     |                                           |         |
+| sms_opt_in_at       | timestamp with time zone |         | true     |                                                                                                                                     |                                           |         |
+| sms_opt_in_route    | text                     |         | true     |                                                                                                                                     |                                           |         |
+| timing              | text                     |         | true     |                                                                                                                                     |                                           |         |
 
 ## Viewpoints
 

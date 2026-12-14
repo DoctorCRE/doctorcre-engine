@@ -1,9 +1,14 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { versionsExistingLease } from "../../../shared/lease-review.ts";
 import type { DealDocumentUploadProps } from "./deal-document-upload";
+import { CalendarProposals, ExecutionDraft, LeaseComparison } from "./deal-lease-review-comparison.tsx";
 import {
+  calendarPreview,
   candidateResponse,
+  dateLabel,
   dealResponse,
   extractedValue,
+  incompleteText,
   type LeaseAttempt,
   type LeaseCandidateRead,
   type LeaseDeal,
@@ -15,6 +20,7 @@ import {
   leaseDraft,
   leaseReceipt,
   optionLabels,
+  reviewEligible,
   type SaveRefusal,
   saveRefusal,
   termFields,
@@ -29,18 +35,13 @@ type LoadState = { kind: "loading" | "missing" | "unavailable" } | ({ kind: "rea
 type Conflict = Extract<SaveRefusal, { error: "version_conflict" }>;
 type Reload = { reloading: boolean; reloadFailed?: boolean };
 type SaveState =
-  | { kind: "editing" | "saving" }
+  | { kind: "editing" | "saving" | "changed" }
   | { kind: "error"; message: string }
   | ({ kind: "conflict"; latest: Conflict["current_version"] } & Reload)
   | ({ kind: "property" } & Reload);
 
 const dealPath = (dealId: string) => `/api/engine/deals/${encodeURIComponent(dealId)}`;
 const unavailable = "Could not confirm the lease save. Try again.";
-const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
-const dateLabel = (value: string) => {
-  const day = Date.parse(value);
-  return Number.isFinite(day) ? dateFormat.format(day) : value;
-};
 
 function requestFailure(response: Response) {
   return Object.assign(Error("Lease request failed"), { status: response.status });
@@ -99,8 +100,12 @@ function Evidence({ id, field, date = false }: { id?: string; field: LeaseField;
       {values.map(({ value, citations }) => (
         <p key={value}>
           <span>{date ? dateLabel(value) : value}</span>
-          {" · "}
-          <span>{[...new Set(citations.map(citationText))].join(" · ")}</span>
+          {citations.length > 0 && (
+            <>
+              {" · "}
+              <span>{[...new Set(citations.map(citationText))].join(" · ")}</span>
+            </>
+          )}
         </p>
       ))}
     </div>
@@ -129,6 +134,8 @@ function PremisesPicker({
     if (refused) picker.current?.focus();
   }, [refused]);
   const { candidate, target } = read;
+  // A saved lease's suite label names its saved suite; the file's own label stays in the evidence.
+  const fileSuite = (read.observed ?? candidate).terms.suite_label;
   const resolved = target.status === "resolved" ? target : undefined;
   const properties = choices ? deal.properties.filter(({ id }) => choices.includes(id)) : deal.properties;
   const selected = properties.some(({ id }) => id === draft.propertyId) ? draft.propertyId : "";
@@ -179,16 +186,17 @@ function PremisesPicker({
       </div>
       <div className="lease-review-field">
         <span>Extracted suite</span>
-        <Evidence field={candidate.terms.suite_label} />
+        <Evidence field={fileSuite} />
       </div>
       {knownSuite && (
         <label className="lease-review-option">
           <input
             type="checkbox"
             checked={Boolean(draft.suiteIds?.length)}
+            disabled={versionsExistingLease(candidate.document_type)}
             onChange={(event) => onChange({ ...draft, suiteIds: event.target.checked ? resolved.suite_ids : [] })}
           />
-          Link suite {extractedValue(candidate.terms.suite_label)}
+          Link suite {extractedValue(candidate.terms.suite_label) || "from the saved lease"}
         </label>
       )}
       {selected && hasSuite && !knownSuite && (
@@ -209,22 +217,84 @@ function PremisesPicker({
   );
 }
 
+// A saved value shows as saved, with what the current file says beside it.
+function FieldSource({
+  id,
+  field,
+  observed,
+  date = false,
+}: {
+  id: string;
+  field: LeaseField;
+  observed: LeaseField | undefined;
+  date?: boolean;
+}) {
+  if (!observed) return <Evidence id={id} field={field} date={date} />;
+  const saved = extractedValue(field);
+  return (
+    <div id={id} data-lease-source="saved">
+      <p>Saved value: {saved ? (date ? dateLabel(saved) : saved) : "empty"}</p>
+      <span className="lease-review-muted">In the file</span>
+      <Evidence field={observed} date={date} />
+    </div>
+  );
+}
+
+type ReviewOption = LeaseCandidateRead["candidate"]["options"][number];
+const missing = { status: "missing" } as const;
+
+function OptionWindow({ option }: { option: ReviewOption }) {
+  const fields = [
+    ["Option window opens", option.window_opens_on, true],
+    ["Option window closes", option.window_closes_on, true],
+    ["Notice method · Days before expiration", option.notice_days_before_expiration, false],
+  ] as const;
+  return fields.map(
+    ([label, field, date]) =>
+      field &&
+      field.status !== "missing" && (
+        <div className="lease-review-field" key={label}>
+          <span>{label}</span>
+          <Evidence field={field} date={date} />
+        </div>
+      ),
+  );
+}
+
+function ObservedOption({ option }: { option: ReviewOption }) {
+  return (
+    <fieldset className="lease-review-section" data-lease-source="observed">
+      <legend>Option {option.number} in the file</legend>
+      <p className="lease-review-muted">The saved lease does not include this option.</p>
+      <Evidence field={option.kind} />
+      <Evidence field={option.notice_on} date />
+      <Evidence field={option.terms} />
+      <OptionWindow option={option} />
+    </fieldset>
+  );
+}
+
 function LeaseOption({
   source,
+  observed,
   draft,
   onChange,
 }: {
-  source: LeaseCandidateRead["candidate"]["options"][number];
+  source: ReviewOption | undefined;
+  observed: ReviewOption | undefined;
   draft: LeaseDraft["options"][number];
   onChange(next: LeaseDraft["options"][number]): void;
 }) {
+  const saved = observed !== undefined;
+  const window = observed ?? source;
   const fieldId = useId();
   return (
     <fieldset className="lease-review-section">
-      <legend>Option {source.number}</legend>
+      <legend>Option {draft.number}</legend>
       <label className="lease-review-option">
         <input
           type="checkbox"
+          disabled={source === undefined}
           checked={draft.omitted}
           onChange={(event) => onChange({ ...draft, omitted: event.target.checked })}
         />
@@ -248,7 +318,11 @@ function LeaseOption({
               </option>
             ))}
           </select>
-          <Evidence id={`${fieldId}-kind-source`} field={source.kind} />
+          <FieldSource
+            id={`${fieldId}-kind-source`}
+            field={source?.kind ?? missing}
+            observed={saved ? observed.kind : undefined}
+          />
         </div>
         <div className="lease-review-field">
           <label htmlFor={`${fieldId}-notice`}>Notice date</label>
@@ -261,7 +335,12 @@ function LeaseOption({
             value={draft.notice_on}
             onChange={(event) => onChange({ ...draft, notice_on: event.target.value })}
           />
-          <Evidence id={`${fieldId}-notice-source`} field={source.notice_on} date />
+          <FieldSource
+            id={`${fieldId}-notice-source`}
+            field={source?.notice_on ?? missing}
+            observed={saved ? observed.notice_on : undefined}
+            date
+          />
         </div>
       </div>
       <div className="lease-review-field">
@@ -275,8 +354,13 @@ function LeaseOption({
           rows={2}
           onChange={(event) => onChange({ ...draft, terms: event.target.value })}
         />
-        <Evidence id={`${fieldId}-terms-source`} field={source.terms} />
+        <FieldSource
+          id={`${fieldId}-terms-source`}
+          field={source?.terms ?? missing}
+          observed={saved ? observed.terms : undefined}
+        />
       </div>
+      {window && <OptionWindow option={window} />}
     </fieldset>
   );
 }
@@ -285,11 +369,15 @@ function LeaseTerm({
   name,
   value,
   source,
+  observed,
+  locked,
   onChange,
 }: {
   name: keyof typeof termFields;
   value: string;
   source: LeaseField;
+  observed: LeaseField | undefined;
+  locked: boolean;
   onChange(value: string): void;
 }) {
   const id = useId();
@@ -302,9 +390,10 @@ function LeaseTerm({
         id={id}
         aria-describedby={`${id}-source`}
         value={value}
+        readOnly={locked}
         onChange={(event) => onChange(event.target.value)}
       />
-      <Evidence id={`${id}-source`} field={source} date={control.type === "date"} />
+      <FieldSource id={`${id}-source`} field={source} observed={observed} date={control.type === "date"} />
     </div>
   );
 }
@@ -330,6 +419,8 @@ function refusalState(refusal: SaveRefusal): SaveState {
       return { kind: "conflict", latest: refusal.current_version, reloading: false };
     case "property_unresolved":
       return { kind: "property", reloading: false };
+    case "target_changed":
+      return { kind: "changed" };
     case "document_not_executed":
       return {
         kind: "error",
@@ -338,18 +429,132 @@ function refusalState(refusal: SaveRefusal): SaveState {
     case "document_not_lease":
       return { kind: "error", message: "The extraction did not identify this file as a lease." };
     case "invalid_field_value":
+      if (refusal.fields?.includes("suite_ids"))
+        return { kind: "error", message: "The file must cover the same property and suites as the saved lease." };
+      if (refusal.fields?.includes("terms.commencement_on"))
+        return {
+          kind: "error",
+          message: "Use the signed commencement date or a new date supported by signed evidence.",
+        };
       return { kind: "error", message: "Check the lease dates, amounts and options, then try again." };
   }
+}
+
+// A projected read reloads its saved terms with the base, so the next save cannot repost stale terms.
+function ConflictAlert({
+  alert,
+  conflict,
+  projected,
+  reload,
+  reopen,
+}: {
+  alert: RefObject<HTMLDivElement | null>;
+  conflict: Extract<SaveState, { kind: "conflict" }>;
+  projected: boolean;
+  reload(): void;
+  reopen(): void;
+}) {
+  return (
+    <div ref={alert} tabIndex={-1} role="alert" className="lease-review-warning">
+      <p>
+        {conflict.latest === null ? "The saved lease changed." : `Version ${conflict.latest} is now current.`}{" "}
+        {projected
+          ? "Reload the current lease to review its saved terms before saving."
+          : "Reload the current lease before saving. Your edits are still here."}
+      </p>
+      {conflict.reloadFailed && <p>Could not reload the current lease. Try again.</p>}
+      <button className="btn" type="button" disabled={conflict.reloading} onClick={projected ? reopen : reload}>
+        {conflict.reloading ? "Reloading…" : "Reload current lease"}
+      </button>
+    </div>
+  );
+}
+
+const issueMessages: Record<string, string> = {
+  lease_suite_mismatch: "The file must cover the same property and suites as the saved lease.",
+  prior_terms_changed: "Check changes against the saved lease.",
+  negotiated_terms_changed: "Check differences from the accepted offer.",
+  document_draft: "This file is marked as a draft.",
+  commencement_estimated: "The file gives an estimated commencement. Verify the signed date.",
+  rent_start_calculation_conflict: "The fixed and delivery-based rent start readings disagree.",
+  rent_start_anchor_missing: "A delivery date is needed to calculate rent start.",
+  option_notice_calculation_conflict: "The fixed and calculated option notice readings disagree.",
+  option_notice_anchor_missing: "An expiration date is needed to calculate the option notice.",
+  option_window_conflict: "Check the option window and notice date.",
+  extraction_missing: "No readable extraction is available. Review the original file.",
+};
+
+function LeaseReviewAlerts({ read }: { read: LeaseCandidateRead }) {
+  const problems = (read.observed ?? read.candidate).problems;
+  const messages = [...problems, ...read.review_issues].flatMap((issue) => issueMessages[issue] ?? []);
+  if (problems.some((issue) => issue.endsWith("_contradictory")))
+    messages.push("Contradictory lease readings need partner review.");
+  if (problems.some((issue) => issue.endsWith("_invalid"))) messages.push("Some extracted values need a source check.");
+  if (read.commencement_locked)
+    messages.push(`The signed or confirmed commencement of ${dateLabel(read.commencement_locked)} stays in place.`);
+  if (!messages.length) return null;
+  return (
+    <div role="note" className="lease-review-warning">
+      {messages.map((message) => (
+        <p key={message}>{message}</p>
+      ))}
+    </div>
+  );
+}
+
+function LeaseReviewIntro({ read, deal, eligible }: Pick<Loaded, "read" | "deal"> & { eligible: boolean }) {
+  return (
+    <>
+      {incompleteText(read) && (
+        <p role="alert" className="lease-review-warning">
+          {read.coverage === "partial"
+            ? "Some pages of this file have no readable text, so it cannot be saved as a signed lease."
+            : "No readable text is available. Check the original file for scans or missing pages."}
+        </p>
+      )}
+      {!eligible &&
+        !incompleteText(read) &&
+        (read.candidate.document_type === "estoppel" ? (
+          <p>Compare this estoppel with the saved lease.</p>
+        ) : (
+          !read.review_issues.includes("lease_suite_mismatch") && (
+            <p>The extraction must find a lease, both signatures and an execution date before you can save it.</p>
+          )
+        ))}
+      {eligible && read.prior === undefined && <LeasePredecessor lease={deal.lease} />}
+    </>
+  );
+}
+
+function AdditionalLeaseDates({ terms: fileTerms }: { terms: LeaseCandidateRead["candidate"]["terms"] }) {
+  return (
+    <>
+      {fileTerms.delivery_on && fileTerms.delivery_on.status !== "missing" && (
+        <div className="lease-review-field">
+          <strong>Possession / delivery</strong>
+          <Evidence field={fileTerms.delivery_on} date />
+        </div>
+      )}
+      {fileTerms.commencement_estimate_on && fileTerms.commencement_estimate_on.status !== "missing" && (
+        <div className="lease-review-field">
+          <strong>Estimated commencement</strong>
+          <Evidence field={fileTerms.commencement_estimate_on} date />
+        </div>
+      )}
+    </>
+  );
 }
 
 function LeaseReviewForm({
   input,
   loaded,
   onSaved,
+  reopen,
 }: {
   input: ReviewInput;
   loaded: Loaded;
   onSaved(receipt: LeaseReceipt): void;
+  reopen(): void;
 }) {
   const { read, signal } = loaded;
   const [deal, setDeal] = useState(loaded.deal);
@@ -357,14 +562,22 @@ function LeaseReviewForm({
     read.target.status === "property_unresolved" ? read.target.choices : undefined,
   );
   const [draft, setDraft] = useState(() => leaseDraft(read));
+  const [base, setBase] = useState(() =>
+    read.base_version === undefined ? (loaded.deal.lease?.version ?? null) : read.base_version,
+  );
   const [save, setSave] = useState<SaveState>({ kind: "editing" });
   const attempt = useRef<LeaseAttempt | null>(null);
   const alert = useRef<HTMLDivElement>(null);
-  const eligible = read.candidate.document_type === "lease" && read.candidate.executed;
+  const eligible = reviewEligible(read);
   const busy = save.kind === "saving" || ("reloading" in save && save.reloading);
+  const blocked = save.kind === "conflict" || save.kind === "changed";
+  const observed = read.observed;
+  const fileTerms = (observed ?? read.candidate).terms;
+  const calendar = calendarPreview(read.prior, draft);
+  const supplemental = versionsExistingLease(read.candidate.document_type);
 
   useEffect(() => {
-    if (save.kind === "conflict" || save.kind === "error") alert.current?.focus();
+    if (save.kind === "conflict" || save.kind === "changed" || save.kind === "error") alert.current?.focus();
   }, [save.kind]);
 
   async function reloadDeal() {
@@ -381,6 +594,7 @@ function LeaseReviewForm({
       if (save.latest !== null && (current.lease?.version ?? 0) < save.latest)
         throw Error("Lease version has not refreshed");
       setDeal(current);
+      setBase(current.lease?.version ?? null);
       setSave({ kind: "editing" });
     } catch (error) {
       if (signal.aborted) return;
@@ -391,8 +605,8 @@ function LeaseReviewForm({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!eligible || busy || save.kind === "conflict") return;
-    const prepared = leaseCommand(draft, deal.lease?.version ?? null, input.file.id);
+    if (!eligible || busy || blocked) return;
+    const prepared = leaseCommand(draft, base, input.file.id, read.extraction_id);
     if ("error" in prepared) {
       setSave({ kind: "error", message: prepared.error });
       return;
@@ -422,22 +636,30 @@ function LeaseReviewForm({
   return (
     <form className="lease-review-form" onSubmit={submit}>
       <div className="lease-review-body">
-        {eligible ? (
-          <LeasePredecessor lease={deal.lease} />
-        ) : (
-          <p>The extraction must find a lease, both signatures and an execution date before you can save it.</p>
+        <LeaseReviewIntro read={read} deal={deal} eligible={eligible} />
+        <LeaseReviewAlerts read={read} />
+        <LeaseComparison read={read} draft={draft} />
+        {observed && (
+          <p data-lease-saved>
+            Showing the saved lease for this file. What the current file says is shown under each field.
+          </p>
         )}
-        {save.kind === "conflict" && (
+        {save.kind === "changed" && (
           <div ref={alert} tabIndex={-1} role="alert" className="lease-review-warning">
-            <p>
-              {save.latest === null ? "The saved lease changed." : `Version ${save.latest} is now current.`} Reload the
-              current lease before saving. Your edits are still here.
-            </p>
-            {save.reloadFailed && <p>Could not reload the current lease. Try again.</p>}
-            <button className="btn" type="button" disabled={save.reloading} onClick={() => void reloadDeal()}>
-              {save.reloading ? "Reloading…" : "Reload current lease"}
+            <p>This file was read again after you opened the review. Reload it to review the current text.</p>
+            <button className="btn" type="button" onClick={reopen}>
+              Reload lease review
             </button>
           </div>
+        )}
+        {save.kind === "conflict" && (
+          <ConflictAlert
+            alert={alert}
+            conflict={save}
+            projected={read.base_version !== undefined}
+            reload={() => void reloadDeal()}
+            reopen={reopen}
+          />
         )}
         <fieldset className="lease-review-fields" disabled={!eligible || busy}>
           <PremisesPicker
@@ -458,32 +680,53 @@ function LeaseReviewForm({
                   name={name}
                   value={draft.terms[name]}
                   source={read.candidate.terms[name]}
+                  observed={observed?.terms[name]}
+                  locked={name === "commencement_on" && Boolean(read.commencement_locked)}
                   onChange={(value) =>
                     setDraft((current) => ({ ...current, terms: { ...current.terms, [name]: value } }))
                   }
                 />
               ))}
             </div>
+            <AdditionalLeaseDates terms={fileTerms} />
           </fieldset>
-          {read.candidate.options.map((source, index) => {
-            const option = draft.options[index];
+          {draft.options.map((option) => {
+            const source = read.candidate.options.find(({ number }) => number === option.number);
             return (
-              option && (
-                <LeaseOption
-                  key={source.number}
-                  source={source}
-                  draft={option}
-                  onChange={(next) =>
-                    setDraft((current) => ({
-                      ...current,
-                      options: current.options.map((row) => (row.number === next.number ? next : row)),
-                    }))
+              <LeaseOption
+                key={option.number}
+                source={source}
+                observed={
+                  observed && {
+                    number: option.number,
+                    kind: { status: "missing" },
+                    notice_on: { status: "missing" },
+                    terms: { status: "missing" },
+                    ...observed.options.find(({ number }) => number === option.number),
                   }
-                />
-              )
+                }
+                draft={option}
+                onChange={(next) =>
+                  setDraft((current) => ({
+                    ...current,
+                    options: current.options.map((row) => (row.number === next.number ? next : row)),
+                  }))
+                }
+              />
             );
           })}
+          {observed?.options
+            .filter(({ number }) => !read.candidate.options.some((saved) => saved.number === number))
+            .map((option) => (
+              <ObservedOption key={option.number} option={option} />
+            ))}
         </fieldset>
+        {eligible && calendar.length > 0 && (
+          <>
+            <CalendarProposals dates={calendar} />
+            <ExecutionDraft file={input.file.name} dates={calendar} />
+          </>
+        )}
       </div>
       {eligible && (
         <footer>
@@ -492,8 +735,8 @@ function LeaseReviewForm({
               {save.message}
             </div>
           )}
-          <button className="btn btn-primary" type="submit" disabled={busy || save.kind === "conflict"}>
-            {save.kind === "saving" ? "Saving…" : "Save signed lease"}
+          <button className="btn btn-primary" type="submit" disabled={busy || blocked}>
+            {save.kind === "saving" ? "Saving…" : supplemental ? "Save lease update" : "Save signed lease"}
           </button>
         </footer>
       )}
@@ -559,7 +802,7 @@ function ReviewDialog({
         </button>
       </header>
       {load.kind === "ready" ? (
-        <LeaseReviewForm input={input} loaded={load} onSaved={onSaved} />
+        <LeaseReviewForm input={input} loaded={load} onSaved={onSaved} reopen={() => startRead((count) => count + 1)} />
       ) : (
         <div className="lease-review-body" role="status">
           {load.kind === "loading" && <p>Loading extracted lease terms…</p>}
@@ -624,6 +867,8 @@ function isReviewDocument(file: ReviewDocument) {
   return (
     file.kind === "lease" ||
     file.kind === "amendment" ||
+    file.kind === "commencement_letter" ||
+    file.kind === "estoppel" ||
     ((file.kind === null || file.kind === "other") && file.content_type === "application/pdf")
   );
 }

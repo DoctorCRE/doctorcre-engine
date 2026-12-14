@@ -1246,26 +1246,27 @@ const leadMarkets: (readonly [string, string] | null)[] = [
   ["Orange Beach", "AL"],
   ["Bay Minette", "AL"],
 ];
-const leadNames = [
-  "Demo Dental",
-  "Demo Coastal Family Dentistry",
-  "Demo Bayside Pediatric Therapy Group, LLC",
-  "Demo Northshore Occupational Health and Rehabilitation Partners of the Gulf Coast Region",
-  "Demo Harbor Vision",
-  "Demo Pine Hill Counseling Center PA",
-];
-const leadSpecialties = ["Dental", "Pediatrics", "Physical therapy", "Behavioral health", "Optometry", "Dermatology"];
+const practices = [
+  ["Family Dental", "Dental"],
+  ["Pediatrics", "Pediatrics"],
+  ["Physical Therapy Group", "Physical therapy"],
+  ["Counseling Center", "Behavioral health"],
+  ["Vision Care", "Optometry"],
+  ["Dermatology", "Dermatology"],
+] as const;
+const practiceNames = ["Willowbend", "Pine Harbor", "Clover Hill", "Oakhaven", "Alder Bay", "Fox Meadow", "Redleaf"];
 const leadId = (index: number) => uuid(20000 + index);
 function demoLead(index: number, stage: LeadStage): Json {
   const market = leadMarkets[index % leadMarkets.length];
+  const [practice, specialty] = practices[index % practices.length] ?? practices[0];
   return {
     id: leadId(index),
     party_id: uuid(30000 + index),
     registry_ref: `L-${index}`,
     base_version: 1,
-    doctor_name: `${leadNames[index % leadNames.length]} ${String(index).padStart(3, "0")}`,
+    doctor_name: `Demo ${practiceNames[index % practiceNames.length]} ${practice}`,
     ...(market ? { city: market[0], state: market[1] } : {}),
-    specialty: `${leadSpecialties[index % leadSpecialties.length]}${index % 7 ? "" : ` ${index % 5}`}`,
+    specialty,
     stage,
     score: 90 - (index % 60),
     suppressed: false,

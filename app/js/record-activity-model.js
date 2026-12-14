@@ -1,3 +1,4 @@
+import { emailActivity, isEmailActivity } from './ui-plain-activity.generated.js';
 import { compareInstants } from './change-receipts.mjs';
 import { partnerName } from './visual-system.js';
 import { clientNoteText } from './workspace-business-model.js';
@@ -32,14 +33,34 @@ function timelineRow(row) {
 
 const FILED_KINDS = new Set(["deal", "company", "person"]);
 
-function clientTimelineRow(source) {
+export function vendorActivity(record, summary) {
+  return emailActivity({
+    summary,
+    contacts: [{ name: record.name, email: record.email, role: "vendor" }],
+    properties: (record.people ?? []).flatMap(({ office }) => office ? [{ name: null, address: office.street_address }] : []),
+  });
+}
+
+function clientEmail(source, record) {
+  if (!isEmailActivity(source?.verb)) return null;
+  const summary = typeof source.summary === "string" ? source.summary : null;
+  const subject = typeof source.email_subject === "string" ? source.email_subject : null;
+  const header = /^(Email (?:from|to)) ([^:\n]+):\s*/i.exec(summary ?? "");
+  const name = header?.[2].split(/\s+/).filter(part => !part.includes("@")).join(" ").trim();
+  return {
+    line: source.email_line || emailActivity({
+      summary, subject, contacts: [{ name: record.name, email: record.email, role: "client" }],
+    }),
+    subject: subject ?? summary?.slice(header?.[0].length ?? 0),
+    header: name ? `${header[1]} ${name}` : null,
+    body: typeof source.detail === "string" ? source.detail : null,
+  };
+}
+
+function clientTimelineRow(source, record) {
   const row = timelineRow(source);
-  const isEmail = /^email(?:_in|_out)?$/.test(source?.verb);
-  const subject = (typeof source?.email_subject === "string" ? source.email_subject : row.what.replace(/^Email (?:from|to) [^:\n]+:\s*/i, "")).trim();
-  const emailLabel = !subject || /^(?:\(no subject\)|email(?: in| out)?)$/i.test(subject)
-    ? "Email without a subject"
-    : `Email · ${subject}`;
-  const what = clientNoteText(isEmail ? emailLabel : row.what);
+  const email = clientEmail(source, record);
+  const what = clientNoteText(email?.line ?? row.what);
   const dealId = typeof source?.deal_id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(source.deal_id) ? source.deal_id : null;
   const filed = source?.filed_on;
   const filedOn = FILED_KINDS.has(filed?.kind) && typeof filed.name === "string" && filed.name.trim()
@@ -52,7 +73,7 @@ function clientTimelineRow(source) {
     filedOn,
     what: what.replace(/[^\s<>@,;]+@[^\s<>@,;]+/g, "").replace(/\s+/g, " ").trim() || "Recorded activity",
     dealId,
-    email: isEmail && typeof source?.detail === "string" ? source.detail : null,
+    email,
   };
 }
 
@@ -72,7 +93,13 @@ export function activityState(record, answer, dataset) {
   if (!target || target.toUpperCase() !== ref.toUpperCase()) return { state: "mismatch" };
   const timeline = answer.catch_up?.timeline;
   if (!Array.isArray(timeline)) return { state: "unavailable" };
-  const rows = timeline.map(dataset === "clients" ? clientTimelineRow : timelineRow).sort((a, b) => compareInstants(a.when, b.when));
+  const rows = timeline.map(source => {
+    if (dataset === "clients") return clientTimelineRow(source, record);
+    const row = timelineRow(source);
+    if (dataset === "vendors" && isEmailActivity(source?.verb))
+      row.what = vendorActivity(record, source.email_line || row.what);
+    return row;
+  }).sort((a, b) => compareInstants(a.when, b.when));
   return rows.length ? { state: "ready", rows } : { state: "empty", rows: [] };
 }
 

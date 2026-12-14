@@ -72,7 +72,28 @@ test("on a phone each vendor is two lines: its name, then category, owner and la
       names.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
     );
   assert.deepEqual(clipped, [], "short names show whole beside a Want to meet tag");
+  const overlaps = await page.locator(".record-item").evaluateAll((items) =>
+    items
+      .map((item) => {
+        const row = item.querySelector(".record-row")?.getBoundingClientRect();
+        const menu = item.querySelector("[data-quick-menu]")?.getBoundingClientRect();
+        return row && menu && row.right > menu.left + 0.5 ? Math.round(row.right - menu.left) : 0;
+      })
+      .filter((px) => px > 0),
+  );
+  assert.deepEqual(overlaps, [], "mobile row hit box does not overlap Quick actions");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+
+  const avoid = page.locator('#vendorScope button[data-stage="avoid"]');
+  await avoid.scrollIntoViewIfNeeded();
+  await avoid.click();
+  await page.waitForURL((url) => url.searchParams.get("relationship") === "avoid");
+  const visibleInBar = await page.evaluate(() => {
+    const bar = document.querySelector("#vendorScope .stage-chips")?.getBoundingClientRect();
+    const chip = document.querySelector('#vendorScope button[data-stage="avoid"]')?.getBoundingClientRect();
+    return Boolean(bar && chip && chip.left >= bar.left - 1 && chip.right <= bar.right + 1);
+  });
+  assert.equal(visibleInBar, true, "selecting an offscreen stage chip keeps it scrolled into view");
 });
 
 test("a vendor never contacted says No contact yet with no day count", async (t) => {
@@ -186,7 +207,7 @@ test("multi-select stage chips filter rows and the vendor pane shows labeled act
   const panel = page.locator("#recordPanel");
   await panel.locator("#recordTitle").waitFor();
 
-  assert.equal(await panel.locator("#recordTabs").isVisible(), false, "Details/Doc toggle is hidden on Vendors");
+  assert.equal(await panel.getByRole("group", { name: "Record view" }).count(), 0);
   const band = panel.locator(".v2-pane-band");
   const bandText = ((await band.textContent()) ?? "").replace(/\s+/g, " ").trim();
   for (const label of ["Open", "Actions", "Quick add"]) {
@@ -194,7 +215,7 @@ test("multi-select stage chips filter rows and the vendor pane shows labeled act
     assert.equal(await band.getByText(label, { exact: false }).first().isVisible(), true, `${label} is visible`);
   }
 
-  const question = panel.locator("#vendorAskDocQuestion");
+  const question = panel.getByRole("textbox", { name: /Question for Doc about/ });
   await question.waitFor();
   const initialPrompt = await question.inputValue();
   assert.ok(initialPrompt.includes(vendor.name), `inline Ask Doc prompt names ${vendor.name}: ${initialPrompt}`);

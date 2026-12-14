@@ -895,9 +895,11 @@ test("the kind upgrade matches the fresh schema and backfills only eligible miss
 	const completionMigration = await readSchema(
 		"add-deal-step-completion-outcome.sql",
 	);
+	const purposeMigration = await readSchema("add-mail-task-purpose.sql");
 	for (let attempt = 0; attempt < 2; attempt++) {
 		await db.query(migration);
 		await db.query(completionMigration);
+		await db.query(purposeMigration);
 		assert.deepEqual(await definitions(), fresh);
 	}
 	const script = fileURLToPath(

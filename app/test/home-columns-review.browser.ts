@@ -72,6 +72,7 @@ for (const { label, rowId, detailSource, hasJump } of [
     assert.equal(await jump.count(), hasJump ? 1 : 0, "the jump requires the answered message");
     if (hasJump) {
       const messages = review.getByRole("region", { name: "Email thread" }).getByRole("article");
+      assert.equal(await messages.count(), 1);
       const heading = messages.nth(1).getByRole("heading");
       await jump.click();
       assert.equal(await heading.and(page.locator(":focus")).count(), 1, "the jump focuses the answered message");
@@ -140,7 +141,7 @@ for (const [width, height] of [
         });
         assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
         const inbox = page.getByRole("region", { name: "Your Moves", exact: true });
-        await inbox.getByRole("button", { name: /^Email / }).click();
+        await inbox.getByRole("button", { name: /^Email \d+$/ }).click();
         assert.equal(await inbox.locator("[data-inbox-row]").count(), 30);
         const assertHomeFits = async () => {
           assert.ok(
@@ -157,7 +158,7 @@ for (const [width, height] of [
         await (touch ? opener.tap() : opener.press("Enter"));
         const dialog = page.locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])");
         const review = dialog.getByRole("region", { name: `Details for ${busyReplyTitle}` });
-        const detailScroller = dialog.locator(".v2-pane-body");
+        const detailScroller = width === 390 ? dialog.locator(".v2-pane-body") : page.locator(".home-focus");
         const send = review.getByRole("button", { name: "Send reply", exact: true });
         await send.waitFor();
         await dialog.evaluate(async (node) => {
@@ -167,6 +168,7 @@ for (const [width, height] of [
         assert.equal(await page.locator("button.inbox-primary:visible").count(), 1);
         const email = review.getByRole("region", { name: "Email thread" });
         const messages = email.getByRole("article");
+        await email.getByRole("button", { name: /Show earlier emails/ }).click();
         assert.equal(await messages.count(), 3);
         const sourceMessage = messages.nth(1);
         assert.equal(await sourceMessage.locator("p").first().textContent(), authoredParagraphs);
@@ -484,50 +486,29 @@ for (const [width, theme, actor] of [
   });
 }
 
-for (const view of ["row", "detail"] as const)
-  test(`Home shows snoozed checklist progress read-only in the Waiting ${view}`, async (t) => {
-    const progress = stepItemProgressFixture(id(179));
-    const title = "Prepare the sample packet";
-    const home = {
-      ...dashboard,
-      waiting: group([
-        card(179, title, {
-          ...progress.read(),
-          action_version: progress.version,
-          section: "snoozed",
-          disposition: "snoozed",
-          snoozed_until: "2026-12-01T15:00:00Z",
-          primary_action: null,
-        }),
-      ]),
-    };
-    const page = await openHome(t, 1440, 900, [], [], home, undefined, {
-      configure: async (page) => {
-        await page.route(`**${progress.path}*/progress`, async (route) => {
-          const item = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
-          const response = progress.save(item, route.request().postDataJSON());
-          await route.fulfill({ status: response.status, json: await response.json() });
-        });
-      },
-    });
-    const waiting = page.getByRole("region", { name: "Your Moves" });
-    await waiting.locator("summary").click();
-    const row = waiting.locator("[data-inbox-row]").filter({ hasText: title });
-    if (view === "row") {
-      // Home rows carry no checkboxes; the checklist opens with the step.
-      await row.waitFor();
-      assert.equal(await row.getByRole("checkbox").count(), 0);
-      return;
-    }
-    await row.getByRole("button", { name: title }).click();
-    const scope = page.getByRole("region", { name: `Details for ${title}` });
-    await scope.getByText("0 of 3 done", { exact: true }).waitFor();
-    const item = scope.getByRole("checkbox", { name: "Send the sample plan", exact: true }).first();
-    assert.equal(await item.isDisabled(), true, `The snoozed item is read-only in its ${view}`);
-    await item.press("Space");
-    assert.equal(await item.isChecked(), false);
-    assert.deepEqual(progress.writes, []);
-  });
+test("Home keeps a snoozed checklist step off Your Moves until it returns", async (t) => {
+  const progress = stepItemProgressFixture(id(179));
+  const title = "Prepare the sample packet";
+  const home = {
+    ...dashboard,
+    waiting: group([
+      card(179, title, {
+        ...progress.read(),
+        action_version: progress.version,
+        section: "snoozed",
+        disposition: "snoozed",
+        snoozed_until: "2026-12-01T15:00:00Z",
+        primary_action: null,
+      }),
+    ]),
+  };
+  const page = await openHome(t, 1440, 900, [], [], home);
+  const moves = page.getByRole("region", { name: "Your Moves" });
+  await moves.locator("[data-inbox-row]").first().waitFor();
+  assert.equal(await moves.locator("details").count(), 0);
+  assert.equal(await moves.locator("[data-inbox-row]").filter({ hasText: title }).count(), 0);
+  assert.deepEqual(progress.writes, []);
+});
 
 for (const [width, height] of [
   [1440, 900],
@@ -666,7 +647,7 @@ for (const theme of ["dark", "light"] as const)
           },
         },
       );
-      await page.getByRole("region", { name: "Your Moves" }).locator("summary").click();
+      await page.locator(".home-move-row .v2-tag").first().waitFor();
       const ratios = await page.locator(".home-move-row .v2-tag").evaluateAll((tags) => {
         const rgba = (color: string) => {
           const parts = (color.replace("srgb", "").match(/[\d.]+/g) ?? []).map(Number);
@@ -693,7 +674,7 @@ for (const theme of ["dark", "light"] as const)
         });
       });
       assert.ok(ratios.length > 0);
-      for (const category of ["Date", "Step"])
+      for (const category of ["Deal · Dates", "Deal"])
         assert.ok(
           ratios.some(({ tag }) => tag === category),
           `${category} is drawn`,

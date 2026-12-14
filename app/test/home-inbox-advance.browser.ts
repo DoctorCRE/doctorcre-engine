@@ -223,6 +223,7 @@ async function openHome(
     }
     if (name === "read-engine-home-draft" && args.id === replyId && remote.draft)
       result = {
+        managed_sender: { state: "ready", sender: "reply@example.test" },
         draft_id: replyId,
         status: "pending",
         to: "sam@example.test",
@@ -291,18 +292,13 @@ const pane = (page: Page, title: string) =>
     );
 const rowTitles = (page: Page) => queue(page).locator(".home-move-row .v2-row-title").allTextContents();
 
-async function showWaiting(page: Page) {
-  const waiting = queue(page).locator("details");
-  if ((await waiting.getAttribute("open")) === null) await waiting.locator("summary").click();
-}
-
 test("Accepting an Inbox item keeps it open while decisions are left, then removes its row and opens the next one, and the last one closes the pane", async (t) => {
   const page = await openHome(t, [
     suggestion(11, "Choose the deal for Maya's email", 2),
     suggestion(12, "Send the plan to Pat"),
   ]);
   await queue(page)
-    .getByRole("button", { name: /^Email / })
+    .getByRole("button", { name: /^Email \d+$/ })
     .click();
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
@@ -405,7 +401,7 @@ test("Accepting one decision keeps the card open with the text typed into anothe
 test("Finishing the last item on Home closes the pane and puts focus on a tile heading, not the whole page", async (t) => {
   const page = await openHome(t, [suggestion(12, "Send the plan to Pat")]);
   await queue(page)
-    .getByRole("button", { name: /^Email / })
+    .getByRole("button", { name: /^Email \d+$/ })
     .click();
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
@@ -497,9 +493,9 @@ for (const viewport of [
     assert.equal(await reply.getByRole("region", { name: "Deal progress", exact: true }).count(), 1);
     const evidence = reply.getByRole("region", { name: "Email thread" });
     const messages = evidence.getByRole("article");
-    assert.deepEqual(await messages.locator("h5").allTextContents(), ["From Maya · Nov 25", "From Sam · Nov 25"]);
+    assert.deepEqual(await messages.locator("h5").allTextContents(), ["From Sam · Nov 25"]);
     assert.equal(await evidence.getByText("Earlier tour details.", { exact: true }).isVisible(), false);
-    await messages.nth(1).getByRole("button", { name: "Show earlier text" }).click();
+    await messages.first().getByRole("button", { name: "Show earlier text" }).click();
     assert.equal(await evidence.getByText("Earlier tour details.", { exact: true }).isVisible(), true);
 
     await reply.getByRole("button", { name: "Edit", exact: true }).click();
@@ -542,7 +538,7 @@ for (const [width, height] of [
   [390, 844],
 ] as const)
   for (const theme of ["light", "dark"] as const) {
-    test(`Home retains waiting work with a full queue and after sending at ${width}x${height} in ${theme}`, async (t) => {
+    test(`Home keeps snoozed work off and sent work in the one feed at ${width}x${height} in ${theme}`, async (t) => {
       const waitingTitle = "Send the sample parking study";
       const snoozed = {
         ...step(5, waitingTitle),
@@ -572,10 +568,9 @@ for (const [width, height] of [
         },
       };
       const page = await openHome(t, remote.cards, remote, { width, height }, theme);
-      await showWaiting(page);
-      await move(page, waitingTitle).click();
-      await pane(page, waitingTitle).getByRole("button", { name: "Wake", exact: true }).waitFor();
-      if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
+      await move(page, replyTitle).waitFor();
+      assert.equal(await move(page, waitingTitle).count(), 0);
+      assert.equal(await queue(page).locator("details").count(), 0);
       await move(page, replyTitle).click();
       await pane(page, replyTitle).getByRole("button", { name: "Send reply", exact: true }).click();
       const next = pane(page, "Review sample plan 1");
@@ -583,9 +578,7 @@ for (const [width, height] of [
       if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
       await move(page, replyTitle).click();
       await pane(page, replyTitle).getByText("Pending", { exact: true }).first().waitFor();
-      if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
-      await move(page, waitingTitle).click();
-      await pane(page, waitingTitle).getByRole("button", { name: "Wake", exact: true }).waitFor();
+      assert.equal(await move(page, waitingTitle).count(), 0);
     });
 
     test(`Home keeps failed delivery in the Email filter at ${width}x${height} in ${theme}`, async (t) => {
@@ -607,7 +600,7 @@ for (const [width, height] of [
       };
       const page = await openHome(t, cards, { cards, draft }, { width, height }, theme);
       await queue(page)
-        .getByRole("button", { name: /^Email / })
+        .getByRole("button", { name: /^Email \d+$/ })
         .click();
       await move(page, "Check the sample lease").waitFor({ state: "detached" });
       await move(page, replyTitle).click();
@@ -641,6 +634,7 @@ for (const width of [390, 1440])
       const messages = evidence.getByRole("article");
       await evidence.getByText(outgoing.body, { exact: true }).waitFor();
 
+      await evidence.getByRole("button", { name: /Show earlier emails/ }).click();
       const confirmed = messages.filter({ hasText: outgoing.body });
       const unmarked = messages.filter({ hasText: neighbor.body });
       assert.equal(await messages.count(), 2);
@@ -719,7 +713,6 @@ for (const width of [390, 1440])
       });
       if (!(await review.count())) {
         const submitted = move(page, replyTitle);
-        if (!(await submitted.isVisible())) await showWaiting(page);
         if (!(await review.count())) await submitted.click();
       }
       await review.getByText("Pending", { exact: true }).first().waitFor();

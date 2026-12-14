@@ -526,12 +526,14 @@ for (const [width, height] of laptops)
       const past = page.getByRole("region", { name: "Past tours" });
       await past.getByRole("heading", { name: "November 20, 2026", exact: true }).waitFor();
       await page.screenshot({ path: `${shots}/tours-${plans.length}-planned-${width}.png` });
-      assert.deepEqual(await past.getByRole("listitem").allTextContents(), [
-        "November 20, 2026Example Plaza, 100 Example Way200 Sample Road",
+      assert.deepEqual(await past.locator("ol").getByRole("listitem").allTextContents(), [
         "Example Plaza, 100 Example Way",
         "200 Sample Road",
       ]);
-      assert.equal(await past.getByRole("button").count(), 0, "past tours are read-only");
+      const buttons = past.getByRole("button");
+      const debrief = /^Tour debrief$/;
+      assert.equal(await buttons.filter({ hasText: debrief }).count(), 1);
+      assert.equal(await buttons.filter({ hasNotText: debrief }).count(), 0, "past tours are read-only");
       // The planned pane names its own emptiness beside the past tours.
       assert.equal(await page.getByText("No planned tours.").count(), plans.length ? 0 : 1);
       const plan = await box(page.getByRole("button", { name: "Plan tour" }));
@@ -640,7 +642,7 @@ for (const [width, height] of laptops)
       .filter({ hasText: "Example suite floor plan" });
     const [title, meta] = [await box(email.locator(".activity-title")), await box(email.locator(".activity-meta"))];
     assert.ok(meta.y >= title.y + title.height - 1, "the sender and time sit on the row's second line");
-    assert.match((await email.locator(".activity-meta").textContent()) ?? "", /Example Broker · Nov 24, 9:00 AM/);
+    assert.equal(await email.locator(".activity-meta").textContent(), "Example Broker yesterday");
 
     const event = await box(email);
     assert.ok(event.height <= 64 && event.height >= 34, `a two-line activity row is 34 to 64px, not ${event.height}`);
@@ -739,8 +741,8 @@ for (const [width, height] of laptops)
     const touches = overview.getByRole("region", { name: "Touchpoints" }).locator(".dcc-touch-text");
     assert.deepEqual(
       await touches.allTextContents(),
-      ["Example suite floor plan", "Example note 9", "Example note 8"],
-      "the newest three, newest first",
+      ["Example suite floor plan", "Example note 8", "Example note 7"],
+      "the newest three entries after the note shown in Where we stand",
     );
     const people = overview.getByRole("region", { name: "Contacts" });
     assert.deepEqual(await people.locator(".dcc-who").filter({ visible: true }).allInnerTexts(), [
@@ -1373,42 +1375,59 @@ async function openDealWithDocSkills(
   return { page, origin, launches, states, turns };
 }
 
-test("Deal Overview types each Ask Doc chip's request into Doc beside the deal or the skill's Ask Doc, and starts nothing", async (t) => {
+test("Deal Overview opens every Doc request beside the deal and waits for Enter", async (t) => {
   const { page, origin, launches, turns } = await openDealWithDocSkills(t, docSkillFixtures);
   const dealPage = `${origin}/deals?mode=live&deal=${dealId}`;
   const actions = page.getByRole("region", { name: "Quick actions" });
-  const panel = page.getByRole("complementary", { name: "Ask Doc" });
+  const panel = page.locator("#docCompanion");
   for (const [chip, prompt] of [
     ["Next move", "What should I do next on this deal?"],
     ["Call prep", "Prep me for my next call on this deal."],
-  ] as const) {
-    await actions.getByRole("button", { name: chip, exact: true }).click();
-    await expect(panel.getByLabel("Question for Doc about this deal")).toHaveValue(prompt);
-    await panel.getByRole("button", { name: "Close" }).click();
-    await expect(panel).toBeHidden();
-  }
-  for (const [chip, prompt] of [
     ["Update portal", "Draft a client portal update for this deal."],
     ["New email", "Draft an email for this deal."],
   ] as const) {
     await actions.getByRole("button", { name: chip, exact: true }).click();
-    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
-    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
-    await page.goto(dealPage);
+    await expect(panel.getByLabel("Question for Doc")).toHaveValue(prompt);
+    await expect(page).toHaveURL(dealPage);
+    await panel.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(panel).toBeHidden();
   }
+  const question = panel.getByLabel("Question for Doc");
+  const draft = "Who else needs to review this offer?";
+  await actions.getByRole("button", { name: "Next move", exact: true }).click();
+  await question.fill(draft);
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await actions.getByRole("button", { name: "Call prep", exact: true }).click();
+  await expect(question).toHaveValue(draft);
+  await panel.getByRole("button", { name: "Replace draft with suggested question" }).click();
+  await expect(question).toHaveValue("Prep me for my next call on this deal.");
   assert.deepEqual(launches, [], "no chip starts a skill without Enter");
   assert.deepEqual(turns, [], "no chip asks Doc without Enter");
 });
 
 test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", async (t) => {
   const { page, turns } = await openDealWithDocSkills(t, docSkillFixtures);
+  const linkStatus = Promise.withResolvers<void>();
+  await page.route("**/api/engine/doc/link", async (route) => {
+    await linkStatus.promise;
+    await route.fulfill({ json: { status: "ready" } });
+  });
   const [skill, prompt] = ["client_website", "Draft a client portal update for this deal."];
-  await page
-    .getByRole("region", { name: "Quick actions" })
-    .getByRole("button", { name: "Update portal", exact: true })
-    .click({ timeout: 5000 });
-  const question = page.getByLabel("Question for Doc");
-  await expect(question).toHaveValue(prompt);
+  const panel = page.locator("#docCompanion");
+  const question = panel.getByLabel("Question for Doc");
+  const send = panel.getByRole("button", { name: "Send", exact: true });
+  try {
+    await page
+      .getByRole("region", { name: "Quick actions" })
+      .getByRole("button", { name: "Update portal", exact: true })
+      .click({ timeout: 5000 });
+    await expect(question).toHaveValue(prompt);
+    await expect(question).toBeFocused();
+    await expect(send).toBeDisabled();
+  } finally {
+    linkStatus.resolve();
+  }
+  await expect(send).toBeEnabled();
   await question.press("Enter");
   await expect.poll(() => turns.length).toBe(1);
   assert.partialDeepStrictEqual(turns[0], { question: prompt, context: { kind: "deal", id: dealId, skill } });
@@ -1426,8 +1445,9 @@ for (const [tab, name] of [
     await page.getByRole("tab", { name, exact: true }).click();
     if (tab === "tours") await expect(panel.getByRole("button", { name: "Plan tour" })).toBeVisible();
     await panel.getByRole("link", { name: action, exact: true }).click({ timeout: 5000 });
-    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
-    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
+    const doc = page.locator("#docCompanion");
+    await expect(doc.getByLabel("Question for Doc")).toHaveValue(prompt);
+    await expect(panel).toBeVisible();
     for (const [state, label] of [
       ["working", "Started"],
       ["waiting_on_you", "Needs your input"],
@@ -1436,8 +1456,12 @@ for (const [tab, name] of [
       states.set(skill, state);
       await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=${tab}`);
       await panel.getByRole("link", { name: `${action} · ${label}`, exact: true }).click({ timeout: 5000 });
-      await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
-      await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
+      await expect(doc.getByText(`Exact ${title} chat`)).toBeVisible();
+      await expect(doc.getByRole("link", { name: "Open full Ask Doc" })).toHaveAttribute(
+        "href",
+        new RegExp(`chat=${chat}`),
+      );
+      await expect(panel).toBeVisible();
     }
     await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
     states.set(skill, "waiting_on_you");
@@ -1484,14 +1508,27 @@ for (const [width, height] of [
       tabBox.x >= stripBox.x - 1 && tabBox.x + tabBox.width <= stripBox.x + stripBox.width + 1,
       `the open tab shows whole without scrolling the strip: ${JSON.stringify({ tabBox, stripBox })}`,
     );
-    const cue = (end: boolean) =>
-      strip.evaluate(async (node, end) => {
+    for (const end of [false, true]) {
+      await strip.evaluate((node, end) => {
         node.scrollLeft = end ? node.scrollWidth : 0;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return getComputedStyle(node, "::after").display;
       }, end);
-    assert.equal(await cue(false), "grid", "the cue points to more tabs");
-    assert.equal(await cue(true), "none", "the cue leaves when the strip reaches the end");
+      const cue = () =>
+        strip.evaluate((node, end) => {
+          const max = node.scrollWidth - node.clientWidth;
+          return {
+            selected: node.querySelector('[aria-selected="true"]')?.id,
+            overflows: max > 0,
+            atEndpoint: node.scrollLeft === (end ? max : 0),
+            display: getComputedStyle(node, "::after").display,
+          };
+        }, end);
+      await expect.poll(cue).toEqual({
+        selected: "tab-client-portal",
+        overflows: true,
+        atEndpoint: true,
+        display: end ? "none" : "grid",
+      });
+    }
   });
 
 // A touch phone, upright or turned, wraps the deal facts into short lines; a long client name wraps inside its fact.

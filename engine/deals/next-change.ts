@@ -15,11 +15,14 @@ import { Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import { failureKind } from "../failure.ts";
+import { stopLeadOutreach } from "../lead-management/campaigns.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave, userId } from "../next-save.ts";
+import { checkConversion } from "../prospects/conversion.ts";
 import {
+	conversionStages,
 	isActiveProspect,
 	lockLead,
 	requireProspect,
@@ -40,6 +43,8 @@ import {
 import { SaveRefusal } from "../save.ts";
 import { latestChange, seenAnswer, unseenChanges } from "../seen-change.ts";
 import { UUID } from "../uuid.ts";
+import { leaseDecisions } from "./client-leases.ts";
+import { proposeRenewalDates } from "./date-review.ts";
 import { linkMarketAgent, marketClient } from "./national-market.ts";
 import { automaticPhaseReceipt, withinUndoWindow } from "./phase-receipt.ts";
 import { ENDED_PHASES, isLostDeal } from "./shared.ts";
@@ -84,12 +89,17 @@ const DEAL_OPENING = {
 	renews_lease_id: clearable(isUuid),
 };
 
-const NEW_DEAL = { ...DEAL_OPENING, client_id: isUuid };
+const NEW_DEAL = {
+	...DEAL_OPENING,
+	client_id: isUuid,
+	seen_lease_version_id: optional(isUuid),
+};
 const isPartyKind = (value: unknown): value is "person" | "company" =>
 	value === "person" || value === "company";
 const CONVERT_PROSPECT = {
 	...DEAL_OPENING,
 	prospect_id: isUuid,
+	seen_prospect_change_id: optional(isChangeId),
 	client_id: optional(isUuid),
 	client: optional(
 		fitting({ name: isStoredText, kind: isPartyKind, how_found: isStoredText }),
@@ -236,8 +246,42 @@ async function saveNewDeal(
 	signedIn: boolean,
 ) {
 	if ("prospect_id" in request) return convertProspect(tx, request);
-	if (!("national_account_id" in request))
+	if (!("national_account_id" in request)) {
+		if (!request.seen_lease_version_id) return addDeal(tx, request, signedIn);
+		const lease = request.renews_lease_id;
+		if (
+			!signedIn ||
+			!lease ||
+			request.reason !== "renewal" ||
+			request.kind !== "lease"
+		)
+			throw new SaveRefusal(
+				new Refusal(400, "invalid_field_value", {
+					fields: ["seen_lease_version_id"],
+				}),
+			);
+		// Take addDeal's client lock and lease intake's source-deal lock before checking,
+		// so no renewal of this client or amendment of this lease commits in between.
+		await lockLead(tx, request.client_id);
+		await tx
+			.selectFrom("deal")
+			.select("id")
+			.where(
+				"id",
+				"=",
+				tx.selectFrom("lease").select("deal_id").where("id", "=", lease),
+			)
+			.forNoKeyUpdate()
+			.execute();
+		const current = await leaseDecisions(tx)
+			.where("l.lease_id", "=", lease)
+			.where("l.id", "=", request.seen_lease_version_id)
+			.where("l.party_id", "=", request.client_id)
+			.executeTakeFirst();
+		if (!current || current.renewed_by)
+			throw new SaveRefusal(new Refusal(409, "version_conflict"));
 		return addDeal(tx, request, signedIn);
+	}
 
 	const client_id = await marketClient(
 		tx,
@@ -257,7 +301,8 @@ async function convertProspect(
 	const { prospect_id } = request;
 	const existingClient = "client_id" in request ? request.client_id : undefined;
 	const lead = await lockLead(tx, prospect_id, existingClient);
-	await requireProspect(tx, prospect_id, lead?.stage);
+	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
+	await checkConversion(tx, request, lead?.lead_client_id ?? null);
 
 	const client_id =
 		"client" in request
@@ -296,6 +341,7 @@ async function convertProspect(
 				changed_at: sql<string>`now()`,
 			})
 			.execute();
+	await stopLeadOutreach(tx, prospect_id, client_id);
 	await carryReview(tx, prospect_id, added.deal_id);
 	return added;
 }
@@ -341,6 +387,7 @@ export async function addDeal(
 	if (!added) throw new Error("Deal insert returned no id");
 	const { deal_id } = added;
 	if (isProspect) await carryReview(tx, client_id, deal_id);
+	if (renews_lease_id) await proposeRenewalDates(tx, deal_id);
 	const phase_changed_at = await movePhase(tx, deal_id, {
 		from: null,
 		to: phase,
@@ -394,6 +441,7 @@ export async function changeDeal(
 			.set(fields)
 			.where("id", "=", deal_id)
 			.execute();
+	if (fields.renews_lease_id) await proposeRenewalDates(tx, deal_id);
 	return {
 		deal_id,
 		...(await seenAnswer(tx, "deal", deal_id, seen, unseen)),

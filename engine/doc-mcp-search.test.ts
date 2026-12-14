@@ -24,6 +24,7 @@ const priorLease = randomUUID();
 const survey = randomUUID();
 const attachment = randomUUID();
 const extraction = randomUUID();
+const scan = randomUUID();
 
 before(async () => {
 	await setup();
@@ -46,10 +47,13 @@ before(async () => {
 			('${lease}', '${deal}', 'Example lease draft v2.pdf', 'sample/search-lease-v2', 'application/pdf', repeat('2', 64), 200, 'loi', 2, '${priorLease}');
 		insert into document (id, name, r2_key, content_type) values
 			('${attachment}', 'Example lease attachment.pdf', 'sample/search-attachment', 'application/pdf');
-		update document set created_at = '2026-03-01' where id = '${survey}';
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind) values
+			('${scan}', '${deal}', 'Signed scan.pdf', 'sample/search-scan', 'application/pdf', repeat('4', 64), 400, 'loi');
+		update document set created_at = '2026-03-01' where id in ('${survey}', '${scan}');
 		insert into document_extraction
 			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
-		values ('${extraction}', '${lease}', '${deal}', '2026-03-04', 'text_layer', 'v1', 'page-text.v1', 'produced', array['Example lease terms']);
+		values ('${extraction}', '${lease}', '${deal}', '2026-03-04', 'text_layer', 'v1', 'page-text.v1', 'produced', array['Example lease terms']),
+			('${randomUUID()}', '${scan}', '${deal}', '2026-03-04', 'text_layer', 'v1', 'page-text.v1', 'no_text', array['   ']);
 		commit;`);
 });
 after(cleanup);
@@ -168,7 +172,30 @@ test("Doc finds current deal files across deals and reads a found file's text", 
 		deal_name: "Example Cedar Lease",
 		created_at: found.created_at,
 		extraction_id: extraction,
+		text_review: "readable",
 	});
+	const reviews = async (filters: object) =>
+		(await tool(request, "find_documents", filters)).map(
+			({ name, extraction_id, text_review }: Record<string, unknown>) => ({
+				name,
+				extraction_id,
+				text_review,
+			}),
+		);
+	assert.deepEqual(await reviews({ query: "scan" }), [
+		{
+			name: "Signed scan.pdf",
+			extraction_id: null,
+			text_review: "needs_ocr_or_transcription",
+		},
+	]);
+	assert.deepEqual(await reviews({ deal_id: dealWithoutRoles }), [
+		{
+			name: "Example area survey.xlsx",
+			extraction_id: null,
+			text_review: null,
+		},
+	]);
 	assert.deepEqual(
 		await tool(request, "read_document_text", {
 			document_id: lease,

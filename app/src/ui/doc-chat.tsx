@@ -24,7 +24,7 @@ import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
 import { documentRefusalMessages, fileExtensions, fileRefusal, sendDocument } from "./deal-document-upload";
 import { dealSkill, dealSkillNames, dealSkillSession, tourAskContext, tourStopLabels } from "./deal-overview-side";
-import { docQuestionDraft } from "./device-text";
+import { deviceTextDraft, docQuestionDraft } from "./device-text";
 import { QuestionPicture } from "./doc-chat-attachments";
 import {
   askedQuestions,
@@ -58,6 +58,7 @@ import {
 } from "./doc-chat-list";
 import { SelectionQuote } from "./doc-chat-quote";
 import { askToNotifyAnswers, useAnswerReadySignal, watchHiddenAnswer } from "./doc-chat-signals";
+import { type DocPanel, fullDocHref, openDoc } from "./doc-companion";
 import {
   type DocChoice,
   type DocLink,
@@ -70,9 +71,20 @@ import {
 } from "./doc-link";
 import { ApprovalDetails, type ApprovalScope, approvalScope } from "./doc-link-settings";
 import { type AnswerTable, answerBlocks, DocMarkdown, sourceLinks } from "./doc-markdown";
+import { MistakeButton } from "./doc-mistake-button.tsx";
 import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
-import { docWorkflowList, type QuickAction, useDocQuickActions, type WorkflowLaunch } from "./doc-quick-actions";
+import {
+  docWorkflowList,
+  GuidanceReview,
+  type QuickChoice,
+  TemplatePrerequisites,
+  templateDeal,
+  templateReview,
+  useDocQuickActions,
+  type WorkflowLaunch,
+} from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
+import { DocWatches } from "./doc-watches.tsx";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
 import { sourceExcerptText } from "./home/source-excerpt.ts";
@@ -167,7 +179,7 @@ const documentSkill = z.discriminatedUnion("kind", [
   skillContext.omit({ documents: true }).extend({ kind: z.literal("lead"), skill: z.literal("lead_outreach") }),
 ]);
 const recordSkillContext = z.union([outreachContext, documentSkill]);
-const linkedRecordRef = z.union([dealRef, recordRef.extend({ kind: z.literal("lead") }), vendorRef]);
+const linkedRecordRef = z.union([dealRef, recordRef.extend({ kind: z.enum(["lead", "client"]) }), vendorRef]);
 const documentPrompts = {
   client_website: "Drop MLS reports or paste property links",
   compare_lois: "Ask Doc or drop LOIs",
@@ -618,6 +630,9 @@ const chatTurn = z
         emailSkill,
       ])
       .nullable(),
+    playbook_choices: z
+      .array(z.object({ item_id: z.guid(), version: z.int().positive(), title: z.string() }))
+      .optional(),
     draft_review: draftReview.nullable(),
     state: z.enum(["queued", "working", "waiting", "failed", "answered", "cancelled"]),
     answer: answer.nullable(),
@@ -735,13 +750,14 @@ type ProposalDraft = z.infer<typeof proposalDraft>;
 type DraftField = "doc-question" | "doc-proposal" | "doc-second-opinion" | "doc-email-action" | "doc-child-retry";
 type Ask = Pick<Turn, "question" | "idempotency_key"> & {
   conversation_id?: string;
-  context?:
+  context?: (
     | z.infer<typeof recordContext>
     | EmailQuoteAsk
     | z.infer<typeof draftRequest>
     | z.infer<typeof skillContext>
     | z.infer<typeof outreachContext>
-    | z.infer<typeof emailRevisionContext>;
+    | z.infer<typeof emailRevisionContext>
+  ) & { playbook_choice?: { item_id: string; version: number } };
 };
 type QuestionFile = { id: string; file: File };
 type AskAttempt = { ask: Ask; files?: readonly File[] };
@@ -786,42 +802,6 @@ const questionFileSizeMessage = "Choose files that total 5 MB or less.";
 const validQuestion = (question: string, length = [...question].length) =>
   question.trim().length > 0 && length <= questionLimit && !question.includes("\0");
 const questionCountFrom = 3500;
-const params = new URLSearchParams(location.search);
-const legacyPath = /^\/doc\/conversations\/([^/]+)\/turns\/([^/]+)$/.exec(location.pathname);
-const legacyLink = params.has("id") || Boolean(legacyPath);
-const initialShare = params.get("share");
-const initialId = initialShare === null ? (legacyPath?.[1] ?? params.get("id") ?? params.get("chat")) : null;
-const initialJob =
-  initialShare === null ? z.guid().safeParse(params.get("child_job") ?? params.get("job")).data : undefined;
-const initialTurn = initialId ? z.guid().safeParse(params.get("turn")).data : undefined;
-const initialQuestion = initialId ? z.guid().safeParse(params.get("question")).data : undefined;
-const initialDraft = initialId
-  ? undefined
-  : draftRequest.safeParse({
-      kind: "reply_draft",
-      id: params.get("draft"),
-      version: Number(params.get("version")),
-    }).data;
-const invoiceDeal = dealRef.safeParse({ kind: "deal", id: params.get("deal") }).data;
-const invoiceKey = params.get("invoice");
-const initialInvoice =
-  !initialId &&
-  !initialDraft &&
-  invoiceDeal &&
-  invoiceKey &&
-  (z.guid().safeParse(invoiceKey).success || invoiceKey === `awaiting:${invoiceDeal.id}`)
-    ? { key: invoiceKey, deal: invoiceDeal }
-    : undefined;
-const hashParams = new URLSearchParams(location.hash.slice(1));
-const initialEmailQuoteData =
-  !initialId && !initialDraft && !initialInvoice
-    ? emailQuoteAsk.safeParse({
-        kind: "email",
-        id: params.get("email"),
-        quote: hashParams.get("quote"),
-        ...(params.get("deal") ? { deal_id: params.get("deal") } : {}),
-      }).data
-    : undefined;
 const allowedEmailQuoteRoutes = new Map<string, string>([
   ["/", "/"],
   ["/deals", "/deals"],
@@ -851,66 +831,186 @@ function safeEmailQuoteHref(raw: string | null | undefined): string | null {
   return null;
 }
 
-const initialEmailQuote = initialEmailQuoteData
-  ? {
-      context: initialEmailQuoteData,
-      sender: hashParams.get("sender") || null,
-      subject: hashParams.get("subject") || null,
-      href: safeEmailQuoteHref(hashParams.get("source_href")),
-    }
-  : undefined;
-const emailContext = {
-  kind: "email",
-  id: params.get("email"),
-  workflow: params.get("workflow"),
-  proposal_id: params.get("proposal"),
-};
-const initialEmail =
-  !initialId && !initialDraft && !initialInvoice && !initialEmailQuote
-    ? (emailFiling.safeParse(emailContext).data ??
-      emailReply.safeParse(emailContext).data ??
-      recordRef.safeParse(emailContext).data)
-    : undefined;
-const initialDealFollowUp =
-  !initialId && !initialDraft && !initialInvoice && !initialEmailQuote && !initialEmail
-    ? dealFollowUp.safeParse({ kind: "deal", id: params.get("deal"), workflow: params.get("workflow") }).data
-    : undefined;
-const initialTourAsk =
-  !initialId && !initialDraft && !initialInvoice && !initialEmailQuote && !initialEmail && !initialDealFollowUp
-    ? tourAskContext.safeParse({
-        kind: "deal",
-        id: params.get("deal"),
-        tour_turn_id: params.get("tour_turn"),
-        tour_stop: params.get("tour_stop"),
+function readDocLaunch(location: URL) {
+  const params = location.searchParams;
+  const legacyPath = /^\/doc\/conversations\/([^/]+)\/turns\/([^/]+)$/.exec(location.pathname);
+  const legacyLink = params.has("id") || Boolean(legacyPath);
+  const initialShare = params.get("share");
+  const initialId = initialShare === null ? (legacyPath?.[1] ?? params.get("id") ?? params.get("chat")) : null;
+  const initialJob =
+    initialShare === null ? z.guid().safeParse(params.get("child_job") ?? params.get("job")).data : undefined;
+  const initialTurn = initialId ? z.guid().safeParse(params.get("turn")).data : undefined;
+  const initialQuestion = initialId ? z.guid().safeParse(params.get("question")).data : undefined;
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  const start = readStartingRecord(params, initialId);
+  const available = !initialId && !start.initialDraft && !start.initialInvoice;
+  const email = readStartingEmail(params, hashParams, available);
+  const workflow = readDealWorkflow(params, available && !email.initialEmail && !email.initialEmailQuote);
+  return {
+    params,
+    legacyLink,
+    initialShare,
+    initialId,
+    initialJob,
+    initialTurn,
+    initialQuestion,
+    ...start,
+    ...email,
+    ...workflow,
+    initialContext:
+      start.initialDraft ??
+      start.initialInvoice?.deal ??
+      email.initialEmail ??
+      workflow.initialDealFollowUp ??
+      workflow.initialTourAsk ??
+      start.recordContext,
+    recentRecord:
+      !start.initialInvoice &&
+      !start.initialDraft &&
+      !email.initialEmail &&
+      !email.initialEmailQuote &&
+      !workflow.initialDealFollowUp &&
+      !workflow.initialTourAsk &&
+      start.recordContext === start.initialLinkedRecord
+        ? start.initialLinkedRecord
+        : undefined,
+  };
+}
+
+function readStartingEmail(params: URLSearchParams, hashParams: URLSearchParams, available: boolean) {
+  const initialEmailQuoteData = available
+    ? emailQuoteAsk.safeParse({
+        kind: "email",
+        id: params.get("email"),
+        quote: hashParams.get("quote"),
+        ...(params.get("deal") ? { deal_id: params.get("deal") } : {}),
       }).data
     : undefined;
-const initialLinkedRecord = !initialId
-  ? (invoiceDeal ??
-    linkedRecordRef.safeParse({ kind: "lead", id: params.get("lead") }).data ??
-    linkedRecordRef.safeParse({ kind: "vendor", id: params.get("vendor") }).data)
-  : undefined;
-const initialDealSkill = dealSkill.safeParse(params.get("skill")).data;
-const initialContext =
-  initialDraft ??
-  initialInvoice?.deal ??
-  initialEmail ??
-  initialDealFollowUp ??
-  initialTourAsk ??
-  (initialLinkedRecord?.kind === "vendor"
-    ? ({ ...initialLinkedRecord, skill: "vendor_outreach" } satisfies z.infer<typeof vendorOutreach>)
-    : initialLinkedRecord?.kind === "deal" && initialDealSkill
-      ? { ...initialLinkedRecord, skill: initialDealSkill }
-      : initialLinkedRecord);
-const tourQuestion = initialTourAsk
-  ? `Tell me more about the “${tourStopLabels[initialTourAsk.tour_stop]}” stop on this deal.`
-  : "";
-const composerId = initialEmailQuote
-  ? `email-quote:${initialEmailQuote.context.id}`
-  : initialContext && "workflow" in initialContext
-    ? `${initialContext.workflow}:${"proposal_id" in initialContext ? initialContext.proposal_id : initialContext.id}`
-    : initialTourAsk
-      ? `tour:${initialTourAsk.id}:${initialTourAsk.tour_turn_id}:${initialTourAsk.tour_stop}`
-      : (initialDraft?.id ?? initialInvoice?.key ?? initialEmail?.id ?? initialLinkedRecord?.id ?? null);
+  const initialEmailQuote = initialEmailQuoteData
+    ? {
+        context: initialEmailQuoteData,
+        sender: hashParams.get("sender") || null,
+        subject: hashParams.get("subject") || null,
+        href: safeEmailQuoteHref(hashParams.get("source_href")),
+      }
+    : undefined;
+  const emailContext = {
+    kind: "email",
+    id: params.get("email"),
+    workflow: params.get("workflow"),
+    proposal_id: params.get("proposal"),
+  };
+  const initialEmail =
+    available && !initialEmailQuote
+      ? (emailFiling.safeParse(emailContext).data ??
+        emailReply.safeParse(emailContext).data ??
+        recordRef.safeParse(emailContext).data)
+      : undefined;
+  return { initialEmail, initialEmailQuote };
+}
+
+function readDealWorkflow(params: URLSearchParams, available: boolean) {
+  const initialDealFollowUp = available
+    ? dealFollowUp.safeParse({ kind: "deal", id: params.get("deal"), workflow: params.get("workflow") }).data
+    : undefined;
+  const initialTourAsk =
+    available && !initialDealFollowUp
+      ? tourAskContext.safeParse({
+          kind: "deal",
+          id: params.get("deal"),
+          tour_turn_id: params.get("tour_turn"),
+          tour_stop: params.get("tour_stop"),
+        }).data
+      : undefined;
+  const tourQuestion = initialTourAsk
+    ? `Tell me more about the “${tourStopLabels[initialTourAsk.tour_stop]}” stop on this deal.`
+    : "";
+  return { initialDealFollowUp, initialTourAsk, tourQuestion };
+}
+
+function readStartingRecord(params: URLSearchParams, initialId: string | null) {
+  const initialDraft = initialId
+    ? undefined
+    : draftRequest.safeParse({
+        kind: "reply_draft",
+        id: params.get("draft"),
+        version: Number(params.get("version")),
+      }).data;
+  const invoiceDeal = dealRef.safeParse({ kind: "deal", id: params.get("deal") }).data;
+  const invoiceKey = params.get("invoice");
+  const initialInvoice =
+    !initialId &&
+    !initialDraft &&
+    invoiceDeal &&
+    invoiceKey &&
+    (z.guid().safeParse(invoiceKey).success || invoiceKey === `awaiting:${invoiceDeal.id}`)
+      ? { key: invoiceKey, deal: invoiceDeal }
+      : undefined;
+  const initialLinkedRecord = !initialId
+    ? (invoiceDeal ??
+      linkedRecordRef.safeParse({ kind: "lead", id: params.get("lead") }).data ??
+      linkedRecordRef.safeParse({ kind: "client", id: params.get("client") }).data ??
+      linkedRecordRef.safeParse({ kind: "vendor", id: params.get("vendor") }).data)
+    : undefined;
+  const initialDealSkill = dealSkill.safeParse(params.get("skill")).data;
+  const recordContext =
+    initialLinkedRecord?.kind === "vendor"
+      ? ({ ...initialLinkedRecord, skill: "vendor_outreach" } satisfies z.infer<typeof vendorOutreach>)
+      : initialLinkedRecord?.kind === "deal" && initialDealSkill
+        ? { ...initialLinkedRecord, skill: initialDealSkill }
+        : initialLinkedRecord;
+  return { initialDraft, initialInvoice, initialLinkedRecord, recordContext };
+}
+
+function questionKey(start: ReturnType<typeof readDocLaunch>, workspace: string | null) {
+  const {
+    initialEmailQuote,
+    initialContext,
+    initialTourAsk,
+    initialDraft,
+    initialInvoice,
+    initialEmail,
+    initialLinkedRecord,
+  } = start;
+  if (initialEmailQuote) return `email-quote:${initialEmailQuote.context.id}`;
+  if (initialContext?.kind === "client") return `client:${initialContext.id}`;
+  if (initialContext && "skill" in initialContext) return `${initialContext.skill}:${initialContext.id}`;
+  if (initialContext && "workflow" in initialContext)
+    return `${initialContext.workflow}:${"proposal_id" in initialContext ? initialContext.proposal_id : initialContext.id}`;
+  if (initialTourAsk) return `tour:${initialTourAsk.id}:${initialTourAsk.tour_turn_id}:${initialTourAsk.tour_stop}`;
+  return (
+    initialDraft?.id ??
+    initialInvoice?.key ??
+    initialEmail?.id ??
+    initialLinkedRecord?.id ??
+    (workspace ? `workspace:${workspace}` : null)
+  );
+}
+
+function startingQuestion(
+  start: ReturnType<typeof readDocLaunch>,
+  hash: string,
+  chatId: string | null,
+  saved: string,
+  launch?: DocPanel["launch"],
+) {
+  const { initialInvoice, initialEmail, initialLinkedRecord, initialContext, initialDealFollowUp, tourQuestion } =
+    start;
+  const prefill =
+    launch?.question ??
+    prefillQuestionFromHash(hash, {
+      chatId,
+      hasInvoiceOrEmail: Boolean(initialInvoice || initialEmail || initialLinkedRecord),
+      hasInitialContext: Boolean(initialContext),
+    });
+  const homeEntry = !chatId && !initialContext ? new URLSearchParams(hash.slice(1)).get("home") : null;
+  const home = homeEntry === "catch-up" ? "Catch me up." : homeEntry === "next-step" ? "Help me add a next step." : "";
+  const offered = launch && saved && prefill && saved !== prefill && !launch.send ? prefill : "";
+  const fallback = initialDealFollowUp ? "What needs attention on this deal?" : tourQuestion || home;
+  const question = (initialEmail && saved) || offered ? saved : (prefill ?? (saved || (chatId ? "" : fallback)));
+  return { question, offered, consume: !launch && Boolean(prefill || home) };
+}
+
 const draftChangeText = {
   changed: "This draft has a newer revision.",
   gone: "This draft is no longer pending.",
@@ -948,27 +1048,10 @@ function useNow(ticking: boolean) {
 }
 
 function chatHref(id: string | null, shareId?: string) {
-  const query = new URLSearchParams(location.search);
-  query.delete("id");
-  query.delete("job");
-  query.delete("child_job");
-  query.delete("turn");
-  query.delete("question");
-  query.delete("draft");
-  query.delete("version");
-  query.delete("invoice");
-  query.delete("deal");
-  query.delete("lead");
-  query.delete("vendor");
-  query.delete("email");
-  query.delete("workflow");
-  query.delete("proposal");
-  query.delete("tour_turn");
-  query.delete("tour_stop");
+  const query = new URLSearchParams();
+  if (new URLSearchParams(location.search).get("mode") === "live") query.set("mode", "live");
   if (id) query.set("chat", id);
-  else query.delete("chat");
   if (shareId) query.set("share", shareId);
-  else query.delete("share");
   return "/doc-chats" + (query.size ? `?${query}` : "");
 }
 
@@ -1185,6 +1268,15 @@ async function docFetch<T>(
   return result.data;
 }
 
+async function loadTemplateReview(dealId: string, signal: AbortSignal) {
+  try {
+    return await docFetch(`/workflows/prerequisites?deal_id=${dealId}`, templateReview, { signal, boundRead: true });
+  } catch (error) {
+    reportDocReadFailure("read template requirements", error, signal);
+    return null;
+  }
+}
+
 async function documentRequest(path: string, init: RequestInit) {
   const { privateSession } = await sessionModule();
   const session = privateSession();
@@ -1288,6 +1380,10 @@ const linkedRecordReads = {
   lead: {
     folder: "leads",
     schema: z.object({ detail: z.object({ name: z.string() }) }).transform(({ detail }) => detail.name),
+  },
+  client: {
+    folder: "clients",
+    schema: z.object({ record: z.object({ name: z.string() }) }).transform(({ record }) => record.name),
   },
   vendor: {
     folder: "vendors",
@@ -1630,7 +1726,10 @@ function Sources({
     comparisonPicks?.some((pick) => pick.kind === ref.kind && pick.id === ref.id),
   );
   return (
-    <ul className="doc-chat__sources" aria-label={matches ? "Matches" : "Sources"}>
+    <ul
+      className={matches ? "doc-chat__sources doc-chat__sources--matches" : "doc-chat__sources"}
+      aria-label={matches ? "Matches" : "Sources"}
+    >
       {sources.map((item) => {
         const { ref, href } = item;
         const path = sourceHref(item);
@@ -1824,7 +1923,10 @@ function TurnStatus({
 function MacStatus({ status: link }: { status: DocLink }) {
   const { status, backend, resetsAt } = link;
   return (
-    <p className="doc-chat__mac" data-ready={status === "ready" || undefined}>
+    <p
+      className={status === "ready" && !link.reason ? "doc-chat__mac sr-only" : "doc-chat__mac"}
+      data-ready={status === "ready" || undefined}
+    >
       <span>
         {link.reason ?? docLinkMessage(status, backend, resetsAt)}
         {status === "not_set_up" && (
@@ -1880,11 +1982,11 @@ function AnswerTableBlock({ table }: { table: AnswerTable }) {
 function DocReply({
   text,
   sources = [],
-  owned = false,
+  turnId,
 }: {
   text: string | null;
   sources?: readonly { href?: string | null }[];
-  owned?: boolean;
+  turnId?: string;
 }) {
   const rendered = useRef<HTMLDivElement>(null);
   const links = sourceLinks(sources);
@@ -1900,13 +2002,14 @@ function DocReply({
         )}
       </div>
     );
-  return owned ? (
+  return turnId ? (
     <div className="doc-chat__speech">
       <div className="doc-chat__speaker-row">
         <p className="doc-chat__speaker" data-speaker="doc">
           Doc
         </p>
         {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
+        {text && <MistakeButton turn={turnId} />}
       </div>
       {answer}
     </div>
@@ -2183,7 +2286,7 @@ function SharedChat({ id, onUnavailable }: { id: string; onUnavailable(): void }
         body: { review_token: copy.review_token },
         signal,
       });
-      if (!signal.aborted) location.assign(chatHref(conversation_id));
+      if (!signal.aborted) openDoc(chatHref(conversation_id));
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof DocRequestFailed && error.status === 409) await read(signal, true);
@@ -2433,7 +2536,12 @@ const emailOutcomes = {
 };
 const emailRefusal = docRefusal.extend({ reason: z.string().optional(), hold_reason: z.string().nullish() });
 const emailCheckLabel = { edit: "Check edits", approval: "Check approval" };
-const emailDestination = { deal: "/deals?deal=", lead: "/leads?lead=", vendor: "/vendors?record=" };
+const emailDestination = {
+  client: "/clients?record=",
+  deal: "/deals?deal=",
+  lead: "/leads?lead=",
+  vendor: "/vendors?record=",
+};
 const recipientBlocked = "This recipient is blocked from receiving email.";
 const emailFailureReasons = new Map([
   ["recipient_blocked", recipientBlocked],
@@ -2469,6 +2577,9 @@ function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraf
 function emailWriteNotice(error: unknown, action: EmailAction): EmailNotice {
   if (error instanceof DocRequestFailed) {
     const refusal = emailRefusal.safeParse(error.payload).data;
+    if (refusal?.error === "guidance_changed") {
+      return { kind: "message", text: "The guidance for this email changed. Ask Doc for a fresh draft." };
+    }
     if (refusal?.reason === "recipient_blocked" || refusal?.error === "recipient_blocked") {
       return { kind: "recipient_blocked", holdReason: refusal.hold_reason ?? null };
     }
@@ -2913,6 +3024,8 @@ function proposalRefusal(error: DocRequestFailed, draftId?: string) {
         link: href ? { href, label: refusal.next_step_id ? "Open existing next step" : "Open record" } : undefined,
       };
     }
+    case "guidance_changed":
+      return { text: "The guidance for this task changed. Ask Doc for a fresh proposal." };
     case "target_changed":
       return { text: "This record has changed. Open the record or ask Doc again." };
     case "already_confirmed":
@@ -3278,6 +3391,8 @@ function AppliedPlanLine({
 
 function planFailure(error: string) {
   switch (error) {
+    case "guidance_changed":
+      return "The guidance for this task changed. Ask Doc for a fresh proposal.";
     case "target_changed":
     case "version_conflict":
       return "The record has changed.";
@@ -4101,6 +4216,7 @@ function ProposalEditor({
   onAccessRefused: () => void;
 }) {
   const primary = usePrimaryClass();
+  const embedded = useContext(EmbeddedChat);
   const [draft, setDraft] = useState(() => readProposalDraft(storage, suggestion));
   const [notice, setNotice] = useState<ReturnType<typeof proposalRefusal> | null>(() =>
     draft.idempotency_key ? { text: saveUncertain } : null,
@@ -4145,7 +4261,13 @@ function ProposalEditor({
       onSaved(result);
       const href = "href" in result ? recordHref(result.href) : null;
       // A kept saved draft stays on the chat so the partner reads that Doc's wording was not used.
-      if ((result.kind === "reply_draft" || result.kind === "reply_revision") && href && !keptSavedDraft(result))
+      // Beside other work the panel stays put unless the saved draft is the page behind it, which reloads.
+      if (
+        (result.kind === "reply_draft" || result.kind === "reply_revision") &&
+        href &&
+        !keptSavedDraft(result) &&
+        (!embedded || new URL(href, location.href).pathname === location.pathname)
+      )
         location.assign(href);
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -4344,6 +4466,7 @@ const knowledgeCorrections = new Map([
   ],
 ]);
 const knowledgeConflicts = new Map([
+  ["guidance_changed", "The guidance for this task changed. Ask Doc for a fresh proposal."],
   ["already_confirmed", "This draft was already confirmed. Reload the chat to see the saved revision."],
   ["version_conflict", "Knowledge changed before the draft could save. Reload the chat and review the draft."],
   ["no_proposal", "This proposal is no longer available. Reload the chat to see the latest turn."],
@@ -4430,6 +4553,7 @@ function KnowledgeDraftCard({
 }) {
   const primary = usePrimaryClass();
   const [deferred, setDeferred] = useState(false);
+  const embedded = useContext(EmbeddedChat);
   const [draft, setDraft] = useState<KnowledgeDraftState>(() => {
     return knowledgeDraftState.safeParse(readDraftJson(storage.read())).data ?? { state: "editing", edits: {} };
   });
@@ -4726,7 +4850,8 @@ function KnowledgeDraftCard({
                 type="button"
                 onClick={() => {
                   if (draft.state === "reconcile") write({ state: "editing", edits });
-                  location.reload();
+                  if (embedded) openDoc(embedded);
+                  else location.reload();
                 }}
               >
                 Reload chat
@@ -4798,7 +4923,7 @@ function EditQuestion({ chatId, turn, onClose }: { chatId: string; turn: Turn; o
           ...(reviewToken && { review_token: reviewToken }),
         },
       });
-      if (!controller.signal.aborted) location.assign(chatHref(conversation_id));
+      if (!controller.signal.aborted) openDoc(chatHref(conversation_id));
     } catch (error) {
       if (controller.signal.aborted) return;
       const nextReview =
@@ -4947,7 +5072,7 @@ function LeadJobCount({ total, waiting }: { total: number; waiting: number }) {
   return (
     total > 0 && (
       <span className="doc-chat__jobs-count">
-        {total} {total === 1 ? "job" : "jobs"}
+        {total} total
         {waiting > 0 && (
           <>
             {" · "}
@@ -4965,6 +5090,8 @@ function LeadJobs({
   chatId,
   parent,
   jobs,
+  initialJob,
+  initialQuestion,
   onCloseAdd,
   onJobs,
   childKeyStorage,
@@ -4972,6 +5099,8 @@ function LeadJobs({
   chatId: string;
   parent: string | undefined;
   jobs: ChildJob[];
+  initialJob: string | undefined;
+  initialQuestion: string | undefined;
   onCloseAdd(): void;
   onJobs(jobs: ChildJob[]): void;
   childKeyStorage(jobId: string): TextDraft | undefined;
@@ -4989,8 +5118,13 @@ function LeadJobs({
   const batch = useRef<{ signature: string; jobs: { idempotency_key: string; lead_id: string; prompt: string }[] }>(
     null,
   );
+  const detail = useRef<HTMLElement>(null);
   const opened = jobs.find(({ id }) => id === selected);
   const retried = new Set(jobs.map((job) => job.retry_of));
+
+  useLayoutEffect(() => {
+    if (opened?.id) detail.current?.scrollIntoView({ block: "start" });
+  }, [opened?.id]);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -5155,14 +5289,15 @@ function LeadJobs({
           onPick={(record) => setLeads((rows) => [...rows, record])}
         />
       )}
-      {opened && (opened.question || opened.result) && (
-        <section className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
+      {opened && (
+        <section ref={detail} className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
           <div className="doc-chat__job-heading">
             <h3>Job #{opened.queue_position}</h3>
             <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setSelected(undefined)}>
               Close job
             </button>
           </div>
+          <p>{opened.prompt}</p>
           {opened.question && (
             <LeadJobAnswer
               key={opened.question.id}
@@ -5179,53 +5314,55 @@ function LeadJobs({
       )}
       {jobs.length > 0 && (
         <ol aria-label="Job queue" className="doc-chat__job-queue">
-          {jobs.map((job) => (
-            <li key={job.id}>
-              <div className="doc-chat__job-heading">
-                <span className="doc-chat__job-state" data-state={job.state}>
-                  {job.state === "working" && <Icon path={icons.spinner} />}
-                  {childStatus[job.state]}
-                </span>
-                <small className="doc-chat__job-number">#{job.queue_position}</small>
-              </div>
-              <p>{job.prompt.replace(/\.\s*$/, "")}</p>
-              <div className="doc-chat__job-actions">
-                {(job.question || job.result) && (
+          {jobs.map((job) => {
+            const mainClass = job.question
+              ? "v2-btn v2-btn--primary doc-chat__job-main"
+              : "v2-btn v2-btn--secondary doc-chat__job-main";
+            return (
+              <li key={job.id}>
+                <div className="doc-chat__job-heading">
+                  <span className="doc-chat__job-state" data-state={job.state}>
+                    {job.state === "working" && <Icon path={icons.spinner} />}
+                    {childStatus[job.state]}
+                  </span>
+                </div>
+                <p>{job.prompt.replace(/\.\s*$/, "")}</p>
+                <div className="doc-chat__job-actions">
                   <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-main"
+                    className={mainClass}
                     type="button"
                     aria-expanded={opened === job}
                     onClick={() => setSelected(opened === job ? undefined : job.id)}
                   >
-                    {job.question ? "Open question" : "View result"}
+                    {job.question ? "Answer" : job.result ? "View result" : "View details"}
                   </button>
-                )}
-                {job.state === "failed" && !retried.has(job.id) && (
-                  <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-main"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => change(job, { kind: "retry" })}
-                  >
-                    Retry
-                  </button>
-                )}
-                <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
-                  Open lead
-                </a>
-                {activeChild(job) && (
-                  <button
-                    className="v2-btn v2-btn--quiet doc-chat__job-cancel"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => change(job, { kind: "cancel" })}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
+                  {job.state === "failed" && !retried.has(job.id) && (
+                    <button
+                      className="v2-btn v2-btn--secondary"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => change(job, { kind: "retry" })}
+                    >
+                      Retry
+                    </button>
+                  )}
+                  <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
+                    Open lead
+                  </a>
+                  {activeChild(job) && (
+                    <button
+                      className="v2-btn v2-btn--quiet doc-chat__job-cancel"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => change(job, { kind: "cancel" })}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
     </section>
@@ -5237,14 +5374,58 @@ function TitleText({ title, record }: { title: string; record?: string | undefin
   if (!parts) return <span className="doc-chat__title-text">{title}</span>;
   return (
     <span className="doc-chat__title-text">
-      <span className="doc-chat__title-lead">{parts.lead}</span>
-      <span className="doc-chat__title-sep"> · </span>
       <span className="doc-chat__title-topic">{parts.topic}</span>
+      <span className="doc-chat__title-sep"> · </span>
+      <span className="doc-chat__title-lead">{parts.lead}</span>
     </span>
   );
 }
 
-function DocChat() {
+const EmbeddedChat = createContext<string | null>(null);
+
+async function openConversation(id: string | null, jobId: string | undefined, conversations: Conversation[]) {
+  if (!id && jobId) {
+    const job = await docFetch(childPath(jobId), childJob).catch((error: unknown) => {
+      if (error instanceof DocRequestFailed && error.status === 404) throw new ConversationUnavailable();
+      throw error;
+    });
+    if (job.id !== jobId) throw new ConversationUnavailable();
+    id = job.conversation_id;
+  }
+  const [detail, extra] = await Promise.all([
+    id ? docFetch(conversationDetailPath(id), conversationDetail) : null,
+    id ? openedChat(id, conversations) : [],
+  ]);
+  if (jobId && !detail?.child_jobs.some((job) => job.id === jobId)) throw new ConversationUnavailable();
+  return { id, detail, extra };
+}
+
+function DocChat({ panel }: { panel?: DocPanel }) {
+  const launch = panel?.launch;
+  const [url] = useState(() => launch?.url ?? new URL(location.href));
+  const [start] = useState(() => readDocLaunch(url));
+  const {
+    params,
+    legacyLink,
+    initialShare,
+    initialId,
+    initialJob,
+    initialTurn,
+    initialQuestion,
+    initialDraft,
+    initialInvoice,
+    initialEmailQuote,
+    initialEmail,
+    initialTourAsk,
+    initialLinkedRecord,
+    initialContext,
+    recentRecord,
+  } = start;
+  const workspace = new URLSearchParams(url.hash.slice(1)).get("workspace") ?? launch?.originKey ?? null;
+  const composerId = questionKey(start, workspace);
+  const visible = panel?.visible ?? true;
+  const [offeredQuestion, setOfferedQuestion] = useState("");
+
   const [id, setId] = useState(initialId);
   const [recent, setRecent] = useState<Conversation[]>([]);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -5291,7 +5472,8 @@ function DocChat() {
         pickedRecords.some((record) => record.ref.kind === ref.kind && record.ref.id === ref.id),
       ));
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [quickAction, setQuickAction] = useState<QuickAction>();
+  const [choice, setQuickAction] = useState<QuickChoice>();
+  const quickAction = choice && "launch" in choice ? choice : undefined;
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelPickerButton = useRef<HTMLButtonElement>(null);
   const [pendingAsk, setPendingAsk] = useState<AskAttempt | null>(null);
@@ -5344,6 +5526,15 @@ function DocChat() {
   );
   const { view, setView, failed: viewFailed } = chatView;
   const latest = turns.at(-1);
+  const playbookPicker = useRef<HTMLSelectElement>(null);
+  const playbookTask =
+    latest?.playbook_choices?.length && latest.context && !quickAction && !firstPick && !emailRevision
+      ? latest.context.kind === "reply_draft"
+        ? draftRequest.parse(latest.context)
+        : "workflow" in latest.context || "skill" in latest.context
+          ? latest.context
+          : undefined
+      : undefined;
   const latestQuestion = latest?.second_opinion_of ? turns.filter((turn) => !turn.second_opinion_of).at(-1) : latest;
   const comparedTurns = new Set(
     turns.flatMap((turn) => (turn.second_opinion_of && turn.state === "answered" ? [turn.second_opinion_of] : [])),
@@ -5365,10 +5556,15 @@ function DocChat() {
   const attachLabel = filingRecord ? "File a document" : "Attach files";
   const hasQuestionFiles = (turn: Turn) => turn.has_question_files ?? questionFileTurns.has(turn.id);
   const linked = ready ? (id ? linkedRecordRef.safeParse(firstContext).data : initialLinkedRecord) : undefined;
-  const linkedLabel = useLinkedRecordLabel(origin ? undefined : linked, outreachOrigin?.record.label);
+  const knownLabel =
+    linked && linked.kind === initialLinkedRecord?.kind && linked.id === initialLinkedRecord.id
+      ? panel?.launch.label
+      : undefined;
+  const linkedLabel = useLinkedRecordLabel(origin ? undefined : linked, outreachOrigin?.record.label ?? knownLabel);
   const quickTargets = [firstPick?.ref, linked, recordRef.safeParse(id ? firstContext : initialContext).data];
   const quickTarget = quickTargets.find((target) => target && target.kind === quickAction?.launch.kind);
   const workflowContext = quickAction && quickTarget ? { ...quickAction.launch, id: quickTarget.id } : undefined;
+  const templateDealId = templateDeal(quickAction?.launch, quickTarget?.id);
   const quickRecordKind = quickAction?.launch.kind;
   const pickForAction = quickRecordKind === "deal" || quickRecordKind === "lead" ? quickRecordKind : undefined;
   const canPick =
@@ -5496,7 +5692,7 @@ function DocChat() {
     setAddingJobsFor(undefined);
     setReady(false);
     setStatus(legacyLink ? "older" : "unavailable");
-  }, [clearAttachments]);
+  }, [clearAttachments, legacyLink]);
 
   const run = useCallback(
     async (failure: keyof typeof statusText | null, work: () => Promise<void>) => {
@@ -5532,21 +5728,11 @@ function DocChat() {
         if (retired.current) return;
         setRecent(conversations);
         setNextBefore(next_before);
-        if (!chatId && initialJob) {
-          const job = await docFetch(childPath(initialJob), childJob).catch((error: unknown) => {
-            if (error instanceof DocRequestFailed && error.status === 404) throw new ConversationUnavailable();
-            throw error;
-          });
-          if (job.id !== initialJob) throw new ConversationUnavailable();
-          chatId = job.conversation_id;
-        }
-        const [detail, opened] = await Promise.all([
-          chatId ? docFetch(conversationDetailPath(chatId), conversationDetail) : null,
-          chatId ? openedChat(chatId, conversations) : [],
-        ]);
+        const opened = await openConversation(chatId, initialJob, conversations);
         if (retired.current) return;
-        if (opened.length) setRecent((rows) => [...rows, ...opened]);
-        if (initialJob && !detail?.child_jobs.some((job) => job.id === initialJob)) throw new ConversationUnavailable();
+        chatId = opened.id;
+        const { detail, extra } = opened;
+        if (extra.length) setRecent((rows) => [...rows, ...extra]);
         const { privateSession, privateTextDraft } = await sessionModule();
         const session = await privateSession()?.verify({ fresh: false });
         if (retired.current || !session) return;
@@ -5563,34 +5749,18 @@ function DocChat() {
         setTitle(detail?.conversation.title ?? "");
         const draft = storage("doc-question", chatId ?? composerId);
         const savedQuestion = draft.read();
-        const prefill = prefillQuestionFromHash(location.hash, {
-          chatId,
-          hasInvoiceOrEmail: Boolean(initialInvoice || initialEmail),
-          hasInitialContext: Boolean(initialContext),
-        });
-        const homeEntry = !chatId && !initialContext ? new URLSearchParams(location.hash.slice(1)).get("home") : null;
-        const homeQuestion =
-          homeEntry === "catch-up" ? "Catch me up." : homeEntry === "next-step" ? "Help me add a next step." : "";
-        const question =
-          initialEmail && savedQuestion
-            ? savedQuestion
-            : (prefill ??
-              (savedQuestion ||
-                (!chatId
-                  ? initialDealFollowUp
-                    ? "What needs attention on this deal?"
-                    : tourQuestion || homeQuestion
-                  : "")));
-        if (prefill || homeQuestion) {
+        const { question, offered, consume } = startingQuestion(start, url.hash, chatId, savedQuestion, launch);
+        setOfferedQuestion(offered);
+        if (consume) {
           if (question !== savedQuestion) draft.write(question);
           history.replaceState(history.state, "", location.pathname + location.search);
         }
-        restoreCaret.current = question.length > 0;
+        restoreCaret.current = question.length > 0 && !launch;
         setQuestion(question);
         setReady(true);
       });
     },
-    [run],
+    [run, initialJob, initialShare, composerId, start, url, launch],
   );
 
   useEffect(() => {
@@ -5632,10 +5802,11 @@ function DocChat() {
     window.addEventListener("doctorcre-session-invalidated", clear);
     void load(initialId);
     return () => {
+      retired.current = true;
       upload.current?.abort();
       window.removeEventListener("doctorcre-session-invalidated", clear);
     };
-  }, [clearAttachments, load]);
+  }, [clearAttachments, load, initialId]);
 
   useEffect(() => {
     if (!partner) return;
@@ -5853,6 +6024,7 @@ function DocChat() {
   // While the phone drawer is open, keys anywhere act on it: Escape closes it and Tab stays inside it.
   const onDrawerKey = useEffectEvent((event: KeyboardEvent) => {
     const panel = chatsPanel.current;
+    if (launch && !panel?.closest("dialog")?.contains(document.activeElement)) return;
     if (event.key === "Escape") return closeChats();
     if (event.key !== "Tab" || !panel) return;
     const targets = [...panel.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), input")];
@@ -5863,10 +6035,10 @@ function DocChat() {
   });
 
   useEffect(() => {
-    if (!chatsOpen) return;
+    if (!visible || !chatsOpen) return;
     document.addEventListener("keydown", onDrawerKey);
     return () => document.removeEventListener("keydown", onDrawerKey);
-  }, [chatsOpen]);
+  }, [chatsOpen, visible]);
 
   // On a slow phone the drawer can open before the list arrives; focus moves to the current chat once it shows,
   // unless the partner has moved focus since the drawer placed it.
@@ -5876,7 +6048,7 @@ function DocChat() {
     listedChats.some((chat) => chat.id === id) || sharedChats.some(({ share_id }) => share_id === initialShare);
   const drawerFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (!chatsOpen) {
+    if (!visible || !chatsOpen) {
       drawerFocus.current = null;
       return;
     }
@@ -5884,7 +6056,7 @@ function DocChat() {
     drawerFocus.current =
       chatsPanel.current?.querySelector<HTMLElement>(currentListed ? "[aria-current]" : "a") ?? null;
     drawerFocus.current?.focus();
-  }, [chatsOpen, currentListed]);
+  }, [chatsOpen, currentListed, visible]);
 
   function replaceChat(row: Conversation) {
     setRecent((rows) =>
@@ -5958,13 +6130,13 @@ function DocChat() {
   const markSeen = useEffectEvent((chatId: string) => changeChat(chatId, { kind: "seen", unseen: false }));
   useEffect(() => {
     // Until the chat's read state is known there is nothing to mark, and opening still counts once it arrives.
-    if (!ready || !id || initialShare !== null || openUnseen === undefined) return;
+    if (!visible || !ready || !id || initialShare !== null || openUnseen === undefined) return;
     const key = `${id} ${answeredId}`;
     if (seenAnswer.current === key) return;
     const opening = !seenAnswer.current.startsWith(`${id} `);
     seenAnswer.current = key;
     if (opening ? openUnseen : answeredId && !document.hidden) markSeen(id);
-  }, [ready, id, answeredId, openUnseen]);
+  }, [visible, ready, id, answeredId, openUnseen, initialShare]);
 
   function closeChats() {
     setChatsOpen(false);
@@ -6086,6 +6258,11 @@ function DocChat() {
     questionBox.current?.focus();
   }
 
+  function clearSentDraft(text: string) {
+    const draft = privateDraft.current?.("doc-question", id ?? composerId);
+    if (!panel || draft?.read() === text) draft?.write("");
+  }
+
   function send(attempt: AskAttempt, focusComposer = false) {
     if (upload.current) return;
     const { ask, files } = attempt;
@@ -6157,14 +6334,26 @@ function DocChat() {
         setQuestionFiles([]);
       }
       if (id !== conversation_id && !ask.conversation_id && ask.context && "skill" in ask.context) {
-        privateDraft.current?.("doc-question", id ?? composerId).write("");
-        location.assign(chatHref(conversation_id));
+        clearSentDraft(ask.question);
+        if (panel) panel.received(chatHref(conversation_id));
+        else openDoc(chatHref(conversation_id));
         return;
       }
       const firstQuestion = id !== conversation_id;
       const chatTitle = firstQuestion ? turn.question : title;
       if (firstQuestion) {
-        history.replaceState(history.state, "", chatHref(conversation_id));
+        if (!panel) history.replaceState(history.state, "", chatHref(conversation_id));
+        if (
+          panel &&
+          partner &&
+          recentRecord &&
+          !quickAction &&
+          ask.context?.kind === recentRecord.kind &&
+          "id" in ask.context &&
+          ask.context.id === recentRecord.id
+        ) {
+          deviceTextDraft(partner, "doc-recent", `${recentRecord.kind}:${recentRecord.id}`).write(conversation_id);
+        }
         setId(conversation_id);
         setTitle(chatTitle);
       }
@@ -6180,7 +6369,7 @@ function DocChat() {
         if (turn.state === "answered") await refreshTurns(conversation_id).catch(reportRevisionRefreshFailure);
       }
       if (latest?.idempotency_key !== ask.idempotency_key) {
-        privateDraft.current?.("doc-question", id ?? composerId).write("");
+        clearSentDraft(ask.question);
         restoreCaret.current = focusComposer;
         setQuestion("");
         setPickedRecords([]);
@@ -6279,7 +6468,10 @@ function DocChat() {
     arriving: !!activeTurn,
     latestAnswer: turns.filter((turn) => turn.state === "answered").at(-1)?.id,
   });
-  useAnswerReadySignal(turns, id ?? null, follow.jump);
+  useAnswerReadySignal(turns, id ?? null, () => {
+    panel?.resume();
+    follow.jump();
+  });
 
   const runningTurn = activeTurn?.id;
   useEffect(() => {
@@ -6303,6 +6495,7 @@ function DocChat() {
     ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
   const quickActions = useDocQuickActions({
     enabled: quickActionsReady,
+    context: quickTargets.find((target) => target)?.kind,
     accepts: (launch: WorkflowLaunch) =>
       (launch.kind === "deal" ||
         launch.kind === "lead" ||
@@ -6323,7 +6516,7 @@ function DocChat() {
   }
 
   function forgetNewChatDraft() {
-    if (initialShare === null && (id || composerId)) privateDraft.current?.("doc-question", null).write("");
+    if (!panel && initialShare === null && (id || composerId)) privateDraft.current?.("doc-question", null).write("");
   }
 
   function toggleChats() {
@@ -6360,7 +6553,7 @@ function DocChat() {
     (findReturn.current?.isConnected ? findReturn.current : questionBox.current)?.focus();
   }, [findRequest]);
 
-  useDocPageKeys(ready && initialShare === null, {
+  useDocPageKeys(!panel && ready && initialShare === null, {
     composer: () => questionBox.current,
     onFind: openFind,
     onNewChat() {
@@ -6386,10 +6579,12 @@ function DocChat() {
     const caret = restoreCaret.current;
     if (caret === false) return;
     restoreCaret.current = false;
+    if (launch && document.activeElement !== document.body && !box.closest("dialog")?.contains(document.activeElement))
+      return;
     box.focus();
     const position = caret === true ? box.value.length : caret;
     box.setSelectionRange(position, position);
-  }, [question]);
+  }, [question, launch]);
   const linkedTurn =
     !initialJob && initialQuestion && turns.some((turn) => turn.id === initialQuestion && turn.state === "waiting")
       ? initialQuestion
@@ -6401,7 +6596,7 @@ function DocChat() {
     openedLinkedTurn.current = true;
     target.scrollIntoView({ block: "start" });
     if (!initialJob) target.focus({ preventScroll: true });
-  }, [ready, linkedTurn]);
+  }, [ready, linkedTurn, initialJob]);
 
   const today = new Date();
   const sharedBy = partner === "joe" ? "Dell" : partner === "dell" ? "Joe" : "your partner";
@@ -6430,6 +6625,9 @@ function DocChat() {
     if (!canSend) return;
     recall.current = null;
     askToNotifyAnswers();
+    const selected = latest?.playbook_choices?.find(
+      ({ item_id, version }) => playbookPicker.current?.value === `${item_id}:${version}`,
+    );
     const context: Ask["context"] =
       workflowContext ??
       emailRevision?.context ??
@@ -6438,7 +6636,7 @@ function DocChat() {
         ? { ...filingRecord, documents }
         : pickedRecords.length === 2
           ? { kind: "comparison", records: [pickedRecords[0].ref, pickedRecords[1].ref] }
-          : (firstPick?.ref ?? (!id ? initialContext : undefined)));
+          : (firstPick?.ref ?? playbookTask ?? (!id ? initialContext : undefined)));
     const askQuestion = question.trim().length > 0 ? question : "Review this quoted email.";
     send(
       {
@@ -6446,7 +6644,11 @@ function DocChat() {
           question: askQuestion,
           idempotency_key: crypto.randomUUID(),
           ...(id && !(workflowContext && "skill" in workflowContext) && { conversation_id: id }),
-          ...(context && { context }),
+          ...(context && {
+            context: selected
+              ? { ...context, playbook_choice: { item_id: selected.item_id, version: selected.version } }
+              : context,
+          }),
         },
         files: questionFiles.map(({ file }) => file),
       },
@@ -6454,6 +6656,61 @@ function DocChat() {
     );
   }
 
+  const submitted = useRef(false);
+  // Only the deal form's explicit submit can carry send intent. A link, draft, or suggestion never does.
+  const submitLaunch = useEffectEvent(() => {
+    if (!launch?.send || submitted.current) return;
+    submitted.current = true;
+    if (
+      canSend &&
+      !id &&
+      initialContext?.kind === "deal" &&
+      question === launch.question &&
+      !questionFiles.length &&
+      !quickAction
+    )
+      sendQuestion(true);
+  });
+  useEffect(() => {
+    if (ready && !busy && macStatus !== undefined) submitLaunch();
+  }, [ready, busy, macStatus]);
+
+  useLayoutEffect(() => {
+    panel?.state({
+      clean:
+        newEmptyChat &&
+        !question &&
+        !quickAction &&
+        !pickedRecords.length &&
+        !questionFiles.length &&
+        !pickerOpen &&
+        !modelPickerOpen &&
+        !chatsOpen,
+      working: !!pendingTurnId || !!pendingAsk,
+      answered: answeredId,
+      files: !!questionFiles.length || uploading,
+    });
+  });
+
+  useLayoutEffect(() => {
+    if (!launch || !visible || !ready || linkedTurn) return;
+    const box = questionBox.current;
+    if (!box || (!box.closest("dialog")?.contains(document.activeElement) && document.activeElement !== document.body))
+      return;
+    box.focus({ preventScroll: true });
+    box.setSelectionRange(box.value.length, box.value.length);
+  }, [ready, visible, launch, linkedTurn]);
+
+  const lastId =
+    panel && newEmptyChat && recentRecord && partner
+      ? deviceTextDraft(partner, "doc-recent", `${recentRecord.kind}:${recentRecord.id}`).read()
+      : undefined;
+  const lastChat = lastId && recent.find((row) => row.id === lastId && !row.archived_at);
+  const needsAttention =
+    panel?.launch.ambient && panel.launch.originKey.startsWith("page:") && allChats
+      ? (recent.find((row) => !row.archived_at && row.state === "waiting_ok") ??
+        recent.find((row) => !row.archived_at && row.unseen && row.state !== "working"))
+      : undefined;
   function renderOwnedChat() {
     return (
       <>
@@ -6501,7 +6758,7 @@ function DocChat() {
                     )}
                     {id && (
                       <button
-                        className="doc-chat__icon"
+                        className="v2-btn v2-btn--quiet doc-chat__band-action"
                         type="button"
                         aria-label="Find in chat"
                         title={`Find in chat (${shortcutLabel("F")})`}
@@ -6549,9 +6806,7 @@ function DocChat() {
                           onClick={() => setSharing(true)}
                         >
                           <Icon path={icons.share} />
-                          <span>
-                            Share<span className="doc-chat__wide-label"> read-only copy</span>
-                          </span>
+                          <span>Share</span>
                         </button>
                       </>
                     )}
@@ -6565,8 +6820,48 @@ function DocChat() {
           {ready && draftId && (
             <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
           )}
+          {panel && (
+            <DocWatches
+              request={docReplyRequest}
+              visible={panel.visible}
+              scope={
+                ["deal", "client", "email"].map((k) => panel.launch.url.searchParams.get(k)).find(Boolean) ?? undefined
+              }
+            />
+          )}
           <div className="doc-chat__scroll" ref={conversationPane} onScroll={follow.onScroll}>
             {follow.showJump && <JumpToLatest onJump={follow.jump} />}
+            {panel &&
+              newEmptyChat &&
+              !question &&
+              !quickAction &&
+              !firstPick &&
+              !questionFiles.length &&
+              (panel.launch.suggestions.length > 0 || lastChat || needsAttention) && (
+                <div className="doc-companion__suggestions">
+                  {needsAttention && (
+                    <a href={chatHref(needsAttention.id)}>
+                      <Icon path={icons.chats} />
+                      <span>
+                        {needsAttention.state === "waiting_ok" ? "Needs review" : "Answer ready"} ·{" "}
+                        {needsAttention.title}
+                      </span>
+                    </a>
+                  )}
+                  {lastChat && (
+                    <a href={chatHref(lastChat.id)}>
+                      <Icon path={icons.chats} />
+                      <span>Continue {lastChat.title}</span>
+                    </a>
+                  )}
+                  {panel.launch.suggestions.map(({ label, question }) => (
+                    <button key={label} type="button" onClick={() => writeQuestion(question)}>
+                      <span>{label}</span>
+                      <Icon path="M5 19 19 5M6 5h13v13" />
+                    </button>
+                  ))}
+                </div>
+              )}
             <ol className="doc-chat__turns" aria-live="polite">
               {turns.map((turn) => {
                 const linkTarget = turn.id === linkedTurn ? { ref: linkedTurnElement, tabIndex: -1 } : {};
@@ -6700,7 +6995,7 @@ function DocChat() {
                       )}
                       {turn.answer ? (
                         <>
-                          <DocReply text={turn.answer.text} sources={turn.answer.sources} owned />
+                          <DocReply text={turn.answer.text} sources={turn.answer.sources} turnId={turn.id} />
                           {ready && answer?.follow_ups?.length ? (
                             <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
                               {[...new Set(answer.follow_ups)].map((suggestion) => (
@@ -6902,6 +7197,8 @@ function DocChat() {
                 <LeadJobs
                   key={id}
                   chatId={id}
+                  initialJob={initialJob}
+                  initialQuestion={initialQuestion}
                   parent={addingJobsFor}
                   jobs={jobs}
                   onCloseAdd={() => setAddingJobsFor(undefined)}
@@ -6921,7 +7218,19 @@ function DocChat() {
           </aside>
         )}
         <div className="doc-chat__dock">
-          {newEmptyChat && <p className="doc-chat__empty">What do you need?</p>}
+          {newEmptyChat && !panel && <p className="doc-chat__empty">What do you need?</p>}
+          {newEmptyChat && offeredQuestion && (
+            <button
+              type="button"
+              className="v2-btn v2-btn--quiet"
+              onClick={() => {
+                writeQuestion(offeredQuestion);
+                setOfferedQuestion("");
+              }}
+            >
+              Replace draft with suggested question
+            </button>
+          )}
           <form
             className="v2-field doc-chat__composer"
             data-dragging-file={draggingFile || undefined}
@@ -6942,7 +7251,7 @@ function DocChat() {
             }}
             onSubmit={(event) => {
               event.preventDefault();
-              sendQuestion();
+              sendQuestion(!!panel);
             }}
           >
             {ready &&
@@ -6998,6 +7307,12 @@ function DocChat() {
               </div>
             )}
             {linked && <WorkflowRecordBadge record={linked} label={linkedLabel} />}
+            {choice && "review" in choice && (
+              <GuidanceReview choice={choice} onClose={() => setQuickAction(undefined)} />
+            )}
+            {templateDealId && (
+              <TemplatePrerequisites key={templateDealId} dealId={templateDealId} load={loadTemplateReview} />
+            )}
             {quickAction && (
               <div className="doc-chat__record-chips">
                 <button
@@ -7128,6 +7443,26 @@ function DocChat() {
                 </button>
               </fieldset>
             )}
+            {playbookTask && latest && (
+              <label className="doc-chat__record-chips">
+                Playbook
+                <select
+                  key={latest.id}
+                  ref={playbookPicker}
+                  disabled={!!pendingAsk}
+                  onChange={(event) => {
+                    if (event.currentTarget.value && !question.trim()) writeQuestion("Use the selected playbook.");
+                  }}
+                >
+                  <option value="">Choose a playbook</option>
+                  {latest.playbook_choices?.map(({ item_id, version, title }) => (
+                    <option key={item_id} value={`${item_id}:${version}`}>
+                      {title} (v{version})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {quickActions.menu}
             <label className="sr-only" htmlFor="docQuestion">
               Question for Doc
@@ -7142,7 +7477,9 @@ function DocChat() {
                 filingRecord
                   ? documentPrompts[filingRecord.skill]
                   : newEmptyChat
-                    ? "Ask about a deal, a lead, a client or your mail"
+                    ? panel
+                      ? "Ask Doc a question"
+                      : "Ask about a deal, a lead, a client or your mail"
                     : quickActionsReady
                       ? "Ask Doc · type / for quick actions"
                       : "Ask Doc"
@@ -7333,8 +7670,89 @@ function DocChat() {
     );
   }
 
+  const removedQuote = Boolean(initialEmailQuote && !emailQuote && !id);
+  const expandKey = removedQuote ? questionKey({ ...start, initialEmailQuote: undefined }, workspace) : composerId;
+  const expandHref = fullDocHref(url, id, {
+    removedQuote,
+    workspace:
+      !id && question && expandKey?.startsWith("workspace:") ? expandKey.slice("workspace:".length) : undefined,
+  });
   return (
     <>
+      {panel && (
+        <header className="doc-companion__head">
+          <button
+            type="button"
+            ref={chatsToggle}
+            className="doc-chat__icon"
+            title="Recent chats"
+            aria-label="Recent chats"
+            aria-expanded={chatsOpen}
+            aria-controls="docChats"
+            onClick={toggleChats}
+          >
+            <Icon path={icons.chats} />
+          </button>
+          <h2 aria-label="Ask Doc">
+            Ask Doc
+            <span>
+              {chatTitle ||
+                panel.launch.label ||
+                (initialEmail || emailQuote ? "Email" : initialInvoice ? "Invoice" : "Private chat")}
+            </span>
+          </h2>
+          <button type="button" className="doc-chat__icon" aria-label="New chat" title="New chat" onClick={panel.start}>
+            <Icon path={icons.newChat} />
+          </button>
+          <a
+            data-doc-full=""
+            className="doc-chat__icon"
+            href={pendingAsk ? undefined : expandHref}
+            aria-disabled={!!pendingAsk}
+            onClick={(event) => {
+              const transient =
+                questionFiles.length ||
+                uploading ||
+                documents.length ||
+                pickedRecords.length ||
+                quickAction ||
+                emailRevision;
+              if (
+                pendingAsk ||
+                (transient &&
+                  !window.confirm("Open the full chat without your current files, selections or quick action?"))
+              ) {
+                event.preventDefault();
+                return;
+              }
+              if (!question) return;
+              const draft = privateDraft.current?.("doc-question", id ?? expandKey);
+              const previous = draft?.read();
+              if (
+                previous &&
+                previous !== question &&
+                !window.confirm("Replace your saved draft with this question?")
+              ) {
+                event.preventDefault();
+                return;
+              }
+              draft?.write(question);
+            }}
+            aria-label="Open full Ask Doc"
+            title="Open full Ask Doc"
+          >
+            <Icon path="M14 4h6v6m0-6L13 11M10 20H4v-6m0 6 7-7" />
+          </a>
+          <button className="doc-chat__icon" type="button" aria-label="Close" title="Close" onClick={panel.close}>
+            <Icon path={icons.remove} />
+          </button>
+          {panel.current.key !== panel.launch.originKey && (
+            <button type="button" className="doc-companion__switch v2-btn v2-btn--quiet" onClick={panel.start}>
+              Ask about {panel.current.label}
+            </button>
+          )}
+        </header>
+      )}
       {topbarStart &&
         createPortal(
           <button
@@ -7468,7 +7886,7 @@ function DocChat() {
           <button className="doc-chat__scrim" type="button" aria-label="Close chats" onClick={closeChats} />
         )}
         {initialShare === null ? (
-          renderOwnedChat()
+          <EmbeddedChat.Provider value={panel ? fullDocHref(url, id) : null}>{renderOwnedChat()}</EmbeddedChat.Provider>
         ) : status === "signIn" ? (
           <section aria-label="Shared conversation">
             <p role="status">{statusText.signIn}</p>
@@ -7487,5 +7905,21 @@ export function mountDocChat(host: Element) {
   return () => root.unmount();
 }
 
-const root = document.querySelector("#main");
+export function mountCompanionChat(host: HTMLDialogElement) {
+  const root = createRoot(host);
+  return {
+    update(key: number, panel: DocPanel) {
+      root.render(
+        <div className="doc-companion__chat">
+          <DocChat key={key} panel={panel} />
+        </div>,
+      );
+    },
+    dispose() {
+      root.unmount();
+    },
+  };
+}
+
+const root = document.querySelector("#main.doc-chat-page");
 if (root) mountDocChat(root);

@@ -41,6 +41,14 @@
 .activity-title { font-size: var(--font-size-body); line-height: 1.25; }
 .activity-meta { color: var(--fg-2); font-size: var(--font-size-small); line-height: 1.25; }
 .activity-empty { margin: 0; }
+.activity-broker-requests,
+.activity-broker-requests :is(select, textarea) {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.activity-broker-requests label { display: block; }
+.activity-broker-requests textarea { width: 100%; }
 /* Imported and automated notes fold under the partners' own activity, so they never flood the feed. */
 .activity-imported { margin-block-start: var(--space-3); }
 .activity-imported > summary { min-height: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); cursor: pointer; }
@@ -148,8 +156,10 @@
 /* Every filter shows: the chips sit close and wrap to a second line before any is hidden. */
 #workspace-activity .chip-bar { flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 #workspace-activity .chip-bar > .chip { flex: none; padding-inline: var(--space-2); border-radius: var(--radius-2); }
+#workspace-activity .chip-bar > .chip { gap: var(--space-1); }
 /* The chosen filter carries an edge, not only a tint, so it reads as chosen in every theme. */
 #workspace-activity .chip[aria-pressed="true"] { background: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+#workspace-activity .chip[aria-pressed="true"] .v2-count { color: var(--fg-2); }
 
 /* Two-line rows: what happened, then who and when; the opened row is tinted and marked at its start. */
 #workspace-activity .activity-list :is(section, ol) { margin: 0; }
@@ -172,8 +182,9 @@
 #workspace-activity .activity-message:first-child { border-block-start: 0; padding-block-start: 0; }
 
 /*
- * Computer: Activity is one flush surface under the deal header, like Overview and Plan (owner, 2026-12-04), and
- * the page never scrolls. An opened item takes the bar's right side, under the note box, Find and the time.
+ * Computer: Activity is one flush surface under the deal header, like Overview and Plan (owner, 2026-12-04), on the
+ * page's own left edge with no box of its own, and the page never scrolls. An opened item takes the bar's right side,
+ * under the note box, Find and the update time.
  */
 @media (min-width: 1024px) {
   #workspace-activity { --activity-ground: var(--bg-sheet); }
@@ -181,20 +192,17 @@
   #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
     flex: 1;
-    grid-template: auto auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
+    grid-template: 47px auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
     align-items: stretch;
     min-height: 0;
     margin: 0;
-    border: 1px solid var(--line-1);
-    border-radius: var(--radius-3);
-    background: var(--bg-sheet);
     overflow: clip;
   }
-  #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 4; align-self: center; }
-  #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) var(--space-3); }
-  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-self: center; justify-self: start; max-inline-size: calc(100% - var(--space-3)); margin-inline-start: var(--space-3); }
+  #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 4; align-self: center; margin-inline: var(--space-1) var(--space-2); }
+  #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) 0; color: var(--fg-3); }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-self: center; justify-self: start; max-inline-size: 100%; }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-area: 1 / 3; align-self: center; max-inline-size: none; padding-inline: var(--space-3) var(--space-2); }
-  #workspace-activity > .deal-activity > .activity-side > .activity-note { align-self: stretch; align-content: center; padding-block: var(--space-2); border-inline-start: 1px solid var(--line-1); }
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { align-self: stretch; align-content: center; padding-block: 0; border-inline-start: 1px solid var(--line-1); }
   #workspace-activity > .deal-activity:not([data-open]) > .activity-side > .activity-note { border-inline-start-color: transparent; }
   #workspace-activity > :is(#detailReadStatus, .deal-activity > .activity-side > .activity-unavailable) { grid-row: 2; padding: var(--space-2) var(--space-3); border-block-start: 1px solid var(--line-1); }
   #workspace-activity > .deal-activity > .activity-side > .activity-list,
@@ -216,14 +224,17 @@
   #workspace-activity > .deal-activity[data-open] > .activity-side > .activity-list { grid-column: 1 / 3; }
   #workspace-activity > .deal-activity > .activity-pane { grid-column: 3 / -1; padding: var(--space-2) var(--space-3) var(--space-3); border-inline-start: 1px solid var(--line-1); }
   /* Each month's heading stays at the top of the list while its rows scroll under it. */
-  #workspace-activity .activity-list h3 { position: sticky; top: 0; z-index: 1; background: var(--bg-sheet); }
+  #workspace-activity .activity-list h3 { position: sticky; top: 0; z-index: 1; padding-block-start: var(--space-3); background: var(--bg-sheet); }
   @container scroll-state(scrollable: top) {
     #workspace-activity .activity-list h3 { box-shadow: 0 1px 0 var(--line-1); }
   }
   #workspace-activity .activity-list .activity-row:last-child { border-block-end: 0; }
-  /* Rows and the imported labels share the 12px inset. */
-  #workspace-activity .activity-imported > summary { padding-inline: var(--space-3); }
-  #workspace-activity .activity-open > .v2-row-next { display: block; inline-size: 12px; text-align: center; }
+  /* Month headings, rows and the imported labels start on the page's own edge, the same edge as the filters. */
+  #workspace-activity :is(.activity-list h3, .activity-imported > summary) { padding-inline: 0 var(--space-2); }
+  #workspace-activity .activity-row[data-activity-kind="notes"] { max-inline-size: 52rem; inline-size: 100%; }
+  #workspace-activity .activity-open { padding-inline: 0; align-items: center; }
+  #workspace-activity .activity-open > .v2-row-next { display: block; inline-size: 12px; color: var(--fg-3); font-size: var(--font-size-title); font-weight: var(--font-weight-regular); line-height: 1; text-align: end; }
+  @media (hover: hover) { #workspace-activity .activity-open:hover > .v2-row-next { color: var(--fg-1); } }
   /* A hairline fold marks rows or text hidden below the pane's frame. */
   #workspace-activity :is(.activity-list, .activity-pane)::after {
     content: "";
@@ -252,25 +263,31 @@
     grid-area: 1 / 1 / 2 / 3; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain;
     scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1) var(--space-5); container-type: scroll-state;
   }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar > .chip { padding-inline: 10px; }
   /* Cancel the flex gap and cap width so the scroll range stays stable; the cap takes taps itself so a chip partly under it is never chosen by accident. */
   #workspace-activity > .deal-activity > .activity-side > .chip-bar::after {
     content: "›" / ""; position: sticky; inset-inline-end: -2px; z-index: 1; display: none; flex: none; align-self: stretch;
     place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * (var(--space-5) + 2px));
-    background-color: var(--bg-sheet); box-shadow: inset 0 0 0 99px var(--fill); color: var(--fg-3); font-size: var(--font-size-body);
+    border-inline-start: 1px solid var(--line-1); background-color: var(--bg-sheet); box-shadow: inset 0 0 0 99px var(--fill); color: var(--fg-3); font-size: var(--font-size-body);
   }
   @container scroll-state(scrollable: inline-end) {
     #workspace-activity > .deal-activity > .activity-side > .chip-bar::after { display: grid; }
   }
   #workspace-activity .chip-bar::-webkit-scrollbar { display: none; }
-  #workspace-activity .chip-bar > .chip { padding-inline: 6px; scroll-snap-align: start; }
+  #workspace-activity .chip-bar > .chip { gap: 4px; padding-inline: 5px; font-size: var(--font-size-small); scroll-snap-align: start; }
+  @media (max-width: 420px) {
+    #workspace-activity > .deal-activity > .activity-side > .chip-bar > .chip { gap: 6px; padding-inline: 14px; }
+  }
   #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 3; min-inline-size: 44px; min-block-size: 44px; justify-content: center; padding-inline: 0; }
   #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 4; }
+  #recordPanel .deal-freshness .app-refresh-icon { inline-size: 14px; block-size: 14px; }
   #workspace-activity .activity-find-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #workspace-activity > #detailReadStatus { grid-row: 3; }
   /* Month headings and row text share one inset; a short note reads in full. */
   #workspace-activity :is(.activity-list h3, .activity-open, .activity-imported > summary) { padding-inline: 0; }
   #workspace-activity .activity-open > .v2-row-next { display: block; }
   #workspace-activity .activity-title { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+  #workspace-activity [data-activity-kind="notes"] .activity-title { -webkit-line-clamp: 2; line-clamp: 2; }
   /* An opened item takes the screen; Back returns to the list where it was. */
   #workspace-activity > .deal-activity[data-open] > .activity-side > :is(.chip-bar, .activity-note, .activity-list, .activity-unavailable) { display: none; }
   .activity-close-wide { display: none; }
@@ -278,7 +295,7 @@
 }
 /* A phone tall enough docks the note box above the bottom menu; the list keeps room so its last row clears it. */
 @media (width < 1024px) and (height > 500px) {
-  #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-3) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: 1px solid var(--line-1); border-radius: var(--radius-3); background: var(--bg-sheet); }
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-3) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: 0; border-radius: var(--radius-3); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
   /* A short list still fills the screen, and the update time sits just above the docked note box. */
   #appLayout > #appSheet:has(#workspace-activity:not([hidden]) > .deal-activity:not([data-open])) {
     min-block-size: calc(100dvh - var(--layout-bottom, 0px));
@@ -295,7 +312,8 @@
   #workspace-activity > .deal-activity > .activity-side > .activity-note { max-inline-size: none; margin-block-end: var(--space-2); }
 }
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
-  #workspace-activity .deal-freshness > button { min-inline-size: 24px; inline-size: 24px; }
+  #workspace-activity .deal-freshness > button { min-inline-size: 24px; inline-size: 24px; color: var(--fg-3); }
+  #workspace-activity .deal-freshness > button:is(:hover, :focus-visible) { color: var(--fg-1); }
   #workspace-activity .deal-freshness time { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
 }
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {

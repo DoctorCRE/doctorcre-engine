@@ -1,5 +1,7 @@
-import { type FormEvent, useCallback, useId, useState } from "react";
+import { type FormEvent, type MouseEventHandler, useCallback, useId, useState } from "react";
 import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
+import { emailTopic } from "../../../../shared/plain-activity.ts";
+import { emailActivity, isEmailActivity, recentDay } from "../plain-activity.ts";
 import {
   channelLabels,
   emailLabels,
@@ -7,6 +9,7 @@ import {
   leadProfileHref,
   leadTime,
   playLabels,
+  useLeadDocFocus,
   useLeadMutation,
   useLeadRead,
   verticalLabels,
@@ -39,14 +42,13 @@ export function EnrollmentBadge({ enrollment }: { enrollment: LeadEnrolledBy | n
   );
 }
 
-type Action = "claim" | "walk_in" | "decline" | "dnc" | "convert";
-type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact">;
+type Action = "claim" | "walk_in" | "decline" | "dnc";
+type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact"> & { can_convert?: boolean };
 const actionLabels: Record<Action, string> = {
   claim: "Claim",
   walk_in: "Log Walk-In",
   decline: "Decline",
   dnc: "Mark DNC",
-  convert: "Convert to deal",
 };
 
 const dealHref = (partyId: string) => `/deals?${new URLSearchParams({ prospect: partyId, convert: "1" })}`;
@@ -87,14 +89,6 @@ async function executeLeadAction({
         promote: unclaimed && fields.has("promote"),
       });
       break;
-    case "convert": {
-      if (!candidate) return;
-      await client.claim(candidate);
-      const profile = await client.profile(candidate, new AbortController().signal);
-      if (!profile.party_id) throw new Error("The claimed lead is unavailable. Refresh before converting.");
-      location.assign(dealHref(profile.party_id));
-      break;
-    }
   }
 }
 
@@ -153,7 +147,7 @@ function LeadActionForm({
     <form className="lead-management-form lead-management-card" aria-labelledby={title} onSubmit={onSubmit}>
       <h3 id={title}>{actionLabels[action]}</h3>
       {action === "claim" && <p>Claim this prospect as your worked lead?</p>}
-      {action === "convert" && <p>Claim this prospect and open the new deal form?</p>}
+
       {action === "dnc" && <p>Place a do-not-contact hold on this lead.</p>}
       {(action === "decline" || action === "dnc") && (
         <label>
@@ -251,15 +245,11 @@ export function LeadActions({
         )}
         {!blocked && button("walk_in")}
         {surface === "categories" && unclaimed && button("decline")}
-        {surface === "profile" &&
-          !blocked &&
-          (party ? (
-            <a className="v2-btn v2-btn--secondary" href={dealHref(party)}>
-              Convert to deal
-            </a>
-          ) : (
-            unclaimed && button("convert")
-          ))}
+        {surface === "profile" && !blocked && record.can_convert && party && (
+          <a className="v2-btn v2-btn--secondary" href={dealHref(party)}>
+            Convert to deal
+          </a>
+        )}
         {surface === "profile" && !blocked && button("dnc")}
       </div>
       {action && (
@@ -281,40 +271,74 @@ export function LeadActions({
   );
 }
 
-function TimelineEntry({ entry }: { entry: LeadProfile["timeline"][number] }) {
+function TimelineEntry({
+  entry,
+  profile,
+}: {
+  entry: LeadProfile["timeline"][number];
+  profile: Pick<LeadProfile, "address" | "party_id" | "name">;
+}) {
+  const when = recentDay(entry.happened_at);
+  const properties = profile.address ? [{ name: null, address: profile.address }] : [];
+  const evidence = (original: string | null) => (
+    <details>
+      <summary>Details</summary>
+      <time dateTime={entry.happened_at}>{leadTime(entry.happened_at)}</time>
+      {original && <p>{original}</p>}
+    </details>
+  );
   switch (entry.kind) {
-    case "activity":
+    case "activity": {
+      const mail = isEmailActivity(entry.activity_kind);
+      const line = mail
+        ? emailActivity({
+            summary: entry.summary,
+            properties,
+            contacts: profile.party_id ? [{ name: profile.name, email: null, role: "lead" }] : [],
+          })
+        : entry.summary || entry.activity_kind.replaceAll("_", " ");
       return (
         <>
-          <strong>{entry.activity_kind.replaceAll("_", " ")}</strong>
-          {entry.summary && <p>{entry.summary}</p>}
+          <strong>
+            {line} {when}
+          </strong>
+          {evidence(mail ? entry.summary : null)}
         </>
       );
+    }
     case "outreach_send":
       return (
         <>
-          <strong>{entry.subject}</strong>
-          <p>Outreach · {entry.status}</p>
+          <strong>
+            {emailTopic(entry.subject, properties) || "Email"} {entry.status} {when}
+          </strong>
+          {evidence(entry.subject)}
         </>
       );
     case "walk_in":
       return (
         <>
-          <strong>Walk-in · {outcomes[entry.outcome]}</strong>
-          {entry.staff_contact_name && <p>{entry.staff_contact_name}</p>}
+          <strong>
+            {outcomes[entry.outcome]} {when}
+          </strong>
+          <p>Walk-in{entry.staff_contact_name && ` with ${entry.staff_contact_name}`}</p>
           {entry.notes && <p>{entry.notes}</p>}
           {entry.next_visit_on && (
             <p>
               Next visit <time dateTime={entry.next_visit_on}>{entry.next_visit_on}</time>
             </p>
           )}
+          {evidence(null)}
         </>
       );
     case "marketing_inquiry":
       return (
         <>
-          <strong>Marketing inquiry</strong>
-          <p>{entry.summary}</p>
+          <strong>
+            {entry.summary} {when}
+          </strong>
+          <p>Marketing inquiry</p>
+          {evidence(null)}
         </>
       );
   }
@@ -323,14 +347,15 @@ function TimelineEntry({ entry }: { entry: LeadProfile["timeline"][number] }) {
 function ProfileView({
   profile,
   client,
-  refresh,
+  onSaved,
   mode,
 }: {
   profile: Awaited<ReturnType<LeadClient["profile"]>>;
   client: LeadClient;
-  refresh: () => void;
+  onSaved: () => void;
   mode: string;
 }) {
+  useLeadDocFocus(profile);
   const location = [profile.city, profile.county && `${profile.county} County`, profile.state]
     .filter(Boolean)
     .join(" · ");
@@ -349,7 +374,7 @@ function ProfileView({
         </div>
         <h2>{profile.name}</h2>
         {profile.practice_name && profile.practice_name !== profile.name && <p>{profile.practice_name}</p>}
-        <LeadActions client={client} record={profile} surface="profile" onSaved={refresh} mode={mode} />
+        <LeadActions client={client} record={profile} surface="profile" onSaved={onSaved} mode={mode} />
       </header>
       <div className="lead-management-grid">
         <section className="lead-management-card">
@@ -466,8 +491,7 @@ function ProfileView({
           <ol className="lead-management-list">
             {timeline.map((entry) => (
               <li key={`${entry.kind}:${entry.id}`}>
-                <time dateTime={entry.happened_at}>{leadTime(entry.happened_at)} CT</time>
-                <TimelineEntry entry={entry} />
+                <TimelineEntry entry={entry} profile={profile} />
               </li>
             ))}
           </ol>
@@ -479,7 +503,17 @@ function ProfileView({
   );
 }
 
-export function LeadProfileScreen({ client, id, mode }: { client: LeadClient; id: string; mode: string }) {
+export function LeadProfileScreen({
+  client,
+  id,
+  mode,
+  onSaved,
+}: {
+  client: LeadClient;
+  id: string;
+  mode: string;
+  onSaved?: () => void;
+}) {
   const read = useCallback((signal: AbortSignal) => client.profile(id, signal), [client, id]);
   const { state, refresh } = useLeadRead(read);
   if (state.kind === "loading") return <p role="status">Loading lead profile…</p>;
@@ -492,10 +526,34 @@ export function LeadProfileScreen({ client, id, mode }: { client: LeadClient; id
         </button>
       </div>
     );
-  return <ProfileView profile={state.data} client={client} refresh={refresh} mode={mode} />;
+  return (
+    <ProfileView
+      profile={state.data}
+      client={client}
+      mode={mode}
+      onSaved={() => {
+        refresh();
+        onSaved?.();
+      }}
+    />
+  );
 }
 
-export function ProfileLink({ id, mode, children }: { id: string; mode: string; children: string }) {
+export function ProfileLink({
+  id,
+  mode,
+  children,
+  onClick,
+}: {
+  id: string;
+  mode: string;
+  children: string;
+  onClick?: MouseEventHandler<HTMLAnchorElement>;
+}) {
   const href = leadProfileHref(id);
-  return <a href={mode ? `${href}?${new URLSearchParams({ mode })}` : href}>{children}</a>;
+  return (
+    <a href={mode ? `${href}?${new URLSearchParams({ mode })}` : href} onClick={onClick}>
+      {children}
+    </a>
+  );
 }

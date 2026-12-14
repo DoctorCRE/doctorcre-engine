@@ -1,8 +1,47 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldEmailBody, splitSignature } from "../src/ui/home/email-signature.ts";
+import { emailMainPoint, foldEmailBody, splitSignature } from "../src/ui/home/email-signature.ts";
 
 const contacts = "P: (555) 010-0100 | F: 555.010.0101";
+
+test("earlier email points omit greetings, signatures and quoted headers", () => {
+  const point = (body: string, summary: string | null = null) => emailMainPoint({ sender: "Pat", summary, body });
+  assert.equal(point("Hi Lee,\nSend plans &amp; rates? Thanks!", "  "), "Pat: Send plans & rates?");
+  assert.equal(point("Old rates", "Pat approved $32.50/SF. More to come."), "Pat approved $32.50/SF.");
+  assert.equal(point("Full terms", "Parking confirmed by Pat."), "Parking confirmed by Pat.");
+  assert.equal(point("Rates increased to $35/SF. More details.", "From: Lee"), "Pat: Rates increased to $35/SF.");
+  assert.equal(point("From: Lee Example\nSent: Friday\nOld text"), "Pat: No preview");
+  assert.equal(point("Thanks,\nPat Example\npat@example.test"), "Pat: No preview");
+  const long = point(`Review ${"lease terms ".repeat(20)}`);
+  assert.ok(long.length < 100);
+  assert.match(long, /(?:lease|terms)…$/);
+});
+
+for (const sentence of [
+  "Dr. Patel signed the LOI today.",
+  "Mr. Chen wants to tour Tuesday.",
+  "Mrs. Lee approved the lease.",
+  "Ms. Park sent the plans.",
+  "Meet at St. Anne Clinic.",
+  "Example Inc. signed the renewal.",
+  "We need approx. 2,000 SF.",
+  "Compare buying vs. leasing.",
+  "Plans, photos, etc. are attached.",
+  "Send the exhibits, e.g. the site plan.",
+  "Use the larger suite, i.e. the east one.",
+  "Suite No. 12 is available.",
+  "J. Smith confirmed the tour.",
+  "Send the list.",
+])
+  test(`the earlier email bullet keeps the first sentence in "${sentence} More later."`, () => {
+    const body = `${sentence} More later.`;
+    assert.equal(emailMainPoint({ sender: "Pat", summary: null, body }), `Pat: ${sentence}`);
+  });
+
+test("a saved summary keeps the words after an uppercase title", () => {
+  const summary = "DR. Lee countered at $31/SF. More later.";
+  assert.equal(emailMainPoint({ sender: "Pat", summary, body: "Old rates" }), "Pat: DR. Lee countered at $31/SF.");
+});
 
 test("a trailing block of contact lines under a sign-off and name folds", () => {
   const body = [

@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Locator, Page, Route } from "playwright";
 import type { ClientDeal } from "../src/ui/deal-diagram.tsx";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, settles } from "./browser-harness.mjs";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
@@ -64,6 +64,40 @@ const answer =
   (route) =>
     route.fulfill({ json: { deals: list } });
 
+async function finishDirectoryPagination(page: Page) {
+  const rows = page.locator("#recordList .record-row");
+  const sentinel = page.locator("#scrollSentinel");
+  await rows.first().waitFor({ state: "attached" });
+  // Scrolling the card can page the directory. Its loading notice moves the entire pane.
+  const nextPage = () =>
+    sentinel.evaluate((node) => {
+      if (node.hasAttribute("hidden")) return null;
+      const count = document.querySelectorAll("#recordList .record-row").length;
+      node.scrollIntoView({ block: "end", behavior: "instant" });
+      return count;
+    });
+  for (let count = await nextPage(); count !== null; count = await nextPage()) {
+    await rows.nth(count).waitFor({ state: "attached" });
+  }
+  await page.locator("#listRegion").evaluate((list) => {
+    list.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
+}
+
+async function waitForClientCard(page: Page) {
+  const panel = page.locator("#recordPanel");
+  await panel.locator("#recordActivity").waitFor();
+  // The next-step read can move the deals below it as it finishes.
+  await panel.getByText("Loading step…", { exact: true }).waitFor({ state: "hidden" });
+  return panel;
+}
+
+async function reopenClientCard(page: Page) {
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await waitForClientCard(page);
+}
+
 async function openCard(
   t: TestContext,
   deals: Answer,
@@ -81,14 +115,21 @@ async function openCard(
     introductions?: Answer;
   } = {},
 ) {
-  const server = await startFixtureServer();
-  t.after(() => server.stop());
   const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({
+  let page: Page | undefined;
+  t.after(async () => {
+    try {
+      if (page && !page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
+    } finally {
+      await browser.close();
+    }
+  });
+  page = await browser.newPage({
     viewport: { width, height },
     reducedMotion: "reduce",
   });
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
   }, scheme);
@@ -129,8 +170,8 @@ async function openCard(
     );
   }
   await page.goto(`${server.url}/clients?all=true&record=${recordId}&mode=live`);
-  const panel = page.locator("#recordPanel");
-  await panel.locator("#recordActivity").waitFor();
+  await finishDirectoryPagination(page);
+  const panel = await waitForClientCard(page);
   return { page, panel };
 }
 
@@ -367,6 +408,8 @@ async function openParties(t: TestContext, engine = partyEngine(), size = {}) {
     saves: engine.save,
     introductions: engine.introduce,
   });
+  // Mounting the editor redraws the record and briefly detaches the deal controls.
+  await panel.locator("[data-party-edit]").waitFor({ state: "attached" });
   const deal = panel.locator(".client-deal").first();
   const box = (name: string) => deal.getByRole("button", { name: new RegExp(`^${name}`) });
   const shows = (name: string, tone: string) => deal.locator(`[data-tone="${tone}"]`, { hasText: name }).waitFor();
@@ -579,7 +622,7 @@ test("a refused save reads plainly and keeps the menu open", async (t) => {
   await page.screenshot({ path: `${shots}/menu-refused-1440-dark.png` });
   await page.locator("#recordClose").click();
   await panel.waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await box("Example Pelican Bank").click();
   await alert.getByText("That vendor isn't on this deal anymore.").waitFor();
 });
@@ -698,14 +741,17 @@ async function openSource(t: TestContext, engine = partyEngine()) {
 
 async function holdDealReads(t: TestContext, page: Page) {
   const release = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
+  let started = false;
   t.after(() => release.resolve());
   await page.route("**/api/engine/clients/*/deals", async (route) => {
-    started.resolve();
+    started = true;
     await release.promise;
     await route.fallback();
   });
-  return { started: started.promise, release: release.resolve };
+  return {
+    waitForRead: () => settles(() => assert.ok(started, "the client deals reread reached the route")),
+    release: release.resolve,
+  };
 }
 
 test("an introduction removed before the reread no longer shows a source", async (t) => {
@@ -714,7 +760,7 @@ test("an introduction removed before the reread no longer shows a source", async
   const held = await holdDealReads(t, page);
   await menu.getByRole("button", { name: "Joe" }).click();
   await menu.getByRole("button", { name: "Set", exact: true }).click();
-  await held.started;
+  await held.waitForRead();
   const deal = engine.list[2];
   assert.ok(deal);
   assert.ok(deal.introductions.some((row) => row.introduced_by === "joe"));
@@ -753,7 +799,7 @@ test("a lost replacement waits for a fresh read before retrying the role", async
   await submit.click();
   await form.getByText("Couldn't confirm the save", { exact: false }).waitFor();
   await form.getByRole("button", { name: "Check again" }).click();
-  await held.started;
+  await held.waitForRead();
   await form.getByText("Checking the save…", { exact: false }).waitFor();
   assert.equal(await submit.isEnabled(), false);
   held.release();
@@ -795,18 +841,14 @@ test("an earlier reread cannot hide a role after the Add vendor save lands", asy
   const { page, panel, deal, shows } = await openParties(t, engine);
   const form = await addVendor(page, deal, "Joe");
   const allowRole = Promise.withResolvers<void>();
-  const roleStarted = Promise.withResolvers<void>();
   t.after(() => allowRole.resolve());
   await page.route("**/api/engine/deals/d1/parties", async (route) => {
-    if (route.request().postDataJSON().party_id === "v9") {
-      roleStarted.resolve();
-      await allowRole.promise;
-    }
+    if (route.request().postDataJSON().party_id === "v9") await allowRole.promise;
     await route.fallback();
   });
   const releaseStale = Promise.withResolvers<void>();
   const releaseFresh = Promise.withResolvers<void>();
-  const staleCaptured = Promise.withResolvers<void>();
+  let staleCaptured = false;
   t.after(() => {
     releaseStale.resolve();
     releaseFresh.resolve();
@@ -816,13 +858,15 @@ test("an earlier reread cannot hide a role after the Add vendor save lands", asy
     if (snapshot[0]?.vendors.some((vendor) => vendor.party_id === "v9")) {
       await releaseFresh.promise;
     } else {
-      staleCaptured.resolve();
+      staleCaptured = true;
       await releaseStale.promise;
     }
     await route.fulfill({ json: { deals: snapshot } }).catch(() => {});
   });
-  await form.locator('button[type="submit"]').click();
-  await roleStarted.promise;
+  await Promise.all([
+    page.waitForRequest("**/api/engine/deals/d1/parties"),
+    form.locator('button[type="submit"]').click(),
+  ]);
   // This unrelated Set starts a reread even if Add vendor has not asked for one yet.
   const other = panel.locator(".client-deal", { hasText: "Example first office" });
   await other.getByRole("button", { name: /Example Halloran Title/ }).click();
@@ -830,7 +874,7 @@ test("an earlier reread cannot hide a role after the Add vendor save lands", asy
   await menu.getByRole("button", { name: "Set", exact: true }).click();
   await menu.getByRole("button", { name: "Dell" }).click();
   await menu.getByRole("button", { name: "Set", exact: true }).click();
-  await staleCaptured.promise;
+  await settles(() => assert.ok(staleCaptured, "the earlier deals reread captured a snapshot before the role save"));
   allowRole.resolve();
   await form.waitFor({ state: "hidden" });
   releaseStale.resolve();
@@ -849,7 +893,7 @@ test("a transport failure checks the saved role only after the partner asks", as
   await form.getByText("Couldn't confirm the save", { exact: false }).waitFor();
   assert.equal(await submit.isEnabled(), false);
   await form.getByRole("button", { name: "Check again" }).click();
-  await held.started;
+  await held.waitForRead();
   await form.getByText("Checking the save…", { exact: false }).waitFor();
   assert.equal(await submit.isEnabled(), false);
   held.release();
@@ -875,7 +919,7 @@ test("a vendor link stays locked when its client card remounts during Set", asyn
   await started.promise;
   await page.locator("#recordClose").click();
   await panel.waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await vendor.click();
   assert.equal(await menu.getByRole("button", { name: "Set", exact: true }).count(), 0);
   commit.resolve();
@@ -1015,7 +1059,7 @@ test("Check again for an unconfirmed Undo survives closing and reopening the cli
   await page.locator("#recordClose").click();
   await article.waitFor({ state: "detached" });
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await article.waitFor();
   await check.waitFor({ timeout: 3000 });
   await check.click();
@@ -1044,7 +1088,7 @@ test("a checked Undo never becomes available after a later removal elsewhere", a
   assert.ok(changed);
   changed.vendors = changed.vendors.filter((row) => row.party_id !== titleVendor);
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await article.waitFor();
   assert.equal(await vendor.count(), 0);
   assert.equal(await notice.getByRole("button", { name: "Undo", exact: true }).count(), 0);
@@ -1066,7 +1110,7 @@ test("a persisted Add refusal describes the source on the latest read", async (t
   assert.ok(source);
   source.introduced_by = "joe";
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await panel.getByRole("button", { name: /^Example Harbor Bank/ }).click();
   const menu = page.getByRole("dialog", { name: /Example Harbor Bank on/ });
   await menu.getByText(/Introduced .* by Joe/).waitFor();
@@ -1100,13 +1144,13 @@ test("a fresh read clears the Set conflict once the other source is removed", as
   await menu.getByRole("button", { name: "Set", exact: true }).click();
   const refusal = page.getByText(/A source is already recorded/);
   await refusal.waitFor();
-  await held.started;
+  await held.waitForRead();
   await page.locator("#recordClose").click();
   await article.waitFor({ state: "detached" });
   deal.introductions = [];
   held.release();
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await vendor.click();
   await menu.getByText("Brought in by: not recorded", { exact: true }).waitFor();
   await menu.getByRole("button", { name: "Set", exact: true }).waitFor();
@@ -1134,7 +1178,7 @@ test("a refused Not recorded Add is visible on the reopened deal without reopeni
   release.resolve();
   await refused;
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await deal.waitFor();
   const notice = deal.getByRole("alert").filter({ hasText: /The database turned this down/ });
   await notice.waitFor({ timeout: 3000 });

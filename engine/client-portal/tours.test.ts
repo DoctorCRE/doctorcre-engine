@@ -103,3 +103,84 @@ test("TR-4 and TR-5 pin a whole-tour answer, show it to co-contacts, and reject 
 	assert.equal(current.tours[0]?.id, updated.tour_revision_id);
 	assert.deepEqual(current.tours[0]?.responses, []);
 });
+
+test("one respondent accepts while another declines the scheduled time, and only the edited invitation needs reconfirmation", async (t) => {
+	const f = await laneCFixture(t);
+	const page = `/deals/${f.deal}/tours`;
+	await f.db.query("begin; set local engine.job = 'old_system'");
+	await f.db.query(
+		"insert into tour_stop (tour_plan_id, property_id, position, planned_start_time) values ($1, $2, 2, '11:00')",
+		[f.plan, f.property],
+	);
+	await f.db.query("commit");
+	const publish = () =>
+		f.partner(
+			`tours/${f.plan}/publish`,
+			post({ time_zone: "America/Chicago" }),
+		);
+	const first = await (await publish()).json<Published>();
+	const answer = (response: string, who?: "other") =>
+		f.client(
+			`${page}/${f.plan}/response`,
+			post({
+				tour_revision_id: first.tour_revision_id,
+				response,
+			}),
+			who,
+		);
+	assert.equal((await answer("confirmed")).status, 200);
+	assert.equal((await answer("needs_reschedule", "other")).status, 200);
+	const original = await (await f.client(page)).json<Listing>();
+	assert.deepEqual(original.tours[0]?.responses, [
+		{
+			tour_revision_id: first.tour_revision_id,
+			author: "Example client",
+			mine: true,
+			response: "confirmed",
+			note: null,
+			stop_notes: {},
+		},
+		{
+			tour_revision_id: first.tour_revision_id,
+			author: "Example co-contact",
+			mine: false,
+			response: "needs_reschedule",
+			note: null,
+			stop_notes: {},
+		},
+	]);
+	await f.db.query("begin; set local engine.job = 'old_system'");
+	await f.db.query(
+		"update tour_stop set planned_start_time = '11:30' where tour_plan_id = $1 and position = 2",
+		[f.plan],
+	);
+	await f.db.query("commit");
+	assert.equal((await publish()).status, 201);
+	const partner = await (await f.partner("tours/list")).json<{
+		tours: { client_responses: unknown[] }[];
+	}>();
+	assert.deepEqual(
+		partner.tours[0]?.client_responses.map((item) => item),
+		[
+			{
+				name: "Example client",
+				response: "confirmed",
+				note: null,
+				stops: [
+					{ position: 1, status: "confirmed" },
+					{ position: 2, status: "needs_reconfirmation" },
+				],
+			},
+			{
+				name: "Example co-contact",
+				response: "needs_reschedule",
+				note: null,
+				stops: [
+					{ position: 1, status: "needs_reschedule" },
+					{ position: 2, status: "needs_reconfirmation" },
+				],
+			},
+		],
+	);
+	assert.equal((await answer("confirmed")).status, 409);
+});

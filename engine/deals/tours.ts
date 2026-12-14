@@ -10,6 +10,7 @@ import type {
 	TourCancellationReceipt,
 	TourCompletionReceipt,
 	TourPlanDetail,
+	TourPlanningOptions,
 	TourPlanSnapshot,
 	TourStop,
 	TourStopList,
@@ -24,8 +25,10 @@ import {
 } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
+import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
+import { stampNextSave } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import {
 	type Check,
@@ -39,6 +42,10 @@ import {
 	optional,
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { tourDebrief } from "./tour-debrief.ts";
+import { planningFor, planTour } from "./tour-plan.ts";
+import { planningOptions } from "./tour-plan-input.ts";
+import { planningStops } from "./tour-plan-query.ts";
 
 const existingProperty = { property_id: isUuid };
 const newProperty = { address: isStoredText, name: clearable(isStoredText) };
@@ -202,12 +209,39 @@ async function readPlan(
 	db: Db,
 	deal: string,
 	tour: string,
+	options: TourPlanningOptions,
 ): Promise<TourPlanDetail | Refusal> {
-	return (
-		(await planSnapshot(db, deal, tour)
-			.select(["deal_id", "completed_activity_id", "cancelled_at"])
-			.executeTakeFirst()) ?? new Refusal(404, "not_found")
-	);
+	const saved = await planOnDeal(db, deal, tour)
+		.select([
+			"id",
+			"revision",
+			"planned_on",
+			"planned_start_time",
+			"notes",
+			"deal_id",
+			"completed_activity_id",
+			"cancelled_at",
+		])
+		.select((eb) =>
+			jsonArrayFrom(
+				planningStops(db).where("s.tour_plan_id", "=", eb.ref("tour_plan.id")),
+			).as("stops"),
+		)
+		.executeTakeFirst();
+	if (!saved) return new Refusal(404, "not_found");
+	return {
+		...saved,
+		stops: saved.stops.map(
+			({ property_id, position, address, name, planned_start_time }) => ({
+				property_id,
+				position,
+				address,
+				name,
+				planned_start_time,
+			}),
+		),
+		planning: planTour(planningFor(saved, options)),
+	};
 }
 
 export async function savePlan(
@@ -360,14 +394,28 @@ async function copyStops(
 	deal: string,
 	tour: string,
 ): Promise<TourStopList | Refusal> {
-	const plan = await readPlan(db, deal, tour);
-	if (plan instanceof Refusal) return plan;
+	const plan = await planSnapshot(db, deal, tour).executeTakeFirst();
+	if (!plan) return new Refusal(404, "not_found");
 	const date = stopListDate.format(new Date(plan.planned_on));
 	const stops = plan.stops.map(
 		({ position, name, address }) =>
 			`${position}. ${name ? `${name}, ` : ""}${address}`,
 	);
 	return { text: [date, "", ...stops].join("\n") };
+}
+
+function parsePlanningOptions(
+	raw: string | null,
+): TourPlanningOptions | Refusal {
+	try {
+		const input = planningOptions.safeParse(
+			raw === null ? {} : JSON.parse(raw),
+		);
+		if (input.success) return input.data;
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+	}
+	return new Refusal(400, "invalid_field_value", { fields: ["planning"] });
 }
 
 const toursPath = "/deals/:deal/tours";
@@ -386,10 +434,41 @@ export const dealTours = new Hono<DatabaseEnv & NextSaveEnv>()
 		const { deal, tour } = c.req.param();
 		if (!isUuid(deal) || !isUuid(tour))
 			return refuse(c, new Refusal(404, "not_found"));
-		const refused = checkFields(new URL(c.req.url).searchParams, []);
-		return refused
-			? refuse(c, refused)
-			: answerNextRead(c, "read-deal-tour", (db) => readPlan(db, deal, tour));
+		const params = new URL(c.req.url).searchParams;
+		const refused = checkFields(params, ["planning"]);
+		if (refused) return refuse(c, refused);
+		const options = parsePlanningOptions(params.get("planning"));
+		return options instanceof Refusal
+			? refuse(c, options)
+			: answerNextRead(c, "read-deal-tour", (db) =>
+					readPlan(db, deal, tour, options),
+				);
+	})
+	.get(`${tourPath}/debrief`, async (c): Promise<Response> => {
+		const { deal, tour } = c.req.param();
+		if (!isUuid(deal) || !isUuid(tour))
+			return refuse(c, new Refusal(404, "not_found"));
+		const params = new URL(c.req.url).searchParams;
+		const refused = checkFields(params, ["drop"]);
+		if (refused) return refuse(c, refused);
+		const drops = params.getAll("drop").map((id) => id.toLowerCase());
+		if (!drops.every(isUuid))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["drop"] }),
+			);
+		// Only the engine role can read portal responses. Use its read-only transaction.
+		const writer = c.env.DATABASE_WRITER;
+		if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+		const result = await nextTransaction(
+			writer.connectionString,
+			"job",
+			async (db) => {
+				await stampNextSave(db, c.get("stamp"));
+				return tourDebrief(db, deal, tour, drops);
+			},
+		);
+		return result instanceof Refusal ? refuse(c, result) : c.json(result);
 	})
 	.get(`${tourPath}/stop-list`, async (c): Promise<Response> => {
 		const { deal, tour } = c.req.param();

@@ -2,6 +2,12 @@ import { posix } from "node:path";
 import { sql, type Transaction } from "kysely";
 import type { SaxesTagNS } from "saxes";
 import { z } from "zod";
+import {
+	type Assumptions,
+	compareOptions,
+	comparisonCellValues,
+	type FiledTerms,
+} from "../shared/option-comparison.ts";
 import { docFileBytes } from "./doc-file-binding.ts";
 import type { DocSkillBindings, SkillArtifact } from "./doc-skill-results.ts";
 import {
@@ -435,7 +441,7 @@ function populateWordPart(xml: string, population: WordPopulation) {
 	return { edits, heading };
 }
 
-async function populateWordDocument(
+async function prepareWordDocument(
 	bytes: Buffer,
 	fill: WordPopulation["fill"],
 	clauses: ReadonlyMap<string, string>,
@@ -495,9 +501,59 @@ async function populateWordDocument(
 				: entry,
 		);
 	}
+	return { output, unfilled };
+}
+
+async function populateWordDocument(
+	...args: Parameters<typeof prepareWordDocument>
+) {
+	const { output, unfilled } = await prepareWordDocument(...args);
 	const populated = packOpenXml(output);
 	if (!(await isCompleteWordDocument(populated))) invalidWord();
 	return { bytes: populated, unfilled_slots: unfilled };
+}
+
+export async function preparePackageWord(
+	bytes: Buffer,
+	values: ReadonlyMap<string, string>,
+	clauses: ReadonlyMap<string, string>,
+	section: string | undefined,
+) {
+	const { output } = await prepareWordDocument(
+		bytes,
+		(_label, source) => values.get(source),
+		clauses,
+		section,
+	);
+	const missing = new Map<string, "missing_slot" | "missing_clause">();
+	for (const [name, entry] of output) {
+		if (!wordParts.test(name)) continue;
+		let text = "";
+		scanOpenXml(
+			xmlText(Buffer.isBuffer(entry) ? entry : await openXmlPart(entry)),
+			{
+				text(value) {
+					text += value;
+				},
+				close(tag) {
+					if (!isWord(tag) || tag.local !== "p") return;
+					for (const match of text.matchAll(marker)) {
+						const label = match[2]?.split("=", 1)[0]?.trim();
+						if (label)
+							missing.set(
+								label,
+								match[1] === "CLAUSE" ? "missing_clause" : "missing_slot",
+							);
+					}
+					text = "";
+				},
+			},
+		);
+	}
+	return {
+		blockers: [...missing].map(([label, code]) => ({ code, label })),
+		render: () => packOpenXml(output),
+	};
 }
 
 const templateKey = z.string().regex(/^[a-z][a-z0-9_]*$/);
@@ -529,7 +585,62 @@ export const documentTemplateArtifact = z.strictObject({
 	...documentMetadata,
 	unfilled_slots: z.array(z.strictObject({ label: z.string() })),
 });
+const amount = z.number().finite().min(0).nullable();
+const filedTerms: z.ZodType<FiledTerms> = z.strictObject({
+	rentableSf: amount,
+	rentBasis: z.enum(["nnn", "gross"]).nullable(),
+	baseRentPerSfYr: amount,
+	nnnPerSfYr: amount,
+	escalationPct: amount,
+	freeRentMonths: amount,
+	tiPerSf: amount,
+	termMonths: z.number().int().min(1).max(1200).nullable(),
+	occupancyStart: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable(),
+	purchasePrice: amount,
+});
+const assumptions: z.ZodType<Assumptions> = z.strictObject({
+	approved: z.boolean(),
+	relocationCost: amount,
+	financing: z
+		.discriminatedUnion("kind", [
+			z.strictObject({ kind: z.literal("cash") }),
+			z.strictObject({
+				kind: z.literal("loan"),
+				ltvPct: amount,
+				ratePct: amount,
+				amortMonths: z.number().int().min(1).max(1200).nullable(),
+			}),
+		])
+		.nullable(),
+	closingCostPct: amount,
+	ownerOpexPerSfYr: amount,
+	exitAppreciationPctYr: z.number().finite().nullable(),
+	sellingCostPct: amount,
+});
+const comparisonInput = z.strictObject({
+	horizon_months: z.number().int().min(1).max(600),
+	options: z
+		.array(
+			z.strictObject({
+				id: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+				label: storedText,
+				kind: z.enum(["purchase", "lease", "renewal"]),
+				relocates: z.boolean(),
+				filed: filedTerms,
+				assumptions,
+			}),
+		)
+		.min(1)
+		.max(6)
+		.refine(
+			(options) => new Set(options.map(({ id }) => id)).size === options.length,
+		),
+});
 export const fileTemplateInput = z.strictObject({
+	comparison: comparisonInput.optional(),
 	template_key: templateKey,
 	deal_id: uuid,
 	values: z
@@ -610,24 +721,37 @@ async function readTemplateFacts(
 
 const maxTemplateClauses = 50;
 
-async function readTemplateClauses(
+export async function readTemplateClauseSources(
 	db: Transaction<DB>,
 	dealId: string,
 	templateConcepts: string[],
 	explicit: string[],
 	todoKey: string | null,
+	packageConcepts?: string[],
 ) {
-	const { rows } = await sql<{ concept: string; notes: string }>`
+	const { rows } = await sql<{
+		concept: string;
+		text: string;
+		item_id: string;
+		version: number;
+		title: string;
+	}>`
 		with concepts as (
-			select concept from deal_active_concepts(${dealId}::uuid)
+			${
+				packageConcepts === undefined
+					? sql`select concept from deal_active_concepts(${dealId}::uuid)`
+					: sql`select unnest(${packageConcepts}::text[]) as concept`
+			}
 			union select unnest(${templateConcepts}::text[])
 		)
-		select distinct on (l.concept) l.concept, r.notes
+		select distinct on (l.concept) l.concept, r.notes as text, r.item_id, r.version, r.title
 		from knowledge_concept_link l
 		join knowledge_concept c on c.slug = l.concept and c.kind = 'clause'
 		join knowledge_item i on i.id = l.knowledge_item_id and i.kind in ('company_rule', 'playbook')
 		cross join lateral live_knowledge_revision(i.id) r
-		where r.notes is not null and (l.concept = any(${explicit}::text[]) or exists (
+		where r.notes is not null
+			and (${packageConcepts === undefined} or (i.private_to_user_id is null and btrim(r.notes) <> ''))
+			and (l.concept = any(${explicit}::text[]) or exists (
 			select from knowledge_concept_link gate
 			where gate.knowledge_item_id = i.id and gate.concept in (select concept from concepts)
 			and (('document_draft' = any(r.gate_on)) or
@@ -653,7 +777,15 @@ async function readTemplateClauses(
 	`.execute(db);
 	if (rows.length > maxTemplateClauses)
 		throw new Error(`Use at most ${maxTemplateClauses} template clauses`);
-	const clauses = new Map(rows.map(({ concept, notes }) => [concept, notes]));
+	return rows;
+}
+
+async function readTemplateClauses(
+	...args: Parameters<typeof readTemplateClauseSources>
+) {
+	const rows = await readTemplateClauseSources(...args);
+	const clauses = new Map(rows.map(({ concept, text }) => [concept, text]));
+	const [, , , explicit] = args;
 	if (explicit.some((slug) => !clauses.has(slug)))
 		throw new Error("A required or requested template clause is unavailable");
 	return clauses;
@@ -774,7 +906,16 @@ export async function draftFromFileTemplate(
 		docFileBytes(bytes).sha256 !== template.sha256
 	)
 		return { status: 409 as const, error: "target_changed" as const };
-	const values = input.values ?? {};
+	const values = {
+		...(input.comparison &&
+			comparisonCellValues(
+				compareOptions(
+					input.comparison.options,
+					input.comparison.horizon_months,
+				),
+			)),
+		...input.values,
+	};
 	const fill = (label: string, source: string): TemplateValue | undefined => {
 		if (Object.hasOwn(values, label)) return values[label];
 		if (Object.hasOwn(values, source)) return values[source];
