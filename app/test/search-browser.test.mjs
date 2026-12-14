@@ -1086,8 +1086,13 @@ test('Search reading pane frames facts and linked deals, contextualizes Ask Doc,
     const input = document.querySelector('#searchPane form input');
     const ask = document.querySelector('#searchPane form a');
     const open = document.querySelector('#searchPane .v2-pane-band a');
+    const eyebrowInBand = Boolean(document.querySelector('#searchPane .v2-pane-band > .v2-pane-eyebrow'));
     const note = document.getElementById('savedViewNote').getBoundingClientRect();
     const saveInput = document.getElementById('saveViewName').getBoundingClientRect();
+    const saveBtn = document.getElementById('saveViewButton').getBoundingClientRect();
+    const askRect = ask.getBoundingClientRect();
+    const queryBorder = getComputedStyle(document.getElementById('searchQuery')).borderTopColor;
+    const saveBorder = getComputedStyle(document.getElementById('saveViewName')).borderTopColor;
     const warmShadow = getComputedStyle(row).boxShadow;
     document.documentElement.dataset.colorAssist = 'on';
     const assistShadow = getComputedStyle(row).boxShadow;
@@ -1102,7 +1107,10 @@ test('Search reading pane frames facts and linked deals, contextualizes Ask Doc,
       placeholder: input.placeholder,
       askHasIcon: Boolean(ask.querySelector('.v2-icon')),
       openHasIcon: Boolean(open.querySelector('.v2-icon')),
+      eyebrowInBand,
       saveRightAligned: saveInput.left > note.right + 200,
+      rightEdgeDelta: Math.abs(askRect.right - saveBtn.right),
+      restBorderMatches: queryBorder === saveBorder,
     };
   });
   assert.notEqual(dealStyle.rowBg, 'rgba(0, 0, 0, 0)');
@@ -1115,7 +1123,18 @@ test('Search reading pane frames facts and linked deals, contextualizes Ask Doc,
   assert.equal(dealStyle.placeholder, 'Ask about this deal');
   assert.equal(dealStyle.askHasIcon, true);
   assert.equal(dealStyle.openHasIcon, true);
+  assert.equal(dealStyle.eyebrowInBand, true);
   assert.equal(dealStyle.saveRightAligned, true);
+  assert.ok(dealStyle.rightEdgeDelta <= 1, `Ask Doc and Save this view share one right edge (${dealStyle.rightEdgeDelta}px)`);
+  assert.equal(dealStyle.restBorderMatches, true);
+
+  const chip = page.locator('#searchChips [data-chip]').first();
+  await chip.hover();
+  assert.equal(
+    await chip.evaluate(node => getComputedStyle(node).boxShadow),
+    'none',
+    'hovering an unchosen type chip while All is active never draws the selected ring',
+  );
 
   await page.locator('[data-group="clients"] .search-row h3 a').first().click();
   const dealCard = await pane.locator('.search-pane-deals a').first().evaluate(link => ({

@@ -10,14 +10,13 @@
 .app-layout-main:has(> .search-page) { padding: 0; }
 
 /* The band: field and Search, the record-type pills, the count at the trailing edge. */
-.search-toolbar { display: flex; align-items: center; gap: var(--space-2); min-block-size: 40px; min-inline-size: 0; padding: 2px var(--space-4) 2px var(--space-5); border-block-end: 1px solid var(--line-1); }
+.search-toolbar { box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2); min-block-size: 49px; min-inline-size: 0; padding: var(--space-2) var(--space-5); border-block-end: 1px solid var(--line-1); }
 .search-toolbar > * { min-inline-size: 0; }
 /* The box gives up width before the pills do, so on a computer every pill sits whole beside it. */
 #searchForm { display: flex; flex: 0 1000 26rem; gap: var(--space-1); min-inline-size: 12rem; }
 #searchQuery { flex: 1; min-inline-size: 0; padding-inline: var(--space-3); }
-/* At rest the search box is a quiet hairline; hover and focus bring back its full edge. */
-#searchQuery:not(:hover, :focus-visible) { border-color: var(--line-2); }
 #searchQuery::-webkit-search-cancel-button { cursor: pointer; }
+.search-page .v2-btn--secondary { border: 1px solid var(--line-2); }
 #searchCount { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #searchCount::before { content: ""; inline-size: 1px; block-size: 16px; background-color: var(--line-2); }
 #searchCount:empty { display: none; }
@@ -57,10 +56,13 @@
 :is(#searchChips, #recentSearches, #savedViewList) .chip:hover:not(:active) { background-color: var(--hover); color: var(--fg-1); }
 :is(#searchChips, #recentSearches, #savedViewList) .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 #searchChips .chip::after { content: attr(data-count) / ""; color: var(--fg-3); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+#searchChips .chip:is([aria-pressed="true"], :hover, :active, :focus-visible)::after { color: var(--fg-2); }
 #searchChips .chip[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 #searchChips .chip[aria-pressed="false"] { color: var(--fg-3); }
 /* Every type on means no filter yet: All carries the ring and the type pills rest quiet until one is chosen. */
-#searchChips:not(:has([data-chip][aria-pressed="false"])) [data-chip]:not(:hover, :active, :focus-visible) { background-color: transparent; box-shadow: none; }
+#searchChips:not(:has([data-chip][aria-pressed="false"])) [data-chip] { box-shadow: none; }
+#searchChips:not(:has([data-chip][aria-pressed="false"])) [data-chip]:not(:hover, :active, :focus-visible) { background-color: transparent; }
+#searchChips:not(:has([data-chip][aria-pressed="false"])) [data-chip]:not(:hover, :active, :focus-visible)::after { color: var(--fg-3); }
 #searchChips:not(:has([data-chip][aria-pressed="false"])) [data-chip]:not([data-count="0"], :hover, :active, :focus-visible) { color: var(--fg-2); }
 #searchChips .chip[data-count="0"]:not(:hover, :active, :focus-visible) { color: var(--fg-3); }
 #searchChips .chip[aria-pressed="true"]:hover:not(:active) { background-color: var(--hover); color: var(--fg-1); }
@@ -147,11 +149,13 @@
 
 /* Ask Doc stays below the scrolling facts and linked deals. */
 .search-pane .v2-pane-band { gap: var(--space-1); padding-inline: var(--space-5) var(--space-3); }
+.search-pane .v2-pane-band > .v2-pane-eyebrow { margin-block: 0; margin-inline: 0 auto; color: var(--fg-2); font-weight: var(--font-weight-medium); }
 .search-pane.v2-sheet .v2-pane-band { gap: var(--space-2); padding-inline: var(--space-4); }
 .search-pane .v2-pane-actions { flex-wrap: nowrap; }
-.search-pane .v2-pane-actions .v2-btn--secondary { gap: var(--space-1); border: 1px solid var(--line-2); }
+.search-pane .v2-pane-actions .v2-btn--secondary { gap: var(--space-1); }
 .search-pane .v2-field { flex: 1; }
 .search-pane .v2-pane-body { overflow-wrap: anywhere; }
+.search-pane .v2-pane-title { margin-block-start: 0; }
 @keyframes search-pane-enter {
   from { opacity: 0.7; transform: translateY(4px); }
 }
@@ -164,7 +168,7 @@
 .search-pane .v2-pane-facts {
   grid-template-columns: minmax(80px, auto) minmax(0, 1fr);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--card-edge);
   border-radius: var(--radius-3);
   background-color: var(--bg-raised);
 }
@@ -178,20 +182,21 @@
   gap: var(--space-2);
   min-block-size: max(36px, var(--touch));
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--card-edge);
   border-radius: var(--radius-2);
   background-color: var(--bg-raised);
   color: var(--fg-1);
   text-decoration: none;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
+:root[data-theme="light"] .search-pane :is(.v2-pane-facts, .search-pane-deals a) { background-color: var(--bg-app); }
 .search-pane-deals a:hover { background-color: var(--card-hover); border-color: var(--line-2); }
 .search-pane-deals a:active { background-color: var(--card-pressed); }
 .search-pane-deals a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .search-pane-deals a > .v2-icon { flex: none; color: var(--fg-3); }
 
 /* Saved views along the foot: what is saved, then a name and Save; Reset clears them. */
-.search-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2) var(--space-4) var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }
+.search-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }
 #savedViewNote { margin: 0; color: var(--fg-3); white-space: nowrap; }
 #savedViewList { flex: 1 1 8rem; }
 #savedViewList:empty { display: none; }
@@ -216,7 +221,6 @@
   .search-group-title { min-block-size: 28px; }
   /* Results keep a reading measure on a wide screen rather than stretching a short name across the sheet. */
   .search-results > section { max-inline-size: 56rem; }
-  .search-views { padding-block: var(--space-1); }
   #saveViewName { margin-inline-start: auto; }
   .search-row { min-block-size: 48px; padding-block: 6px; }
   .search-row:not(:has(.search-meta, .search-deal-links)) { min-block-size: max(38px, var(--touch)); }
@@ -244,6 +248,7 @@
   .search-results { overflow: visible; padding-inline: var(--space-1); }
   .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
   .search-row { min-block-size: 56px; }
+  .search-row:not(:has(.search-meta, .search-deal-links)) { min-block-size: 44px; }
   /* A phone wraps a long name or deal rather than cutting it. */
   .search-row :is(h3, .search-deal-links li) { white-space: normal; overflow-wrap: anywhere; }
   .search-deal-links { flex-direction: column; }

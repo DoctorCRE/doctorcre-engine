@@ -484,7 +484,15 @@ function searchContrast(browser: Browser) {
       `${node.id === "searchQuery" ? "search field" : "view name field"} placeholder`,
       ratio(channels(getComputedStyle(node, "::placeholder").color), backdrop(node)),
     ]);
-    text.push(...placeholders.filter(([, value]) => value < 4.5).map(([name, value]) => `${name} ${value.toFixed(2)}`));
+    const chipCounts = shown('#searchChips .chip[aria-pressed="true"]').map((node): [string, number] => [
+      `scope count ${node.textContent?.trim() ?? ""}`,
+      ratio(channels(getComputedStyle(node, "::after").color), backdrop(node)),
+    ]);
+    text.push(
+      ...[...placeholders, ...chipCounts]
+        .filter(([, value]) => value < 4.5)
+        .map(([name, value]) => `${name} ${value.toFixed(2)}`),
+    );
     // An edge against the surface behind the control, and against the control's own fill when that differs.
     const edge = (node: Element, color: string) =>
       Math.min(ratio(channels(color), backdrop(node.parentElement)), ratio(channels(color), backdrop(node)));

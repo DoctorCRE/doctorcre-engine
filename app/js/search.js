@@ -169,7 +169,6 @@ function paneParts(found, entering = false) {
   const facts = paneFacts(row, group);
   const isDeal = DEAL_GROUPS.includes(group.id);
   const body = [
-    el("p", { class: "v2-pane-eyebrow" }, KIND_LABELS[group.id] ?? ""),
     el("h2", { class: "v2-pane-title", id: "searchPaneTitle", tabindex: "-1" }, name),
     facts.length
       ? el("dl", { class: "v2-pane-facts" },
@@ -196,7 +195,8 @@ function paneParts(found, entering = false) {
       : "",
   ];
   return [
-    el("header", { class: "v2-pane-band v2-pane-band--controls" },
+    el("header", { class: "v2-pane-band" },
+      el("p", { class: "v2-pane-eyebrow" }, KIND_LABELS[group.id] ?? ""),
       row.link ? el("a", { class: "v2-btn v2-btn--primary", href: row.link, "aria-keyshortcuts": "Enter" }, "Open", icon("arrow-up-right")) : "",
       el("button", { class: "v2-btn v2-btn--quiet", type: "button", "data-pane-close": "" }, "Close"),
     ),
