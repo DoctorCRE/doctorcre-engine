@@ -13,7 +13,7 @@
 /* Sections part by whitespace, not rules. */
 .record-panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .record-section h4 { margin: 0 0 var(--space-1); color: var(--fg-muted); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
-.record-section ul:not([class]) { margin: 0; padding-inline-start: var(--space-4); font-size: var(--font-size-body); line-height: var(--line-height-body); }
+.record-section ul:not([class]):not(.deal-diagram ul) { margin: 0; padding-inline-start: var(--space-4); font-size: var(--font-size-body); line-height: var(--line-height-body); }
 .record-panel-body .activity-note .btn { min-height: var(--touch); }
 .record-panel-body :is(.note-summary, .entry-detail, .client-deals) { font-size: var(--font-size-body); }
 .record-panel-body :is([data-retry='activity'], .client-deals-retry) { min-height: 28px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--fg); font: inherit; text-decoration: underline; cursor: pointer; }
@@ -160,8 +160,8 @@ dialog.party-editor::backdrop { background: var(--scrim); }
 .deal-diagram .deal-diagram-junction { --mid: 11px; }
 .deal-diagram .deal-diagram-restack { --mid: calc(var(--touch) / 2); }
 .deal-diagram-junction > span { display: flex; align-items: center; min-height: 22px; color: var(--fg-quiet); font-weight: var(--font-weight-strong); }
-.deal-diagram-box { display: flex; align-items: center; gap: var(--space-2); box-sizing: border-box; min-height: var(--box); padding: var(--space-1) var(--space-3); border-radius: var(--radius-3); background: var(--surface-2); }
-.deal-diagram-box[data-tone="client"] { background: var(--surface-3); }
+.deal-diagram-box { display: flex; align-items: center; gap: var(--space-2); box-sizing: border-box; min-height: var(--box); padding: var(--space-1) var(--space-3); border-radius: var(--radius-3); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.deal-diagram-box[data-tone="client"] { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
 .deal-diagram-box[data-tone="client"] b { font-weight: var(--font-weight-strong); }
 .deal-diagram-box:is([data-tone="chosen"], [data-tone="onDeal"]) { --mark: var(--status-ok-ink); background: color-mix(in srgb, var(--status-ok-ink) 11%, var(--surface-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-ok-ink) 45%, transparent); }
 .deal-diagram-box[data-tone="introduced"] { --mark: var(--fg-quiet); background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--hairline); }
@@ -265,7 +265,7 @@ dialog.party-editor::backdrop { background: var(--scrim); }
 .vendor-diagram-middle > ul { margin-top: calc(var(--space-2) - 28px); }
 .vendor-diagram-partner { position: relative; }
 .vendor-diagram-partner::after { content: ""; position: absolute; top: 100%; left: 50%; height: 28px; border-left: 1.5px solid var(--line); }
-@media (max-width: 767px) { .client-deal-open { display: none; } .client-deal-head a { line-height: var(--touch); } }
+@media (max-width: 767px) { .client-deal-open { display: none; } .client-deal-head a { display: inline-flex; align-items: center; min-block-size: var(--touch); line-height: var(--line-height-body); } }
 .rel-button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); color: var(--rel); font: inherit; font-size: var(--font-size-body); cursor: pointer; anchor-name: --rel-button; }
 .rel-button:hover:not(:disabled) { background: var(--surface-3); }
 .rel-button:disabled { cursor: progress; }

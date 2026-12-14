@@ -1179,6 +1179,7 @@ function renderList() {
   dom.anniversaries.hidden = !anniversaries;
   dom.vendorTiles.hidden = !tiles;
   if (renewals) {
+    renderScope();
     dom.summary.textContent = "";
     dom.observedAt.textContent = "";
     renderNotices([]);
@@ -1187,6 +1188,7 @@ function renderList() {
   unmountRenewals?.();
   unmountRenewals = null;
   if (anniversaries) {
+    renderScope();
     dom.summary.textContent = "";
     renderNotices([]);
     return void mountAnniversaries();
