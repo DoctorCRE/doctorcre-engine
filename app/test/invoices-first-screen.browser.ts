@@ -465,12 +465,20 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   assert.ok(layout.firstRow.top <= 412, `first row starts at ${layout.firstRow.top}px`);
   await page.locator('#invoiceTabs [data-status="unpaid"]').click();
   const clearBox = await page.getByRole("button", { name: "Clear", exact: true }).boundingBox();
+  const [ownerFiltered, countFiltered] = await Promise.all([
+    page.locator("#invoiceOwner").boundingBox(),
+    page.locator("#invoiceCount").boundingBox(),
+  ]);
   assert.ok(
     clearBox &&
       clearBox.width >= 44 &&
       clearBox.height >= 44 &&
-      Math.abs(clearBox.y + clearBox.height / 2 - (owner.y + owner.height / 2)) <= 2,
-    `Clear shares the owner line: ${JSON.stringify(clearBox)}`,
+      Math.abs(clearBox.y + clearBox.height / 2 - (filter.y + filter.height / 2)) <= 2,
+    `Clear shares the search/Filter line: ${JSON.stringify(clearBox)}`,
+  );
+  assert.ok(
+    ownerFiltered && countFiltered && ownerFiltered.x + ownerFiltered.width + 8 <= countFiltered.x,
+    `Owner controls and count stay cleanly separated: ${JSON.stringify({ ownerFiltered, countFiltered })}`,
   );
   assert.equal((await measure(page)).firstRow.top, layout.firstRow.top, "a status filter leaves the ledger in place");
   await page.getByRole("button", { name: "Clear", exact: true }).click();

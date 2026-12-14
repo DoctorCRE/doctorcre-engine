@@ -451,7 +451,7 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   /* Its icon lines up with Home's 44px refresh box; the label then starts at the same x. */
   .invoices-page #appStatusLine #appSyncRefresh:not([hidden]) { min-block-size: 44px; padding-inline-start: 10px; }
   .invoices-page #appToolsSlot { flex-basis: 100%; max-block-size: none; }
-  /* Owner and count on the first line; full-width search and Filter on the second. */
+  /* Owner and count on the first line; search, Filter, and Clear on the second so filtering never crowds owners or shifts the ledger. */
   .invoices-page #appToolsSlot > .invoice-controls {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -459,13 +459,13 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
     gap: var(--space-2);
     padding-block: 0;
   }
-  /* Clear joins the owner line beside the count, so a filter never pushes the ledger down. */
-  #invoiceOwner { grid-row: 1; grid-column: 1; justify-self: start; flex-wrap: nowrap; }
-  #invoiceCount { grid-row: 1; grid-column: 2 / -1; justify-self: end; margin-inline-end: 0; }
-  .invoices-page .invoice-controls:has(> #clearInvoiceFilters:not([hidden])) > #invoiceCount { grid-column: 2; }
-  #clearInvoiceFilters { grid-row: 1; grid-column: 3; }
+  #invoiceOwner { grid-row: 1; grid-column: 1 / 3; justify-self: start; flex-wrap: nowrap; }
+  #invoiceCount { grid-row: 1; grid-column: 3; justify-self: end; margin-inline-end: 0; }
   .invoice-search { grid-row: 2; grid-column: 1 / 3; }
   #invoiceFilter { grid-row: 2; grid-column: 3; }
+  .invoices-page .invoice-controls:has(> #clearInvoiceFilters:not([hidden])) > .invoice-search { grid-column: 1; }
+  .invoices-page .invoice-controls:has(> #clearInvoiceFilters:not([hidden])) > #invoiceFilter { grid-column: 2; }
+  #clearInvoiceFilters { grid-row: 2; grid-column: 3; }
   #appToolsSlot #invoiceFiltered:empty { display: none; }
   #appToolsSlot #invoiceFiltered:not(:empty) {
     grid-row: 3;
