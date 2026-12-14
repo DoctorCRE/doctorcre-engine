@@ -589,3 +589,6 @@ function ClientDeals({ subject: client, load, stage, doors = null, openWorkflow 
 
 export const mountClientDeals = (host: HTMLElement, props: CardSectionProps<ClientDeal[]>) =>
   mountCardSection(host, ClientDeals, props);
+
+// The Deals page's account view loads this bundle for the account's locations.
+export { mountNationalAccountRollup } from "./national-accounts.tsx";

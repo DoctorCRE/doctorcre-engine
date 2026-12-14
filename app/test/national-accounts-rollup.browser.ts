@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import test, { type TestContext } from "node:test";
+import type { Page } from "playwright";
+import type { NationalAccountRollup } from "../../shared/national-accounts.ts";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { chromium, componentDocument } from "./browser-harness.mjs";
+import { ownedFixtureServer } from "./fixture-probe.ts";
+
+declare const window: Window & { reads: string[]; copied: string[] };
+
+const shots = "out/test-artifacts/national-accounts";
+await mkdir(shots, { recursive: true });
+const assets = await appAssetSnapshot();
+const ACCOUNT = "00000000-0000-4000-8000-0000000000a1";
+const step = (todo_key: string, label: string) => ({ todo_key, label });
+const deal = (
+  deal_id: string,
+  name: string,
+  owner: string,
+  parts: Partial<NationalAccountRollup["locations"][number]["deals"][number]> = {},
+) => ({
+  deal_id,
+  name,
+  owner,
+  referred_on: "2026-03-01",
+  phase: null,
+  phase_label: null,
+  cohort: "open" as const,
+  missing: [],
+  files: [],
+  ...parts,
+});
+const today: NationalAccountRollup = {
+  on: "2026-12-14",
+  name: "Example Bright Smiles Brand",
+  locations: [
+    {
+      location_id: "l1",
+      name: "Example Harbor Location with a Considerably Long Franchisee Name",
+      member_since: "2024-06-01",
+      deals: [
+        deal("d1", "Example Harbor Lease", "dell", {
+          phase: "site_selection",
+          phase_label: "Site selection",
+          missing: [
+            step("representation", "Signed representation agreement"),
+            step("tour_notes", "Tours and tour notes"),
+          ],
+          files: ["Example Harbor Private Plan.pdf"],
+        }),
+      ],
+    },
+    {
+      location_id: "l2",
+      name: "Example Bayline Location",
+      member_since: "2022-01-01",
+      deals: [
+        deal("d2", "Example Bayline Lease", "joe", {
+          missing: [step("requirements", "Completed intake and requirements")],
+        }),
+        deal("d3", "Example Bayline Old Lease", "joe", { cohort: "lost" }),
+      ],
+    },
+    { location_id: "l3", name: "Example Quiet Location", member_since: "2023-01-01", deals: [] },
+  ],
+  territory_overlaps: [{ market_id: "m1", market: "Example Gulf Market", location_ids: ["l1", "l2"] }],
+};
+const earlier: NationalAccountRollup = {
+  ...today,
+  on: "2023-06-01",
+  locations: [{ location_id: "l2", name: "Example Bayline Location", member_since: "2022-01-01", deals: [] }],
+  territory_overlaps: [],
+};
+
+async function open(t: TestContext, width: number) {
+  const server = await startWorkerFixture({ routes: assets });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  await componentDocument(page, server.origin, {
+    html: `<!doctype html><html data-theme="light"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><body style="margin:0;background:var(--ground);color:var(--fg);font-family:var(--font-text)"><main></main>`,
+    dispose: () => mounted.evaluate((rollup: { dispose(): void }) => rollup.dispose()),
+  });
+  const mounted = await page.evaluateHandle(
+    async ({ account, answers }) => {
+      window.reads = [];
+      window.copied = [];
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (value: string) => void window.copied.push(value) },
+      });
+      const { mountNationalAccountRollup } = await import(String("/js/ui-client-deals.generated.js"));
+      const host = document.querySelector("main");
+      if (!host) throw new Error("No host to mount the rollup in");
+      return mountNationalAccountRollup(host, {
+        accountId: account,
+        read: async (path: string) => {
+          window.reads.push(path);
+          return new URL(path, location.origin).searchParams.get("on") === answers[1].on ? answers[1] : answers[0];
+        },
+      });
+    },
+    { account: ACCOUNT, answers: [today, earlier] },
+  );
+  await page.getByRole("heading", { name: /Locations/ }).waitFor();
+  return page;
+}
+
+const pageScrolls = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+
+test("an account's locations show each deal with its own owner, its program gaps and the duplicate territory", async (t) => {
+  const page = await open(t, 1280);
+  const [first] = await page.evaluate(() => window.reads);
+  const query = new URL(first ?? "", "http://x").searchParams;
+  assert.equal(new URL(first ?? "", "http://x").pathname, `/national-accounts/${ACCOUNT}/rollup`);
+  assert.equal(query.get("on"), null);
+  assert.ok(query.get("checks")?.split(",").includes("representation"));
+  assert.ok(!query.get("checks")?.split(",").includes("commission_received"));
+
+  assert.equal(
+    await page.getByRole("list", { name: "Duplicate territory" }).textContent(),
+    "Duplicate territory: Example Harbor Location with a Considerably Long Franchisee Name and Example Bayline Location each have an open deal in Example Gulf Market.",
+  );
+  const harbor = page.locator(".account-rollup-deal", { hasText: "Example Harbor Lease" });
+  assert.equal(await harbor.locator(".account-rollup-owner").textContent(), "Dell");
+  assert.match((await harbor.textContent()) ?? "", /Site selection/);
+  assert.match(
+    (await harbor.locator(".account-rollup-missing").textContent()) ?? "",
+    /Still needed: Signed representation agreement, Tours and tour notes/,
+  );
+  const bayline = page.locator(".account-rollup-deal", { hasText: "Example Bayline Lease" });
+  assert.equal(await bayline.locator(".account-rollup-owner").textContent(), "Joe");
+  const lost = page.locator(".account-rollup-deal", { hasText: "Example Bayline Old Lease" });
+  assert.match((await lost.textContent()) ?? "", /Did not move forward/);
+  assert.equal(await lost.locator(".account-rollup-missing").count(), 0);
+  assert.equal(await page.locator(".account-rollup-empty").textContent(), "No deals yet.");
+  await page.screenshot({ path: `${shots}/desktop.png`, fullPage: true });
+});
+
+test("the copied brand update holds only each location's deal states, never its files", async (t) => {
+  const page = await open(t, 1280);
+  await page.getByRole("button", { name: "Copy brand update" }).click();
+  await page.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
+  const [draft] = await page.evaluate(() => window.copied);
+  assert.ok(draft);
+  assert.match(draft, /^Example Bright Smiles Brand location update as of Dec 14, 2026\n/);
+  assert.match(
+    draft,
+    /- Example Harbor Lease: Site selection\. Dell is leading it\. Still needed: Signed representation agreement, Tours and tour notes\./,
+  );
+  assert.match(draft, /Example Quiet Location\n- No deals yet\./);
+  assert.ok(!draft.includes("Example Harbor Private Plan.pdf"));
+  assert.ok(!draft.includes("Example Gulf Market"), "territory flags stay with the partners");
+  await page.getByText("Preview brand update").click();
+  assert.equal(await page.locator(".account-rollup-draft pre").textContent(), draft);
+});
+
+test("choosing an earlier day reads the account as it stood then", async (t) => {
+  const page = await open(t, 1280);
+  await page.getByLabel("As of").fill("2023-06-01");
+  await page.getByRole("heading", { name: "Example Bayline Location" }).waitFor();
+  await page.getByText("Example Harbor Location", { exact: false }).waitFor({ state: "detached" });
+  const reads = await page.evaluate(() => window.reads);
+  assert.equal(new URL(reads.at(-1) ?? "", "http://x").searchParams.get("on"), "2023-06-01");
+  assert.equal(await page.getByRole("list", { name: "Duplicate territory" }).count(), 0);
+});
+
+for (const width of [320, 390]) {
+  test(`the locations fit a ${width}px phone without sideways scrolling`, async (t) => {
+    const page = await open(t, width);
+    await page.getByText("Preview brand update").click();
+    assert.equal(await pageScrolls(page), false);
+    await page.screenshot({ path: `${shots}/phone-${width}.png`, fullPage: true });
+  });
+}
+
+for (const [width, height] of [
+  [390, 844],
+  [1440, 900],
+]) {
+  test(`the Deals page account view reads its locations from the engine at ${width}px`, async (t) => {
+    const server = await ownedFixtureServer();
+    t.after(() => server.close());
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height } });
+    const account = { account_client_id: ACCOUNT, account_name: today.name, account_owner: "joe" };
+    const board = { actor: "joe", board_from_engine: true, accounts: [account], deals: [], closed_deals: [] };
+    const rollups: string[] = [];
+    await page.route("https://**", (route) => route.abort());
+    await page.route("**/api/**", (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname !== `/api/engine/national-accounts/${ACCOUNT}/rollup`) return route.fulfill({ json: {} });
+      rollups.push(url.search);
+      return route.fulfill({ json: today });
+    });
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+    );
+    await page.route("**/mcp", (route) => {
+      const { name } = route.request().postDataJSON().params;
+      const data = name === "deal-room-board" ? board : {};
+      return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(data) }] } } });
+    });
+    await page.goto(`${server.origin}/deals?view=national&mode=live`);
+    const rollup = page.locator("#accountRollup");
+    assert.equal(await rollup.isHidden(), true);
+    await page.getByRole("button", { name: new RegExp(today.name) }).click();
+    await rollup.getByRole("list", { name: "Duplicate territory" }).waitFor();
+    assert.equal(await rollup.locator(".account-rollup-owner").first().textContent(), "Dell");
+    assert.equal(rollups.length, 1, "one read per opened account, not one per board render");
+    assert.equal(await pageScrolls(page), false);
+    await page.screenshot({ path: `${shots}/deals-page-${width}.png` });
+    await page.locator("#accountBack").click();
+    await rollup.waitFor({ state: "hidden" });
+  });
+}

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import {
+	brandUpdate,
+	type NationalAccountRollup,
+} from "../../shared/national-accounts.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, save, request, writerUrl } = doorTest();
@@ -316,21 +320,7 @@ async function rollupFixture() {
 		from workflow; commit;`);
 }
 
-type Rollup = {
-	on: string;
-	locations: {
-		location_id: string;
-		name: string;
-		deals: {
-			deal_id: string;
-			owner: string;
-			referred_on: string;
-			missing: { todo_key: string }[];
-			files: string[];
-		}[];
-	}[];
-	territory_overlaps: { market_id: string; location_ids: string[] }[];
-};
+type Rollup = NationalAccountRollup;
 
 async function rollup(account: string, query = "") {
 	const response = await request(
@@ -360,6 +350,7 @@ test("a franchise transfer moves the current rollup and leaves earlier referrals
 
 	const before = await rollup(FORMER_BRAND, "?on=2023-06-01");
 	assert.equal(before.on, "2023-06-01");
+	assert.equal(before.name, "Example Former Brand");
 	const earlier = location(before, MOVED)?.deals ?? [];
 	assert.deepEqual(
 		earlier.map(({ missing: _, ...deal }) => deal),
@@ -370,6 +361,7 @@ test("a franchise transfer moves the current rollup and leaves earlier referrals
 				owner: "joe",
 				referred_on: "2023-03-01",
 				phase: null,
+				phase_label: null,
 				cohort: "open",
 				files: [earlierFile],
 			},
@@ -397,6 +389,75 @@ test("each location's update holds only its own deals and files", async () => {
 		assert.ok(!moved.includes(other), `${other} stays out of another update`);
 	assert.deepEqual(location(view, SECOND)?.deals[0]?.files, [privateFile]);
 	assert.ok(!JSON.stringify(view).includes(earlierFile));
+});
+
+test("a brand update names each location's own deals and owners and leaves files and other brands out", async () => {
+	const draft = brandUpdate(await rollup(NEW_BRAND, "?on=2025-06-01"));
+	assert.match(
+		draft,
+		/^Example New System location update as of Jun 1, 2025\n/,
+	);
+	assert.match(
+		draft,
+		/Example Moved Location\n- Example Moved Lease: In progress\. Dell is leading it\. Still needed: Signed representation agreement, Completed intake and requirements, Market survey and alternatives, [^\n]*, Move-in\.\n/,
+	);
+	assert.match(
+		draft,
+		/Example Second Location\n- Example Second Lease: In progress\. Joe is leading it\.[^\n]*\n- Example Lost Lease: Did not move forward\./,
+	);
+	assert.match(
+		draft,
+		/- Example Third Purchase: In progress\. Dell is leading it\./,
+	);
+	for (const kept of [
+		privateFile,
+		earlierFile,
+		"Example Earlier Lease",
+		"Example Replaced Plan.pdf",
+		"Executed comp",
+		"Invoice",
+		"Commission received",
+	])
+		assert.ok(!draft.includes(kept), `${kept} stays out of the brand update`);
+
+	const former = brandUpdate(await rollup(FORMER_BRAND, "?on=2023-06-01"));
+	assert.match(
+		former,
+		/Example Moved Location\n- Example Earlier Lease: In progress\. Joe is leading it\./,
+	);
+	for (const other of [
+		"Example Moved Lease",
+		"Example Second",
+		"Example Third",
+	])
+		assert.ok(
+			!former.includes(other),
+			`${other} stays out of the former brand's update`,
+		);
+});
+
+test("handing a national account to the other partner leaves every location deal with its own owner", async () => {
+	const owners = async () =>
+		(await rollup(NEW_BRAND)).locations.flatMap((place) =>
+			place.deals.map((deal) => [deal.deal_id, deal.owner]),
+		);
+	const before = await owners();
+	const { base_version } = await boardAccount(NEW_BRAND);
+	const [status] = await save(
+		joe,
+		`${accounts}/${NEW_BRAND}/owner`,
+		args({ owner: "joe", base_version }),
+	);
+	assert.equal(status, 200);
+	assert.equal((await boardAccount(NEW_BRAND)).account_owner, "joe");
+	assert.deepEqual(await owners(), before);
+	assert.deepEqual(
+		before
+			.filter(([, owner]) => owner === "dell")
+			.map(([deal]) => deal)
+			.sort(),
+		[MOVED_DEAL, THIRD_DEAL].sort(),
+	);
 });
 
 test("deals in one market across locations are flagged as overlapping territory", async () => {

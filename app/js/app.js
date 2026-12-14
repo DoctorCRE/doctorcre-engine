@@ -10,7 +10,7 @@ import { businessDay } from './business-date.js';
 import { daysBetween, toDay } from './calendar-model.js';
 import { formatCalendarDate } from './visual-system.js';
 import { automaticPhaseReceipt, dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './deal-items.js';
-import { dealTypeLabel } from './live-client.js';
+import { dealTypeLabel, fetchRead } from './live-client.js';
 import { attentionReason, requireReviewReceipt } from './deal-review-model.js';
 import { showToast } from './toast.js';
 import {onDialogClosed} from './dialog-lifecycle.js';
@@ -613,6 +613,25 @@ function renderAccountKanban(deals) {
 }
 
 let boardRows;
+let accountRollup = null;
+
+async function readEngine(path, signal) {
+  const response = await fetchRead(`/api/engine/${path}`, { headers: { accept: 'application/json' }, cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`Engine read answered ${response.status}`);
+  return response.json();
+}
+
+// The open account's locations, deal owners, territory flags and brand update come from the engine.
+function syncAccountRollup(accountId) {
+  const host = $('#accountRollup');
+  host.hidden = !accountId;
+  if (!accountId) return;
+  const props = { accountId, read: readEngine };
+  accountRollup = accountRollup
+    ? accountRollup.then(handle => { handle?.update(props); return handle; })
+    : import('./ui-client-deals.generated.js').then(({ mountNationalAccountRollup }) => mountNationalAccountRollup(host, props),
+      () => { host.textContent = "Couldn't load locations."; return null; });
+}
 
 function renderBoardOnly() {
   // Before the board's own visibility is considered: an unconfirmed change
@@ -621,6 +640,7 @@ function renderBoardOnly() {
   const closed = !$('#closedDealsView').hidden;
   const accountDetail = Boolean(state.accountId) && !state.query && !closed;
   $('#accountKanban').hidden = !accountDetail;
+  syncAccountRollup(accountDetail && state.boardFromEngine ? state.accountId : null);
   $('#tableFrame').hidden = accountDetail || closed;
   $('.sticky-table-header').hidden = accountDetail || closed;
   if (closed) { renderNationalClosedDeals(); return; }

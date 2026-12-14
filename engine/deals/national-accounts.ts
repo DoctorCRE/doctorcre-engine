@@ -6,8 +6,8 @@ import type {
 	NationalAccountOwner,
 	NationalAccountOwnerReceipt,
 	NationalAccountOwnerRequest,
-	NationalAccountRollup,
 } from "../../shared/deals.ts";
+import type { NationalAccountRollup } from "../../shared/national-accounts.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
@@ -265,12 +265,13 @@ const rollupOf = (
 		where b.brand_id = ${account}::uuid and daterange(b.started_on, b.ended_on) @> day.on
 	), referred as (
 		select m.location_id, d.id as deal_id, d.name, u.slug as owner, d.market_id,
-			s.phase, s.cohort, referral.on as referred_on
+			s.phase, ph.label as phase_label, s.cohort, referral.on as referred_on
 		from member m
 		join deal_party c on c.party_id = m.location_id and c.role = 'client'
 		join deal d on d.id = c.deal_id
 		join app_user u on u.id = d.owner_user_id
 		join deal_state s on s.deal_id = d.id
+		left join phase ph on ph.slug = s.phase
 		cross join lateral (select (d.created_at at time zone 'America/Chicago')::date as on) referral
 		cross join day
 		where referral.on <= day.on
@@ -279,7 +280,7 @@ const rollupOf = (
 	), location_deal as (
 		select r.location_id, jsonb_agg(jsonb_build_object(
 			'deal_id', r.deal_id, 'name', r.name, 'owner', r.owner, 'referred_on', r.referred_on,
-			'phase', r.phase, 'cohort', r.cohort,
+			'phase', r.phase, 'phase_label', r.phase_label, 'cohort', r.cohort,
 			'missing', coalesce((select jsonb_agg(jsonb_build_object('todo_key', w.todo_key, 'label', w.label) order by w.n)
 				from workflow_steps_for_deal(r.deal_id) with ordinality
 					as w(workflow_id, version, selector, template_state, phase, position, todo_key, label, n)
@@ -298,7 +299,7 @@ const rollupOf = (
 		group by r.market_id, k.name
 		having count(distinct r.location_id) > 1
 	)
-	select day.on::text as on,
+	select day.on::text as on, (select name from party where id = ${account}::uuid) as name,
 		coalesce((select jsonb_agg(jsonb_build_object('location_id', m.location_id, 'name', m.name,
 			'member_since', m.started_on, 'deals', coalesce(l.deals, '[]')) order by m.name, m.location_id)
 			from member m left join location_deal l using (location_id)), '[]') as locations,

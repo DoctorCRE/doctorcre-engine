@@ -1,0 +1,33 @@
+.account-rollup-host { flex: none; min-width: 0; }
+.account-rollup { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-1); }
+.account-rollup ul { margin: 0; padding: 0; list-style: none; }
+.account-rollup-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.account-rollup-head h3 { flex: 1 1 auto; margin: 0; font-size: var(--font-size-3); }
+.account-rollup-head h3 small { color: var(--fg-muted); font-size: var(--font-size-1); }
+.account-rollup-head label { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+.account-rollup-head input { min-height: var(--touch); max-width: 100%; }
+.account-rollup-head .btn { min-height: var(--touch); }
+.account-rollup-status:empty { display: none; }
+.account-rollup-status { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.account-rollup-flags li {
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-1);
+  background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2));
+  color: var(--status-warn-ink); font-size: var(--font-size-1); font-weight: var(--font-weight-strong);
+}
+.account-rollup-locations { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--space-2); }
+.account-rollup-locations > li {
+  display: grid; gap: var(--space-1); align-content: start; min-width: 0; padding: var(--space-2);
+  border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1);
+}
+.account-rollup-locations h4 { margin: 0; overflow-wrap: anywhere; }
+.account-rollup-since, .account-rollup-empty { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.account-rollup-deal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding-block: var(--space-1); border-top: var(--hairline-width) solid var(--hairline); font-size: var(--font-size-1); }
+.account-rollup-deal a { flex: 1 1 100%; min-width: 0; color: var(--fg); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
+.account-rollup-owner { color: var(--fg-muted); }
+.account-rollup-missing { flex: 1 1 100%; margin: 0; color: var(--fg-muted); overflow-wrap: anywhere; }
+.account-rollup-draft summary { min-height: var(--touch); display: flex; align-items: center; cursor: pointer; }
+.account-rollup-draft pre { margin: 0; padding: var(--space-2); max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-2); background: var(--surface-2); font-size: var(--font-size-1); }
+
+@media (min-width: 761px) {
+  .account-rollup-host { max-height: 45vh; overflow-y: auto; border-top: var(--hairline-width) solid var(--hairline); }
+}
