@@ -16,7 +16,7 @@ const draft = (to: string, emails: string[], subject: string): IntakeDraft => ({
 });
 
 const prep: PlanIntakePrep = {
-  representation: { state: "signed", detail: "Signed agreement on file: Example agreement." },
+  representation: { state: "signed", detail: "Signed ETL on file: Example agreement." },
   holds: [],
   welcome: draft("Example Dental PLLC", ["office@example.test"], "Example Relocation: welcome"),
   feasibility: {

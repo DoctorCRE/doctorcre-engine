@@ -194,12 +194,12 @@ function representationState({
 	if (agreement.status === "executed")
 		return {
 			state: "signed",
-			detail: `Signed agreement on file: ${agreement.signed.name}.`,
+			detail: `Signed ETL on file: ${agreement.signed.name}.`,
 		};
 	if (skip_reason !== null)
 		return { state: "skipped", detail: `Skipped: ${skip_reason}` };
 	if (agreement.status === "none")
-		return { state: "missing", detail: "No representation agreement on file." };
+		return { state: "missing", detail: "No ETL on file." };
 	return {
 		state: "awaiting_signature",
 		detail: `Sent and awaiting signature: ${agreement.sent.name}.`,
@@ -226,8 +226,8 @@ function holdsOf(
 	return [
 		facts.representation.outreach === "unconfirmed" &&
 			(facts.representation.agreement.status === "none"
-				? "No representation agreement is signed or waived. Hold welcome and listing-side outreach until a partner settles it."
-				: "The representation agreement is not signed yet. Hold welcome and listing-side outreach until it is."),
+				? "No ETL is signed or waived. Hold welcome and listing-side outreach until a partner settles it."
+				: "The ETL is not signed yet. Hold welcome and listing-side outreach until it is."),
 		!subject.client_name && "No client on this deal yet.",
 		subject.client_name &&
 			!emailsOf(recipients).length &&

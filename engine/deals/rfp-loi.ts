@@ -459,7 +459,7 @@ async function readPackage(
 	if (representation.outreach !== "clear")
 		blockers.push({
 			code: "representation_unconfirmed",
-			label: "Signed representation agreement or partner waiver",
+			label: "Signed ETL or partner waiver",
 		});
 	if (
 		target.email &&

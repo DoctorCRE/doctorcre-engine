@@ -38,7 +38,7 @@ test("the representation notice tells a sent agreement from a signed one and war
   const warning = "Confirm who we represent and any exclusivity before contacting a landlord or broker.";
   assert.deepEqual(
     representationNotice({ agreement: { status: "none" }, skip_reason: null, outreach: "unconfirmed" }),
-    ["No representation agreement is filed.", warning],
+    ["No ETL is filed.", warning],
   );
   assert.deepEqual(
     representationNotice({ agreement: { status: "sent", sent }, skip_reason: null, outreach: "unconfirmed" }),
@@ -61,6 +61,6 @@ test("the representation notice tells a sent agreement from a signed one and war
   );
   assert.deepEqual(
     representationNotice({ agreement: { status: "none" }, skip_reason: "Example waiver", outreach: "clear" }),
-    ["No representation agreement is filed.", "Skipped: Example waiver"],
+    ["No ETL is filed.", "Skipped: Example waiver"],
   );
 });

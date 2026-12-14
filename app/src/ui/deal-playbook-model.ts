@@ -96,7 +96,7 @@ export function phaseAdvisories(graph: DealPlaybook, target: PlaybookPhase) {
 export function representationNotice({ agreement, skip_reason, outreach }: PlaybookRepresentation) {
   const filed =
     agreement.status === "none"
-      ? "No representation agreement is filed."
+      ? "No ETL is filed."
       : agreement.status === "sent"
         ? `Sent, not yet signed: ${agreement.sent.name}.`
         : agreement.status === "executed"
