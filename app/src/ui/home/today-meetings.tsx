@@ -20,7 +20,7 @@ const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
 export type TodayTour = { key: string; label: string; records: { name: string; url: string | null }[] };
 type CalendarRead = { status: string; entries: ({ type: string } & TodayTour)[] };
-type RibbonPlace = CSSProperties & ({ "--at": number } | { "--from": number; "--to": number; "--until": number });
+type RibbonPlace = CSSProperties & ({ "--at": number } | Record<`--${keyof RibbonSlot}`, number>);
 
 // An hourly tick from 7 AM through 7 PM, labelled every other hour so the labels never crowd.
 const hourMarks = Array.from({ length: 13 }, (_, index) => {
@@ -28,7 +28,14 @@ const hourMarks = Array.from({ length: 13 }, (_, index) => {
   return { at: index / 12, label: index % 2 ? null : `${hour % 12 || 12}${hour < 12 ? "a" : "p"}` };
 });
 const place = (at: number): RibbonPlace => ({ "--at": at });
-const slotPlace = ({ from, to, until }: RibbonSlot): RibbonPlace => ({ "--from": from, "--to": to, "--until": until });
+const slotPlace = ({ from, to, left, until, lane, lanes }: RibbonSlot): RibbonPlace => ({
+  "--from": from,
+  "--to": to,
+  "--left": left,
+  "--until": until,
+  "--lane": lane,
+  "--lanes": lanes,
+});
 
 /** Today's planned tours from the same read Calendar uses, so both show the same tours. */
 async function readTours(today: string) {
@@ -230,6 +237,8 @@ export function DayRibbon({
                     key={id}
                     className="home-schedule-chip"
                     style={slotPlace(slot)}
+                    data-stacked={slot.lanes > 1 || undefined}
+                    data-late={slot.left < slot.from || undefined}
                     data-ended={ended(meeting, now) || undefined}
                     data-next={index === marker || undefined}
                   >

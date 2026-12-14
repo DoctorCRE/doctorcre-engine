@@ -119,29 +119,109 @@ test("The Day Ribbon scales 7 AM to 7 PM Central and pins earlier and later time
   assert.equal(ribbonScale("2026-11-01")(Date.parse("2026-11-01T13:00:00-06:00")), 0.5, "fall back still centers 1 PM");
 });
 
-test("A timed meeting holds its own span and may run on only until the next timed meeting starts", () => {
-  const rows = meetingRows(
-    {
-      items: [
-        meeting("d", "00:00", "23:59", { all_day: true }),
-        { ...meeting("n", "22:00", "08:00"), start: "2026-11-02T22:00:00-06:00" },
-        meeting("a", "09:00", "09:30"),
-        meeting("b", "09:00", "10:00"),
-        meeting("c", "11:00", "12:00"),
-        meeting("e", "18:00", "20:00"),
-      ],
-      reviews: [],
-    },
-    today,
-    0,
-    [],
+const slots = (items: Meeting[]) => ribbonSlots(meetingRows({ items, reviews: [] }, today, 0, []), today);
+const lanes = (items: Meeting[]) => slots(items).map((slot) => slot && [slot.lane, slot.lanes]);
+// A chip keeps an hour and a half clear for its label; 5:30 PM is the last start that fits before 7 PM.
+const lastLabel = 1 - 1.5 / 12;
+
+test("A timed meeting holds its own span and its label runs on only until the next chip in its lane", () => {
+  assert.deepEqual(
+    slots([
+      meeting("d", "00:00", "23:59", { all_day: true }),
+      { ...meeting("n", "22:00", "08:00"), start: "2026-11-02T22:00:00-06:00" },
+      meeting("a", "09:00", "09:30"),
+      meeting("b", "09:00", "10:00"),
+      meeting("c", "11:00", "12:00"),
+      meeting("e", "18:00", "20:00"),
+    ]),
+    [
+      null,
+      { from: 0, to: 1 / 12, left: 0, until: 2 / 12, lane: 0, lanes: 1 },
+      { from: 2 / 12, to: 2.5 / 12, left: 2 / 12, until: 4 / 12, lane: 0, lanes: 2 },
+      { from: 2 / 12, to: 3 / 12, left: 2 / 12, until: 4 / 12, lane: 1, lanes: 2 },
+      { from: 4 / 12, to: 5 / 12, left: 4 / 12, until: lastLabel, lane: 0, lanes: 1 },
+      { from: 11 / 12, to: 1, left: lastLabel, until: 1, lane: 0, lanes: 1 },
+    ],
   );
-  assert.deepEqual(ribbonSlots(rows, today), [
-    null,
-    { from: 0, to: 1 / 12, until: 2 / 12 },
-    { from: 2 / 12, to: 2.5 / 12, until: 4 / 12 },
-    { from: 2 / 12, to: 3 / 12, until: 4 / 12 },
-    { from: 4 / 12, to: 5 / 12, until: 11 / 12 },
-    { from: 11 / 12, to: 1, until: 1 },
+});
+
+test("Meetings whose chips would cover each other take separate lanes, and spaced ones share one", () => {
+  assert.deepEqual(lanes([meeting("a", "09:00", "09:30"), meeting("b", "09:00", "09:30")]), [
+    [0, 2],
+    [1, 2],
   ]);
+  assert.deepEqual(lanes([meeting("a", "05:30", "06:00"), meeting("b", "06:15", "07:30")]), [
+    [0, 2],
+    [1, 2],
+  ]);
+  assert.deepEqual(lanes([meeting("a", "10:30", "11:00"), meeting("b", "11:00", "11:30")]), [
+    [0, 2],
+    [1, 2],
+  ]);
+  assert.deepEqual(lanes([meeting("a", "18:45", "19:15"), meeting("b", "20:00", "21:00")]), [
+    [0, 2],
+    [1, 2],
+  ]);
+  assert.deepEqual(
+    lanes([
+      meeting("a", "09:00", "10:00"),
+      meeting("b", "09:00", "09:30"),
+      meeting("c", "10:00", "10:30"),
+      meeting("d", "11:00", "11:30"),
+    ]),
+    [
+      [0, 3],
+      [1, 3],
+      [2, 3],
+      [0, 3],
+    ],
+    "a lane frees once its chip's label room has passed",
+  );
+  const [first] = slots([
+    meeting("a", "09:00", "10:00"),
+    meeting("b", "09:00", "09:30"),
+    meeting("c", "10:00", "10:30"),
+    meeting("d", "11:00", "11:30"),
+  ]);
+  assert.equal(first?.until, 4 / 12, "its label stops at the next chip in its lane");
+  assert.deepEqual(
+    lanes([meeting("a", "08:00", "08:30"), meeting("b", "08:00", "08:30"), meeting("c", "09:30", "10:00")]),
+    [
+      [0, 2],
+      [1, 2],
+      [0, 1],
+    ],
+    "a chip where the label room ends starts a new run",
+  );
+  assert.deepEqual(
+    lanes([meeting("a", "09:00", "09:30"), meeting("b", "09:30", "10:00"), meeting("c", "10:30", "11:00")]),
+    [
+      [0, 2],
+      [1, 2],
+      [0, 2],
+    ],
+    "a lane frees exactly where its label room ends",
+  );
+  assert.deepEqual(
+    lanes([
+      meeting("a", "08:00", "08:45"),
+      meeting("b", "10:30", "11:15"),
+      meeting("c", "14:00", "15:00"),
+      meeting("d", "15:30", "18:30"),
+    ]),
+    [
+      [0, 1],
+      [0, 1],
+      [0, 1],
+      [0, 1],
+    ],
+  );
+});
+
+test("A late meeting keeps its exact start while its chip ends at 7 PM", () => {
+  const [late, after] = slots([meeting("a", "18:45", "19:15"), meeting("b", "20:00", "21:00")]);
+  assert.deepEqual(late, { from: 11.75 / 12, to: 1, left: lastLabel, until: 1, lane: 0, lanes: 2 });
+  assert.deepEqual(after, { from: 1, to: 1, left: lastLabel, until: 1, lane: 1, lanes: 2 });
+  const [spaced] = slots([meeting("a", "17:30", "18:00")]);
+  assert.equal(spaced?.left, spaced?.from, "5:30 PM still starts its own chip");
 });

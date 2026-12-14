@@ -140,6 +140,114 @@ test("Tomorrow's ribbon places meetings on the same scale, all-day ones before i
   assert.equal(await track.locator(".home-schedule-now").count(), 0);
 });
 
+// A crowded day in Central time: two starts before 7 AM, two at 9 AM, 10:30 then 11, and 6:45 PM then a short 8 PM label.
+const crowded = [
+  { title: "Example early lender call", start: "2026-11-25T11:30:00Z", end: "2026-11-25T12:00:00Z" },
+  { title: "Example breakfast walk", start: "2026-11-25T12:15:00Z", end: "2026-11-25T13:30:00Z" },
+  { title: "Example Ortho budget A", start: "2026-11-25T15:00:00Z", end: "2026-11-25T15:30:00Z" },
+  { title: "Example Ortho budget B", start: "2026-11-25T15:00:00Z", end: "2026-11-25T15:30:00Z" },
+  { title: "Example Family Practice LOI review", start: "2026-11-25T16:30:00Z", end: "2026-11-25T17:00:00Z" },
+  { title: "Example Dental Group lease markup", start: "2026-11-25T17:00:00Z", end: "2026-11-25T17:30:00Z" },
+  { title: "Example late landlord call", start: "2026-11-26T00:45:00Z", end: "2026-11-26T01:15:00Z" },
+  { title: "Gym", start: "2026-11-26T02:00:00Z", end: "2026-11-26T03:00:00Z" },
+];
+
+for (const theme of ["light", "dark"] as const)
+  test(`A crowded Day Ribbon keeps every meeting visible, reachable and readable in ${theme}`, async (t) => {
+    const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, { theme, meetings: crowded });
+    const track = page.getByRole("region", { name: "Day Ribbon" }).locator(".home-schedule-track");
+    const chips = track.locator("li.home-schedule-chip");
+    await chips.nth(crowded.length - 1).waitFor();
+    const box = await track.boundingBox();
+    assert.ok(box, "the track is drawn");
+    const axis = await track.locator(".home-schedule-hours > li").first().boundingBox();
+    assert.ok(axis, "the axis is drawn");
+
+    const painted = await chips.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const rect = (element: Element | null) => {
+          const { left, right, top, bottom } = (element ?? node).getBoundingClientRect();
+          return { left, right, top, bottom };
+        };
+        const time = rect(node.querySelector("time"));
+        const x = (time.left + time.right) / 2;
+        const y = (time.top + time.bottom) / 2;
+        return {
+          title: node.querySelector("a")?.getAttribute("title") ?? "",
+          chip: rect(node),
+          link: rect(node.querySelector("a")),
+          time,
+          hit: document.elementFromPoint(x, y)?.closest("li") === node,
+          size: Number.parseFloat(getComputedStyle(node).fontSize),
+        };
+      }),
+    );
+    for (const [index, chip] of painted.entries()) {
+      for (const other of painted.slice(index + 1))
+        assert.ok(
+          chip.chip.right <= other.chip.left ||
+            other.chip.right <= chip.chip.left ||
+            chip.chip.bottom <= other.chip.top ||
+            other.chip.bottom <= chip.chip.top,
+          `${chip.title} and ${other.title} never cover each other`,
+        );
+      assert.ok(chip.hit, `${chip.title} answers the pointer at its time`);
+      assert.ok(
+        chip.time.right <= chip.link.right + 0.5 && chip.time.right <= box.x + box.width,
+        `${chip.title} shows its whole time`,
+      );
+      assert.ok(chip.chip.top >= box.y && chip.chip.bottom <= axis.y + 0.5, `${chip.title} stays above the axis`);
+      assert.ok(chip.size >= 11, `${chip.title} keeps a readable label`);
+    }
+    assert.ok(
+      painted.every(({ chip }) => chip.right <= box.x + box.width + 0.5),
+      "every chip ends on the track",
+    );
+
+    const sixFortyFive = chips.nth(6);
+    const notch = await sixFortyFive.evaluate((node) => {
+      const chip = node.getBoundingClientRect();
+      const after = getComputedStyle(node, "::after");
+      const end = Number.parseFloat(after.insetInlineEnd) + Number.parseFloat(getComputedStyle(node).borderRightWidth);
+      return chip.right - end - Number.parseFloat(after.width) / 2;
+    });
+    assert.ok(Math.abs((notch - box.x) / box.width - 11.75 / 12) < 0.003, `6:45 PM is marked at 6:45 PM: ${notch}`);
+    for (const late of [sixFortyFive, chips.nth(7)]) {
+      const edge = await late.boundingBox();
+      assert.ok(
+        edge &&
+          Math.abs(edge.x + edge.width - (box.x + box.width)) < 1 &&
+          Math.abs((edge.x - box.x) / box.width - 10.5 / 12) < 0.004,
+        `${await late.locator("a").getAttribute("title")} fills its label room from 5:30 PM to the 7 PM edge`,
+      );
+    }
+
+    await sixFortyFive.locator("a").focus();
+    const focused = await sixFortyFive.evaluate((node) => {
+      const time = node.querySelector("time")?.getBoundingClientRect();
+      const chip = node.getBoundingClientRect();
+      return time && { time: time.right, chip: chip.right, left: chip.left };
+    });
+    assert.ok(
+      focused && focused.time <= focused.chip && focused.chip <= box.x + box.width + 0.5 && focused.left >= box.x,
+      `a focused late chip keeps its time on the track: ${JSON.stringify(focused)}`,
+    );
+  });
+
+test("A late meeting with a short label still covers its start on a wide screen", async (t) => {
+  const short = [{ title: "Gym", start: "2026-11-25T23:40:00Z", end: "2026-11-25T23:50:00Z" }];
+  const page = await openHome(t, 2560, 1440, [], [], dashboard, undefined, {
+    meetings: short,
+    now: "2026-11-26T00:30:00Z",
+  });
+  const track = page.getByRole("region", { name: "Day Ribbon" }).locator(".home-schedule-track");
+  const chip = track.locator("li.home-schedule-chip");
+  await chip.waitFor();
+  const box = await track.boundingBox();
+  const edge = await chip.boundingBox();
+  assert.ok(box && edge && (edge.x - box.x) / box.width < 10.67 / 12, `5:40 PM lies inside its chip: ${edge?.x}`);
+});
+
 const stepTitle = "Prepare the sample packet";
 
 test("Home lists a step's items as toggles, never checkboxes, and still saves each one", async (t) => {

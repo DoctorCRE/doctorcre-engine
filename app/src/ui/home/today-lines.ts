@@ -4,8 +4,11 @@ export type Meeting = Record<string, unknown> & { key: string | null; title: str
 type Review = Meeting & { key: string };
 export type MeetingRow = { id: string; meeting: Meeting; reviewed: boolean };
 export type Agenda = { day: "today" | "tomorrow"; date: string };
-/** A timed meeting on the Day Ribbon as shares of its span: where it starts and ends, and where the next one starts. */
-export type RibbonSlot = { from: number; to: number; until: number };
+/**
+ * A timed meeting on the Day Ribbon as shares of its span: where it starts and ends, where its chip
+ * begins and where its label must stop, and its lane among the chips that would otherwise cover it.
+ */
+export type RibbonSlot = { from: number; to: number; left: number; until: number; lane: number; lanes: number };
 
 const calendarDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const nextDay = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -77,23 +80,63 @@ export function startsIn(start: string, now: number) {
   return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
 }
 
+const hour = 3_600_000;
 const ribbonHours = 12;
+// The room a chip keeps clear for "Next" and its start time on a desktop ribbon.
+const labelRoom = 1.5 * hour;
+
+const ribbonOpens = (day: string) => Date.parse(centralInstant(`${day}T07:00`));
 
 /** Where an instant sits on the Day Ribbon's 7 AM to 7 PM Central span, pinned to its ends. */
 export function ribbonScale(day: string) {
-  const opens = Date.parse(centralInstant(`${day}T07:00`));
-  return (at: number) => Math.min(1, Math.max(0, (at - opens) / (ribbonHours * 3_600_000)));
+  const opens = ribbonOpens(day);
+  return (at: number) => Math.min(1, Math.max(0, (at - opens) / (ribbonHours * hour)));
 }
 
-/** Each row's place on the Day Ribbon, null for an all-day meeting, which has no time to hold. */
+type Chip = { row: number; start: number; end: number; left: number; reach: number };
+
+/**
+ * Each row's place on the Day Ribbon, null for an all-day meeting, which has no time to hold. A chip
+ * covers its meeting and the room its label needs; a chip too late for that room ends at 7 PM instead.
+ * Chips that would cover each other take the lowest free lane, and each run of them shares its lane count.
+ */
 export function ribbonSlots(rows: readonly MeetingRow[], day: string): (RibbonSlot | null)[] {
-  const share = ribbonScale(day);
-  const timed = rows.flatMap(({ meeting }) => (meeting.all_day === true ? [] : [Date.parse(meeting.start)]));
-  return rows.map(({ meeting }) => {
-    if (meeting.all_day === true) return null;
-    const start = Date.parse(meeting.start);
-    // With no later meeting the next start is Infinity, which the scale pins to the ribbon's end.
-    const next = Math.min(...timed.filter((at) => at > start));
-    return { from: share(start), to: share(Date.parse(meeting.end)), until: share(next) };
-  });
+  const opens = ribbonOpens(day);
+  const closes = opens + ribbonHours * hour;
+  const pin = (at: number) => Math.min(closes, Math.max(opens, at));
+  const share = (at: number) => (at - opens) / (closes - opens);
+  const slots: (RibbonSlot | null)[] = rows.map(() => null);
+  let run: { chip: Chip; lane: number }[] = [];
+  let reaches: number[] = [];
+  const settle = (next: number) =>
+    run.forEach(({ chip, lane }, index) => {
+      const until = run.slice(index + 1).find((later) => later.lane === lane)?.chip.left ?? next;
+      const { start, end, left } = chip;
+      slots[chip.row] = {
+        from: share(start),
+        to: share(end),
+        left: share(left),
+        until: share(until),
+        lane,
+        lanes: reaches.length,
+      };
+    });
+  for (const [row, { meeting }] of rows.entries()) {
+    if (meeting.all_day === true) continue;
+    const start = pin(Date.parse(meeting.start));
+    const end = pin(Date.parse(meeting.end));
+    const left = Math.min(start, closes - labelRoom);
+    const chip = { row, start, end, left, reach: Math.max(end, left + labelRoom) };
+    if (reaches.every((reach) => reach <= left)) {
+      settle(left);
+      run = [];
+      reaches = [];
+    }
+    const free = reaches.findIndex((reach) => reach <= left);
+    const lane = free === -1 ? reaches.length : free;
+    reaches[lane] = chip.reach;
+    run.push({ chip, lane });
+  }
+  settle(closes);
+  return slots;
 }

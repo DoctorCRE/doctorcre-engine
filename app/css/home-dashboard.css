@@ -421,6 +421,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   align-self: stretch;
   min-inline-size: 160px;
   margin-inline: var(--space-2);
+  container-type: inline-size;
   overflow: clip;
   overflow-clip-margin: 4px;
 }
@@ -479,14 +480,35 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   border-radius: var(--radius-2);
   background-color: var(--bg-sheet);
 }
-/* A meeting starts at its time and covers its length; its label may run on into free time, never past the next start. */
+/* A meeting starts at its time and covers its length; its label may run on into free time, never past the next chip in its lane. */
 .home-schedule-chips > .home-schedule-chip {
   position: absolute;
   inset-block-start: 0;
-  inset-inline-start: min(calc(var(--from) * 100%), calc(100% - 40px));
+  inset-inline-start: calc(var(--left) * 100%);
   inline-size: max-content;
-  min-inline-size: max(calc((var(--to) - var(--from)) * 100%), 8px);
-  max-inline-size: max(calc((var(--until) - var(--from)) * 100% - 2px), 40px);
+  min-inline-size: max(calc((var(--to) - var(--left)) * 100%), 8px);
+  max-inline-size: calc((var(--until) - var(--left)) * 100% - 2px);
+}
+/* Chips that would cover each other split the band above the axis into lanes. */
+.home-schedule-chips > .home-schedule-chip[data-stacked] {
+  inset-block-start: calc(var(--lane) * 30px / var(--lanes) - 4px);
+  block-size: calc(30px / var(--lanes) - 1px);
+  font-size: 11px;
+  line-height: 12px;
+}
+/* Too late for its label to run right, a chip fills its label room up to 7 PM; a notch marks its exact start. */
+.home-schedule-chips > .home-schedule-chip[data-late] {
+  inset-inline: auto 0;
+  min-inline-size: calc((var(--until) - var(--left)) * 100% - 2px);
+}
+.home-schedule-chips > .home-schedule-chip[data-late]::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: max(0px, calc((1 - var(--from)) * 100cqi - 2px));
+  inline-size: 2px;
+  block-size: 5px;
+  background-color: currentColor;
 }
 .home-schedule-chips > .home-schedule-chip:is(:hover, :focus-within) { z-index: 2; max-inline-size: none; }
 .home-schedule-chip time { font-variant-numeric: tabular-nums; }
