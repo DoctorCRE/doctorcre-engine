@@ -83,10 +83,9 @@ test('declared production proof follows built and renamed assets and refuses con
   const slowBin = join(history, 'bin');
   const slowPid = join(history, 'slow-git.pid');
   await mkdir(slowBin);
-  await writeFile(join(slowBin, 'git'), `#!${process.execPath}
-import { writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(slowPid)}, String(process.pid));
-process.stdin.resume();
+  await writeFile(join(slowBin, 'git'), `#!/bin/sh
+printf '%s\\n' "$$" > slow-git.pid
+exec sleep 10
 `, { mode: 0o755 });
   for (const mode of ['ancestry-timeout', 'descendant', 'non-descendant', 'unknown', 'unknown-release', 'descendant-identity', 'built', 'legacy', 'unrelated', 'renamed', 'identity', 'corrupt', 'digest', 'missing', 'redirect', 'cache', 'unsafe', 'timeout']) await t.test(mode, async t => {
     const manifest = structuredClone(built.manifest), files = new Map(payload), seen = [];
@@ -120,13 +119,20 @@ process.stdin.resume();
         contentType: response.headers.get('content-type') || 'application/octet-stream',
         headers: { ...Object.fromEntries(response.headers), ...(mode === 'cache' ? { 'cache-control': 'public' } : {}) },
         ...(mode === 'timeout' ? { hold: 'timeout' } : {}),
-        ...(mode === 'ancestry-timeout' ? { delayMs: 1500 } : {}),
+        ...(mode === 'ancestry-timeout' && name === 'app-release' ? { delayMs: 1500 } : {}),
       });
     }
     const server = await startFixture({ routes });
     t.after(() => server.close());
     if (mode === 'ancestry-timeout') assert.equal((await fetch(server.origin + '/app-release')).status, 403);
-    const child = spawn(process.execPath, [join(root, 'scripts/prove-asset-manifest-publication.mjs'), '--origin', server.origin, '--commit', required, '--timeout-ms', mode === 'timeout' ? '100' : mode === 'ancestry-timeout' ? '2000' : '30000'], { cwd: history, env: { ...process.env, ...(mode === 'ancestry-timeout' ? { PATH: slowBin + ':' + process.env.PATH } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], ...(mode === 'ancestry-timeout' ? { timeout: 3200, killSignal: 'SIGKILL' } : {}) });
+    const timeoutMs = mode === 'timeout' ? 100 : mode === 'ancestry-timeout' ? 3000 : 30000;
+    const child = spawn(process.execPath, [join(root, 'scripts/prove-asset-manifest-publication.mjs'), '--origin', server.origin, '--commit', required, '--timeout-ms', String(timeoutMs)], {
+      cwd: history,
+      env: { ...process.env, ...(mode === 'ancestry-timeout' ? { PATH: slowBin + ':' + process.env.PATH } : {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Allow proof startup while keeping the cutoff below a fresh git deadline after the release delay.
+      ...(mode === 'ancestry-timeout' ? { timeout: 4250, killSignal: 'SIGKILL' } : {}),
+    });
     let stdout = '', stderr = '';
     child.stdout.on('data', data => { stdout += data; }); child.stderr.on('data', data => { stderr += data; });
     const [code, signal] = await once(child, 'close');
@@ -140,6 +146,7 @@ process.stdin.resume();
     }
     const receipt = JSON.parse(stdout);
     assert.equal(receipt.status, code === 0 ? 'passed' : 'failed');
+    if (mode === 'ancestry-timeout') assert.equal(receipt.error, 'Proof deadline exceeded');
     if (!code) {
       assert.equal(receipt.assets.length, 2);
       assert.deepEqual(receipt.assets.map(row => row.path), manifest.files.map(row => row.path).filter(path => /^js\/.*\.js$/.test(path)).sort().slice(0, 2));
