@@ -2389,7 +2389,7 @@ function Inbox({
     </div>
   ) : null;
 
-  useLayoutEffect(() => {
+  function focusMoveTitle() {
     if (!focusDetails.current || phone) return;
     focusDetails.current = false;
     const heading = root.current?.querySelector<HTMLElement>(".home-focus-host .v2-pane-title");
@@ -2397,7 +2397,8 @@ function Inbox({
       heading.tabIndex = -1;
       heading.focus();
     }
-  });
+  }
+  useLayoutEffect(focusMoveTitle);
 
   const chosenId = chosenMove?.id;
   useLayoutEffect(() => {
@@ -2409,6 +2410,8 @@ function Inbox({
   function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
     if (openingLocked) return;
     focusDetails.current = keyboard && !phone;
+    // Reselecting the open move can leave React with no state change to commit.
+    if (move.id === chosenId) focusMoveTitle();
     setMoveId(move.id);
     if (move.kind === "item") openCard(move.item, opener);
     else {
