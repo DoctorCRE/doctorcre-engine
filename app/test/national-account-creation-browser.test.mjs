@@ -243,7 +243,7 @@ test('engine-backed national accounts confirm separate companies and save owner 
   const card = page.locator(`#accountGrid [data-account="${accountId}"]`);
   await card.waitFor();
   assert.equal(await card.count(),1);
-  await card.getByText('Deals late',{exact:true}).waitFor();
+  await card.getByText('Late deals',{exact:true}).waitFor();
   assert.equal((await card.textContent()).includes(account.account_client_ref),false);
   assert.deepEqual(writes[1].args, {name:account.account_name,owner:'joe',force_new:true,idempotency_key:writes[1].args.idempotency_key});
   assert.notEqual(writes[0].args.idempotency_key,writes[1].args.idempotency_key);
@@ -261,7 +261,8 @@ test('engine-backed national accounts confirm separate companies and save owner 
   assert.equal(savedOwner.path,`/api/engine/national-accounts/${accountId}/owner`);
   assert.deepEqual(savedOwner.args, {owner:'dell',base_version:0,idempotency_key:savedOwner.args.idempotency_key});
   await page.locator('#accountBack').click();
-  await card.getByText('Dell',{exact:true}).waitFor();
+  await card.getByTitle('Owned by Dell',{exact:true}).waitFor();
+  assert.equal(await card.locator('.account-owner [aria-hidden="true"]').textContent(),'D','the owner mark shows one initial, never the full name');
 });
 
 test('engine-backed market deals use account locations and an optional existing agent', async t => {

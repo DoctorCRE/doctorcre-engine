@@ -1,40 +1,82 @@
 .account-rollup-host { flex: none; min-width: 0; }
-.account-rollup { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-1); }
+.account-rollup { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-1) var(--space-4); }
 .account-rollup ul { margin: 0; padding: 0; list-style: none; }
-.account-rollup-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
-.account-rollup-head h3 { flex: 1 1 auto; margin: 0; font-size: var(--font-size-3); }
-.account-rollup-head h3 small { color: var(--fg-muted); font-size: var(--font-size-1); }
-.account-rollup-head label { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
-.account-rollup-head input { min-height: var(--touch); max-width: 100%; }
-.account-rollup-head .btn { min-height: var(--touch); }
+/* One quiet bar: the count on the left, the day and the copy action aligned on the right. */
+.account-rollup-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.account-rollup-head h3 { display: flex; flex: 1 1 auto; align-items: baseline; gap: var(--space-2); margin: 0; color: var(--fg-1); font-size: var(--font-size-title); }
+.account-rollup-head h3 small { color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+.account-rollup-head label { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); }
+.account-rollup-head :is(input, .btn) {
+  box-sizing: border-box; min-height: var(--touch); max-width: 100%; padding-inline: var(--space-2);
+  border: 1px solid var(--card-edge); border-radius: var(--radius-2); background-color: var(--bg-raised);
+  color: var(--fg-1); font-size: var(--font-size-small); font-variant-numeric: tabular-nums;
+  transition: box-shadow var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
+}
+.account-rollup-head .btn { padding-inline: var(--space-3); font-weight: var(--font-weight-medium); }
+@media (hover: hover) {
+  .account-rollup-head :is(input, .btn):hover:not(:disabled) { border-color: var(--ring); box-shadow: inset 0 0 0 99px var(--hover); }
+}
+.account-rollup-head .btn:active:not(:disabled) { box-shadow: inset 0 0 0 99px var(--pressed); }
+.account-rollup-head input:focus-visible { border-color: var(--focus); outline-offset: -1px; }
 .account-rollup-status:empty { display: none; }
-.account-rollup-status { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.account-rollup :is(.account-rollup-status, .account-rollup-cutoff) { margin: 0; color: var(--fg-3); font-size: var(--font-size-small); }
+.account-rollup-flags { display: grid; gap: var(--space-1); }
 .account-rollup-flags li {
-  padding: var(--space-1) var(--space-2); border-radius: var(--radius-1);
-  background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2));
-  color: var(--status-warn-ink); font-size: var(--font-size-1); font-weight: var(--font-weight-strong);
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-2);
+  background-color: color-mix(in srgb, var(--warn) 14%, var(--bg-raised));
+  color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-medium);
 }
 .account-rollup-locations { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--space-2); }
 .account-rollup-locations > li {
-  display: grid; gap: var(--space-1); align-content: start; min-width: 0; padding: var(--space-2);
-  border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1);
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; min-width: 0;
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--card-edge); border-radius: var(--radius-2); background-color: var(--bg-raised);
 }
-.account-rollup-locations h4 { margin: 0; overflow-wrap: anywhere; }
-.account-rollup-since, .account-rollup-empty { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
-.account-rollup-deal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding-block: var(--space-1); border-top: var(--hairline-width) solid var(--hairline); font-size: var(--font-size-1); }
-.account-rollup-deal a { flex: 1 1 100%; min-width: 0; color: var(--fg); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
-.account-rollup-cutoff { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
-.account-rollup-owner { color: var(--fg-muted); }
-.account-rollup-missing { flex: 1 1 100%; margin: 0; color: var(--fg-muted); overflow-wrap: anywhere; }
-.account-rollup-draft summary { min-height: var(--touch); display: flex; align-items: center; cursor: pointer; }
-.account-rollup-draft pre { margin: 0; padding: var(--space-2); max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-2); background: var(--surface-2); font-size: var(--font-size-1); }
+.account-rollup-locations h4 { margin: 0; color: var(--fg-1); font-size: var(--font-size-body); overflow-wrap: anywhere; }
+.account-rollup-since { color: var(--fg-3); font-size: var(--font-size-small); }
+.account-rollup-locations > li > :is(ul, .account-rollup-empty) { margin-block-start: var(--space-2); }
+.account-rollup-empty { margin: 0; color: var(--fg-3); font-size: var(--font-size-small); }
+.account-rollup-deal {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding-block: var(--space-2);
+  border-top: 1px solid var(--line-1); color: var(--fg-2); font-size: var(--font-size-small);
+}
+.account-rollup-deal a { flex: 1 1 100%; min-width: 0; color: var(--fg-1); font-weight: var(--font-weight-medium); text-decoration: none; overflow-wrap: anywhere; }
+.account-rollup-deal a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.account-rollup-deal > span:first-of-type::after { content: "·" / ""; margin-inline-start: var(--space-1); color: var(--fg-3); }
+.account-rollup-owner { color: var(--fg-3); }
+.account-rollup-missing { flex: 1 1 100%; margin: var(--space-1) 0 0; color: var(--fg-3); overflow-wrap: anywhere; }
+.account-rollup-draft { border-top: 1px solid var(--line-1); }
+:root[data-theme="light"] .account-rollup-deal { border-top-color: var(--line-2); }
+.account-rollup-draft summary {
+  display: flex; align-items: center; gap: var(--space-2); inline-size: fit-content; min-height: var(--touch);
+  margin-inline-start: calc(var(--space-2) * -1); padding-inline: var(--space-2); border-radius: var(--radius-2);
+  color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); cursor: pointer;
+  transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out);
+}
+.account-rollup-draft summary::-webkit-details-marker { display: none; }
+/* A drawn chevron, since a flex summary drops the native marker; it turns down when the preview opens. */
+.account-rollup-draft summary::before {
+  content: "" / ""; flex: none; inline-size: 6px; block-size: 6px; margin-inline: 1px 2px;
+  border-block-start: 1.5px solid currentColor; border-inline-end: 1.5px solid currentColor;
+  transform: rotate(45deg); transition: transform var(--duration-hover) var(--ease-out);
+}
+.account-rollup-draft[open] summary::before { transform: rotate(135deg); }
+.account-rollup-draft[open] summary { margin-block-end: var(--space-2); }
+@media (hover: hover) { .account-rollup-draft summary:hover { background-color: var(--hover); color: var(--fg-1); } }
+@media (prefers-reduced-motion: reduce) { .account-rollup-draft summary, .account-rollup-draft summary::before { transition: none; } }
+:root[data-motion="reduced"] :is(.account-rollup-draft summary, .account-rollup-draft summary::before) { transition: none; }
+.account-rollup-draft pre {
+  margin: 0; padding: var(--space-3); max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid var(--card-edge); border-radius: var(--radius-2); background-color: var(--bg-raised);
+  color: var(--fg-1); font: var(--font-size-small) / var(--line-height-small) var(--font-mono);
+}
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .account-rollup-deal a { display: flex; align-items: center; min-height: var(--touch); }
 }
 
-/* The phases keep room for their deal cards; when Locations does not fit below them, the main area scrolls. */
+/* The phases take the height of their deal cards and Locations keeps usable room below, with #boardSection scrolling on tight screens. */
 @media (min-width: 761px) {
-  .account-rollup-host { max-height: 45vh; overflow-y: auto; border-top: var(--hairline-width) solid var(--hairline); }
-  #accountKanban:has(~ .account-rollup-host:not([hidden])) { min-height: min(18rem, 40vh); }
+  .account-rollup-host { flex: 1 1 0; min-height: min(10rem, 25vh); overflow-y: auto; border-top: 1px solid var(--line-1); }
+  /* The phases never shrink below their cards, so a deal's buttons are never cut by the Locations below. */
+  #accountKanban:has(~ .account-rollup-host:not([hidden])) { flex: 0 0 auto; max-height: 44vh; padding-block-end: var(--space-3); }
 }

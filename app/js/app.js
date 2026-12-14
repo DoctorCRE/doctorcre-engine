@@ -385,25 +385,32 @@ function accountPulse(item, count, overdue) {
   return count > 0 ? "healthy" : "dormant";
 }
 
+// One initial in the round owner mark; the full name stays for screen readers and the tooltip.
+const ownerMark = (owner, caption) =>
+  el("span", { class: "account-owner", title: caption },
+    el("span", { "aria-hidden": "true" }, owner === 'Unassigned' ? '?' : owner.slice(0, 1)),
+    el("span", { class: "sr-only" }, caption));
+
 const accountMetric = (label, count, alert = false) =>
   el("div", { class: alert ? "is-alert" : null }, el("b", null, count), el("span", null, label));
 
 function engineAccountCard(item, attrs, name, owner, count, overdue) {
+  const parked = Number(item.parked_deals || 0);
   return [
     "\n      ", el(
       "button",
       attrs,
       "\n        ", el("header", null,
         el("h2", null, name),
-        el("span", { class: "account-owner", title: "Account owner" }, owner),
+        ownerMark(owner, `Owned by ${owner}`),
       ),
       "\n        ", el("div", { class: "account-metrics" },
         "\n          ",
-        accountMetric("Open deals", count),
+        accountMetric(count === 1 ? "Open deal" : "Open deals", count),
         "\n          ",
-        accountMetric("Deals late", overdue, overdue > 0),
+        accountMetric(overdue === 1 ? "Late deal" : "Late deals", overdue, overdue > 0),
         "\n          ",
-        accountMetric("Parked deals", Number(item.parked_deals || 0)),
+        accountMetric(parked === 1 ? "Parked deal" : "Parked deals", parked),
         "\n        ",
       ),
       "\n      ",
@@ -590,9 +597,7 @@ function nationalDealCard(deal) {
     variant: 'tile', className: 'account-deal-card', heading: 'h4',
     attributes: { 'data-shortcut-card': '' },
     title: el("button", { type: "button", class: "card-open", 'data-open-deal': deal.id, 'data-shortcut-open': '' }, deal.name),
-    meta: el("span", { class: "account-owner", title: `Owner: ${owner}` },
-      el("span", { "aria-hidden": "true" }, owner === 'Unassigned' ? '?' : owner.slice(0, 1)),
-      el("span", { class: "sr-only" }, `Owner: ${owner}`)),
+    meta: ownerMark(owner, `Owner: ${owner}`),
     body: [el("p", null, nationalMarketLabel(deal.market)),
       reason ? el("span", { class: "account-attention", title: reason }, "Needs attention") : null,
       el("button", { type: "button", class: "agent-button", "data-market-agent": deal.id,
