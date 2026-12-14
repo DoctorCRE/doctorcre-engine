@@ -454,7 +454,8 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
   .deal-list .deal-list-phase > h3 button::after {
     margin-inline-start: auto; margin-inline-end: 3px;
   }
-  .deal-list .deal-row { padding-inline: var(--space-4); }
+  .deal-list .deal-row,
+  .deal-list #prospectsLane .work-card--row:not(.deal-row) { padding-inline: var(--space-4); }
   .deal-list .deal-row + .deal-row::before { inset: 0 var(--space-4) auto; }
   .deal-list .deal-row:not(.closed-card) {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -495,6 +496,7 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
     display: grid; grid-template-columns: var(--deal-list-columns);
     column-gap: var(--space-4);
   }
+  .deal-list #prospectsLane .work-card--row:not(.deal-row) { padding-inline: var(--space-5); }
   .deal-list-head {
     min-block-size: 26px; align-items: center; padding-inline: var(--space-5);
     color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: var(--line-height-small);
