@@ -132,7 +132,7 @@ body.directory-page[data-directory="vendors"] #recordPanel .v2-pane-title { marg
 body.directory-page[data-directory="vendors"] #recordMeta > .row-fact .fact-label { color: var(--fg-3); }
 body.directory-page[data-directory="vendors"] #recordMeta > .row-fact .fact-value { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 body.directory-page[data-directory="vendors"] #recordScroll { padding-block-end: var(--space-6); }
-body.directory-page[data-directory="vendors"] #recordPanel .record-panel-body { gap: var(--space-4); }
+body.directory-page[data-directory="vendors"]:not([data-record-view="page"]) #recordPanel .record-panel-body { gap: var(--space-4); }
 body.directory-page[data-directory="vendors"] #recordPanel .record-section + .record-section {
   padding-block-start: var(--space-4);
   box-shadow: inset 0 1px 0 var(--line-1);
@@ -149,8 +149,9 @@ body.directory-page[data-directory="vendors"] #recordPanel .record-details > sum
   font-weight: var(--font-weight-medium);
 }
 body.directory-page[data-directory="vendors"] #recordPanel .record-details > summary:hover { color: var(--fg-1); }
+body.directory-page[data-directory="vendors"] #recordPanel .record-details > summary::-webkit-details-marker { display: none; }
 body.directory-page[data-directory="vendors"] #recordPanel .record-details > summary::before {
-  content: "▸";
+  content: "▸" / "";
   color: var(--fg-3);
   transition: rotate var(--duration-hover) var(--ease-out);
 }
