@@ -960,6 +960,8 @@ test("the board says when spend is unread instead of reporting $0", () =>
 		const starting = id(73);
 		const stopped = id(74);
 		const yesterdayOnly = id(75);
+		const stopDayMissed = id(76);
+		const stopPending = id(77);
 		const audience = {
 			places: [{ kind: "region", key: "100", name: "Example Region" }],
 			age_min: 30,
@@ -973,7 +975,8 @@ test("the board says when spend is unread instead of reporting $0", () =>
 				date_trunc('month', now() at time zone 'America/Chicago') + interval '1 month', interval '1 month') month;
 			insert into ad (id, created_by_user_id, post_id, name, created_at)
 			select ad, '${id(1)}', '${postId}', 'Example ' || ad, now() - interval '1 day'
-			from unnest(array['${draft}', '${fresh}', '${stale}', '${starting}', '${stopped}', '${yesterdayOnly}']::uuid[]) ad;
+			from unnest(array['${draft}', '${fresh}', '${stale}', '${starting}', '${stopped}', '${yesterdayOnly}',
+				'${stopDayMissed}', '${stopPending}']::uuid[]) ad;
 			insert into ad_version (ad_id, version, created_by_user_id, post_id, text_version, headline,
 				call_to_action, audience, placements, starts_at, ends_at, daily_cap_cents, lifetime_cap_cents)
 			select id, 1, created_by_user_id, post_id, 2, 'Example headline', 'LEARN_MORE',
@@ -984,7 +987,9 @@ test("the board says when spend is unread instead of reporting $0", () =>
 			update ad set status = 'approved' where id <> '${draft}';
 			update ad set status = 'launching' where id <> '${draft}';
 			update ad set status = 'live' where id <> '${draft}';
-			update ad set status = 'stopped', reason = 'partner_stop', final_at = now() - interval '6 hours' where id = '${stopped}';
+			update ad set status = 'stopped', reason = 'partner_stop', final_at = now() - interval '6 hours'
+			where id in ('${stopped}', '${stopDayMissed}', '${stopPending}');
+			insert into ad_control (ad_id, action, requested_by_user_id) values ('${stopPending}', 'stop', '${id(1)}');
 			insert into tracked_link (code, post_id, destination, ad_id)
 			select 'unread' || right(id::text, 1), post_id, 'https://example.test', id from ad;
 			insert into ad_handoff (ad_id, step, external_id, recorded_at) values
@@ -992,11 +997,15 @@ test("the board says when spend is unread instead of reporting $0", () =>
 				('${stale}', 'activated', '9002', now() - interval '1 day'),
 				('${starting}', 'activated', '9003', now() - interval '5 minutes'),
 				('${stopped}', 'activated', '9004', now() - interval '1 day'),
-				('${yesterdayOnly}', 'activated', '9005', now() - interval '2 days');
+				('${yesterdayOnly}', 'activated', '9005', now() - interval '2 days'),
+				('${stopDayMissed}', 'activated', '9006', now() - interval '1 day'),
+				('${stopPending}', 'activated', '9007', now() - interval '1 day');
 			insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks) values
 				('${fresh}', (now() at time zone 'America/Chicago')::date, now() - interval '10 minutes', 0, 0, 0),
 				('${stale}', (now() at time zone 'America/Chicago')::date, now() - interval '3 hours', 2500, 900, 9),
-				('${stopped}', (now() at time zone 'America/Chicago')::date - 1, now() - interval '5 hours', 4000, 1500, 12),
+				('${stopped}', ((now() - interval '6 hours') at time zone 'America/Chicago')::date, now() - interval '5 hours', 4000, 1500, 12),
+				('${stopDayMissed}', ((now() - interval '6 hours') at time zone 'America/Chicago')::date - 1, now() - interval '5 hours', 0, 0, 0),
+				('${stopPending}', ((now() - interval '6 hours') at time zone 'America/Chicago')::date, now() - interval '5 hours', 0, 0, 0),
 				('${yesterdayOnly}', (now() at time zone 'America/Chicago')::date - 1, now() - interval '5 minutes', 3000, 800, 8);
 		`);
 		const {
@@ -1029,6 +1038,12 @@ test("the board says when spend is unread instead of reporting $0", () =>
 		});
 		assert.equal(spend.get(starting)?.measure.state, "first_read_due");
 		assert.equal(spend.get(stopped)?.measure.state, "measured");
+		for (const unresolved of [stopDayMissed, stopPending])
+			assert.equal(
+				spend.get(unresolved)?.measure.state,
+				"unavailable",
+				"a stopped ad's spend is final only once Meta confirms the stop and a reading covers that day",
+			);
 		assert.equal(
 			spend.get(yesterdayOnly)?.measure.state,
 			"unavailable",
@@ -1120,16 +1135,101 @@ test("an ad stopped before any reading keeps its total cap committed until a rea
 			.parse(await refused.json());
 		assert.equal(error, "over_monthly_ceiling");
 
+		const stopDay =
+			"((now() - interval '1 hour') at time zone 'America/Chicago')::date";
 		await db.query(
 			`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
-			values ($1, (now() at time zone 'America/Chicago')::date, now(), 0, 0, 0)`,
+			values ($1, ${stopDay} - 1, now(), 0, 0, 0)`,
+			[stopped],
+		);
+		const earlierDay = await call(
+			`/${next}/approval`,
+			{ ...key(3), version: 1 },
+			env,
+		);
+		assert.equal(
+			earlierDay.status,
+			422,
+			"a later reading of an earlier day says nothing about the stop day",
+		);
+		await db.query(
+			`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+			values ($1, ${stopDay}, now(), 0, 0, 0)`,
 			[stopped],
 		);
 		await answer(
-			await call(`/${next}/approval`, { ...key(3), version: 1 }, env),
+			await call(`/${next}/approval`, { ...key(4), version: 1 }, env),
 			200,
 			{ ad_id: next, status: "approved", version: 1 },
 		);
+	}));
+
+test("two approvals at once count each other and a stopped ad's unread cap", () =>
+	withDatabase(async ({ db }, env) => {
+		const stopped = id(81);
+		await db.query(`
+			insert into ad_spend_ceiling
+			select month::date, 100000
+			from generate_series(date_trunc('month', now() at time zone 'America/Chicago') - interval '1 month',
+				date_trunc('month', now() at time zone 'America/Chicago') + interval '2 months', interval '1 month') month;
+			insert into ad (id, created_by_user_id, post_id, name, created_at)
+			values ('${stopped}', '${id(1)}', '${postId}', 'Example stopped unread', now() - interval '1 day');
+			insert into ad_version (ad_id, version, created_by_user_id, post_id, text_version, headline,
+				call_to_action, audience, placements, starts_at, ends_at, daily_cap_cents, lifetime_cap_cents)
+			values ('${stopped}', 1, '${id(1)}', '${postId}', 2, 'Example headline', 'LEARN_MORE',
+				'${JSON.stringify(state.version.audience)}', array['facebook'], now() - interval '2 days', now() + interval '6 days', 5000, 50000);
+			insert into ad_approval (ad_id, version, approved_by_user_id, approved_at)
+			values ('${stopped}', 1, '${id(1)}', now() - interval '3 days');
+			update ad set status = 'approved' where id = '${stopped}';
+			update ad set status = 'launching' where id = '${stopped}';
+			update ad set status = 'live' where id = '${stopped}';
+			update ad set status = 'stopped', reason = 'partner_stop', final_at = now() - interval '1 hour' where id = '${stopped}';
+			insert into tracked_link (code, post_id, destination, ad_id)
+			values ('stopped', '${postId}', 'https://example.test', '${stopped}');
+			insert into ad_handoff (ad_id, step, external_id, recorded_at)
+			values ('${stopped}', 'activated', '9102', now() - interval '1 day');
+		`);
+		const drafts: string[] = [];
+		for (const n of [1, 2]) {
+			const drafted = await call(
+				"",
+				{
+					...key(n),
+					post_id: postId,
+					name: `Example competing ad ${n}`,
+					destination: "https://example.test/inquire/lease-review",
+					version: {
+						...state.version,
+						starts_at: new Date(Date.now() + 2 * 86400000).toISOString(),
+						ends_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+					},
+				},
+				env,
+			);
+			drafts.push(draftResponse.parse(await drafted.json()).ad_id);
+		}
+		// Holding the ceiling rows keeps each approval open until both have reached their check.
+		await db.query("begin; select from ad_spend_ceiling for update");
+		const approvals = drafts.map((ad, n) =>
+			call(`/${ad}/approval`, { ...key(10 + n), version: 1 }, env),
+		);
+		// Activity statistics are a snapshot per transaction, so each look clears it first.
+		const waiting = async () => {
+			await db.query("select pg_stat_clear_snapshot()");
+			const { rows } = await db.query<{ count: string }>(
+				`select count(*) from pg_stat_activity
+				where datname = current_database() and wait_event_type = 'Lock'`,
+			);
+			return Number(rows[0]?.count);
+		};
+		while ((await waiting()) < 2);
+		await db.query("commit");
+		const statuses = (await Promise.all(approvals)).map(({ status }) => status);
+		assert.deepEqual(statuses.toSorted(), [200, 422]);
+		const board = z
+			.object({ month: z.object({ committed_cents: z.number() }) })
+			.parse(await (await call("", undefined, env)).json());
+		assert.ok(board.month.committed_cents <= 100000);
 	}));
 
 test("the Scorecard totals how inquiries heard about us inside the Central month", () =>

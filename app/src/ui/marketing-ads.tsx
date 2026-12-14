@@ -59,7 +59,7 @@ const placeKinds = ["city", "region", "zip"] as const;
 type Place = AdVersion["audience"]["places"][number];
 type Interest = AdVersion["audience"]["interests"][number];
 type VersionInput = Omit<AdVersion, "meta_daily_budget_cents">;
-/** A save closes the open form unless `close` is false, as for an action taken outside that form. */
+/** A save closes the open form and inspects the saved ad, unless `close` is false for an action taken outside that form. */
 type Submission = (path: string, body: object, message: string, close?: boolean) => Promise<Saved | undefined>;
 type PlaceRow = {
   row: string;
@@ -862,7 +862,7 @@ export function PaidAdsTab({
     try {
       const result = await api.save(path, body);
       setNotice(result.ok ? message : (saveErrors.get(result.error) ?? "The change could not be saved. Try again."));
-      if (result.ok) setInspected((current) => savedAdId(result.data) ?? current);
+      if (result.ok && close) setInspected((current) => savedAdId(result.data) ?? current);
       if (
         result.ok ||
         result.error === "stale_version" ||

@@ -77,6 +77,9 @@ const readbackOk: MetaReadback = {
 		message: "Two new dental suites near Harbor City.",
 		link: trackedLink,
 		image_hash: imageHash,
+		headline: "Dental suites near Harbor City",
+		call_to_action: "LEARN_MORE",
+		call_to_action_link: trackedLink,
 	},
 	statuses: ["PAUSED", "PAUSED", "PAUSED"],
 };
@@ -402,6 +405,34 @@ test("matchesApproval accepts the drawn readback and names every mismatch in the
 	);
 });
 
+test("matchesApproval keeps interest group boundaries, so either-of and all-of never match", () => {
+	const both = {
+		...version,
+		audience: {
+			...version.audience,
+			interests: [
+				{ id: "6003000000001", name: "Dentistry" },
+				{ id: "6003000000002", name: "Orthodontics" },
+			],
+		},
+	};
+	const read = (interests: string[]) => ({ ...readbackOk, interests });
+	assert.deepEqual(
+		matchesApproval({
+			approved: both,
+			read: read(["6003000000001,6003000000002"]),
+		}),
+		[],
+	);
+	assert.deepEqual(
+		matchesApproval({
+			approved: both,
+			read: read(["6003000000001", "6003000000002"]),
+		}),
+		["interests"],
+	);
+});
+
 test("matchesCreative accepts only the recorded creative with the approved Page, message, link and image", () => {
 	const expected = readbackOk.creative;
 	assert.ok(expected);
@@ -414,6 +445,9 @@ test("matchesCreative accepts only the recorded creative with the approved Page,
 		{ message: null },
 		{ link: "https://example.test/elsewhere" },
 		{ image_hash: null },
+		{ headline: "Example other headline" },
+		{ call_to_action: "SIGN_UP" },
+		{ call_to_action_link: "https://example.test/elsewhere" },
 	])
 		assert.equal(
 			matchesCreative({ expected, read: { ...expected, ...changed } }),
@@ -685,6 +719,11 @@ test("readBack reads the drawn fields of the campaign, ad set and ad into the re
 						link: trackedLink,
 						message: "Two new dental suites near Harbor City.",
 						image_hash: imageHash,
+						name: "Dental suites near Harbor City",
+						call_to_action: {
+							type: "LEARN_MORE",
+							value: { link: trackedLink },
+						},
 					},
 				},
 			},

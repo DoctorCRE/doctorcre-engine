@@ -237,6 +237,9 @@ export type ReadCreative = {
 	message: string | null;
 	link: string;
 	image_hash: string | null;
+	headline: string | null;
+	call_to_action: string | null;
+	call_to_action_link: string | null;
 };
 
 export type MetaReadback = {
@@ -276,7 +279,7 @@ function sameInstant(read: string | null, approved: string) {
 }
 
 function sameList(read: readonly string[], approved: readonly string[]) {
-	return read.join(",") === approved.join(",");
+	return JSON.stringify(read) === JSON.stringify(approved);
 }
 
 export function matchesApproval({
@@ -333,7 +336,10 @@ export function matchesCreative({
 		read.page_id === expected.page_id &&
 		read.message === expected.message &&
 		read.link === expected.link &&
-		read.image_hash === expected.image_hash
+		read.image_hash === expected.image_hash &&
+		read.headline === expected.headline &&
+		read.call_to_action === expected.call_to_action &&
+		read.call_to_action_link === expected.call_to_action_link
 	);
 }
 
@@ -383,6 +389,8 @@ export type MetaAdsAccess = {
 	fetcher: typeof fetch;
 	ad_account_id: string;
 	token: string;
+	/** A call that could still be running at this time is never started. */
+	until?: number;
 };
 
 export type MetaCall<T> =
@@ -455,6 +463,13 @@ const adRead = z.object({
 						link: z.string(),
 						message: z.string().optional(),
 						image_hash: z.string().optional(),
+						name: z.string().optional(),
+						call_to_action: z
+							.object({
+								type: z.string(),
+								value: z.object({ link: z.string().optional() }).optional(),
+							})
+							.optional(),
 					}),
 				})
 				.optional(),
@@ -484,6 +499,11 @@ async function graphCall<T>(
 	request: GraphRequest,
 	schema: z.ZodType<T>,
 ): Promise<MetaCall<T>> {
+	if (
+		access.until !== undefined &&
+		Date.now() + requestTimeoutMs > access.until
+	)
+		return { outcome: "retry" };
 	const authorization = { Authorization: `Bearer ${access.token}` };
 	let response: Response;
 	try {
@@ -688,7 +708,7 @@ export async function readBack(
 			advantage_audience:
 				targeting.targeting_automation?.advantage_audience ?? null,
 			places: readPlaces(targeting.geo_locations),
-			interests: targeting.flexible_spec.map(readInterestGroup),
+			interests: targeting.flexible_spec.map(readInterestGroup).toSorted(),
 			creative:
 				creative && story
 					? {
@@ -697,6 +717,10 @@ export async function readBack(
 							message: story.link_data.message ?? null,
 							link: story.link_data.link,
 							image_hash: story.link_data.image_hash ?? null,
+							headline: story.link_data.name ?? null,
+							call_to_action: story.link_data.call_to_action?.type ?? null,
+							call_to_action_link:
+								story.link_data.call_to_action?.value?.link ?? null,
 						}
 					: null,
 			statuses: [campaign.value.status, adSet.value.status, ad.value.status],

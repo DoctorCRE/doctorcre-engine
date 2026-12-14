@@ -6,7 +6,7 @@ import {
 import { failureKind } from "../../failure.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
-import { monthCommitment } from "./commitment.ts";
+import { coveredDay, deliveryEnd, monthCommitment } from "./commitment.ts";
 import { metaAccess, type PaidAdsBindings, runAdLauncher } from "./launcher.ts";
 import {
 	type MetaAdsAccess,
@@ -108,8 +108,9 @@ export async function spendFigures(
 			| "control_id"
 			| "activated_at"
 			| "final_at"
+			| "ended_at"
 			| "read_at"
-			| "today_read_at",
+			| "day_read_at",
 			string | null
 		> & {
 			pending_control: Control | null;
@@ -136,7 +137,8 @@ export async function spendFigures(
 			committed.cents::text as month_commitment_cents,
 			ctrl.id as control_id, ctrl.action as pending_control,
 			to_jsonb(activated.recorded_at)#>>'{}' as activated_at, to_jsonb(a.final_at)#>>'{}' as final_at,
-			to_jsonb(spend.read_at)#>>'{}' as read_at, to_jsonb(spend.today_read_at)#>>'{}' as today_read_at
+			to_jsonb(ended.at)#>>'{}' as ended_at, to_jsonb(spend.read_at)#>>'{}' as read_at,
+			to_jsonb(spend.day_read_at)#>>'{}' as day_read_at
 		from ad a
 		join ad_approval ap on ap.ad_id = a.id
 		join ad_version v on (v.ad_id, v.version) = (ap.ad_id, ap.version)
@@ -146,10 +148,12 @@ export async function spendFigures(
 		left join ad_spend_ceiling ceiling on ceiling.month = m.first_day
 		left join ad_control ctrl on ctrl.ad_id = a.id and ctrl.outcome = 'pending'
 		left join ad_handoff activated on activated.ad_id = a.id and activated.step = 'activated'
+		cross join lateral (select ${deliveryEnd("a")} as at) ended
 		cross join lateral (
 			select coalesce(sum(r.spend_cents), 0) as total_cents,
 				coalesce(sum(r.spend_cents) filter (where r.day = m.day), 0) as today_cents,
-				max(r.read_at) as read_at, max(r.read_at) filter (where r.day = m.day) as today_read_at
+				max(r.read_at) as read_at,
+				max(r.read_at) filter (where r.day = ${coveredDay(sql.ref("ended.at"), sql.ref("m.day"))}) as day_read_at
 			from (select distinct on (day) day, spend_cents, read_at from ad_spend_reading
 				where ad_id = a.id order by day, read_at desc) r
 		) spend

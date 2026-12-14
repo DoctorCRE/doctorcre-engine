@@ -72,7 +72,7 @@ function fakeGraph(
 		read,
 		checkTransactions = true,
 	}: {
-		answer?: (sent: Sent) => Response | "drop" | undefined;
+		answer?: (sent: Sent) => Response | Promise<Response> | "drop" | undefined;
 		read?: (object: MetaObject, value: Record<string, unknown>) => void;
 		checkTransactions?: boolean;
 	} = {},
@@ -674,6 +674,129 @@ test("a same-name creative with another Page, message or link, or a changed audi
 			assert.equal((await adRow(db, ad))?.reason, "meta_mismatch");
 			assert.deepEqual(activations(changed.sent), []);
 		}
+	});
+});
+
+test("a lookup held past the lease never creates the creative after another run took over", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	await withLauncher(async ({ db }, env) => {
+		const ad = await insertAd(db, 313, { post: textPost });
+		let reached!: () => void;
+		const pageHeld = new Promise<void>((resolve) => {
+			reached = resolve;
+		});
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let hold = true;
+		const meta = fakeGraph(db, {
+			answer: ({ method, url }) => {
+				if (method !== "GET" || !url.includes("/adcreatives?") || !hold) return;
+				hold = false;
+				reached();
+				return released.then(() => Response.json({ data: [] }));
+			},
+		});
+		const first = runAdLauncher(env, at, meta.fetcher);
+		await pageHeld;
+		t.mock.timers.setTime(Date.now() + 2 * 60_000);
+		await db.query(
+			"update ad set launch_claimed_until = now() - interval '1 second' where id = $1",
+			[ad],
+		);
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal((await adRow(db, ad))?.status, "live");
+		release();
+		await first;
+		assert.equal(posts(meta.sent, `${adAccount}/adcreatives`).length, 1);
+	});
+});
+
+type ReadStory = {
+	object_story_spec: {
+		link_data: {
+			name?: string;
+			call_to_action?: { type: string; value: { link: string } };
+		};
+	};
+};
+
+test("a creative whose headline or call to action changed at Meta fails before ACTIVE", async () => {
+	await withLauncher(async ({ db }, env) => {
+		for (const [n, change] of [
+			[
+				314,
+				(link: ReadStory["object_story_spec"]["link_data"]) => {
+					link.name = "Example other headline";
+				},
+			],
+			[
+				315,
+				(link: ReadStory["object_story_spec"]["link_data"]) => {
+					link.call_to_action = {
+						type: "LEARN_MORE",
+						value: { link: "https://example.test/elsewhere" },
+					};
+				},
+			],
+		] as const) {
+			const ad = await insertAd(db, n, { post: textPost });
+			const meta = fakeGraph(db, {
+				read: (object, value) => {
+					if (object.edge !== "ads") return;
+					const creative = structuredClone(value.creative) as ReadStory;
+					change(creative.object_story_spec.link_data);
+					value.creative = creative;
+				},
+			});
+			await runAdLauncher(env, at, meta.fetcher);
+			assert.equal((await adRow(db, ad))?.reason, "meta_mismatch");
+			assert.deepEqual(activations(meta.sent), []);
+		}
+	});
+});
+
+test("a retried activation reads Meta's copy again, so an edit after verification never goes live", async () => {
+	await withLauncher(async ({ db }, env) => {
+		const relaunch = async (ad: string, meta: ReturnType<typeof fakeGraph>) => {
+			await db.query(
+				"update ad set launch_claimed_until = now() - interval '1 second' where id = $1",
+				[ad],
+			);
+			await runAdLauncher(env, at, meta.fetcher);
+		};
+		const dropActive = (nth: number) => {
+			let seen = 0;
+			return ({ body }: Sent) =>
+				JSON.stringify(body) === '{"status":"ACTIVE"}' && ++seen === nth
+					? ("drop" as const)
+					: undefined;
+		};
+
+		const edited = await insertAd(db, 316, { post: textPost });
+		const meta = fakeGraph(db, { answer: dropActive(1) });
+		await runAdLauncher(env, at, meta.fetcher);
+		const done = await handoffs(db, edited);
+		assert.ok(done.verified && !done.activated);
+		const creative = meta.objects.get(String(done.creative))
+			?.body as ReadStory & Record<string, unknown>;
+		creative.object_story_spec.link_data.name = "Example edited headline";
+		await relaunch(edited, meta);
+		assert.equal((await adRow(db, edited))?.reason, "meta_mismatch");
+		assert.equal(activations(meta.sent).length, 1, "only the dropped ACTIVE");
+
+		const partial = await insertAd(db, 317, { post: textPost });
+		const resumed = fakeGraph(db, { answer: dropActive(2) });
+		await runAdLauncher(env, at, resumed.fetcher);
+		const ad = String((await handoffs(db, partial)).ad);
+		assert.equal(resumed.objects.get(ad)?.status, "ACTIVE");
+		await relaunch(partial, resumed);
+		assert.equal(
+			(await adRow(db, partial))?.status,
+			"live",
+			"children switched on before the interruption still match",
+		);
 	});
 });
 

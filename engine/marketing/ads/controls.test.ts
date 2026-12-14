@@ -743,20 +743,42 @@ test("resume refuses while a stopped ad's unread spend still holds the month's c
 			codes: ["over_monthly_ceiling"],
 		});
 		assert.deepEqual(meta.sent, []);
+		const read = (at: string) =>
+			db.query(
+				`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+				values ($1, '2027-01-20', $2, 1000, 10, 1)`,
+				[stopped, at],
+			);
+		const resumeAgain = (n: number) =>
+			call(
+				`/${paused}/control`,
+				{ idempotency_key: key(n), action: "resume" },
+				env,
+			);
 		await db.query(
-			`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
-			values ($1, '2027-01-20', '2027-01-20T14:55:00Z', 1000, 10, 1)`,
+			"insert into ad_control (ad_id, action, requested_by_user_id, requested_at) values ($1, 'stop', $2, '2027-01-20T14:50:00Z')",
+			[stopped, partner],
+		);
+		await read("2027-01-20T14:55:00Z");
+		await answer(await resumeAgain(25), 422, {
+			error: "ad_rules",
+			codes: ["over_monthly_ceiling"],
+		});
+		await db.query(
+			"update ad_control set outcome = 'applied', settled_at = '2027-01-20T14:57:00Z' where ad_id = $1",
 			[stopped],
 		);
-		await answer(
-			await call(
-				`/${paused}/control`,
-				{ idempotency_key: key(25), action: "resume" },
-				env,
-			),
-			200,
-			{ ad_id: paused, status: "live" },
+		await answer(await resumeAgain(26), 422, {
+			error: "ad_rules",
+			codes: ["over_monthly_ceiling"],
+		});
+		assert.deepEqual(
+			meta.sent,
+			[],
+			"the cap stays committed until a reading after Meta confirmed the stop",
 		);
+		await read("2027-01-20T14:58:00Z");
+		await answer(await resumeAgain(27), 200, { ad_id: paused, status: "live" });
 	});
 });
 

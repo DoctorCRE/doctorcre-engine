@@ -3429,6 +3429,42 @@ test("Scorecard counts submissions for the selected week across partner views", 
   await summary.getByText("Submission counts unavailable", { exact: true }).waitFor();
 });
 
+test("Scorecard shows paid spend with readings missing as Unavailable in totals and rows", async (t) => {
+  const engine = freshEngine();
+  const unread = {
+    ...paidResults,
+    spend_cents: 0,
+    leads: 1,
+    cost_per_lead_cents: 0,
+    qualified_conversations: 1,
+    cost_per_qualified_conversation_cents: 0,
+    spend_complete: false,
+  };
+  engine.paidScorecard = {
+    ...engine.paidScorecard,
+    ceiling_cents: 100000,
+    paid: unread,
+    ads: [{ ...unread, ad_id: id(308), name: "Example unread ad", status: "live" }],
+  };
+  const page = await openMarketing(t, viewports[0], engine, "tab=accounts");
+  await page.getByRole("tab", { name: "Scorecard", exact: true }).click();
+  const results = page.getByRole("region", { name: "Paid ads this month" });
+  const paid = results.getByLabel("Paid results");
+  await paid.getByText("Unavailable of $1,000.00", { exact: true }).waitFor();
+  const row = results.getByRole("list", { name: "Ad results" }).getByRole("listitem");
+  for (const scope of [paid, row]) {
+    const facts = Object.fromEntries(
+      await scope
+        .locator("dt")
+        .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
+    );
+    assert.equal(facts["Cost per lead"], "Unavailable");
+    assert.equal(facts["Cost per person (estimate)"], "Unavailable");
+  }
+  await row.getByText("Unavailable", { exact: true }).first().waitFor();
+  assert.equal(await results.getByText(/\$0\.00/).count(), 0, "no spend or cost shows a false $0.00");
+});
+
 test("Scorecard shows paid and organic results for the current Central month below Results", async (t) => {
   const engine = freshEngine();
   const page = await openMarketing(t, viewports[0], engine, "tab=accounts");
@@ -3672,6 +3708,24 @@ test("applying another ad's recommended Pause keeps an unsaved New ad draft open
   await page.getByText("Pause requested.", { exact: true }).waitFor();
   adWrite(engine, 0, `${adsPath}/${unread.id}/control`, { action: "pause" });
   assert.equal(await form.getByLabel("Ad name").inputValue(), "Example unsaved draft");
+});
+
+test("applying another ad's recommended Pause keeps an open Edit ad form and its input", async (t) => {
+  const engine = freshEngine();
+  const draft = sampleAd(306, "Example draft ad", "draft");
+  const unread = sampleAd(307, "Example unread ad", "live");
+  unread.spend = { ...unread.spend, measure: { state: "unavailable", since: "2026-12-02T13:30:00Z" } };
+  engine.paidAds.ads = [draft, unread];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads");
+  const card = await inspect(page, draft.name);
+  await button(card, "Edit").click();
+  const form = page.getByRole("form", { name: "Edit ad" });
+  await form.getByLabel("Headline").fill("Example unsaved headline");
+  const review = page.getByRole("region", { name: "Drafted for partner review" });
+  await button(review, `Pause ${unread.name}`).click();
+  await page.getByText("Pause requested.", { exact: true }).waitFor();
+  adWrite(engine, 0, `${adsPath}/${unread.id}/control`, { action: "pause" });
+  assert.equal(await form.getByLabel("Headline").inputValue(), "Example unsaved headline");
 });
 
 test("a held month read that answers after a newer one never replaces the newer spend", async (t) => {

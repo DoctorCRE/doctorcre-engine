@@ -22,7 +22,7 @@ import {
 	offerLinkTarget,
 	prepareAdLink,
 } from "../links.ts";
-import { monthCommitment } from "./commitment.ts";
+import { coveredDay, deliveryEnd, monthCommitment } from "./commitment.ts";
 import { costPerLead, metaDailyBudget } from "./money.ts";
 import {
 	type AdVersionInput,
@@ -247,30 +247,40 @@ function requireAdRules(version: unknown, format: string) {
 	if (codes.length) throw new AdRefusal("ad_rules", codes);
 }
 
+const flightMonths = (ad_id: string, version: number) => sql`
+	select m::date as month
+	from ad_version v
+	cross join lateral generate_series(
+		date_trunc('month', v.starts_at at time zone 'America/Chicago'),
+		date_trunc('month', v.ends_at at time zone 'America/Chicago'), interval '1 month') m
+	where (v.ad_id, v.version) = (${ad_id}, ${version})
+		and m < v.ends_at at time zone 'America/Chicago'
+	order by m
+	-- A flight lasts at most 90 days, so it touches at most four months.
+	limit 4`;
+
 // The ceiling trigger releases a stopped ad's whole cap, so the rest of an unread one is
-// counted here. A month without a ceiling is left to the trigger, which names it first.
+// counted here. A month lock taken first makes a competing approval count this one.
+// A month without a ceiling is left to the trigger, which names it first.
 async function requireCeilingRoom(
 	db: Transaction<DB>,
 	ad_id: string,
 	version: number,
 ) {
+	await sql`
+		select pg_advisory_xact_lock(hashtextextended('ad_spend_ceiling ' || f.month, 0))
+		from (${flightMonths(ad_id, version)}) f order by f.month
+	`.execute(db);
 	const { rows } = await sql<{ month: string }>`
 		with flight as (
-			select m::date as month, ceiling.ceiling_cents
-			from ad_version v
-			cross join lateral generate_series(
-				date_trunc('month', v.starts_at at time zone 'America/Chicago'),
-				date_trunc('month', v.ends_at at time zone 'America/Chicago'), interval '1 month') m
-			left join ad_spend_ceiling ceiling on ceiling.month = m::date
-			where (v.ad_id, v.version) = (${ad_id}, ${version})
-				and m < v.ends_at at time zone 'America/Chicago'
+			select f.month, ceiling.ceiling_cents
+			from (${flightMonths(ad_id, version)}) f
+			left join ad_spend_ceiling ceiling on ceiling.month = f.month
 		)
 		select to_char(f.month, 'YYYY-MM') as month from flight f
 		where not exists (select from flight where ceiling_cents is null)
 			and ${monthCommitment(sql.ref("f.month"))} > f.ceiling_cents
 		order by f.month
-		-- A flight lasts at most 90 days, so it touches at most four months.
-		limit 4
 	`.execute(db);
 	if (rows.length)
 		throw new AdRefusal(
@@ -562,9 +572,10 @@ type ListedAd = {
 		today_cents: number;
 		total_cents: number;
 		read_at: string | null;
-		today_read_at: string | null;
+		day_read_at: string | null;
 		activated_at: string | null;
 		final_at: string | null;
+		ended_at: string | null;
 	};
 	pending_control: {
 		action: string;
@@ -620,8 +631,8 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 					'audience', v.audience, 'placements', v.placements, 'starts_at', v.starts_at, 'ends_at', v.ends_at,
 					'daily_cap_cents', v.daily_cap_cents, 'lifetime_cap_cents', v.lifetime_cap_cents),
 				'spend', jsonb_build_object('today_cents', spend.today_cents, 'total_cents', spend.total_cents,
-					'read_at', spend.read_at, 'today_read_at', spend.today_read_at,
-					'activated_at', activated.recorded_at, 'final_at', a.final_at),
+					'read_at', spend.read_at, 'day_read_at', spend.day_read_at,
+					'activated_at', activated.recorded_at, 'final_at', a.final_at, 'ended_at', ended.at),
 				'pending_control', case when ctrl.id is not null then jsonb_build_object(
 					'action', ctrl.action, 'requested_at', ctrl.requested_at,
 					'by', case when ctrl.requested_by_user_id is null then 'guard' else 'partner' end) end
@@ -637,10 +648,11 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 			left join ad_control ctrl on ctrl.ad_id = a.id and ctrl.outcome = 'pending'
 			left join ad_handoff activated on activated.ad_id = a.id and activated.step = 'activated'
 			cross join calendar c
+			cross join lateral (select ${deliveryEnd("a")} as at) ended
 			cross join lateral (
 				select coalesce(sum(r.spend_cents) filter (where r.day = c.day), 0) as today_cents,
 					coalesce(sum(r.spend_cents), 0) as total_cents, max(r.read_at) as read_at,
-					max(r.read_at) filter (where r.day = c.day) as today_read_at
+					max(r.read_at) filter (where r.day = ${coveredDay(sql.ref("ended.at"), sql.ref("c.day"))}) as day_read_at
 				from (select distinct on (day) day, spend_cents, read_at from ad_spend_reading
 					where ad_id = a.id order by day, read_at desc) r
 			) spend
@@ -824,11 +836,13 @@ const scorecardRows = (firstDay: string) => sql<{
 		), submits as (
 			select ad_id, count(*) as submits from month_inquiries where ad_id is not null group by ad_id
 		), coverage as (
-			select a.id as ad_id, h.recorded_at as activated_at, a.final_at, spend.read_at, spend.today_read_at
+			select a.id as ad_id, h.recorded_at as activated_at, a.final_at, ended.at as ended_at,
+				spend.read_at, spend.day_read_at
 			from ad a join ad_handoff h on h.ad_id = a.id and h.step = 'activated' cross join bounds b
+			cross join lateral (select ${deliveryEnd("a")} as at) ended
 			cross join lateral (
 				select max(r.read_at) as read_at,
-					max(r.read_at) filter (where r.day = (now() at time zone 'America/Chicago')::date) as today_read_at
+					max(r.read_at) filter (where r.day = ${coveredDay(sql.ref("ended.at"), sql`(now() at time zone 'America/Chicago')::date`)}) as day_read_at
 				from ad_spend_reading r where r.ad_id = a.id
 			) spend
 			where h.recorded_at < b.ends_at and (a.final_at is null or a.final_at > b.starts_at)
