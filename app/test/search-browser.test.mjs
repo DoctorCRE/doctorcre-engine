@@ -1112,7 +1112,7 @@ test('Search reading pane frames facts and linked deals, contextualizes Ask Doc,
   assert.equal(dealStyle.factsBorder, '1px');
   assert.notEqual(dealStyle.factsRadius, '0px');
   assert.equal(dealStyle.phaseToneDiffers, true);
-  assert.equal(dealStyle.placeholder, 'Ask about Demo Cedar Renewal');
+  assert.equal(dealStyle.placeholder, 'Ask about this deal');
   assert.equal(dealStyle.askHasIcon, true);
   assert.equal(dealStyle.openHasIcon, true);
   assert.equal(dealStyle.saveRightAligned, true);
@@ -1127,5 +1127,5 @@ test('Search reading pane frames facts and linked deals, contextualizes Ask Doc,
   assert.equal(dealCard.border, '1px');
   assert.equal(dealCard.decoration, 'none');
   assert.equal(dealCard.hasIcon, true);
-  assert.equal(dealCard.placeholder, 'Ask about Demo Cedar Practice');
+  assert.equal(dealCard.placeholder, 'Ask about this client');
 });

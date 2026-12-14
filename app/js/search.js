@@ -143,8 +143,9 @@ function askAboutResult({ row, group }, name) {
   const key = view.selected;
   const kind = DEAL_GROUPS.includes(group.id) ? "deal" : searchDocRole(view.payload.parties.find(party => party.id === row.id));
   const href = docRecordHref(kind, row.id);
+  const kindPrompt = KIND_LABELS[group.id]?.toLowerCase() ?? "result";
   const field = el("input", { class: "v2-field", autocomplete: "off", maxlength: "2000",
-    placeholder: `Ask about ${name}`, "aria-label": `Question for Doc about ${name}` });
+    placeholder: `Ask about this ${kindPrompt}`, "aria-label": `Question for Doc about ${name}` });
   field.value = view.questions.get(key) ?? "";
   const link = el("a", { class: "v2-btn v2-btn--secondary" }, icon("spark"), "Ask Doc");
   function update() {

@@ -52,9 +52,9 @@
   font: inherit;
   font-weight: var(--font-weight-medium);
   text-decoration: none;
+  user-select: none;
 }
-:is(#searchChips, #recentSearches, #savedViewList) .chip:hover { background-color: var(--hover); color: var(--fg-1); }
-:is(#searchChips, #recentSearches, #savedViewList) .chip:active { background-color: var(--pressed); }
+:is(#searchChips, #recentSearches, #savedViewList) .chip:hover:not(:active) { background-color: var(--hover); color: var(--fg-1); }
 :is(#searchChips, #recentSearches, #savedViewList) .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 #searchChips .chip::after { content: attr(data-count) / ""; color: var(--fg-3); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 #searchChips .chip[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
@@ -63,6 +63,9 @@
 #searchChips:not(:has([data-chip][aria-pressed="false"])) [data-chip]:not(:hover, :active, :focus-visible) { background-color: transparent; box-shadow: none; }
 #searchChips:not(:has([data-chip][aria-pressed="false"])) [data-chip]:not([data-count="0"], :hover, :active, :focus-visible) { color: var(--fg-2); }
 #searchChips .chip[data-count="0"]:not(:hover, :active, :focus-visible) { color: var(--fg-3); }
+#searchChips .chip[aria-pressed="true"]:hover:not(:active) { background-color: var(--hover); color: var(--fg-1); }
+:is(#searchChips, #recentSearches, #savedViewList) .chip:active,
+#searchChips .chip[aria-pressed="true"]:active { background-color: var(--pressed); color: var(--fg-1); }
 #recentSearches { padding-inline: var(--space-4) var(--space-4); }
 #recentSearches .chip { max-inline-size: 24ch; }
 #recentSearches .chip span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -106,9 +109,9 @@
 .search-row + .search-row::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3); block-size: 1px; background-color: var(--line-1); pointer-events: none; transition: background-color var(--duration-hover) var(--ease-out); }
 .search-row:is(:has(h3 a):hover, [data-selected="true"], :has(h3 a:focus-visible))::before,
 .search-row:is(:has(h3 a):hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { background-color: transparent; }
-.search-row:has(h3 a):not([data-selected="true"]):hover { background-color: var(--hover); }
-:root[data-theme="light"] .search-row:has(h3 a):not([data-selected="true"]):hover { background-color: color-mix(in srgb, var(--fg-1) 5%, transparent); }
-.search-row:has(h3 a):active { background-color: var(--pressed); }
+.search-row:has(h3 a):not([data-selected="true"], :active):hover { background-color: var(--hover); }
+:root[data-theme="light"] .search-row:has(h3 a):not([data-selected="true"], :active):hover { background-color: color-mix(in srgb, var(--fg-1) 5%, transparent); }
+.search-row:has(h3 a):not([data-selected="true"]):active { background-color: var(--pressed); }
 .search-row[data-selected="true"] {
   background-color: color-mix(in srgb, var(--accent) 9%, var(--bg-sheet));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
@@ -150,9 +153,9 @@
 .search-pane .v2-field { flex: 1; }
 .search-pane .v2-pane-body { overflow-wrap: anywhere; }
 @keyframes search-pane-enter {
-  from { opacity: 0.7; transform: translateY(3px); }
+  from { opacity: 0.7; transform: translateY(4px); }
 }
-.search-pane .v2-pane-body[data-entering] > * { animation: search-pane-enter 100ms ease-in; }
+.search-pane .v2-pane-body[data-entering] > * { animation: search-pane-enter 180ms var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
   .search-pane .v2-pane-body[data-entering] > * { animation: none; }
 }

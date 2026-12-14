@@ -1254,7 +1254,8 @@ test("Search keeps the facts and question together and uses the chosen record on
   const link = () => new URL(required(document.querySelector<HTMLAnchorElement>("#searchPane form a")).href);
   select("clients");
   assert.equal(required(document.getElementById("searchPaneTitle")).textContent, "Demo Practice");
-  assert.equal(input().placeholder, "Ask about Demo Practice");
+  assert.equal(input().placeholder, "Ask about this client");
+  assert.equal(input().getAttribute("aria-label"), "Question for Doc about Demo Practice");
   assert.ok(document.querySelector("#searchPane .v2-pane-band a .v2-icon"));
   assert.ok(document.querySelector("#searchPane form a .v2-icon"));
   assert.equal(document.querySelector("#searchPane .v2-pane-body")?.hasAttribute("data-entering"), true);
@@ -1265,7 +1266,8 @@ test("Search keeps the facts and question together and uses the chosen record on
   assert.equal(link().search, `?client=${id}`);
   select("deals");
   assert.equal(input().value, "");
-  assert.equal(input().placeholder, "Ask about Demo Lease");
+  assert.equal(input().placeholder, "Ask about this deal");
+  assert.equal(input().getAttribute("aria-label"), "Question for Doc about Demo Lease");
   assert.equal(document.querySelector('#searchPane .v2-pane-facts [data-phase="research"]')?.textContent, "Research");
   assert.equal(link().search, `?deal=${id}`);
   select("leads");
