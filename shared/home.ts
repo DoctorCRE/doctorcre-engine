@@ -79,10 +79,7 @@ export const homeStepDirection = (
 			: { purpose };
 
 /** Reads only a recognized purpose with its matching draft intent. */
-export function readHomeStepDirection(card: {
-	purpose?: unknown;
-	draft_intent?: unknown;
-}) {
+export function readHomeStepDirection(card: Readonly<Record<string, unknown>>) {
 	const purpose = STEP_PURPOSES.find((known) => known === card.purpose);
 	const direction = homeStepDirection(purpose ?? null);
 	const intent =

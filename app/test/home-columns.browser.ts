@@ -945,3 +945,47 @@ test("Home Watch this starts from the email or lease behind the move", async (t)
   await expect(rail).toContainText(thread.title);
   await choose(/Due diligence ends/, lease.key);
 });
+
+test("A typed step says who owes it and never claims an unstated due date", async (t) => {
+  const owed = card(31, "Send the sample lease abstract", { purpose: "fulfill" });
+  const chase = card(32, "Check on the sample survey", {
+    purpose: "follow_up",
+    draft_intent: "chase",
+    due_on: "2026-11-27",
+  });
+  const unpaired = card(33, "Review the sample estoppel", { purpose: "follow_up" });
+  const forged = card(34, "Call the sample landlord", { purpose: "owed", stepDirection: { purpose: "fulfill" } });
+  const page = await openHome(t, 1440, 900, [], [], {
+    ...dashboard,
+    reminders: group([owed, chase, unpaired, forged]),
+    inbox: group([]),
+    waiting: group([]),
+  });
+  page.setDefaultTimeout(5000);
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const pane = page.locator(".home-focus-host > .v2-pane");
+  const facts = async (title: string) => {
+    await queue.getByRole("button", { name: new RegExp(title) }).click();
+    await expect(pane.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    return Object.fromEntries(
+      await pane
+        .locator(".v2-pane-facts dt")
+        .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
+    );
+  };
+  const todayGroup = queue.locator(".home-move-group").filter({ has: page.getByRole("heading", { name: /^Today/ }) });
+  await expect(todayGroup.getByRole("button", { name: /Send the sample lease abstract/ })).toBeVisible();
+  const owedFacts = await facts(owed.title);
+  assert.equal(owedFacts.Purpose, "Action owed");
+  assert.equal(owedFacts.Due, undefined);
+  const chaseFacts = await facts(chase.title);
+  assert.equal(chaseFacts.Purpose, "Follow up");
+  assert.match(chaseFacts.Due ?? "", /^Nov 27/);
+  const unpairedFacts = await facts(unpaired.title);
+  assert.equal(unpairedFacts.Purpose, undefined);
+  assert.equal(unpairedFacts.Due, "Today");
+  await expect(pane.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
+  const forgedFacts = await facts(forged.title);
+  assert.equal(forgedFacts.Purpose, undefined);
+  assert.equal(forgedFacts.Due, "Today");
+});
