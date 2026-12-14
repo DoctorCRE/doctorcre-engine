@@ -194,7 +194,18 @@ test("B3 Deal Tours keeps every field and ring clear of the heading when Shift+T
     await screen.getByRole("button", "Back to tours", { exact: true }).focus();
     const stops: string[] = [];
     const hidden: string[] = [];
-    for (let press = 0; press < 60; press++) {
+    const tabBudget = await browser.evaluate(() => {
+      const controls = document.querySelectorAll<HTMLElement>(
+        ".tour-editor :is(button, input, textarea, select, a[href], [tabindex])",
+      );
+      // Native date and time fields can take several Tab presses for their segments.
+      return Array.from(controls).reduce((budget, control) => {
+        if (control.tabIndex < 0 || control.matches(":disabled") || !control.getClientRects().length) return budget;
+        const segmented = control instanceof HTMLInputElement && ["date", "time"].includes(control.type);
+        return budget + (segmented ? 4 : 1);
+      }, 1);
+    });
+    for (let press = 0; press < tabBudget; press++) {
       await browser.keyboard.press("Shift+Tab");
       const stop = await browser.evaluate(() => {
         const node = document.activeElement;
@@ -227,7 +238,7 @@ test("B3 Deal Tours keeps every field and ring clear of the heading when Shift+T
     const report = `${viewport.width}x${viewport.height}`;
     // Up through every stop's actions, the notes and the date: the climb that once hid rings and the notes.
     expect(stops.filter((name) => name === "Remove").length, report).toBe(10);
-    expect(stops, report).toEqual(expect.arrayContaining(["notes", "date"]));
+    expect(stops, report).toEqual(expect.arrayContaining(["stop-time", "notes", "date"]));
     expect(hidden, report).toEqual([]);
   }
 });

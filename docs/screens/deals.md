@@ -106,6 +106,10 @@ A planned route is work in preparation. A confirmed meeting belongs in the calen
 
 A tour shows its date, optional start time, ordered stops and packet notes. A blank time saves as no time; stops can be reordered by drag, keyboard or touch, or removed, and show their address and known property name.
 
+Open a planned tour to check its order, time windows and travel estimates. Overlaps and legs that need more time block publishing. Use **Route assumptions** to check visit lengths, travel estimates and the buffer. The map sheet and client itinerary are available to copy. Each listing broker gets a separate draft for their own stops.
+
+Check a broker’s reply before publishing it with the itinerary. **Client responses** names each respondent and the stops that need a fresh confirmation after an edit. Use **Mark done** separately to record the properties actually visited.
+
 Open **Tour debrief** under Past tours to compare each respondent’s feedback. The shortlist keeps every visited property until you choose **Drop from draft**. Closing the debrief clears those choices. The draft leaves the visit history and client portal unchanged.
 
 ### Documents

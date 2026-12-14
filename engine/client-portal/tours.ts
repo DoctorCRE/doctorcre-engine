@@ -57,6 +57,13 @@ export async function portalTours(ctx: PortalRouteContext) {
 				.orderBy("party_id")
 				.execute()
 		: [];
+	const byRevision = new Map<string, typeof responses>();
+	for (const response of responses) {
+		if (!response.tour_revision_id) continue;
+		const replies = byRevision.get(response.tour_revision_id) ?? [];
+		replies.push(response);
+		byRevision.set(response.tour_revision_id, replies);
+	}
 	const writable = session.kind === "client" && access.writable;
 	return Response.json({
 		viewer: await portalViewer(ctx),
@@ -66,9 +73,7 @@ export async function portalTours(ctx: PortalRouteContext) {
 		csrf: writable ? session.csrf : null,
 		tours: tours.map((tour) => ({
 			...tour,
-			responses: responses.filter(
-				(response) => response.tour_revision_id === tour.id,
-			),
+			responses: (tour.id && byRevision.get(tour.id)) || [],
 		})),
 	});
 }
