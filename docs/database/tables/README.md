@@ -220,7 +220,7 @@
 | [next.morning_digest_preference](next.morning_digest_preference.md)                           | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                             | 8       |         | BASE TABLE |
 | [next.national_account_owner](next.national_account_owner.md)                                 | 11      |         | BASE TABLE |
-| [next.next_step](next.next_step.md)                                                           | 33      |         | BASE TABLE |
+| [next.next_step](next.next_step.md)                                                           | 34      |         | BASE TABLE |
 | [next.offer](next.offer.md)                                                                   | 27      |         | BASE TABLE |
 | [next.offer_claim](next.offer_claim.md)                                                       | 10      |         | BASE TABLE |
 | [next.offer_document](next.offer_document.md)                                                 | 7       |         | BASE TABLE |
@@ -305,7 +305,7 @@
 | [next.property](next.property.md)                                                             | 15      |         | BASE TABLE |
 | [next.property_market_city](next.property_market_city.md)                                     | 13      |         | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                         | 2       |         | VIEW       |
-| [next.proposal](next.proposal.md)                                                             | 49      |         | BASE TABLE |
+| [next.proposal](next.proposal.md)                                                             | 50      |         | BASE TABLE |
 | [next.record_seen](next.record_seen.md)                                                       | 7       |         | BASE TABLE |
 | [next.record_seen_change](next.record_seen_change.md)                                         | 6       |         | BASE TABLE |
 | [next.record_visit_snapshot](next.record_visit_snapshot.md)                                   | 11      |         | BASE TABLE |
@@ -356,7 +356,7 @@
 | [next_partner.imported_change](next_partner.imported_change.md)                               | 12      |         | VIEW       |
 | [next_partner.lead_stage_move](next_partner.lead_stage_move.md)                               | 13      |         | VIEW       |
 | [next_partner.lease_projection](next_partner.lease_projection.md)                             | 6       |         | VIEW       |
-| [next_partner.next_step](next_partner.next_step.md)                                           | 30      |         | VIEW       |
+| [next_partner.next_step](next_partner.next_step.md)                                           | 31      |         | VIEW       |
 | [next_partner.next_step_items](next_partner.next_step_items.md)                               | 2       |         | VIEW       |
 | [next_partner.ontology_metric_definition](next_partner.ontology_metric_definition.md)         | 15      |         | VIEW       |
 | [next_partner.proposal](next_partner.proposal.md)                                             | 44      |         | VIEW       |

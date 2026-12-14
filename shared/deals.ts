@@ -712,6 +712,15 @@ export const STEP_REPEAT_CADENCES = [
 	"every_year",
 ] as const;
 
+// Who owes the action: the partner fulfills it, or follows up on someone else's.
+export const STEP_PURPOSES = [
+	"fulfill",
+	"follow_up",
+	"vendor_hunt",
+	"vendor_nurture",
+] as const;
+export type StepPurpose = (typeof STEP_PURPOSES)[number];
+
 export type StepBullet =
 	| string
 	| {
@@ -735,6 +744,7 @@ export type StepSubject = {
 };
 type StepFields = {
 	repeat_cadence?: (typeof STEP_REPEAT_CADENCES)[number] | null;
+	purpose?: StepPurpose | null;
 	what?: string;
 	owner_party_id?: NullableText;
 	due_on?: NullableText;
@@ -754,9 +764,19 @@ export type StepCreateRequest = DealSaveRequest &
 export type StepCompleteRequest = DealSaveRequest &
 	StepSubject & { seen_current_step?: SeenStep };
 export type StepChangeRequest = DealSaveRequest &
-	StepFields & { seen_change_id: number } & (
-		| { strict_version: true; require_open?: true; undo_move?: boolean }
-		| { strict_version?: never; require_open?: never; undo_move?: false }
+	Omit<StepFields, "purpose"> & { seen_change_id: number } & (
+		| {
+				strict_version: true;
+				require_open?: true;
+				undo_move?: boolean;
+				purpose?: StepPurpose | null;
+		  }
+		| {
+				strict_version?: never;
+				require_open?: never;
+				undo_move?: false;
+				purpose?: never;
+		  }
 	) &
 	(
 		| { item_bullets?: StepBullet[]; step_items?: never }

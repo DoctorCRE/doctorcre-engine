@@ -14,6 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
 import { showToast } from "../../../js/toast.js";
@@ -550,6 +551,8 @@ function prepRecord(prep: Extract<HomeMove, { kind: "prep" }>["prep"], headerRec
   };
 }
 
+const STEP_DIRECTION_LABEL: Partial<Record<StepPurpose, string>> = { fulfill: "Action owed", follow_up: "Follow up" };
+
 function moveFacts(
   move: Exclude<HomeMove, { kind: "quiet" | "prep" }>,
   today: string,
@@ -567,10 +570,12 @@ function moveFacts(
     { label: move.contact ? "Why reach out" : "Why now", value: item?.taskWhy ?? (why === move.title ? null : why) },
     { label: "Next step", value: move.contact && item?.title !== move.title ? item?.title : null },
     { label: "Waiting", value: move.status === "hold" && item?.taskWhy && why !== item.taskWhy ? why : null },
+    { label: "Purpose", value: item?.stepDirection && STEP_DIRECTION_LABEL[item.stepDirection.purpose] },
     ...recordFacts(move, headerRecord),
     {
       label: move.kind === "date" ? "Date" : "Due",
-      value: [when, relative].filter(Boolean).join(" · "),
+      // A typed step with no stated date stays in Today without claiming a due date.
+      value: item?.stepDirection && !dates ? null : [when, relative].filter(Boolean).join(" · "),
       late: move.group === "Overdue",
     },
   ];

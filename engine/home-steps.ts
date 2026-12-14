@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import type { StepPurpose } from "../shared/deals.ts";
 import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
@@ -208,6 +209,7 @@ export function homeTaskCategory(
 		party_role?: string | null;
 		prospect: boolean;
 		vendor_warm?: boolean;
+		purpose?: StepPurpose | null;
 	},
 ): HomeTaskCategory {
 	if (homeStepTarget(step) === "deal") return "Deals";
@@ -218,6 +220,10 @@ export function homeTaskCategory(
 		(step.party_role === undefined && step.prospect && !step.has_vendor_role)
 	)
 		return "Leads";
+	if (step.has_vendor_role && step.purpose === "vendor_hunt")
+		return "Vendor Hunt";
+	if (step.has_vendor_role && step.purpose === "vendor_nurture")
+		return "Vendor Nurture";
 	// Warmth comes from a recorded touch or an established relationship, never a service category or the wording.
 	if (step.has_vendor_role)
 		return step.vendor_warm ? "Vendor Nurture" : "Vendor Hunt";

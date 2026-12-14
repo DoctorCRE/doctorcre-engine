@@ -38,7 +38,7 @@ CREATE VIEW portal_next_steps AS (
 | Name                                          | Columns | Comment | Type       |
 | --------------------------------------------- | ------- | ------- | ---------- |
 | [next.portal_release](next.portal_release.md) | 18      |         | BASE TABLE |
-| [next.next_step](next.next_step.md)           | 33      |         | BASE TABLE |
+| [next.next_step](next.next_step.md)           | 34      |         | BASE TABLE |
 | [next.party](next.party.md)                   | 13      |         | BASE TABLE |
 
 ---

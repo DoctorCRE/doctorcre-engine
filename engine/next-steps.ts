@@ -9,6 +9,7 @@ import pg from "pg";
 import {
 	type SeenStep,
 	STEP_BULLET_KINDS,
+	STEP_PURPOSES,
 	STEP_REPEAT_CADENCES,
 	type StepBullet,
 	type StepChangeReceipt,
@@ -22,6 +23,7 @@ import {
 	type StepItemProgressReceipt,
 	type StepItemProgressRequest,
 	type StepOpenReceipt,
+	type StepPurpose,
 	type StepReopenRequest,
 	type StepSubject,
 	type StepTakeReceipt,
@@ -101,8 +103,12 @@ const isRepeatCadence: Check<(typeof STEP_REPEAT_CADENCES)[number]> = (
 ): value is (typeof STEP_REPEAT_CADENCES)[number] =>
 	STEP_REPEAT_CADENCES.some((cadence) => cadence === value);
 
+const isStepPurpose: Check<StepPurpose> = (value): value is StepPurpose =>
+	STEP_PURPOSES.some((purpose) => purpose === value);
+
 const STEP_FIELDS = {
 	repeat_cadence: clearable(isRepeatCadence),
+	purpose: clearable(isStepPurpose),
 	what: optional(isText),
 	owner_party_id: clearable(isUuid),
 	due_on: clearable(isCalendarDate),
@@ -156,10 +162,11 @@ const STEP_CHANGED = [
 	"item_bullets",
 	"step_items",
 	"repeat_cadence",
+	"purpose",
 ] as const;
 
 const needsStrictVersion = (body: JsonObject) =>
-	body.require_open === true || body.undo_move === true;
+	body.require_open === true || body.undo_move === true || "purpose" in body;
 
 function isStepChange(
 	request: Fitted<typeof STEP_CHANGES>,
@@ -395,7 +402,8 @@ export async function createStep(
 ): Promise<StepCreateReceipt> {
 	const { deal_id, property_id, what, item, call, replaces, meeting_ref } =
 		request;
-	const { due_on, hold_until, seen_current_step, repeat_cadence } = request;
+	const { due_on, hold_until, seen_current_step, repeat_cadence, purpose } =
+		request;
 	if (seen_current_step !== undefined) {
 		if (
 			(!deal_id && !request.party_id) ||
@@ -443,11 +451,12 @@ export async function createStep(
 	}
 	const insert = sql<{ id: string }>`
 		insert into next_step (created_at, deal_id, party_id, property_id, what, owner_party_id, due_on, hold_until,
-			item_title, item_bullets, source_ref, call_activity_id, call_evidence_quote, repeat_cadence)
+			item_title, item_bullets, source_ref, call_activity_id, call_evidence_quote, repeat_cadence, purpose)
 		values (now(), ${deal_id ?? null}::uuid, ${party_id ?? null}::uuid, ${property_id ?? null}::uuid, ${what},
 			${owner_party_id}::uuid, ${due_on ?? null}::date, ${hold_until ?? null}::date,
 			${item?.title ?? null}, ${JSON.stringify(item?.bullets ?? [])}::jsonb, ${item?.source_ref ?? meetingSource},
-			${call?.activity_id ?? null}::uuid, ${call?.evidence_quote ?? null}, ${repeat_cadence ?? null})
+			${call?.activity_id ?? null}::uuid, ${call?.evidence_quote ?? null}, ${repeat_cadence ?? null},
+			${purpose ?? null})
 		returning id`;
 	const { rows } = await saveOpenStep(
 		tx,
@@ -571,7 +580,7 @@ async function changeStep(
 		step_items,
 		...fields
 	} = request;
-	if (step_items && !stamp.user)
+	if ((step_items || fields.purpose !== undefined) && !stamp.user)
 		throw new SaveRefusal(new Refusal(403, "user_decides"));
 	const step = await lockStepForLifecycle(tx, next_step_id);
 	if ((require_open || step_items) && step.status !== "open")

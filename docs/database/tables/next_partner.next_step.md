@@ -36,7 +36,8 @@ CREATE VIEW next_step AS (
     call_evidence_quote,
     resolution_reason,
     repeat_cadence,
-    repeat_predecessor_id
+    repeat_predecessor_id,
+    purpose
    FROM next_step s
 )
 ```
@@ -68,6 +69,7 @@ CREATE VIEW next_step AS (
 | owner_party_id         | uuid                     |         | true     |          |         |         |
 | party_id               | uuid                     |         | true     |          |         |         |
 | property_id            | uuid                     |         | true     |          |         |         |
+| purpose                | text                     |         | true     |          |         |         |
 | repeat_cadence         | text                     |         | true     |          |         |         |
 | repeat_predecessor_id  | uuid                     |         | true     |          |         |         |
 | resolution             | text                     |         | true     |          |         |         |
@@ -82,7 +84,7 @@ CREATE VIEW next_step AS (
 
 | Name                                | Columns | Comment | Type       |
 | ----------------------------------- | ------- | ------- | ---------- |
-| [next.next_step](next.next_step.md) | 33      |         | BASE TABLE |
+| [next.next_step](next.next_step.md) | 34      |         | BASE TABLE |
 
 ---
 

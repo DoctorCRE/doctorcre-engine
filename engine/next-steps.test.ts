@@ -1131,6 +1131,7 @@ test("a request missing or misnaming its arguments, or naming no known step, is 
 				"item_bullets",
 				"step_items",
 				"repeat_cadence",
+				"purpose",
 			],
 		],
 	);
@@ -1673,6 +1674,200 @@ test("cancellation creates no occurrence and direct Undo can retire only an unto
 	assert.equal((await stepNow(step)).status, "done");
 });
 
+const purposeOf = async (step: unknown) =>
+	(await db.query("select purpose from next_step where id = $1", [step]))
+		.rows[0]?.purpose;
+
+test("a step keeps its purpose through edits; only a current partner edit changes or clears it", async () => {
+	const step = await newStep({ due_on: "2032-05-03", purpose: "fulfill" });
+	assert.equal(await purposeOf(step), "fulfill");
+	for (const edit of [
+		{ what: "Send the revised plan" },
+		{ due_on: "2032-05-10" },
+		{ owner_party_id: BLAIR },
+		{ owner_party_id: ALEX },
+		{ repeat_cadence: "every_week" },
+		{ hold_until: "2032-05-04" },
+	]) {
+		const [status] = await act(step, "changes", {
+			seen_change_id: await seen(step),
+			...edit,
+		});
+		assert.equal(status, 200, JSON.stringify(edit));
+		assert.equal(await purposeOf(step), "fulfill", JSON.stringify(edit));
+	}
+	const current = await seen(step);
+	for (const [args, status] of [
+		[{ seen_change_id: current, purpose: "follow_up" }, 400],
+		[
+			{ seen_change_id: current, strict_version: true, purpose: "waiting" },
+			400,
+		],
+		[
+			{
+				seen_change_id: current - 1,
+				strict_version: true,
+				purpose: "follow_up",
+			},
+			409,
+		],
+	] as const) {
+		assert.equal((await act(step, "changes", args))[0], status);
+		assert.equal(await purposeOf(step), "fulfill");
+	}
+	const [jobStatus, jobBody] = await save(
+		{ job: "cadence", for_user: "alex" },
+		`next-steps/${step}/changes`,
+		{
+			idempotency_key: randomUUID(),
+			seen_change_id: current,
+			strict_version: true,
+			purpose: "follow_up",
+		},
+	);
+	assert.deepEqual([jobStatus, jobBody.error], [403, "user_decides"]);
+	for (const purpose of ["follow_up", null]) {
+		const [status] = await act(step, "changes", {
+			seen_change_id: await seen(step),
+			strict_version: true,
+			purpose,
+		});
+		assert.equal(status, 200);
+		assert.equal(await purposeOf(step), purpose);
+	}
+	const [jobCreated, created] = await create(
+		{ job: "cadence", for_user: "alex" },
+		{
+			party_id: CLIENT,
+			what: "Check on the example plan",
+			purpose: "vendor_hunt",
+		},
+	);
+	assert.equal(jobCreated, 201);
+	assert.equal(await purposeOf(created.next_step_id), "vendor_hunt");
+	assert.equal(await purposeOf(await newStep()), null);
+});
+
+test("each done path copies the latest purpose once, cancel copies none and Undo keeps the original", async () => {
+	const successorOf = async (step: string) =>
+		(
+			await db.query(
+				"select id, purpose from next_step where repeat_predecessor_id = $1 and status = 'open'",
+				[step],
+			)
+		).rows;
+	const repeating = () =>
+		newStep({
+			due_on: "2032-06-07",
+			repeat_cadence: "every_week",
+			purpose: "follow_up",
+		});
+
+	const manual = await repeating();
+	const [, receipt] = await act(manual, "end", { resolution: "done" });
+	assert.ok(isArguments(receipt.successor));
+	const successor = String(receipt.successor.next_step_id);
+	assert.deepEqual(await successorOf(manual), [
+		{ id: successor, purpose: "follow_up" },
+	]);
+	assert.equal((await act(manual, "reopen", {}))[0], 200);
+	assert.equal(await purposeOf(manual), "follow_up");
+	assert.equal((await stepNow(successor)).status, "expired");
+
+	const [, again] = await act(manual, "end", { resolution: "done" });
+	assert.ok(isArguments(again.successor));
+	const changed = String(again.successor.next_step_id);
+	assert.equal(
+		(
+			await act(changed, "changes", {
+				seen_change_id: await seen(changed),
+				strict_version: true,
+				purpose: "fulfill",
+			})
+		)[0],
+		200,
+	);
+	assert.equal((await act(manual, "reopen", {}))[0], 409);
+	const [, latest] = await act(changed, "end", { resolution: "done" });
+	assert.ok(isArguments(latest.successor));
+	assert.deepEqual(await successorOf(changed), [
+		{ id: latest.successor.next_step_id, purpose: "fulfill" },
+	]);
+
+	const delegated = await repeating();
+	await db.query(`begin; select set_config('engine.user_id', '${ALEX}', true);
+		select complete_next_step('${delegated}', now(), null); commit;`);
+	assert.deepEqual(
+		(await successorOf(delegated)).map((row) => row.purpose),
+		["follow_up"],
+	);
+
+	const cancelled = await repeating();
+	assert.equal(
+		(
+			await act(cancelled, "end", {
+				resolution: "cancelled",
+				reason: "No longer needed",
+			})
+		)[0],
+		200,
+	);
+	assert.deepEqual(await successorOf(cancelled), []);
+	assert.equal(await purposeOf(cancelled), "follow_up");
+});
+
+test("accepting a mail task proposal stores who owes the action and the database refuses other shapes", async () => {
+	const run = (statements: string) =>
+		db.query(`begin; ${statements} commit;`).catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	await run(`select set_config('engine.job', 'old_system', true);
+		insert into job values ('mail_capture', 'Example mail capture') on conflict do nothing;`);
+	const propose = async (event: string | null) => {
+		const [deal, email, proposal] = [randomUUID(), randomUUID(), randomUUID()];
+		await run(`select set_config('engine.job', 'old_system', true);
+			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal ${deal}', '${ALEX}');
+			insert into activity (id, kind, happened_at) values ('${email}', 'email', '2032-01-01');
+			insert into activity_about (activity_id, deal_id) values ('${email}', '${deal}');`);
+		await run(`select set_config('engine.job', 'mail_capture', true);
+			select set_config('engine.user_id', '${ALEX}', true);
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what,
+				owner_party_id, mail_event)
+			values ('${proposal}', 'next_step', '${email}', 'email', 'Example quote', 'mail_capture', '${deal}',
+				'Example action', '${ALEX}', ${event === null ? "null" : `'${event}'`});`);
+		return proposal;
+	};
+	for (const [event, purpose] of [
+		["inbound_request", "fulfill"],
+		["sent_promise", "fulfill"],
+		["inbound_promise", "follow_up"],
+		["sent_request", "follow_up"],
+		[null, null],
+	] as const) {
+		const proposal = await propose(event);
+		await run(`select set_config('engine.user_id', '${ALEX}', true);
+			update proposal set status = 'accepted' where id = '${proposal}';`);
+		assert.equal(await purposeOf(proposal), purpose, String(event));
+	}
+	await assert.rejects(propose("waiting"), {
+		constraint: "proposal_mail_event",
+	});
+	await assert.rejects(
+		run(`select set_config('engine.job', 'old_system', true);
+			insert into next_step (deal_id, what, purpose) values ('${DEAL}', 'Example', 'waiting');`),
+		{ constraint: "next_step_purpose" },
+	);
+	const { rows } = await db.query(`select
+		has_column_privilege('engine_reader', 'next_partner.next_step', 'purpose', 'select') as view,
+		has_column_privilege('engine_reader', 'next.next_step', 'purpose', 'select') as base,
+		exists (select from information_schema.columns where table_schema = 'next_partner'
+			and table_name = 'proposal' and column_name = 'mail_event') as partner_mail_event`);
+	assert.deepEqual(rows, [
+		{ view: true, base: false, partner_mail_event: false },
+	]);
+});
+
 test("a failed successor insert rolls back completion and its Activity line", async () => {
 	const step = await newStep({
 		due_on: "2032-01-01",
@@ -1701,21 +1896,42 @@ test("a failed successor insert rolls back completion and its Activity line", as
 	}
 });
 
+// The repeat migration predates the mail task purpose, so it replays on the shape it was written for.
+const WITHOUT_MAIL_TASK_PURPOSE = `
+	do $$
+	declare
+		step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'), ',[[:space:]]+(s[.])?purpose', '');
+		date_view text := pg_get_viewdef('next_partner.deal_next_date');
+	begin
+		drop view next_partner.deal_next_date, next_partner.next_step;
+		execute 'create view next_partner.next_step as ' || step_view;
+		execute 'create view next_partner.deal_next_date as ' || date_view;
+	end $$;
+	grant select on next_partner.next_step, next_partner.deal_next_date to engine_reader;
+	alter table next_step drop column purpose;
+	alter table proposal drop column mail_event;
+`;
+
 test("the PG18 repeat migration reapplies twice on populated schema without changing its catalog or rows", async () => {
 	const migration = await readSchema("add-next-step-repeat.sql");
+	const later = [
+		await readSchema("add-deal-step-completion-outcome.sql"),
+		await readSchema("add-mail-task-purpose.sql"),
+	];
 	const catalog = async () =>
 		(
 			await db.query(`
 		select column_name, data_type, is_nullable, column_default
-			from information_schema.columns where table_schema in ('next', 'next_partner') and table_name = 'next_step'
-			order by table_schema, ordinal_position
+			from information_schema.columns where table_schema in ('next', 'next_partner')
+				and table_name in ('next_step', 'proposal')
+			order by table_schema, table_name, ordinal_position
 	`)
 		).rows;
 	const rules = async () =>
 		(
 			await db.query(`
 		select conname, pg_get_constraintdef(oid) as definition from pg_constraint
-			where conrelid = 'next.next_step'::regclass order by conname
+			where conrelid in ('next.next_step'::regclass, 'next.proposal'::regclass) order by conname
 	`)
 		).rows;
 	const snapshot = async () => ({
@@ -1724,10 +1940,17 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 		nextStep: (await db.query("select * from next_step where id = $1", [step]))
 			.rows,
 		sequence: (await db.query("select max(id) as id from change")).rows,
+		definitions: (
+			await db.query(`select pg_get_viewdef('next_partner.next_step') as view,
+				pg_get_functiondef('decide_proposal()'::regprocedure) as decision,
+				pg_get_functiondef('complete_next_step(uuid,timestamptz,text)'::regprocedure) as delegate,
+				pg_get_functiondef('complete_next_step(uuid,timestamptz,text,text)'::regprocedure) as completion,
+				pg_get_functiondef('settle_next_step_by_email(uuid,uuid,text,text,text)'::regprocedure) as settlement`)
+		).rows,
 		grants: (
 			await db.query(`select grantee, column_name, privilege_type from information_schema.column_privileges
-			where table_schema in ('next', 'next_partner') and table_name = 'next_step'
-			order by table_schema, grantee, column_name, privilege_type`)
+			where table_schema in ('next', 'next_partner') and table_name in ('next_step', 'proposal')
+			order by table_schema, table_name, grantee, column_name, privilege_type`)
 		).rows,
 	});
 	const step = await newStep({
@@ -1735,13 +1958,15 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 		repeat_cadence: "every_week",
 	});
 	const before = await snapshot();
-	for (let i = 0; i < 2; i++) {
-		await db.query(migration).catch(async (error: unknown) => {
+	const apply = (sql: string) =>
+		db.query(sql).catch(async (error: unknown) => {
 			await db.query("rollback");
 			throw error;
 		});
-		assert.deepEqual(await snapshot(), before);
-	}
+	await db.query(WITHOUT_MAIL_TASK_PURPOSE);
+	for (const file of [migration, migration, ...later, ...later])
+		await apply(file);
+	assert.deepEqual(await snapshot(), before);
 });
 
 async function readDealStep(caller: Caller, deal: string, step: unknown) {
@@ -2125,6 +2350,7 @@ for (const { kind, id, party_id } of OLD_ROLES) {
 			what: "Review the example plan",
 			due_on: "2092-01-31",
 			repeat_cadence: "every_month",
+			purpose: "fulfill",
 		});
 		assert.equal(made, 201);
 		assert.equal(step.party_id, party_id);
@@ -2152,6 +2378,51 @@ for (const { kind, id, party_id } of OLD_ROLES) {
 			change_id: edit.change_id,
 			repeat_cadence: "every_2_weeks",
 			due_on: "2092-01-31",
+			purpose: "fulfill",
 		});
 	});
 }
+
+test("Home and the deal reload a typed step's purpose without inventing a due date", async () => {
+	const caller = { user: "alex" };
+	const owed = await newStep({ purpose: "fulfill" });
+	const chase = await newStep({ purpose: "follow_up" });
+	const plain = await newStep();
+	const res = await request(
+		caller,
+		"home/inbox",
+		{ method: "GET" },
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+	assert.equal(res.status, 200);
+	const home: unknown = await res.json();
+	assert.ok(isArguments(home) && Array.isArray(home.items));
+	const items = home.items.filter(isArguments);
+	const card = (step: string) => items.find((r) => r.action_id === step);
+	assert.partialDeepStrictEqual(card(owed), {
+		purpose: "fulfill",
+		due_on: null,
+	});
+	assert.equal(card(owed)?.draft_intent, undefined);
+	assert.partialDeepStrictEqual(card(chase), {
+		purpose: "follow_up",
+		draft_intent: "chase",
+		due_on: null,
+	});
+	assert.equal(card(plain)?.purpose, undefined);
+	const {
+		rows: [step],
+	} = await db.query("select deal_id from next_step where id = $1", [chase]);
+	const deal = await request(
+		caller,
+		`deals/${step.deal_id}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	const page: unknown = await deal.json();
+	assert.ok(isArguments(page) && Array.isArray(page.next_actions));
+	assert.partialDeepStrictEqual(
+		page.next_actions.filter(isArguments).find((s) => s.id === chase),
+		{ purpose: "follow_up", due_on: null },
+	);
+});

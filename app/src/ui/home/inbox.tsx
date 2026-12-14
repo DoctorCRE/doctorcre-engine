@@ -6,6 +6,7 @@ import type {
   HomeInbox,
   HomeMarkReceipt,
   HomeQuietFollowUp,
+  HomeStepDirection,
   HomeTaskCategory,
   HomeWarmReply,
   MeetingPrepBrief,
@@ -94,6 +95,8 @@ export type InboxItem = BaseItem &
     returns_at?: string;
     dashboard_tile?: HomeTileName;
     taskCategory?: HomeTaskCategory;
+    /** Who owes a typed step's action, read only from a recognized purpose and draft intent pair. */
+    stepDirection?: HomeStepDirection;
     /** Read-only deal context; mutations keep using the card's own IDs. */
     display_deal?: HomeDisplayDeal;
     contact?: HomeContact | null;
@@ -528,6 +531,9 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
     contact: _contact,
     taskCategory: _taskCategory,
     taskWhy: _taskWhy,
+    stepDirection: _stepDirection,
+    purpose: _purpose,
+    draft_intent: _draftIntent,
     display_deal,
     ...fields
   } = value;

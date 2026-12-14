@@ -228,7 +228,7 @@ export function nextDealDetailQuery(
 						"items.id",
 						"s.id",
 					)
-					.select(["s.repeat_cadence", "items.step_items"]),
+					.select(["s.repeat_cadence", "s.purpose", "items.step_items"]),
 			).as("next_actions"),
 			phaseSpansOf(eb.ref("d.id")).as("phase_spans"),
 			typicalLengthsOf(

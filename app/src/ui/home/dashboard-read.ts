@@ -1,11 +1,12 @@
-import type {
-  HomeCardGroup,
-  HomeContact,
-  HomeDashboardCard,
-  HomeQuietFollowUp,
-  HomeTaskCategory,
-  HomeWarmReply,
-  MeetingPrepBrief,
+import {
+  type HomeCardGroup,
+  type HomeContact,
+  type HomeDashboardCard,
+  type HomeQuietFollowUp,
+  type HomeTaskCategory,
+  type HomeWarmReply,
+  type MeetingPrepBrief,
+  readHomeStepDirection,
 } from "../../../../shared/home.ts";
 import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
@@ -309,9 +310,11 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       const taskCategory = parsed.action_id && category;
       // A review about a known contact names the contact's domain; it keeps its own wording and actions.
       const reviewCategory = !parsed.action_id && parsed.source_type === "email_proposal" && category;
+      const stepDirection = parsed.action_id && readHomeStepDirection(item);
       return {
         ...reconcilePrep(parsed, preps),
         dashboard_tile: tile,
+        ...(stepDirection && { stepDirection }),
         ...(reviewCategory && { taskCategory: reviewCategory }),
         ...(taskCategory && {
           taskCategory,

@@ -37,6 +37,8 @@ before(async () => {
 	// Production added these columns after every other, so the replay does too.
 	await db.query(`
 		drop schema next_partner cascade;
+		alter table next_step drop column purpose;
+		alter table proposal drop column mail_event;
 		drop trigger zz_keep_call_recorder on activity;
 		drop function keep_call_recorder();
 		alter table activity drop column call_owner_user_id;
@@ -99,13 +101,15 @@ async function catalog(db: pg.Client) {
 			where c.relnamespace = 'next'::regnamespace and not t.tgisinternal order by 1, 2`),
 		activity: await columns(db, "next.activity"),
 		nextStep: await columns(db, "next.next_step"),
+		proposal: await columns(db, "next.proposal"),
 		changeDefaults: await read(`
 			select attname, pg_get_expr(adbin, adrelid) as default
 			from pg_attrdef join pg_attribute on attrelid = adrelid and attnum = adnum
 			where adrelid = 'next.change'::regclass order by attnum`),
 		constraints: await read(`
 			select conname, pg_get_constraintdef(oid) as definition from pg_constraint
-			where conrelid in ('next.activity'::regclass, 'next.next_step'::regclass) order by 1`),
+			where conrelid in ('next.activity'::regclass, 'next.next_step'::regclass, 'next.proposal'::regclass)
+			order by 1`),
 		views: await read(`
 			select relname, pg_get_viewdef(oid) as definition, relacl::text as acl from pg_class
 			where relnamespace = 'next_partner'::regnamespace order by 1`),
@@ -194,6 +198,9 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	]) {
 		await applyMigration(file);
 	}
+	const purposeMigration = await readSchema("add-mail-task-purpose.sql");
+	await db.query(purposeMigration);
+	await db.query(purposeMigration);
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

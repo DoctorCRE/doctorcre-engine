@@ -16,7 +16,23 @@ CLIENT = "00000000-0000-4000-8000-000000000010"
 COMPANY = "00000000-0000-4000-8000-000000000011"
 STEP = "00000000-0000-4000-8000-000000000020"
 OTHER_STEP = "00000000-0000-4000-8000-000000000021"
-BODY = "Please send the example floor plan before Friday."
+STEP_TEXT = "Please send the example floor plan before Friday."
+QUESTION = "Could you confirm the suite number?"
+BODY = f"{STEP_TEXT} {QUESTION}"
+REVISION = "a" * 64
+HUMAN = {"event": "human", "intent": "other", "proof": {"quote": STEP_TEXT}}
+SENT = {"event": "sent", "intent": None, "proof": None}
+
+
+def utf16(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def duty(statement, thing, act="request", date=None, intent=None):
+    obligor, beneficiary = ("to", "sender") if act == "request" else ("sender", "to")
+    return {"act": act, "speaker": "sender", "obligor": obligor, "beneficiary": beneficiary, "polarity": "affirmed",
+            "condition": "unconditional", "statement": {"quote": statement}, "object": {"quote": thing},
+            "date": date and {"quote": date}, "draft_intent": intent}
 TODAY = NOW.date()
 
 
@@ -31,18 +47,23 @@ def email(to=(ACCOUNT,), cc=(), sender=None, deal=None, subject="Example floor p
     if outgoing:
         sender, recipients = {"address": ACCOUNT, "internal": True}, [{**client, "kind": "to"}]
     return {"activity_id": DRAFT, "happened_at": NOW.isoformat(), "subject": subject, "body": body,
-            "sender": sender or client, "recipients": recipients, "deal_id": deal, "outgoing": outgoing}
+            "sender": sender or client, "recipients": recipients, "deal_id": deal, "outgoing": outgoing,
+            "mail_source": {"revision": REVISION, "authored": [{"start": 0, "end": utf16(body)}]}}
 
 
-STEP_ROW = {"kind": "next_step", "evidence": BODY, "confidence": .9, "what": "Send the example floor plan"}
-REPLY_ROW = {"kind": "reply_draft", "evidence": BODY, "confidence": .9, "body": "I will send it today."}
+STEP_ROW = {"kind": "next_step", "evidence": STEP_TEXT, "confidence": .9, "what": "Send the example floor plan",
+            "duty": duty(STEP_TEXT, "the example floor plan", date="Friday")}
+REPLY_ROW = {"kind": "reply_draft", "evidence": QUESTION, "confidence": .9, "body": "Suite 200.",
+             "duty": duty(QUESTION, "the suite number", intent="answer")}
 
 
 def writes(mail, deals=None, steps=(), proposals=(STEP_ROW, REPLY_ROW), reconciliations=(), todo_results=(),
-           contact_updates=(), offers=(), tour_plans=()):
-    output = {"proposals": list(proposals), "reconciliations": list(reconciliations), "todo_results": list(todo_results),
+           contact_updates=(), offers=(), tour_plans=(), response=None):
+    human = {**HUMAN, "proof": {"quote": mail["body"]}}
+    output = {"response": response or (SENT if mail.get("outgoing") else human), "proposals": list(proposals),
+              "reconciliations": list(reconciliations), "todo_results": list(todo_results),
               "contact_updates": list(contact_updates), "offers": list(offers), "tour_plans": list(tour_plans)}
-    return list(proposed_writes(CONFIG, mail, deals or {}, TODAY, output, open_steps=list(steps)))
+    return list(proposed_writes(CONFIG, mail, deals or {}, output, open_steps=list(steps)))
 
 
 def kinds(rows):
@@ -73,7 +94,7 @@ class AdmissionTests(unittest.TestCase):
             door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())},
                              ABOUT_PATH: lambda _: reply, "/jobs/reply-drafts": {}})
             self.assertTrue(route(CONFIG, {}, lambda: None, door,
-                                  lambda *_: {"proposals": [REPLY_ROW, FILE_ROW]}, NOW))
+                                  lambda *_: {"response": HUMAN, "proposals": [REPLY_ROW, FILE_ROW]}, NOW))
             expected = [queue, ABOUT_PATH] + (["/jobs/reply-drafts"] if reply.ok else [])
             self.assertEqual([path for _, path, _ in door.calls], expected)
 
@@ -97,10 +118,10 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(kinds(writes(mail, owned())), ["next_step", "reply-drafts"])
 
     def test_parked_or_other_partners_deals_get_no_step(self):
-        for deals, mail in ((owned(parked=True), email(deal=DEAL)),
-                            (owned(mine=False), email(to=(ACCOUNT, "other@outside.test"), deal=DEAL)),
-                            ({}, email(deal=DEAL))):
+        for deals, mail in ((owned(parked=True), email(deal=DEAL)), ({}, email(deal=DEAL))):
             self.assertEqual(kinds(writes(mail, deals)), ["reply-drafts"])
+        # Two direct recipients leave the owner of a request unproven, so neither is proposed.
+        self.assertEqual(writes(email(to=(ACCOUNT, "other@outside.test"), deal=DEAL), owned(mine=False)), [])
         self.assertEqual(kinds(writes(email(deal=DEAL), owned(mine=False))), ["next_step", "reply-drafts"])
 
     def test_a_client_served_only_by_the_other_partner_gets_no_party_step(self):
@@ -117,9 +138,9 @@ class AdmissionTests(unittest.TestCase):
         party_steps = [{"id": STEP, "deal_id": None, "party_id": CLIENT, "what": "Send the survey"}]
         self.assertEqual(kinds(writes(email(), {}, party_steps)), ["reply-drafts"])
 
-    def test_a_reply_written_as_a_step_is_refused(self):
-        row = {**STEP_ROW, "what": "Reply to the example clinic about the plan"}
-        self.assertEqual(writes(email(deal=DEAL), owned(), proposals=[row]), [])
+    def test_a_title_beginning_respond_keeps_concrete_work(self):
+        row = {**STEP_ROW, "what": "Respond with the revised plan"}
+        self.assertEqual(kinds(writes(email(deal=DEAL), owned(), proposals=[row])), ["next_step"])
 
 
 class MailboxDraftTests(unittest.TestCase):
@@ -135,27 +156,27 @@ class MailboxDraftTests(unittest.TestCase):
             "/jobs/proposals": {},
             "/jobs/reply-drafts": {},
         })
-        output = {"proposals": [
-            {**REPLY_ROW, "evidence": mail["body"]},
-            {"kind": "phase_move", "evidence": mail["body"], "confidence": .9},
+        question = mail["body"]
+        output = {"response": {**HUMAN, "proof": {"quote": question}}, "proposals": [
+            {**REPLY_ROW, "evidence": question, "duty": duty(question, "the Friday property tour", intent="answer")},
+            {"kind": "phase_move", "evidence": question, "confidence": .9},
         ]}
         self.assertTrue(route(config, {}, lambda: None, door, lambda *_: output, NOW))
         return {path: request["idempotency_key"] for method, path, request in door.calls if method == "POST"}
 
-    def test_shared_mail_has_a_stable_draft_key_for_each_direct_recipient(self):
-        mail = email(to=(ACCOUNT, PARTNER), body="The example clinic confirmed the Friday property tour.")
+    def test_shared_mail_keeps_one_phase_key_and_drafts_for_neither_direct_recipient(self):
+        mail = email(to=(ACCOUNT, PARTNER), body="Could you confirm the Friday property tour?")
         first = self.posted(CONFIG, mail)
         second = self.posted(self.partner, mail)
         self.assertEqual(self.posted(CONFIG, mail), first)
-        self.assertEqual(self.posted(self.partner, mail), second)
         shared_key = key("studio-mail-router", DRAFT, "phase_move", DEAL)
-        self.assertEqual(first["/jobs/proposals"], shared_key)
-        self.assertEqual(second["/jobs/proposals"], shared_key)
-        self.assertNotEqual(first["/jobs/reply-drafts"], second["/jobs/reply-drafts"])
+        self.assertEqual(first, {"/jobs/proposals": shared_key})
+        self.assertEqual(second, {"/jobs/proposals": shared_key})
 
     def test_shared_mail_has_no_draft_for_a_copied_partner(self):
-        mail = email(to=(ACCOUNT,), cc=(PARTNER,), body="The example clinic confirmed the Friday property tour.")
-        self.assertIn("/jobs/reply-drafts", self.posted(CONFIG, mail))
+        mail = email(to=(ACCOUNT,), cc=(PARTNER,), body="Could you confirm the Friday property tour?")
+        self.assertEqual(self.posted(CONFIG, mail)["/jobs/reply-drafts"],
+                         key("studio-mail-router-v2", CONFIG.owner, DRAFT, "reply_draft", REVISION, ""))
         self.assertNotIn("/jobs/reply-drafts", self.posted(self.partner, mail))
 
 
@@ -262,7 +283,7 @@ class NewEngagementTests(unittest.TestCase):
         for _ in range(2):
             door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())},
                              "/jobs/proposals": lambda payload: Reply(200, {})})
-            self.assertTrue(route(CONFIG, {}, lambda: None, door, lambda *_: {"proposals": []}, NOW))
+            self.assertTrue(route(CONFIG, {}, lambda: None, door, lambda *_: {"response": HUMAN, "proposals": []}, NOW))
             posted.append([payload for _, path, payload in door.calls if path == "/jobs/proposals"])
         self.assertEqual(len(posted[0]), 1)
         self.assertEqual(posted[0], posted[1])
@@ -289,8 +310,8 @@ class NewEngagementTests(unittest.TestCase):
     def test_a_rechecked_email_offers_no_new_engagement(self):
         output = {"proposals": [], "reconciliations": [], "todo_results": []}
         mail = self.third_site()
-        self.assertEqual(len(list(proposed_writes(CONFIG, mail, {}, TODAY, output))), 1)
-        self.assertEqual(list(proposed_writes(CONFIG, mail, {}, TODAY, output, recheck=True)), [])
+        self.assertEqual(len(list(proposed_writes(CONFIG, mail, {}, output))), 1)
+        self.assertEqual(list(proposed_writes(CONFIG, mail, {}, output, recheck=True)), [])
 
     def test_a_reply_in_a_deal_conversation_that_raises_a_competing_site_is_never_filed_by_thread(self):
         prior = {**email(), "activity_id": OTHER_STEP, "deal_id": DEAL, "conversation_id": "example-thread",
@@ -302,7 +323,7 @@ class NewEngagementTests(unittest.TestCase):
                 door = Engine(**{"/jobs/router-queue?days=3&limit=200": {
                     "emails": [mail], "open_deals": list(owned().values())},
                     ABOUT_PATH: {"about": [{"deal_id": DEAL}]}, "/jobs/proposals": {}})
-                self.assertTrue(route(CONFIG, {}, lambda: None, door, lambda *_: {"proposals": []}, NOW))
+                self.assertTrue(route(CONFIG, {}, lambda: None, door, lambda *_: {"response": HUMAN, "proposals": []}, NOW))
                 self.assertEqual([path for _, path, _ in door.calls if path == ABOUT_PATH], expected)
 
     def test_a_partner_copied_without_a_to_line_gets_no_reply_or_step(self):
@@ -359,7 +380,7 @@ class WorkflowResultTests(unittest.TestCase):
                     "emails": [mail], "open_deals": list(self.deals.values())},
                     ABOUT_PATH: lambda _: filing, RESULT_PATH: {}})
                 self.assertTrue(route(CONFIG, {}, lambda: None, door,
-                                      lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+                                      lambda *_: {"response": HUMAN, "proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
                 expected = [ABOUT_PATH, RESULT_PATH] if filing.body.get("about") else [ABOUT_PATH]
                 self.assertEqual([path for _, path, _ in door.calls][1:], expected)
 
@@ -370,7 +391,7 @@ class WorkflowResultTests(unittest.TestCase):
                          ABOUT_PATH: lambda _: Reply(503), RESULT_PATH: {}})
         state = {}
         self.assertFalse(route(CONFIG, state, lambda: None, door,
-                               lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+                               lambda *_: {"response": HUMAN, "proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
         self.assertEqual([path for _, path, _ in door.calls], [queue, ABOUT_PATH])
         mail["about"] = [{"deal_id": DEAL}]
         self.assertTrue(route(CONFIG, state, lambda: None, door,
@@ -390,7 +411,7 @@ class WorkflowResultTests(unittest.TestCase):
                     "emails": [message], "open_deals": list(self.deals.values())},
                     ABOUT_PATH: {"about": [{"deal_id": DEAL}]}, RESULT_PATH: {}})
                 self.assertTrue(route(CONFIG, {}, lambda: None, door,
-                                      lambda *_: {"proposals": [], "todo_results": [TODO_ROW]}, NOW))
+                                      lambda *_: {"response": HUMAN, "proposals": [], "todo_results": [TODO_ROW]}, NOW))
                 self.assertEqual([path for _, path, _ in door.calls][1:], expected)
 
 
@@ -408,10 +429,10 @@ class ContactEnrichmentTests(unittest.TestCase):
 
     def test_classification_defaults_contact_updates_and_accepts_structured_results(self):
         with patch("studio.mail.router.subprocess.run") as call:
-            call.return_value = subprocess.CompletedProcess([], 0, '{"structured_output":{"proposals":[]}}')
+            call.return_value = subprocess.CompletedProcess([], 0, '{"structured_output":{"response":{"event":"unknown","intent":null,"proof":null}, "proposals":[]}}')
             self.assertEqual(classify("example-cli", "example-model", email(), [], [], TODAY)["contact_updates"], [])
             self.assertIn('"contact_updates"', call.call_args.args[0][call.call_args.args[0].index("--json-schema") + 1])
-            call.return_value = subprocess.CompletedProcess([], 0, '{"structured_output":{"proposals":[], '
+            call.return_value = subprocess.CompletedProcess([], 0, '{"structured_output":{"response":{"event":"unknown","intent":null,"proof":null}, "proposals":[], '
                                                                    '"contact_updates":[{"party_id":"example"}]}}')
             self.assertEqual(classify("example-cli", "example-model", email(), [], [], TODAY)["contact_updates"],
                              [{"party_id": "example"}])
@@ -459,7 +480,7 @@ class ContactEnrichmentTests(unittest.TestCase):
                 door = Engine(**{queue: {"emails": [mail], "open_deals": list(self.deals.values())},
                                  ABOUT_PATH: lambda _: filing, CONTACT_PATH: {}})
                 state = {}
-                model = lambda *_: {"proposals": [FILE_ROW], "contact_updates": [{**CONTACT_ROW, "phone": None}]}
+                model = lambda *_: {"response": HUMAN, "proposals": [FILE_ROW], "contact_updates": [{**CONTACT_ROW, "phone": None}]}
                 self.assertEqual(route(CONFIG, state, lambda: None, door, model, NOW), not filing.retry)
                 expected = [queue, ABOUT_PATH, CONTACT_PATH] if filing.body.get("about") else [queue, ABOUT_PATH]
                 self.assertEqual([path for _, path, _ in door.calls], expected)
@@ -496,7 +517,8 @@ class OfferTourTests(unittest.TestCase):
 
     def test_classification_defaults_both_arrays_and_accepts_extractions(self):
         with patch("studio.mail.router.subprocess.run") as call:
-            for value in ('{"proposals":[]}', '{"proposals":[], "offers":[{}], "tour_plans":[{}]}'):
+            for value in ('{"response":{"event":"unknown","intent":null,"proof":null}, "proposals":[]}',
+                          '{"response":{"event":"unknown","intent":null,"proof":null}, "proposals":[], "offers":[{}], "tour_plans":[{}]}'):
                 call.return_value = subprocess.CompletedProcess([], 0, f'{{"structured_output":{value}}}')
                 result = classify("example-cli", "example-model", self.mail, [], [], TODAY)
                 expected = [{}] if "offers" in value else []
@@ -561,7 +583,7 @@ class OfferTourTests(unittest.TestCase):
                         "body": f"{FILE_ROW['evidence']} {OFFER_ROW['evidence']}"}
                 door = Engine(**{queue: {"emails": [mail], "open_deals": list(self.deals.values())},
                                  ABOUT_PATH: lambda _: filing, OFFER_PATH: {}, TOUR_PATH: {}})
-                model = lambda *_: {"proposals": [FILE_ROW], "offers": [OFFER_ROW], "tour_plans": [TOUR_ROW]}
+                model = lambda *_: {"response": HUMAN, "proposals": [FILE_ROW], "offers": [OFFER_ROW], "tour_plans": [TOUR_ROW]}
                 state = {}
                 self.assertEqual(route(CONFIG, state, lambda: None, door, model, NOW), not filing.retry)
                 expected = [ABOUT_PATH, OFFER_PATH, TOUR_PATH] if filing.body.get("about") else [ABOUT_PATH]
@@ -579,7 +601,7 @@ class OfferTourTests(unittest.TestCase):
             offers=[{"property_id": FIRST_PROPERTY, "from_party_id": CLIENT, "offered_at": "2026-12-01T20:00:00Z"}],
             tour_plans=[{"planned_on": TOUR_ROW["planned_on"], "cancelled_at": None, "completed": False}])
         mail = {**self.mail, "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
-        model = lambda *_: {"proposals": [], "offers": [OFFER_ROW], "tour_plans": [TOUR_ROW]}
+        model = lambda *_: {"response": HUMAN, "proposals": [], "offers": [OFFER_ROW], "tour_plans": [TOUR_ROW]}
         for outage, first, retried in ((OFFER_PATH, [OFFER_PATH], [OFFER_PATH, TOUR_PATH]),
                                        (TOUR_PATH, [OFFER_PATH, TOUR_PATH], [TOUR_PATH])):
             with self.subTest(outage=outage):
@@ -616,7 +638,7 @@ class ReconciliationTests(unittest.TestCase):
                 body = f"Payment received for {mention}."
                 steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "deal_name": name,
                           "party_name": None, "what": "Confirm payment"}]
-                output = {"proposals": [], "reconciliations": [
+                output = {"response": {**HUMAN, "proof": {"quote": body}}, "proposals": [], "reconciliations": [
                     {"next_step_id": STEP, "resolution": "done", "evidence": body, "confidence": .9}]}
 
                 seen, posts = self.route_with_steps(email(body=body), steps, output)
@@ -629,7 +651,8 @@ class ReconciliationTests(unittest.TestCase):
         body = "Client: Harbor Clinic\nLocation: TX\nPaid Status: Paid"
         mail = email(to=(ACCOUNT, PARTNER), sender={"address": "accounting@example.test", "internal": True},
                      body=body)
-        output = {"proposals": [{**row, "evidence": body} for row in (STEP_ROW, REPLY_ROW)],
+        output = {"response": {**HUMAN, "proof": {"quote": body}},
+                  "proposals": [{**row, "evidence": body} for row in (STEP_ROW, REPLY_ROW)],
                   "reconciliations": [{"next_step_id": STEP, "resolution": "done",
                                        "evidence": "Paid Status: Paid", "confidence": .9}]}
         short_suffix = {"id": OTHER_STEP, "deal_id": COMPANY, "deal_name": "Example Dental - TX"}
@@ -652,7 +675,7 @@ class ReconciliationTests(unittest.TestCase):
                  {"id": CLIENT, "deal_id": COMPANY, "deal_name": "Car"},
                  {"id": COMPANY, "deal_id": CLIENT, "deal_name": "Rivera Diagnostics"},
                  {"id": DEAL, "party_id": DEAL, "party_name": "A BC"}]
-        output = {"proposals": [], "reconciliations": [
+        output = {"response": HUMAN, "proposals": [], "reconciliations": [
             {"next_step_id": STEP, "resolution": "done", "evidence": subject, "confidence": .9}]}
 
         seen, posts = self.route_with_steps(email(subject=subject, sender={"address": SENDER}),
@@ -684,9 +707,11 @@ class ReconciliationTests(unittest.TestCase):
     def test_an_outgoing_email_completes_a_proven_step_and_frees_its_record(self):
         steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
         sent = "Attached is the example floor plan you asked for."
+        ask = "Please confirm you received the plan."
         good = {"next_step_id": STEP, "resolution": "done", "evidence": sent, "confidence": .9}
-        mail = email(deal=DEAL, outgoing=True, body=sent)
-        follow = {**STEP_ROW, "evidence": sent, "what": "Confirm the plan was received"}
+        mail = email(deal=DEAL, outgoing=True, body=f"{sent} {ask}")
+        follow = {**STEP_ROW, "evidence": ask, "what": "Confirm the plan was received",
+                  "duty": duty(ask, "the plan", intent="chase")}
         steps.append({"id": OTHER_STEP, "deal_id": None, "party_id": CLIENT, "what": "Send the example survey"})
         rows = writes(mail, owned(), steps, proposals=[follow], reconciliations=[
             {**good, "next_step_id": CLIENT}, {**good, "next_step_id": OTHER_STEP, "confidence": .7},
@@ -717,7 +742,7 @@ class ReconciliationTests(unittest.TestCase):
         seen = []
         def model(context, deals, given, today):
             seen.append(given)
-            return {"proposals": [STEP_ROW], "reconciliations": [
+            return {"response": HUMAN, "proposals": [STEP_ROW], "reconciliations": [
                 {"next_step_id": STEP, "resolution": "done", "evidence": BODY, "confidence": 1}]}
         self.assertTrue(route(CONFIG, {}, lambda: None, door, model, NOW))
         self.assertEqual(seen, [steps[:2]])
@@ -744,7 +769,7 @@ class RecoveryTests(unittest.TestCase):
 
     def interrupt(self):
         self.assertFalse(route(CONFIG, self.state, self.save, self.door,
-                               lambda *_: {"proposals": [STEP_ROW, REPLY_ROW]}, NOW))
+                               lambda *_: {"response": HUMAN, "proposals": [STEP_ROW, REPLY_ROW]}, NOW))
         self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, "/jobs/proposals", "/jobs/reply-drafts"])
 
     def test_checkpoint_retains_only_unanswered_write_across_restarts(self):
@@ -776,7 +801,7 @@ class RecoveryTests(unittest.TestCase):
         self.page["open_deals"][0]["workflow_todos"] = [{"workflow_id": STEP, "version": 3, "todo_key": "market_survey"}]
         self.door.routes.update({ABOUT_PATH: lambda _: Reply(503), RESULT_PATH: lambda _: Reply(403)})
         self.assertFalse(route(CONFIG, self.state, self.save, self.door,
-                               lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+                               lambda *_: {"response": HUMAN, "proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
         self.mail["about"] = [{"deal_id": DEAL}]
         self.assertFalse(self.resume())
         self.door.routes[RESULT_PATH] = {}
@@ -825,7 +850,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_failing_backlog_cannot_starve_new_mail_or_later_retries(self):
         self.page["emails"] = [{**self.mail, "activity_id": str(i)} for i in range(25)]
-        model = lambda *_: {"proposals": [REPLY_ROW]}
+        model = lambda *_: {"response": HUMAN, "proposals": [REPLY_ROW]}
         self.assertFalse(route(CONFIG, self.state, lambda: None, self.door, model, NOW))
         self.page["emails"].append(self.mail)
         self.assertFalse(route(CONFIG, self.state, lambda: None, self.door, model, NOW + timedelta(hours=1)))
@@ -842,7 +867,7 @@ class RecoveryTests(unittest.TestCase):
                 step = {"id": STEP, "deal_id": DEAL, "what": "Send the example plan", "due_on": "2026-12-08"}
                 self.page["open_steps"] = [step]
                 self.door.routes[path] = lambda _: Reply(503)
-                output = {"proposals": [], "reconciliations": [
+                output = {"response": HUMAN, "proposals": [], "reconciliations": [
                     {"next_step_id": STEP, "resolution": "done", "evidence": BODY, "confidence": 1}]}
                 self.assertFalse(route(CONFIG, self.state, self.save, self.door, lambda *_: output, NOW))
                 step.update(change)
@@ -878,7 +903,7 @@ class RecoveryTests(unittest.TestCase):
         self.page["open_deals"][0]["workflow_todos"] = [task]
         self.door.routes.update({ABOUT_PATH: {"about": [{"deal_id": DEAL}]}, RESULT_PATH: lambda _: Reply(503)})
         self.assertFalse(route(CONFIG, self.state, self.save, self.door,
-                               lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+                               lambda *_: {"response": HUMAN, "proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
         self.mail["about"] = [{"deal_id": DEAL}]
         task["partner_edited"] = True
         self.assertTrue(self.resume())
@@ -889,7 +914,7 @@ class RecoveryTests(unittest.TestCase):
         self.mail["about"] = []
         self.door.routes.update({ABOUT_PATH: lambda _: Reply(503), "/jobs/reply-drafts": {}})
         self.assertFalse(route(CONFIG, self.state, self.save, self.door,
-                               lambda *_: {"proposals": [FILE_ROW, REPLY_ROW]}, NOW))
+                               lambda *_: {"response": HUMAN, "proposals": [FILE_ROW, REPLY_ROW]}, NOW))
         self.mail["filing_review"] = True
         self.door.routes[ABOUT_PATH] = {"about": [{"deal_id": DEAL}]}
         self.assertTrue(self.resume())
@@ -909,7 +934,7 @@ class RecoveryTests(unittest.TestCase):
                 self.door.routes.update({**filing, "/jobs/reply-drafts": {}})
                 with self.assertRaises(SystemExit):
                     route(CONFIG, self.state, stop_after_filing, self.door,
-                          lambda *_: {"proposals": [{**FILE_ROW, "confidence": confidence}, REPLY_ROW]}, NOW)
+                          lambda *_: {"response": HUMAN, "proposals": [{**FILE_ROW, "confidence": confidence}, REPLY_ROW]}, NOW)
                 self.assertTrue(self.resume())
                 self.assertNotIn("/jobs/reply-drafts", [path for _, path, _ in self.door.calls])
                 self.assertEqual(self.state["studio_pending"], {})
@@ -930,7 +955,7 @@ class RecoveryTests(unittest.TestCase):
         for _ in range(3):
             self.assertFalse(self.resume())
         self.door.routes[ABOUT_PATH] = {"about": [{"deal_id": DEAL}]}
-        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": []}, NOW))
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"response": HUMAN, "proposals": []}, NOW))
         [first, *rest] = self.thread_filings()
         self.assertEqual(rest, [first] * 4)
         self.assertNotIn(DRAFT, self.state["routing_review"])
@@ -942,7 +967,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
         self.thread_mail(deal=STEP)
         self.door.routes[ABOUT_PATH] = {"about": [{"deal_id": STEP}]}
-        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": []}, NOW))
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"response": HUMAN, "proposals": []}, NOW))
         [(first, first_key), (second, second_key)] = self.thread_filings()
         self.assertEqual((first, second), ([{"deal_id": DEAL}], [{"deal_id": STEP}]))
         self.assertNotEqual(first_key, second_key)
@@ -955,7 +980,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
         self.mail["about"] = [{"deal_id": DEAL}]
         phase = {"kind": "phase_move", "evidence": BODY, "confidence": .9}
-        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": [phase]}, NOW))
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"response": HUMAN, "proposals": [phase]}, NOW))
         self.assertEqual([path for _, path, _ in self.door.calls], [self.queue, ABOUT_PATH, self.queue])
         self.assertIn(DRAFT, self.state["routed"])
 
@@ -968,7 +993,7 @@ class RecoveryTests(unittest.TestCase):
             raise ValueError("classifier unavailable")
         self.assertFalse(route(CONFIG, self.state, self.save, self.door, outage, NOW))
         phase = {"kind": "phase_move", "evidence": BODY, "confidence": .9}
-        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"proposals": [phase]}, NOW))
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, lambda *_: {"response": HUMAN, "proposals": [phase]}, NOW))
         self.assertNotIn("/jobs/proposals", [path for _, path, _ in self.door.calls])
         self.assertIn(DRAFT, self.state["routed"])
 
@@ -983,12 +1008,234 @@ class RecoveryTests(unittest.TestCase):
                 raise SystemExit("power loss")
         with self.assertRaises(SystemExit):
             route(CONFIG, self.state, stop_after_plan, self.door,
-                  lambda *_: {"proposals": [STEP_ROW, REPLY_ROW]}, NOW)
+                  lambda *_: {"response": HUMAN, "proposals": [STEP_ROW, REPLY_ROW]}, NOW)
         self.assertTrue(self.resume())
         posted = [path for _, path, _ in self.door.calls]
         self.assertNotIn("/jobs/reply-drafts", posted)
         self.assertNotIn("/jobs/proposals", posted)
         self.assertEqual(self.state["routing_review"][DRAFT], "filing_unconfirmed")
+
+
+class TypedMailTests(unittest.TestCase):
+    def posts(self, mail, proposals, response=None, reconciliations=(), steps=()):
+        return writes(mail, owned(), steps, proposals=proposals, response=response, reconciliations=reconciliations)
+
+    def step(self, text, thing="the plan", act="request", date=None, intent=None):
+        return {"kind": "next_step", "evidence": text, "confidence": .9, "what": "Example partner action",
+                "duty": duty(text, thing, act=act, date=date, intent=intent)}
+
+    def test_direction_decides_who_owes_the_task_while_the_mailbox_keeps_it(self):
+        cases = (("Please send the plan tomorrow.", "request", False, "to", None),
+                 ("I will send the plan tomorrow.", "promise", False, "sender", "chase"),
+                 ("I will send the plan tomorrow.", "promise", True, "sender", None),
+                 ("Please send the plan tomorrow.", "request", True, "to", "chase"))
+        for text, act, outgoing, obligor, intent in cases:
+            with self.subTest(text=text, outgoing=outgoing):
+                [(path, request)] = self.posts(email(deal=DEAL, body=text, outgoing=outgoing),
+                                               [self.step(text, act=act, date="tomorrow", intent=intent)])
+                self.assertEqual(path, "/jobs/proposals")
+                self.assertNotIn("owner", request)
+                self.assertNotIn("owner_party_id", request)
+                self.assertNotIn("due_on", request)
+                typed = request["mail"]
+                self.assertEqual((typed["duty"]["obligor"], typed["duty"]["draft_intent"]), (obligor, intent))
+                self.assertEqual(typed["duty"]["date"], {"start": text.index("tomorrow"),
+                                                         "end": text.index("tomorrow") + 8, "quote": "tomorrow"})
+                self.assertEqual(typed["response"]["event"], "sent" if outgoing else "human")
+                self.assertEqual(request["idempotency_key"],
+                                 key("studio-mail-router-v2", CONFIG.owner, DRAFT, "next_step", REVISION, DEAL))
+        wrong = self.step("I will send the plan tomorrow.", act="promise")
+        self.assertEqual(self.posts(email(deal=DEAL, body=wrong["evidence"]), [wrong]), [])
+
+    def test_a_reply_alone_yields_a_draft_and_distinct_duties_may_yield_both(self):
+        question = "Could you confirm the suite number?"
+        self.assertEqual(kinds(self.posts(email(deal=DEAL, body=question), [REPLY_ROW])), ["reply-drafts"])
+        answer_as_step = self.step(question, "the suite number", intent="answer")
+        self.assertEqual(self.posts(email(deal=DEAL, body=question), [answer_as_step]), [])
+        self.assertEqual(kinds(writes(email(deal=DEAL), owned())), ["next_step", "reply-drafts"])
+        same = {**REPLY_ROW, "evidence": STEP_TEXT, "duty": duty(STEP_TEXT, "the example floor plan", intent="answer")}
+        self.assertEqual(kinds(writes(email(deal=DEAL), owned(), proposals=[STEP_ROW, same])), ["next_step"])
+        twice = "Please send the plan Friday or the Friday after."
+        for text, thing, date in ((twice, "the plan", "Friday"), (STEP_TEXT, "the example floor plan", "Monday")):
+            [(_, request)] = writes(email(deal=DEAL, body=text), owned(),
+                                    proposals=[self.step(text, thing, date=date)])
+            self.assertIsNone(request["mail"]["duty"]["date"], date)
+
+    def test_stops_and_unknown_authors_earn_no_task_draft_or_settlement(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
+        settle = {"next_step_id": STEP, "resolution": "done", "evidence": STEP_TEXT, "confidence": 1}
+        proof = {"quote": STEP_TEXT}
+        for response in ({"event": "automatic", "intent": None, "proof": proof},
+                         {"event": "bounce", "intent": None, "proof": proof},
+                         {"event": "complaint", "intent": None, "proof": proof},
+                         {"event": "opt_out", "intent": None, "proof": proof},
+                         {"event": "human", "intent": "decline", "proof": proof},
+                         {"event": "unknown", "intent": None, "proof": None},
+                         {"event": "human", "intent": "other", "proof": {"quote": "Not in this message"}}):
+            with self.subTest(response=response):
+                self.assertEqual(self.posts(email(deal=DEAL), [STEP_ROW, REPLY_ROW], response, [settle], steps), [])
+        interested = {"event": "human", "intent": "interested", "proof": proof}
+        self.assertEqual(self.posts(email(deal=DEAL), [], interested), [])
+        self.assertEqual(kinds(self.posts(email(deal=DEAL), [STEP_ROW], interested)), ["next_step"])
+
+    def test_only_one_grounded_authored_statement_establishes_a_duty(self):
+        history = f"Thanks.\n\nOn Monday someone wrote:\n{STEP_TEXT}"
+        quoted = {**email(deal=DEAL, body=history), "mail_source": {"revision": REVISION, "authored": [
+            {"start": 0, "end": 7}]}}
+        twice = email(deal=DEAL, body=f"{STEP_TEXT} {STEP_TEXT}")
+        unsplit = {**email(deal=DEAL), "mail_source": {"revision": REVISION, "authored": None}}
+        missing = {k: v for k, v in email(deal=DEAL).items() if k != "mail_source"}
+        clipped = email(deal=DEAL, body=STEP_TEXT + " " + "x" * 12000)
+        for label, mail, row in (
+                ("history only", quoted, STEP_ROW), ("duplicate", twice, STEP_ROW), ("no split", unsplit, STEP_ROW),
+                ("no source", missing, STEP_ROW), ("clipped", clipped, STEP_ROW),
+                ("wrong object", email(deal=DEAL), {**STEP_ROW, "duty": duty(STEP_TEXT, "the lease")}),
+                ("negated", email(deal=DEAL), {**STEP_ROW, "duty": {**STEP_ROW["duty"], "polarity": "negated"}}),
+                ("conditional", email(deal=DEAL), {**STEP_ROW, "duty": {**STEP_ROW["duty"], "condition": "conditional"}}),
+                ("third party", email(deal=DEAL), {**STEP_ROW, "duty": {**STEP_ROW["duty"], "obligor": "sender"}}),
+                ("two recipients", email(to=(ACCOUNT, "other@outside.test"), deal=DEAL), STEP_ROW)):
+            with self.subTest(label=label):
+                response = {**HUMAN, "proof": {"quote": "Thanks."}} if mail is quoted else None
+                self.assertEqual(writes(mail, owned(), proposals=[row], response=response), [])
+        emoji = "Hi 😀 team. Please send the 😀 plan today."
+        [(_, request)] = writes(email(deal=DEAL, body=emoji), owned(), proposals=[
+            self.step("Please send the 😀 plan today.", "😀 plan", date="today")])
+        self.assertEqual(request["mail"]["duty"]["statement"], {"start": 12, "end": 42,
+                                                                "quote": "Please send the 😀 plan today."})
+        self.assertEqual(request["mail"]["duty"]["object"], {"start": 28, "end": 35, "quote": "😀 plan"})
+
+    def test_the_model_reads_only_the_prefix_its_authored_ranges_and_a_valid_response(self):
+        body = "😀" * 11999 + "ab" + "z" * 5
+        mail = {**email(deal=DEAL, body=body), "mail_source": {"revision": REVISION, "authored": [
+            {"start": 0, "end": 2}, {"start": 23998, "end": 24002}]}}
+        with patch("studio.mail.router.subprocess.run") as call:
+            for output in ('{"proposals":[]}', '{"response":{"event":"maybe","intent":null,"proof":null},"proposals":[]}',
+                           '{"response":{"event":"human","intent":"other","proof":null},"proposals":[]}'):
+                call.return_value = subprocess.CompletedProcess([], 0, f'{{"structured_output":{output}}}')
+                with self.assertRaisesRegex(JobError, "router_model_unavailable"):
+                    classify("example-cli", "example-model", mail, [], [], TODAY)
+            self.assertEqual(call.call_count, 3)
+            sent = json.loads(call.call_args.kwargs["input"])["mail"]
+        self.assertEqual(len(sent["body"]), 12000)
+        self.assertEqual(sent["authored"], [[0, 1], [11999, 12000]])
+        self.assertTrue(sent["truncated"])
+        self.assertNotIn("mail_source", sent)
+
+    def test_a_saved_typed_request_resumes_only_on_the_same_revision(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        mail = {**email(deal=DEAL), "mailbox_user": CONFIG.owner, "about": [{"deal_id": DEAL}]}
+        door = Engine(**{queue: {"emails": [mail], "open_deals": list(owned().values())},
+                         "/jobs/proposals": lambda _: Reply(503)})
+        state = {}
+        self.assertFalse(route(CONFIG, state, lambda: None, door,
+                               lambda *_: {"response": HUMAN, "proposals": [STEP_ROW]}, NOW))
+        self.assertIn("mail", state["studio_pending"][DRAFT]["remaining"][0][1])
+        mail["mail_source"] = {**mail["mail_source"], "revision": "b" * 64}
+        door.routes["/jobs/proposals"] = {}
+        self.assertTrue(route(CONFIG, state, lambda: None, door, self.fail, NOW))
+        self.assertEqual([path for _, path, _ in door.calls].count("/jobs/proposals"), 1)
+        self.assertEqual(state["routing_review"][DRAFT], "stale_target")
+
+    def test_a_task_beside_an_automatic_filing_waits_for_that_deal_and_keys_on_it(self):
+        deals = owned(parties=[CLIENT])
+        stranger = email(sender={"address": "front@outside.test", "internal": False})
+        for mail in (email(), stranger):
+            with self.subTest(sender=mail["sender"]["address"]):
+                rows = writes(mail, deals, proposals=[STEP_ROW, FILE_ROW])
+                self.assertEqual([path for path, _ in rows], [ABOUT_PATH, "/jobs/proposals"])
+                task = rows[1][1]
+                self.assertEqual((task.get("deal_id"), task.get("party_id")), (DEAL, None))
+                self.assertEqual(task["idempotency_key"],
+                                 key("studio-mail-router-v2", CONFIG.owner, DRAFT, "next_step", REVISION, DEAL))
+        queue = "/jobs/router-queue?days=3&limit=200"
+        model = lambda *_: {"response": HUMAN, "proposals": [STEP_ROW, FILE_ROW]}
+        for filing in (Reply(200, {"about": [{"deal_id": DEAL}]}), Reply(409), Reply(503)):
+            with self.subTest(filing=filing):
+                mail = {**email(), "mailbox_user": CONFIG.owner}
+                door = Engine(**{queue: {"emails": [mail], "open_deals": list(deals.values())},
+                                 ABOUT_PATH: lambda _: filing, "/jobs/proposals": {}})
+                state = {}
+                self.assertEqual(route(CONFIG, state, lambda: None, door, model, NOW), not filing.retry)
+                tasks = [body for _, path, body in door.calls if path == "/jobs/proposals"]
+                self.assertEqual([task["deal_id"] for task in tasks], [DEAL] if filing.ok else [])
+                if filing.retry:
+                    mail["about"] = [{"deal_id": DEAL}]
+                    self.assertTrue(route(CONFIG, state, lambda: None, door, self.fail, NOW))
+                    tasks = [body for _, path, body in door.calls if path == "/jobs/proposals"]
+                    self.assertEqual([(task["deal_id"], task.get("party_id")) for task in tasks], [(DEAL, None)])
+
+    def test_an_automatic_filing_judges_the_task_by_the_filed_deal_not_the_party(self):
+        party_step = [{"id": STEP, "deal_id": None, "party_id": CLIENT, "what": "Send the survey"}]
+        deals = owned(parties=[CLIENT])
+        rows = writes(email(), deals, party_step, proposals=[STEP_ROW, FILE_ROW])
+        self.assertEqual([(path, body.get("deal_id")) for path, body in rows],
+                         [(ABOUT_PATH, None), ("/jobs/proposals", DEAL)])
+        deal_step = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the survey"}]
+        self.assertEqual([path for path, _ in writes(email(), deals, deal_step, proposals=[STEP_ROW, FILE_ROW])],
+                         [ABOUT_PATH])
+
+    def test_only_incoming_mail_settles_a_step_on_a_human_response(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
+        settle = {"next_step_id": STEP, "resolution": "done", "evidence": STEP_TEXT, "confidence": 1}
+        human = {**HUMAN, "proof": {"quote": BODY}}
+        two = email(deal=DEAL, outgoing=True)
+        two["recipients"].append({"address": "other@outside.test", "kind": "to", "internal": False})
+        other_partner = {**email(deal=DEAL, outgoing=True), "sender": {"address": PARTNER, "internal": True}}
+        for label, mail in (("two direct recipients", two), ("the other partner's Sent", other_partner)):
+            with self.subTest(label=label):
+                self.assertEqual(writes(mail, owned(), steps, proposals=[], reconciliations=[settle],
+                                        response=human), [])
+        self.assertEqual(kinds(writes(email(deal=DEAL), owned(), steps, proposals=[], reconciliations=[settle],
+                                      response=human)), ["reconcile"])
+
+    def test_a_party_task_needs_the_one_outside_party_and_no_filing_in_view(self):
+        self.assertEqual(kinds(self.posts(email(), [STEP_ROW])), ["next_step"])
+        crowded = email()
+        crowded["recipients"].append({"address": "guest@outside.test", "kind": "cc", "internal": False,
+                                      "party_id": STEP, "client_party_ids": []})
+        reviewed = {**email(), "filing_review": True}
+        for label, mail, rows in (("two outside parties", crowded, [STEP_ROW]),
+                                  ("filing under review", reviewed, [STEP_ROW]),
+                                  ("filing proposed", email(), [STEP_ROW, {**FILE_ROW, "confidence": .7}]),
+                                  ("new deal proposed", email(), [
+                                      STEP_ROW, {"kind": "possible_new_deal", "confidence": .9, "evidence": BODY}])):
+            with self.subTest(label=label):
+                self.assertNotIn("next_step", kinds(writes(mail, owned(), proposals=rows)))
+
+    def test_the_partners_own_sent_classification_is_needed_to_settle_from_sent_mail(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
+        settle = {"next_step_id": STEP, "resolution": "done", "evidence": STEP_TEXT, "confidence": 1}
+        sent = email(deal=DEAL, outgoing=True)
+        for response in ({"event": "automatic", "intent": None, "proof": {"quote": STEP_TEXT}},
+                         {"event": "unknown", "intent": None, "proof": None}):
+            with self.subTest(response=response["event"]):
+                self.assertEqual(writes(sent, owned(), steps, proposals=[], reconciliations=[settle],
+                                        response=response), [])
+        self.assertEqual(kinds(writes(sent, owned(), steps, proposals=[], reconciliations=[settle], response=SENT)),
+                         ["reconcile"])
+
+    def test_one_statement_earns_one_review_however_the_excerpt_was_trimmed(self):
+        trimmed = QUESTION.rstrip("?")
+        step = self.step(trimmed, "the suite number")
+        mail = email(deal=DEAL, body=QUESTION)
+        self.assertEqual(kinds(writes(mail, owned(), proposals=[REPLY_ROW, step])), ["reply-drafts"])
+        self.assertEqual(kinds(writes(mail, owned(), proposals=[step, REPLY_ROW])), ["next_step"])
+        self.assertEqual(kinds(writes(email(deal=DEAL), owned())), ["next_step", "reply-drafts"])
+
+    def test_malformed_classifier_output_is_unavailable_rather_than_a_crash(self):
+        mail = email(deal=DEAL)
+        with patch("studio.mail.router.subprocess.run") as call:
+            for response in ({"event": ["human"], "intent": "other", "proof": {"quote": STEP_TEXT}},
+                             {"event": "human", "intent": {"other": True}, "proof": {"quote": STEP_TEXT}},
+                             {"event": "human", "intent": "other", "proof": {"quote": STEP_TEXT, "start": 0}},
+                             {"event": "automatic", "intent": None, "proof": {"quote": 7}}):
+                with self.subTest(response=response):
+                    output = json.dumps({"response": response, "proposals": []})
+                    call.return_value = subprocess.CompletedProcess([], 0, f'{{"structured_output":{output}}}')
+                    with self.assertRaisesRegex(JobError, "router_model_unavailable"):
+                        classify("example-cli", "example-model", mail, [], [], TODAY)
+        listed = {**STEP_ROW, "duty": {**STEP_ROW["duty"], "act": ["request"]}}
+        self.assertEqual(writes(mail, owned(), proposals=[listed]), [])
 
 
 if __name__ == "__main__":

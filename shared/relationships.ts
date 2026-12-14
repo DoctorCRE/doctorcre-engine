@@ -1,3 +1,4 @@
+import type { StepPurpose } from "./deals.ts";
 import type { Partner } from "./directory.ts";
 
 export const RELATIONSHIP_NETWORK_CONTRACT = "relationship-network.v1";
@@ -66,6 +67,7 @@ export type RelationshipNetwork = {
 		status: string | null;
 		due_on: string | null;
 		repeat_cadence: string | null;
+		purpose: StepPurpose | null;
 		change_id: number;
 		set_at: string | null;
 		set_by: string | null;

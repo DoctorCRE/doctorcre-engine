@@ -5,6 +5,7 @@ import {
 	needsFilingReview,
 	rankFilingChoices,
 } from "./activity/link-ladder.ts";
+import { authoredRanges, mailRevision } from "./activity/mail-task.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { sourceInMailbox } from "./home-email-thread.ts";
@@ -38,6 +39,8 @@ const queuedText = z.object({
 	subject: z.string(),
 	body: z.string(),
 	authored: z.string().nullable(),
+	history: z.string().nullable().optional(),
+	mail_revision: z.string().optional(),
 });
 
 const SIGNATURE_TAIL_LINES = 8;
@@ -72,7 +75,8 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 				Array.isArray(email)
 			)
 				return email;
-			const { authored, ...queued } = email;
+			const { authored, history, mail_revision, ...queued } = email;
+			const { body, mail_revision: revision } = text.data;
 			const filing_choices = rankFilingChoices({
 				text: `${text.data.subject}\n${beforeSignature(text.data.authored ?? beforeEmailHistory(text.data.body))}`,
 				deals: deals.data,
@@ -81,6 +85,16 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 			});
 			return {
 				...queued,
+				...(revision !== undefined && {
+					mail_source: {
+						revision,
+						authored: authoredRanges(
+							body,
+							text.data.authored,
+							text.data.history ?? null,
+						),
+					},
+				}),
 				filing_choices,
 				filing_review: needsFilingReview(filing_choices),
 			};
@@ -111,7 +125,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
 				await nextTransaction(database.connectionString, "read", async (tx) => {
 					const user = await tx
 						.selectFrom("app_user")
-						.select("id")
+						.select(["id", "is_account_partner"])
 						.where("slug", "=", userSlug)
 						.executeTakeFirst();
 					const job = await tx
@@ -166,7 +180,7 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
       where dp.deal_id = d.id) prop on true
     where coalesce(ph.phase, '') not in ('closed', 'dead')
    ), queued_mail as (
-    select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body, e.authored
+    select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body, e.authored, e.history
     from email_mailbox m join email e using (activity_id) join activity a on a.id = e.activity_id
     where m.user_id = ${user.id}::uuid and m.changed_at >= now() - ${days} * interval '1 day'
      and a.happened_at between now() - interval '30 days' and now()
@@ -229,7 +243,9 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
       'sender', prior.sender, 'recipients', prior.recipients) order by old.happened_at, old.id)
       from thread_entries old join participants prior using (id)
       where old.queued_id = e.id), '[]'),
-     'deals', coalesce((select jsonb_agg(jsonb_build_object('deal_id', d.deal_id, 'name', d.name, 'phase', d.phase, 'kind', d.kind)) from open_deals d join activity_about aa on aa.deal_id = d.deal_id where aa.activity_id = e.id), '[]')) as email
+     'deals', coalesce((select jsonb_agg(jsonb_build_object('deal_id', d.deal_id, 'name', d.name, 'phase', d.phase, 'kind', d.kind)) from open_deals d join activity_about aa on aa.deal_id = d.deal_id where aa.activity_id = e.id), '[]'))
+     || case when ${jobSlug === "mail_capture" && user.is_account_partner} then jsonb_build_object(
+      'history', e.history, 'mail_revision', ${mailRevision(sql.ref("e.id"), sql.val(user.id))}) else '{}' end as email
     from page e join participants p using (id)
    ) select jsonb_build_object('emails', coalesce((select jsonb_agg(email order by happened_at, id) from queued), '[]'),
     'open_deals', coalesce((select jsonb_agg(to_jsonb(d) order by deal_id) from open_deals d), '[]'),

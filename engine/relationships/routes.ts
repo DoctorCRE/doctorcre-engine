@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql } from "kysely";
+import type { StepPurpose } from "../../shared/deals.ts";
 import { PARTNERS } from "../../shared/directory.ts";
 import {
 	RELATIONSHIP_NETWORK_CONTRACT,
@@ -96,6 +97,8 @@ relationships.get("/relationships", async (c) => {
 										"s.status",
 										"s.due_on",
 										"s.repeat_cadence",
+										// The next_step_purpose check holds the value to these four.
+										sql<StepPurpose | null>`s.purpose`.as("purpose"),
 										sql<number>`coalesce((select max(c.id) from change c where c.table_name = 'next_step'
 											and c.record = jsonb_build_object('id', s.id)), 0)::float8`.as(
 											"change_id",

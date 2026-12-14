@@ -529,3 +529,33 @@ test("A building step without one open deal reads as building work", () => {
 		"Buildings",
 	);
 });
+
+test("An explicit vendor purpose chooses the vendor category only for a vendor outside a deal", () => {
+	const vendor = { ...untyped, party_id: randomUUID(), has_vendor_role: true };
+	for (const vendor_warm of [true, false]) {
+		assert.equal(
+			homeTaskCategory({ ...vendor, vendor_warm, purpose: "vendor_hunt" }),
+			"Vendor Hunt",
+		);
+		assert.equal(
+			homeTaskCategory({ ...vendor, vendor_warm, purpose: "vendor_nurture" }),
+			"Vendor Nurture",
+		);
+	}
+	assert.equal(
+		homeTaskCategory({ ...vendor, vendor_warm: true, purpose: null }),
+		"Vendor Nurture",
+	);
+	assert.equal(
+		homeTaskCategory({ ...vendor, vendor_warm: false, purpose: "fulfill" }),
+		"Vendor Hunt",
+	);
+	const deal = {
+		...vendor,
+		deal_id: randomUUID(),
+		what: "Do not start vendor hunt",
+	};
+	assert.equal(homeTaskCategory({ ...deal, purpose: "vendor_hunt" }), "Deals");
+	const party = { ...untyped, party_id: randomUUID(), what: "Vendor hunt" };
+	assert.equal(homeTaskCategory({ ...party, purpose: "vendor_hunt" }), "Task");
+});

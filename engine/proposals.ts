@@ -7,6 +7,16 @@ import {
 	filingReviewNeeded,
 	filingScope,
 } from "./activity/filing-evidence.ts";
+import {
+	type CheckedMail,
+	checkTypedMail,
+	isTypedMail,
+	mailPartner,
+	mailStatementCurrent,
+	mailStillReadable,
+	mailTargetEligible,
+	type TypedMail,
+} from "./activity/mail-task.ts";
 import { lockEmail } from "./activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
 import { assignProposalRelease } from "./attention-sweeps.ts";
@@ -33,9 +43,10 @@ import {
 } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER, userId } from "./next-save.ts";
+import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
 import {
 	cancelCurrentStep,
+	lockSubject,
 	repeatSuccessor,
 	resolveStepOwner,
 } from "./next-steps.ts";
@@ -91,6 +102,7 @@ const shape = {
 		(v: unknown): v is "strong" | "weak" => v === "strong" || v === "weak",
 	),
 	reason: optional(isText),
+	mail: optional(isTypedMail),
 };
 const textWithin =
 	(max: number, min = 1) =>
@@ -226,6 +238,7 @@ async function statedTarget(
 export async function storeProposal(
 	tx: Transaction<DB>,
 	r: Omit<Fitted<typeof shape>, "idempotency_key">,
+	mail?: CheckedMail,
 ) {
 	const activity = await tx
 		.selectFrom("activity")
@@ -267,11 +280,13 @@ export async function storeProposal(
 		created_at: string;
 	}>`
    insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, party_id, property_id,
-    what, owner_party_id, due_on, from_phase, to_phase, phase_stated, phase_on, how_found, from_stage, to_stage, strength, reason, next_step_id)
+    what, owner_party_id, due_on, from_phase, to_phase, phase_stated, phase_on, how_found, from_stage, to_stage, strength, reason, next_step_id,
+    mail_event, due_source)
    values (${r.kind}, ${r.activity_id}::uuid, ${activity.kind}, ${r.evidence}, current_setting('engine.job'),
     ${r.deal_id ?? null}::uuid, ${r.party_id ?? null}::uuid, ${r.property_id ?? null}::uuid,
     ${r.what ?? null}, ${owner ?? null}::uuid, ${r.due_on ?? null}::date, ${from}, ${to}, ${stated}, ${r.on ?? null}::date,
-    ${r.how_found ?? null}, ${r.from_stage ?? null}, ${toStage}, ${r.strength ?? null}, ${r.reason ?? null}, ${r.next_step_id ?? null}::uuid)
+    ${r.how_found ?? null}, ${r.from_stage ?? null}, ${toStage}, ${r.strength ?? null}, ${r.reason ?? null}, ${r.next_step_id ?? null}::uuid,
+    ${mail?.mail_event ?? null}, ${mail?.due_source ?? null})
    on conflict do nothing returning id, status, ball_user_id, created_at`.execute(
 		tx,
 	);
@@ -385,6 +400,9 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 				fit(b, shape, ["idempotency_key", "kind", "activity_id", "evidence"]),
 			async (tx, r) => {
 				const stamp = c.get("stamp");
+				const typed =
+					r.mail && (await checkMailTask(tx, stamp, { ...r, mail: r.mail }));
+				if (typed && "proposal_id" in typed) return typed;
 				if (stamp.job === "mail_capture" && r.kind === "next_step") {
 					if (
 						!stamp.for_user ||
@@ -407,17 +425,94 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 					)
 						return { status: "already_confirmed" };
 				}
-				return storeProposal(tx, r);
+				return typed
+					? storeProposal(
+							tx,
+							{
+								...r,
+								owner_party_id: typed.owner,
+								...(typed.mail.due_on && { due_on: typed.mail.due_on }),
+							},
+							typed.mail,
+						)
+					: storeProposal(tx, r);
 			},
 			(result) => (result.proposal_id && !result.existing ? 201 : 200),
 			undefined,
 			undefined,
-			projectMailReview,
+			async (tx, r, result) => {
+				if (r.mail) await mailStillReadable(tx, c.get("stamp"), r.activity_id);
+				return projectMailReview(tx, r, result);
+			},
 		);
 	})
 	.post("/proposals/:id/decision", (c) =>
 		refuse(c, new Refusal(403, "user_decides")),
 	);
+
+const MAIL_TASK_FIELDS = new Set([
+	"idempotency_key",
+	"kind",
+	"activity_id",
+	"evidence",
+	"what",
+	"deal_id",
+	"party_id",
+	"mail",
+]);
+
+// A typed mail task names one linked record; the Engine sets its owner and reuses the first task saved for that email.
+async function checkMailTask(
+	tx: Transaction<DB>,
+	stamp: Stamp,
+	r: Fitted<typeof shape> & { mail: TypedMail },
+) {
+	const owner = await mailPartner(tx, stamp);
+	const extra = Object.keys(r).filter((field) => !MAIL_TASK_FIELDS.has(field));
+	const target = r.deal_id
+		? { kind: "deal" as const, id: r.deal_id }
+		: r.party_id && { kind: "party" as const, id: r.party_id };
+	if (
+		r.kind !== "next_step" ||
+		extra.length ||
+		!r.what ||
+		[...r.what].length > 500 ||
+		!target ||
+		(r.deal_id && r.party_id)
+	)
+		return fail(400, "invalid_field_value", { fields: [...extra, "mail"] });
+	const mail = await checkTypedMail(tx, {
+		...r,
+		user_id: owner,
+		kind: "next_step",
+	});
+	await lockSubject(tx, target);
+	const prior = await tx
+		.selectFrom("proposal")
+		.select(["id", "status"])
+		.where("kind", "=", "next_step")
+		.where("proposed_by_job", "=", "mail_capture")
+		.where("activity_id", "=", r.activity_id)
+		// A decision restamps the row, so the partner may now be its decider or owner.
+		.where(
+			sql<boolean>`${owner}::uuid in (changed_for_user_id, decided_by_user_id, owner_party_id)`,
+		)
+		.where(sql<boolean>`deal_id is not distinct from ${r.deal_id ?? null}::uuid
+			and party_id is not distinct from ${r.party_id ?? null}::uuid`)
+		.orderBy("created_at")
+		.orderBy("id")
+		.executeTakeFirst();
+	if (prior)
+		return { proposal_id: prior.id, status: prior.status, existing: true };
+	const eligible = await mailTargetEligible(tx, {
+		activity_id: r.activity_id,
+		user_id: owner,
+		target,
+		mail_event: mail.mail_event,
+		open_work: true,
+	});
+	return eligible ? { owner, mail } : fail(409, "target_changed");
+}
 
 const filingKinds = ["file_to_deal", "possible_new_deal"];
 const groupedDecisionKinds = [...filingKinds, "next_step"];
@@ -678,6 +773,10 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						return fail(409, "version_conflict");
 				}
 				const accepts = r.decision === "accept";
+				// A handoff clears the mailbox stamp; a typed task keeps its mailbox partner as owner.
+				const guidanceOwner = p.mail_event
+					? p.owner_party_id
+					: p.changed_for_user_id;
 				if (
 					accepts &&
 					p.kind === "email_lead" &&
@@ -692,15 +791,31 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					p.activity_kind === "email" &&
 					p.proposed_by_job === "mail_capture" &&
 					(!p.activity_id ||
-						!p.changed_for_user_id ||
+						!guidanceOwner ||
 						(await needsDocReview(c.env.DATABASE?.connectionString, {
-							owner_user_id: p.changed_for_user_id,
+							owner_user_id: guidanceOwner,
 							activity_id: p.activity_id,
 							deal_id: p.deal_id ?? undefined,
 							kind: "next_step",
 						})))
 				)
 					return fail(409, "version_conflict", { reason: "review_in_doc" });
+				if (
+					accepts &&
+					p.mail_event &&
+					!(await mailStatementCurrent(tx, {
+						activity_id: p.activity_id ?? "",
+						user_id: p.owner_party_id ?? "",
+						evidence: p.evidence,
+						mail_event: p.mail_event,
+						target: p.deal_id
+							? { kind: "deal", id: p.deal_id }
+							: { kind: "party", id: p.party_id ?? "" },
+					}))
+				)
+					return fail(409, "version_conflict", {
+						reason: "mail_source_changed",
+					});
 				const filing = filingKinds.includes(p.kind);
 				const callFollowUp = p.deal_id !== null && p.activity_kind === "call";
 				const seen = r.seen_current_step;
