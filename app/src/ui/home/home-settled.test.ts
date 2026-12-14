@@ -99,7 +99,7 @@ test("Doc's take says what Doc did for the move and why it leads, and nothing fo
   assert.ok(overdueLead);
   assert.equal(
     docsTake(overdueLead, overdueMoves, today),
-    "Clear this first — 2 days late. Ask Doc below to draft an update if you need one.",
+    "Clear this first to keep the deal moving, or ask Doc below to draft an update.",
   );
 });
 

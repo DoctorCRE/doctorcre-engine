@@ -227,15 +227,11 @@ export function DayRibbon({
       {stakes ? (
         <div className="home-stakes" data-empty={!stakes.dealCount || undefined}>
           <strong>Stakes in play</strong>
-          {stakes.dealCount ? (
+          {stakes.dealCount > 0 && (
             <>
               <span className="home-stakes-figure">{wholeDollars.format(stakes.estimatedFee)}</span>
               <span className="sr-only"> in </span>
             </>
-          ) : (
-            <span className="home-stakes-figure" aria-hidden="true">
-              —
-            </span>
           )}
           <span className="home-stakes-meta">{stakesMeta(stakes)}</span>
         </div>

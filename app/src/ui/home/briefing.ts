@@ -107,7 +107,7 @@ export function docsTake(move: QueueMove, moves: readonly QueueMove[], today: st
   const lead = leadMove(moves, today);
   const isLead = lead?.move.id === move.id;
   if (!work && isLead && move.kind === "item") {
-    return `Clear this first — ${leadReason(lead)}. Ask Doc below to draft an update if you need one.`;
+    return "Clear this first to keep the deal moving, or ask Doc below to draft an update.";
   }
   const sentences = [work && docLines[work], isLead && lead && `Start here: ${leadReason(lead)}.`].filter(Boolean);
   return sentences.join(" ") || null;

@@ -2715,7 +2715,7 @@ function Inbox({
                   return (
                     <section key={group} className="home-move-group">
                       <h3 className="home-group-heading">
-                        {group} {!memo && <span className="v2-count">{rows.length}</span>}
+                        {group} <span className="v2-count">{rows.length}</span>
                       </h3>
                       {rows.map(renderMove)}
                     </section>
