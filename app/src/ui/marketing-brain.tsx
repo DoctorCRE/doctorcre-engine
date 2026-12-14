@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { day7Evidence, performanceLessonMessages } from "../../../shared/marketing-performance.ts";
 import { knowledgeDate } from "./knowledge-values.tsx";
 import type { Api, MarketingBrain, Read, Week } from "./marketing.tsx";
 import { BadgeView } from "./marketing-review.tsx";
@@ -124,6 +125,20 @@ function RuleForm({
   );
 }
 
+function LessonNotes({ notes }: { notes: string }) {
+  const [proposal, evidence] = notes.split(`\n\n${day7Evidence}\n`);
+  if (!evidence) return <span className="marketing-row-text">{notes}</span>;
+  return (
+    <>
+      <span className="marketing-row-text">{proposal}</span>
+      <details>
+        <summary style={{ minBlockSize: 44, alignContent: "center", cursor: "pointer" }}>{day7Evidence}</summary>
+        <span className="marketing-row-text">{evidence}</span>
+      </details>
+    </>
+  );
+}
+
 function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief: Week; mine: boolean; api: Api }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
@@ -131,6 +146,17 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
   const [formFeedback, setFormFeedback] = useState("");
   const pending = pendingRevisions(brain, brief, mine);
   const reload = () => Promise.all([api.reloadBrain(), api.reloadWeek()]);
+  const checkResults = async () => {
+    setBusy(true);
+    setFeedback("");
+    const saved = await api.save(`${brainPath}/performance-lessons`, { week: brain.week_start });
+    const result = saved.ok && saved.data;
+    const status = result && typeof result === "object" && "result" in result ? result.result : undefined;
+    const message = Object.entries(performanceLessonMessages).find(([value]) => value === status)?.[1];
+    if (status === "proposed" || status === "already_checked") await reload();
+    setFeedback(message ?? "Could not check results. Try again.");
+    setBusy(false);
+  };
   const openEditor = (editor: Editor) => {
     setFeedback("");
     setFormFeedback("");
@@ -227,7 +253,12 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
               ) : (
                 <span className="marketing-muted">Since {knowledgeDate(item.effective_on)}</span>
               )}
-              {item.notes && <span className="marketing-row-text">{item.notes}</span>}
+              {item.notes &&
+                (item.kind === "lesson" ? (
+                  <LessonNotes notes={item.notes} />
+                ) : (
+                  <span className="marketing-row-text">{item.notes}</span>
+                ))}
               {isEditing(item)
                 ? form
                 : mine &&
@@ -293,6 +324,15 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
             }
           >
             Add rule
+          </button>
+          <button
+            className="v2-btn v2-btn--quiet"
+            type="button"
+            style={{ minBlockSize: 44 }}
+            disabled={busy || editor !== null}
+            onClick={() => void checkResults()}
+          >
+            Check day-7 results
           </button>
           {feedback && (
             <p className="marketing-feedback" role="status">

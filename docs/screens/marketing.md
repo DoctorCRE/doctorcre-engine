@@ -52,6 +52,8 @@ The current designs, newest first, filtered by format (`format`) and approval (`
 
 Open it from **Accounts**. **Needs your review** lists drafts and proposals beside the active rules on a computer and above them on a phone. In **Mine**, approve or decline a revision in one click, edit a draft or proposed rule, or approve all waiting revisions together. Generated lessons support approval and decline. Approved revisions take effect that day.
 
+In **Mine**, **Check day-7 results** reviews the latest complete publication week before the selected week. A proposed format test includes day-7 evidence, counterexamples and an expiry. Move to a later week and check again when the next posts have reached day 7.
+
 In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, or a private voice guide. Edit and retire active rules in their own sections. If someone saves a newer version while you edit, the form keeps your text. **All** and individual owner views show shared guidance and shared waiting revisions. Each partner can see their private voice guide and private drafts only in **Mine**.
 
 Studio checks the current Brain rules for each account when drafting or redrawing a slide. Company posts use shared guidance visible to all partners. An approval also checks the guidance used for the draft. If the rules or access have changed, cancel the draft and prepare a new one. The partner still decides on explicit approval.

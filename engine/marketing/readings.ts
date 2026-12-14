@@ -1,7 +1,8 @@
 import { Hono } from "hono";
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { refuse } from "../answer.ts";
+import type { DB } from "../next-database.d.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { runNextSave } from "../next-save.ts";
 import { asText, DATABASE_UNAVAILABLE } from "../reader.ts";
@@ -144,3 +145,65 @@ export const marketingReadings = new Hono<NextSaveEnv>().post(
 		}
 	},
 );
+
+export async function readPerformanceWeek(
+	db: Transaction<DB>,
+	week: string,
+	now: Date,
+) {
+	const {
+		rows: [cohort],
+	} = await sql<{
+		start_on: string;
+		ready: boolean;
+		readings: PerformanceReading[];
+	}>`
+		with bounds as (
+			select ${week}::date - 14 as start_on,
+				(${week}::date - 14)::timestamp at time zone 'America/Chicago' as starts_at,
+				(${week}::date - 7)::timestamp at time zone 'America/Chicago' as ends_at
+		), readings as (
+			select d.id, d.idea_id, d.platform, d.published_at,
+				array_agg(d.metric order by d.metric) as metrics,
+				case when count(*) = count(d.value) filter (
+					where d.taken_at >= d.published_at + interval '144 hours'
+				) then max(d.value) filter (where d.metric = 'views') end as views,
+				sum(d.value) filter (where d.metric <> 'views') as actions
+			from bounds b
+			cross join lateral post_day_7(b.ends_at + interval '168 hours') d
+			where b.ends_at + interval '168 hours' <= ${now.toISOString()}::timestamptz
+				and d.published_at >= b.starts_at and d.published_at < b.ends_at
+				and d.metric in ('views', 'reactions', 'comments', 'shares', 'saves')
+			group by d.id, d.idea_id, d.platform, d.published_at
+		), scoped as (
+			select r.id as post_id, r.platform, r.published_at, p.format, r.metrics, r.views,
+				case when r.views is not null then r.actions end as actions,
+				case when s.practice_type is not null then 'practice:' || s.practice_type
+					when s.practice_stage is not null then 'stage:' || s.practice_stage
+					else 'market:' || s.market_id end as audience_key,
+				coalesce(t.label, replace(s.practice_stage, '_', ' '), m.name) as audience
+			from readings r join post p on p.id = r.id
+			join idea_scope s on s.idea_id = r.idea_id
+			left join practice_type t on t.slug = s.practice_type
+			left join market m on m.id = s.market_id
+		)
+		select b.start_on::text,
+			b.ends_at + interval '168 hours' <= ${now.toISOString()}::timestamptz as ready,
+			coalesce((select jsonb_agg(s order by platform, audience_key, format, post_id) from scoped s), '[]') as readings
+		from bounds b
+	`.execute(db);
+	if (!cohort) throw new Error("Day-seven cohort unavailable");
+	return cohort;
+}
+
+type PerformanceReading = {
+	post_id: string;
+	platform: string;
+	published_at: string;
+	format: string;
+	audience_key: string;
+	audience: string;
+	metrics: string[];
+	views: number | null;
+	actions: number | null;
+};
