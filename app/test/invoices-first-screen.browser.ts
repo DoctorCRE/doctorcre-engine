@@ -163,6 +163,32 @@ for (const [width, height, partial] of [
       layout.segments.every(({ box, bar }) => box.width >= 84 && box.height >= 56 && bar?.height === 6),
       report,
     );
+    const captionBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const box = button.getBoundingClientRect();
+        const label = button.querySelector(".invoice-age-label")?.getBoundingClientRect();
+        const count = button.querySelector(".invoice-age-count")?.getBoundingClientRect();
+        return {
+          gap: label && count ? count.left - label.right : 0,
+          overflowRight: count ? count.right - box.right : 0,
+          visibleText: [...button.querySelectorAll(".invoice-age-label, strong, .invoice-age-count")]
+            .map((node) => node.textContent?.trim() ?? "")
+            .filter(Boolean)
+            .join(" "),
+          accessibleName: button.getAttribute("aria-label") ?? "",
+        };
+      }),
+    );
+    assert.ok(
+      captionBounds.every(({ gap, overflowRight }) => gap >= 2 && overflowRight <= 0),
+      `aging labels and counts keep clean separation: ${JSON.stringify(captionBounds)}`,
+    );
+    assert.ok(
+      captionBounds.every(({ visibleText, accessibleName }) =>
+        accessibleName.replace(/,/g, "").toLowerCase().includes(visibleText.replace(/,/g, "").toLowerCase()),
+      ),
+      `aging visible text stays inside aria-label: ${JSON.stringify(captionBounds)}`,
+    );
     assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated \d{1,2}:\d{2}\s?[AP]M$/);
     assert.equal(await page.getByRole("button", { name: /Refresh/ }).count(), 1);
     await page.locator(".invoice-table").evaluate((node) => node.scrollTo(0, node.scrollHeight));
@@ -367,8 +393,9 @@ test("The youngest aging fill reaches 5:1 contrast on the dark sheet", async (t)
       ?.slice(0, 3)
       .map(Number);
     assert.ok(channels);
+    const normalized = color.startsWith("color(srgb");
     return channels.reduce((sum, value, index) => {
-      const channel = value / 255;
+      const channel = normalized ? value : value / 255;
       const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
       return sum + linear * ([0.2126, 0.7152, 0.0722][index] ?? 0);
     }, 0);

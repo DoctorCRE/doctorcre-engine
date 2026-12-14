@@ -153,11 +153,14 @@
   overflow: hidden;
   block-size: 8px;
   border-radius: var(--radius-1);
-  /* Opaque, so the unfilled track stays visible on hovered and pressed cards in both themes. */
+  /* Dark uses the deeper app canvas so the youngest fill clears 5:1; light mixes an opaque track that holds on hover and press. */
+  background-color: var(--bg-app);
+}
+:root[data-theme="light"] .invoice-age-bar {
   background-color: color-mix(in srgb, var(--fg-1) 12%, var(--bg-raised));
 }
-.invoice-age.v2-btn:is(:active, [data-preview-state="active"]) .invoice-age-bar {
-  background-color: color-mix(in srgb, var(--fg-1) 22%, var(--bg-raised));
+:root[data-theme="light"] .invoice-age.v2-btn:is(:active, [data-preview-state="active"]) .invoice-age-bar {
+  background-color: color-mix(in srgb, var(--fg-1) 20%, var(--bg-raised));
 }
 .invoice-age-bar::before {
   content: "";
@@ -205,12 +208,12 @@
   :root:not([data-doc-open]) .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
     margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
   }
-  .invoice-summary { align-items: end; column-gap: var(--space-7); }
-  #invoiceTotals { align-content: end; padding-block-end: var(--space-2); }
+  .invoice-summary { align-items: end; column-gap: var(--space-5); }
+  #invoiceTotals { align-content: end; max-inline-size: 14rem; padding-block-end: var(--space-2); }
   #invoiceOwed { font-size: 28px; letter-spacing: var(--tracking-figure); }
   .invoice-aging { gap: var(--space-2); }
   /* The card's hairline comes out of its padding, so each range still ends on the unpaid caption's baseline. */
-  .invoice-age.v2-btn { grid-template-rows: 6px 20px 16px; align-content: end; gap: 4px var(--space-2); padding: calc(var(--space-2) - 1px) var(--space-3); }
+  .invoice-age.v2-btn { grid-template-rows: 6px 20px 16px; align-content: end; gap: 4px var(--space-1); padding: calc(var(--space-2) - 1px) var(--space-3); }
   .invoice-age-bar { block-size: 6px; }
   .invoice-age strong { grid-row: 2; font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
   .invoice-age-label, .invoice-age-count { grid-row: 3; }

@@ -202,8 +202,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         'aria-label': `${label}, ${owed}, ${count} ${count === 1 ? 'invoice' : 'invoices'}${missingAmounts(unknown)}`,
       }, element('span', { class: 'invoice-age-bar', 'aria-hidden': 'true' }),
       element('span', { class: 'invoice-age-label' }, label),
-      element('span', { class: 'invoice-age-count', 'aria-hidden': 'true' }, count),
-      element('strong', {}, ...money(owed)));
+      element('strong', {}, ...money(owed)),
+      element('span', { class: 'invoice-age-count', 'aria-hidden': 'true' }, ` ${count}`));
       const share = barPercent(amount, totals.owed);
       segment.style.setProperty('--bucket-color', `var(--age-${index})`);
       segment.style.setProperty('--bucket-share', `${share}%`);
