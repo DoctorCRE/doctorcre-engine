@@ -328,10 +328,7 @@ test("a confirmed date that has passed reads Passed and asks nobody to mark it d
       ["Drop"],
       "a confirmed date can only be dropped when it was recorded in error",
     );
-  assert.match(
-    required(root.querySelector(`[data-date-id="${id(9)}"] .date-panel`)).textContent ?? "",
-    /· Confirmed/,
-  );
+  assert.match(required(root.querySelector(`[data-date-id="${id(9)}"] .date-panel`)).textContent ?? "", /· Confirmed/);
   assert.doesNotMatch(root.body.textContent ?? "", /late|overdue|Mark done|Mark passed/i);
 });
 test("a proposed date whose day passed stays reviewable without reading as overdue", () => {
@@ -341,7 +338,9 @@ test("a proposed date whose day passed stays reviewable without reading as overd
     critical_dates: [{ id, kind: "loi_expiry", due_on: "2026-10-01", status: "proposed", review_reason: "overdue" }],
   };
   const tile = required(
-    new JSDOM(renderCriticalDates(value, now, true)).window.document.querySelector<HTMLElement>(`[data-date-id="${id}"]`),
+    new JSDOM(renderCriticalDates(value, now, true)).window.document.querySelector<HTMLElement>(
+      `[data-date-id="${id}"]`,
+    ),
   );
   assert.equal(tile.dataset.state, "past");
   assert.ok(tile.querySelector('[value="confirm"]'));

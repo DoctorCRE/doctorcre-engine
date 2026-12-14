@@ -182,7 +182,13 @@ test("A passed critical date has simply passed: it leaves Home while upcoming da
   const feed = queueMoves(
     { reminders: [lateStep], inbox: [], waiting: [] },
     [
-      ...passedKinds.map((kind, n) => ({ id: `passed-${n}`, dealId: deal.id, dealName: deal.name, kind, day: "2026-12-10" })),
+      ...passedKinds.map((kind, n) => ({
+        id: `passed-${n}`,
+        dealId: deal.id,
+        dealName: deal.name,
+        kind,
+        day: "2026-12-10",
+      })),
       { id: "today", dealId: deal.id, dealName: deal.name, kind: "Rent start", day: today },
       { id: "soon", dealId: deal.id, dealName: deal.name, kind: "Lease end", day: "2026-12-15" },
     ],
