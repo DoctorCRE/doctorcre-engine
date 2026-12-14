@@ -19,6 +19,7 @@ import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../.
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
+import { openDoc } from "../doc-companion.ts";
 import type { DocLinkRequest } from "../doc-link";
 import { DocWatches } from "../doc-watches.tsx";
 import { reportAppFailure } from "../failure-report.ts";
@@ -31,7 +32,7 @@ import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
 import { DisclosureChevron } from "./board-snapshot.tsx";
-import { docsRead, stakesInPlay } from "./briefing.ts";
+import { docActivity, docsRead, docsTake, docWork, stakesInPlay, wholeDollars } from "./briefing.ts";
 import { useComingUpDates } from "./coming-up-tile";
 import {
   type AskAction,
@@ -46,6 +47,7 @@ import {
 } from "./dashboard-read";
 import type { DealGlance } from "./deal-tiles.ts";
 import { DealBoardSnapshot, useHomeDeals } from "./deals-tile";
+import { DocSpark } from "./doc-spark.tsx";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { dropCategoryForItem } from "./drop-reasons.ts";
@@ -89,8 +91,10 @@ import {
   type HomeMove,
   leadMove,
   type MoveFilter,
+  moveDealFee,
   moveGroups,
   moveMatches,
+  moveTone,
   paneHeader,
   type QueueMove,
   queueMoves,
@@ -750,10 +754,15 @@ function DocsRead({
   const now = useScheduleClock(meetings);
   const read = docsRead(moves, today, now, meetings);
   if (!read) return null;
+  const activity = docActivity(moves);
   return (
     <div className="home-docs-read">
-      <strong>Doc's read</strong>
+      <strong>
+        <DocSpark />
+        Doc's read
+      </strong>
       <p>{read}</p>
+      {activity && <div className="home-docs-activity">{activity}</div>}
     </div>
   );
 }
@@ -773,31 +782,46 @@ function HomeViewSwitch({
   }, []);
   if (!slot) return null;
   return createPortal(
-    <fieldset
-      className="v2-segmented home-view-switch"
-      aria-label="Home view"
-      onKeyDown={(event) => {
-        if (locked || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-        const next = event.key === "ArrowLeft" ? "desk" : "memo";
-        event.preventDefault();
-        choose(next);
-        event.currentTarget.querySelector<HTMLButtonElement>(`button[value="${next}"]`)?.focus();
-      }}
-    >
-      {(["desk", "memo"] as const).map((option) => (
-        <button
-          key={option}
-          className="v2-segment"
-          type="button"
-          value={option}
-          aria-pressed={view === option}
-          disabled={locked}
-          onClick={() => choose(option)}
-        >
-          {option === "desk" ? "Desk" : "Memo"}
-        </button>
-      ))}
-    </fieldset>,
+    <>
+      <fieldset
+        className="v2-segmented home-view-switch"
+        aria-label="Home view"
+        onKeyDown={(event) => {
+          if (locked || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+          const next = event.key === "ArrowLeft" ? "desk" : "memo";
+          event.preventDefault();
+          choose(next);
+          event.currentTarget.querySelector<HTMLButtonElement>(`button[value="${next}"]`)?.focus();
+        }}
+      >
+        {(["desk", "memo"] as const).map((option) => (
+          <button
+            key={option}
+            className="v2-segment"
+            type="button"
+            value={option}
+            aria-pressed={view === option}
+            disabled={locked}
+            onClick={() => choose(option)}
+          >
+            {option === "desk" ? "Desk" : "Memo"}
+          </button>
+        ))}
+      </fieldset>
+      <button
+        type="button"
+        className="v2-btn v2-btn--secondary home-ask-doc-launch"
+        aria-keyshortcuts="Alt+J"
+        title="Ask Doc (Alt+J)"
+        onClick={() => openDoc("/doc-chats")}
+      >
+        <DocSpark />
+        <span className="home-ask-doc-label">Ask Doc</span>
+        <span className="home-ask-doc-key" aria-hidden="true">
+          ⌥J
+        </span>
+      </button>
+    </>,
     slot,
   );
 }
@@ -822,7 +846,11 @@ function Inbox({
   const memo = view === "memo";
   const activeFilter = memo ? "all" : filter;
   // Moving the portal's container keeps the open review mounted when switching views.
-  const [moveDetail] = useState(() => document.createElement("div"));
+  const [moveDetail] = useState(() => {
+    const detail = document.createElement("div");
+    detail.className = "home-move-detail";
+    return detail;
+  });
   const attachMoveDetail = useCallback(
     (host: HTMLDivElement | null) => {
       host?.append(moveDetail);
@@ -913,6 +941,10 @@ function Inbox({
     !meetings.data.incomplete &&
     comingUpDates.loaded &&
     !comingUpDates.isError;
+  // Wait for dashboard and critical dates on first draw, then latch across refreshes so open reviews stay mounted.
+  const settledOnce = useRef(false);
+  if (!query.isPending && (!redesigned || comingUpDates.settled)) settledOnce.current = true;
+  const settled = settledOnce.current;
   const scheduleRows = useMeetingRows(meetings.isError ? undefined : meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
@@ -1571,6 +1603,10 @@ function Inbox({
       : [];
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
   const paneShown = !phone || sheetOpen;
+  useLayoutEffect(() => {
+    if (!redesigned || !settled || !paneShown || !chosenMove || moveId) return;
+    setMoveId(chosenMove.id);
+  }, [chosenMove, moveId, paneShown, redesigned, settled]);
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;
@@ -2386,6 +2422,7 @@ function Inbox({
   function renderMove(move: QueueMove) {
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     const open = paneShown && chosenId === move.id;
+    const fee = moveDealFee(move);
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
         <button
@@ -2398,17 +2435,23 @@ function Inbox({
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
           <span className="v2-row-meta">
-            <span className="v2-tag" data-status={move.status}>
-              {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
+            <span className="v2-tag home-move-tag" data-tone={moveTone(move)}>
               {move.category}
             </span>
             {move.kind === "item" && move.filter === "tasks" && move.item.source_state === "failed" && (
               <span>Didn't go through</span>
             )}
             {move.record && <span className="home-move-record">{move.record}</span>}
+            {docWork(move) && (
+              <span className="home-move-doc">
+                <DocSpark />
+                <span className="sr-only">Doc prepared</span>
+              </span>
+            )}
             {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
           <span className="v2-row-title">{renderMoveTitle(move.title)}</span>
+          {fee && <span className="home-move-fee">{wholeDollars.format(fee.estimatedFee)}</span>}
           <DisclosureChevron className="home-move-chevron" />
         </button>
         {memo && open && <div ref={attachMoveDetail} />}
@@ -2420,7 +2463,8 @@ function Inbox({
       return <WarmReplyFocus key={move.id} actor={actor} move={move} phone={phone} close={closeSheet} />;
     const item = move.kind === "item" ? move.item : null;
     const dealId = moveDealId(move);
-    const record = moveRecord(move, today, move.record, dealId ? deals.data?.context[dealId] : undefined);
+    const glance = dealId ? deals.data?.context[dealId] : undefined;
+    const record = moveRecord(move, today, move.record, glance);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus
@@ -2431,6 +2475,8 @@ function Inbox({
         locked={openingLocked}
         close={closeSheet}
         record={record}
+        take={briefingMoves && docsTake(move, briefingMoves, meetingDay, glance?.next?.text)}
+        fee={moveDealFee(move)?.estimatedFee}
         request={docLinkRequest}
         actions={activeItem && renderRow(activeItem, { actionsOnly: true })}
       >
@@ -2599,7 +2645,7 @@ function Inbox({
         </>
       )}
       {redesigned && (
-        <div className="home-workspace" data-view={view}>
+        <div className="home-workspace" data-view={view} data-settling={!settled || undefined}>
           <DayRibbon
             rows={scheduleRows}
             today={scheduleDay}
@@ -2609,6 +2655,7 @@ function Inbox({
             failed={meetings.isError}
             toursError={todayTours.isError}
             stakes={stakesInPlay(briefingMoves)}
+            stakesPending={!settled}
           >
             {docLinkRequest && (
               <section className="home-ribbon-watch" aria-label="Doc watch">
@@ -2617,85 +2664,93 @@ function Inbox({
             )}
           </DayRibbon>
           <section className={memo ? "home-memo" : "home-queue"} aria-label={memo ? "Memo" : "Your Moves"}>
-            <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />
+            {/* The queue draws once every read that adds moves has answered, so nothing drawn early shifts. */}
+            {settled && <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />}
             {memo ? (
               <h2 className="sr-only">Memo</h2>
             ) : (
-              <header className="home-band">
-                <h2 tabIndex={-1}>Your Moves</h2>
-                <fieldset className="v2-segmented" aria-label="Filter Your Moves">
-                  {(
-                    [
-                      ["all", "All"],
-                      ["email", "Email"],
-                      ["tasks", "Tasks"],
-                    ] as const
-                  ).map(([value, label]) => {
-                    const count = moves.filter((move) => moveMatches(move, value)).length;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        className="v2-segment"
-                        aria-pressed={filter === value}
-                        aria-disabled={openingLocked || undefined}
-                        data-empty={count === 0 || undefined}
-                        data-shortcut-filter={value === filter ? "" : undefined}
-                        onClick={() => {
-                          if (openingLocked || value === filter) return;
-                          setFilter(value);
-                          setMoveId(null);
-                          setSheetOpen(false);
-                          setReviewing(null);
-                        }}
-                      >
-                        {label} <span className="v2-count">{count}</span>
-                      </button>
-                    );
-                  })}
-                </fieldset>
-              </header>
+              settled && (
+                <header className="home-band">
+                  <h2 tabIndex={-1}>Your Moves</h2>
+                  <fieldset className="v2-segmented" aria-label="Filter Your Moves">
+                    {(
+                      [
+                        ["all", "All"],
+                        ["email", "Email"],
+                        ["tasks", "Tasks"],
+                      ] as const
+                    ).map(([value, label]) => {
+                      const count = moves.filter((move) => moveMatches(move, value)).length;
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          className="v2-segment"
+                          aria-pressed={filter === value}
+                          aria-disabled={openingLocked || undefined}
+                          data-empty={count === 0 || undefined}
+                          data-shortcut-filter={value === filter ? "" : undefined}
+                          onClick={() => {
+                            if (openingLocked || value === filter) return;
+                            setFilter(value);
+                            setMoveId(null);
+                            setSheetOpen(false);
+                            setReviewing(null);
+                          }}
+                        >
+                          {label} <span className="v2-count">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </fieldset>
+                </header>
+              )
             )}
-            <div className="home-move-list">
-              {query.data && "inquiry_count" in query.data && query.data.inquiry_count && activeFilter !== "email" && (
-                <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
-                  Inquiries awaiting a response ({query.data.inquiry_count})
-                </a>
-              )}
-              {moveGroups.map((group) => {
-                const rows = visibleMoves.filter((move) => move.group === group);
-                if (!rows.length) return null;
-                return (
-                  <section key={group} className="home-move-group">
-                    <h3 className="home-group-heading">
-                      {group} {!memo && <span className="v2-count">{rows.length}</span>}
-                    </h3>
-                    {rows.map(renderMove)}
-                  </section>
-                );
-              })}
-              {comingUpDates.isError && (
-                <p className="home-read-message" role="status">
-                  Critical dates unavailable.
-                </p>
-              )}
-              {meetings.isError && (
-                <p className="home-read-message" role="status">
-                  Meeting reviews unavailable.
-                </p>
-              )}
-              {!meetings.isError && meetings.data?.incomplete && (
-                <p className="home-read-message" role="status">
-                  Check Outlook for missing meetings.
-                </p>
-              )}
-              {incomplete?.map((label) => (
-                <p key={label} className="home-read-message" role="status">
-                  {label} unavailable.
-                </p>
-              ))}
-              {!chosenMove && queueKnown && <p className="home-read-message">{emptyText}</p>}
-            </div>
+            {settled && (
+              <div className="home-move-list">
+                {query.data &&
+                  "inquiry_count" in query.data &&
+                  query.data.inquiry_count &&
+                  activeFilter !== "email" && (
+                    <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
+                      Inquiries awaiting a response ({query.data.inquiry_count})
+                    </a>
+                  )}
+                {moveGroups.map((group) => {
+                  const rows = visibleMoves.filter((move) => move.group === group);
+                  if (!rows.length) return null;
+                  return (
+                    <section key={group} className="home-move-group">
+                      <h3 className="home-group-heading">
+                        {group} <span className="v2-count">{rows.length}</span>
+                      </h3>
+                      {rows.map(renderMove)}
+                    </section>
+                  );
+                })}
+                {comingUpDates.isError && (
+                  <p className="home-read-message" role="status">
+                    Critical dates unavailable.
+                  </p>
+                )}
+                {meetings.isError && (
+                  <p className="home-read-message" role="status">
+                    Meeting reviews unavailable.
+                  </p>
+                )}
+                {!meetings.isError && meetings.data?.incomplete && (
+                  <p className="home-read-message" role="status">
+                    Check Outlook for missing meetings.
+                  </p>
+                )}
+                {incomplete?.map((label) => (
+                  <p key={label} className="home-read-message" role="status">
+                    {label} unavailable.
+                  </p>
+                ))}
+                {!chosenMove && queueKnown && <p className="home-read-message">{emptyText}</p>}
+              </div>
+            )}
             <div className="home-board-figures">
               <DealBoardSnapshot
                 data={deals.data}
@@ -2717,7 +2772,7 @@ function Inbox({
           )}
         </div>
       )}
-      {redesigned && chosenMove && paneShown && createPortal(renderMoveFocus(chosenMove), moveDetail)}
+      {redesigned && settled && chosenMove && paneShown && createPortal(renderMoveFocus(chosenMove), moveDetail)}
       {redesigned && <dialog id="homeDealRecord" ref={recordDialog} className="shared-record-panel home-deal-record" />}
       {home && !redesigned && (
         <HomeGrid snapshot={query.data}>

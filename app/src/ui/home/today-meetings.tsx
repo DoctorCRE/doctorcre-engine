@@ -1,17 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { OpenArrow } from "./board-snapshot.tsx";
-import type { stakesInPlay } from "./briefing.ts";
+import { type stakesInPlay, wholeDollars } from "./briefing.ts";
 import type { MeetingRead } from "./meetings";
-import { ended, type MeetingRow, meetingRows, nextChange, nowLine, scheduleTitle } from "./today-lines.ts";
+import { ended, type MeetingRow, meetingRows, nextChange, nowLine, scheduleTitle, startsIn } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
-const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 0,
-});
 const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
 export type TodayTour = { key: string; label: string; records: { name: string; url: string | null }[] };
 type CalendarRead = { status: string; entries: ({ type: string } & TodayTour)[] };
@@ -44,6 +38,18 @@ export function useTodayTours(enabled: boolean, today: string) {
 
 function formatMeetingTime(meeting: MeetingRow["meeting"]): string {
   return meeting.all_day === true ? "All day" : clock.format(new Date(meeting.start));
+}
+
+function stakesMeta(stakes: NonNullable<ReturnType<typeof stakesInPlay>>): string {
+  const deals = stakes.dealCount
+    ? `${stakes.dealCount} ${stakes.dealCount === 1 ? "deal" : "deals"}`
+    : "No fees listed";
+  const overdue = stakes.overdueCount
+    ? stakes.dealCount
+      ? `${stakes.overdueCount} overdue`
+      : `${stakes.overdueCount} ${stakes.overdueCount === 1 ? "move" : "moves"} overdue`
+    : "none overdue";
+  return `${deals}, ${overdue}`;
 }
 
 /** Preserves answered ended meetings across refreshes for the same actor so tile and Focus Modal agree. */
@@ -108,9 +114,14 @@ function NextMeeting({
             : pending
               ? "Loading…"
               : tomorrow
-                ? "No meetings tomorrow"
-                : "No more meetings today")}
+                ? "Nothing scheduled tomorrow"
+                : "Nothing scheduled today")}
       </span>
+      {meeting && !tomorrow && meeting.all_day !== true && (
+        <small className="home-next-cue" aria-hidden="true">
+          in {startsIn(meeting.start, now)}
+        </small>
+      )}
       <OpenArrow className="home-next-chevron" />
     </a>
   );
@@ -125,6 +136,7 @@ export function DayRibbon({
   failed,
   toursError,
   stakes,
+  stakesPending,
   children,
 }: {
   rows: readonly MeetingRow[];
@@ -135,22 +147,23 @@ export function DayRibbon({
   failed: boolean;
   toursError: boolean;
   stakes: ReturnType<typeof stakesInPlay>;
+  stakesPending: boolean;
   children: ReactNode;
 }) {
   const now = useScheduleClock(rows);
   const marker = nowLine(rows, now);
   const calendar = `/calendar?view=day&d=${today}`;
+  const upcoming = tomorrow ? undefined : rows[marker]?.meeting;
+  // The live Now mark sits between the meetings already started and the next one, on today's rail only.
+  const nowMark = (index: number) =>
+    !tomorrow && index === marker && <li className="home-schedule-now" aria-hidden="true" />;
   return (
     <section className="home-day-ribbon" aria-label="Day Ribbon">
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)}>
-        <a
-          className="v2-btn v2-btn--quiet home-ribbon-calendar"
-          href={calendar}
-          aria-label={tomorrow ? "Open Calendar for tomorrow" : "Open Calendar for today's schedule"}
-        >
-          {tomorrow ? "Tomorrow" : "Schedule"}
-          <OpenArrow />
-        </a>
+        <p className="home-schedule-day">
+          <strong>{tomorrow ? "Tomorrow" : "Today"}</strong>
+          {upcoming && upcoming.all_day !== true && <span>in {startsIn(upcoming.start, now)}</span>}
+        </p>
         <ul className="home-schedule-chips" aria-label="Meetings and tours">
           {tours.map((tour) => (
             <li key={tour.key}>
@@ -160,17 +173,22 @@ export function DayRibbon({
             </li>
           ))}
           {rows.map(({ id, meeting }, index) => (
-            <li
-              key={id}
-              className="home-schedule-chip"
-              data-ended={ended(meeting, now) || undefined}
-              data-next={index === marker || undefined}
-            >
-              {index === marker && <span className="home-schedule-next">Next</span>}
-              <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
-              <span>{meeting.title}</span>
-            </li>
+            <Fragment key={id}>
+              {nowMark(index)}
+              <li
+                className="home-schedule-chip"
+                data-ended={ended(meeting, now) || undefined}
+                data-next={index === marker || undefined}
+              >
+                <a className="home-schedule-chip-link" href={calendar}>
+                  {index === marker && <span className="home-schedule-next">Next</span>}
+                  <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
+                  <span>{meeting.title}</span>
+                </a>
+              </li>
+            </Fragment>
           ))}
+          {rows.length > 0 && nowMark(rows.length)}
           {failed && (
             <li>
               <span role="status">Meetings unavailable.</span>
@@ -189,6 +207,14 @@ export function DayRibbon({
             </li>
           )}
         </ul>
+        <a
+          className="v2-btn v2-btn--quiet home-ribbon-calendar"
+          href={calendar}
+          aria-label={tomorrow ? "Open Calendar for tomorrow" : "Open Calendar for today's schedule"}
+        >
+          Calendar
+          <OpenArrow />
+        </a>
       </section>
       <NextMeeting
         rows={rows}
@@ -198,14 +224,20 @@ export function DayRibbon({
         unavailable={failed}
         pending={pending}
       />
-      {stakes && (
-        <div className="home-stakes">
+      {stakes ? (
+        <div className="home-stakes" data-empty={!stakes.dealCount || undefined}>
           <strong>Stakes in play</strong>
-          <span>
-            {dollars.format(stakes.estimatedFee)} in {stakes.dealCount} {stakes.dealCount === 1 ? "deal" : "deals"},{" "}
-            {stakes.overdueCount ? `${stakes.overdueCount} overdue` : "none overdue"}
-          </span>
+          {stakes.dealCount > 0 && (
+            <>
+              <span className="home-stakes-figure">{wholeDollars.format(stakes.estimatedFee)}</span>
+              <span className="sr-only"> in </span>
+            </>
+          )}
+          <span className="home-stakes-meta">{stakesMeta(stakes)}</span>
         </div>
+      ) : (
+        // Holds the cell's place until the queue answers, so the rail never slides over.
+        stakesPending && <div className="home-stakes" aria-hidden="true" data-pending="" />
       )}
       {children}
     </section>

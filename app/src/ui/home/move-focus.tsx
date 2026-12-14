@@ -8,10 +8,19 @@ import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
 import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.ts";
+import { wholeDollars } from "./briefing.ts";
+import { DocSpark } from "./doc-spark.tsx";
 import { object } from "./inbox.tsx";
-import { type HomeMove, paneHeader, type QueueMove } from "./move-queue.ts";
+import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
 
 let previousDesktopMoveId: string | null = null;
+
+function moveKindTag(move: QueueMove): HTMLElement {
+  const node = tag(move.category, move.status);
+  node.classList.add("home-move-tag");
+  node.dataset.tone = moveTone(move);
+  return node;
+}
 
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
@@ -153,6 +162,8 @@ export function MoveFocus({
   close,
   locked,
   record,
+  take,
+  fee,
   actions,
   request,
   children,
@@ -163,6 +174,8 @@ export function MoveFocus({
   close: () => void;
   locked: boolean;
   record: Pick<RecordDetail, "facts" | "openHref"> & { docScope?: DocRecordScope };
+  take?: string | null | undefined;
+  fee?: number | undefined;
   actions?: ReactNode;
   request?: DocLinkRequest | undefined;
   children: ReactNode;
@@ -177,6 +190,11 @@ export function MoveFocus({
     return host;
   });
   const [footer] = useState(() => document.createElement("div"));
+  const [lead] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "home-focus-lead";
+    return host;
+  });
   const initial = useRef({ record, move });
   const surfaceRef = useRef<HTMLElement | null>(null);
 
@@ -197,7 +215,10 @@ export function MoveFocus({
     const surface = phone ? sheet(config) : pane(config);
     surface.querySelector(".v2-pane-body")?.after(doc);
     const eyebrow = surface.querySelector(".v2-pane-eyebrow");
-    eyebrow?.prepend(tag(first.move.category, first.move.status));
+    eyebrow?.prepend(moveKindTag(first.move));
+    // One header strip: the move's kind and its record lead, the record link trails.
+    if (eyebrow) surface.querySelector(".v2-pane-band")?.prepend(eyebrow);
+    surface.querySelector(".v2-pane-title")?.after(lead);
     const open = surface.querySelector<HTMLAnchorElement>(".v2-pane-band a");
     if (open) {
       const label = scopeFrom(first.record.openHref)?.kind === "deal" ? "Open deal" : "Open record";
@@ -234,7 +255,7 @@ export function MoveFocus({
     }
     if (!phone) previousDesktopMoveId = first.move.id;
     return () => surface.remove();
-  }, [details, doc, footer, phone]);
+  }, [details, doc, footer, lead, phone]);
 
   // A refresh can change the open move, such as a reply that didn't send; its title, status and facts follow.
   const shown = useRef("");
@@ -248,7 +269,9 @@ export function MoveFocus({
       const label = context ?? document.createElement("span");
       label.className = "home-focus-context";
       label.textContent = header;
-      if (!context) band.prepend(label);
+      const eyebrow = band.querySelector(".v2-pane-eyebrow");
+      if (!context && eyebrow) eyebrow.after(label);
+      else if (!context) band.prepend(label);
     } else context?.remove();
     const key = JSON.stringify([phone, move.title, move.category, move.status, record.facts]);
     if (!surface || !title || key === shown.current) return;
@@ -256,12 +279,12 @@ export function MoveFocus({
     shown.current = key;
     surface.setAttribute("aria-label", move.title);
     title.textContent = move.title;
-    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(tag(move.category, move.status));
+    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(moveKindTag(move));
     const next = paneFacts(record.facts);
     const current = surface.querySelector(".v2-pane-facts");
     if (current && next.childElementCount) current.replaceWith(next);
     else if (current) current.remove();
-    else if (next.childElementCount) title.after(next);
+    else if (next.childElementCount) lead.after(next);
     if (switched && !phone) {
       const body = surface.querySelector<HTMLElement>(".v2-pane-body");
       const band = surface.querySelector<HTMLElement>(".v2-pane-band");
@@ -276,7 +299,7 @@ export function MoveFocus({
         band.dataset.entering = "";
       }
     }
-  }, [move, record.facts, phone]);
+  }, [move, record.facts, phone, lead]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
   const href = scope ? `/doc-chats?${new URLSearchParams({ [scope.kind]: scope.id })}` : "/doc-chats";
@@ -310,7 +333,47 @@ export function MoveFocus({
         </>,
         doc,
       )}
-      {createPortal(actions, footer)}
+      {createPortal(
+        <>
+          {fee !== undefined && (
+            <p className="home-focus-meta">
+              Est. fee <strong>{wholeDollars.format(fee)}</strong>
+              {!(move.kind === "item" && move.item.stepDirection && !move.item.due_on) && move.due && (
+                <span data-tone={move.group === "Overdue" ? "danger" : undefined}> · {move.due}</span>
+              )}
+            </p>
+          )}
+          {take && (
+            <p className="home-doc-take">
+              <DocSpark />
+              <span>
+                <strong>Doc's take:</strong> {take}
+              </span>
+            </p>
+          )}
+        </>,
+        lead,
+      )}
+      {createPortal(
+        <>
+          {actions}
+          {!phone && (
+            <a
+              href={href}
+              className="v2-btn v2-btn--secondary home-talk-doc"
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                event.preventDefault();
+                openDoc(href, { label: move.record ?? move.title });
+              }}
+            >
+              <DocSpark />
+              Talk to Doc
+            </a>
+          )}
+        </>,
+        footer,
+      )}
     </div>
   );
 }

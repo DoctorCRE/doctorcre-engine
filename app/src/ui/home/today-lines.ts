@@ -66,3 +66,11 @@ export function nextChange(rows: readonly MeetingRow[], now: number) {
     ...rows.flatMap(({ meeting }) => [Date.parse(meeting.start), Date.parse(meeting.end)].filter((at) => at > now)),
   );
 }
+
+/** How long until a meeting starts, as the ribbon's quiet cue: "50m", "1h 5m", "2h". */
+export function startsIn(start: string, now: number) {
+  const minutes = Math.max(1, Math.ceil((Date.parse(start) - now) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
+}
