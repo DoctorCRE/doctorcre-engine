@@ -949,9 +949,11 @@ test("the board and Scorecard report latest readings, Central month attribution 
 
 test("the board says when spend is unread instead of reporting $0", () =>
 	withDatabase(async ({ db }, env) => {
-		const [draft, fresh, stale, starting, stopped] = [70, 71, 72, 73, 74].map(
-			id,
-		);
+		const draft = id(70);
+		const fresh = id(71);
+		const stale = id(72);
+		const starting = id(73);
+		const stopped = id(74);
 		const audience = {
 			places: [{ kind: "region", key: "100", name: "Example Region" }],
 			age_min: 30,
