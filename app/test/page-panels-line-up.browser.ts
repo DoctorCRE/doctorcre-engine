@@ -162,6 +162,9 @@ for (const width of [360, 390])
       ["/deals?view=national", "National Accounts"],
     ] as const) {
       const { page } = await open(t, path, width);
+      if (name === "National Accounts") {
+        await page.getByRole("button", { name: "Add national account" }).waitFor();
+      }
       const current = page.getByRole("navigation", { name: "Deals pages" }).locator("[aria-current=page]");
       assert.equal(await current.textContent(), name);
       assert.deepEqual(await clipped(page), [], `${path} shows every control whole`);
