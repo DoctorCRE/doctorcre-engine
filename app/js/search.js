@@ -301,12 +301,22 @@ function scopeChipCapWidth(bar) {
 
 function revealScopeChip(bar, chip) {
   if (!bar || !chip || bar.scrollWidth <= bar.clientWidth) return;
+  const maxScroll = bar.scrollWidth - bar.clientWidth;
   const frame = bar.getBoundingClientRect();
   const box = chip.getBoundingClientRect();
-  const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
-  const limit = overflowEnd ? frame.right - scopeChipCapWidth(bar) : frame.right;
-  if (box.left < frame.left) bar.scrollLeft -= frame.left - box.left + 8;
-  else if (box.right > limit) bar.scrollLeft += box.right - limit + 8;
+  const cap = scopeChipCapWidth(bar);
+  const overflowEnd = maxScroll - bar.scrollLeft > 1;
+  const limit = overflowEnd ? frame.right - cap : frame.right;
+  const padStart = Number.parseFloat(bar.ownerDocument.defaultView?.getComputedStyle(bar).scrollPaddingInlineStart) || 0;
+  const startOf = (node) => Math.max(0, Math.min(maxScroll, Math.round(bar.scrollLeft + (node.getBoundingClientRect().left - frame.left) - padStart)));
+  if (box.left < frame.left + padStart - 0.5) {
+    bar.scrollLeft = startOf(chip);
+  } else if (box.right > limit - 0.5) {
+    const chipStart = startOf(chip);
+    const minNeeded = bar.scrollLeft + (box.right - (frame.right - cap)) + 2;
+    const snaps = [...bar.querySelectorAll(".chip")].map(startOf).filter((pos) => pos <= chipStart);
+    bar.scrollLeft = snaps.find((pos) => pos >= maxScroll - 1 || pos >= minNeeded) ?? chipStart;
+  }
 }
 
 function syncScopeChipClip() {

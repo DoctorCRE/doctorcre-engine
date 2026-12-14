@@ -1212,22 +1212,28 @@ test('Phone scope pills never clip mid-word behind the overflow cap across arbit
   );
   assert.equal(endState.every(chip => chip.opacity === '1' && !chip.clipped), true);
 
-  // Reopening a Companies-only view keeps the sole active filter pill revealed and clear of the cap.
-  await page.goto(`${server.origin}/search?mode=live&q=Harbor&kinds=organizations`);
-  await page.locator('#searchChips [data-chip="organizations"][aria-pressed="true"]').waitFor();
-  const reopened = await page.evaluate(() => {
-    const bar = document.getElementById('searchChips');
-    const chip = bar.querySelector('[data-chip="organizations"]');
-    const row = bar.getBoundingClientRect();
-    const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
-    const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
-    const limit = overflowEnd ? row.right - cap : row.right;
-    const box = chip.getBoundingClientRect();
-    return { opacity: getComputedStyle(chip).opacity, clipped: chip.hasAttribute('data-chip-clipped'), left: box.left, right: box.right, rowLeft: row.left, limit };
-  });
-  assert.equal(reopened.opacity, '1');
-  assert.equal(reopened.clipped, false);
-  assert.ok(reopened.left >= reopened.rowLeft - 0.5 && reopened.right <= reopened.limit + 0.5, `reopened Companies chip sits clear of the cap (${JSON.stringify(reopened)})`);
+  // Reopening a mid-row or end-row filter pill keeps it revealed and clear of the cap after scroll snap settles.
+  for (const [url, kind] of [
+    [`${server.origin}/search?mode=live&q=Harbor&kinds=organizations`, 'organizations'],
+    [`${server.origin}/search?mode=fixture&q=a&kinds=clients`, 'clients'],
+  ]) {
+    await page.goto(url);
+    await page.locator(`#searchChips [data-chip="${kind}"][aria-pressed="true"]`).waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const reopened = await page.evaluate((chipId) => {
+      const bar = document.getElementById('searchChips');
+      const chip = bar.querySelector(`[data-chip="${chipId}"]`);
+      const row = bar.getBoundingClientRect();
+      const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
+      const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+      const limit = overflowEnd ? row.right - cap : row.right;
+      const box = chip.getBoundingClientRect();
+      return { opacity: getComputedStyle(chip).opacity, clipped: chip.hasAttribute('data-chip-clipped'), left: box.left, right: box.right, rowLeft: row.left, limit, scrollLeft: bar.scrollLeft };
+    }, kind);
+    assert.equal(reopened.opacity, '1', `${kind} chip stays visible (${JSON.stringify(reopened)})`);
+    assert.equal(reopened.clipped, false, `${kind} chip is not clipped (${JSON.stringify(reopened)})`);
+    assert.ok(reopened.left >= reopened.rowLeft - 0.5 && reopened.right <= reopened.limit + 0.5, `reopened ${kind} chip sits clear of the cap (${JSON.stringify(reopened)})`);
+  }
 
   // Tabbing into Companies from a full fixture view scrolls it clear of the overflow cap too.
   await page.goto(`${server.origin}/search?mode=fixture&q=a`);
