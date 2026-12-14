@@ -11,7 +11,12 @@ import type { JsonObject } from "./database.d.ts";
 import { sourceInMailbox } from "./home-email-thread.ts";
 import { beforeEmailHistory } from "./leads/email-intake.ts";
 import { nextTransaction } from "./next-connection.ts";
-import type { NextSaveEnv } from "./next-door.ts";
+import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import {
+	filedIntroductionProof,
+	filedIntroductionRanges,
+	recordFiledIntroduction,
+} from "./relationships/next-network-introductions.ts";
 import { isUuid } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 
@@ -75,8 +80,17 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 				Array.isArray(email)
 			)
 				return email;
-			const { authored, history, mail_revision, ...queued } = email;
-			const { body, mail_revision: revision } = text.data;
+			const {
+				authored: _authored,
+				history: _history,
+				mail_revision: _revision,
+				...queued
+			} = email;
+			const { body, authored, history, mail_revision: revision } = text.data;
+			const split =
+				revision === undefined
+					? null
+					: authoredRanges(body, authored, history ?? null);
 			const filing_choices = rankFilingChoices({
 				text: `${text.data.subject}\n${beforeSignature(text.data.authored ?? beforeEmailHistory(text.data.body))}`,
 				deals: deals.data,
@@ -88,12 +102,15 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 				...(revision !== undefined && {
 					mail_source: {
 						revision,
-						authored: authoredRanges(
-							body,
-							text.data.authored,
-							text.data.history ?? null,
-						),
+						authored: split,
 					},
+					...(split === null && {
+						introduction_authored: filedIntroductionRanges({
+							body,
+							authored,
+							history: history ?? null,
+						}),
+					}),
 				}),
 				filing_choices,
 				filing_review: needsFilingReview(filing_choices),
@@ -102,9 +119,21 @@ function withFilingChoices(answer: JsonObject): JsonObject {
 	};
 }
 
-export const routerQueue = new Hono<NextSaveEnv>().get(
-	"/router-queue",
-	async (c): Promise<Response> => {
+export const routerQueue = new Hono<NextSaveEnv>()
+	.post("/mail-introductions", async (c) => {
+		const stamp = c.get("stamp");
+		if (stamp.job !== "mail_capture" || !stamp.for_user)
+			return refuse(c, new Refusal(403, "not_mailbox_owner"));
+		return answerNextSave(
+			c,
+			"find-filed-introduction",
+			(body) =>
+				filedIntroductionProof.safeParse(body).data ??
+				new Refusal(400, "invalid_field_value"),
+			recordFiledIntroduction,
+		);
+	})
+	.get("/router-queue", async (c): Promise<Response> => {
 		const params = new URL(c.req.url).searchParams;
 		const invalid = checkFields(params, Object.keys(queueQuery.shape), {
 			numbers: ["days", "limit"],
@@ -264,5 +293,4 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			return refuse(c, new Refusal(503, "database_unavailable"));
 		}
-	},
-);
+	});

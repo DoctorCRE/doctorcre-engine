@@ -1239,6 +1239,16 @@ export async function finishDocJudgment(
 	return outcome ? saveDocJudgment(tx, owner, claim_id, outcome) : 400;
 }
 
+export function completeJudgment(
+	tx: Transaction<DB>,
+	state: "queued" | "answered" | "failed",
+	result: JsonObject | null,
+) {
+	return tx
+		.updateTable("doc_judgment_job")
+		.set({ state, ...clearJudgmentClaim, result });
+}
+
 export async function saveDocJudgment(
 	tx: Transaction<DB>,
 	owner: string,
@@ -1287,13 +1297,7 @@ export async function saveDocJudgment(
 		kind === "signed_out" ||
 		kind === "plan_limited";
 	const state = blocked ? "queued" : kind;
-	const saved = await tx
-		.updateTable("doc_judgment_job")
-		.set({
-			state,
-			...clearJudgmentClaim,
-			result,
-		})
+	const saved = await completeJudgment(tx, state, result)
 		.where("id", "=", job.id)
 		.where("claim_id", "=", claim_id)
 		.where(unexpired)
