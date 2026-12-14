@@ -123,7 +123,51 @@ export type RadarStateResponse = RadarStateRequest & {
 	updated_at: string | null;
 };
 
+export const RADAR_MATCH_CONSTRAINTS = [
+	"place",
+	"use",
+	"timing",
+	"stage",
+] as const;
+export const RADAR_MATCH_CONFLICTS = [
+	"area",
+	"delivery",
+	"use",
+	"stage",
+] as const;
+export const RADAR_MATCH_KINDS = ["space_need", "renewal", "lead"] as const;
+export const RADAR_MATCH_MOVES = ["research", "visit"] as const;
+
+export type RadarMatchSource = {
+	name: string;
+	url: string;
+	at: string;
+	date_kind: "published" | "detected";
+	stage: RadarStage;
+	area: string | null;
+	delivery: string | null;
+	use: string | null;
+};
+
+export type RadarLiveMatches = {
+	targets: {
+		id: string;
+		name: string;
+		kind: (typeof RADAR_MATCH_KINDS)[number];
+		segment: string | null;
+		constraints: {
+			kind: (typeof RADAR_MATCH_CONSTRAINTS)[number];
+			text: string;
+		}[];
+		next_move: (typeof RADAR_MATCH_MOVES)[number];
+	}[];
+	sources: RadarMatchSource[];
+	conflicts: (typeof RADAR_MATCH_CONFLICTS)[number][];
+};
+
 export type RadarItem = {
+	live_matches?: RadarLiveMatches | undefined;
+	source_item_ids?: string[] | undefined;
 	id: string;
 	story_key: string;
 	source_id: string;
@@ -177,6 +221,8 @@ export type RadarCard = Pick<
 > & {
 	item_id: string;
 	corroborations: number;
+	live_matches?: RadarLiveMatches | undefined;
+	source_item_ids?: string[] | undefined;
 };
 
 export type RadarSnapshot = {

@@ -7,6 +7,7 @@ import {
   type RadarPartnerState,
 } from "../../../../shared/territory-radar-wire.ts";
 import { setDocFocus } from "../doc-companion.ts";
+import { LiveMatches } from "./live-matches.tsx";
 import {
   askDocHref,
   askDocQuestion,
@@ -114,6 +115,12 @@ function PaneContent({ signal, saving, onState, onClose, titleId }: PaneProps & 
             )}
             <p className="radar-summary">{signal.summary}</p>
             <Facts signal={signal} />
+            {signal.live_matches && signal.my_state !== "dismissed" && (
+              <section aria-label="Possible matches">
+                <h3>Possible matches</h3>
+                <LiveMatches matches={signal.live_matches} />
+              </section>
+            )}
           </>
         ) : (
           <>

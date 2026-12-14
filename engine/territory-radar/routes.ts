@@ -15,6 +15,11 @@ import type { DB } from "../next-database.d.ts";
 import { stampNextSave } from "../next-save.ts";
 import { SaveRefusal, type WriterEnv } from "../save.ts";
 import { radarSearchTerms } from "./doc-tool.ts";
+import {
+	type MatchInputs,
+	radarMatchInputs,
+	radarStoryReads,
+} from "./match-read.ts";
 import { partnerStateSchema, saveRadarState } from "./partner-state.ts";
 import {
 	personalSnapshot,
@@ -89,35 +94,56 @@ async function feed(
 	}: z.infer<typeof feedQuery>,
 ): Promise<RadarFeed> {
 	const filters = [
-		state === "active"
-			? sql`s.state is distinct from 'dismissed'`
-			: sql`s.state = ${state}`,
 		...(corridor ? [sql`i.corridor = ${corridor}`] : []),
 		...(category ? [sql`i.category = ${category}`] : []),
 		...(confidence ? [sql`i.confidence = ${confidence}`] : []),
-		...(before
-			? [
-					sql`(i.detected_at, i.id) < (${before[0]}::timestamptz, ${before[1]}::uuid)`,
-				]
-			: []),
 		...searchFilters(q ?? ""),
 	];
-	const { rows } = await sql<RadarItem>`
-		select i.id, i.story_key, i.source_id, i.source_name, i.source_url, i.corridor,
-			i.market_id, i.jurisdiction, i.category, i.stage, i.previous_stage, i.stage_changed_at,
-			i.confidence, i.signal_tier, i.relevance, i.title, i.summary, i.location_text,
-			i.published_at, i.detected_at, s.state as my_state
-		from territory_radar_item i
-		left join territory_radar_partner_state s on s.item_id = i.id and s.user_id = ${userId}
-		where ${sql.join(filters, sql` and `)}
-		order by i.detected_at desc, i.id desc limit ${limit + 1}`.execute(tx);
-	const items = rows.slice(0, limit).map((item) => ({
-		...item,
-		detected_at: radarTimestamp(item.detected_at),
-		published_at: item.published_at && radarTimestamp(item.published_at),
-		stage_changed_at:
-			item.stage_changed_at && radarTimestamp(item.stage_changed_at),
-	}));
+	const {
+		rows: [result],
+	} = await sql<MatchInputs & { items: RadarItem[] }>`
+		with selected_story as (
+			select distinct i.story_key from territory_radar_item i
+			${filters.length ? sql`where ${sql.join(filters, sql` and `)}` : sql``}
+		), page as (
+			select i.id, i.story_key, i.source_id, i.source_name, i.source_url, i.corridor,
+				i.market_id, i.jurisdiction, i.category, i.stage, i.previous_stage, i.stage_changed_at,
+				i.confidence, i.signal_tier, i.relevance, i.title, i.summary, i.location_text,
+				i.published_at, i.detected_at, s.state as my_state,
+				array(select id from territory_radar_item where story_key = story.story_key and id <> i.id) as source_item_ids
+			from selected_story story
+			cross join lateral (
+				select * from territory_radar_item where story_key = story.story_key
+				order by detected_at, id limit 1
+			) i
+			left join lateral (
+				select s.state from territory_radar_partner_state s join territory_radar_item item on item.id = s.item_id
+				where s.user_id = ${userId} and item.story_key = story.story_key
+				order by s.updated_at desc, s.item_id limit 1
+			) s on true
+			where ${state === "active" ? sql`s.state is distinct from 'dismissed'` : sql`s.state = ${state}`}
+				${before ? sql`and (i.detected_at, i.id) < (${before[0]}::timestamptz, ${before[1]}::uuid)` : sql``}
+			order by i.detected_at desc, i.id desc limit ${limit + 1}
+		), radar_scope as (
+			select i.* from territory_radar_item i join page using (story_key)
+			where page.my_state is distinct from 'dismissed'
+		)
+		select (select coalesce(jsonb_agg(page order by detected_at desc, id desc), '[]') from page) as items,
+			${radarMatchInputs}`.execute(tx);
+	const rows = result?.items ?? [];
+	const matches = result ? radarStoryReads(result) : new Map();
+	const items = rows.slice(0, limit).map((item) => {
+		const story = matches.get(item.id);
+		return {
+			...item,
+			stage: story?.withdrawn ? ("withdrawn" as const) : item.stage,
+			live_matches: story?.live_matches,
+			detected_at: radarTimestamp(item.detected_at),
+			published_at: item.published_at && radarTimestamp(item.published_at),
+			stage_changed_at:
+				item.stage_changed_at && radarTimestamp(item.stage_changed_at),
+		};
+	});
 	const last = items.at(-1);
 	const health = await tx
 		.with("latest_radar_run", (db) =>

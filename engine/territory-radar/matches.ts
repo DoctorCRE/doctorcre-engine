@@ -1,0 +1,268 @@
+import {
+	RADAR_CATEGORY_LABELS,
+	RADAR_CORRIDORS,
+	RADAR_MATCH_KINDS,
+	RADAR_STAGE_LABELS,
+	type RadarItem,
+	type RadarLiveMatches,
+	type RadarMatchSource,
+} from "../../shared/territory-radar-wire.ts";
+
+export type MatchSignal = Pick<
+	RadarItem,
+	| "id"
+	| "story_key"
+	| "corridor"
+	| "market_id"
+	| "category"
+	| "stage"
+	| "confidence"
+	| "title"
+	| "summary"
+	| "source_name"
+	| "source_url"
+	| "published_at"
+	| "detected_at"
+>;
+
+type Target = RadarLiveMatches["targets"][number];
+
+export type LiveNeed = {
+	id: string;
+	name: string;
+	kind: Target["kind"];
+	market_id: string | null;
+	market_name: string | null;
+	places: string[];
+	use: string | null;
+	due: string | null;
+	segment: string | null;
+};
+
+export const corridorPlaces = RADAR_CORRIDORS.flatMap(({ corridor, label }) =>
+	label.split(" · ").map((place) => ({ corridor, place: place.toLowerCase() })),
+);
+
+const terminal = "withdrawn|denied|cancell?ed|superseded";
+const project = "project|development|application|permit|proposal";
+const closedProject = new RegExp(
+	`\\b(?:${project})(?: (?:has been|was|is))? (?:${terminal})\\b|^(?:${terminal}) (?:${project})\\b`,
+	"i",
+);
+
+export function developmentStage({
+	title,
+	summary,
+	stage,
+}: Pick<MatchSignal, "title" | "summary" | "stage">) {
+	return [title, summary].some((text) => closedProject.test(text))
+		? "withdrawn"
+		: stage;
+}
+
+const specialties =
+	/\b(?:dental|orthodont\w*|optometr\w*|chiropract\w*|physical therapy|therapy|behavioral(?: health)?|podiatr\w*|veterinar\w*|aprn)\b/i;
+const medical =
+	/\b(?:medical|clinic|health ?care|hospital|outpatient|surgery)\b/i;
+const standardUse =
+	/\b(?:office|retail|industrial|restaurant|hospitality|multifamily|mixed[ -]use)\b/i;
+
+function useKey(text: string) {
+	const specialty = text.match(specialties)?.[0].toLowerCase();
+	if (specialty) {
+		if (specialty.startsWith("orthodont")) return "dental";
+		if (specialty.startsWith("optometr")) return "optometry";
+		if (specialty.startsWith("chiropract")) return "chiropractic";
+		if (specialty.startsWith("podiatr")) return "podiatry";
+		if (specialty.startsWith("veterinar")) return "veterinary";
+		if (specialty.endsWith("therapy")) return "therapy";
+		if (specialty.startsWith("behavioral")) return "behavioral";
+		return specialty;
+	}
+	return medical.test(text)
+		? "medical"
+		: (standardUse.exec(text)?.[0].toLowerCase().replace(" ", "-") ?? null);
+}
+
+const delivery =
+	/\b(?:delivery|completion|opening|(?:deliver|complete|open)(?:s|ed)?)\s*(?:expected\s*)?(?:[:–-]\s*|(?:by|in|on|for)\s+)?(20\d\d-\d\d-\d\d|Q[1-4]\s+20\d\d|20\d\d)\b/i;
+const area =
+	/\b(\d[\d,]*(?:\.\d+)?)\s*[- ]?\s*(?:sf|sq\.?\s*ft\.?|square[- ]f(?:ee|oo)t)\b/i;
+
+function latestDelivery(value: string) {
+	if (/^20\d\d$/.test(value)) return `${value}-12-31`;
+	const quarter = /^Q([1-4])\s+(20\d\d)$/i.exec(value);
+	if (quarter)
+		return `${quarter[2]}-${["03-31", "06-30", "09-30", "12-31"][Number(quarter[1]) - 1]}`;
+	const at = new Date(value);
+	return Number.isNaN(at.valueOf()) || at.toISOString().slice(0, 10) !== value
+		? null
+		: value;
+}
+
+function sourceFacts(signal: MatchSignal): RadarMatchSource {
+	const text = `${signal.title}\n${signal.summary}`;
+	const statedUse = /\b(?:permitted|proposed) use\s*:\s*([^.;\n]+)/i
+		.exec(text)?.[1]
+		?.trim();
+	const size = area.exec(text)?.[1];
+	const date = delivery.exec(text)?.[1];
+	return {
+		name: signal.source_name,
+		url: signal.source_url,
+		at: new Date(signal.published_at ?? signal.detected_at).toISOString(),
+		date_kind: signal.published_at ? "published" : "detected",
+		stage: developmentStage(signal),
+		area: size
+			? `${Number(size.replaceAll(",", "")).toLocaleString("en-US")} sf`
+			: null,
+		delivery: date && latestDelivery(date) ? date.toUpperCase() : null,
+		use:
+			statedUse ||
+			useKey(text) ||
+			(useKey(RADAR_CATEGORY_LABELS[signal.category])
+				? RADAR_CATEGORY_LABELS[signal.category]
+				: null),
+	};
+}
+
+function matchesPlace(need: LiveNeed, signal: MatchSignal) {
+	if (signal.market_id)
+		return signal.market_id === need.market_id ? need.market_name : null;
+	const place = corridorPlaces.find(
+		(entry) =>
+			entry.corridor === signal.corridor &&
+			need.places.some((name) => name.trim().toLowerCase() === entry.place),
+	);
+	return place
+		? (RADAR_CORRIDORS.find(({ corridor }) => corridor === place.corridor)
+				?.label ?? null)
+		: null;
+}
+
+function matchesUse(need: string, reported: string) {
+	const wanted = useKey(need);
+	const [permitted] = reported.split(/\b(?:no|not|except|excluding)\b/i, 1);
+	const found = permitted ? useKey(permitted) : null;
+	return (
+		wanted !== null &&
+		(wanted === found ||
+			(wanted === "medical" &&
+				found !== null &&
+				found !== "veterinary" &&
+				specialties.test(found)))
+	);
+}
+
+function timingConstraint(need: LiveNeed, source: RadarMatchSource) {
+	if (!need.due || !source.delivery) return null;
+	const end = latestDelivery(source.delivery);
+	if (!end || end > need.due) return null;
+	const deadline = {
+		space_need: "move-in target",
+		renewal: "lease expiration",
+		lead: "estimated lease date",
+	}[need.kind];
+	return `Reported delivery ${source.delivery} by ${deadline} ${need.due}`;
+}
+
+function matchTarget(
+	need: LiveNeed,
+	evidence: { signal: MatchSignal; source: RadarMatchSource }[],
+	conflicts: RadarLiveMatches["conflicts"],
+): Target | null {
+	for (const { signal, source } of evidence) {
+		const place = matchesPlace(need, signal);
+		if (!place || !need.use || !source.use || !matchesUse(need.use, source.use))
+			continue;
+		const timing = timingConstraint(need, source);
+		if (need.due && !timing && evidence.some(({ source }) => source.delivery))
+			continue;
+		return {
+			id: need.id,
+			name: need.name,
+			kind: need.kind,
+			segment: need.segment,
+			constraints: [
+				{ kind: "place", text: place },
+				{ kind: "use", text: need.use },
+				...(timing ? [{ kind: "timing" as const, text: timing }] : []),
+				{ kind: "stage", text: RADAR_STAGE_LABELS[source.stage] },
+			],
+			next_move:
+				!conflicts.length &&
+				signal.confidence === "official" &&
+				(source.stage === "permitted" || source.stage === "under_construction")
+					? "visit"
+					: "research",
+		};
+	}
+	return null;
+}
+
+export function closedDevelopment(signals: MatchSignal[]) {
+	return signals.some(
+		(signal) =>
+			signal.confidence !== "rumor" && developmentStage(signal) === "withdrawn",
+	);
+}
+
+export function projectLiveMatches(
+	signals: MatchSignal[],
+	needs: LiveNeed[],
+): RadarLiveMatches | undefined {
+	const evidence = signals
+		.map((signal) => ({ signal, source: sourceFacts(signal) }))
+		.sort(
+			(a, b) =>
+				a.source.at.localeCompare(b.source.at) ||
+				a.signal.id.localeCompare(b.signal.id),
+		);
+	const sources = evidence.map(({ source }) => source);
+	const conflicts = (["area", "delivery", "use", "stage"] as const).filter(
+		(field) =>
+			new Set(
+				sources
+					.map((source) =>
+						field === "use" && source.use
+							? (useKey(source.use) ?? source.use.toLowerCase())
+							: source[field],
+					)
+					.filter(Boolean),
+			).size > 1,
+	);
+	const credible = evidence
+		.filter(
+			({ signal, source }) =>
+				signal.confidence !== "rumor" &&
+				(
+					[
+						"announced",
+						"pre_application",
+						"filed",
+						"hearing_scheduled",
+						"approved",
+						"permitted",
+						"under_construction",
+					] as const
+				).some((stage) => source.stage === stage),
+		)
+		.toReversed();
+	const targets = new Map<string, Target>();
+	for (const need of needs) {
+		const target = matchTarget(need, credible, conflicts);
+		const key = `${need.kind}:${need.id}`;
+		if (target && !targets.has(key)) targets.set(key, target);
+	}
+	if (!targets.size) return;
+	return {
+		targets: [...targets.values()].sort(
+			(a, b) =>
+				RADAR_MATCH_KINDS.indexOf(a.kind) - RADAR_MATCH_KINDS.indexOf(b.kind) ||
+				a.name.localeCompare(b.name) ||
+				a.id.localeCompare(b.id),
+		),
+		sources,
+		conflicts,
+	};
+}

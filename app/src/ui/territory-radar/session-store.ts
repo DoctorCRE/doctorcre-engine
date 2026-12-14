@@ -1,6 +1,6 @@
 import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../../shared/territory-radar-wire.ts";
 import type { RadarClient } from "./client.ts";
-import { snapshotCards } from "./model.ts";
+import { hasRadarItem, snapshotCards } from "./model.ts";
 
 /** app/docs/statecharts/radar-watch-management.mmd, region Read. */
 export type ReadPhase = "reading" | "confirmed" | "unavailable" | "hidden";
@@ -61,7 +61,7 @@ export type RadarSession = {
 
 function patchSnapshot(snapshot: RadarSnapshot, itemId: string, state: RadarPartnerState | null): RadarSnapshot {
   const cards = (list: RadarSnapshot["top"]) =>
-    list.map((card) => (card.item_id === itemId ? { ...card, my_state: state } : card));
+    list.map((card) => (hasRadarItem(card, itemId) ? { ...card, my_state: state } : card));
   return {
     ...snapshot,
     top: cards(snapshot.top),
@@ -71,7 +71,10 @@ function patchSnapshot(snapshot: RadarSnapshot, itemId: string, state: RadarPart
 }
 
 function patchFeed(feed: RadarFeed, itemId: string, state: RadarPartnerState | null): RadarFeed {
-  return { ...feed, items: feed.items.map((item) => (item.id === itemId ? { ...item, my_state: state } : item)) };
+  return {
+    ...feed,
+    items: feed.items.map((item) => (hasRadarItem(item, itemId) ? { ...item, my_state: state } : item)),
+  };
 }
 
 const reorders = (state: RadarPartnerState | null | undefined) => state === "pinned" || state === "dismissed";
@@ -139,9 +142,9 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
     return [...mutations].reduce((result, [id, { shown }]) => patch(result, id, shown), data);
   }
   const shownState = (itemId: string): RadarPartnerState | null | undefined => {
-    const item = state.feed.data?.items.find((entry) => entry.id === itemId);
+    const item = state.feed.data?.items.find((entry) => hasRadarItem(entry, itemId));
     if (item) return item.my_state;
-    const card = state.snapshot.data && snapshotCards(state.snapshot.data).find((entry) => entry.item_id === itemId);
+    const card = state.snapshot.data && snapshotCards(state.snapshot.data).find((entry) => hasRadarItem(entry, itemId));
     return card ? card.my_state : undefined;
   };
   const noticeState = (itemId: string): RadarPartnerState | null | undefined => {

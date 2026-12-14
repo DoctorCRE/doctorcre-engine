@@ -136,6 +136,8 @@
   :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
     .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,
     .radar-card, .radar-row) { min-block-size: 44px; }
+  /* The sheet's slide-in transform can round a 44px link below 44px. */
+  .radar-sheet .v2-decision-card .v2-btn { min-block-size: 45px; }
   .radar-sheet a:not(.v2-btn) { display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; }
   .radar-ask { flex-basis: 100%; margin-inline-start: 0; justify-content: center; }
 }

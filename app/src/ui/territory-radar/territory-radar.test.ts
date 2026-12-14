@@ -10,6 +10,7 @@ import type {
   RadarCard,
   RadarFeed,
   RadarItem,
+  RadarLiveMatches,
   RadarPartnerState,
   RadarSnapshot,
 } from "../../../../shared/territory-radar-wire.ts";
@@ -183,6 +184,7 @@ async function loadScreen(): Promise<typeof Mount> {
 }
 const mountTerritoryRadar = await loadScreen();
 const { createRadarClient } = await import("./client.ts");
+const { findSignal } = await import("./model.ts");
 const { mountKeyboardShortcuts } = await import("../keyboard-shortcuts.ts");
 
 const settle = async (rounds = 6): Promise<void> => {
@@ -626,4 +628,81 @@ test("the route, navigation, bundle and page register Territory Radar in the v2 
   assert.match(page, /<script type="module" src="\/js\/ui-territory-radar\.generated\.js" data-page-entry><\/script>/);
   assert.match(page, /<a class="skip" href="#main">/);
   assert.match(page, /data-layout-slot="title"/);
+});
+
+test("All Signals and the reading pane show the match, competing reports and native links", async (t) => {
+  const live: RadarLiveMatches = {
+    targets: [
+      {
+        kind: "space_need",
+        id: SIGNAL_B,
+        name: "Example Dental Search",
+        segment: null,
+        next_move: "research",
+        constraints: [
+          { kind: "place", text: "Example Market" },
+          { kind: "stage", text: "Permitted" },
+        ],
+      },
+      {
+        kind: "lead",
+        id: SIGNAL_C,
+        name: "Example Dental Lead",
+        segment: "expansion",
+        next_move: "visit",
+        constraints: [{ kind: "use", text: "Dental" }],
+      },
+    ],
+    conflicts: ["area"],
+    sources: [
+      {
+        name: "Example County",
+        url: "https://records.example.test/permit",
+        at: "2026-12-04T18:00:00Z",
+        date_kind: "published",
+        stage: "permitted",
+        area: "4,000 sf",
+        delivery: null,
+        use: "Dental",
+      },
+      {
+        name: "Example Journal",
+        url: "https://journal.example.test/project",
+        at: "2026-12-05T18:00:00Z",
+        date_kind: "detected",
+        stage: "permitted",
+        area: "5,000 sf",
+        delivery: null,
+        use: "Dental",
+      },
+    ],
+  };
+  const { host } = open(
+    t,
+    `/territory-radar?view=all&item=${SIGNAL_D}`,
+    routes({
+      feed: () => json(200, feed([{ ...item(SIGNAL_A), source_item_ids: [SIGNAL_D], live_matches: live }])),
+    }),
+  );
+  await settle();
+  assert.match(host.querySelector(".radar-rows summary")?.textContent ?? "", /2 possible matches/);
+  const row = host.querySelector(".radar-rows li");
+  const pane = host.querySelector(".radar-pane");
+  for (const region of [row, pane]) {
+    assert.ok(region);
+    assert.match(region.textContent ?? "", /Competing reports.*Size/s);
+    assert.match(region.textContent ?? "", /Example Market.*Permitted/s);
+    assert.match(region.textContent ?? "", /Published Dec 4, 2026.*Detected Dec 5, 2026/s);
+    assert.match(region.textContent ?? "", /Research the reported plans/);
+    assert.match(region.textContent ?? "", /Visit the site/);
+    assert.equal(region.querySelector('a[href^="/deals?deal="]')?.getAttribute("href"), `/deals?deal=${SIGNAL_B}`);
+    assert.ok(region.querySelector(`a[href="/leads/${SIGNAL_C}"]`));
+    assert.ok(region.querySelector('a[href="https://journal.example.test/project"]'));
+    assert.doesNotMatch(region.textContent ?? "", /available (space|now)|send outreach/i);
+  }
+  const stored = snapshot({ top: [card(SIGNAL_A, { source_item_ids: [SIGNAL_D] })] });
+  const cached = feed([{ ...item(SIGNAL_A), source_item_ids: [SIGNAL_D], live_matches: live }]);
+  assert.equal(findSignal(SIGNAL_D, stored, cached, "snapshot")?.live_matches, undefined);
+  assert.deepEqual(findSignal(SIGNAL_D, stored, cached, "all")?.live_matches, live);
+  assert.equal(host.querySelector(".radar-rows button a, .radar-pane [style], .radar-rows [style]"), null);
 });

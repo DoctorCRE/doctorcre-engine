@@ -2,10 +2,12 @@ import { sql, type Transaction } from "kysely";
 import {
 	RADAR_RECEIPT_VERSION,
 	type RadarIngestBatch,
+	type RadarIngestItem,
 	type RadarReceipt,
 	type RadarStage,
 } from "../../shared/territory-radar.ts";
 import type { DB } from "../next-database.d.ts";
+import { developmentStage } from "./matches.ts";
 
 type StoredStage = { stage: RadarStage; previous_stage: RadarStage | null };
 
@@ -109,6 +111,75 @@ export async function saveRadarBatch(
 	} satisfies Omit<RadarReceipt, "replayed">;
 }
 
+type StoryIdentity = Pick<
+	RadarIngestItem,
+	| "fingerprint"
+	| "story_key"
+	| "corridor"
+	| "source_id"
+	| "external_id"
+	| "title"
+	| "summary"
+>;
+
+function permitReferences(item: StoryIdentity) {
+	const mentions = [
+		...`${item.title}
+${item.summary}`.matchAll(
+			/\b(?:permit|application)(?:\s+(?:no\.?|number))?\s*[:#]?\s*([a-z0-9]+(?:[-/][a-z0-9]+)+|\d{5,})\b/gi,
+		),
+	].flatMap(([, number]) => (number ? [number] : []));
+	if (item.source_id === "nwfwmd-notices-of-receipt")
+		mentions.push(item.external_id);
+	return mentions
+		.filter((value) => /\d/.test(value))
+		.map(
+			(value) => `${item.corridor}:${value.toLowerCase().replaceAll("/", "-")}`,
+		);
+}
+
+async function unifyStoryKeys(
+	tx: Transaction<DB>,
+	items: RadarIngestItem[],
+	stored: StoryIdentity[],
+) {
+	const parents = new Map<string, string>();
+	const root = (key: string): string => {
+		while (parents.has(key)) {
+			const parent = parents.get(key);
+			if (!parent) break;
+			key = parent;
+		}
+		return key;
+	};
+	const fingerprints = new Map<string, string>();
+	const permits = new Map<string, string>();
+	for (const item of [...stored, ...items]) {
+		const prior = fingerprints.get(item.fingerprint);
+		const references = permitReferences(item);
+		const related = [
+			prior,
+			...references.map((permit) => permits.get(permit)),
+		].filter((key) => key !== undefined);
+		const canonical = root(related[0] ?? item.story_key);
+		for (const key of [item.story_key, ...related]) {
+			const other = root(key);
+			if (other !== canonical) parents.set(other, canonical);
+		}
+		fingerprints.set(item.fingerprint, canonical);
+		for (const reference of references) permits.set(reference, canonical);
+	}
+	const aliases = [...new Set(stored.map(({ story_key }) => story_key))]
+		.map((key) => ({ key, canonical: root(key) }))
+		.filter(({ key, canonical }) => key !== canonical);
+	if (aliases.length)
+		await sql`
+		update territory_radar_item i set story_key = aliases.canonical
+		from jsonb_to_recordset(${JSON.stringify(aliases)}::jsonb) as aliases(key text, canonical text)
+		where i.story_key = aliases.key`.execute(tx);
+	return items.map((item) => ({ ...item, story_key: root(item.story_key) }));
+}
+
 async function saveItems(
 	tx: Transaction<DB>,
 	items: RadarIngestBatch["items"],
@@ -117,20 +188,40 @@ async function saveItems(
 ) {
 	const counts = { items_new: 0, items_updated: 0, stage_changes: 0 };
 	if (!items.length) return counts;
-	const { rows } = await sql<
-		StoredStage & { fingerprint: string; stage_changed_at: string | null }
-	>`
-		select fingerprint, stage, previous_stage, stage_changed_at from territory_radar_item
-		where fingerprint = any(${items.map(({ fingerprint }) => fingerprint)}::text[])`.execute(
-		tx,
+	const references = [...new Set(items.flatMap(permitReferences))].map(
+		(reference) => {
+			const [corridor, number] = reference.split(":");
+			return { corridor, number };
+		},
 	);
+	type PriorItem = StoryIdentity &
+		StoredStage & { stage_changed_at: string | null };
+	const {
+		rows: [stored],
+	} = await sql<{ items: PriorItem[] | null }>`
+		select jsonb_agg(candidate order by detected_at, id) as items from (
+			select id, fingerprint, story_key, corridor, source_id, external_id, title, summary,
+				stage, previous_stage, stage_changed_at, detected_at
+			from territory_radar_item i
+			where fingerprint = any(${items.map(({ fingerprint }) => fingerprint)}::text[])
+				or exists (
+					select from jsonb_to_recordset(${JSON.stringify(references)}::jsonb) as ref(corridor text, number text)
+					where i.corridor = ref.corridor
+						and strpos(replace(lower(concat_ws(' ', i.title, i.summary, i.external_id)), '/', '-'), ref.number) > 0
+				)
+		) candidate`.execute(tx);
+	const rows = stored?.items ?? [];
+	const known = await unifyStoryKeys(tx, items, rows);
 	const prior = new Map(rows.map((row) => [row.fingerprint, row]));
 	await tx
 		.insertInto("territory_radar_item")
 		.values(
-			items.map(({ fingerprint, source_id, external_id, ...signal }) => {
+			known.map(({ fingerprint, source_id, external_id, ...signal }) => {
 				const stored = prior.get(fingerprint) ?? null;
-				const transition = stageTransition({ stored, incoming: signal.stage });
+				const transition = stageTransition({
+					stored,
+					incoming: developmentStage(signal),
+				});
 				counts.items_new += Number(!stored);
 				counts.items_updated += Number(Boolean(stored));
 				counts.stage_changes += Number(transition.changed);

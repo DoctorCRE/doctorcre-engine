@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
-import type {
-	RadarFeed,
-	RadarSnapshot,
-	RadarStateResponse,
+import {
+	RADAR_INGEST_VERSION,
+	type RadarFeed,
+	type RadarIngestItem,
+	type RadarSnapshot,
+	type RadarStateResponse,
 } from "../../shared/territory-radar.ts";
+import { nextTransaction } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
 import { partnerApi } from "../worker.ts";
 import { runTerritoryRadar } from "./delivery.ts";
+import { saveRadarBatch } from "./ingest.ts";
 import { territoryRadar } from "./routes.ts";
+import { storeSnapshot } from "./snapshot.ts";
 
 const a = "00000000-0000-4000-8000-000000000101";
 const b = "00000000-0000-4000-8000-000000000102";
@@ -194,4 +200,241 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 		state: null,
 		updated_at: null,
 	});
+});
+
+test("one Radar story explains current deal, renewal and reservoir matches with dated competing reports", async (t) => {
+	const fresh = copyTest();
+	t.after(fresh.cleanup);
+	await fresh.setup();
+	const { db } = fresh;
+	const market = "00000000-0000-4000-8000-000000000301";
+	const deal = "00000000-0000-4000-8000-000000000401";
+	const renewal = "00000000-0000-4000-8000-000000000402";
+	const lead = "00000000-0000-4000-8000-000000000501";
+	const {
+		rows: [dates],
+	} = await db.query<{ early: string; late: string; due: string }>(
+		"select (current_date + 100)::text as early, (current_date + 500)::text as late, (current_date + 200)::text as due",
+	);
+	assert.ok(dates);
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${a}', 'person', 'Example A'), ('${b}', 'person', 'Example B');
+		insert into app_user (id, slug, is_account_partner) values
+			('${a}', 'example_a', true), ('${b}', 'example_b', true);
+		insert into market (id, name) values ('${market}', 'Example Market');
+		insert into market_city (market_id, city) values ('${market}', 'Example Town');
+		insert into deal_kind values ('lease', 'Lease') on conflict do nothing;
+		insert into deal_reason values ('renewal', 'Renewal') on conflict do nothing;
+		insert into deal (id, name, owner_user_id, market_id, kind)
+		values ('${deal}', 'Example Dental Search', '${a}', '${market}', 'lease'),
+			('00000000-0000-4000-8000-000000000403', 'Example Retail Search', '${a}', '${market}', 'lease'),
+			('00000000-0000-4000-8000-000000000404', 'Example Urgent Search', '${a}', '${market}', 'lease');
+		insert into space_need (deal_id, name, space_type) values
+			('${deal}', 'Example Suite', 'Dental'),
+			('${deal}', 'Example Second Suite', 'Dental'),
+			('00000000-0000-4000-8000-000000000403', 'Example Shop', 'Retail'),
+			('00000000-0000-4000-8000-000000000404', 'Example Urgent Suite', 'Dental');
+		insert into deal_plan_date (deal_id, todo, target_on) values
+			('${deal}', 'move_in', '${dates.due}'),
+			('00000000-0000-4000-8000-000000000404', 'move_in', current_date + 30);
+		insert into role values ('client', 'Client') on conflict do nothing;
+		insert into how_found values ('referral', 'Referral') on conflict do nothing;
+		update party set how_found = 'referral' where id = '${b}';
+		insert into party_role (party_id, role) values ('${b}', 'client');
+		insert into property (id, address, building_type) values ('${item}', 'Example Road', 'Dental');
+		insert into lease (id, party_id, property_id) values ('${second}', '${b}', '${item}');
+		insert into document (id, name, r2_key, r2_bucket, content_type)
+		values ('${item}', 'Example lease', 'example-lease', 'deal_documents', 'application/pdf');
+		insert into lease_version (lease_id, version, document_id, expiration_on)
+		values ('${second}', 1, '${item}', '${dates.due}');
+		insert into deal (id, name, owner_user_id, market_id, kind, reason, renews_lease_id)
+		values ('${renewal}', 'Example Dental Renewal', '${b}', '${market}', 'lease', 'renewal', '${second}');
+		insert into lead_radar_source (id, name, adapter, cadence)
+		values ('example', 'Example source', 'example', 'weekly');
+		insert into candidate (id, source, source_key, source_row, name, qualification, estimated_lease_on, lease_estimate_source)
+		values ('${lead}', 'example', 'example', '{"city":"Example Town","vertical":"dental","play_category":"expansion"}',
+			'Example Dental Lead', 'Example qualification', '${dates.due}', 'Example estimate'),
+			('00000000-0000-4000-8000-000000000502', 'example', 'elsewhere',
+			'{"city":"Other Town","vertical":"dental","play_category":"expansion"}',
+			'Example Other Lead', 'Example qualification', null, null);
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary)
+		select id, 'example', 'example', current_date, 'Example expansion' from candidate;`);
+	const binding = { connectionString: fresh.connectionString };
+	const env = { DATABASE: binding, DATABASE_WRITER: binding };
+	const app = new Hono<NextSaveEnv>();
+	app.use("*", async (c, next) => {
+		const slug = c.req.header("X-Test-Partner") ?? "example_a";
+		c.set("partner", { slug, display: slug });
+		await next();
+	});
+	app.route("/", partnerApi);
+
+	const base = {
+		fingerprint: "a".repeat(64),
+		story_key: "a".repeat(64),
+		source_id: "civicclerk-escambiacofl",
+		external_id: "agenda-101",
+		corridor: "pensacola",
+		market_id: market,
+		jurisdiction: "Example County",
+		category: "medical",
+		stage: "permitted",
+		signal_tier: 1,
+		confidence: "official",
+		relevance: 80,
+		title: "Example dental development, permit DEV-762",
+		summary: `4,000 sf. Delivery ${dates.early}. Permitted use: Dental.`,
+		location_text: "Example Town",
+		source_url: "https://records.example.test/permit",
+		source_name: "Example County",
+		published_at: "2027-01-02T18:00:00Z",
+		detected_at: "2027-01-04T02:10:00Z",
+	} satisfies RadarIngestItem;
+	const article = {
+		...base,
+		fingerprint: "b".repeat(64),
+		story_key: "b".repeat(64),
+		external_id: "article-801",
+		source_id: "rss-inweekly",
+		title: "Builders revise plans for permit DEV-762",
+		summary: `5,000 sf. Delivery ${dates.late}. Permitted use: Office.`,
+		source_name: "Example Journal",
+		source_url: "https://journal.example.test/project",
+		published_at: "2027-01-03T18:00:00Z",
+		detected_at: "2027-01-04T02:11:00Z",
+		confidence: "reported",
+		signal_tier: 4,
+	} satisfies RadarIngestItem;
+	const post = (
+		signal: RadarIngestItem,
+		finished_at = "2027-01-04T02:40:00Z",
+	) =>
+		nextTransaction(fresh.connectionString, "save", (tx) =>
+			saveRadarBatch(
+				tx,
+				{
+					schema_version: RADAR_INGEST_VERSION,
+					run_key: randomUUID(),
+					collector_version: "example",
+					started_at: "2027-01-04T02:00:00Z",
+					finished_at,
+					sources: [],
+					items: [signal],
+				},
+				"c".repeat(64),
+			),
+		);
+	await post(base);
+	await post(article);
+	const get = async <Data>(path: string, partner = "example_a") => {
+		const response = await app.request(
+			`/api/engine${path}`,
+			{ headers: { "X-Test-Partner": partner } },
+			env,
+		);
+		assert.equal(response.status, 200);
+		return response.json<Data>();
+	};
+	const initial = await get<RadarFeed>(feed);
+	assert.equal(initial.items.length, 1);
+	const story = initial.items[0];
+	assert.ok(story?.live_matches);
+	assert.deepEqual(
+		story.live_matches.targets.map(({ kind, id, next_move }) => [
+			kind,
+			id,
+			next_move,
+		]),
+		[
+			["space_need", deal, "research"],
+			["renewal", renewal, "research"],
+			["lead", lead, "research"],
+		],
+	);
+	assert.deepEqual(story.live_matches.targets[0]?.constraints, [
+		{ kind: "place", text: "Example Market" },
+		{ kind: "use", text: "Dental" },
+		{
+			kind: "timing",
+			text: `Reported delivery ${dates.early} by move-in target ${dates.due}`,
+		},
+		{ kind: "stage", text: "Permitted" },
+	]);
+	assert.deepEqual(story.live_matches.conflicts, ["area", "delivery", "use"]);
+	assert.deepEqual(
+		story.live_matches.sources.map(({ name, at, area, delivery, use }) => [
+			name,
+			at,
+			area,
+			delivery,
+			use,
+		]),
+		[
+			[
+				"Example County",
+				new Date(base.published_at).toISOString(),
+				"4,000 sf",
+				dates.early,
+				"Dental",
+			],
+			[
+				"Example Journal",
+				new Date(article.published_at).toISOString(),
+				"5,000 sf",
+				dates.late,
+				"Office",
+			],
+		],
+	);
+	const filtered = await get<RadarFeed>(`${feed}?q=builders`);
+	assert.equal(filtered.items[0]?.id, story.id);
+	assert.equal(filtered.items[0]?.live_matches?.targets.length, 3);
+
+	await nextTransaction(fresh.connectionString, "save", (tx) =>
+		storeSnapshot(tx, "2027-01-04", new Date("2027-01-04T12:30:00Z")),
+	);
+	assert.equal(
+		(await get<RadarSnapshot>(`${feed}/snapshot`)).top[0]?.live_matches?.targets
+			.length,
+		3,
+	);
+	const alternate = story.source_item_ids?.[0];
+	assert.ok(alternate);
+	const dismiss = await app.request(
+		`/api/engine${feed}/items/${alternate}/state`,
+		stateRequest("dismissed"),
+		env,
+	);
+	assert.equal(dismiss.status, 200);
+	assert.deepEqual((await get<RadarFeed>(feed)).items, []);
+	assert.deepEqual((await get<RadarSnapshot>(`${feed}/snapshot`)).top, []);
+	assert.equal(
+		(await get<RadarFeed>(`${feed}?state=dismissed`)).items[0]?.live_matches,
+		undefined,
+	);
+	assert.equal(
+		(await get<RadarFeed>(feed, "example_b")).items[0]?.live_matches?.targets
+			.length,
+		3,
+	);
+
+	await post(
+		{
+			...article,
+			title: "Project cancelled, permit DEV-762",
+			summary: "",
+			published_at: "2027-01-05T18:00:00Z",
+		},
+		"2027-01-05T19:00:00Z",
+	);
+	const cancelled = (await get<RadarFeed>(feed, "example_b")).items[0];
+	assert.equal(cancelled?.stage, "withdrawn");
+	assert.equal(cancelled.live_matches, undefined);
+	assert.equal(
+		(await get<RadarSnapshot>(`${feed}/snapshot`, "example_b")).top[0]
+			?.live_matches,
+		undefined,
+	);
 });

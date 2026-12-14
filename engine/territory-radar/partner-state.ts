@@ -35,14 +35,23 @@ export async function saveRadarState(
 	requested: RadarPartnerState | null,
 ): Promise<RadarStateResponse | undefined> {
 	await sql`select pg_advisory_xact_lock(hashtextextended(
-		'territory_radar_partner_state ' || ${ACTING_USER}::text || ' ' || ${itemId}::uuid::text, 0
+		'territory_radar_partner_state ' || ${ACTING_USER}::text || ' ' ||
+		(select story_key from territory_radar_item where id = ${itemId}::uuid), 0
 	))`.execute(tx);
 	const {
 		rows: [stored],
-	} = await sql<{ state: RadarPartnerState | null; updated_at: string | null }>`
-		select s.state, s.updated_at from territory_radar_item i
-		left join territory_radar_partner_state s on s.item_id = i.id and s.user_id = ${ACTING_USER}
-		where i.id = ${itemId}::uuid`.execute(tx);
+	} = await sql<{
+		story_key: string;
+		state: RadarPartnerState | null;
+		updated_at: string | null;
+	}>`
+		select i.story_key, s.state, s.updated_at from territory_radar_item i
+		left join lateral (
+			select s.state, s.updated_at from territory_radar_partner_state s
+			join territory_radar_item source on source.id = s.item_id
+			where s.user_id = ${ACTING_USER} and source.story_key = i.story_key
+			order by s.updated_at desc, s.item_id limit 1
+		) s on true where i.id = ${itemId}::uuid`.execute(tx);
 	if (!stored) return undefined;
 	const action = partnerStateChange({ current: stored.state, requested });
 	if (action === "unchanged")
@@ -51,31 +60,26 @@ export async function saveRadarState(
 			state: stored.state,
 			updated_at: stored.updated_at && radarTimestamp(stored.updated_at),
 		};
+	const clearState = sql`
+		delete from territory_radar_partner_state s using territory_radar_item i
+		where s.user_id = ${ACTING_USER} and i.id = s.item_id and i.story_key = ${stored.story_key}`;
 	if (requested === null) {
-		await sql`delete from territory_radar_partner_state
-			where item_id = ${itemId} and user_id = ${ACTING_USER}`.execute(tx);
+		await clearState.execute(tx);
 		return { item_id: itemId, state: null, updated_at: null };
 	}
-	const { updated_at } = await tx
-		.insertInto("territory_radar_partner_state")
-		.values({
-			item_id: itemId,
-			user_id: ACTING_USER,
-			is_account_partner: sql`default`,
-			state: requested,
-			updated_at: sql`statement_timestamp()`,
-		})
-		.onConflict((key) =>
-			key.columns(["item_id", "user_id"]).doUpdateSet(({ ref }) => ({
-				state: ref("excluded.state"),
-				updated_at: ref("excluded.updated_at"),
-			})),
+	const {
+		rows: [saved],
+	} = await sql<{ updated_at: string }>`
+		with cleared as (
+			${clearState} and i.id <> ${itemId}::uuid
 		)
-		.returning("updated_at")
-		.executeTakeFirstOrThrow();
+		insert into territory_radar_partner_state (item_id, user_id, is_account_partner, state, updated_at)
+		values (${itemId}::uuid, ${ACTING_USER}, default, ${requested}, statement_timestamp())
+		on conflict (item_id, user_id) do update set state = excluded.state, updated_at = excluded.updated_at
+		returning updated_at`.execute(tx);
 	return {
 		item_id: itemId,
 		state: requested,
-		updated_at: radarTimestamp(updated_at),
+		updated_at: saved ? radarTimestamp(saved.updated_at) : null,
 	};
 }
