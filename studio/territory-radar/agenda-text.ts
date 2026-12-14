@@ -8,7 +8,7 @@ import type { RadarHttp, RadarSignal } from "./http.ts";
 const numbered = /^\s*(\d+(?:\.\d+)*)(?:[.)]\s+|\s{2,})(\S.*)/;
 const development = [
 	/\b(?:medical|clinic|hospital|surgery center|surgical|ambulatory|urgent care|dental|dentist|physicians?|health ?care|emergency department|freestanding emergency|certificate of need)\b/i,
-	/\b(?:mixed[- ]use|restaurant|drive-(?:thru|through)|coffee|cafe|eatery|retail|shopping center|store|grocery|outparcels?|pad site|convenience|hotel|motel|resort|inn|short-term rental)\b/i,
+	/\b(?:mixed[- ]use|restaurant|drive-(?:thru|through)|coffee|cafe|eatery|brewery|breweries|taprooms?|brewpub|retail|shopping center|store|grocery|outparcels?|pad site|convenience|bowling|entertainment (?:venue|center|complex)|movie theat(?:er|re)s?|cinemas?|pickleball|amusement|hotel|motel|resort|inn|short-term rental)\b/i,
 	/\b(?:apartments?|multi-?family|townhomes?|townhouses?|condominiums?|condos?|subdivision|dwelling units|residential units|industrial|warehouse|distribution|manufacturing|flex space|logistics|offices?)\b/i,
 	/\b(?:widening|interchange|sewer|water main|stormwater facility|lift station|bridge|land sale)\b|\b\d[\d,.]*\s+acres\b[^.!?]*\b(?:sale|sold|purchase|purchased|bought)\b/i,
 	/\b(?:withdrawn|withdraws|denied|denies|under construction|groundbreaking|broke ground|breaks ground|permit issued|permitted|approved|approves|approval granted|public hearing|hearing scheduled|first reading|second reading)\b/i,
@@ -16,6 +16,25 @@ const development = [
 ];
 const location =
 	/\b\d{1,6}\s+(?:[\p{L}\d.'’-]+\s+){1,8}?(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|highway|hwy|lane|ln|parkway|pkwy|court|ct|way|circle|cir|place|pl|terrace|ter|trail|trl)\b|\bparcel(?:\s+(?:id|number|no\.?))?\s*[:#]?\s*(\d[\d.-]*\d)\b/iu;
+
+const codeClause = /^\s*(?:§|sec\.?\s*\d+-\d+\b|\d+\.\d+\.\d+|\d{3,}\.\d+)/i;
+const bareHeading =
+	/^\s*(?:(?:\d+(?:\.\d+)*|[a-z])[.)]?\s+)?(?:agenda|minutes|packet)(?:\s+packet)?\s*:?\s*$/i;
+
+/** Building-code clauses and procedural headings with nothing under them describe no development. */
+export function structuralNoise({
+	title,
+	summary,
+}: {
+	title: string;
+	summary?: string | undefined;
+}) {
+	return (
+		codeClause.test(title) ||
+		bareHeading.test(title) ||
+		(/:\s*$/.test(title) && !summary?.trim())
+	);
+}
 
 export function agendaSignals({
 	parent,
@@ -39,9 +58,11 @@ export function agendaSignals({
 		const summary = details
 			.slice(0, next === -1 ? details.length : next)
 			.map((detail) => detail.trim())
-			.filter(Boolean)
+			.filter((detail) => detail && !codeClause.test(detail))
 			.join(" ");
 		const title = line.trim();
+		if (structuralNoise({ title, summary }) || codeClause.test(headline))
+			return [];
 		const match = location.exec(`${title} ${summary}`);
 		const locationText = match?.[1] ?? match?.[0];
 		const { pdf: _pdf, ...origin } = parent;

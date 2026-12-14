@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+	type RadarEditionInput,
+	radarEditionPostSchema,
+} from "../../shared/territory-radar.ts";
+import { composeEdition, type RadarEditor } from "./edition.ts";
+import { runEdition } from "./runtime.ts";
+
+const hospital = "00000000-0000-4000-8000-00000000a001";
+const drive = "00000000-0000-4000-8000-00000000a002";
+const invented = "00000000-0000-4000-8000-00000000dead";
+const now = new Date("2027-01-04T02:50:00Z");
+
+const item = (
+	id: string,
+	overrides: Partial<RadarEditionInput["items"][number]> = {},
+) => ({
+	id,
+	story_key: id.replaceAll("-", "").padEnd(64, "0"),
+	corridor: "pensacola" as const,
+	category: "medical" as const,
+	stage: "approved" as const,
+	previous_stage: null,
+	confidence: "official" as const,
+	relevance: 90,
+	title: "Harbor Regional Hospital adds a patient tower",
+	summary: "Plans show a four-story tower.",
+	source_name: "Example County",
+	published_at: null,
+	...overrides,
+});
+
+const input: RadarEditionInput = {
+	schema_version: "territory-radar-edition-input.v1",
+	week_of: "2027-01-04",
+	items: [
+		item(hospital),
+		item(drive, {
+			title: "Sunshine Drive-Thru Coffee breaks ground",
+			category: "restaurant",
+			relevance: 60,
+			summary: "x".repeat(900),
+		}),
+	],
+};
+
+const story = (item_ids: string[]) => ({
+	headline: "Harbor Regional Hospital goes vertical",
+	kicker: "Pensacola · Medical",
+	corridor: "pensacola",
+	category: "medical",
+	writeup: "A four-story tower is coming.",
+	why_it_matters: "More beds bring more staff to nearby offices.",
+	item_ids,
+});
+
+const answer = {
+	editors_note: "Hospitals and drive-thrus led the week.",
+	lead_story: story([hospital, invented]),
+	briefs: [story([invented])],
+	corridor_dispatches: [
+		{
+			corridor: "pensacola",
+			headline: "Coffee comes to the corner",
+			writeup: "Two lanes are coming.",
+			item_ids: [drive],
+		},
+	],
+	rumor_mill: [],
+};
+
+test("the composer briefs the editor, keeps grounded stories and stamps the edition", async () => {
+	const tasks: { prompt: string; input: string }[] = [];
+	const result = await composeEdition({
+		input,
+		now,
+		editor: async (task) => {
+			tasks.push(task);
+			return answer;
+		},
+	});
+	assert.ok("edition" in result);
+	assert.equal(result.edition.masthead, "Gulf Coast Development Dispatch");
+	assert.equal(result.edition.composed_by, "editorial");
+	assert.equal(result.edition.composed_at, now.toISOString());
+	assert.deepEqual(result.edition.lead_story?.item_ids, [hospital]);
+	assert.deepEqual(result.edition.briefs, []);
+	const [task] = tasks;
+	assert.match(task?.prompt ?? "", /Never describe DoctorCRE as a brokerage/);
+	assert.match(
+		task?.prompt ?? "",
+		/parades, holiday events, charity giveaways/,
+	);
+	const sent = JSON.parse(task?.input ?? "{}");
+	assert.deepEqual(
+		sent.items.map(({ id }: { id: string }) => id),
+		[hospital, drive],
+	);
+	assert.equal(sent.items[1].summary.length, 400);
+});
+
+test("a failed, malformed or invented answer leaves the plain paper in place", async () => {
+	const cases: [RadarEditor, string][] = [
+		[
+			async () => {
+				throw new Error("editor_plan_limited");
+			},
+			"editor_plan_limited",
+		],
+		[async () => ({ editors_note: "Only a note." }), "invalid_output"],
+		[
+			async () => ({
+				...answer,
+				editors_note: "News from your local brokerage.",
+			}),
+			"invalid_output",
+		],
+		[
+			async () => ({
+				...answer,
+				lead_story: story([invented]),
+				corridor_dispatches: [],
+			}),
+			"ungrounded",
+		],
+	];
+	for (const [editor, reason] of cases)
+		assert.deepEqual(await composeEdition({ input, now, editor }), {
+			reason,
+		});
+});
+
+const env = {
+	ENGINE_ORIGIN: "https://engine.example.test",
+	ENGINE_ACCESS_CLIENT_ID: "example-id",
+	ENGINE_ACCESS_CLIENT_SECRET: "example-secret",
+};
+
+test("the edition step publishes to the Engine and never throws when it cannot", async () => {
+	const requests: string[] = [];
+	const bodies: unknown[] = [];
+	const fetcher =
+		(post: () => Response): typeof fetch =>
+		async (url, init) => {
+			const request = new Request(url, init);
+			requests.push(`${request.method} ${new URL(request.url).pathname}`);
+			assert.equal(request.headers.get("engine-job"), "territory_radar");
+			if (request.method === "GET") return Response.json(input);
+			bodies.push(await request.json());
+			return post();
+		};
+	assert.deepEqual(
+		await runEdition({
+			env,
+			now: () => now.getTime(),
+			editor: async () => answer,
+			fetcher: fetcher(() =>
+				Response.json({ week_of: "2027-01-04", dropped_item_ids: 0 }),
+			),
+		}),
+		{ edition: "published", week_of: "2027-01-04", dropped_item_ids: 0 },
+	);
+	assert.deepEqual(requests, [
+		"GET /jobs/territory-radar/edition",
+		"POST /jobs/territory-radar/edition",
+	]);
+	const posted = radarEditionPostSchema.parse(bodies[0]);
+	assert.equal(posted.week_of, "2027-01-04");
+	assert.deepEqual(posted.edition.lead_story?.item_ids, [hospital]);
+
+	assert.deepEqual(
+		await runEdition({
+			env,
+			editor: async () => answer,
+			fetcher: fetcher(() =>
+				Response.json({ error: "edition_closed" }, { status: 409 }),
+			),
+		}),
+		{
+			edition: "skipped",
+			reason: "/jobs/territory-radar/edition returned 409",
+		},
+	);
+	requests.length = 0;
+	assert.deepEqual(
+		await runEdition({
+			env,
+			editor: null,
+			fetcher: fetcher(() => Response.json({})),
+		}),
+		{ edition: "skipped", reason: "editor_not_configured" },
+	);
+	assert.deepEqual(requests, []);
+});

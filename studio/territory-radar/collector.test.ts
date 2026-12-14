@@ -178,6 +178,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 		<item><guid>2</guid><title>${title}</title><link>https://news.example.test/2</link></item>
 		${duplicate}
 		<item><guid>3</guid><title>Unplaced project</title><link>https://news.example.test/3</link></item>
+		<item><guid>4</guid><title>449.2.2 Daphne hospital exits</title><link>https://news.example.test/4</link></item>
 	</channel></rss>`;
 	const registry: RadarSources = {
 		schema_version: "territory-radar-sources.v1",
@@ -262,7 +263,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
 	assert.equal(batch.collector_version, "territory-radar-collector.v1");
 	assert.deepEqual(batch.sources, [
-		{ source_id: source.id, status: "ok", items_seen: 4, error_kind: null },
+		{ source_id: source.id, status: "ok", items_seen: 5, error_kind: null },
 	]);
 	assert.partialDeepStrictEqual(batch.items, [
 		{

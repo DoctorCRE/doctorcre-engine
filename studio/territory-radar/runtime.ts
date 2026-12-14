@@ -24,9 +24,10 @@ import { readHtmlIndexSource } from "./adapters/html-index.ts";
 import { readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
-import { createAgendaReader } from "./agenda-text.ts";
+import { createAgendaReader, structuralNoise } from "./agenda-text.ts";
 import { classifySignal } from "./classify.ts";
 import { dedupeBatch, fingerprintFor } from "./dedupe.ts";
+import { claudeEditor, composeEdition, type RadarEditor } from "./edition.ts";
 import { territoryRadarClient } from "./engine-client.ts";
 import {
 	createRadarHttp,
@@ -183,6 +184,7 @@ export async function runWeekly({
 		if (result.status === "ok" && result.validators)
 			nextValidators.set(source.id, result.validators);
 		for (const signal of result.signals) {
+			if (structuralNoise(signal)) continue;
 			const place = placeSignal({ source, signal, markets: registry.markets });
 			if (!place) continue;
 			items.push({
@@ -213,8 +215,44 @@ export async function runWeekly({
 	return receipt;
 }
 
-async function main() {
-	if (process.argv[2] !== "weekly") throw new Error("Usage: runtime.ts weekly");
+/** Publishes the week's editorial edition; any failure leaves the Engine's plain paper and never fails the harvest. */
+export async function runEdition({
+	env,
+	editor,
+	fetcher = fetch,
+	now = Date.now,
+	sleep = setTimeout,
+}: {
+	env: Record<string, string | undefined>;
+	editor: RadarEditor | null;
+	fetcher?: typeof fetch;
+	now?: () => number;
+	sleep?: (ms: number) => Promise<void>;
+}) {
+	try {
+		if (!editor) return { edition: "skipped", reason: "editor_not_configured" };
+		const engine = territoryRadarClient(env, fetcher, sleep);
+		const input = await engine.editionInput();
+		const composed = await composeEdition({
+			input,
+			editor,
+			now: new Date(now()),
+		});
+		if ("reason" in composed)
+			return { edition: "skipped", week_of: input.week_of, ...composed };
+		return {
+			edition: "published",
+			...(await engine.publishEdition(input.week_of, composed.edition)),
+		};
+	} catch (error) {
+		return {
+			edition: "skipped",
+			reason: error instanceof Error ? error.message : "edition_failed",
+		};
+	}
+}
+
+async function weekly() {
 	const directory = join(
 		homedir(),
 		"Library",
@@ -251,7 +289,20 @@ async function main() {
 		mode: 0o600,
 	});
 	await rename(next, file);
-	process.stdout.write(`${JSON.stringify(receipt)}\n`);
+	return receipt;
+}
+
+async function main() {
+	const command = process.argv[2];
+	if (command !== "weekly" && command !== "edition")
+		throw new Error("Usage: runtime.ts weekly|edition");
+	const receipt = command === "weekly" ? await weekly() : undefined;
+	const binary = process.env.TERRITORY_RADAR_CLAUDE;
+	const edition = await runEdition({
+		env: process.env,
+		editor: binary ? claudeEditor(binary) : null,
+	});
+	process.stdout.write(`${JSON.stringify({ ...receipt, ...edition })}\n`);
 }
 
 if (import.meta.main) await main();

@@ -6,4 +6,6 @@ Install the Engine checkout's dependencies with `npm ci`. Use the same private N
 
 Set the Studio's macOS time zone to America/Chicago. Replace the path placeholders in the [weekly LaunchAgent](launchd/com.doctorcre.territory-radar-weekly.plist) and install it in the Studio login's GUI launchd domain. It runs Sunday at 20:00 Central. Use the LaunchAgent's Node command with `studio/territory-radar/runtime.ts weekly` to run it manually and check the Engine receipt on standard output.
 
+After a successful harvest the weekly run writes the Weekly Edition. It sends the week's signals to the Studio login's own Claude Code subscription with tools off, then posts the grounded edition to the Engine. Set `TERRITORY_RADAR_CLAUDE` in the environment file to the `claude` binary's absolute path. If the editor is missing, signed out, slow or returns an edition that fails validation, the run reports why and the Engine keeps showing its plain fallback paper. Run `runtime.ts edition` to rewrite the edition for the open or latest stored week without a new harvest.
+
 The collector keeps RSS request validators under `~/Library/Application Support/DoctorCRE/Territory Radar/`. It removes temporary agenda PDFs after text extraction.
