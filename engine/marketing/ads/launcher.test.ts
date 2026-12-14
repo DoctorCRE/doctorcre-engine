@@ -504,6 +504,36 @@ test("a crash after Meta answered and before the record re-finds the object by n
 	});
 });
 
+test("a creative Meta made before its answer timed out is found by name, so the Page gets one ad post", async () => {
+	await withLauncher(async ({ db }, env) => {
+		const ad = await insertAd(db, 306, { post: textPost });
+		let timeout = true;
+		const meta = fakeGraph(db, {
+			answer: ({ method, url, body }) => {
+				if (!timeout || method !== "POST" || !url.endsWith("/adcreatives"))
+					return;
+				timeout = false;
+				meta.make("adcreatives", body as Record<string, unknown>);
+				return "drop";
+			},
+		});
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal((await handoffs(db, ad)).creative, undefined);
+		await db.query(
+			"update ad set launch_claimed_until = now() - interval '1 second' where id = $1",
+			[ad],
+		);
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal((await adRow(db, ad))?.status, "live");
+		assert.equal(posts(meta.sent, `${adAccount}/adcreatives`).length, 1);
+		const creatives = [...meta.objects].filter(
+			([, { edge }]) => edge === "adcreatives",
+		);
+		assert.equal(creatives.length, 1);
+		assert.equal((await handoffs(db, ad)).creative, creatives[0]?.[0]);
+	});
+});
+
 test("a refusal, a passed flight, a stuck launch, a duplicate name and a stop archive the campaign and end the ad", async () => {
 	await withLauncher(async ({ db }, env) => {
 		const meta = fakeGraph(db, {

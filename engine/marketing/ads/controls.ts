@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { spendKnown } from "../../../shared/marketing-ads.ts";
 import type { JsonObject } from "../../database.d.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
@@ -232,6 +233,7 @@ function resumeRefusals(figures: SpendFigures, now: Date) {
 			figures.month_spend_cents >= figures.month_ceiling_cents) &&
 			"over_monthly_ceiling",
 		now.getTime() >= Date.parse(figures.ends_at) && "flight_ended",
+		!spendKnown(figures.measure) && "spend_unavailable",
 	].filter((code) => code !== false);
 }
 

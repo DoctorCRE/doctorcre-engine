@@ -194,7 +194,7 @@ async function insertAd(
 			[ad, campaignOf(n)],
 		);
 	}
-	if (todayCents)
+	if (status === "live" || status === "paused")
 		await db.query(
 			`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
 			values ($1, '2027-01-20', '2027-01-20T14:45:00Z', $2, 10, 1)`,
@@ -585,6 +585,40 @@ test("resume changes the ad only after Meta confirms and undoes an unclear answe
 			[campaignOf(312), { status: "PAUSED" }],
 		]);
 		assert.equal((await controls(db, silent))[1]?.outcome, "applied");
+	});
+});
+
+test("resume waits for a fresh spend reading, so unread spend never counts as $0", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-20T15:00:00Z"),
+	});
+	await withControls(async (db, env) => {
+		const meta = fakeMeta(t);
+		const stale = await insertAd(db, 314, "paused");
+		await db.query(
+			"update ad_spend_reading set read_at = '2027-01-20T13:59:00Z' where ad_id = $1",
+			[stale],
+		);
+		const unread = await insertAd(db, 315, "paused");
+		await db.query("delete from ad_spend_reading where ad_id = $1", [unread]);
+		for (const [n, ad] of [
+			[16, stale],
+			[17, unread],
+		] as const) {
+			await answer(
+				await call(
+					`/${ad}/control`,
+					{ idempotency_key: key(n), action: "resume" },
+					env,
+				),
+				422,
+				{ error: "ad_rules", codes: ["spend_unavailable"] },
+			);
+			assert.deepEqual(await controls(db, ad), []);
+			assert.equal((await adRow(db, ad))?.status, "paused");
+		}
+		assert.deepEqual(meta.sent, []);
 	});
 });
 

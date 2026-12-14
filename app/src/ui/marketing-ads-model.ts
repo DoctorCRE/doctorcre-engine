@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SpendMeasure } from "../../../shared/marketing-ads.ts";
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 
 // Zod probes dynamic code support when constructing object schemas.
@@ -41,6 +42,13 @@ const adStatus = z.enum([
   "failed",
   "discarded",
 ]);
+const instant = z.iso.datetime({ offset: true });
+const spendMeasure: z.ZodType<SpendMeasure> = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("not_running") }),
+  z.object({ state: z.literal("measured"), read_at: instant }),
+  z.object({ state: z.literal("first_read_due"), activated_at: instant }),
+  z.object({ state: z.literal("unavailable"), since: instant }),
+]);
 const ad = z.object({
   id: z.string(),
   name: z.string(),
@@ -50,7 +58,7 @@ const ad = z.object({
   tracked_link: z.url({ protocol: /^https?$/ }),
   latest_version: z.int(),
   version: adVersion,
-  spend: z.object({ today_cents: money, total_cents: money }),
+  spend: z.object({ today_cents: money, total_cents: money, measure: spendMeasure }),
   pending_control: z.object({ action: z.enum(["pause", "resume", "stop"]) }).nullable(),
 });
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -155,6 +163,7 @@ const centralDateTime = (instant: string) => {
   const date = new Date(instant);
   return `${centralDay.format(date).replace(",", "")}, ${centralTime.format(date)}`;
 };
+export const monthName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long" });
 const or = new Intl.ListFormat("en-US", { type: "disjunction" });
 const and = new Intl.ListFormat("en-US");
 
@@ -293,9 +302,9 @@ export function stageReadingFacts(results: StageReadings | null) {
 }
 
 /** The month's funnel in the order Meta reads it; every value is "—" until the results arrive. */
-export function summarizePaidDashboard(paid: Results | null) {
+export function summarizePaidDashboard(paid: Results | null, partial = false) {
   return [
-    { label: "Spend", value: paid ? dollars(paid.spend_cents) : "—" },
+    { label: "Spend", value: paid ? `${partial ? "at least " : ""}${dollars(paid.spend_cents)}` : "—" },
     { label: "Impressions", value: paid ? countText(paid.impressions) : "—" },
     { label: "Link clicks", value: paid ? countText(paid.link_clicks) : "—" },
     { label: "CTR", value: paid ? clickRate(paid.link_clicks, paid.impressions) : "—" },
@@ -317,3 +326,114 @@ export function recentMonths(current: string, total = 12) {
 const savedAd = z.object({ ad_id: z.string() });
 /** The ad a save touched, so the dashboard keeps it open; Stop every ad names none. */
 export const savedAdId = (data: unknown) => savedAd.safeParse(data).data?.ad_id ?? null;
+
+/** Words for spend the Engine has not read, so it never shows as $0; null when the figures are complete. */
+export function spendGap(measure: SpendMeasure) {
+  switch (measure.state) {
+    case "not_running":
+    case "measured":
+      return null;
+    case "first_read_due":
+      return { short: "Not read yet", long: "First spend reading due" };
+    case "unavailable":
+      return { short: "Unavailable", long: `Spend not read since ${centralDateTime(measure.since)}` };
+  }
+}
+
+const unread = (ad: Ad) => (ad.status === "live" || ad.status === "paused") && ad.spend.measure.state === "unavailable";
+// The smallest total cap an ad can have, so less room than this blocks every approval.
+const smallestTotalCap = 10000;
+const nearCap = (spent: number, cap: number) => spent * 10 >= cap * 9;
+const percentOf = (spent: number, cap: number) => Math.floor((spent * 100) / cap);
+
+export type Attention = { key: string; subject: string; words: string };
+/** Advice a partner reviews and acts on; nothing here raises a budget or adds an audience. */
+export type AdRecommendation = { key: string; action: "pause" | "keep_caps"; ad: Ad; words: string };
+
+function monthAttention({ month, ads }: Pick<PaidAds, "month" | "ads">): Attention[] {
+  const { ceiling_cents: ceiling, committed_cents: committed, spent_cents: spent } = month;
+  if (ceiling === null) return [];
+  const name = monthName.format(new Date(`${month.month}-01T00:00:00Z`));
+  const subject = `${name} ceiling`;
+  const missing = ads.filter(unread).length;
+  return [
+    ...(ceiling - committed < smallestTotalCap
+      ? [
+          {
+            key: "month-committed",
+            subject,
+            words: `${dollars(committed)} of ${dollars(ceiling)} is committed. A new ad needs at least ${dollars(smallestTotalCap)} uncommitted, so none can be approved this month.`,
+          },
+        ]
+      : []),
+    spent >= ceiling
+      ? { key: "month-ceiling", subject, words: "Reached. Every running ad stops automatically." }
+      : nearCap(spent, ceiling)
+        ? {
+            key: "month-ceiling",
+            subject,
+            words: `${percentOf(spent, ceiling)}% spent (${dollars(spent)} of ${dollars(ceiling)}). Running ads stop automatically at the ceiling.`,
+          }
+        : null,
+    missing
+      ? {
+          key: "month-spend",
+          subject: `${name} spend`,
+          words: `${missing} running ${missing === 1 ? "ad has" : "ads have"} no recent spend reading, so the month has spent at least ${dollars(spent)}. Caps and the ceiling still apply.`,
+        }
+      : null,
+  ].filter((item) => item !== null);
+}
+
+function adAttention(ad: Ad, connected: boolean, now: Date): Attention | null {
+  const subject = `${ad.name} · version ${ad.latest_version}`;
+  const key = `ad-${ad.id}`;
+  if (ad.status === "draft" && Date.parse(ad.version.starts_at) <= now.getTime())
+    return {
+      key,
+      subject,
+      words: "Its start time has passed, so this version cannot be approved. Save a new version with a later start.",
+    };
+  if ((ad.status === "approved" || ad.status === "launching") && !connected)
+    return { key, subject, words: "Approved and waiting for the Meta ad account before it is built." };
+  const gap = unread(ad) && spendGap(ad.spend.measure);
+  return gap
+    ? { key, subject, words: `${gap.long}. Meta still holds its caps, and resuming waits for a fresh reading.` }
+    : null;
+}
+
+function recommendation(ad: Ad): AdRecommendation | null {
+  if (ad.status !== "live" || ad.pending_control) return null;
+  if (unread(ad))
+    return { key: `pause-${ad.id}`, action: "pause", ad, words: `Pause ${ad.name} until spend readings return.` };
+  const { total_cents, measure } = ad.spend;
+  const cap = ad.version.lifetime_cap_cents;
+  return measure.state === "measured" && nearCap(total_cents, cap)
+    ? {
+        key: `keep-caps-${ad.id}`,
+        action: "keep_caps",
+        ad,
+        words: `${ad.name} has spent ${percentOf(total_cents, cap)}% of its ${dollars(cap)} total cap and stops there. Spending more takes a new ad that a partner approves.`,
+      }
+    : null;
+}
+
+/** Which account, month or ad version is blocked and why, and advice drafted for a partner to review. */
+export function paidAdsAttention(data: Pick<PaidAds, "month" | "ads_connection" | "ads">, now: Date) {
+  const connected = data.ads_connection === "ready";
+  const blocked: Attention[] = [
+    ...(connected
+      ? []
+      : [
+          {
+            key: "ads-connection",
+            subject: "Meta ad account",
+            words: "The ads connection is not set up yet. Approved ads wait until it is.",
+          },
+        ]),
+    ...monthAttention(data),
+    ...data.ads.map((ad) => adAttention(ad, connected, now)).filter((item) => item !== null),
+  ];
+  const recommendations = data.ads.map(recommendation).filter((item) => item !== null);
+  return { blocked, recommendations, partialSpend: data.ads.some(unread) };
+}

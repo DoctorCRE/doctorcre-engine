@@ -430,7 +430,10 @@ export type NameMatch =
 
 export async function findByName(
 	access: MetaAdsAccess,
-	{ edge, name }: { edge: "campaigns" | "adsets" | "ads"; name: string },
+	{
+		edge,
+		name,
+	}: { edge: "campaigns" | "adsets" | "adcreatives" | "ads"; name: string },
 ): Promise<MetaCall<NameMatch>> {
 	const query = new URLSearchParams({
 		fields: "id,name",

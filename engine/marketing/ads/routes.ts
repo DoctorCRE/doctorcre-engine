@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import { z } from "zod";
+import { spendMeasure } from "../../../shared/marketing-ads.ts";
 import type { JsonObject } from "../../database.d.ts";
 import { nextPartnerRead } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
@@ -514,7 +515,13 @@ type ListedAd = {
 		at: string;
 	} | null;
 	version: AdVersionInput;
-	spend: { today_cents: number; total_cents: number };
+	spend: {
+		today_cents: number;
+		total_cents: number;
+		read_at: string | null;
+		activated_at: string | null;
+		final_at: string | null;
+	};
 	pending_control: {
 		action: string;
 		requested_at: string;
@@ -554,7 +561,7 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 			where r.day >= c.first_day and r.day < c.next_month
 			order by r.ad_id, r.day, r.read_at desc
 		), shown_ads as (
-			select id, name, status, reason, post_id, created_at from ad
+			select id, name, status, reason, post_id, created_at, final_at from ad
 			where status <> 'discarded' order by created_at desc, id limit 100
 		), ad_cards as (
 			select a.created_at, a.id, jsonb_build_object(
@@ -568,7 +575,8 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 					'headline', v.headline, 'call_to_action', v.call_to_action, 'special_ad_category', v.special_ad_category,
 					'audience', v.audience, 'placements', v.placements, 'starts_at', v.starts_at, 'ends_at', v.ends_at,
 					'daily_cap_cents', v.daily_cap_cents, 'lifetime_cap_cents', v.lifetime_cap_cents),
-				'spend', jsonb_build_object('today_cents', spend.today_cents, 'total_cents', spend.total_cents),
+				'spend', jsonb_build_object('today_cents', spend.today_cents, 'total_cents', spend.total_cents,
+					'read_at', spend.read_at, 'activated_at', activated.recorded_at, 'final_at', a.final_at),
 				'pending_control', case when ctrl.id is not null then jsonb_build_object(
 					'action', ctrl.action, 'requested_at', ctrl.requested_at,
 					'by', case when ctrl.requested_by_user_id is null then 'guard' else 'partner' end) end
@@ -582,11 +590,12 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 			join lateral (select version from ad_version where ad_id = a.id order by version desc limit 1) latest on true
 			join ad_version v on (v.ad_id, v.version) = (a.id, coalesce(ap.version, latest.version))
 			left join ad_control ctrl on ctrl.ad_id = a.id and ctrl.outcome = 'pending'
+			left join ad_handoff activated on activated.ad_id = a.id and activated.step = 'activated'
 			cross join calendar c
 			cross join lateral (
 				select coalesce(sum(r.spend_cents) filter (where r.day = c.day), 0) as today_cents,
-					coalesce(sum(r.spend_cents), 0) as total_cents
-				from (select distinct on (day) day, spend_cents from ad_spend_reading
+					coalesce(sum(r.spend_cents), 0) as total_cents, max(r.read_at) as read_at
+				from (select distinct on (day) day, spend_cents, read_at from ad_spend_reading
 					where ad_id = a.id order by day, read_at desc) r
 			) spend
 		), promotable as (
@@ -883,14 +892,20 @@ export const paidAds = new Hono<PaidAdsEnv>()
 		readForPartner(c, async (db, viewer) => {
 			const list = await readAds(db, viewer);
 			const host = linkHost(c);
+			const now = new Date();
 			return {
 				...list,
 				ads_connection:
 					c.env.META_ADS_TOKEN && c.env.META_AD_ACCOUNT_ID
 						? "ready"
 						: "missing",
-				ads: list.ads.map(({ code, version, ...ad }) => ({
+				ads: list.ads.map(({ code, version, spend, ...ad }) => ({
 					...ad,
+					spend: {
+						today_cents: spend.today_cents,
+						total_cents: spend.total_cents,
+						measure: spendMeasure({ ...spend, now }),
+					},
 					tracked_link: linkUrl(host, code),
 					version: {
 						...version,

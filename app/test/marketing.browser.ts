@@ -450,7 +450,7 @@ const sampleAd = (sequence: number, name: string, status: Ad["status"]): Ad => (
   tracked_link: `https://engine.example.test/go/example-${sequence}`,
   latest_version: 1,
   version: structuredClone(adVersion),
-  spend: { today_cents: 1210, total_cents: 4210 },
+  spend: { today_cents: 1210, total_cents: 4210, measure: { state: "measured", read_at: "2026-12-02T14:45:00Z" } },
   pending_control: null,
 });
 const paidResults = {
@@ -3552,6 +3552,62 @@ for (const width of [320, 390])
     assert.equal(await filters.getByRole("button", { pressed: true }).count(), 1);
     await adRow(page, "Example stopped ad").waitFor();
     assert.equal(await adRow(page, "Example running ad").count(), 0);
+  });
+
+for (const [width, layout] of [
+  [320, viewports[1]],
+  [390, viewports[1]],
+  [1440, viewports[0]],
+] as const)
+  test(`Paid ads names what is blocked and drafts pause advice without acting at ${width}px`, async (t) => {
+    const engine = freshEngine();
+    const unread = sampleAd(301, "Example unread ad", "live");
+    unread.spend = {
+      today_cents: 0,
+      total_cents: 4210,
+      measure: { state: "unavailable", since: "2026-12-02T13:30:00Z" },
+    };
+    const expired = sampleAd(302, "Example expired draft", "draft");
+    expired.version.starts_at = "2026-12-01T14:00:00Z";
+    engine.paidAds.ads = [unread, expired];
+    engine.paidAds.month.spent_cents = 92000;
+    engine.paidScorecard.ceiling_cents = 100000;
+    engine.paidScorecard.paid = { ...paidResults, spend_cents: 92000 };
+    const page = await openMarketing(t, { ...layout, viewport: { ...layout.viewport, width } }, engine, "tab=ads");
+    const blocked = page.getByRole("region", { name: "Needs attention" });
+    for (const line of [
+      "92% spent ($920.00 of $1,000.00). Running ads stop automatically at the ceiling.",
+      "1 running ad has no recent spend reading, so the month has spent at least $920.00. Caps and the ceiling still apply.",
+      "Spend not read since Wed Dec 2, 7:30 AM. Meta still holds its caps, and resuming waits for a fresh reading.",
+      "Its start time has passed, so this version cannot be approved. Save a new version with a later start.",
+    ])
+      await blocked.getByText(line, { exact: true }).waitFor();
+    await blocked.getByText("Example unread ad · version 1", { exact: true }).waitFor();
+    const review = page.getByRole("region", { name: "Drafted for partner review" });
+    await review.getByText("Pause Example unread ad until spend readings return.", { exact: true }).waitFor();
+    await review.getByText("Nothing changes until a partner acts.", { exact: true }).waitFor();
+    assert.equal(
+      await page
+        .getByRole("region", { name: "Monthly ad spending" })
+        .getByText("at least $920.00", { exact: true })
+        .count(),
+      1,
+    );
+    assert.equal(await adRow(page, unread.name).getByText("Unavailable", { exact: true }).count(), 1);
+    const card = await inspect(page, unread.name);
+    await card.getByText("Spend not read since Wed Dec 2, 7:30 AM", { exact: true }).waitFor();
+    assert.equal(await card.getByRole("meter").count(), 0, "unread spend never shows as a $0 meter");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+    const pause = button(review, `Pause ${unread.name}`);
+    if (layout.hasTouch) {
+      const bounds = await pause.boundingBox();
+      assert.ok(bounds && bounds.height >= 44, "the pause advice keeps a full tap target");
+    }
+    assert.deepEqual(engine.writes, [], "advice never acts on its own");
+    await pause.click();
+    await review.waitFor({ state: "detached" });
+    adWrite(engine, 0, `${adsPath}/${unread.id}/control`, { action: "pause" });
+    assert.equal(engine.writes.length, 1);
   });
 
 for (const theme of ["light", "dark"] as const)

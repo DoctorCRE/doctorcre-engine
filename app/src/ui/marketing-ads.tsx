@@ -6,7 +6,9 @@ import type { Api, Read, Saved } from "./marketing.tsx";
 import {
   type Ad,
   type AdFilter,
+  type AdRecommendation,
   type AdVersion,
+  type Attention,
   adBadge,
   adFilters,
   approvalLines,
@@ -18,12 +20,15 @@ import {
   dollars,
   matchesAdFilter,
   metaDailyBudget,
+  monthName,
   type PaidAds,
   type PaidScorecard,
+  paidAdsAttention,
   paidScorecardSchema,
   reasonWords,
   recentMonths,
   savedAdId,
+  spendGap,
   stageEstimateNote,
   stageReadingFacts,
   summarizePaidDashboard,
@@ -32,7 +37,6 @@ import { BadgeView } from "./marketing-review.tsx";
 
 export const adsPath = "/api/engine/marketing/ads";
 const stopWords = "Stopping is final. Meta stops delivering, and a new ad is needed to run again.";
-const monthName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long" });
 const monthYear = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
 const monthDate = (month: string) => new Date(`${month}-01T00:00:00Z`);
 const centralInput = new Intl.DateTimeFormat("sv-SE", {
@@ -580,6 +584,7 @@ function AdInspector({
   const path = `${adsPath}/${encodeURIComponent(ad.id)}`;
   const selected = interaction && "adId" in interaction && interaction.adId === ad.id ? interaction : null;
   const lines = approvalLines({ version: ad.version, now });
+  const gap = spendGap(ad.spend.measure);
   const cancel = () => setInteraction(null);
   const control = (action: "pause" | "resume" | "stop", message: string) =>
     void submit(`${path}/control`, { action }, message);
@@ -609,10 +614,14 @@ function AdInspector({
           </dl>
           <p className="marketing-muted">{stageEstimateNote}</p>
           {results?.diagnosis && <p>{results.diagnosis.action}</p>}
-          <div className="marketing-ad-fields">
-            <Meter title="Today" spent={ad.spend.today_cents} cap={ad.version.daily_cap_cents} />
-            <Meter title="Total" spent={ad.spend.total_cents} cap={ad.version.lifetime_cap_cents} />
-          </div>
+          {gap ? (
+            <p>{gap.long}</p>
+          ) : (
+            <div className="marketing-ad-fields">
+              <Meter title="Today" spent={ad.spend.today_cents} cap={ad.version.daily_cap_cents} />
+              <Meter title="Total" spent={ad.spend.total_cents} cap={ad.version.lifetime_cap_cents} />
+            </div>
+          )}
         </div>
       </div>
       <h4>Audience, schedule and caps</h4>
@@ -710,6 +719,52 @@ function AdInspector({
   );
 }
 
+function AttentionList({ blocked }: { blocked: Attention[] }) {
+  if (!blocked.length) return null;
+  return (
+    <section aria-label="Needs attention">
+      <h3>Needs attention</h3>
+      <ul className="marketing-ad-lines">
+        {blocked.map(({ key, subject, words }) => (
+          <li key={key}>
+            <span className="marketing-row-title">{subject}</span> <span>{words}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Recommendations({
+  recommendations,
+  busy,
+  pause,
+}: {
+  recommendations: AdRecommendation[];
+  busy: boolean;
+  pause: (ad: Ad) => void;
+}) {
+  if (!recommendations.length) return null;
+  return (
+    <section aria-label="Drafted for partner review">
+      <h3>Drafted for partner review</h3>
+      <ul className="marketing-ad-lines">
+        {recommendations.map(({ key, action, ad, words }) => (
+          <li key={key} className="marketing-actions">
+            <span>{words}</span>
+            {action === "pause" && (
+              <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={() => pause(ad)}>
+                Pause {ad.name}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="marketing-muted">Nothing changes until a partner acts.</p>
+    </section>
+  );
+}
+
 function MonthCeiling({
   month,
   current,
@@ -778,7 +833,7 @@ export function PaidAdsTab({
         Reading paid ads…
       </p>
     );
-  const { ads_connection, can_approve, ads } = read.data;
+  const { can_approve, ads } = read.data;
   const posts = read.data.promotable_posts.filter(({ format }) => format === "text" || format === "photo");
   const submit: Submission = async (path, body, message) => {
     if (saving.current) return;
@@ -807,6 +862,8 @@ export function PaidAdsTab({
   };
   const now = new Date();
   const ready = results.state === "ready" ? results.data : null;
+  const current = month === read.data.month.month;
+  const { blocked, recommendations, partialSpend } = paidAdsAttention(read.data, now);
   // The inspected ad stays listed under any filter, so an action never hides the ad it changed.
   const shown = ads.filter((ad) => ad.id === inspected || matchesAdFilter(ad, filter, can_approve));
   const inspect = (id: string) => {
@@ -814,7 +871,7 @@ export function PaidAdsTab({
     setInspected((current) => (current === id ? null : id));
   };
 
-  const metrics = summarizePaidDashboard(ready?.paid ?? null);
+  const metrics = summarizePaidDashboard(ready?.paid ?? null, current && partialSpend);
   const metricGroups = [
     { label: "Delivery totals", metrics: metrics.slice(0, 3) },
     { label: "Response and leads", metrics: metrics.slice(3, 6) },
@@ -826,6 +883,14 @@ export function PaidAdsTab({
       <section className="marketing-ad-summary" aria-label="Monthly ad spending">
         <h2>{monthYear.format(monthDate(month))} ad spending</h2>
         <MonthCeiling month={month} current={read.data.month} results={results} />
+        <AttentionList blocked={blocked} />
+        <Recommendations
+          recommendations={recommendations}
+          busy={busy}
+          pause={(ad) =>
+            void submit(`${adsPath}/${encodeURIComponent(ad.id)}/control`, { action: "pause" }, "Pause requested.")
+          }
+        />
         <div className="marketing-ad-results">
           {metricGroups.map(({ label, metrics }) => (
             <dl className="marketing-ad-kpis" key={label} aria-label={label}>
@@ -846,9 +911,6 @@ export function PaidAdsTab({
               Try again
             </button>
           </p>
-        )}
-        {ads_connection === "missing" && (
-          <p className="marketing-notice">The ads connection is not set up yet. Approved ads wait until it is.</p>
         )}
       </section>
       <div className="marketing-ad-toolbar">
@@ -942,6 +1004,7 @@ export function PaidAdsTab({
             {shown.map((ad) => {
               const open = ad.id === inspected;
               const result = ready?.ads.find(({ ad_id }) => ad_id === ad.id);
+              const gap = current ? spendGap(ad.spend.measure) : null;
               return (
                 <Fragment key={ad.id}>
                   <tr onClick={() => inspect(ad.id)}>
@@ -959,7 +1022,7 @@ export function PaidAdsTab({
                       {dollars(ad.version.daily_cap_cents)}/day
                       <span className="marketing-muted">{dollars(ad.version.lifetime_cap_cents)} total</span>
                     </td>
-                    <td data-label="Spend">{result ? dollars(result.spend_cents) : "—"}</td>
+                    <td data-label="Spend">{gap ? gap.short : result ? dollars(result.spend_cents) : "—"}</td>
                     <td data-label="Impressions">{result ? countText(result.impressions) : "—"}</td>
                     <td data-label="Clicks · CTR">
                       {result ? countText(result.link_clicks) : "—"}

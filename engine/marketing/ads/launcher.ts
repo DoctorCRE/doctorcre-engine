@@ -200,8 +200,8 @@ function unfinished({
 
 async function findOrCreate(
 	access: MetaAdsAccess,
-	step: "campaign" | "ad_set" | "ad",
-	edge: "campaigns" | "adsets" | "ads",
+	step: "campaign" | "ad_set" | "creative" | "ad",
+	edge: "campaigns" | "adsets" | "adcreatives" | "ads",
 	body: { name: string },
 ): Promise<StepResult> {
 	// A crash after Meta answered leaves the object behind, so look for it by its exact name first.
@@ -259,9 +259,12 @@ async function createAdCreative(
 		? await readInstagramAccount(access, { page_id })
 		: ({ outcome: "ok", value: null } as const);
 	if (instagram.outcome !== "ok") return unfinished(instagram);
-	const created = await createObject(access, {
-		edge: "adcreatives",
-		body: creativeBody({
+	// The creative is a Page post, so a timed-out create must not publish a second one.
+	return findOrCreate(
+		access,
+		"creative",
+		"adcreatives",
+		creativeBody({
 			ad_id: ad.id,
 			page_id,
 			instagram_user_id: instagram.value,
@@ -271,10 +274,7 @@ async function createAdCreative(
 			link: trackedLink(env, ad.code),
 			image_hash: ad.done.image ?? null,
 		}),
-	});
-	return created.outcome === "ok"
-		? { kind: "done", step: "creative", external_id: created.value }
-		: unfinished(created);
+	);
 }
 
 async function verifyAd(

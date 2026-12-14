@@ -833,7 +833,11 @@ test("the board and Scorecard report latest readings, Central month attribution 
 				lifetime_cap_cents: 50000,
 				meta_daily_budget_cents: 2857,
 			},
-			spend: { today_cents: 14001, total_cents: 15000 },
+			spend: {
+				today_cents: 14001,
+				total_cents: 15000,
+				measure: { state: "not_running" },
+			},
 			pending_control: {
 				action: "pause",
 				requested_at: active.pending_control.requested_at,
@@ -941,6 +945,80 @@ test("the board and Scorecard report latest readings, Central month attribution 
 			heard_about: noAnswers,
 			ads: [],
 		});
+	}));
+
+test("the board says when spend is unread instead of reporting $0", () =>
+	withDatabase(async ({ db }, env) => {
+		const [draft, fresh, stale, starting, stopped] = [70, 71, 72, 73, 74].map(
+			id,
+		);
+		const audience = {
+			places: [{ kind: "region", key: "100", name: "Example Region" }],
+			age_min: 30,
+			age_max: 60,
+			interests: [],
+		};
+		await db.query(`
+			insert into ad_spend_ceiling
+			select month::date, 100000
+			from generate_series(date_trunc('month', now() at time zone 'America/Chicago') - interval '1 month',
+				date_trunc('month', now() at time zone 'America/Chicago') + interval '1 month', interval '1 month') month;
+			insert into ad (id, created_by_user_id, post_id, name, created_at)
+			select ad, '${id(1)}', '${postId}', 'Example ' || ad, now() - interval '1 day'
+			from unnest(array['${draft}', '${fresh}', '${stale}', '${starting}', '${stopped}']::uuid[]) ad;
+			insert into ad_version (ad_id, version, created_by_user_id, post_id, text_version, headline,
+				call_to_action, audience, placements, starts_at, ends_at, daily_cap_cents, lifetime_cap_cents)
+			select id, 1, created_by_user_id, post_id, 2, 'Example headline', 'LEARN_MORE',
+				'${JSON.stringify(audience)}', array['facebook'], now() - interval '2 days', now() + interval '5 days', 1000, 10000
+			from ad;
+			insert into ad_approval (ad_id, version, approved_by_user_id, approved_at)
+			select id, 1, '${id(1)}', now() - interval '3 days' from ad where id <> '${draft}';
+			update ad set status = 'approved' where id <> '${draft}';
+			update ad set status = 'launching' where id <> '${draft}';
+			update ad set status = 'live' where id <> '${draft}';
+			update ad set status = 'stopped', reason = 'partner_stop', final_at = now() - interval '6 hours' where id = '${stopped}';
+			insert into tracked_link (code, post_id, destination, ad_id)
+			select 'unread' || right(id::text, 1), post_id, 'https://example.test', id from ad;
+			insert into ad_handoff (ad_id, step, external_id, recorded_at) values
+				('${fresh}', 'activated', '9001', now() - interval '1 day'),
+				('${stale}', 'activated', '9002', now() - interval '1 day'),
+				('${starting}', 'activated', '9003', now() - interval '5 minutes'),
+				('${stopped}', 'activated', '9004', now() - interval '1 day');
+			insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks) values
+				('${fresh}', (now() at time zone 'America/Chicago')::date, now() - interval '10 minutes', 0, 0, 0),
+				('${stale}', (now() at time zone 'America/Chicago')::date, now() - interval '3 hours', 2500, 900, 9),
+				('${stopped}', (now() at time zone 'America/Chicago')::date - 1, now() - interval '5 hours', 4000, 1500, 12);
+		`);
+		const {
+			rows: [staleRead],
+		} = await db.query<{ at: string }>(
+			"select to_jsonb(read_at)#>>'{}' as at from ad_spend_reading where ad_id = $1",
+			[stale],
+		);
+		const listed = await call("", undefined, env);
+		assert.equal(listed.status, 200);
+		const { ads } = z
+			.object({
+				ads: z.array(
+					z.object({
+						id: z.string(),
+						spend: z.object({
+							total_cents: z.int(),
+							measure: z.looseObject({ state: z.string() }),
+						}),
+					}),
+				),
+			})
+			.parse(await listed.json());
+		const spend = new Map(ads.map((ad) => [ad.id, ad.spend]));
+		assert.deepEqual(spend.get(draft)?.measure, { state: "not_running" });
+		assert.equal(spend.get(fresh)?.measure.state, "measured");
+		assert.deepEqual(spend.get(stale), {
+			total_cents: 2500,
+			measure: { state: "unavailable", since: staleRead?.at },
+		});
+		assert.equal(spend.get(starting)?.measure.state, "first_read_due");
+		assert.equal(spend.get(stopped)?.measure.state, "measured");
 	}));
 
 test("the Scorecard totals how inquiries heard about us inside the Central month", () =>
