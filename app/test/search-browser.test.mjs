@@ -1211,4 +1211,45 @@ test('Phone scope pills never clip mid-word behind the overflow cap across arbit
     })),
   );
   assert.equal(endState.every(chip => chip.opacity === '1' && !chip.clipped), true);
+
+  // Reopening a Companies-only view keeps the sole active filter pill revealed and clear of the cap.
+  await page.goto(`${server.origin}/search?mode=live&q=Harbor&kinds=organizations`);
+  await page.locator('#searchChips [data-chip="organizations"][aria-pressed="true"]').waitFor();
+  const reopened = await page.evaluate(() => {
+    const bar = document.getElementById('searchChips');
+    const chip = bar.querySelector('[data-chip="organizations"]');
+    const row = bar.getBoundingClientRect();
+    const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
+    const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+    const limit = overflowEnd ? row.right - cap : row.right;
+    const box = chip.getBoundingClientRect();
+    return { opacity: getComputedStyle(chip).opacity, clipped: chip.hasAttribute('data-chip-clipped'), left: box.left, right: box.right, rowLeft: row.left, limit };
+  });
+  assert.equal(reopened.opacity, '1');
+  assert.equal(reopened.clipped, false);
+  assert.ok(reopened.left >= reopened.rowLeft - 0.5 && reopened.right <= reopened.limit + 0.5, `reopened Companies chip sits clear of the cap (${JSON.stringify(reopened)})`);
+
+  // Tabbing into Companies from a full fixture view scrolls it clear of the overflow cap too.
+  await page.goto(`${server.origin}/search?mode=fixture&q=a`);
+  await page.locator('#searchChips [data-chip="organizations"]').waitFor();
+  await page.locator('#searchChips [data-chip-all]').focus();
+  let focusedCompanies = null;
+  for (let step = 0; step < 10; step++) {
+    await page.keyboard.press('Tab');
+    focusedCompanies = await page.evaluate(() => {
+      const chip = document.activeElement;
+      const bar = document.getElementById('searchChips');
+      if (!chip || chip.dataset?.chip !== 'organizations' || !bar) return null;
+      const row = bar.getBoundingClientRect();
+      const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
+      const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+      const limit = overflowEnd ? row.right - cap : row.right;
+      const box = chip.getBoundingClientRect();
+      return { left: box.left, right: box.right, rowLeft: row.left, limit, opacity: getComputedStyle(chip).opacity };
+    });
+    if (focusedCompanies) break;
+  }
+  assert.ok(focusedCompanies, 'Tab reaches the Companies scope chip');
+  assert.equal(focusedCompanies.opacity, '1');
+  assert.ok(focusedCompanies.left >= focusedCompanies.rowLeft - 0.5 && focusedCompanies.right <= focusedCompanies.limit + 0.5, `focused Companies chip clears the overflow cap (${JSON.stringify(focusedCompanies)})`);
 });

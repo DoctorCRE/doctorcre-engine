@@ -1,6 +1,5 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { recordDestinationIcons } from "./routes.js";
-import { revealHorizontalChild } from "./ui-dom.generated.js";
 import { icon } from "./ui-primitives.generated.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
@@ -290,11 +289,25 @@ function renderChips(groups) {
     : active?.hasAttribute("data-chip-all") ? bar.querySelector("[data-chip-all]") : null;
   focused?.focus({ preventScroll: true });
   const pressed = focused?.matches('[aria-pressed="true"]') ? focused : bar.querySelector('[aria-pressed="true"]');
-  revealHorizontalChild(bar, pressed, 32);
+  revealScopeChip(bar, pressed);
   syncScopeChipClip();
 }
 
 let recentSearchesObserver = null;
+
+function scopeChipCapWidth(bar) {
+  return Number.parseFloat(bar.ownerDocument.defaultView?.getComputedStyle(bar, "::after").width) || 24;
+}
+
+function revealScopeChip(bar, chip) {
+  if (!bar || !chip || bar.scrollWidth <= bar.clientWidth) return;
+  const frame = bar.getBoundingClientRect();
+  const box = chip.getBoundingClientRect();
+  const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+  const limit = overflowEnd ? frame.right - scopeChipCapWidth(bar) : frame.right;
+  if (box.left < frame.left) bar.scrollLeft -= frame.left - box.left + 8;
+  else if (box.right > limit) bar.scrollLeft += box.right - limit + 8;
+}
 
 function syncScopeChipClip() {
   const bar = $("searchChips");
@@ -306,12 +319,11 @@ function syncScopeChipClip() {
     return;
   }
   const row = bar.getBoundingClientRect();
-  const cap = Number.parseFloat(bar.ownerDocument.defaultView?.getComputedStyle(bar, "::after").width) || 24;
-  const limit = row.right - cap;
-  for (let i = 0; i < chips.length; i++) {
-    const box = chips[i].getBoundingClientRect();
+  const limit = row.right - scopeChipCapWidth(bar);
+  for (const [i, chip] of chips.entries()) {
+    const box = chip.getBoundingClientRect();
     const clipped = i > 0 && box.width > 0 && box.right > limit + 0.5;
-    chips[i].toggleAttribute("data-chip-clipped", clipped);
+    chip.toggleAttribute("data-chip-clipped", clipped);
   }
 }
 
@@ -583,6 +595,13 @@ function wire() {
 
   globalThis.addEventListener?.("resize", syncScopeChipClip);
   $("searchChips")?.addEventListener("scroll", syncScopeChipClip, { passive: true });
+  $("searchChips")?.addEventListener("focusin", (event) => {
+    const chip = event.target.closest(".chip");
+    const bar = $("searchChips");
+    if (!chip || !bar) return;
+    revealScopeChip(bar, chip);
+    syncScopeChipClip();
+  });
   $("searchChips")?.addEventListener("click", (event) => {
     const chip = event.target.closest("[data-chip], [data-chip-all]");
     if (!chip) return;
