@@ -204,9 +204,7 @@ test("Home approves today's drafted outreach in one tap, then settles", {
   await expect(approve).toBeEnabled();
   await approve.click();
   await expect(
-    card.getByText(
-      "4 approved. Touch 1 goes out through Outlook across today’s send window; Touch 2 and 3 follow automatically.",
-    ),
+    card.getByText("4 approved. Touch 1 starts today through Outlook; Touch 2 and 3 follow automatically."),
   ).toBeVisible();
   expect(await card.getByRole("button", "Approve & send 4").count()).toBe(0);
   expect(writes).toEqual(["/outreach/daily-batch/skip", "/outreach/daily-batch/approve"]);
