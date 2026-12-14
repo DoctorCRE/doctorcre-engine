@@ -4,6 +4,7 @@
 
 /* ------------------------------------------------------ header and band */
 .leads-header-actions { display: flex; align-items: center; gap: var(--space-2); }
+#leadPaneToggle[aria-pressed="true"] { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .leads-body #appToolsSlot { flex: 1; overflow: visible; }
 .leads-body #appToolsSlot > .leads-band { flex: 1; flex-wrap: nowrap; min-inline-size: 0; }
 .leads-body #appToolsSlot > .leads-band > .v2-segmented { flex: none; }
@@ -42,6 +43,8 @@
 .leads-status { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 .leads-status > :not([hidden]) + :not([hidden])::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
 .leads-status > #showNurture { padding-inline-end: 0; }
+#refreshBoard { color: var(--fg-3); }
+#refreshBoard:hover:not(:active) { color: var(--fg-1); }
 #leadBoardError, #stageError, #leadDetailRecovery {
   margin: var(--space-2) var(--space-5);
   padding: var(--space-2) var(--space-3);
@@ -144,7 +147,7 @@
 .lead-card > .lead-source[id] { display: flex; align-items: baseline; min-inline-size: 0; }
 .lead-card > .lead-source[id] > .lead-specialty { flex: 0 9999 auto; min-inline-size: 2em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lead-card > .lead-source[id] > .lead-place { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.lead-card > .lead-source[id] > .lead-specialty + .lead-place::before { margin-inline: 2px var(--space-1); }
+.lead-card > .lead-source[id] > .lead-specialty + .lead-place::before { margin-inline: 3px; }
 :is(.lead-card, .lead-row .lead-open):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
 .lead-card.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--card-pressed); }
 :root:not([data-theme="light"]) .lead-card.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { background-color: var(--bg-overlay); }
@@ -253,6 +256,10 @@
 @keyframes lead-pane-in { from { opacity: 0.4; translate: 16px 0; } to { opacity: 1; translate: 0 0; } }
 #leadDetail.v2-pane[open]:not([data-view="page"]) { animation: lead-pane-in var(--duration-panel) var(--ease-out); }
 :is(#leadDetail, #inquiryPane).v2-pane { position: static; box-sizing: border-box; inline-size: 400px; max-inline-size: none; block-size: auto; max-block-size: none; min-block-size: 0; margin: 0; padding: 0; border: 0; border-inline-start: 1px solid var(--line-1); color: var(--fg-1); }
+@media (min-width: 1360px) {
+  /* Fits 3 whole lanes cleanly beside the docked pane so the trailing scroll rail masks lane 4 without a mid-word sliver. */
+  :is(#leadDetail, #inquiryPane).v2-pane { inline-size: 448px; }
+}
 :is(#leadDetail, #inquiryPane).v2-sheet { box-sizing: border-box; }
 #leadDetail[data-view="page"] { inline-size: 100%; border: 0; }
 .lead-surface:has(> #leadDetail[data-view="page"][open]) > .lead-main { display: none; }
