@@ -1670,22 +1670,39 @@ function transactWithExpiry<T>(
 	});
 }
 
+const rollback = new Error("Read-only view rolled back");
+
+// A read-only session sees what the partner would, but nothing it reads commits.
+async function viewOnly<T>(
+	connection: string,
+	action: (tx: DocTransaction) => Promise<T>,
+) {
+	const box: { view?: { value: T } } = {};
+	await nextTransaction(connection, "save", async (tx) => {
+		box.view = { value: await action(tx) };
+		throw rollback;
+	}).catch((error: unknown) => {
+		if (error !== rollback) throw error;
+	});
+	if (!box.view) throw new Error("Read-only view returned nothing");
+	return box.view.value;
+}
+
 function transact<T>(
 	c: Context<DocEnv>,
 	action: (tx: DocTransaction) => Promise<T>,
 ) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return reject(503, "database_unavailable");
+	const stamped = async (tx: DocTransaction) => {
+		await stampNextSave(tx, { user: c.get("partner").slug });
+		return action(tx);
+	};
+	if (c.get("partnerSession")?.readOnly)
+		return viewOnly(writer.connectionString, stamped);
 	const live = new DocNotices(c.env.LIVE_CHANNEL);
 	return live.afterCommit(
-		nextTransaction(
-			writer.connectionString,
-			"save",
-			live.watch(async (tx) => {
-				await stampNextSave(tx, { user: c.get("partner").slug });
-				return action(tx);
-			}),
-		),
+		nextTransaction(writer.connectionString, "save", live.watch(stamped)),
 	);
 }
 

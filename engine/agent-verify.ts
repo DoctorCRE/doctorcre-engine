@@ -2,14 +2,18 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import { Refusal, refuse } from "./answer.ts";
+import type { AccessEnv } from "./compare-door.ts";
 import { failureKind } from "./failure.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import { SESSION_COOKIE, withPartnerAuth } from "./partner-auth.ts";
 import { appReturn } from "./partner-google.ts";
 import { type PartnerSessionEnv, sessionConfig } from "./partner-session.ts";
+import { equalTokens, sessionRefusals } from "./session.ts";
 import type { QueryPool } from "./test-pool.ts";
 
 const job = "agent_verify";
+// Issue #3132 covers Joe's view only.
+const partner = "joe";
 const redeemPath = "/auth/agent-verify";
 const codePrefix = "agent-verify:";
 const codeShape = /^[A-Za-z0-9_-]{43}$/;
@@ -17,11 +21,16 @@ const CODE_MS = 60 * 1000;
 const SESSION_SECONDS = 30 * 60;
 const userAgent = "DoctorCRE Automated Verification (read-only)";
 const mintRequest = z.strictObject({
-	partner_slug: z.string().min(1).max(64).default("joe"),
+	partner_slug: z.string().min(1).max(64).default(partner),
 	return_to: z.string().max(2048).default("/"),
 });
 
-type MintEnv = NextSaveEnv & { Bindings: PartnerSessionEnv["Bindings"] };
+type MintEnv = NextSaveEnv &
+	AccessEnv & {
+		Bindings: PartnerSessionEnv["Bindings"] & {
+			AGENT_VERIFY_ACCESS_CLIENT_ID?: string;
+		};
+	};
 
 // Only the code's digest is stored, so a database read cannot open a session.
 const codeId = (code: string) =>
@@ -110,6 +119,11 @@ export const agentVerifyMint = new Hono<MintEnv>().post(
 	async (c) => {
 		if (c.get("stamp").job !== job)
 			return refuse(c, new Refusal(403, "unknown_job"));
+		const verifier = c.env.AGENT_VERIFY_ACCESS_CLIENT_ID?.trim();
+		if (!verifier) return c.json({ error: "agent_verify_unconfigured" }, 503);
+		const principal = c.get("accessPrincipal");
+		if (!principal || !(await equalTokens(verifier, principal)))
+			return c.json(sessionRefusals[403](), 403);
 		const input = mintRequest.safeParse(
 			await c.req.json().catch(() => undefined),
 		);
@@ -118,6 +132,8 @@ export const agentVerifyMint = new Hono<MintEnv>().post(
 			const config = sessionConfig(c.env);
 			const target = appReturn(input.data.return_to, config.appOrigin);
 			if (!target) return refuse(c, invalidField("return_to"));
+			if (input.data.partner_slug !== partner)
+				return refuse(c, invalidField("partner_slug"));
 			const minted = await withPartnerAuth(config, ({ pool }) =>
 				mintCode(
 					pool,

@@ -32,12 +32,19 @@ export function sessionConfig(env: PartnerSessionEnv["Bindings"]) {
 	return { appOrigin, connectionString, secret };
 }
 
+// These reads start or finish a social sign-in, which saves state and tokens.
+const signInSteps = [
+	/\/marketing\/accounts\/[^/]+\/connect\/?$/,
+	/\/marketing\/sign-in\/[^/]+\/callback\/?$/,
+];
+
 // A read-only session may read anything and may end itself, nothing more.
 function readOnlyAllows({ method, url }: Request) {
+	const { pathname } = new URL(url);
+	if (method === "POST") return pathname === "/auth/signout";
 	return (
-		method === "GET" ||
-		method === "HEAD" ||
-		(method === "POST" && new URL(url).pathname === "/auth/signout")
+		(method === "GET" || method === "HEAD") &&
+		!signInSteps.some((step) => step.test(pathname))
 	);
 }
 

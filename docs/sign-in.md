@@ -22,7 +22,9 @@ Consent starts on the matching App origin and uses its Google-backed partner ses
 
 ## Automated verification signs in read-only
 
-A Studio job with the `agent_verify` identity can request a one-time sign-in link for a partner's view through the jobs door. The link works once, within one minute, and opens a 30-minute read-only session on the App origin. That session reads every screen and API as the partner. It may sign itself out and can change nothing else. Reauthentication and Claude consent treat it as signed out. Settings lists it as an automated verification sign-in that the partner can revoke. [Read-only sessions](../schema/add-agent-verify-session.sql)
+The verification service token can request a one-time sign-in link to Joe's view through the jobs door. The Engine accepts only the Access client ID named in `AGENT_VERIFY_ACCESS_CLIENT_ID` and refuses every link while that setting is empty. The link works once, within one minute, and opens a 30-minute read-only session on the App origin. That session reads every screen and API as Joe. It may sign itself out and can change nothing else, including reads that would otherwise settle Doc work, keep a visit receipt or start a social sign-in. Reauthentication and Claude consent treat it as signed out. Settings lists it as an automated verification sign-in that Joe can revoke. [Read-only sessions](../schema/add-agent-verify-session.sql)
+
+An Engine version from before read-only sessions would accept their cookies as full sign-ins. Before rolling back to one, stop issuing and redeeming links, then remove every active verification session with `delete from doctorcre_auth.session where read_only`. Applying the schema before the Engine release needs no drain, because no verification session exists yet.
 
 ## Rehearsal records on staging
 

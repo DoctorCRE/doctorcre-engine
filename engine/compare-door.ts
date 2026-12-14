@@ -5,7 +5,9 @@ import { failureKind } from "./failure.ts";
 import { isOneOf } from "./request-shape.ts";
 import type { SessionEnv } from "./session.ts";
 
-type AccessEnv = {
+export type AccessEnv = {
+	// A service token's client ID, as Access signed it into the token.
+	Variables: { accessPrincipal?: string };
 	Bindings: {
 		// The Access team's issuer, such as https://example.cloudflareaccess.com.
 		ACCESS_TEAM_DOMAIN?: string;
@@ -40,8 +42,9 @@ export const accessDoor = (
 		const audience = audienceOf(c.env);
 		if (!team || URL.parse(team)?.protocol !== "https:" || !audience)
 			return c.json({ error: `${door}_unconfigured` }, 503);
+		let principal: unknown;
 		try {
-			await jwtVerify(
+			const { payload } = await jwtVerify(
 				c.req.header("Cf-Access-Jwt-Assertion") ?? "",
 				keysOf(team),
 				{
@@ -51,10 +54,13 @@ export const accessDoor = (
 					requiredClaims: ["exp"],
 				},
 			);
+			principal = payload.common_name;
 		} catch (error) {
 			console.warn(`${door} door refused a token:`, failureKind(error));
 			return c.json({ error: "unauthorized" }, 401);
 		}
+		if (typeof principal === "string" && principal)
+			c.set("accessPrincipal", principal);
 		await next();
 		// The live channel already sets no-store on the WebSocket response.
 		if (c.res.status !== 101) c.header("Cache-Control", "no-store");

@@ -1257,13 +1257,20 @@ test("partner sessions in PostgreSQL", async (t) => {
 					sub.mock.method(globalThis, "fetch", async () =>
 						Response.json({ keys: [jwk] }),
 					);
+					const verifier = "example-verifier.access";
 					const jobEnv = {
 						...env,
 						ACCESS_TEAM_DOMAIN: team,
 						JOBS_ACCESS_AUD: audience,
+						AGENT_VERIFY_ACCESS_CLIENT_ID: verifier,
 					};
-					const studio = async (job?: string) => ({
-						"Cf-Access-Jwt-Assertion": await new SignJWT({})
+					const studio = async (
+						job?: string,
+						principal: string | null = verifier,
+					) => ({
+						"Cf-Access-Jwt-Assertion": await new SignJWT(
+							principal === null ? {} : { common_name: principal },
+						)
 							.setProtectedHeader({ alg: "RS256", kid: "example" })
 							.setIssuer(team)
 							.setAudience(audience)
@@ -1271,7 +1278,11 @@ test("partner sessions in PostgreSQL", async (t) => {
 							.sign(keys.privateKey),
 						...(job && { "Engine-Job": job }),
 					});
-					const mint = async (body: object, headers?: Record<string, string>) =>
+					const mint = async (
+						body: object,
+						headers?: Record<string, string>,
+						bindings: object = jobEnv,
+					) =>
 						worker.fetch(
 							new Request(
 								"https://engine.example.test/jobs/agent-verify-session",
@@ -1281,7 +1292,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 									body: JSON.stringify(body),
 								},
 							),
-							jobEnv,
+							bindings,
 						);
 					const minted = async (body: object = {}) => {
 						const response = await mint(body);
@@ -1325,6 +1336,24 @@ test("partner sessions in PostgreSQL", async (t) => {
 					assert.partialDeepStrictEqual(await otherJob.json(), {
 						error: "unknown_job",
 					});
+					for (const principal of ["another-job.access", "", null]) {
+						const refused = await mint(
+							{},
+							await studio("agent_verify", principal),
+						);
+						check(refused, 403);
+						assert.deepEqual(await refused.json(), { error: "forbidden" });
+					}
+					for (const unset of [undefined, " "]) {
+						const refused = await mint({}, undefined, {
+							...jobEnv,
+							AGENT_VERIFY_ACCESS_CLIENT_ID: unset,
+						});
+						check(refused, 503);
+						assert.deepEqual(await refused.json(), {
+							error: "agent_verify_unconfigured",
+						});
+					}
 					for (const return_to of [
 						"//evil.example.test",
 						"https://evil.example.test/",
@@ -1337,8 +1366,9 @@ test("partner sessions in PostgreSQL", async (t) => {
 							field: "return_to",
 						});
 					}
-					for (const partner_slug of ["nobody", other.slug])
+					for (const partner_slug of ["nobody", other.slug, second.slug])
 						check(await mint({ partner_slug }), 422);
+					check(await mint({ partner_slug: first.slug }), 201);
 					check(await mint({ role: "admin" }), 400);
 					assert.equal(
 						(await publicRead("/auth/agent-verify?code=x", {})).status,
@@ -1353,11 +1383,12 @@ test("partner sessions in PostgreSQL", async (t) => {
 					}>(
 						"select id, value from doctorcre_auth.verification where starts_with(id, 'agent-verify:')",
 					);
-					assert.deepEqual(
-						stored.map(({ id }) => id),
-						[
-							`agent-verify:${createHash("sha256").update(code).digest("base64url")}`,
-						],
+					assert.ok(
+						stored.some(
+							({ id }) =>
+								id ===
+								`agent-verify:${createHash("sha256").update(code).digest("base64url")}`,
+						),
 					);
 					assert.ok(!stored.some(({ value }) => value.includes(code)));
 					check(await redeem(link, elsewhere), 404);
@@ -1399,13 +1430,14 @@ test("partner sessions in PostgreSQL", async (t) => {
 					sub.mock.timers.tick(59_999);
 					check(await redeem(onTime), 303);
 
-					const view = await openView({ partner_slug: second.slug });
-					const status = await read(statusPath, view.headers);
-					assert.partialDeepStrictEqual(await status.json(), {
-						actor: { slug: second.slug, display: second.display },
-						read_only: true,
-					});
 					const { headers, proved } = await openView();
+					assert.partialDeepStrictEqual(
+						await (await read(statusPath, headers)).json(),
+						{
+							actor: { slug: first.slug, display: first.display },
+							read_only: true,
+						},
+					);
 					check(await read(whoamiPath, headers), 200);
 					check(await read("/api/engine/doc/standing-jobs", headers), 200);
 					assert.equal(
@@ -1446,6 +1478,133 @@ test("partner sessions in PostgreSQL", async (t) => {
 						),
 						null,
 					);
+
+					const partnerRun = await browserSession();
+					const partnerProof = proofs(partnerRun.headers, partnerRun.csrfToken);
+					const tokenCalls: string[] = [];
+					const recorder = new Proxy(
+						{},
+						{
+							get: (_, name) => () => {
+								tokenCalls.push(String(name));
+								return Promise.resolve(null);
+							},
+						},
+					);
+					const socialBinding = bind({
+						...env,
+						SOCIAL_TOKENS: recorder,
+						SOCIAL_TOKEN_KEY: randomBytes(32).toString("base64url"),
+					});
+					for (const path of [
+						`/api/engine/marketing/accounts/${randomUUID()}/connect`,
+						"/api/engine/marketing/sign-in/x/callback?state=example&code=example",
+					]) {
+						const reached = await read(path, partnerRun.headers);
+						assert.notEqual(reached.status, 404, path);
+						assert.notEqual(reached.status, 403, path);
+						for (const method of ["GET", "HEAD"]) {
+							const refused = await socialBinding.fetch(
+								new Request(appOrigin + path, { method, headers }),
+							);
+							check(refused, 403);
+							if (method === "GET")
+								assert.deepEqual(await refused.json(), {
+									error: "read_only_session",
+								});
+						}
+					}
+					assert.deepEqual(tokenCalls, []);
+
+					const asked = await binding.fetch(
+						new Request(`${appOrigin}/api/engine/doc/turns`, {
+							method: "POST",
+							headers: partnerProof,
+							body: JSON.stringify({
+								idempotency_key: randomUUID(),
+								question: "Summarize the fictional record.",
+							}),
+						}),
+					);
+					check(asked, 202);
+					const { conversation_id, turn } = z
+						.object({
+							conversation_id: z.string(),
+							turn: z.object({ id: z.string() }),
+						})
+						.parse(await asked.json());
+					await db.query(
+						`begin; set local engine.job = 'old_system';
+						update doc_turn set state = 'working', claim_id = gen_random_uuid(),
+							claim_until = '-infinity', claim_state = '{"prompt_released":false}'
+						where id = '${turn.id}'; commit;`,
+					);
+					const turnRow = async () =>
+						(
+							await db.query(
+								"select state, claim_id is not null as claimed from doc_turn where id = $1",
+								[turn.id],
+							)
+						).rows;
+					const chat = `/api/engine/doc/conversations/${conversation_id}`;
+					for (const path of ["/api/engine/doc/conversations", chat])
+						check(await read(path, headers), 200);
+					assert.deepEqual(await turnRow(), [
+						{ state: "working", claimed: true },
+					]);
+					check(await read(chat, partnerRun.headers), 200);
+					assert.deepEqual(await turnRow(), [
+						{ state: "queued", claimed: false },
+					]);
+
+					const prospect = await binding.fetch(
+						new Request(`${appOrigin}/api/engine/prospects`, {
+							method: "POST",
+							headers: partnerProof,
+							body: JSON.stringify({
+								idempotency_key: randomUUID(),
+								name: "Example Visit Prospect",
+								kind: "company",
+								how_found: "referral",
+							}),
+						}),
+					);
+					check(prospect, 201);
+					const { party_id } = z
+						.object({ party_id: z.string() })
+						.parse(await prospect.json());
+					const visits = `/api/engine/records/lead/${party_id}/visits`;
+					const reader = `${role}_reader`;
+					await db.query(`create role ${reader} login in role engine_reader`);
+					sub.after(() => db.query(`drop role ${reader}`));
+					const readerUrl = new URL(connectionString);
+					readerUrl.username = reader;
+					const visitBinding = bind({
+						...env,
+						DATABASE: { connectionString: readerUrl.href },
+					});
+					const receipts = async () =>
+						(
+							await db.query(
+								"select count(*)::int as count from record_visit_snapshot where user_id = $1",
+								[first.appUserId],
+							)
+						).rows;
+					const before = await receipts();
+					const glimpse = await visitBinding.fetch(request(visits, headers));
+					check(glimpse, 200);
+					const seen = await glimpse.json();
+					assert.partialDeepStrictEqual(seen, {
+						record_kind: "lead",
+						record_id: party_id,
+					});
+					z.object({ snapshot_receipt: z.string().min(43) }).parse(seen);
+					assert.deepEqual(await receipts(), before);
+					check(
+						await visitBinding.fetch(request(visits, partnerRun.headers)),
+						200,
+					);
+					assert.notDeepEqual(await receipts(), before);
 					const reauth = await bind({
 						...env,
 						PARTNER_GOOGLE_CLIENT_ID: "fixture-client",
@@ -1484,7 +1643,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 							204,
 						);
 					check(await read(statusPath, headers), 401);
-					check(await read(statusPath, view.headers), 200);
+					check(await read(statusPath, owner.headers), 200);
 
 					const signedOut = await openView();
 					check(await signOut(signedOut.proved), 303);
