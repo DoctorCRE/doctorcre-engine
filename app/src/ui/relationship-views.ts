@@ -105,13 +105,26 @@ function railArrow(el: Dom["el"], glyph: string, text: string) {
   return [el("span", { "aria-hidden": "true" }, glyph), el("span", { class: "sr-only" }, ` ${text} `)];
 }
 
+const PATH_KIND_LABELS: Record<string, string> = {
+  vendor: "Vendor",
+  client: "Client",
+  lead: "Lead",
+  contact: "Contact",
+  deal: "Deal",
+};
+
 // Each arrow is one hop out from the focused record, so the arrows count the same hops as the tag.
 function renderPath(dom: Dom, path: WarmPath, active: boolean) {
   const { el, svg } = dom;
   const button = (node: LensNode) =>
     el(
       "button",
-      { class: "rel-path-node", type: "button", "data-node": node.id },
+      {
+        class: "rel-path-node",
+        type: "button",
+        "data-node": node.id,
+        "aria-label": `${node.name}, ${PATH_KIND_LABELS[node.kind] ?? node.kind}`,
+      },
       nodeGlyph(node.kind, svg),
       el("span", null, node.name),
     );
@@ -260,6 +273,7 @@ function renderSeat(
   badges: string[],
   ties: Camp["headTies"],
   head: boolean,
+  note?: string,
 ) {
   const { el } = dom;
   return el(
@@ -270,11 +284,14 @@ function renderSeat(
       node,
       nodeMeta,
       head ? "rel-node rel-card rel-card--head" : "rel-node rel-card",
-      el(
-        "span",
-        { class: "rel-card-badges" },
-        badges.map((badge) => el("span", { class: "v2-tag" }, badge)),
-      ),
+      badges.length
+        ? el(
+            "span",
+            { class: "rel-card-badges" },
+            badges.map((badge) => el("span", { class: "v2-tag" }, badge)),
+          )
+        : null,
+      note ? el("span", { class: "rel-card-note" }, note) : null,
     ),
     ties.length
       ? el(
@@ -328,8 +345,7 @@ export function renderTeams(
       referrer ? chip(referrer) : null,
       referrer && client ? arrow("referred") : null,
       client ? chip(client) : null,
-      deal.owner && (referrer || client) ? arrow("deal owned by") : null,
-      deal.owner ? el("li", null, ownerName(deal.owner)) : null,
+      deal.owner ? el("li", { class: "rel-provenance-owner" }, `Owner ${ownerName(deal.owner)}`) : null,
       deal.summary ? el("li", { class: "rel-provenance-phase" }, deal.summary) : null,
     ),
     el(
@@ -349,8 +365,8 @@ export function renderTeams(
           el(
             "ul",
             { role: "list" },
-            head && headBadge ? renderSeat(dom, head, nodeMeta, [headBadge], headTies, true) : null,
-            seats.map(({ node, badges, ties }) => renderSeat(dom, node, nodeMeta, badges, ties, false)),
+            head ? renderSeat(dom, head, nodeMeta, headBadge ? [headBadge] : [], headTies, true) : null,
+            seats.map(({ node, badges, note, ties }) => renderSeat(dom, node, nodeMeta, badges, ties, false, note)),
           ),
         );
       }),
@@ -406,6 +422,8 @@ export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
         const id = wire.node.dataset.node;
         const active = id === previous;
         const directed = wire.node.dataset.directed === "true";
+        const end = inbound ? anchor : wire.point;
+        const marker = directed ? end : { x: end.x - 2.5, y: end.y };
         return [
           svg("path", {
             d: wirePath(anchor, wire.point),
@@ -415,8 +433,9 @@ export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
             "data-edge-to": inbound ? centreId : id,
           }),
           svg("path", {
-            d: edgeEnd(inbound ? anchor : wire.point, directed),
+            d: edgeEnd(marker, directed),
             class: active ? "rel-edge-end is-active" : "rel-edge-end",
+            "data-edge": wire.node.dataset.wire ?? "connection",
             "data-edge-end": directed ? "arrow" : "dot",
           }),
         ];
@@ -493,5 +512,12 @@ export function playPivot(grid: HTMLElement, before: DOMRect) {
   );
   for (const side of grid.querySelectorAll(".rel-lens-side"))
     side.animate?.([{ opacity: 0.4 }, { opacity: 1 }], timing);
-  grid.querySelector(".rel-lens-wires")?.animate?.([{ opacity: 0 }, { opacity: 1 }], timing);
+  grid.querySelector(".rel-lens-wires")?.animate?.(
+    [
+      { opacity: 0, offset: 0 },
+      { opacity: 0, offset: 0.64 },
+      { opacity: 1, offset: 1 },
+    ],
+    timing,
+  );
 }

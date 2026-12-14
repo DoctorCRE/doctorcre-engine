@@ -45,7 +45,7 @@ export type Camp = {
   head: LensNode | null;
   headBadge: string | null;
   headTies: Tie[];
-  seats: { node: LensNode; badges: string[]; ties: Tie[] }[];
+  seats: { node: LensNode; badges: string[]; note?: string; ties: Tie[] }[];
 };
 type Team = {
   deal: LensNode;
@@ -336,6 +336,13 @@ function assignCamps(
   return people;
 }
 
+function seatAnnotation(edge: LensEdge | undefined): { badge?: string; note?: string } {
+  if (!edge) return {};
+  const summary = edge.summary?.trim();
+  if (summary && (summary.length > 28 || /[.!?]$/.test(summary))) return { note: summary };
+  return { badge: summary || EDGE_LABELS[edge.kind] || edge.kind };
+}
+
 export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: string) => string): Camp[] {
   const { client, deal, referrer } = team;
   const referrerCamp: Camp = {
@@ -373,12 +380,13 @@ export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: st
   for (const node of team.members) {
     const camp = people.get(node.id);
     if (!camp) continue;
-    const badges = [];
-    if (camp.key === "referrer") badges.push(referrerCamp.title);
-    if (camp.key === "client") badges.push(clientCamp.title);
-    const edge = roles.get(node.id);
-    if (edge) badges.push(edge.summary?.trim() || EDGE_LABELS[edge.kind] || edge.kind);
-    camp.seats.push({ node, badges, ties: ties(node.id) });
+    const { badge, note } = seatAnnotation(roles.get(node.id));
+    const badges = [camp.key === "referrer" ? referrerCamp.title : "", badge ?? ""].filter(Boolean);
+    camp.seats.push({ node, badges, ...(note ? { note } : {}), ties: ties(node.id) });
+  }
+  if (referrerCamp.head && !referrerCamp.seats.length) {
+    referrerCamp.title = "Referrer";
+    referrerCamp.headBadge = null;
   }
   return [referrerCamp, ownerCamp, clientCamp].filter(({ head, seats }) => head || seats.length);
 }
