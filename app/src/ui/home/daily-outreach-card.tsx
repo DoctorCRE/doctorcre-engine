@@ -13,6 +13,20 @@ const OUTREACH_QUERY_KEY = ["home-daily-outreach"] as const;
 const defaultClient = createLeadClient();
 
 type PrepareStore = Pick<Storage, "getItem" | "setItem">;
+type Approval = { date: string; count: number; firstAt: string | null };
+
+const centralDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" });
+const sendDay = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+
+function sendWindow({ date, firstAt }: Approval) {
+  if (!firstAt || centralDate.format(new Date(firstAt)) === date) return "across today’s send window";
+  return `in the next send window, ${sendDay.format(new Date(firstAt))}`;
+}
 
 // Home asks the Engine to draft at most once a session per day; a read-only session cannot draft and shows nothing.
 async function todaysOutreach(client: LeadClient, store: PrepareStore, signal: AbortSignal) {
@@ -73,16 +87,17 @@ export function DailyOutreachCard({
     queryFn: ({ signal }) => todaysOutreach(client, store ?? sessionStorage, signal),
     enabled,
   });
-  const [approved, setApproved] = useState<number | null>(null);
+  const [approved, setApproved] = useState<Approval | null>(null);
   const { busy, error, run } = useLeadMutation();
   const batch = read.data;
 
-  if (approved !== null)
+  // A confirmation belongs to its day; the next day's read shows that day's batch.
+  if (approved && approved.date === batch?.date)
     return (
       <section className="home-snapshot home-outreach" aria-label="Today’s outreach">
         <h2 className="home-outreach-title">Today’s outreach</h2>
         <p className="home-read-message" role="status">
-          {approved} approved. Touch 1 goes out through Outlook across today’s send window; Touch 2 and 3 follow
+          {approved.count} approved. Touch 1 goes out through Outlook {sendWindow(approved)}; Touch 2 and 3 follow
           automatically.
         </p>
         <a className="v2-btn v2-btn--quiet home-outreach-link" href="/leads?tab=campaigns">
@@ -91,6 +106,7 @@ export function DailyOutreachCard({
       </section>
     );
   if (batch?.state !== "ready" || !batch.preview_fingerprint || !batch.drafts.length) return null;
+  const { date } = batch;
   const fingerprint = batch.preview_fingerprint;
   const count = batch.drafts.length;
 
@@ -100,7 +116,11 @@ export function DailyOutreachCard({
     void run(async () => {
       try {
         const result = await client.approveDailyOutreach(fingerprint);
-        setApproved("replayed" in result ? count : result.approved);
+        setApproved(
+          "replayed" in result
+            ? { date, count, firstAt: null }
+            : { date, count: result.approved, firstAt: result.first_scheduled_at },
+        );
       } catch (cause) {
         void read.refetch();
         throw cause;

@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import {
 	LEAD_CAMPAIGN_ROSTERS_VERSION,
 	type LeadCampaignRosters,
@@ -9,7 +10,13 @@ import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { sequences } from "./campaigns.ts";
 import { partnerFirstName } from "./hub.ts";
 
-const ROSTER_LIMIT = 200;
+const ROSTER_PAGE = 200;
+
+export const rosterPageQuery = z.strictObject({
+	sequence_id: z.uuid().optional(),
+	offset: z.coerce.number().pipe(z.int().min(0)).default(0),
+});
+type RosterPage = z.infer<typeof rosterPageQuery>;
 
 type RosterStatus = (typeof ROSTER_STATUSES)[number];
 type Person = LeadCampaignRosters["sequences"][number]["people"][number];
@@ -60,23 +67,26 @@ const touch = (step: number | null, at: string | null) =>
 		? { step_order: step, at: radarTimestamp(at) }
 		: null;
 
+/** Every campaign's counts and one page of its people; a sequence_id narrows to that campaign's next page. */
 export async function campaignRosters(
 	tx: Transaction<DB>,
+	{ sequence_id, offset }: RosterPage = { offset: 0 },
 ): Promise<LeadCampaignRosters> {
+	const one = sequence_id ? sql`and e.sequence_id = ${sequence_id}` : sql``;
 	const [all, counts, people] = await Promise.all([
 		sequences(tx),
 		sql<CountRow>`
 			select sequence_id, status, case when status = 'active' then coalesce(last_step, next_step) end as touch,
 				count(*)::int as count
-			from (${roster}) r group by 1, 2, 3 limit 1000
+			from (${roster} ${one}) r group by 1, 2, 3 limit 1000
 		`.execute(tx),
 		sql<PersonRow>`
 			select * from (
 				select r.*, row_number() over (partition by sequence_id order by
 					array_position(array['active', 'paused', 'replied', 'completed', 'stopped'], status),
 					coalesce(next_at, last_at, approved_at) desc, enrollment_id) as place
-				from (${roster}) r
-			) ranked where place <= ${ROSTER_LIMIT}
+				from (${roster} ${one}) r
+			) ranked where place > ${offset} and place <= ${offset + ROSTER_PAGE}
 			order by sequence_id, place limit 5000
 		`.execute(tx),
 	]);
@@ -85,7 +95,9 @@ export async function campaignRosters(
 	return {
 		schema_version: LEAD_CAMPAIGN_ROSTERS_VERSION,
 		sequences: all
-			.filter(({ id, active }) => active || peopleBy.has(id))
+			.filter(({ id, active }) =>
+				sequence_id ? id === sequence_id : active || countsBy.has(id),
+			)
 			.map(({ id, name, steps }) => {
 				const tally = countsBy.get(id) ?? [];
 				const total = (status: RosterStatus) =>
@@ -95,6 +107,7 @@ export async function campaignRosters(
 				return {
 					sequence_id: id,
 					name,
+					enrolled: tally.reduce((sum, row) => sum + row.count, 0),
 					counts: {
 						active: total("active"),
 						replied: total("replied"),

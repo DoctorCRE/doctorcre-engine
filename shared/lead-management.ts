@@ -416,6 +416,7 @@ export const leadCampaignRostersSchema = z.strictObject({
 		z.strictObject({
 			sequence_id: id,
 			name: text,
+			enrolled: count,
 			counts: z.strictObject({
 				active: count,
 				replied: count,

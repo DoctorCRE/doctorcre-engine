@@ -382,6 +382,7 @@ export type LeadCampaignRosters = {
 	sequences: {
 		sequence_id: string;
 		name: string;
+		enrolled: number;
 		counts: {
 			active: number;
 			replied: number;

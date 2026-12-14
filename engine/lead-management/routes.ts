@@ -59,7 +59,7 @@ import {
 	radarSources,
 } from "./ingest.ts";
 import { leadProfile } from "./profile.ts";
-import { campaignRosters } from "./rosters.ts";
+import { campaignRosters, rosterPageQuery } from "./rosters.ts";
 import {
 	campaignScorecard,
 	campaignScorecardWithAttribution,
@@ -404,9 +404,11 @@ leadManagement.post(
 leadManagement.get("/lead-management/outreach/queue", (c) =>
 	read(c, outreachQueue),
 );
-leadManagement.get("/lead-management/campaigns/rosters", (c) =>
-	read(c, campaignRosters),
-);
+leadManagement.get("/lead-management/campaigns/rosters", async (c) => {
+	const page = rosterPageQuery.safeParse(c.req.query());
+	if (!page.success) return c.json({ error: "invalid_query" }, 400);
+	return read(c, (tx) => campaignRosters(tx, page.data));
+});
 // The read never drafts, so a read-only session can open Home; drafting is its own write.
 leadManagement.get("/lead-management/outreach/daily-batch", (c) =>
 	read(c, (tx, owner) => readDailyOutreach(tx, owner)),

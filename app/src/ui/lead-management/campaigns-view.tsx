@@ -653,8 +653,19 @@ function rosterStage({ status, last_sent, next_send, stopped_at }: RosterPerson)
   }
 }
 
-function CampaignRoster({ roster, mode }: { roster: Roster; mode: string }) {
-  const { counts, people } = roster;
+function CampaignRoster({ client, roster, mode }: { client: LeadClient; roster: Roster; mode: string }) {
+  const { counts, enrolled } = roster;
+  // Later pages belong to the roster read they extend; a refreshed roster starts over.
+  const [later, setLater] = useState<{ from: Roster; people: RosterPerson[] }>();
+  const { busy, error, run } = useLeadMutation();
+  const shown = later?.from === roster ? later.people : [];
+  const people = [...roster.people, ...shown];
+  const remaining = enrolled - people.length;
+  const showMore = () =>
+    void run(async () => {
+      const page = await client.rosterPage(roster.sequence_id, people.length);
+      setLater({ from: roster, people: [...shown, ...(page.sequences[0]?.people ?? [])] });
+    });
   const metrics: [string, number][] = [
     ["Active", counts.active],
     ...counts.touches.map(({ step_order, count }): [string, number] => [`Touch ${step_order}`, count]),
@@ -675,7 +686,7 @@ function CampaignRoster({ roster, mode }: { roster: Roster; mode: string }) {
       </dl>
       {people.length ? (
         <details>
-          <summary>Enrolled people ({people.length})</summary>
+          <summary>Enrolled people ({enrolled})</summary>
           <ul className="lead-management-list">
             {people.map((person) => (
               <li key={person.enrollment_id}>
@@ -688,6 +699,12 @@ function CampaignRoster({ roster, mode }: { roster: Roster; mode: string }) {
               </li>
             ))}
           </ul>
+          {error && <p role="alert">{error}</p>}
+          {remaining > 0 && (
+            <button type="button" className="v2-btn v2-btn--quiet" disabled={busy} onClick={showMore}>
+              Show {remaining} more
+            </button>
+          )}
         </details>
       ) : (
         <p className="lead-management-muted">No one enrolled yet.</p>
@@ -763,7 +780,7 @@ export function CampaignsView({
         {rosters.state.kind === "ready" && (
           <div className="lead-management-grid">
             {rosters.state.data.sequences.map((roster) => (
-              <CampaignRoster key={roster.sequence_id} roster={roster} mode={mode} />
+              <CampaignRoster key={roster.sequence_id} client={client} roster={roster} mode={mode} />
             ))}
           </div>
         )}

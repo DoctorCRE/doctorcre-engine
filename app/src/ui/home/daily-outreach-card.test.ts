@@ -126,6 +126,9 @@ async function mount(answer: (call: Call) => Reply, seed: Record<string, string>
       assert.ok(target, `${selector} is shown`);
       await flush(() => target.click());
     },
+    async refresh() {
+      await flush(() => queries.refetchQueries({ queryKey: ["home-daily-outreach"] }));
+    },
     async unmount() {
       await flush(() => root.unmount());
       queries.clear();
@@ -147,7 +150,13 @@ test("Home shows today's drafts with previews, skips one, then approves the rest
       assert.deepEqual(body, { preview_fingerprint: "b".repeat(64) });
       return {
         status: 200,
-        body: { batch_id: draft(9, "").enrollment_id, approved: 1, sends_queued: 3, excluded: [] },
+        body: {
+          batch_id: draft(9, "").enrollment_id,
+          approved: 1,
+          sends_queued: 3,
+          first_scheduled_at: "2026-12-15T14:05:00Z",
+          excluded: [],
+        },
       };
     }
     throw new Error(`unexpected ${method} ${path}`);
@@ -235,4 +244,34 @@ test("Home shows nothing for a settled, paused or unavailable batch and keeps a 
   );
   assert.equal(changed.all(".home-outreach-approve").length, 1);
   await changed.unmount();
+});
+
+test("a late approval names the next send window and a new day's batch replaces yesterday's confirmation", async () => {
+  let current = batch();
+  const home = await mount(({ method, path }) => {
+    if (method === "GET") return { status: 200, body: current };
+    if (path === `${api}/approve`)
+      return {
+        status: 200,
+        // 5:00 PM Central approval; the first send is Wednesday morning.
+        body: {
+          batch_id: draft(9, "").enrollment_id,
+          approved: 2,
+          sends_queued: 6,
+          first_scheduled_at: "2026-12-16T13:50:00Z",
+          excluded: [],
+        },
+      };
+    throw new Error(`unexpected ${method} ${path}`);
+  });
+  await home.click(".home-outreach-approve");
+  assert.match(home.text(), /2 approved\. Touch 1 goes out through Outlook in the next send window, Wed, Dec 16;/);
+  assert.doesNotMatch(home.text(), /today’s send window/);
+
+  current = batch({ date: "2026-12-16", drafts: [draft(3, "Casey Example")], preview_fingerprint: "c".repeat(64) });
+  await home.refresh();
+  assert.match(home.text(), /Today’s outreach \(1 ready\)/);
+  assert.match(home.text(), /Casey Example/);
+  assert.doesNotMatch(home.text(), /approved\./);
+  await home.unmount();
 });

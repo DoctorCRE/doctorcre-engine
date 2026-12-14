@@ -362,6 +362,7 @@ const campaignRosters: z.ZodType<LeadCampaignRosters> = z.strictObject({
     z.strictObject({
       sequence_id: id,
       name: text,
+      enrolled: count,
       counts: z.strictObject({
         active: count,
         replied: count,
@@ -385,7 +386,7 @@ const campaignRosters: z.ZodType<LeadCampaignRosters> = z.strictObject({
   ),
 });
 const dailyApproval = z.union([
-  z.object({ approved: count, sends_queued: count }),
+  z.object({ approved: count, sends_queued: count, first_scheduled_at: timestamp.nullable() }),
   z.object({ replayed: z.literal(true) }),
 ]);
 
@@ -537,6 +538,10 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     outreachControl: (signal: AbortSignal) => read("/outreach/control", outreachControl, signal),
     outreachQueue: (signal: AbortSignal) => read("/outreach/queue", outreachQueue, signal),
     rosters: (signal: AbortSignal) => read("/campaigns/rosters", campaignRosters, signal),
+    async rosterPage(sequenceId: string, offset: number) {
+      const query = new URLSearchParams({ sequence_id: sequenceId, offset: String(offset) });
+      return campaignRosters.parse(await (await send(`/campaigns/rosters?${query}`, {})).json());
+    },
     dailyOutreach: (signal: AbortSignal) => read("/outreach/daily-batch", dailyOutreach, signal),
     async prepareDailyOutreach() {
       return dailyOutreach.parse(await (await post("/outreach/daily-batch/prepare", {})).json());

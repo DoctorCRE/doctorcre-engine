@@ -919,6 +919,7 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
       {
         sequence_id: sequenceId,
         name: "Example sequence",
+        enrolled: 5,
         counts: {
           active: 1,
           replied: 1,
@@ -941,8 +942,15 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
       },
     ],
   };
+  const page = (offset: number) => `/campaigns/rosters?sequence_id=${sequenceId}&offset=${offset}`;
+  const later = new Map([
+    [page(3), person(4, "Devon Example", { status: "completed" })],
+    [page(4), person(5, "Emery Example", { status: "completed" })],
+  ]);
   const view = await hub(t, "mode=live&tab=campaigns", (path) => {
     if (path === "/campaigns/rosters") return rosters;
+    const next = later.get(path);
+    if (next) return { ...rosters, sequences: rosters.sequences.map((sequence) => ({ ...sequence, people: [next] })) };
     if (path === "/outreach/control")
       return {
         control: {
@@ -964,7 +972,16 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
     Array.from(roster.querySelectorAll(".lead-management-metrics div"), (metric) => metric.textContent),
     ["Active1", "Touch 11", "Touch 20", "Touch 30", "Replied1", "Completed0", "Stopped1"],
   );
-  assert.equal(roster.querySelector("summary")?.textContent, "Enrolled people (3)");
+  assert.equal(roster.querySelector("summary")?.textContent, "Enrolled people (5)");
+  const showMore = async (label: string) => {
+    const more = roster.querySelector("details button");
+    assert.equal(more?.textContent, label);
+    await act(async () => {
+      more?.dispatchEvent(new view.window.MouseEvent("click", { bubbles: true }));
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+  };
   assert.deepEqual(
     Array.from(roster.querySelectorAll("li"), (row) => [
       row.querySelector("a")?.getAttribute("href"),
@@ -979,6 +996,13 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
       ["/leads/00000000-0000-4000-8000-000000000603?mode=live", "Stopped · Dec 16 · Joe"],
     ],
   );
+  await showMore("Show 2 more");
+  await showMore("Show 1 more");
+  assert.deepEqual(
+    Array.from(roster.querySelectorAll("li a"), (link) => link.textContent),
+    ["Avery Example", "Blair Example", "Casey Example", "Devon Example", "Emery Example"],
+  );
+  assert.equal(roster.querySelector("details button"), null);
   const headings = Array.from(view.document.querySelectorAll("h3, summary"), (node) => node.textContent);
   assert.ok(headings.indexOf("Who is in each campaign") < headings.indexOf("Enroll a batch by hand"));
   const manual = view.document.querySelector<HTMLDetailsElement>("details.lead-management-manual");

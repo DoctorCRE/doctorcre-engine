@@ -176,7 +176,8 @@ test("Home approves today's drafted outreach in one tap, then settles", {
       today = { ...today, drafts: today.drafts.slice(1), preview_fingerprint: "b".repeat(64) };
       return route.fulfill({ json: today });
     }
-    if (path.endsWith("/approve")) return route.fulfill({ json: { approved: 4, sends_queued: 12 } });
+    if (path.endsWith("/approve"))
+      return route.fulfill({ json: { approved: 4, sends_queued: 12, first_scheduled_at: "2026-12-11T15:00:00Z" } });
     return route.abort();
   });
 
@@ -222,6 +223,7 @@ const rosters: LeadCampaignRosters = {
     {
       sequence_id: rosterSequenceId,
       name: "Dental and Optometry Associates",
+      enrolled: 2,
       counts: {
         active: 1,
         replied: 1,

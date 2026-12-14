@@ -12,6 +12,7 @@ import type { DB } from "../next-database.d.ts";
 import { trimmed } from "../prospect-eligibility.ts";
 import {
 	approveCampaign,
+	candidateBlock,
 	eligibility,
 	hashedUuid,
 	loadProspects,
@@ -37,8 +38,12 @@ const DAY = 24 * 60 * 60_000;
 const SKIPPED = "daily_skipped";
 // Drafts of earlier days give their prospects back before a new day draws.
 const EARLIER_DAYS = 7;
-// Room for prospects the safety checks set aside before the cap fills.
+// Room for prospects a block or enrollment landing before the locked recheck sets aside.
 const SHORTLIST_FACTOR = 3;
+// Relocating owners have no campaign of their own; the second-location one speaks to them.
+const BORROWED_PLAYS: Readonly<
+	Partial<Record<string, readonly LeadPlayCategory[]>>
+> = { "practice-owner-expansion": ["relocating"] };
 
 const centralDay = new Intl.DateTimeFormat("en-CA", {
 	timeZone: CENTRAL,
@@ -84,8 +89,13 @@ type PoolRow = {
 	vertical: LeadVertical;
 };
 
+const plays = (sequence: Sequence) => [
+	sequence.play_category,
+	...(BORROWED_PLAYS[sequence.slug] ?? []),
+];
+
 function fit(sequence: Sequence, row: PoolRow) {
-	if (sequence.play_category !== row.play_category) return null;
+	if (!plays(sequence).includes(row.play_category)) return null;
 	if (sequence.vertical) return sequence.vertical === row.vertical ? 2 : null;
 	const audience = SEQUENCE_AUDIENCES[sequence.slug];
 	if (!audience) return 0;
@@ -122,24 +132,28 @@ export function balancedPicks<Row extends PoolRow>(
 
 async function rankedPool(
 	tx: Transaction<DB>,
-	plays: readonly string[],
+	playCategories: readonly string[],
 	statuses: readonly EmailCheckStatus[],
 	perGroup: number,
 ) {
 	const address = trimmed(sourceEmail);
+	// Blocked and duplicate addresses leave before ranking, so they never fill a group's places.
 	const { rows } = await sql<PoolRow>`
 		select id, play_category, vertical from (
 			select *, row_number() over (partition by play_category, vertical order by score desc, id) as place
-			from (select c.id, c.play_category, c.vertical, ${likelihood} as score
+			from (select distinct on (address) * from (select c.id, c.play_category, c.vertical,
+				${address} as address, ${likelihood} as score
 			from candidate c
 			join lateral (select status from candidate_email_check where email = ${address} limit 1) ch on true
 			${signals}
 			where c.status = 'unreviewed' and c.action_channel = 'email'
-				and c.play_category = any(${plays}::text[]) and ch.status = any(${statuses}::text[])
+				and c.play_category = any(${playCategories}::text[]) and ch.status = any(${statuses}::text[])
 				and c.id not in (select candidate_id from lead_sequence_enrollment
 					where candidate_id is not null and stop_reason is distinct from 'draft_superseded')
 				and ${address} not in (select recipient_email from lead_sequence_enrollment
-					where stop_reason is distinct from 'draft_superseded')) pool
+					where stop_reason is distinct from 'draft_superseded')
+				and ${candidateBlock} is null) cleared
+			order by address, score desc, id) pool
 		) ranked
 		where place <= ${perGroup}
 		order by score desc, id limit 500
@@ -260,6 +274,18 @@ export async function readDailyOutreach(
 	};
 }
 
+// Sends already on today's calendar use the same daily cap the new batch draws on.
+async function bookedToday(tx: Transaction<DB>, owner: string, at: Date) {
+	const now = sql`${at.toISOString()}::timestamptz`;
+	const { rows } = await sql<{ booked: number }>`
+		select count(*)::int as booked from lead_outreach_send
+		where owner_user_id = ${owner} and status in ('queued', 'dispatched', 'sent', 'bounced')
+			and coalesce(sent_at, scheduled_for) >= date_trunc('day', ${now}, ${CENTRAL})
+			and coalesce(sent_at, scheduled_for) < (((${now} at time zone ${CENTRAL})::date + 1)::timestamp at time zone ${CENTRAL})
+	`.execute(tx);
+	return rows[0]?.booked ?? 0;
+}
+
 async function draftPicks(
 	tx: Transaction<DB>,
 	owner: string,
@@ -273,7 +299,7 @@ async function draftPicks(
 	const shortlist = balancedPicks(
 		await rankedPool(
 			tx,
-			[...new Set(available.map(({ play_category }) => play_category))],
+			[...new Set(available.flatMap(plays))],
 			allowMxOnly ? ["verified", "mx_ok"] : ["verified"],
 			cap * SHORTLIST_FACTOR,
 		),
@@ -341,13 +367,9 @@ export async function prepareDailyOutreach(
 			},
 			["draft_batch"],
 		);
-		await draftPicks(
-			tx,
-			owner,
-			batch,
-			control.daily_cap,
-			control.allow_mx_only,
-		);
+		const slots = control.daily_cap - (await bookedToday(tx, owner, at));
+		if (slots > 0)
+			await draftPicks(tx, owner, batch, slots, control.allow_mx_only);
 	}
 	return readDailyOutreach(tx, owner, at, true);
 }

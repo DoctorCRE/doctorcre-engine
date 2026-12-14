@@ -561,7 +561,7 @@ const recipientBlock = (
 		email,
 	});
 
-const candidateBlock = recipientBlock(
+export const candidateBlock = recipientBlock(
 	sql.ref("c.promoted_party_id"),
 	candidateAddress,
 );
@@ -946,6 +946,9 @@ async function setOutreachSendStatus(
 	return rows.map(({ id }) => id);
 }
 
+const firstScheduled = (sends: readonly { scheduled_for: string }[]) =>
+	sends.map(({ scheduled_for }) => scheduled_for).sort()[0] ?? null;
+
 // A daily batch spans sequences and is approved against its preview fingerprint alone.
 export async function approveCampaign(
 	tx: Transaction<DB>,
@@ -985,6 +988,8 @@ export async function approveCampaign(
 	);
 	const { rows } = await loadBatch();
 	const draft = rows.filter((row) => row.enrollment_status === "draft_batch");
+	const now = new Date();
+	const at = sql`${now.toISOString()}::timestamptz`;
 	if (!draft.length) {
 		if (rows.every((row) => row.stop_reason === "draft_superseded"))
 			throw new LeadManagementError(409, "batch_superseded");
@@ -1004,8 +1009,8 @@ export async function approveCampaign(
 		sql<{ at: string }>`
 			select coalesce(sent_at, scheduled_for) as at from lead_outreach_send
 			where owner_user_id = ${owner} and status in ('queued', 'dispatched', 'sent', 'bounced')
-				and scheduled_for >= date_trunc('day', now(), 'America/Chicago') - interval '1 day'
-				and coalesce(sent_at, scheduled_for) >= date_trunc('day', now(), 'America/Chicago')
+				and scheduled_for >= date_trunc('day', ${at}, ${CENTRAL}) - interval '1 day'
+				and coalesce(sent_at, scheduled_for) >= date_trunc('day', ${at}, ${CENTRAL})
 			limit 5000
 		`.execute(tx),
 	]);
@@ -1065,7 +1070,7 @@ export async function approveCampaign(
 			allowedIds.has(enrollment_id),
 		),
 		dailyCap: control.daily_cap,
-		startAt: new Date(),
+		startAt: now,
 		occupied: occupied.rows.map(({ at }) => radarTimestamp(at)),
 	}).map((send) => ({
 		...send,
@@ -1103,6 +1108,7 @@ export async function approveCampaign(
 		batch_id: input.batch_id,
 		approved: activated.length,
 		sends_queued: queued.length,
+		first_scheduled_at: firstScheduled(queued),
 		excluded,
 	};
 }
