@@ -490,6 +490,40 @@ test("Closing anniversaries reads at AA contrast with a clear focus ring in all 
       const found = await contrast(browser);
       expect(found.failures, `${report}: ${JSON.stringify(found)}`).toEqual([]);
       expect(found.texts, report).toBeGreaterThan(fill === "full" ? 80 : 1);
+      if (fill === "full") {
+        // Sustained press on both a Today pill row and a later muted-countdown row must hold AA contrast.
+        for (const rowIndex of [0, 8]) {
+          const point = await browser.evaluate(
+            ({ selector, index }) => {
+              const row = document.querySelectorAll<HTMLTableRowElement>(`${selector} tbody tr`)[index];
+              const cell = row?.cells[2];
+              if (!row || !cell) return null;
+              row.scrollIntoView({ block: "center", behavior: "instant" });
+              const box = cell.getBoundingClientRect();
+              return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+            },
+            { selector: panel, index: rowIndex },
+          );
+          if (!point) throw Error(`Missing anniversary row ${rowIndex} in ${report}`);
+          await browser.mouse.move(point.x, point.y);
+          await browser.mouse.down();
+          try {
+            await settled(browser);
+            const active = await browser.evaluate(
+              ({ selector, index }) =>
+                document.querySelectorAll(`${selector} tbody tr`)[index]?.matches(":active") ?? false,
+              { selector: panel, index: rowIndex },
+            );
+            expect(active, `${report} row ${rowIndex} active`).toBe(true);
+            const pressed = await contrast(browser);
+            expect(pressed.failures, `${report} pressed row ${rowIndex}: ${JSON.stringify(pressed)}`).toEqual([]);
+          } finally {
+            await browser.mouse.move(0, 0);
+            await browser.mouse.up();
+            await settled(browser);
+          }
+        }
+      }
       if (fill === "error") expect(found.controls, report).toEqual(["Retry closing anniversaries"]);
       const ring = await focusRing(browser, fill === "full" ? `${panel} a` : `${panel} button`);
       expect(ring, report).not.toBeNull();

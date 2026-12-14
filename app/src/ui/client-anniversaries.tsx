@@ -444,7 +444,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                       </th>
                       <th scope="col">Deal</th>
                       <th scope="col">Anniversary</th>
-                      <th scope="col">How far off</th>
+                      <th scope="col">When</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -473,7 +473,12 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                             {r.years} {r.years === 1 ? "year" : "years"}
                           </span>
                         </td>
-                        <td data-soon={r.days_until <= 1 ? "" : undefined}>{howFarOff(r.days_until)}</td>
+                        <td
+                          data-soon={r.days_until === 0 ? "today" : r.days_until === 1 ? "tomorrow" : undefined}
+                          data-near={r.days_until >= 2 && r.days_until <= 7 ? "" : undefined}
+                        >
+                          <span className="anniversary-when">{howFarOff(r.days_until)}</span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
