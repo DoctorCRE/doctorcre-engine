@@ -92,6 +92,11 @@ export const workflowJobSaves = new Hono<NextSaveEnv>().post(
 			"write-auto-deal-todo-result",
 			{
 				idempotency_key: isUuid,
+				activity_id: isUuid,
+				workflow_id: isUuid,
+				version: isVersion,
+				evidence: (value): value is string =>
+					resultText(2000)(value) && value.trim().length >= 10,
 				result_summary: resultText(300),
 				result_detail: resultText(2000),
 				completed: optional(isBoolean),
@@ -100,7 +105,15 @@ export const workflowJobSaves = new Hono<NextSaveEnv>().post(
 						isCalendarDate(value) && !value.startsWith("0000-"),
 				),
 			},
-			["idempotency_key", "result_summary", "result_detail"],
+			[
+				"idempotency_key",
+				"result_summary",
+				"result_detail",
+				"activity_id",
+				"workflow_id",
+				"version",
+				"evidence",
+			],
 			(tx, request) => writeAutoTodoResult(tx, request),
 		);
 	},

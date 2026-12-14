@@ -1573,12 +1573,14 @@ test("the automatic mail migration is repeatable and preserves trigger privilege
 		pub_exec: false,
 	});
 	await db.query(
-		"grant execute on function next.email_about_a_record() to public",
+		`grant execute on function next.email_about_a_record() to public;
+		drop function next.router_deal_workflow_todos(uuid)`,
 	);
 	for (let run = 0; run < 2; run++) {
 		await withTestClient(connectionString, (client) => client.query(migration));
 		assert.deepEqual((await db.query(definition)).rows, [fresh]);
 	}
+	await db.query(await readSchema("add-deal-todo-mail-proof.sql"));
 });
 
 test("an omitted conversation id and null replay the same email save", async () => {

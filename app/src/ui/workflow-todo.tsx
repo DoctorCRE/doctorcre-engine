@@ -44,6 +44,7 @@ type Todo = {
   completion_mode?: "partner_checked" | "evidence";
   evidence_ref: string | null;
   evidence_items?: EvidenceItem[];
+  settlement?: { state: string };
   finished_on: string | null;
   result_summary?: string | null;
   result_detail?: string | null;
@@ -186,6 +187,29 @@ function TodoResult({ todo }: { todo: Todo }) {
   );
 }
 
+function ProofStatus({ todo, done }: { todo: Todo; done: boolean }) {
+  if (todo.status === "skipped") return null;
+  if (todo.settlement?.state === "conflict") return <p>Conflicting proof. Check the records before confirming.</p>;
+  if (
+    todo.result_by === "mail_capture" &&
+    !todo.evidence_items?.some(
+      (item) => item.source_kind === "workflow_email" && (todo.settlement?.state !== "mail_reported" || item.completed),
+    )
+  )
+    return <p>Email proof unavailable here.</p>;
+  if (!done && (todo.result_summary || todo.result_detail))
+    return <p>Partial progress. Completion still needs proof.</p>;
+  if (!done && !todo.evidence_ref && !todo.evidence_items?.length)
+    return (
+      <p>
+        {todo.completion_mode === "evidence"
+          ? "Missing proof. Check the linked records."
+          : "Awaiting partner confirmation."}
+      </p>
+    );
+  return null;
+}
+
 function TodoEvidence({ items, reference }: { items: readonly EvidenceItem[]; reference: string | null }) {
   if (!items.length) return reference ? <p>{reference}</p> : null;
   const evidence = new Map<string, EvidenceItem>();
@@ -200,7 +224,13 @@ function TodoEvidence({ items, reference }: { items: readonly EvidenceItem[]; re
       <ul className="workflow-evidence">
         {[...evidence].map(([key, item]) => (
           <li key={key}>
-            <span className="workflow-meta">{proofRecordLabel(item, today)}</span> {item.detail}
+            <span className="workflow-meta">
+              {proofRecordLabel(item, today)}
+              {item.source_kind === "workflow_email" &&
+                item.version &&
+                ` · Playbook v${item.version} · ${item.completed ? "Completion" : "Progress"}`}
+            </span>{" "}
+            {item.source_kind === "workflow_email" ? <q>{item.detail}</q> : item.detail}
           </li>
         ))}
       </ul>
@@ -618,6 +648,7 @@ function WorkflowDialog(props: Props) {
             {done ? "Complete" : todo.status === "skipped" ? "Skipped" : "To do"}
             {todo.finished_on && ` · ${knowledgeDate(todo.finished_on)}`}
           </p>
+          <ProofStatus todo={todo} done={done} />
           {hasResult && <TodoResult todo={todo} />}
           <TodoEvidence items={todo.evidence_items ?? []} reference={todo.evidence_ref} />
           {todo.skip_reason && <p>Skip reason · {todo.skip_reason}</p>}

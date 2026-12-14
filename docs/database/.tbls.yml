@@ -100,6 +100,7 @@ viewpoints:
     desc: Workflow selectors, ordered placements, and stable to-do keys.
     distance: 0
     tables:
+      - next.deal_todo_mail_proof
       - next.deal_todo_progress
       - next.playbook_completion
       - next.playbook_override

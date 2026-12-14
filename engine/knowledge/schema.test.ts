@@ -674,6 +674,8 @@ test("mail capture reads applicable progress and saves results without overwriti
 			const expected = (summary: string | null, completed: boolean) =>
 				legacySteps(null).map((step) => ({
 					...step,
+					workflow_id: workflow.id,
+					version: 1,
 					completed: step.todo_key === "representation" && completed,
 					skipped: step.todo_key === "requirements",
 					partner_edited: ["requirements", "market_survey"].includes(
@@ -739,10 +741,10 @@ test("mail capture reads applicable progress and saves results without overwriti
 					"representation",
 					"2026-01-03T03:04:05Z",
 					"Later evidence",
-					"saved",
+					"completion_preserved",
 					true,
 				],
-				["representation", null, "More evidence", "saved", true],
+				["representation", null, "More evidence", "completion_preserved", true],
 				["requirements", completedAt, "Ignored", "skipped_preserved", false],
 				["market_survey", completedAt, "Ignored", "partner_preserved", false],
 			] as const) {
@@ -761,7 +763,7 @@ test("mail capture reads applicable progress and saves results without overwriti
 			}
 			assert.deepEqual(
 				(await actor.query(routeTodos, [deal])).rows,
-				expected("More evidence", true),
+				expected("Complete", true),
 			);
 			assert.equal(
 				(await actor.query("select current_setting('engine.job') as job"))
@@ -794,7 +796,7 @@ test("mail capture reads applicable progress and saves results without overwriti
 						todo_key: "representation",
 						completed_at: new Date(completedAt),
 						skip_reason: null,
-						result_summary: "More evidence",
+						result_summary: "Complete",
 						result_detail: "D".repeat(2000),
 						changed_by_user_id: null,
 						changed_by_job: "mail_capture",
@@ -815,8 +817,9 @@ test("mail capture reads applicable progress and saves results without overwriti
 		}
 	}));
 
-test("the automatic mail and workflow migration reinstalls the fresh schema functions twice", async () => {
+test("the workflow proof migration upgrades the mail functions and safely reapplies", async () => {
 	const migration = await readSchema("add-auto-mail-and-workflow-results.sql");
+	const proof = await readSchema("add-deal-todo-mail-proof.sql");
 	const definitions = `select proname, prosecdef, proconfig, pg_get_functiondef(p.oid) as definition,
 		has_function_privilege('public', p.oid, 'execute') as pub_exec,
 		has_function_privilege('engine', p.oid, 'execute') as engine_exec,
@@ -846,9 +849,11 @@ test("the automatic mail and workflow migration reinstalls the fresh schema func
 		});
 	await db.query(await readSchema("allow-unfiled-trusted-accounting-mail.sql"));
 	await db.query(`drop function router_deal_workflow_todos(uuid),
-		write_auto_deal_todo_result(uuid, text, text, text, timestamptz)`);
+		write_auto_deal_todo_result(uuid, text, text, text, timestamptz);
+		drop table deal_todo_mail_proof`);
+	await db.query(migration);
 	for (let run = 0; run < 2; run++) {
-		await db.query(migration);
+		await db.query(proof);
 		assert.deepEqual((await db.query(definitions)).rows, fresh);
 	}
 });
