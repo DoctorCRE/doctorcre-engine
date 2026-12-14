@@ -495,7 +495,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   :root #recordPanel #workspace-client-portal :is(button, select, input:not([type="hidden"]), textarea, summary, label:has(> input[type="checkbox"])) { min-width: 44px; min-height: 44px; }
   #workspace-client-portal a:not(.btn) { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
 }
-/* The update's send and confirm controls stay full touch targets on a wide touch screen too. */
+/* The update's send and confirm controls, and Manage's share row for the client copy, stay full touch targets on a wide touch screen too. */
 @media (pointer: coarse) {
-  #workspace-client-portal #deal-client-copy .btn { box-sizing: border-box; min-height: 44px; }
+  #workspace-client-portal :is(#deal-client-copy .btn, li:has(> [data-share-kind="client_copy"]) > .btn) { box-sizing: border-box; min-height: 44px; }
 }

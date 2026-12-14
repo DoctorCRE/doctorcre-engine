@@ -890,6 +890,39 @@ test("Manage shares a client copy only after a confirmation and the same recheck
 });
 
 for (const width of [320, 390, 1440]) {
+  test(`Manage's client copy controls are full touch targets on a ${width}px touch screen`, async (t) => {
+    const { page, approvals } = await openPortal(t, { clientCopy: true, url: null, width, touch: true });
+    const copy = page.getByRole("region", { name: "Client copy", exact: true });
+    await copy.getByRole("button", { name: "Prepare update" }).click({ timeout: 4000 });
+    await copy.getByRole("button", { name: "Approve", exact: true }).click();
+    await copy.getByRole("status").filter({ hasText: "Update approved." }).waitFor();
+    await page.route("**/client-portal/sharing/state", (route) =>
+      route.fulfill({
+        json: {
+          contacts: [],
+          releases: [],
+          shareable: [{ kind: "client_copy", subject_id: approvals[0], label: "Client copy", due_on: "2026-11-25" }],
+        },
+      }),
+    );
+    await page.reload();
+    await page.getByRole("tab", { name: "Client portal" }).click();
+    const manage = page.locator("deal-client-portal-sharing");
+    const heights = async (names: string[]) =>
+      Promise.all(
+        names.map(async (name) => ({
+          name,
+          height: (await manage.getByRole("button", { name }).boundingBox())?.height ?? 0,
+        })),
+      );
+    await manage.getByRole("button", { name: "Share with client: Client copy: Client copy" }).click({ timeout: 4000 });
+    await manage.getByRole("button", { name: "Share now" }).waitFor();
+    const short = (await heights(["Share now", "Keep private"])).filter(({ height }) => height < 44);
+    await manage.getByRole("button", { name: "Keep private" }).click();
+    short.push(...(await heights(["Share with client: Client copy: Client copy"])).filter(({ height }) => height < 44));
+    assert.deepEqual(short, [], "Share with client, Share now and Keep private are full touch targets");
+  });
+
   test(`the client update fits a ${width}px touch screen with full-size controls`, async (t) => {
     const { page } = await openPortal(t, { clientCopy: true, url: null, width, touch: true, theme: "light" });
     const copy = page.getByRole("region", { name: "Client copy", exact: true });
