@@ -46,6 +46,7 @@ import { UUID } from "../uuid.ts";
 import { leaseDecisions } from "./client-leases.ts";
 import { proposeRenewalDates } from "./date-review.ts";
 import { linkMarketAgent, marketClient } from "./national-market.ts";
+import { dropRemindersDueWhileParked } from "./outcome-learning.ts";
 import { automaticPhaseReceipt, withinUndoWindow } from "./phase-receipt.ts";
 import { ENDED_PHASES, isLostDeal } from "./shared.ts";
 
@@ -435,6 +436,8 @@ export async function changeDeal(
 	const keys = Object.keys(fields);
 	await lockDeal(tx, deal_id);
 	const unseen = await unseenChanges(tx, "deal", deal_id, seen, keys);
+	if (fields.parking_reason === null)
+		await dropRemindersDueWhileParked(tx, deal_id);
 	if (keys.length)
 		await tx
 			.updateTable("deal")

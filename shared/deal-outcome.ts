@@ -1,0 +1,54 @@
+export type ParkingReason = "client_paused" | "prospect_never_active" | "other";
+
+type Party = { party_id: string; name: string };
+
+export type SignedComp = {
+	basis: "executed_lease" | "accepted_offer";
+	terms_id: string;
+	property: { id: string; name: string | null; address: string };
+	town: string | null;
+	agents: Party[];
+	signed_on: string;
+	rent_per_sf_yr: string | null;
+	nnn_per_sf_yr: string | null;
+	ti_per_sf: string | null;
+	free_rent_months: string | null;
+	term_months: number | null;
+	escalation_pct: string | null;
+	document_ids: string[];
+};
+
+export type VendorHistoryEntry = Party & {
+	role: string;
+	evidence: { activity_id: string; happened_on: string }[];
+};
+
+export type ReasonPrompt = { field: "loss_reason" | "parking_note" };
+export type RevisitTrigger = { on: string; ask: string };
+
+export type DealOutcomeLearning = {
+	deal_id: string;
+	phase: string | null;
+	reason_prompt: ReasonPrompt | null;
+	comps: SignedComp[];
+	vendor_history: VendorHistoryEntry[];
+	revisit: RevisitTrigger | null;
+} & (
+	| { state: "won" | "open" }
+	| { state: "lost"; reason: string | null }
+	| { state: "parked"; parked_on: string; parking_reason: ParkingReason }
+);
+
+export type OutcomeLessonRequest = {
+	idempotency_key: string;
+	title: string;
+	notes: string;
+	visibility: "private" | "shared";
+};
+
+export type OutcomeLessonReceipt = {
+	item_id: string;
+	version: number;
+	status: "draft";
+	visibility: OutcomeLessonRequest["visibility"];
+};

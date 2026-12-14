@@ -113,6 +113,8 @@ const HINTS = {
 	knowledge_concept_links_unavailable:
 		"Remove concept enforcement links from this card.",
 	lesson_supersession_unavailable: "Remove predecessor items from this lesson.",
+	loss_lesson_private: "Save a lesson about a lost deal as private.",
+	deal_outcome_open: "Win, lose or park the deal before saving its lesson.",
 	playbook_unavailable: "Open a deal with an approved workflow.",
 	preview_changed: "Prepare a new preview before releasing this copy.",
 	no_material_change:
