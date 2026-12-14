@@ -158,7 +158,7 @@ for (const [width, height] of [
         await (touch ? opener.tap() : opener.press("Enter"));
         const dialog = page.locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])");
         const review = dialog.getByRole("region", { name: `Details for ${busyReplyTitle}` });
-        const detailScroller = dialog.locator(".v2-pane-body");
+        const detailScroller = width === 390 ? dialog.locator(".v2-pane-body") : page.locator(".home-focus");
         const send = review.getByRole("button", { name: "Send reply", exact: true });
         await send.waitFor();
         await dialog.evaluate(async (node) => {

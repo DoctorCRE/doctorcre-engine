@@ -125,6 +125,7 @@
 .home-band .v2-segmented { margin: 0; border: 0; min-inline-size: 0; padding: 3px; border-radius: var(--radius-2); background-color: color-mix(in srgb, var(--fg-1) 7%, transparent); font-size: var(--font-size-small); }
 .home-band .v2-segment { min-block-size: 26px; }
 @media (pointer: coarse) {
+  .home-view-switch .v2-segment,
   .home-band .v2-segment { min-block-size: var(--touch); }
 }
 /* The filter's right edge sits on the moves' 24px inset, the same edge the due dates end on. */
@@ -224,7 +225,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   text-wrap: pretty;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
   overflow-wrap: anywhere;
 }

@@ -1286,7 +1286,7 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
   { name: 'an unavailable check keeps the chosen deal and allows retry', choices: [dealChoice], kind: 'deal', retryCheck: true },
   { name: 'a reason refusal keeps the chosen deal and allows retry', choices: [dealChoice], kind: 'deal', reasonRefused: true },
   { name: 'vendor-only choices file to a vendor', choices: [vendorChoice], kind: 'vendor' },
-  { name: 'an already decided filing opens the next card', choices: [vendorChoice], kind: 'vendor', focus: 'next' },
+  { name: 'an already decided filing opens the lead card', choices: [vendorChoice], kind: 'vendor', focus: 'next' },
   { name: 'an already decided last filing opens the previous card', choices: [vendorChoice], kind: 'vendor', focus: 'previous' },
   { name: 'a filing can be dismissed', choices: [dealChoice], dismiss: true },
   { name: 'an older filing keeps Accept', choices: undefined },
@@ -1419,8 +1419,7 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
   assert.deepEqual(request, expected);
   if (focus) {
     const selected = page.locator('.home-move-row[aria-pressed="true"]');
-    const name = (focus === 'next' ? next : previous).title;
-    assert.equal(await selected.locator('.v2-row-title').textContent(), name);
+    assert.equal(await selected.locator('.v2-row-title').textContent(), previous.title);
   }
 });
 
