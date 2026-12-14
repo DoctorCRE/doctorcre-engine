@@ -1,6 +1,6 @@
 // A deal's live negotiation, read from its exact filed offer rounds and the partner's unfiled model.
 // Client and other-side texts take one property, so another property's terms cannot reach them.
-export const NEGOTIATION_TERMS = [
+const NEGOTIATION_TERMS = [
 	"rent_per_sf_yr",
 	"nnn_per_sf_yr",
 	"term_months",
@@ -109,7 +109,7 @@ export const POSITION_LABELS: Readonly<Record<PositionState, string>> = {
 	agreed: "Agreed",
 };
 
-export const TERM_LABELS: Readonly<Record<NegotiationTerm, string>> = {
+const TERM_LABELS: Readonly<Record<NegotiationTerm, string>> = {
 	rent_per_sf_yr: "Base rent",
 	nnn_per_sf_yr: "Est. NNN",
 	term_months: "Term",
