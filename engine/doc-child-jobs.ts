@@ -17,6 +17,8 @@ import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
 import { saveDocSkillUpdate } from "./doc-skill-updates.ts";
 import { claimGuidance } from "./doc-task-guidance.ts";
+import { leadsHeldByPartner } from "./lead-management/campaigns.ts";
+import { readOutreachResearch } from "./lead-management/doc-tool.ts";
 import {
 	recordDocClaim,
 	recordDocTurnChange,
@@ -159,6 +161,20 @@ async function enqueue(
 		)
 		.execute();
 	const byKey = new Map(existing.map((job) => [job.idempotency_key, job]));
+	const held = await leadsHeldByPartner(
+		tx,
+		ACTING_USER,
+		requests.flatMap(({ idempotency_key, lead_id }) =>
+			byKey.has(idempotency_key) ? [] : [lead_id],
+		),
+	);
+	if (held.length)
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", {
+				reason: "held_by_partner",
+				lead_ids: held,
+			}),
+		);
 	const slots = new Set(
 		(
 			await tx
@@ -350,7 +366,7 @@ export async function claimChildJob(
 		.where("id", "=", owner)
 		.executeTakeFirstOrThrow();
 	for (const job of queued) {
-		const lead = await nextTransaction(reader, "read", async (db) => {
+		const read = await nextTransaction(reader, "read", async (db) => {
 			await setNextReadViewer(db, owner);
 			const source = await readDocRecordPick(db, {
 				kind: "lead",
@@ -359,11 +375,12 @@ export async function claimChildJob(
 			const facts =
 				source &&
 				(await readDocRecord(db, source, partner.slug, "lead_outreach"));
-			return facts ? { source, ...facts } : null;
+			const research = facts && (await readOutreachResearch(db, job.lead_id));
+			return research ? { lead: { source, ...facts }, research } : null;
 		});
 		const claim_id = crypto.randomUUID();
 		const update = changeJob(tx, owner, job.id);
-		if (!lead) {
+		if (!read) {
 			const failed = await update
 				.set({ state: "failed", queue_slot: null, claim_id })
 				.executeTakeFirst();
@@ -387,7 +404,8 @@ export async function claimChildJob(
 			claim_id,
 			claim_until,
 			job: { id: job.id, lead_id: job.lead_id, prompt: job.prompt },
-			lead,
+			lead: read.lead,
+			outreach_research: read.research,
 			clarification: exchange?.answer
 				? { question: exchange.question, answer: exchange.answer }
 				: null,

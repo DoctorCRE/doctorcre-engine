@@ -295,6 +295,7 @@ const enrollmentPreview = z.object({
     }),
   ),
   excluded: z.array(z.object({ candidate_id: id, reason: z.string(), first_name: text.nullish() })),
+  missing_contact: z.array(z.object({ candidate_id: id })).default([]),
 });
 export type EnrollmentPreview = z.infer<typeof enrollmentPreview>;
 
@@ -372,6 +373,7 @@ type WalkIn = {
 export type EnrollmentSelection =
   | { candidate_ids: string[] }
   | { party_ids: string[] }
+  | { child_job_ids: string[] }
   | { play: LeadPlayCategory; verticals: LeadVertical[]; counties: string[] };
 
 export function createLeadClient(request: SessionRequest = sessionRequest) {
@@ -390,6 +392,8 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
         switch (refusal.data.error) {
           case "held_by_partner":
             throw new Error("Another partner is already working this lead. Refresh the preview.");
+          case "not_reviewed":
+            throw new Error("Only ready lead jobs you reviewed can go to preview. Refresh the jobs.");
           case "batch_superseded":
             throw new Error("A newer draft replaced this batch. Preview the batch again.");
           case "batch_preview_changed":

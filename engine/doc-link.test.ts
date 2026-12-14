@@ -2666,6 +2666,11 @@ test("the Mac runs an exact lead child without MCP and reports the result for it
 							prompt: "Review the exact lead",
 						},
 						lead: { name: "Example Lead" },
+						outreach_research: {
+							reason: {
+								source: { href: "https://permits.example.test/suite" },
+							},
+						},
 						clarification: null,
 						preference_details: [],
 					});
@@ -2681,7 +2686,7 @@ test("the Mac runs an exact lead child without MCP and reports the result for it
 		{
 			claim_id: firstClaim,
 			kind: "lead_child",
-			outcome: { kind: "ready", text: "The exact lead is ready for review." },
+			outcome: { kind: "ready", text: "https://permits.example.test/suite" },
 		},
 	]);
 });

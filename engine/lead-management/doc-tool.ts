@@ -7,6 +7,10 @@ import {
 	leadVerticalSchema,
 } from "../../shared/lead-management.ts";
 import { LEAD_RESERVOIR_SEARCH_LIMIT } from "../../shared/lead-management-wire.ts";
+import type {
+	OutreachFact,
+	OutreachResearch,
+} from "../../shared/outreach-queue.ts";
 import type { DB } from "../next-database.d.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import {
@@ -81,5 +85,73 @@ export async function searchLeadReservoir(
 			first_seen_at: radarTimestamp(first_seen_at),
 			open_url: `/leads/${candidate.id}`,
 		})),
+	};
+}
+
+type ResearchRow = {
+	name: string;
+	city: string | null;
+	npi: string | null;
+	has_email: boolean;
+	signals: {
+		summary: string;
+		signal_date: string | null;
+		source_name: string;
+		source_url: string;
+	}[];
+};
+
+// Only these practice and territory facts reach outreach research; contact values never do.
+export async function readOutreachResearch(
+	db: Transaction<DB>,
+	leadId: string,
+): Promise<OutreachResearch | null> {
+	const {
+		rows: [row],
+	} = await sql<ResearchRow>`
+		select p.name, p.city, p.npi::text as npi,
+			exists (select from party_email e where e.party_id = p.id) as has_email,
+			(select coalesce(jsonb_agg(s), '[]') from (
+				select g.summary, g.signal_date::text as signal_date, r.name as source_name, g.source_url
+				from candidate c join candidate_signal g on g.candidate_id = c.id
+				join lead_radar_source r on r.id = g.source_id
+				where c.promoted_party_id = p.id and g.source_url ~ '^https://'
+				order by g.signal_date desc nulls last, g.id desc limit 5
+			) s) as signals
+		from party p where p.id = ${leadId}
+	`.execute(db);
+	if (!row) return null;
+	const signals = row.signals.map(
+		({ summary, signal_date, source_name, source_url }): OutreachFact => ({
+			kind: "signal",
+			text: signal_date ? `${summary} (${signal_date})` : summary,
+			source: { label: source_name, href: source_url },
+		}),
+	);
+	const facts: OutreachFact[] = [
+		{
+			kind: "practice",
+			text: row.city ? `${row.name} · ${row.city}` : row.name,
+			source: { label: "Lead record", href: `/leads?lead=${leadId}` },
+		},
+		...(row.npi
+			? [
+					{
+						kind: "registry" as const,
+						text: `NPI ${row.npi}`,
+						source: {
+							label: "NPPES registry",
+							href: `https://npiregistry.cms.hhs.gov/provider-view/${row.npi}`,
+						},
+					},
+				]
+			: []),
+		...signals,
+	];
+	return {
+		identity: row.npi ? "npi" : "missing",
+		contact: row.has_email ? "on_file" : "missing",
+		facts,
+		reason: signals[0] ?? null,
 	};
 }

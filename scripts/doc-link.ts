@@ -792,6 +792,7 @@ async function runLeadChild(
 			input: JSON.stringify({
 				job: claim.job,
 				lead: claim.lead,
+				outreach_research: claim.outreach_research,
 				clarification: claim.clarification,
 				preferences: claim.preference_details,
 				standing_guidance: claim.standing_guidance,

@@ -90,6 +90,7 @@ import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
 import { sourceExcerptText } from "./home/source-excerpt.ts";
 import { isTextEntry, submitOnEnter } from "./keyboard-input";
 import { words } from "./knowledge-values";
+import { createLeadClient, type EnrollmentPreview, useLeadMutation, useLeadRead } from "./lead-management/client";
 import { mountLiveRefresh } from "./live-channel";
 import { vendorOutreachSession } from "./vendor-relationship.ts";
 import { refreshWhileVisible } from "./visible-refresh";
@@ -5075,6 +5076,95 @@ function activeChild({ state }: ChildJob) {
 
 type ChildAction = { kind: "answer"; question_id: string; answer: string } | { kind: "retry" } | { kind: "cancel" };
 
+const leadClient = createLeadClient();
+
+function ReviewedPreview({ jobs }: { jobs: ChildJob[] }) {
+  const { state } = useLeadRead(leadClient.sequences);
+  const { busy, error, run } = useLeadMutation();
+  const [sequenceId, setSequenceId] = useState("");
+  const [preview, setPreview] = useState<EnrollmentPreview>();
+  const [approval, setApproval] = useState("");
+  const jobFor = (lead: string) => jobs.find(({ lead_id }) => lead_id === lead)?.queue_position;
+  if (state.kind !== "ready") return state.kind === "error" && <p role="alert">{state.message}</p>;
+  const active = state.data.sequences.filter(({ active, steps }) => active && steps.length);
+  const sequence = active.find(({ id }) => id === sequenceId) ?? active[0];
+  if (!sequence) return <p>No active sequence can take these leads.</p>;
+  if (approval) return <p role="status">{approval}</p>;
+  return (
+    <section className="doc-chat__job-detail" aria-label="Reviewed leads preview">
+      {error && <p role="alert">{error}</p>}
+      {preview ? (
+        <>
+          <p role="status">
+            {preview.previews.length} {preview.previews.length === 1 ? "message" : "messages"} to review
+          </p>
+          {preview.missing_contact.length > 0 && (
+            <p>
+              No email on file for job{" "}
+              {preview.missing_contact.map(({ candidate_id }) => `#${jobFor(candidate_id)}`).join(", ")}. Add one on the
+              lead before it can join.
+            </p>
+          )}
+          {preview.excluded.length > 0 && (
+            <p>
+              Not added: {preview.excluded.map(({ candidate_id }) => `#${jobFor(candidate_id)}`).join(", ")}. Open
+              Campaigns for the reason.
+            </p>
+          )}
+          {preview.previews.map((message) => (
+            <details key={`${message.recipient_email}:${message.step_order}`}>
+              <summary>
+                Touch {message.step_order} · {message.recipient_email} · {message.subject}
+              </summary>
+              <p>{message.body}</p>
+            </details>
+          ))}
+          <button
+            className="v2-btn v2-btn--primary"
+            type="button"
+            disabled={busy || !preview.previews.length}
+            onClick={() =>
+              void run(async () => {
+                const result = await leadClient.approve(preview, false);
+                setApproval(
+                  "replayed" in result
+                    ? "These leads were already approved."
+                    : `${result.approved} enrolled · ${result.sends_queued} sends scheduled`,
+                );
+              })
+            }
+          >
+            Approve these messages
+          </button>
+        </>
+      ) : (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run(async () =>
+              setPreview(await leadClient.enroll(sequence.id, { child_job_ids: jobs.map(({ id }) => id) }, false)),
+            );
+          }}
+        >
+          <label>
+            Sequence
+            <select value={sequence.id} onChange={(event) => setSequenceId(event.currentTarget.value)}>
+              {active.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="v2-btn v2-btn--primary" type="submit" disabled={busy}>
+            Preview {jobs.length} reviewed {jobs.length === 1 ? "lead" : "leads"}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function LeadJobAnswer({
   question,
   busy,
@@ -5148,6 +5238,7 @@ function LeadJobs({
   childKeyStorage(jobId: string): TextDraft | undefined;
 }) {
   const [selected, setSelected] = useState(initialJob);
+  const [reviewed, setReviewed] = useState<ReadonlySet<string>>(new Set());
   // A phone folds the queue to its heading line so the conversation keeps the screen.
   const [shown, setShown] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -5185,13 +5276,14 @@ function LeadJobs({
       after?.();
     } catch (error) {
       if (signal.aborted) return;
-      const full =
-        error instanceof DocRequestFailed &&
-        z.object({ reason: z.string() }).safeParse(error.payload).data?.reason === "child_queue_full";
+      const reason =
+        error instanceof DocRequestFailed && z.object({ reason: z.string() }).safeParse(error.payload).data?.reason;
       setNotice(
-        full
+        reason === "child_queue_full"
           ? "Your lead job queue is full. Try again when a slot opens."
-          : "Couldn’t confirm this lead job change. Try again.",
+          : reason === "held_by_partner"
+            ? "Another partner is working one of these leads. Remove it and queue the rest."
+            : "Couldn’t confirm this lead job change. Try again.",
       );
     } finally {
       request.current = null;
@@ -5247,6 +5339,7 @@ function LeadJobs({
   if (!parent && !jobs.length) return null;
   const expanded = shown || !!parent || !!opened;
   const waiting = jobs.filter((job) => job.state === "needs_answer").length;
+  const reviewedJobs = jobs.filter((job) => job.state === "ready" && reviewed.has(job.id));
 
   return (
     <section id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
@@ -5391,6 +5484,21 @@ function LeadJobs({
                   <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
                     Open lead
                   </a>
+                  {job.state === "ready" && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={reviewed.has(job.id)}
+                        onChange={(event) => {
+                          const next = new Set(reviewed);
+                          if (event.currentTarget.checked) next.add(job.id);
+                          else next.delete(job.id);
+                          setReviewed(next);
+                        }}
+                      />
+                      Reviewed
+                    </label>
+                  )}
                   {activeChild(job) && (
                     <button
                       className="v2-btn v2-btn--quiet doc-chat__job-cancel"
@@ -5406,6 +5514,9 @@ function LeadJobs({
             );
           })}
         </ol>
+      )}
+      {reviewedJobs.length > 0 && (
+        <ReviewedPreview key={reviewedJobs.map(({ id }) => id).join()} jobs={reviewedJobs} />
       )}
     </section>
   );

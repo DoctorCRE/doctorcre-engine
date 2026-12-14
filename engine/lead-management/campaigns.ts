@@ -374,6 +374,10 @@ export const enrollmentSchema = z.union([
 	z.strictObject({ ...selection, party_ids: z.array(z.uuid()).min(1).max(50) }),
 	z.strictObject({
 		...selection,
+		child_job_ids: z.array(z.uuid()).min(1).max(50),
+	}),
+	z.strictObject({
+		...selection,
 		play: leadPlayCategorySchema,
 		verticals: z.array(leadVerticalSchema).max(10),
 		counties: z.array(z.string().trim().min(1)).max(50),
@@ -385,6 +389,9 @@ export const approveSchema = z.strictObject({
 	allow_mx_only: z.boolean().optional(),
 	preview_fingerprint: sha256Schema.optional(),
 });
+
+type Enrollment = z.infer<typeof enrollmentSchema>;
+type ProspectSelection = Exclude<Enrollment, { child_job_ids: string[] }>;
 
 type Prospect = Pick<
 	CandidateRow,
@@ -550,7 +557,7 @@ const candidateBlock = recipientBlock(
 
 async function loadProspects(
 	tx: Transaction<DB>,
-	input: z.infer<typeof enrollmentSchema>,
+	input: ProspectSelection,
 	checkBlock: boolean,
 ) {
 	const { rows } =
@@ -644,6 +651,49 @@ function recipientLocks(tx: Transaction<DB>, emails: readonly string[]) {
 	`.execute(tx);
 }
 
+const staleDraft = sql`e.changed_at < now() - interval '24 hours'`;
+
+export async function leadsHeldByPartner(
+	tx: Transaction<DB>,
+	owner: string | RawBuilder<string>,
+	leads: readonly string[],
+) {
+	const { rows } = await sql<{ id: string }>`
+		select l.id from unnest(${leads}::uuid[]) l(id)
+		where exists (
+			select from lead_sequence_enrollment e
+			where e.owner_user_id <> ${owner}
+				and (e.status = 'active' or (e.status = 'draft_batch' and not ${staleDraft}))
+				and (e.party_id = l.id
+					or e.candidate_id in (select id from candidate where promoted_party_id = l.id)
+					or e.recipient_email in (select address::text from party_email where party_id = l.id))
+		)
+	`.execute(tx);
+	return rows.map(({ id }) => id);
+}
+
+// Row security keeps another partner's jobs out, so their ids read as not reviewed.
+async function reviewedLeads(tx: Transaction<DB>, jobs: readonly string[]) {
+	const { rows } = await sql<{ lead_id: string }>`
+		select lead_id from doc_child_job where id = any(${jobs}::uuid[]) and state = 'ready'
+	`.execute(tx);
+	if (rows.length !== new Set(jobs).size)
+		throw new LeadManagementError(409, "not_reviewed");
+	return [...new Set(rows.map(({ lead_id }) => lead_id))];
+}
+
+async function prospectSelection(
+	tx: Transaction<DB>,
+	request: Enrollment,
+): Promise<ProspectSelection> {
+	if (!("child_job_ids" in request)) return request;
+	const { child_job_ids, ...selection } = request;
+	return {
+		...selection,
+		party_ids: await reviewedLeads(tx, child_job_ids),
+	};
+}
+
 async function retireDrafts(
 	tx: Transaction<DB>,
 	owner: string,
@@ -655,7 +705,7 @@ async function retireDrafts(
 		{
 			status: "stopped_manual",
 			stop_reason: "draft_superseded",
-			match: sql`e.changed_at < now() - interval '24 hours'
+			match: sql`${staleDraft}
 			or (e.owner_user_id = ${owner} and (
 				e.candidate_id = any(${ids}::uuid[]) or e.recipient_email = any(${emails}::text[])
 			))`,
@@ -691,8 +741,9 @@ async function prospectHolds(
 export async function enrollCampaign(
 	tx: Transaction<DB>,
 	owner: string,
-	input: z.infer<typeof enrollmentSchema>,
+	request: Enrollment,
 ) {
+	const input = await prospectSelection(tx, request);
 	const [available, control, partner] = await Promise.all([
 		sequences(tx, input.sequence_id),
 		outreachControl(tx, owner),
@@ -771,7 +822,14 @@ export async function enrollCampaign(
 	}
 	return {
 		batch_id,
-		excluded,
+		...("child_job_ids" in request
+			? {
+					excluded: excluded.filter(({ reason }) => reason !== "email_missing"),
+					missing_contact: excluded.flatMap(({ candidate_id, reason }) =>
+						reason === "email_missing" ? [{ candidate_id }] : [],
+					),
+				}
+			: { excluded }),
 		previews,
 		sender: partner,
 		preview_fingerprint: fingerprint,
