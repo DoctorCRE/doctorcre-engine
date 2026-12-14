@@ -22,7 +22,12 @@ import { editionRead, fallbackEdition, radarHeadline } from "./edition.ts";
 import { saveRadarBatch } from "./ingest.ts";
 import { territoryRadarJobs } from "./jobs.ts";
 import { radarOpenEditionWeek } from "./schedule.ts";
-import { editionInput, saveEdition, storeSnapshot } from "./snapshot.ts";
+import {
+	composeSnapshot,
+	editionInput,
+	saveEdition,
+	storeSnapshot,
+} from "./snapshot.ts";
 
 const card = (item_id: string, overrides: Partial<RadarCard> = {}) =>
 	({
@@ -670,4 +675,65 @@ test("the editor posts a grounded edition each partner reads with live sources a
 		).rows[0]?.by,
 		"editorial",
 	);
+});
+
+test("generic agenda links and code clauses never lead the paper while real developments exist", () => {
+	const detected_at = "2027-01-02T12:00:00Z";
+	const base = {
+		detected_at,
+		stage_changed_at: null,
+		previous_stage: null,
+		confidence: "official" as const,
+		signal_tier: 1 as const,
+		source_name: "Example County",
+		source_url: "https://records.example.test/1",
+		published_at: null,
+		summary: "",
+	};
+	const noise = [
+		"Agenda",
+		"Packet",
+		"PDF",
+		"449.2.2      The Guidelines",
+		"10    Failure to comply",
+	].flatMap((title, kind) =>
+		Array.from({ length: 6 }, (_, n) => ({
+			...base,
+			id: `noise-${kind}-${n}`,
+			story_key: `noise-${kind}-${n}`,
+			title,
+			corridor: "pensacola" as const,
+			category: "other" as const,
+			stage: "filed" as const,
+			relevance: 70,
+		})),
+	);
+	const real = {
+		...base,
+		id: "real",
+		story_key: "real",
+		title: "1200 Navy Blvd medical plaza proposed",
+		corridor: "bay" as const,
+		category: "medical" as const,
+		stage: "announced" as const,
+		relevance: 45,
+	};
+	const snapshot = composeSnapshot({
+		week_of: "2027-01-04",
+		items: [...noise, real],
+		states: {},
+		latest_run_finished_at: null,
+	});
+	assert.deepEqual(snapshot.counts, { stories: 1, items: 1, stage_changes: 0 });
+	const paper = fallbackEdition(snapshot);
+	assert.deepEqual(paper.lead_story?.item_ids, ["real"]);
+	assert.equal(
+		paper.lead_story?.headline,
+		"1200 Navy Blvd medical plaza proposed",
+	);
+	assert.deepEqual(
+		paper.corridor_dispatches.map(({ corridor }) => corridor),
+		[],
+	);
+	assert.match(paper.editors_note, /Radar tracked 1 story across 1 corridor/);
 });

@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
+import { structuralNoise } from "../../engine/territory-radar/noise.ts";
 import {
 	RADAR_BATCH_LIMIT,
 	RADAR_INGEST_VERSION,
@@ -24,7 +25,7 @@ import { readHtmlIndexSource } from "./adapters/html-index.ts";
 import { readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
-import { createAgendaReader, structuralNoise } from "./agenda-text.ts";
+import { createAgendaReader } from "./agenda-text.ts";
 import { classifySignal } from "./classify.ts";
 import { dedupeBatch, fingerprintFor } from "./dedupe.ts";
 import { claudeEditor, composeEdition, type RadarEditor } from "./edition.ts";

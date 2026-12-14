@@ -5,6 +5,7 @@ import { URL } from "node:url";
 import expectedReplay from "../../docs/territory-radar/expected-results.json" with {
 	type: "json",
 };
+import { structuralNoise } from "../../engine/territory-radar/noise.ts";
 import type { RadarSource } from "../../shared/territory-radar.ts";
 import { arcgisPages, readArcgisSource } from "./adapters/arcgis-rest.ts";
 import { civicClerkSignals } from "./adapters/civicclerk.ts";
@@ -12,12 +13,7 @@ import { readHtmlIndexSource } from "./adapters/html-index.ts";
 import { nwfwmdSignals, readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource, rssSignals } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
-import {
-	agendaSignals,
-	createAgendaReader,
-	pdfToText,
-	structuralNoise,
-} from "./agenda-text.ts";
+import { agendaSignals, createAgendaReader, pdfToText } from "./agenda-text.ts";
 import { classifySignal } from "./classify.ts";
 import arcgis from "./fixtures/arcgis-erp.json" with { type: "json" };
 import civicEvents from "./fixtures/civicclerk-events.json" with {
@@ -545,6 +541,42 @@ test("Agenda hygiene drops code clauses and empty headings and keeps venues and 
 	);
 	for (const [title, summary, noise] of [
 		["Agenda", undefined, true],
+		["Packet", "", true],
+		["PDF", undefined, true],
+		["Notice", undefined, true],
+		["Document", "", true],
+		["Regular Meeting", undefined, true],
+		["City Commission Meeting - March 24, 2026", "", true],
+		["Board Meeting - 3/24/2026", undefined, true],
+		["Planning and Zoning Board Meeting Agenda", undefined, true],
+		["10    Failure to comply with the requirements of this chapter", "", true],
+		["11    Discharge of drainage onto adjacent property", "", true],
+		["12. Violations and penalties", "", true],
+		["3. The owner shall maintain the stormwater pond", "", true],
+		["Design Review Board Meeting - March 24, 2026", "", true],
+		["City Commission Meeting - 2026-03-24", undefined, true],
+		["City Commission Meeting - 03/24/2026", undefined, true],
+		["March 24, 2026", undefined, true],
+		["2026-03-24", "", true],
+		["Planning Commission Meeting March 24, 2026", undefined, true],
+		["Historic Preservation Board Meeting Mar. 24 2026", undefined, true],
+		[
+			"Planning Commission approves Harbor Medical Plaza - March 24, 2026",
+			undefined,
+			false,
+		],
+		["New 5th Street Brewery opens March 24, 2026", undefined, false],
+		["Harbor Hospital Community Meeting March 24, 2026", undefined, false],
+		["Harbor Medical Plaza 2026-03-24", undefined, false],
+		["Marina Plaza March 24, 2026 groundbreaking", undefined, false],
+		["Design Review Board approves Harbor Plaza", undefined, false],
+		["Harbor 24, 2026", undefined, false],
+		["Harbor Hospital Community Meeting", undefined, false],
+		["City Commission approves Harbor Medical Plaza", undefined, false],
+		["1200 Navy Blvd medical plaza", undefined, false],
+		["123 Main St", undefined, false],
+		["5th Street Brewery", undefined, false],
+		["10    Sunshine Drive-Thru Coffee site plan", undefined, false],
 		["Minutes:", undefined, true],
 		["Agenda packet", "", true],
 		["2. Retail Business and Services:", "", true],
@@ -692,4 +724,33 @@ test("Agenda packets emit numbered development lines and stop at both run PDF li
 		"https://records.example.test/large-1.pdf",
 		"https://records.example.test/large-2.pdf",
 	]);
+});
+
+test("a generic agenda link or code clause scores no relevance while real signals keep theirs", () => {
+	const source = {
+		adapter: "civicclerk",
+		default_confidence: "official",
+		signal_tier: 1,
+	} as const;
+	for (const title of [
+		"Agenda",
+		"Packet",
+		"PDF",
+		"City Commission Meeting - March 24, 2026",
+		"449.2.2      The Guidelines for hospital exits",
+		"10    Failure to comply with requirements of this chapter",
+	])
+		assert.equal(
+			classifySignal({ source, title, summary: "" }).relevance,
+			0,
+			title,
+		);
+	assert.equal(
+		classifySignal({
+			source,
+			title: "1200 Navy Blvd medical plaza",
+			summary: "",
+		}).relevance,
+		70,
+	);
 });

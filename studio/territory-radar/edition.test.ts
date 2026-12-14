@@ -270,3 +270,163 @@ test("the edition step publishes to the Engine and never throws when it cannot",
 	);
 	assert.deepEqual(requests, []);
 });
+
+const corridors = [
+	"pensacola",
+	"santa-rosa",
+	"okaloosa",
+	"south-walton",
+	"bay",
+	"eastern-shore",
+	"south-baldwin",
+	"mobile",
+	"tallahassee",
+	"dothan",
+] as const satisfies readonly RadarEditionInput["items"][number]["corridor"][];
+
+const uuid = (n: number) =>
+	`00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+
+const generic = (n: number, title: string) =>
+	item(uuid(0x1000 + n), {
+		title,
+		category: "other",
+		stage: "filed",
+		relevance: 50 + (n % 21),
+		corridor: corridors[n % 4] ?? "pensacola",
+		summary: "",
+	});
+
+const realStories = corridors.map((corridor, n) =>
+	item(uuid(0x2000 + n), {
+		title: `${["1200 Navy Blvd medical plaza", "5th Ave restaurant", "Harbor Retail Center"][n % 3]} proposed`,
+		category: (["medical", "restaurant", "retail"] as const)[n % 3] ?? "retail",
+		stage: "announced",
+		relevance: 45,
+		corridor,
+	}),
+);
+
+const sentIds = async (week: RadarEditionInput) => {
+	const tasks: { prompt: string; input: string }[] = [];
+	await composeEdition({
+		input: week,
+		now,
+		editor: async (task) => {
+			tasks.push(task);
+			return {};
+		},
+	});
+	return {
+		prompt: tasks[0]?.prompt ?? "",
+		ids: JSON.parse(tasks[0]?.input ?? "{}").items.map(
+			({ id }: { id: string }) => id,
+		) as string[],
+	};
+};
+
+test("generic agenda links and code clauses never crowd real stories out of the editor's input", async () => {
+	const noise = [
+		...["Agenda", "Packet", "PDF", "City Commission Meeting - March 24, 2026"]
+			.flatMap((title) => Array.from({ length: 29 }, () => title))
+			.map((title, n) => generic(n, title)),
+		generic(200, "449.2.2      The Guidelines for hospital exits"),
+		generic(201, "453.22.6.3   Finishes in medical gas rooms"),
+		generic(202, "10    Failure to comply with requirements of this chapter"),
+		generic(203, "11    Discharge of drainage onto adjacent property"),
+	];
+	const { ids, prompt } = await sentIds({
+		...input,
+		items: [...noise, ...realStories],
+	});
+	assert.deepEqual(
+		new Set(ids),
+		new Set(realStories.map(({ id }) => id)),
+		"only the real stories reach the editor",
+	);
+	assert.match(prompt, /only the JSON object/i);
+});
+
+test("real development fills the editor's input before generic items and every active corridor is heard", async () => {
+	const heavy = Array.from({ length: 150 }, (_, n) =>
+		item(uuid(0x3000 + n), {
+			title: `Harbor Clinic ${n} expansion filed`,
+			corridor: "pensacola",
+			relevance: 95 - (n % 30),
+		}),
+	);
+	const quiet = item(uuid(0x4000), {
+		title: "South Baldwin clinic proposed",
+		category: "medical",
+		corridor: "south-baldwin",
+		relevance: 45,
+	});
+	const other = Array.from({ length: 30 }, (_, n) =>
+		item(uuid(0x5000 + n), {
+			title: `Bayside Council Garage Rehab Project ${n} approved`,
+			category: "other",
+			corridor: "bay",
+			relevance: 80,
+		}),
+	);
+	const { ids } = await sentIds({
+		...input,
+		items: [...other, ...heavy, quiet],
+	});
+	assert.equal(ids.length, 120);
+	assert.ok(ids.includes(quiet.id), "the lone South Baldwin story is in");
+	assert.equal(
+		ids.filter((id) => other.some((entry) => entry.id === id)).length,
+		0,
+		"no generic item while real stories remain",
+	);
+	assert.deepEqual(
+		ids.slice(0, 5),
+		heavy
+			.toSorted((a, b) => b.relevance - a.relevance || a.id.localeCompare(b.id))
+			.slice(0, 5)
+			.map(({ id }) => id),
+		"the best stories lead",
+	);
+});
+
+test("generic items fill remaining room after real stories and street addresses survive the filter", async () => {
+	const address = item(uuid(0x6000), {
+		title: "1200 Navy Blvd medical plaza",
+		relevance: 45,
+	});
+	const cafe = item(uuid(0x6001), {
+		title: "5th Ave restaurant",
+		category: "restaurant",
+		relevance: 40,
+	});
+	const garage = item(uuid(0x6002), {
+		title: "Bayside Garage Rehab Project approved",
+		category: "other",
+		relevance: 80,
+	});
+	const { ids } = await sentIds({
+		...input,
+		items: [garage, cafe, address, generic(1, "Agenda")],
+	});
+	assert.deepEqual(ids, [address.id, cafe.id, garage.id]);
+});
+
+test("a full page never overshoots the limit when corridors share the last round", async () => {
+	const crowded = corridors.slice(0, 7).flatMap((corridor, c) =>
+		Array.from({ length: 30 }, (_, n) =>
+			item(uuid(0x7000 + c * 100 + n), {
+				title: `${corridor} clinic ${n} proposed`,
+				corridor,
+				relevance: 40 + n,
+			}),
+		),
+	);
+	const { ids } = await sentIds({ ...input, items: crowded });
+	assert.equal(ids.length, 120);
+	assert.equal(
+		new Set(ids.map((id) => crowded.find((entry) => entry.id === id)?.corridor))
+			.size,
+		7,
+	);
+});

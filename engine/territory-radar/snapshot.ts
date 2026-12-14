@@ -23,6 +23,7 @@ import {
 	radarMatchInputs,
 	radarStoryReads,
 } from "./match-read.ts";
+import { structuralNoise } from "./noise.ts";
 import { radarOpenEditionWeek, radarSnapshotWindow } from "./schedule.ts";
 
 type SnapshotItem = Pick<
@@ -142,7 +143,8 @@ function weekStories({ week_of, items, states }: WeekItems) {
 		const changed = inWindow(item.stage_changed_at);
 		if (
 			(!changed && !inWindow(item.detected_at)) ||
-			states[item.id] === "dismissed"
+			states[item.id] === "dismissed" ||
+			structuralNoise(item)
 		)
 			continue;
 		let group = groups.get(item.story_key);
