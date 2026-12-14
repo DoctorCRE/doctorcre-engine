@@ -471,7 +471,9 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
   .deal-list .deal-row:not(.closed-card) .work-card-meta > .deal-attention-label {
     grid-column: 2; grid-row: 2; justify-self: end; min-block-size: 18px; padding-inline: 5px; line-height: 1.2;
   }
-  .deal-list .deal-row:not(.closed-card) .deal-row-next { grid-column: 1; grid-row: 2; gap: 6px; }
+  .deal-list .deal-row:not(.closed-card) .deal-row-next { grid-column: 1; grid-row: 2; flex-wrap: wrap; gap: 2px 6px; }
+  .deal-list .deal-row:not(.closed-card) .deal-attention-reason { flex: 1 0 100%; }
+  .deal-list .deal-row:not(.closed-card):has(.deal-attention-reason) .work-card-meta > .deal-attention-label { align-self: start; }
   .deal-list .deal-row:not(.closed-card):not(:has(.deal-attention-label)) .deal-row-next { grid-column: 1 / -1; }
   .deal-list .deal-row:not(.closed-card) .deal-list-facts,
   .deal-list .deal-row:not(.closed-card) .work-card-actions { grid-row: auto; }
