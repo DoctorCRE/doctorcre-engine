@@ -1378,3 +1378,41 @@ test("account numbers in filed closing names reach neither the room nor either p
 	}
 	assert.doesNotMatch(JSON.stringify(room), /1111/);
 });
+
+test("account numbers grouped with spaced separators in mail still raise a conflict", async () => {
+	const dealId = randomUUID();
+	const first = randomUUID();
+	const second = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('purchase','Purchase') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values ('${dealId}','purchase','Example Spaced Account Building','${joe}');
+		insert into deal_party (deal_id,party_id,role) values ('${dealId}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealId}', '2026-01-02', 'closing');
+		insert into activity (id, kind, happened_at) values
+			('${first}', 'email', '2026-01-10T15:00:00Z'),
+			('${second}', 'email', '2026-01-11T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${first}', '<spaced-1@example.test>', 'escrow@example.test', 'Wire instructions', 'Account number 1111 - 2222'),
+			('${second}', '<spaced-2@example.test>', 'escrow@example.test', 'Wire instructions', 'Account number 1111 - 3333');
+		insert into activity_about (activity_id, deal_id) values ('${first}', '${dealId}'), ('${second}', '${dealId}');
+		insert into email_mailbox (activity_id, user_id) values ('${first}', '${joe}'), ('${second}', '${joe}');
+		commit;`);
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealPage(tx, dealId, joe),
+		() => false,
+	);
+	assert.ok(!("error" in result));
+	const room = result.plan.closing_room;
+	assert.ok(room);
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind }) => kind),
+		["conflicting"],
+	);
+	assert.match(
+		room.payment.alerts[0]?.summary ?? "",
+		/ending 2222, ending 3333|ending 3333, ending 2222/,
+	);
+	assert.doesNotMatch(JSON.stringify(room), /1111/);
+});

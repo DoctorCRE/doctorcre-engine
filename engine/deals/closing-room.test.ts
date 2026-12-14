@@ -602,6 +602,41 @@ test("updated payment instructions, changed wire instructions and bare account v
 	);
 });
 
+test("account numbers grouped with spaced separators still conflict", () => {
+	const room = closingRoomOf(
+		subject(),
+		facts({
+			emails: [
+				email(
+					"m1",
+					"Wire instructions",
+					"Routing 999 - 990 - 002\nAccount number 1111 - 2222",
+				),
+				email(
+					"m2",
+					"Wire instructions",
+					"Routing 999 - 990 - 003\nAccount number 1111 - 3333",
+				),
+			],
+		}),
+	);
+	assert.deepEqual(
+		room.payment.alerts.map(({ kind, summary }) => ({ kind, summary })),
+		[
+			{
+				kind: "conflicting",
+				summary:
+					"Different routing numbers (ending 0002, ending 0003) appear across these sources. Verify by phone at a number already on file; treat none as approved.",
+			},
+			{
+				kind: "conflicting",
+				summary:
+					"Different account numbers (ending 2222, ending 3333) appear across these sources. Verify by phone at a number already on file; treat none as approved.",
+			},
+		],
+	);
+});
+
 test("full account and routing numbers never reach the room or either packet", () => {
 	const room = closingRoomOf(
 		subject({
@@ -697,10 +732,24 @@ test("compact account labels and file-name suffixes never leave part of a groupe
 			"Closing statement wire ending 2222.pdf",
 		],
 		[
+			"Closing statement account 1111 - 2222.pdf",
+			"Closing statement account ending 2222.pdf",
+		],
+		[
+			"Closing statement account 1111  2222.pdf",
+			"Closing statement account ending 2222.pdf",
+		],
+		[
+			"Closing statement wire 1111 2222.pdf",
+			"Closing statement wire ending 2222.pdf",
+		],
+		[
 			"Closing statement 999-990-002_final.pdf",
 			"Closing statement ending 0002_final.pdf",
 		],
 		["Closing statement 2027-01-15.pdf", "Closing statement 2027-01-15.pdf"],
+		["Closing statement 2026-10-15.pdf", "Closing statement 2026-10-15.pdf"],
+		["Closing statement 2026 10 15.pdf", "Closing statement 2026 10 15.pdf"],
 		["Closing statement 01-15-2027.pdf", "Closing statement 01-15-2027.pdf"],
 	] as const;
 	for (const [name, shown] of masked) {

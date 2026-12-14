@@ -253,11 +253,11 @@ const CHANGED_PAYMENT =
 	/\b(?:updated|new|revised|changed|amended|corrected|different|replacement)\s+(?:wire|wiring|routing|bank(?:ing)?|account|payment|remittance)\b|\b(?:disregard|ignore)\s+(?:the\s+|our\s+|my\s+)?(?:previous|prior|earlier|old)\b|\b(?:bank|account|routing|wire|wiring|payment|remittance)(?:\s+(?:details|information|info|instructions))?\s+(?:(?:has|have|was|were)\s+(?:been\s+)?)?(?:changed|updated|revised)\b/i;
 // A number ends at the next non-digit, never a word boundary: file names run letters and underscores straight on.
 const ROUTING =
-	/\b(?:routing|aba|rtn)\b[^0-9\n]{0,30}(\d(?:[ -]?\d){8})(?!\d)/gi;
+	/\b(?:routing|aba|rtn)\b[^0-9\n]{0,30}(\d(?:[ -]{0,3}\d){8})(?!\d)/gi;
 const ACCOUNT =
-	/\b(?:account|acct)(?:\s*(?:number|no\.?|#)|\b)\s*[:#]?\s*(\d(?:[ -]?\d){3,19})(?!\d)/gi;
-const LONG_NUMBER = /(?<!\d)\d(?:-?\d){7,}(?!\d)/g;
-const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4})$/;
+	/\b(?:account|acct)(?:\s*(?:number|no\.?|#)|\b)\s*[:#]?\s*(\d(?:[ -]{0,3}\d){3,19})(?!\d)/gi;
+const LONG_NUMBER = /(?<!\d)\d(?:[ -]{0,3}\d){7,}(?!\d)/g;
+const DATE = /^(?:\d{4}[- ]\d{1,2}[- ]\d{1,2}|\d{1,2}[- ]\d{1,2}[- ]\d{4})$/;
 
 const digits = (text: string, pattern: RegExp) =>
 	new Set(
