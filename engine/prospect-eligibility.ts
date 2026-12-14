@@ -14,7 +14,8 @@ export type ProspectBlock =
 const clientRelationship = (party: RawBuilder<unknown>) =>
 	sql`(exists (select from client where party_id = ${party})
 		or exists (select from deal_party dp join deal_state ds using (deal_id)
-			where dp.party_id = ${party} and dp.role in ('client', 'client_contact') and ds.cohort = 'open' and not ds.parked)
+			where dp.party_id = ${party} and dp.role in ('client', 'client_contact')
+				and (ds.cohort = 'closed_won' or (ds.cohort = 'open' and not ds.parked)))
 		or exists (select from party_role where party_id = ${party} and role = 'lead' and lead_client_id is not null))`;
 
 const archivedLead = (party: RawBuilder<unknown>) =>

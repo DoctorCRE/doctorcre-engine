@@ -8,6 +8,7 @@ import {
 } from "../../shared/lead-management.ts";
 import { mailContactPolicy } from "../activity/mail-contact-policy.ts";
 import { activityDoor } from "../activity/next-record.ts";
+import { cadence } from "../cadence.ts";
 import { leadEmailIntake, leadOutreachMail } from "../leads/email-intake.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
@@ -60,6 +61,7 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 	router.route("/jobs", mailContactPolicy);
 	router.route("/jobs", leadEmailIntake);
 	router.route("/jobs", activityDoor);
+	router.route("/jobs", cadence);
 	const binding = { connectionString: database.connectionString };
 	const env = {
 		DATABASE: binding,
@@ -2125,6 +2127,50 @@ test("an active represented deal stops the sequence while a service or parked de
 	assert.partialDeepStrictEqual(await expectJson(await enroll()), {
 		excluded: [],
 	});
+});
+
+test("a closed-won deal contact is excluded from prospecting", async (t) => {
+	const { db, due, job, partner } = await approvedCampaign(t);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-04T15:00:00Z"),
+	});
+	assert.equal((await due()).length, 1);
+	await db.query(`
+		begin; set local engine.job = 'old_system'; set local engine.user_id = '${owner}';
+		insert into job (slug, label) values ('cadence', 'Example cadence') on conflict do nothing;
+		insert into role (slug, label) values ('client_contact', 'Client contact') on conflict do nothing;
+		insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+		insert into deal (name, owner_user_id) values ('Example Closed Deal', '${owner}');
+		insert into deal_party (deal_id, party_id, role)
+		select id, '${lead}', 'client_contact' from deal where name = 'Example Closed Deal';
+		insert into deal_phase_change (deal_id, phase, happened_at)
+		select id, 'closed', '2025-03-04T14:00:00Z' from deal where name = 'Example Closed Deal';
+		commit;
+	`);
+	const sends = await due();
+	const { items } = await expectJson<{ items: { id: string }[] }>(
+		await job("/cadence?collection=leads", undefined, "cadence"),
+	);
+	await db.query(
+		"update lead_sequence_enrollment set status = 'stopped_manual', stop_reason = 'Example', stopped_at = now()",
+	);
+	const { excluded } = await expectJson<{
+		excluded: { candidate_id: string; reason: string }[];
+	}>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			party_ids: [lead],
+		}),
+	);
+	assert.deepEqual(
+		{ due: sends.length, cadence: items.map(({ id }) => id), excluded },
+		{
+			due: 0,
+			cadence: [],
+			excluded: [{ candidate_id: lead, reason: "existing_client" }],
+		},
+	);
 });
 
 test("the due read rechecks an approved prospect's identity and recent partner contact", async (t) => {
