@@ -234,18 +234,8 @@ export const workflowForRead = (deal: Expression<string>) =>
 		"selected_workflow",
 	);
 
-// An explicit kind decides; an unclassified file counts only when its name says the agreement was signed.
-// ERA is matched case-sensitively so a name like "New Era Dental" is not read as an agreement.
-// Pending or negated signing ("not yet executed", "for signature") and non-representation agreements never count.
-const signedAgreement = sql`(era_file.kind = 'signed_representation_agreement'
-	or coalesce(era_file.kind, 'other') = 'other'
-		and (era_file.name ~ '(^|[^A-Za-z])ERA([^A-Za-z]|$)'
-			or era_file.name ~* '(^|[^a-z])representation[^a-z]+agreement'
-			or era_file.name ~* '(^|[^a-z])exclusive[^a-z]+representation')
-		and era_file.name ~* '(^|[^a-z])(signed|executed|countersigned|completed)'
-		and era_file.name !~* '(^|[^a-z])((not([^a-z]+yet)?|to[^a-z]+be|pending|needs?|for)[^a-z]+(fully[^a-z]+)?(sign|execut|countersign|complet)|un(sign|execut|countersign|complet)|draft|template|non[^a-z]*representation)')`;
-
 // A signed agreement filed to the deal, or one a partner received on the deal's mail, secures representation.
+// Only the explicit kind counts: a file name cannot tell a signed agreement from a draft or a termination.
 // Aliases stay distinct from the caller's, which supplies the deal as a column reference.
 const signedAgreementsOf = (deal: Expression<string>) => sql`(
 	select coalesce(jsonb_agg(jsonb_build_object(
@@ -256,14 +246,14 @@ const signedAgreementsOf = (deal: Expression<string>) => sql`(
 		select distinct on (era_any.id) era_any.* from (
 			select era_file.id, era_file.name, (era_file.created_at at time zone 'America/Chicago')::date as day
 			from document era_file
-			where era_file.deal_id = ${deal} and ${signedAgreement}
+			where era_file.deal_id = ${deal} and era_file.kind = 'signed_representation_agreement'
 			union all
 			select era_file.id, era_file.name, (era_mail.happened_at at time zone 'America/Chicago')::date
 			from activity_about era_about
 			join email_document era_attachment on era_attachment.email_activity_id = era_about.activity_id
 			join document era_file on era_file.id = era_attachment.document_id
 			join activity era_mail on era_mail.id = era_about.activity_id
-			where era_about.deal_id = ${deal} and ${signedAgreement}
+			where era_about.deal_id = ${deal} and era_file.kind = 'signed_representation_agreement'
 				and exists (select from email_mailbox era_box
 					where era_box.activity_id = era_mail.id and era_box.user_id = knowledge_partner())
 		) era_any
