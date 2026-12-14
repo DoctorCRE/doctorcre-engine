@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 from studio.mail.engine import JobError, Reply
-from studio.mail.lead_outreach import DAY, lead_outreach_door, sweep_lead_outreach
+from studio.mail.lead_outreach import DAY, in_send_window, lead_outreach_door, sweep_lead_outreach
 from studio.mail.outbox import sweep
 
 
@@ -68,8 +68,16 @@ class LeadOutreachTests(unittest.TestCase):
     def test_presses_once_then_reports_the_sent_item(self):
         engine = Engine(**{DUE: due(scheduled_for=NOW.isoformat()), RECEIPT: {}})
         sent = []
-        self.assertTrue(self.run_sweep(engine, sent))
-        self.assertEqual(self.presses, [{"to": DOCTOR, "cc": "", "subject": "Your lease window", "body": BODY}])
+        checked = []
+
+        def allowed(draft):
+            checked.append(draft.copy())
+            return True
+
+        self.assertTrue(self.run_sweep(engine, sent, allowed=allowed))
+        expected = [{"to": DOCTOR, "cc": CONFIG.partner_cc, "subject": "Your lease window", "body": BODY}]
+        self.assertEqual(checked, expected)
+        self.assertEqual(self.presses, expected)
         self.assertEqual(engine.calls[0], ("GET", DUE, None))
         self.run_sweep(engine, sent, press=self.fail, at=NOW + timedelta(minutes=1))
         self.assertEqual(engine.posted(), [])
@@ -80,6 +88,11 @@ class LeadOutreachTests(unittest.TestCase):
         self.assertEqual(engine.posted(), [receipt, receipt])
         self.assertEqual(list((self.root / "lead-outreach").glob("*.json")), [])
         self.assertEqual(len(self.presses), 1)
+
+    def test_central_afternoon_window_closes_after_530(self):
+        for minute, allowed in ((29, True), (30, True), (31, False)):
+            with self.subTest(minute=minute):
+                self.assertEqual(in_send_window(NOW.replace(hour=23, minute=minute)), allowed)
 
     def test_overdue_backlog_waits_for_working_hours_and_one_send_per_slot(self):
         friday = "2026-03-06T18:00:00Z"
@@ -130,9 +143,9 @@ class LeadOutreachTests(unittest.TestCase):
         sweep_lead_outreach(CONFIG, self.root, engine, list, self.press, allowed, lambda: times[0])
         self.assertEqual(self.presses, [])
 
-    def test_recent_sent_item_is_reconciled_without_pressing(self):
+    def test_recent_sent_item_without_partner_cc_is_reconciled_without_pressing(self):
         engine = Engine(**{DUE: due(), RECEIPT: {}})
-        earlier = sent_item(subject="  your LEASE   window", sent_unix=int(NOW.timestamp()) - 7200)
+        earlier = sent_item(cc="", subject="  your LEASE   window", sent_unix=int(NOW.timestamp()) - 7200)
         self.run_sweep(engine, [earlier], press=self.fail, allowed=self.fail)
         self.assertEqual(engine.posted()[0]["sent_item_id"], "item-1")
 

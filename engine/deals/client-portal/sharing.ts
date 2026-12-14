@@ -236,7 +236,7 @@ export async function partnerPortalSharing(c: PartnerPortalContext) {
 			return c.json({ error: "mailbox_taken" }, 409);
 		if (body.get("invite") === true)
 			c.executionCtx.waitUntil(
-				sendPortalInvite(c.env, portal.deal, party).catch(() => {
+				sendPortalInvite(c.env, portal.deal, party, portal.user).catch(() => {
 					console.warn("Portal invite unavailable");
 				}),
 			);

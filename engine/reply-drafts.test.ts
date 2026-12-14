@@ -69,7 +69,8 @@ before(async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into party (id, kind, name) values ('${id(1)}', 'person', 'Alex Example'), ('${id(2)}', 'person', 'Blair Example');
  insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'alex', true), ('${id(2)}', 'blair', true);
- insert into party_email (party_id, address, label, is_primary) values ('${id(2)}', 'blair@example.com', 'work', true);
+ insert into party_email (party_id, address, label, is_primary) values
+ ('${id(1)}', 'alex@example.test', 'work', true), ('${id(2)}', '${mail.cc}', 'work', true);
  insert into activity (id, kind, happened_at) select v, 'email', '2026-01-02T12:00:00Z' from unnest(array[${Array.from({ length: 27 }, (_, i) => `'${id(i + 10)}'`).join(",")}]::uuid[]) v;
  update activity set happened_at = '2026-01-01T12:00:00Z' where id in ('${id(25)}', '${id(34)}', '${id(35)}');
  insert into document (id, name, r2_key) values ('${id(50)}', 'Example plan', 'example/plan.pdf');
@@ -494,7 +495,7 @@ test("the owner can read, edit and decline a pending reply at its current revisi
 	const otherDraft = await draft(36, { ...job, for_user: "blair" });
 	assert.equal(
 		(await save(blair, `reply-drafts/${otherDraft}`, {}, "GET"))[1].cc,
-		null,
+		"alex@example.test",
 	);
 	assert.equal((await get(blair))[0], 403);
 	assert.equal((await get(job))[0], 404);
@@ -563,7 +564,7 @@ test("the owner can read, edit and decline a pending reply at its current revisi
 	});
 });
 
-test("draft detail shows the frozen addresses and attached documents after approval", async () => {
+test("reply approval freezes the other partner's work address and attached documents", async () => {
 	const d = await draft(21);
 	assert.equal(
 		(await submit(d, { cc: "frozen@example.test", document_ids: [id(50)] }))[0],
@@ -580,7 +581,7 @@ test("draft detail shows the frozen addresses and attached documents after appro
 		status: "approved",
 		version: 2,
 		to: mail.to,
-		cc: "frozen@example.test",
+		cc: mail.cc,
 		attachments: [
 			{ document_id: id(50), name: "Example plan", content_type: null },
 		],
@@ -666,9 +667,13 @@ describe("managed releases", () => {
 	before(async () => {
 		await setup();
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
- insert into party (id, kind, name) values ('${fixture.attempts.confirmed.mailbox_user_id}', 'person', 'Joe Example'), ('${id(3)}', 'person', 'Dell Example');
- insert into app_user (id, slug, is_account_partner) values ('${fixture.attempts.confirmed.mailbox_user_id}', 'joe', true), ('${id(3)}', 'dell', true);
- insert into party_email (party_id, address, label, is_primary) values ('${id(3)}', 'dell@example.test', 'work', true);
+ insert into party (id, kind, name) values ('${fixture.attempts.confirmed.mailbox_user_id}', 'person', 'Joe Example'),
+ ('${id(3)}', 'person', 'Dell Example'), ('${id(4)}', 'person', 'Former Partner');
+ insert into app_user (id, slug, is_account_partner) values ('${fixture.attempts.confirmed.mailbox_user_id}', 'joe', true),
+ ('${id(3)}', 'dell', true), ('${id(4)}', 'former_partner', false);
+ insert into party_email (party_id, address, label, is_primary) values
+ ('${id(3)}', '${mail.cc}', 'work', true), ('${id(3)}', 'dell@example.test', 'work', false),
+ ('${id(4)}', 'former@example.test', 'work', true);
 commit;`);
 	});
 	after(cleanup);
@@ -739,6 +744,7 @@ commit;`);
 		assert.partialDeepStrictEqual(visible, {
 			status: "pending",
 			body: mail.body,
+			cc: mail.cc,
 			source_activity: { id: id(315), body: "Exact reply" },
 		});
 		await db.query(`begin; set local engine.job = 'mail_capture';
@@ -1970,7 +1976,7 @@ commit;`);
 
 	test("managed approval freezes the exact manifest and both legacy doors exclude it", async () => {
 		const d = await managedDraft(200);
-		const approved = await managedRelease(d);
+		const approved = await managedRelease(d, { cc: "wrong@example.test" });
 		const [ready, queue] = await save(
 			managedJob,
 			"reply-draft-releases",

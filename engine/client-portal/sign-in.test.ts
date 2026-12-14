@@ -270,6 +270,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 		});
 		assert.equal(mail.subject, "Your DoctorCRE sign-in link");
 		assert.equal(mail.replyTo, undefined);
+		assert.equal(mail.cc, undefined);
 		const path = mail.text.match(
 			/https:\/\/portal\.doctorcre\.com(\/l\/[A-Za-z0-9_-]{43})/,
 		)?.[1];

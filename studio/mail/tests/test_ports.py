@@ -52,6 +52,9 @@ class BoundaryTests(unittest.TestCase):
                                            "to": SENDER, "cc": PARTNER}, run), "pressed")
             self.assertEqual(calls[1][0], ["/usr/bin/osascript", "-"])
             self.assertIn("linefeed", calls[1][1]["input"])
+            self.assertIn(f'make new cc recipient at draftMessage with properties {{email address:{{address:("{PARTNER}")}}}}',
+                          calls[1][1]["input"])
+            self.assertIn("count of cc recipients of draftMessage) is not 1", calls[1][1]["input"])
             self.assertIn("send draftMessage", calls[1][1]["input"])
             prefs.write_bytes(plistlib.dumps({"DefaultAccountIdentifier": PARTNER + "_test"}))
             with self.assertRaisesRegex(RuntimeError, "default_sender_mismatch"):
