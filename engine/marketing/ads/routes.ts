@@ -269,6 +269,8 @@ async function requireCeilingRoom(
 		where not exists (select from flight where ceiling_cents is null)
 			and ${monthCommitment(sql.ref("f.month"))} > f.ceiling_cents
 		order by f.month
+		-- A flight lasts at most 90 days, so it touches at most four months.
+		limit 4
 	`.execute(db);
 	if (rows.length)
 		throw new AdRefusal(
@@ -736,13 +738,10 @@ const scorecardHeardAbout = sql`
 		'unanswered', (select count(*) from answers where answer is null)
 	)`;
 
-type Coverage = {
-	ad_id: string;
-	activated_at: string | null;
-	final_at: string | null;
-	read_at: string | null;
-	today_read_at: string | null;
-};
+type Coverage = { ad_id: string } & Omit<
+	Parameters<typeof spendMeasure>[0],
+	"now"
+>;
 
 const scorecardRows = (firstDay: string) => sql<{
 	ceiling_cents: string | null;
