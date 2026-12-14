@@ -342,6 +342,9 @@ function CandidateList({
                         </td>
                         <td>
                           <div className="lead-management-row-actions">
+                            {candidate.do_not_contact !== false && (
+                              <span>{candidate.do_not_contact ? "Do not contact" : "Contact restriction unknown"}</span>
+                            )}
                             <LeadActions
                               client={client}
                               surface="categories"
@@ -350,7 +353,7 @@ function CandidateList({
                                 id: candidate.id,
                                 candidate_id: candidate.id,
                                 party_id: null,
-                                do_not_contact: false,
+                                do_not_contact: candidate.do_not_contact !== false,
                               }}
                               onSaved={saved}
                             />

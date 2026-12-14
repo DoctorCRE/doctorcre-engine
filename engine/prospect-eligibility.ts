@@ -1,5 +1,5 @@
 import { type RawBuilder, sql } from "kysely";
-import { contactHolds, heldParties } from "./contact-holds.ts";
+import { contactHolds, heldParties, refusedPhone } from "./contact-holds.ts";
 
 const RECENT_CONTACT_DAYS = 30;
 
@@ -13,7 +13,9 @@ export type ProspectBlock =
 
 const clientRelationship = (party: RawBuilder<unknown>) =>
 	sql`(exists (select from client where party_id = ${party})
-		or exists (select from deal_party where party_id = ${party} and role in ('client', 'client_contact'))
+		or exists (select from deal_party dp join deal_state ds using (deal_id)
+			where dp.party_id = ${party} and dp.role in ('client', 'client_contact')
+				and (ds.cohort = 'closed_won' or (ds.cohort = 'open' and not ds.parked)))
 		or exists (select from party_role where party_id = ${party} and role = 'lead' and lead_client_id is not null))`;
 
 const archivedLead = (party: RawBuilder<unknown>) =>
@@ -61,6 +63,12 @@ export function candidateField(row: RawBuilder<unknown>, keys: string[]) {
 }
 
 type Identity = Record<"email" | "phone" | "npi", RawBuilder<unknown>>;
+export const prospectPhoneFields = [
+	"phone",
+	"telephone",
+	"contact_phone",
+	"tenant_phone",
+];
 
 // The one recipient every outreach step reads, in classifyCandidate's order.
 export const candidateEmail = (row: RawBuilder<unknown>) =>
@@ -70,7 +78,7 @@ export const candidateEmail = (row: RawBuilder<unknown>) =>
 
 export const candidateIdentity = (row: RawBuilder<unknown>): Identity => ({
 	email: candidateEmail(row),
-	phone: e164(candidateField(row, ["phone", "telephone"])),
+	phone: e164(candidateField(row, prospectPhoneFields)),
 	npi: candidateField(row, ["npi"]),
 });
 
@@ -96,6 +104,8 @@ export const prospectBlock = ({
 	select case
 		when coalesce(${identity.email}::text in (select address from (${contactHolds}) h where address is not null), false)
 			then 'do_not_contact'
+		when ${party}::uuid is null and ${refusedPhone(identity.phone)}
+			then 'do_not_contact'
 		when ${party}::uuid is not null then case
 			when ${held(party)} then 'do_not_contact'
 			when ${clientRelationship(party)} or ${clientAtAddress(identity.email)} then 'existing_client'
@@ -111,10 +121,12 @@ export const prospectBlock = ({
 	end
 )`;
 
-export const clearedCandidate = sql<boolean>`${prospectBlock({
-	party: sql`null`,
+export const candidateBlock = prospectBlock({
+	party: sql.ref("c.promoted_party_id"),
 	...candidateIdentity(sql.ref("c.source_row")),
-})} is null`;
+});
+
+export const clearedCandidate = sql<boolean>`${candidateBlock} is null`;
 
 // A shared inbox can be held through another party: offer the person without it.
 export const offeredContact = (contact: RawBuilder<unknown>) =>

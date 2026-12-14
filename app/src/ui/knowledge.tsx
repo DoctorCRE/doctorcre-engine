@@ -4,6 +4,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -407,41 +408,54 @@ function DraftEditor({
 }
 
 function RevisionView({ revision }: { revision: Revision }) {
-  const data: [string, string | null | undefined][] = [
-    ["Effective on", revision.effective_on],
-    ["Last checked on", revision.last_checked_on],
-    ["Expires on", revision.expires_on],
-    ["Review due", revision.due_on],
+  const facts: [string, string, string][] = [];
+  const dates: [string, string, string | null | undefined][] = [
+    ["effective", "Effective", revision.effective_on],
+    ["checked", "Last checked", revision.last_checked_on],
+    ["expires", "Expires", revision.expires_on],
+    ["due", "Review due", revision.due_on],
   ];
-  const dates = data.filter(([, date]) => date);
+  for (const [key, label, date] of dates) {
+    if (date) facts.push([key, label, knowledgeDate(date)]);
+  }
+  if (revision.changed_by) {
+    facts.push([
+      "changed-by",
+      "Changed by",
+      `${partnerName(revision.changed_by)} · ${knowledgeDate(revision.changed_at)}`,
+    ]);
+  }
+  if (revision.changed_by_job) {
+    facts.push([
+      "changed-by-job",
+      "Changed by",
+      `${words(revision.changed_by_job)} · ${knowledgeDate(revision.changed_at)}`,
+    ]);
+  }
+  if (revision.approved_by) {
+    facts.push([
+      "approved-by",
+      "Approved by",
+      `${partnerName(revision.approved_by)} · ${knowledgeDate(revision.approved_at)}`,
+    ]);
+  }
+  if (revision.topics.length > 0) {
+    facts.push(["topics", "Topics", revision.topics.map(({ topic }) => words(topic)).join(", ")]);
+  }
   const amount = shownValue(revision);
   return (
     <>
       {revision.notes && <p>{revision.notes}</p>}
       {(revision.measure || amount) && <p>{[words(revision.measure), amount].filter(Boolean).join(" · ")}</p>}
-      {dates.length > 0 && (
+      {facts.length > 0 && (
         <dl className="v2-pane-facts">
-          {dates.map(([label, date]) => (
-            <DateFact key={label} label={label} date={date} />
+          {facts.map(([key, label, value]) => (
+            <div className="knowledge-fact" key={key}>
+              <dt>{label}</dt> <dd>{value}</dd>
+            </div>
           ))}
         </dl>
       )}
-      {revision.changed_by && (
-        <p>
-          Changed by {partnerName(revision.changed_by)} · {knowledgeDate(revision.changed_at)}
-        </p>
-      )}
-      {revision.changed_by_job && (
-        <p>
-          Changed by {words(revision.changed_by_job)} · {knowledgeDate(revision.changed_at)}
-        </p>
-      )}
-      {revision.approved_by && (
-        <p>
-          Approved by {partnerName(revision.approved_by)} · {knowledgeDate(revision.approved_at)}
-        </p>
-      )}
-      {revision.topics.length > 0 && <p>Topics · {revision.topics.map(({ topic }) => words(topic)).join(", ")}</p>}
       <KnowledgeSources sources={revision.sources} />
       <WorkflowReview revision={revision} />
       {revision.scopes.length > 0 && (
@@ -692,7 +706,7 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
     };
   }, [client, id]);
   useEffect(() => {
-    if (review.state === "ready") heading.current?.focus();
+    if (review.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [review.state]);
   return (
     <ReadingPane
@@ -1081,14 +1095,45 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   }, [client, revision, openingEditor, expired]);
 
   useEffect(() => {
-    if (selected && detail.state === "ready") heading.current?.focus();
+    if (selected && detail.state === "ready") heading.current?.focus({ preventScroll: true });
   }, [selected, detail.state]);
 
-  // A revision opened from a link shows its row in the list beside it.
   const openId = selected && revisionId(selected);
-  useEffect(() => {
-    if (!phone && openId && list.state === "ready")
-      rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+  // Snap before the reveal scan translates rows below the fold.
+  useLayoutEffect(() => {
+    if (phone || !openId || list.state !== "ready") return;
+    const scroller = rows.current;
+    const row = scroller?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!scroller || !row) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const crumbs = scroller.querySelector<HTMLElement>(".knowledge-crumbs");
+    const groupHeading = row.closest(".knowledge-group")?.querySelector<HTMLElement>(".knowledge-group-heading");
+    const stickyHeight = (crumbs?.offsetHeight ?? 0) + (groupHeading?.offsetHeight ?? 0);
+    const rowTop = rowRect.top - scrollerRect.top + scroller.scrollTop;
+    if (
+      rowTop >= scroller.scrollTop + stickyHeight &&
+      rowTop + row.offsetHeight <= scroller.scrollTop + scroller.clientHeight
+    ) {
+      return;
+    }
+    const visible = Math.max(0, scroller.clientHeight - stickyHeight);
+    const ideal = Math.max(0, rowTop - stickyHeight - (visible - row.offsetHeight) / 2);
+    const minScroll = Math.max(0, rowTop + row.offsetHeight - scroller.clientHeight);
+    const maxScroll = Math.max(0, rowTop - stickyHeight);
+    let snapped = Math.min(Math.max(ideal, minScroll), maxScroll);
+    let bestDist = Infinity;
+    for (const item of scroller.querySelectorAll<HTMLElement>(".knowledge-list > li")) {
+      const top = item.getBoundingClientRect().top - scrollerRect.top + scroller.scrollTop;
+      const candidate = Math.max(0, top - stickyHeight);
+      if (candidate < minScroll || candidate > maxScroll) continue;
+      const dist = Math.abs(candidate - ideal);
+      if (dist < bestDist) {
+        bestDist = dist;
+        snapped = candidate;
+      }
+    }
+    scroller.scrollTop = Math.round(snapped);
   }, [phone, openId, list.state]);
 
   // Closing a revision returns focus to its row.
@@ -1197,9 +1242,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const towns = (!shelf || shelf === everything || shelf === townShelf ? allTowns : []).filter(
     (town) => !needle || town.city.toLowerCase().includes(needle),
   );
+  const shelfTiles = tiles(read, shelfOf, today);
+  const shelfCount = shelfTiles.length + (allTowns.length ? 1 : 0);
   const shelves: Tile[] = [
-    { name: everything, count: read.length + allTowns.length, due: 0, overdue: 0, parts: ["All shelves"] },
-    ...tiles(read, shelfOf, today),
+    {
+      name: everything,
+      count: read.length + allTowns.length,
+      due: 0,
+      overdue: 0,
+      parts: [shelfCount ? `${shelfCount} ${shelfCount === 1 ? "shelf" : "shelves"}` : "All shelves"],
+    },
+    ...shelfTiles,
     ...(allTowns.length
       ? [
           {

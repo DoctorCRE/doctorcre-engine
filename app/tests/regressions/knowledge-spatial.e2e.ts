@@ -271,11 +271,18 @@ test(
         const footer = document.querySelector(".knowledge-decide")?.getBoundingClientRect();
         const button = document.querySelector(".knowledge-pane-toggle")?.getBoundingClientRect();
         const count = document.querySelector(".knowledge-count")?.getBoundingClientRect();
+        const list = document.querySelector(".knowledge-rows")?.getBoundingClientRect();
+        const pane = document.querySelector(".knowledge-detail")?.getBoundingClientRect();
         return (
           input !== undefined &&
           input.height > 0 &&
           input.bottom <= (footer?.top ?? innerHeight) &&
-          button?.right === count?.right
+          button !== undefined &&
+          pane !== undefined &&
+          Math.abs(button.right - (pane.right - 24)) <= 1 &&
+          count !== undefined &&
+          list !== undefined &&
+          Math.abs(count.right - (list.right - 24)) <= 1
         );
       });
       expect(ask).toBe(true);

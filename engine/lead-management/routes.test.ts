@@ -8,6 +8,7 @@ import {
 } from "../../shared/lead-management.ts";
 import { mailContactPolicy } from "../activity/mail-contact-policy.ts";
 import { activityDoor } from "../activity/next-record.ts";
+import { cadence } from "../cadence.ts";
 import { leadEmailIntake, leadOutreachMail } from "../leads/email-intake.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { copyTest } from "../test-copy.ts";
@@ -60,6 +61,7 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 	router.route("/jobs", mailContactPolicy);
 	router.route("/jobs", leadEmailIntake);
 	router.route("/jobs", activityDoor);
+	router.route("/jobs", cadence);
 	const binding = { connectionString: database.connectionString };
 	const env = {
 		DATABASE: binding,
@@ -928,6 +930,26 @@ test("a touch never goes to an address the recipient no longer uses", async (t) 
 	assert.deepEqual(await due(), []);
 });
 
+test("promotion cannot release an enrolled source address removed from the current party", async (t) => {
+	const { db, due, partner } = await approvedCampaign(t, [
+		{ email: "nested@example.test" },
+	]);
+	const {
+		rows: [candidate],
+	} = await db.query<{ id: string }>("select id from candidate");
+	assert.ok(candidate);
+	const { party_id } = await expectJson<{ party_id: string }>(
+		await partner(`/candidates/${candidate.id}/promote`, {}),
+	);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-03T15:01:00Z"),
+	});
+	assert.equal((await due()).length, 1);
+	await db.query("delete from party_email where party_id = $1", [party_id]);
+	assert.deepEqual(await due(), []);
+});
+
 test("a candidate's touch goes to the address its preview read from the source row", async (t) => {
 	const { due } = await approvedCampaign(t, [
 		{ row: { email_address: "\tNested@Example.test\r\n" } },
@@ -1306,7 +1328,10 @@ test("a reply after claim links the existing lead and stays on the sender's Home
 	}
 	assert.deepEqual(
 		(await dashboard()).map(({ party_id }) => party_id).sort(),
-		[parties.get("other-owner"), lead].sort(),
+		[...parties.entries()]
+			.filter(([name]) => name !== "claimed")
+			.map(([, id]) => id)
+			.sort(),
 	);
 	assert.deepEqual(await dashboard("example_colleague"), []);
 });
@@ -1868,7 +1893,7 @@ test("every prospecting step rechecks identity, holds, clients and recent contac
 		select s.id, c.id from party s, party c where s.name = 'Example Staff' and c.name = 'Example Held Company';
 		insert into candidate (id, source, source_key, source_row, name, qualification) values
 			('${late(1)}', 'nppes-weekly', 'late-dnc', '{"email":"dnc@example.test","play_category":"associate"}', 'Example Late Hold', 'Example'),
-			('${late(2)}', 'nppes-weekly', 'late-shared', '{"phone":"850.555.0111","play_category":"associate"}', 'Example Late Line', 'Example'),
+			('${late(2)}', 'nppes-weekly', 'late-shared', '{"contact_phone":"850.555.0111","play_category":"associate"}', 'Example Late Line', 'Example'),
 			('${late(3)}', 'nppes-weekly', 'late-client', '{"email":"client@example.test","play_category":"associate"}', 'Example Late Client', 'Example'),
 			('${late(4)}', 'nppes-weekly', 'to-enrich', '{"phone":"850-555-0199","play_category":"associate"}', 'Example Enriched', 'Example'),
 			('${late(6)}', 'nppes-weekly', 'late-phone', '{"phone":"8505550100","play_category":"associate"}', 'Example Late Phone', 'Example');
@@ -1895,7 +1920,7 @@ test("every prospecting step rechecks identity, holds, clients and recent contac
 				started_at: "2026-12-11T10:00:00Z",
 				finished_at: "2026-12-11T10:10:00Z",
 				items: [
-					item("phone-held", { phone: "(850) 555-0100" }),
+					item("phone-held", { tenant_phone: "(850) 555-0100" }),
 					item("phone-shared", { phone: "850-555-0111" }),
 					item("email-and-line", {
 						email: "client@example.test",
@@ -2066,33 +2091,86 @@ test("every prospecting step rechecks identity, holds, clients and recent contac
 	assert.equal((await db.query("select from lead_outreach_send")).rowCount, 0);
 });
 
-test("the due read holds a touch once its lead becomes a client", async (t) => {
-	const { db, job } = await setup(t);
+test("an active represented deal stops the sequence while a service or parked deal does not", async (t) => {
+	const { db, due, partner } = await approvedCampaign(t);
 	await db.query(`
-		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
-		insert into candidate_email_check (email, status, provider, checked_at)
-		values ('worked@example.test', 'verified', 'millionverifier', now());
-		with enrolled as (
-			insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, status, batch_id, approved_by_user_id, approved_at)
-			values ('${sequence}', '${lead}', '${owner}', 'worked@example.test', 'active', gen_random_uuid(), '${owner}', now()) returning id
-		)
-		insert into lead_outreach_send (enrollment_id, step_order, owner_user_id, recipient_email, subject, body, scheduled_for, body_sha256)
-		select id, 1, '${owner}', 'worked@example.test', 'Example', 'Example', '2025-03-10T13:00:00Z', repeat('a', 64) from enrolled;
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into deal (name, owner_user_id) values ('Example Representation', '${owner}');
+		insert into deal_party (deal_id, party_id, role)
+		select id, '${lead}', 'vendor' from deal where name = 'Example Representation';
+		update lead_outreach_send set scheduled_for = '2025-03-10T13:00:00Z' where step_order = 1;
 	`);
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2025-03-10T13:01:00Z"),
 	});
-	const due = async () =>
-		leadOutreachDueSchema.parse(
-			await expectJson(await job("/lead-outreach/due?owner=example_partner")),
-		);
-	assert.equal((await due()).sends.length, 1);
+	assert.equal((await due()).length, 1);
 	await db.query(`
 		insert into party_role (party_id, role) values ('${lead}', 'client');
-		insert into client (party_id) values ('${lead}');
+		insert into deal_party (deal_id, party_id, role)
+		select id, '${lead}', 'client' from deal where name = 'Example Representation';
 	`);
-	assert.equal((await due()).sends.length, 0);
+	assert.deepEqual(await due(), []);
+	const enroll = () =>
+		partner("/campaigns/enroll", { sequence_id: sequence, party_ids: [lead] });
+	await db.query(
+		"update lead_sequence_enrollment set status = 'stopped_manual', stop_reason = 'Example', stopped_at = now()",
+	);
+	assert.partialDeepStrictEqual(await expectJson(await enroll()), {
+		excluded: [{ candidate_id: lead, reason: "existing_client" }],
+	});
+	await db.query(`
+		begin; set local engine.user_id = '${owner}'; set local engine.job = '';
+		update deal set parking_reason = 'other' where name = 'Example Representation';
+		commit;
+	`);
+	assert.partialDeepStrictEqual(await expectJson(await enroll()), {
+		excluded: [],
+	});
+});
+
+test("a closed-won deal contact is excluded from prospecting", async (t) => {
+	const { db, due, job, partner } = await approvedCampaign(t);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2025-03-04T15:00:00Z"),
+	});
+	assert.equal((await due()).length, 1);
+	await db.query(`
+		begin; set local engine.job = 'old_system'; set local engine.user_id = '${owner}';
+		insert into job (slug, label) values ('cadence', 'Example cadence') on conflict do nothing;
+		insert into role (slug, label) values ('client_contact', 'Client contact') on conflict do nothing;
+		insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+		insert into deal (name, owner_user_id) values ('Example Closed Deal', '${owner}');
+		insert into deal_party (deal_id, party_id, role)
+		select id, '${lead}', 'client_contact' from deal where name = 'Example Closed Deal';
+		insert into deal_phase_change (deal_id, phase, happened_at)
+		select id, 'closed', '2025-03-04T14:00:00Z' from deal where name = 'Example Closed Deal';
+		commit;
+	`);
+	const sends = await due();
+	const { items } = await expectJson<{ items: { id: string }[] }>(
+		await job("/cadence?collection=leads", undefined, "cadence"),
+	);
+	await db.query(
+		"update lead_sequence_enrollment set status = 'stopped_manual', stop_reason = 'Example', stopped_at = now()",
+	);
+	const { excluded } = await expectJson<{
+		excluded: { candidate_id: string; reason: string }[];
+	}>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			party_ids: [lead],
+		}),
+	);
+	assert.deepEqual(
+		{ due: sends.length, cadence: items.map(({ id }) => id), excluded },
+		{
+			due: 0,
+			cadence: [],
+			excluded: [{ candidate_id: lead, reason: "existing_client" }],
+		},
+	);
 });
 
 test("the due read rechecks an approved prospect's identity and recent partner contact", async (t) => {
@@ -2334,7 +2412,7 @@ test("claim refuses a prospect whose address another prospect opted out of", asy
 	);
 });
 
-test("Home offers no warm-reply address that a held party shares", async (t) => {
+test("a warm reply stays visible without a draft after its address is held", async (t) => {
 	const { db, home, job } = await setup(t);
 	await db.query(`
 		insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, status, batch_id,
@@ -2371,7 +2449,7 @@ test("Home offers no warm-reply address that a held party shares", async (t) => 
 		),
 		{ recipients: [{ email: "worked@example.test", blocked: true }] },
 	);
-	assert.deepEqual(await warm(), [[lead, "Example Worked", null]]);
+	assert.deepEqual(await warm(), [[lead, undefined, undefined]]);
 });
 
 test("a shared office phone sends a fresh email to review without refusing it", async (t) => {
@@ -2444,6 +2522,50 @@ test("a shared office phone sends a fresh email to review without refusing it", 
 			),
 		),
 		{ recipients: [{ email: "line-fresh@example.test", blocked: false }] },
+	);
+});
+
+test("a phone on a recorded opt-out stays held even when it was never saved to the party", async (t) => {
+	const { db, partner } = await setup(t);
+	const candidate = "00000000-0000-4000-8000-000000000412";
+	await db.query(`
+		with account as (
+			insert into social_account (platform, owner_party_id, handle)
+			values ('facebook', '${owner}', 'example-account') returning id
+		), idea as (
+			insert into idea (angle, hook, pillar, is_exploration)
+			values ('Example angle', 'Example hook', 'Example pillar', true) returning id
+		), published as (
+			insert into post (social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id, idea_id)
+			select account.id, 'facebook', 'text', now(), 'published', now(), 'example-412', idea.id
+			from account, idea returning id
+		), tracked as (
+			insert into tracked_link (code, post_id, destination, offer)
+			select 'exm0412', id, 'https://example.test/inquire/exm0412', 'lease_timeline_audit' from published
+			returning code, post_id, offer
+		), inquiry as (
+			insert into marketing_inquiry (id, link_code, post_id, offer, name, phone, outcome, party_id)
+			select gen_random_uuid(), code, post_id, offer, 'Example Worked', '+18505550154', 'known_contact', '${lead}'
+			from tracked returning id
+		)
+		insert into marketing_inquiry_response (inquiry_id, revision, responder_id, action)
+		select id, revision, '${owner}', action from inquiry, (values (1, 'claim'), (2, 'opt_out')) r(revision, action);
+		insert into candidate (id, source, source_key, source_row, name, qualification)
+		values ('${candidate}', 'nppes-weekly', 'example-refused-phone',
+			'{"phone":"850-555-0154","email":"fresh-412@example.test"}', 'Example Prospect', 'Example');
+	`);
+	const profile = leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${candidate}`)),
+	);
+	assert.equal(profile.do_not_contact, true);
+	assert.deepEqual(
+		await expectJson(
+			await partner(`/candidates/${candidate}/promote`, {}),
+			409,
+		),
+		{
+			error: "do_not_contact",
+		},
 	);
 });
 

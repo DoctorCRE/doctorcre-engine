@@ -20,6 +20,7 @@ const candidate = {
   action_channel: "walk_in",
   email_status: "mx_ok",
   estimated_lease_on: "2027-08-01",
+  do_not_contact: false,
 };
 const second = {
   ...candidate,

@@ -244,6 +244,7 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
           action_channel: "email",
           email_status: "verified",
           enrolled_by: { first_name: "Alder", status: "draft" },
+          do_not_contact: false,
         },
       ],
       next_cursor: null,
@@ -261,6 +262,42 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
   const profileLink = view.document.querySelector("table a");
   assert.equal(profileLink?.getAttribute("href"), `/leads/${candidateId}?mode=live`);
   assert.equal(view.document.querySelector(".lead-management-enrollment")?.textContent, "Draft by Alder");
+});
+
+test("prospect rows keep unknown restrictions distinct from a confirmed hold and clearance", async (t) => {
+  const rows = [
+    { name: "Example Unknown" },
+    { name: "Example Held", do_not_contact: true },
+    { name: "Example Cleared", do_not_contact: false },
+  ];
+  const view = await hub(t, "mode=live&tab=categories", (path) => {
+    if (path === "/categories?contract=lead-hub-categories.v2") return categories;
+    assert.equal(path, "/candidates/search");
+    return {
+      candidates: rows.map((row, index) => ({
+        id: `00000000-0000-4000-8000-00000000002${index}`,
+        practice_name: null,
+        county: null,
+        state: null,
+        play_category: "associate",
+        vertical: "dental",
+        estimated_lease_on: null,
+        action_channel: "email",
+        email_status: "verified",
+        ...row,
+      })),
+      next_cursor: null,
+    };
+  });
+  await view.click("Associate Doctors");
+  await view.click("Dental");
+  const tableRows = Array.from(view.document.querySelectorAll("tbody tr"));
+  const row = (name: string) => tableRows.find((entry) => entry.textContent.includes(name))?.textContent ?? "";
+  assert.match(row("Example Unknown"), /Contact restriction unknown/);
+  assert.doesNotMatch(row("Example Unknown"), /Enroll|Log Walk-In/);
+  assert.match(row("Example Held"), /Do not contact/);
+  assert.doesNotMatch(row("Example Held"), /Claim|Enroll|Log Walk-In/);
+  assert.match(row("Example Cleared"), /Claim.*Enroll.*Log Walk-In/);
 });
 
 test("profile shows source and verification evidence and logs a visit into the timeline", async (t) => {
