@@ -583,7 +583,7 @@ async function loadProspects(
 			${input.counties.length ? sql`and lower(c.county) = any(${input.counties.map((county) => county.toLowerCase().replace(/ county$/, ""))}::text[])` : sql``}
 		`
 		}
-		order by c.id limit 500
+		order by ${"play" in input ? sql`(c.action_channel = 'email') desc, ` : sql``}c.id limit 500
 	`.execute(tx);
 	return rows.map((row) => ({
 		...row,

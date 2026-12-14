@@ -7,7 +7,6 @@ import {
   type LeadPlayCategory,
   type LeadVertical,
   OUTREACH_HARD_CAP,
-  OUTREACH_WEEK1_CAP,
 } from "../../../../shared/lead-management-wire.ts";
 import {
   type EnrollmentPreview,
@@ -357,20 +356,19 @@ function BatchWizard({
   const [play, setPlay] = useState<LeadPlayCategory | null>(null);
   const [specialties, setSpecialties] = useState<LeadVertical[] | null>(null);
   const [counties, setCounties] = useState("");
-  const [allowMxOnly, setAllowMxOnly] = useState(false);
+  const [allowMxOverride, setAllowMxOverride] = useState<boolean | null>(null);
   const [preview, setPreview] = useState<BatchPreview>();
   const [approval, setApproval] = useState("");
   const { busy, error, run } = useLeadMutation();
   if (!sequence) return <p>No active sequences can enroll prospects.</p>;
   const currentPlay = play ?? sequence.play_category;
   const currentSpecialties = specialties ?? defaultSpecialties(sequence);
-  const mxAvailable = control?.daily_cap === OUTREACH_WEEK1_CAP;
+  const allowMxOnly = allowMxOverride ?? control?.allow_mx_only ?? true;
 
   function enroll(event: FormEvent<HTMLFormElement>, selected: Sequence) {
     event.preventDefault();
     const countyText = String(new FormData(event.currentTarget).get("counties") ?? "");
     setCounties(countyText);
-    const mxOnly = mxAvailable && allowMxOnly;
     const audience: EnrollmentSelection = recipient
       ? recipient.kind === "candidate"
         ? { candidate_ids: [recipient.id] }
@@ -384,12 +382,12 @@ function BatchWizard({
             .filter(Boolean),
         };
     void run(async () => {
-      const batch = await client.enroll(selected.id, audience, mxOnly);
+      const batch = await client.enroll(selected.id, audience, allowMxOnly);
       if ("play" in audience) {
         setPlay(audience.play);
         setSpecialties(audience.verticals);
       }
-      setPreview({ batch, audience, sequenceName: selected.name, allowMxOnly: mxOnly });
+      setPreview({ batch, audience, sequenceName: selected.name, allowMxOnly });
     }, refresh);
   }
 
@@ -407,7 +405,7 @@ function BatchWizard({
               setPreview(undefined);
               setCounties("");
               setSpecialties(null);
-              setAllowMxOnly(false);
+              setAllowMxOverride(null);
             }}
           >
             Start another batch
@@ -557,18 +555,16 @@ function BatchWizard({
               </label>
             </>
           )}
-          {mxAvailable && (
-            <label className="lead-management-check">
-              <input
-                type="checkbox"
-                name="allow_mx_only"
-                checked={allowMxOnly}
-                disabled={busy}
-                onChange={(event) => setAllowMxOnly(event.currentTarget.checked)}
-              />{" "}
-              Include local mail-server checked addresses
-            </label>
-          )}
+          <label className="lead-management-check">
+            <input
+              type="checkbox"
+              name="allow_mx_only"
+              checked={allowMxOnly}
+              disabled={busy}
+              onChange={(event) => setAllowMxOverride(event.currentTarget.checked)}
+            />{" "}
+            Include local mail-server checked addresses
+          </label>
           <button className="v2-btn v2-btn--primary" type="submit" disabled={busy}>
             {busy ? "Preparing preview…" : "Preview batch"}
           </button>
