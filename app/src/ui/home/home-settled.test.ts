@@ -103,7 +103,7 @@ test("Doc's take says what Doc did for the move and why it leads, and nothing fo
   );
   assert.equal(
     docsTake(overdueLead, overdueMoves, today, "Send counter LOI after Thursday showing"),
-    "Unblocks the next step (Send counter LOI after Thursday showing). Ask Doc below to draft an update.",
+    "Clear this first so you can send counter LOI after Thursday showing, or ask Doc to draft it.",
   );
 });
 

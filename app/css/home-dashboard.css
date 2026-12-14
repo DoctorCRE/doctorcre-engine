@@ -78,7 +78,7 @@
   margin-inline: auto;
   padding-block: var(--space-3);
 }
-.home-memo .home-group-heading { padding-inline: var(--space-3); color: var(--fg-2); }
+.home-memo .home-group-heading { padding-inline: var(--space-3); color: var(--fg-1); }
 /* Memo and phone rows carry a trailing chevron beside the meta and title lines. */
 .home-memo .home-move-row { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
 .home-memo .home-move-row .v2-row-meta { grid-column: 1 / 3; }
@@ -239,18 +239,18 @@
 .home-focus-meta [data-tone="danger"] { color: var(--danger-ink); }
 .home-focus-lead > .home-doc-take {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: var(--space-2);
   margin: var(--space-4) 0 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-3);
-  background-color: var(--bg-raised);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background-color: var(--fill);
   color: var(--fg-1);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-.home-doc-take .home-doc-spark { align-self: center; }
+.home-doc-take .home-doc-spark { align-self: flex-start; margin-block-start: 2px; }
 .home-doc-take strong { font-weight: var(--font-weight-strong); }
 .home-focus-lead:empty { display: none; }
 .home-focus-host > .v2-pane .v2-pane-title { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
@@ -443,7 +443,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-schedule-chip-link > :is(.home-schedule-next, time) { flex: none; }
 .home-schedule-chip-link > span:last-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-schedule-chip-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-1); }
-.home-schedule-chip[data-next] { flex: 0 1 auto; min-inline-size: 224px; max-inline-size: 320px; border-color: var(--ring); background-color: var(--bg-raised); color: var(--fg-1); }
+.home-schedule-chip[data-next] { flex: 0 0 auto; max-inline-size: 360px; border-color: var(--ring); background-color: var(--bg-raised); color: var(--fg-1); }
 .home-schedule-chip[data-ended] { border-color: var(--line-1); color: var(--fg-3); }
 .home-schedule-next { color: var(--accent-ink); font-weight: var(--font-weight-strong); }
 .home-schedule-now { flex: none; inline-size: 8px; block-size: 32px; }
@@ -516,7 +516,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-ribbon-watch:empty { display: none; }
 .home-ribbon-watch .watch-launch { border: 0; block-size: 100%; }
 .home-ribbon-watch .watch-launch strong { color: var(--warn-ink); }
-.home-memo .home-docs-read { margin: var(--space-3) 0 var(--space-4); padding: 0 var(--space-3); background-color: transparent; box-shadow: none; }
+.home-memo .home-docs-read { margin: var(--space-3) 0 var(--space-4); padding: 0 calc(var(--space-3) * 2); background-color: transparent; box-shadow: none; }
 .home-memo .home-docs-read p { font-size: var(--font-size-title); line-height: var(--line-height-title); }
 .home-memo .home-docs-activity { margin: var(--space-2) 0 0; padding: 0; border: 0; }
 .home-move-list [data-inbox-row] + [data-inbox-row],
@@ -692,7 +692,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-day-ribbon .home-next-meeting {
     display: flex;
     justify-content: flex-start;
-    gap: 10px;
+    gap: 8px;
     block-size: 44px;
     border: 1px solid var(--line-2);
     border-radius: var(--radius-3);
@@ -740,7 +740,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-focus-host > dialog.v2-sheet .v2-pane-actions > div > .v2-btn { flex: 1 1 0; justify-content: center; white-space: nowrap; }
   .home-focus-host > dialog.v2-sheet .v2-pane-actions > div > .v2-btn--primary { flex-grow: 1.5; }
   .home-outreach :is(.v2-btn, .v2-field) { min-block-size: 44px; }
-  .home-group-heading { padding-inline: var(--space-1); min-block-size: 24px; color: var(--fg-2); }
+  .home-group-heading { padding-inline: var(--space-3); min-block-size: 24px; color: var(--fg-2); }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }
   .home-schedule { display: none; }
   .home-queue, .home-focus { overflow: visible; }

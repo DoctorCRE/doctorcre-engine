@@ -36,7 +36,7 @@ export function stakesInPlay(moves: readonly QueueMove[] | undefined): Stakes | 
 function leadReason({ move, reason }: LeadMove): string {
   switch (reason.kind) {
     case "overdue":
-      return `${reason.days} day${reason.days === 1 ? "" : "s"} late`;
+      return `${reason.days}\u00A0day${reason.days === 1 ? "" : "s"}\u00A0late`;
     case "prep":
       return `${formatClock(new Date(reason.start))} prep`;
     case "date":
@@ -114,7 +114,8 @@ export function docsTake(
   if (!work && isLead && move.kind === "item") {
     const trimmed = nextStep?.trim();
     if (trimmed && trimmed.toLowerCase() !== move.title.trim().toLowerCase()) {
-      return `Unblocks the next step (${trimmed}). Ask Doc below to draft an update.`;
+      const step = trimmed.charAt(0).toLowerCase() + trimmed.slice(1).replace(/\.$/, "");
+      return `Clear this first so you can ${step}, or ask Doc to draft it.`;
     }
     return "Clear this first to keep the deal moving, or ask Doc below to draft an update.";
   }

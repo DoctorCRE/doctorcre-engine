@@ -514,7 +514,7 @@ function lastContact(text: string | null, day: string | null, today: string, kin
   const when = activityWhen(day, today);
   const source = [kind, when].filter(Boolean).join(" ");
   if (!summary) return capitalize(source) || "None on record";
-  return source ? `${summary} (${source})` : summary;
+  return source ? `${summary.replace(/\.$/, "")} · ${source}` : summary;
 }
 
 function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>, today: string) {

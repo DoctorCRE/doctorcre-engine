@@ -52,7 +52,7 @@ Mark done advances to the next lead in the current view after the Engine confirm
 
 **Schedule** shows the day's meetings in Central time as time and title chips on a rail, includes planned tours, dims ended meetings, and highlights the next meeting. Today's rail marks the current time and says how long until the next meeting. The Calendar link ends the rail. When the Engine advances the agenda, Schedule and the phone Next strip show Tomorrow, and the Calendar link opens that day. When meetings fail to load, Schedule says **Meetings unavailable.** An ended meeting can require a separate outcome review. Overdue confirmed critical dates appear under Overdue, and those in the next 14 days appear in Your Moves. Proposals stay in deal review. [Calendar](calendar.md#critical-dates)
 
-**Stakes in play** holds its place in the ribbon and fills in after the dashboard loads. It shows the estimated fees for distinct deals in today's moves as one figure, the number of deals with a fee, and the overdue move count.
+**Stakes in play** holds its place in the ribbon and fills in after the dashboard loads. It shows the estimated fees for distinct deals in today's moves as one figure, the number of deals with a fee (or "No fees listed" when none carry a fee), and the overdue move count.
 
 **Doc watch** appears when the current partner has a [watch result](doc.md#watch-this) that needs attention. A matching source takes priority. The cell opens the watch dialog. Doc-only and snoozed results stay out of the Home suggestion. An active watch leaves the business task count and the original move as they are.
 
