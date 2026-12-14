@@ -140,14 +140,14 @@ export function authoredRanges(
 	return ranges && gapsMatch(body, ranges, history) ? ranges : null;
 }
 
-export const modelTextTruncated = (body: string) =>
+const modelTextTruncated = (body: string) =>
 	[...body].length > MODEL_TEXT_LIMIT;
 
 const EVENTS = {
 	inbound: { request: "inbound_request", promise: "inbound_promise" },
 	sent: { request: "sent_request", promise: "sent_promise" },
 } as const;
-export type MailEvent =
+type MailEvent =
 	(typeof EVENTS)[keyof typeof EVENTS][keyof (typeof EVENTS)["sent"]];
 const FOLLOW_UPS: readonly MailEvent[] = ["inbound_promise", "sent_request"];
 
@@ -185,7 +185,7 @@ const refuse = (status: 400 | 404 | 409, error: Refusal["error"]): never => {
 };
 
 /** Locks the email row in a mailbox the partner holds, then reads the source a typed request was made from. */
-export async function lockMailSource(
+async function lockMailSource(
 	tx: Transaction<DB>,
 	activity_id: string,
 	user_id: string,
