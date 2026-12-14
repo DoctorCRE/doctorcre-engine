@@ -642,7 +642,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     }
   });
 
-  await t.test("Week is a seven-column agenda that shows a busy day whole", async () => {
+  await t.test("Week is a seven-column calendar that shows a busy day whole", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     try {
       await openCalendar(page, server, "/calendar?view=week&d=2026-12-03");
@@ -659,6 +659,29 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await closeCalendar(page);
     }
   });
+
+  for (const width of [320, 390, 1440]) {
+    await t.test(`List focuses the clicked day and returns to the full week at ${width}px`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width < 400 });
+      t.after(() => closeCalendar(page));
+      await openCalendar(page, server, "/calendar?view=list&d=2026-12-08");
+      const agenda = page.locator("#calAgenda");
+      const tuesday = agenda.locator('[data-day="2026-12-08"].cal-agenda-group');
+      const thursday = agenda.locator('[data-day="2026-12-10"].cal-agenda-group');
+      const day = page.locator('#calStrip [data-select-day="2026-12-08"]');
+      await expect(tuesday).toContainText("Example site walk prep");
+      await expect(thursday).toContainText("12 stops");
+      await day.click();
+      await expect(day).toHaveAttribute("aria-pressed", "true");
+      await expect(tuesday).toContainText("Example site walk prep");
+      await expect(thursday).toHaveCount(0);
+      const fullWeek = page.getByRole("button", { name: "Full week" });
+      await fullWeek.press("Enter");
+      await expect(day).toBeFocused();
+      await expect(day).toHaveAttribute("aria-pressed", "false");
+      await expect(thursday).toContainText("12 stops");
+    });
+  }
 
   await t.test("short phone Week and List meet the bottom navigation", async (t) => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -900,30 +923,82 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     assert.equal(wrap, "normal", "Coming up titles wrap instead of single-line truncating");
   });
 
-  await t.test("compact Week folds overflowing wrapped cards into +N more with zero clipping", async (t) => {
+  await t.test("Week aligns Central start times, scales duration and gives overlaps separate lanes", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, reducedMotion: "reduce" });
     t.after(() => closeCalendar(page));
-    const dense = Array.from({ length: 8 }, (_, index) => ({
-      key: `dense-${index}`,
-      start: `2026-12-08T${String(14 + index).padStart(2, "0")}:00:00Z`,
-      title: `Example long wrapped commercial site walkthrough meeting ${index + 1}`,
-      location: "1400 Example Parkway",
-    }));
+    const items = [
+      { key: "early", start: "2026-12-08T11:30:00Z", end: "2026-12-08T12:00:00Z", title: "Example early meeting" },
+      { key: "noon-tue", start: "2026-12-08T18:00:00Z", end: "2026-12-08T19:00:00Z", title: "Example Tuesday at noon" },
+      {
+        key: "overlap",
+        start: "2026-12-08T18:30:00Z",
+        end: "2026-12-08T19:30:00Z",
+        title: "Example overlapping meeting",
+      },
+      {
+        key: "noon-wed",
+        start: "2026-12-09T18:00:00Z",
+        end: "2026-12-09T20:00:00Z",
+        title: "Example Wednesday at noon",
+      },
+      { key: "later", start: "2026-12-08T20:30:00Z", end: "2026-12-08T20:45:00Z", title: "Example afternoon meeting" },
+      { key: "late", start: "2026-12-09T02:00:00Z", end: "2026-12-09T03:00:00Z", title: "Example late meeting" },
+      { key: "all-day", start: "2026-12-08T06:00:00Z", all_day: true, title: "Example all-day meeting" },
+    ];
     await openCalendar(page, server, "/calendar?view=week&d=2026-12-08", {
-      criticalDates: { ...dates, critical_dates: [] },
       meetingPayload: {
         ...meetings,
-        meetings: [{ ...meetings.meetings[0], items: dense }],
+        meetings: [{ ...meetings.meetings[0], items }],
         tours: { state: "empty", items: [] },
       },
       now: "2026-12-08T18:00:00Z",
     });
-    await expect
-      .poll(async () => {
-        const reading = await cellReading(page, "2026-12-08");
-        return { total: reading.chips + reading.more, clipped: reading.clipped, folded: reading.more > 0 };
-      })
-      .toEqual({ total: 8, clipped: 0, folded: true });
+    const hours = page.locator("#calGrid .cal-week-hour");
+    await expect(hours).toHaveText([
+      "7 AM",
+      "8 AM",
+      "9 AM",
+      "10 AM",
+      "11 AM",
+      "12 PM",
+      "1 PM",
+      "2 PM",
+      "3 PM",
+      "4 PM",
+      "5 PM",
+      "6 PM",
+      "7 PM",
+    ]);
+    const event = (key: string) => page.locator(`#calGrid [data-entry="meeting:${key}"]`);
+    const box = async (locator: ReturnType<Page["locator"]>) => {
+      const rect = await locator.boundingBox();
+      assert.ok(rect);
+      return rect;
+    };
+    const [start, noon, one, end, tue, wed, overlap, later, early, late, allDay] = await Promise.all([
+      box(hours.nth(0)),
+      box(hours.nth(5)),
+      box(hours.nth(6)),
+      box(hours.nth(12)),
+      ...["noon-tue", "noon-wed", "overlap", "later", "early", "late", "all-day"].map((key) => box(event(key))),
+    ]);
+    assert.ok(start && noon && one && end && tue && wed && overlap && later && early && late && allDay);
+    const near = (actual: number, expected: number) =>
+      assert.ok(Math.abs(actual - expected) <= 0.5, `${actual} vs ${expected}`);
+    const noonGuide = cellOf(page, "2026-12-08").locator(".cal-week-line").nth(5);
+    await expect(noonGuide).toHaveCSS("border-top-width", "1px");
+    near((await box(noonGuide)).y, noon.y);
+    near(tue.y, noon.y);
+    near(wed.y, noon.y);
+    near(later.y, noon.y + 2.5 * (one.y - noon.y));
+    near(later.height, tue.height / 4);
+    near(tue.height, one.y - noon.y);
+    near(wed.height, 2 * tue.height);
+    assert.ok(overlap.y < tue.y + tue.height && tue.x + tue.width <= overlap.x);
+    near(early.y, start.y);
+    near(late.y + late.height, end.y);
+    assert.ok(allDay.y + allDay.height <= start.y);
+    await expect(cellOf(page, "2026-12-08").getByText("Example site walk prep")).toBeVisible();
     assert.deepEqual(await pageFits(page), { width: true, height: true });
   });
 
