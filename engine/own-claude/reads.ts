@@ -10,6 +10,7 @@ import {
 	knowledgeSearchInput,
 	searchDocKnowledge,
 } from "../doc-knowledge.ts";
+import { ownClaudeActions, readDocWorkflows } from "../doc-launches.ts";
 import { primaryPartyContact } from "../doc-reads.ts";
 import { readUnpaidDealPayments } from "../invoices.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -52,6 +53,10 @@ const detailInput = z.strictObject({
 	deal_id: uuid,
 	topic: knowledgeFilters.shape.topic,
 });
+const actionsInput = z.strictObject({
+	kind: z.enum(["deal", "lead", "vendor", "email"]),
+	id: uuid.toLowerCase(),
+});
 const activityInput = z
 	.strictObject({
 		query: text.optional(),
@@ -60,7 +65,12 @@ const activityInput = z
 	})
 	.refine((args) => (args.query === undefined) !== (args.ref === undefined));
 
-type Viewer = { db: Transaction<DB>; userId: string; origin: string };
+type Viewer = {
+	db: Transaction<DB>;
+	userId: string;
+	origin: string;
+	canPropose: boolean;
+};
 
 const notFound = { status: "not_found" };
 const error = (code: string) => ({ status: "error", code });
@@ -365,6 +375,22 @@ async function recentActivity(
 	});
 }
 
+async function listActions(
+	{ db, userId, origin, canPropose }: Viewer,
+	record: z.infer<typeof actionsInput>,
+) {
+	const read = await readDocWorkflows(db, userId, {
+		pattern: null,
+		kind: null,
+		record,
+	});
+	if (!read?.recordReadable) return notFound;
+	return ok({
+		record,
+		...ownClaudeActions(read.rows, record, { origin, canPropose }),
+	});
+}
+
 type Result = Record<string, unknown>;
 
 export function toolResult(result: Result) {
@@ -416,6 +442,14 @@ const reads = new Map([
 			detailInput,
 			"Read a deal, actions, dates, unpaid payments and required rules for saving. Follow save_requirements and pass requirements_hash to propose_save when present. Supply a Knowledge topic for applicable guidance cards. Read selected cards with read_knowledge_items before citing.",
 			getDeal,
+		),
+	],
+	[
+		"list_actions",
+		tool(
+			actionsInput,
+			"List the approved actions for a deal, lead, vendor or message. Each action names the tools to use. Each handoff explains a step this connection cannot take and links to the signed-in DoctorCRE screen where the partner can.",
+			listActions,
 		),
 	],
 	[
@@ -478,7 +512,7 @@ export async function callReadTool(
 	}: {
 		origin: string;
 		connectionString: string | undefined;
-		partner: { id: string; slug: string };
+		partner: { id: string; slug: string; scopes: readonly string[] };
 	},
 ) {
 	const run = reads.get(name)?.parse(input === undefined ? {} : input);
@@ -488,7 +522,12 @@ export async function callReadTool(
 			result = connectionString
 				? await nextPartnerRead(connectionString, partner.slug, (db, userId) =>
 						userId === partner.id
-							? run({ db, userId, origin })
+							? run({
+									db,
+									userId,
+									origin,
+									canPropose: partner.scopes.includes("mcp:propose"),
+								})
 							: Promise.resolve(notFound),
 					)
 				: error("unavailable");

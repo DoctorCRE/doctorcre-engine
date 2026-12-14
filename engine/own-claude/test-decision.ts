@@ -252,7 +252,7 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 						{
 							origin: issuer,
 							connectionString: door.readerUrl,
-							partner: { id: joe, slug: "joe" },
+							partner: { id: joe, slug: "joe", scopes: ["mcp:read"] },
 						},
 					)
 				).structuredContent;
@@ -1535,7 +1535,7 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 				{
 					origin: issuer,
 					connectionString: door.readerUrl,
-					partner: { id: joe, slug: "joe" },
+					partner: { id: joe, slug: "joe", scopes: ["mcp:read"] },
 				},
 			);
 			const step = z.object({ id: z.uuid(), version: z.number().int() });

@@ -15,7 +15,6 @@ import type {
 	DocStandingJob,
 	DocStandingJobOccurrence,
 	DocTurn,
-	DocWorkflow,
 	DocWorkflowList,
 } from "../shared/doc.ts";
 import {
@@ -79,6 +78,7 @@ import {
 	turnsOnBranch,
 } from "./doc-history.ts";
 import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
+import { askDocWorkflows, readDocWorkflows } from "./doc-launches.ts";
 import {
 	type DocLinkBackend,
 	type DocReadinessCode,
@@ -280,82 +280,55 @@ const skillTitles = {
 	vendor_outreach: "Draft email",
 } satisfies Record<DocSkillContext["skill"], string>;
 
-const workflowQuery = z.strictObject({
-	q: z
-		.tuple([
-			z
-				.string()
-				.max(200)
-				.refine((q) => !q.includes("\0") && q.isWellFormed()),
-		])
-		.optional(),
-	kind: z.tuple([z.enum(["workflow", "playbook"])]).optional(),
-});
+// A prepared clause-comments email starts a chat on its own skill, outside the skill sessions.
+const clauseCommentsSkill = storedClauseDraftContext.shape.skill.value;
+const isChatSkill = (name: string) =>
+	name === clauseCommentsSkill || Object.hasOwn(skillTitles, name);
 
-const workflowLaunches = [
-	{ kind: "deal", skill: "catch_me_up" },
-	{ kind: "deal", skill: "client_website" },
-	{ kind: "deal", skill: "compare_lois" },
-	{ kind: "deal", workflow: "deal_follow_up" },
-	{ kind: "email", workflow: "email_reply" },
-	{ kind: "lead", skill: "lead_outreach" },
-	{ kind: "deal", skill: "requirement_email" },
-	{ kind: "vendor", skill: "vendor_outreach" },
-] satisfies DocWorkflow["launches"];
+const workflowQuery = z
+	.strictObject({
+		q: z
+			.tuple([
+				z
+					.string()
+					.max(200)
+					.refine((q) => !q.includes("\0") && q.isWellFormed()),
+			])
+			.optional(),
+		kind: z.tuple([z.enum(["workflow", "playbook"])]).optional(),
+		record_kind: z
+			.tuple([z.enum(["deal", "lead", "vendor", "email"])])
+			.optional(),
+		record_id: z.tuple([contextId]).optional(),
+		skill: z.tuple([z.string().refine(isChatSkill)]).optional(),
+	})
+	.refine(({ record_kind, record_id }) => !record_kind === !record_id)
+	.refine(({ record_id, skill }) => record_id || !skill);
 
 async function listDocWorkflows(c: Context<DocEnv>) {
 	const parsed = workflowQuery.safeParse(c.req.queries());
 	if (!parsed.success) return reject(400, "invalid_field_value");
 	const connection = c.env.DATABASE?.connectionString;
 	if (!connection) return reject(503, "database_unavailable");
-	const q = parsed.data.q?.[0];
-	const pattern = q ? `%${q.replace(/([\\%_])/g, "\\$1")}%` : null;
-	const kind = parsed.data.kind?.[0] ?? null;
+	const { q, kind, record_kind, record_id, skill } = parsed.data;
+	const text = q?.[0];
+	const pattern = text ? `%${text.replace(/([\\%_])/g, "\\$1")}%` : null;
+	const record =
+		record_kind && record_id
+			? { kind: record_kind[0], id: record_id[0] }
+			: null;
 	const workflows = await nextPartnerRead(
 		connection,
 		c.get("partner").slug,
 		async (db, owner) => {
 			if (!owner) return reject(422, "unauthenticated");
-			const {
-				rows: [menu],
-			} = await sql<{
-				workflows: Omit<DocWorkflow, "launches">[];
-			}>`
-				select coalesce((
-					select jsonb_agg(item order by lower(item.title) collate "C", item.item_id)
-					from (
-						select i.id as item_id, r.version, i.kind, r.title, left(r.notes, 240) as summary,
-							tags.topics, w.deal_kind, w.selector, i.private_to_user_id is not null as private
-						from knowledge_item i
-						cross join lateral live_knowledge_revision(i.id) r
-						left join workflow w on w.id = i.id
-						cross join lateral (
-							select array(
-								select t.topic from knowledge_revision_topic t
-								where (t.item_id, t.version) = (r.item_id, r.version)
-								order by t.topic collate "C"
-							) as topics
-						) tags
-						where i.kind in ('workflow', 'playbook') and (${kind}::text is null or i.kind = ${kind})
-							and (i.private_to_user_id is null or i.private_to_user_id = ${owner}::uuid)
-							and (${pattern}::text is null or r.title ilike ${pattern} or r.notes ilike ${pattern}
-								or exists (
-									select from knowledge_topic t where t.slug = any(tags.topics)
-										and (t.slug ilike ${pattern} or t.label ilike ${pattern})
-								))
-					) item
-				), '[]') as workflows
-				where knowledge_partner() = ${owner}::uuid
-			`.execute(db);
-			if (!menu) return reject(422, "unauthenticated");
-			return menu.workflows.map((item) => ({
-				...item,
-				launches: workflowLaunches.filter((launch) =>
-					item.topics.includes(
-						"skill" in launch ? launch.skill : launch.workflow,
-					),
-				),
-			}));
+			const read = await readDocWorkflows(db, owner, {
+				pattern,
+				kind: kind?.[0] ?? null,
+				record,
+			});
+			if (!read) return reject(422, "unauthenticated");
+			return askDocWorkflows(read, record, !!skill);
 		},
 	);
 	return c.json({ workflows } satisfies DocWorkflowList);

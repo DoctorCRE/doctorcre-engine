@@ -76,12 +76,12 @@ import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./d
 import {
   docWorkflowList,
   GuidanceReview,
+  launchRecord,
   type QuickChoice,
   TemplatePrerequisites,
   templateDeal,
   templateReview,
   useDocQuickActions,
-  type WorkflowLaunch,
 } from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
 import { DocWatches } from "./doc-watches.tsx";
@@ -5537,7 +5537,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const restoreCaret = useRef<boolean | number>(false);
   const firstContext = turns[0]?.context;
   const origin = recordSkillContext.safeParse(firstContext).data;
-  const boundSkill = firstContext && "skill" in firstContext;
   const outreachKind = origin?.kind;
   const outreachId = origin?.id;
   const originSkill = origin?.skill;
@@ -5605,7 +5604,25 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const linkedLabel = useLinkedRecordLabel(origin ? undefined : linked, outreachOrigin?.record.label ?? knownLabel);
   const quickTargets = [firstPick?.ref, linked, recordRef.safeParse(id ? firstContext : initialContext).data];
   const quickTarget = quickTargets.find((target) => target && target.kind === quickAction?.launch.kind);
-  const workflowContext = quickAction && quickTarget ? { ...quickAction.launch, id: quickTarget.id } : undefined;
+  const quickActionsReady =
+    ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
+  const quickActions = useDocQuickActions({
+    enabled: quickActionsReady,
+    record: quickTargets.map((target) => launchRecord.safeParse(target).data).find(Boolean),
+    skill: firstContext && "skill" in firstContext ? firstContext.skill : undefined,
+    selected: choice,
+    load: (path, signal) => docFetch(path, docWorkflowList, { signal, boundRead: true }),
+    onPick(action, { start, end }) {
+      setQuickAction(action);
+      recall.current = null;
+      writeQuestion(question.slice(0, start) + question.slice(end), start);
+    },
+    onStale: () => setQuickAction(undefined),
+  });
+  const workflowContext =
+    quickAction && quickTarget && quickActions.selectionOffered
+      ? { ...quickAction.launch, id: quickTarget.id }
+      : undefined;
   const templateDealId = templateDeal(quickAction?.launch, quickTarget?.id);
   const quickRecordKind = quickAction?.launch.kind;
   const pickForAction = quickRecordKind === "deal" || quickRecordKind === "lead" ? quickRecordKind : undefined;
@@ -6533,24 +6550,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     showQuestion(text, caret);
   }
 
-  const quickActionsReady =
-    ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
-  const quickActions = useDocQuickActions({
-    enabled: quickActionsReady,
-    context: quickTargets.find((target) => target)?.kind,
-    accepts: (launch: WorkflowLaunch) =>
-      (launch.kind === "deal" ||
-        launch.kind === "lead" ||
-        quickTargets.some((target) => target?.kind === launch.kind)) &&
-      ("skill" in launch || !boundSkill),
-    load: (signal) => docFetch("/workflows", docWorkflowList, { signal, boundRead: true }),
-    onPick(action, { start, end }) {
-      setQuickAction(action);
-      recall.current = null;
-      writeQuestion(question.slice(0, start) + question.slice(end), start);
-    },
-  });
-
   function quoteSelection(text: string) {
     if (!ready || pendingAsk) return;
     recall.current = null;
@@ -7366,7 +7365,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
               </div>
             )}
             {linked && <WorkflowRecordBadge record={linked} label={linkedLabel} />}
-            {choice && "review" in choice && (
+            {choice && "review" in choice && quickActions.selectionOffered && (
               <GuidanceReview choice={choice} onClose={() => setQuickAction(undefined)} />
             )}
             {templateDealId && (
