@@ -1173,6 +1173,7 @@ test('Link recovery stays in the drawer and retries the same request', async () 
 test('Lead details keep names and plans readable and omit absent facts', async t => {
   const board = workspace();
   Object.assign(board.leads[0], { doctor_name: '(TBD: office contact) (V-SUP-901)', city: null, state: null, score: null });
+  board.leads[1].event_confidence = 'medium';
   const s = await setup({
     getWorkspace: async () => board,
     getLeadDetail: async ({ id }) => ({ detail: {
@@ -1191,6 +1192,9 @@ test('Lead details keep names and plans readable and omit absent facts', async t
   await s.app.readDetail(id(2));
   assert.match(body.querySelector('.detail-summary').textContent, /Lead score78\/ 100/);
   assert.match(body.querySelector('.detail-overview').textContent, /MarketPensacola, FL/);
+  const renewal = [...body.querySelectorAll('.detail-overview h3')].find(heading => heading.textContent === 'Possible renewal').parentElement;
+  assert.equal(renewal.querySelector('time').dateTime, '2027-03-01');
+  assert.match(renewal.textContent, /Estimate confidencemedium/);
 });
 
 test('a lead the app cannot read is counted on the board and named in the console, and the others still show',async t=>{

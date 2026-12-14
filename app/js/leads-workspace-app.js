@@ -559,6 +559,23 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     ? shown
     : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
+  const attentionFor = (lead, today) => leadAttention(lead, {
+    quiet: followUp(lead), emailAcknowledged: emailAcknowledgements.get(lead.id) === "cleared",
+    nextActionDay: toDay(lead.next_action_date), today,
+  });
+
+  function rankedRows(ordered) {
+    return ordered.length ? el("ul", { "class": "lead-rows", "role": "list" }, ordered.map(({ lead, attention }) =>
+      row(lead, attention.badge, stageLabel(normalizedStage(lead))))) : "";
+  }
+
+  function stageList(ordered) {
+    if (state.filters.quiet) return rankedRows(ordered);
+    const urgent = state.filters.stage ? [] : ordered.filter(({ attention }) => attention.urgent);
+    const remaining = ordered.slice(urgent.length);
+    return [rankedRows(urgent), ...FILTER_STAGES.map(([key, text]) => stageGroup(remaining, key, text))];
+  }
+
   function paintBoardRows(shown, { loading, resultsReady }, attentionById) {
     const board = $("leadBoard");
     board.dataset.view = listView() ? "list" : "board";
@@ -594,11 +611,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       const ordered = shown.map(lead => ({ lead, attention: attentionById.get(lead.id) }))
         .sort(({ attention: a }, { attention: b }) => a.priority - b.priority || a.commitment.localeCompare(b.commitment));
       if (listView()) {
-        const list = state.filters.quiet
-          ? el("ul", { "class": "lead-rows", "role": "list" }, ordered.map(({ lead, attention }) =>
-              row(lead, attention.badge, stageLabel(normalizedStage(lead)))))
-          : FILTER_STAGES.map(([key, text]) => stageGroup(ordered, key, text));
-        board.replaceChildren(fragment(el("div", { "class": "lead-list" }, list)));
+        board.replaceChildren(fragment(el("div", { "class": "lead-list" }, stageList(ordered))));
       } else {
         board.replaceChildren(fragment(el("div", { "class": "stage-columns" }, LANE_STAGES.map(([key, text]) => stageLane(ordered, key, text)))));
       }
@@ -680,10 +693,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (state.board && state.filters.owner !== "unclaimed" && !owners.includes(state.filters.owner)) state.filters.owner = "";
     if (state.board && !markets.includes(state.filters.market)) state.filters.market = "";
     const today = businessDay();
-    const attentionById = new Map(leads.map(lead => [lead.id, leadAttention(lead, {
-      quiet: followUp(lead), emailAcknowledged: emailAcknowledgements.get(lead.id) === "cleared",
-      nextActionDay: toDay(lead.next_action_date), today,
-    })]));
+    const attentionById = new Map(leads.map(lead => [lead.id, attentionFor(lead, today)]));
     const needsAttention = lead => attentionById.get(lead.id).needsAttention;
     const scoped = visibleLeads(leads, state.filters);
     const attention = scoped.filter(needsAttention);
@@ -1114,6 +1124,21 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
 );
   }
 
+  function leadReasonPanel(reason) {
+    if (reason.confidence === "unknown") return "";
+    const evidence = reason.evidence;
+    const evidenceLabel = evidence.kind === "segment" ? "Recorded segment" : "Estimated lease date";
+    const value = evidence.kind === "segment" ? evidence.value
+      : el("time", { "datetime": evidence.date }, shortDate(evidence.date, true));
+    return el("section", { "class": "detail-panel" },
+      el("h3", null, reason.label),
+      el("dl", evidence.kind === "lease_estimate" ? { "class": "plan-window" } : null,
+        el("dt", null, evidenceLabel), el("dd", null, value),
+        evidence.kind === "lease_estimate" && evidence.confidence
+          ? [el("dt", null, "Estimate confidence"), el("dd", null, evidence.confidence)] : ""),
+    );
+  }
+
   function leadNotes(detail) {
     const plans = (detail.plans ?? detail.notes ?? "").split(/\n\s*\n/)
       .map(text => withoutRecordCodes(text.replace(/\bT\d+\s+(?:open|closed)\b[.]?/gi, ""))).filter(Boolean);
@@ -1355,6 +1380,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const addNote = sharedNotesOn(doc) && UUID.test(detail.party_id ?? "");
     const stepHost = $("detailBody").querySelector("[data-party-step]");
     const leaseDate = toDay(detail.est_lease_event);
+    const { reason } = attentionFor(detail, businessDay());
+    const planLeaseDate = reason.evidence?.kind === "lease_estimate" ? null : leaseDate;
     const lastArchive = detail.stage_history.find(entry => entry.stage === "archived");
     const becameDeal = normalizedStage(detail) === "archived" && lastArchive?.reason === "became a deal in the old system";
     const move = automaticMove(detail), undo = undoReview(detail);
@@ -1369,7 +1396,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       addNote ? el("section", { "class": "detail-panel", "data-step-slot": "" }) : "",
       el("div", { "class": "detail-overview" },
         contact,
-        leadPlansPanel(detail, plan, planDetails, leaseDate),
+        leadReasonPanel(reason),
+        leadPlansPanel(detail, plan, planDetails, planLeaseDate),
         leadMarket(detail) ? el("section", { "class": "detail-panel lead-location", "data-lead-location": "" }, el("h3", null, "Where"), el("div", { "class": "lead-location-body" })) : "",
       ),
       leadSourceEmail(detail), renderTiming(doc, detail.opportunity_timing, true, !!leaseDate),

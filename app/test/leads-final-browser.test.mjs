@@ -39,23 +39,23 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
     },
   });
   await page.goto('http://localhost/leads');
-  await page.locator('#leadBoard [data-lead-id]').first().waitFor();
-  const claim = page.locator('#leadBoard').getByRole('button', { name: 'Claim', exact: true }).first();
+  const newCards = page.locator('#leadBoard [data-stage="new"] .lead-card');
+  await expect(newCards.first().locator('[data-lead-name]')).toHaveText('Dr. Example 2');
+  await expect(newCards.nth(1).locator('[data-lead-name]')).toHaveText('Dr. Example 1');
+  const owned = page.locator(`#leadBoard .lead-card[data-lead-id="${id(2)}"]`);
+  const unclaimed = page.locator(`#leadBoard .lead-card[data-lead-id="${id(1)}"]`);
+  const claim = unclaimed.getByRole('button', { name: 'Claim', exact: true });
   assert.ok(await claim.count(), 'the board exposes a labelled Claim action');
   const bounds = await claim.boundingBox();
   assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, `Claim is on the first screen: ${JSON.stringify(bounds)}`);
-  assert.equal(await page.locator('.lead-card').nth(1).getByRole('button', { name: 'Claim', exact: true }).count(), 0, 'owned leads cannot be claimed');
+  assert.equal(await owned.getByRole('button', { name: 'Claim', exact: true }).count(), 0, 'owned leads cannot be claimed');
   assert.equal(await page.locator('[data-stage="qualified"] [data-claim]').count(), 2, 'Claim is offered on unclaimed leads across active stages');
   assert.equal(await page.locator('[data-stage="qualified"] .lead-unclaimed').count(), 0);
-  const owned = page.locator('.lead-card').nth(1);
   await owned.getByText('Follow-up late').waitFor();
   assert.deepEqual(await owned.locator('[data-lead-name], .lead-owner .sr-only, .v2-tag').allTextContents(), [
     'Follow-up late', 'Dr. Example 2', 'Example-partner',
   ]);
   assert.equal(await page.locator('.lead-card .v2-tag[data-status="danger"]').count(), 1);
-  const unclaimed = page.locator('.lead-card').first();
-  assert.equal(await unclaimed.locator('[data-lead-name]').textContent(), 'Dr. Example 1');
-  assert.equal(await unclaimed.getByRole('button', { name: 'Claim', exact: true }).count(), 1);
   await expect(owned.locator('.lead-open')).toHaveAccessibleDescription('Follow-up late Example-partner Dental Pensacola, FL');
   await expect(unclaimed.locator('.lead-open')).toHaveAccessibleDescription('Dental Pensacola, FL');
   await expect(page.locator('[data-stage="qualified"] .lead-open').first()).toHaveAccessibleDescription('Dental Pensacola, FL');
@@ -65,14 +65,13 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
     assert.equal(await card.locator('button:not(.lead-open, [data-claim])').count(), 0, 'Claim is the only card action');
   await chooseFilter(page, 'owner', 'unclaimed');
   assert.equal(await page.locator('#leadCount').innerText(), '44 leads');
-  assert.equal(await page.locator('.lead-card').nth(1).getByRole('button', { name: 'Claim', exact: true }).count(), 1);
+  assert.equal(await claim.count(), 1);
   await chooseFilter(page, 'stage', 'qualified');
   assert.equal(await page.locator('#leadCount').innerText(), '2 leads');
   await chooseFilter(page, 'stage', 'archived');
   assert.equal(await page.locator('#leadCount').innerText(), '1 lead');
   assert.equal(await page.locator('#leadBoard [data-claim]').count(), 0);
   await chooseFilter(page, 'stage', '');
-  const drawer = page.locator('#leadDetail');
   await claim.press('Space');
   await settles(async () => assert.equal(await page.locator('#moveAnnouncement').innerText(), 'Lead claimed'));
   assert.equal(writes.length, 1);

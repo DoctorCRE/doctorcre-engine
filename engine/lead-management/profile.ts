@@ -6,6 +6,7 @@ import {
 	leadProfileV2Schema,
 } from "../../shared/lead-management.ts";
 import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
+import { prospectReason } from "../../shared/lead-priority.ts";
 import { contactHolds } from "../contact-holds.ts";
 import { currentLeadPractice, leadSpecialty } from "../leads/board.ts";
 import type { DB } from "../next-database.d.ts";
@@ -139,35 +140,17 @@ async function nearbyRadar(
 type WorkedLead = NonNullable<Awaited<ReturnType<typeof workedLead>>>;
 type ProfileFacts = ReturnType<typeof classifyCandidate> & StoredClassification;
 
-const workedLeadPlays: [StoredClassification["play_category"], RegExp][] = [
-	["relocating", /\b(relocat\w*|out of state|inbound move\w*)\b/],
-	[
-		"lease_renewal",
-		/\b(lease renew\w*|lease expir\w*|lease event\w*|t[123])\b/,
-	],
-	["associate", /\bassociate\w*\b/],
-	[
-		"transition",
-		/\b(transition\w*|exit\w*|post sale|retir\w*|winding down|practice sale)\b/,
-	],
-	[
-		"startup",
-		/\b(start ?ups?|new entit\w*|new formation\w*|pre entity|new practice)\b/,
-	],
-	[
-		"expansion",
-		/\b(expansion|practice owners?|owner occup\w*|institutional|national accounts?|second location|2nd location|additional location)\b/,
-	],
-];
-
 function workedLeadClassification(party?: WorkedLead): StoredClassification {
 	const segment = (party?.segment ?? "")
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, " ")
 		.trim();
+	const reason = prospectReason({
+		segment: party?.segment ?? null,
+		est_lease_event: party?.estimated_lease_on ?? null,
+	});
 	const play_category =
-		workedLeadPlays.find(([, pattern]) => pattern.test(segment))?.[0] ??
-		(party?.estimated_lease_on ? "lease_renewal" : "unclassified");
+		reason.kind === "unknown" ? "unclassified" : reason.kind;
 	return {
 		play_category,
 		vertical: "other",
