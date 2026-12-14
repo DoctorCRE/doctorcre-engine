@@ -630,7 +630,7 @@ type RosterPerson = Roster["people"][number];
 const centralDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
 const onDay = (at: string) => centralDay.format(new Date(at));
 
-export function rosterStage({ status, last_sent, next_send, stopped_at }: RosterPerson) {
+function rosterStage({ status, last_sent, next_send, stopped_at }: RosterPerson) {
   const ended = (label: string) => (stopped_at ? `${label} · ${onDay(stopped_at)}` : label);
   switch (status) {
     case "replied":

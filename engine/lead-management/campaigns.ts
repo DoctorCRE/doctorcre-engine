@@ -719,7 +719,7 @@ async function prospectSelection(
 	};
 }
 
-export async function retireDrafts(
+async function retireDrafts(
 	tx: Transaction<DB>,
 	owner: string,
 	ids: string[],

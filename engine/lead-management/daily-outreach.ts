@@ -51,11 +51,11 @@ const centralWeekday = new Intl.DateTimeFormat("en-US", {
 	weekday: "short",
 });
 
-export const centralDate = (at: Date) => centralDay.format(at);
+const centralDate = (at: Date) => centralDay.format(at);
 const weekday = (at: Date) =>
 	!["Sat", "Sun"].includes(centralWeekday.format(at));
 
-export const dailyBatchId = (owner: string, date: string) =>
+const dailyBatchId = (owner: string, date: string) =>
 	hashedUuid(["daily outreach", owner, date]);
 
 function earlierBatchIds(owner: string, date: string) {
@@ -92,7 +92,7 @@ function fit(sequence: Sequence, row: PoolRow) {
 	return audience.includes(row.vertical) ? 1 : null;
 }
 
-export function matchSequence(row: PoolRow, available: readonly Sequence[]) {
+function matchSequence(row: PoolRow, available: readonly Sequence[]) {
 	let best: { sequence: Sequence; score: number } | undefined;
 	for (const sequence of available) {
 		const score = fit(sequence, row);
