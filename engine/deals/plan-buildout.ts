@@ -72,7 +72,7 @@ const FILE_CLASSES = {
 	estoppel: /estoppel/i,
 	change_order: /change\s+order/i,
 	// Invoices, pay applications and draw requests ask for money; only a paid invoice or a receipt shows it changed hands.
-	paid_invoices: /(?<!\bnot\s)\bpaid\b|\breceipts?\b|proof\s+of\s+payment/i,
+	paid_invoices: /\bpaid\b|\breceipts?\b|proof\s+of\s+payment/i,
 	lien_waivers: /lien\s+waiver|lien\s+release/i,
 	certificate_of_occupancy: /certificate\s+of\s+occupancy|occupancy\s+permit/i,
 	delivery: /deliver|substantial\s+completion|possession/i,
@@ -87,14 +87,31 @@ const FILE_NAMES =
 	"(estoppel|change order|paid|receipt|payment|lien|occupancy|deliver|completion|possession|bid|quote|estimate|pricing)";
 const FILES_PER_NAME = 24;
 
+// Estimates, schedules, applications and drafts date a plan, not a finished milestone.
+const UNSETTLED =
+	/\b(?:estimated?|anticipated|expected|projected|target(?:ed)?|schedul(?:e|ed|ing)|planned|tentative|proposed|pending|draft|appl(?:ied|ication)|submitted|unissued|to\s+be|not\s+(?:yet\s+)?(?:been\s+)?(?:issued|delivered|complete[d]?))\b/i;
+const UNPAID =
+	/\bunpaid\b|\b(?:not|never)\s+(?:yet\s+)?(?:been\s+)?paid\b|\b(?:pending|awaiting)\s+payment\b|\bpayment\s+pending\b/i;
+// A file named for a step proves nothing when its name or text says the step has not happened.
+const UNDONE: Partial<Record<FileClass, RegExp>> = {
+	paid_invoices: UNPAID,
+	certificate_of_occupancy: UNSETTLED,
+	delivery: UNSETTLED,
+};
+
 const words = (name: string) => name.replace(/[_.-]+/g, " ");
-const classOf = ({ name }: Filed): FileClass | null =>
-	COMMISSION.test(name)
-		? null
-		: ((Object.keys(FILE_CLASSES) as FileClass[]).find((kind) =>
-				FILE_CLASSES[kind].test(words(name)),
-			) ?? null);
 const textOf = ({ pages }: Filed) => (pages ?? []).join("\n");
+function classOf(file: Filed): FileClass | null {
+	const name = words(file.name);
+	const kind = COMMISSION.test(name)
+		? undefined
+		: (Object.keys(FILE_CLASSES) as FileClass[]).find((each) =>
+				FILE_CLASSES[each].test(name),
+			);
+	if (!kind) return null;
+	const undone = UNDONE[kind];
+	return undone?.test(name) || undone?.test(textOf(file)) ? null : kind;
+}
 const readable = (file: Filed) => /\S/.test(textOf(file));
 const everyPageRead = ({ pages }: Filed) =>
 	Boolean(pages?.length) && (pages ?? []).every((page) => /\S/.test(page));
@@ -114,85 +131,121 @@ const amountsIn = (text: string) =>
 		};
 	});
 const centsOf = (text: string) => amountsIn(text)[0]?.cents ?? null;
-// An order that also states contract sums is left unread rather than guessed.
-const changeOf = (file: Filed) => {
-	const [only, ...others] = new Set(
-		amountsIn(textOf(file)).map(({ cents }) => cents),
-	);
-	return only !== undefined && !others.length ? only : null;
-};
+const sum = (cents: number[]) =>
+	cents.length ? cents.reduce((all, each) => all + each) : null;
+const SUBTOTAL = /\b(?:sub)?total\b/i;
+// Contract sums and loose line items leave an order unread; only its one amount, or one total its items add up to, is read.
+function changeOf(file: Filed) {
+	const amounts = textOf(file)
+		.split("\n")
+		.flatMap((line) =>
+			amountsIn(line).map(({ cents }) => ({
+				cents,
+				total: SUBTOTAL.test(line),
+			})),
+		);
+	const [only, ...more] = amounts;
+	if (only && !more.length) return only.cents;
+	const [total, ...otherTotals] = amounts.filter(({ total }) => total);
+	const items = amounts.flatMap(({ cents, total }) => (total ? [] : [cents]));
+	return total && !otherTotals.length && sum(items) === total.cents
+		? total.cents
+		: null;
+}
 
 const EXCLUDED =
-	/\b(?:excluded|exclusions?|exclude[sd]?|not\s+included|by\s+others|by\s+(?:owner|landlord|tenant)|n\/a)\b/i;
-const INCLUDED = /\bincluded\b/i;
+	/\b(?:exclusions?|exclud(?:e[sd]?|ing)|except(?:ing)?|not\s+includ(?:ed|ing)|by\s+others|by\s+(?:owner|landlord|tenant)|n\/a)\b/i;
+const INCLUDED = /\binclud(?:ed|es|ing)\b/i;
+// A note qualifies the scope before it: an excluding or including parenthetical, or the rest of the line after such a word.
+const NOTES =
+	/\([^()]*\)?|\b(?:exclusions?|exclud(?:es?|ing)|except(?:ing)?|not\s+including|includ(?:es|ing))\b[^()]*/gi;
 const TOTAL = /\b(?:total|base\s+bid|lump\s+sum)\b/i;
 const tradesIn = (line: string) =>
 	TRADES.flatMap(([trade, pattern]) => (pattern.test(line) ? [trade] : []));
 
-// A price outranks a note that the trade is included, which outranks an exclusion or a bare mention.
-const RANK: Record<TradeAnswer["state"], number> = {
-	open: 0,
-	excluded: 1,
-	included: 2,
-	priced: 3,
-};
-function answer(
-	answers: Map<string, TradeAnswer>,
-	trade: string,
-	next: TradeAnswer,
-) {
-	const now = answers.get(trade);
-	if (now?.state === "priced" && next.state === "priced")
-		answers.set(trade, { state: "priced", cents: now.cents + next.cents });
-	else if (!now || RANK[next.state] > RANK[now.state]) answers.set(trade, next);
+type Unpriced = Exclude<TradeAnswer["state"], "priced">;
+const stateOf = (clause: string): Unpriced =>
+	EXCLUDED.test(clause)
+		? "excluded"
+		: INCLUDED.test(clause)
+			? "included"
+			: "open";
+// A note that the trade is included outranks an exclusion, which outranks a bare mention.
+const RANK: Record<Unpriced, number> = { open: 0, excluded: 1, included: 2 };
+function clausesOf(line: string) {
+	const notes = [...line.matchAll(NOTES)]
+		.map(([note]) => note)
+		.filter((note) => stateOf(note) !== "open");
+	const rest = notes.reduce((left, note) => left.replace(note, " "), line);
+	// Words after the price that exclude or include something note another scope, as in "$30,000 - permits excluded".
+	const end = amountsIn(rest)[0]?.end ?? rest.length;
+	const tail = rest.slice(end);
+	return stateOf(tail) === "open"
+		? { scope: rest, notes }
+		: { scope: rest.slice(0, end), notes: [...notes, tail] };
 }
 
-const stateOf = (line: string) =>
-	EXCLUDED.test(line)
-		? ("excluded" as const)
-		: INCLUDED.test(line)
-			? ("included" as const)
-			: ("open" as const);
-function answerLine(
-	answers: Map<string, TradeAnswer>,
-	line: string,
-	[first, ...rest]: [string, ...string[]],
-	cents: number | null,
-) {
-	const state = stateOf(line);
-	// A priced line keeps its price even when it notes what the price leaves out.
-	answer(
-		answers,
-		first,
-		cents === null ? { state } : { state: "priced", cents },
-	);
-	for (const trade of rest) answer(answers, trade, { state });
+type Tally = { state: Unpriced; items: number[]; totals: number[] };
+function answerOf({ state, items, totals }: Tally): TradeAnswer {
+	const itemized = sum(items);
+	const [total] = totals;
+	if (total === undefined)
+		return itemized === null ? { state } : { state: "priced", cents: itemized };
+	// A trade total repeats its itemized lines; one that disagrees with them or with another total settles nothing.
+	return totals.every((each) => each === total) &&
+		(itemized === null || itemized === total)
+		? { state: "priced", cents: total }
+		: { state: "open" };
 }
-const pricedSum = (answers: Map<string, TradeAnswer>) => {
-	const priced = [...answers.values()].flatMap((found) =>
-		found.state === "priced" ? [found.cents] : [],
-	);
-	return priced.length ? priced.reduce((sum, cents) => sum + cents) : null;
-};
 
 function readBid(file: Filed) {
-	const answers = new Map<string, TradeAnswer>();
+	const tallies = new Map<string, Tally>();
+	const tallyOf = (trade: string) => {
+		const found = tallies.get(trade) ?? {
+			state: "open",
+			items: [],
+			totals: [],
+		};
+		tallies.set(trade, found);
+		return found;
+	};
+	const mark = (trades: string[], state: Unpriced) => {
+		for (const trade of trades) {
+			const found = tallyOf(trade);
+			if (RANK[state] > RANK[found.state]) found.state = state;
+		}
+	};
 	const lines = textOf(file)
 		.split("\n")
 		.map((line) => line.trim());
+	const shared: number[] = [];
 	let stated: number | null = null;
 	for (const line of lines) {
-		const trades = tradesIn(line);
-		// $0 is never a price; the trade stays open or excluded.
-		const cents = centsOf(line) || null;
-		if (trades[0])
-			answerLine(answers, line, [trades[0], ...trades.slice(1)], cents);
-		else if (cents !== null && TOTAL.test(line)) stated = cents;
+		const { scope, notes } = clausesOf(line);
+		for (const note of notes) mark(tradesIn(note), stateOf(note));
+		const trades = tradesIn(scope);
+		const state = stateOf(scope);
+		// $0 is never a price, and an excluded scope's amount is not part of the bid.
+		const cents = state === "excluded" ? null : centsOf(scope) || null;
+		const [trade, ...others] = trades;
+		if (cents !== null && trade && !others.length)
+			tallyOf(trade)[SUBTOTAL.test(scope) ? "totals" : "items"].push(cents);
+		else mark(trades, state);
+		if (cents === null) continue;
+		if (!trade && TOTAL.test(scope)) stated = cents;
+		// One price over several trades counts once but answers none of them; a subtotal over several repeats their lines.
+		else if (others.length && !SUBTOTAL.test(scope)) shared.push(cents);
 	}
+	const answers = new Map(
+		[...tallies].map(([trade, tally]) => [trade, answerOf(tally)]),
+	);
+	const priced = [...answers.values()].flatMap((found) =>
+		found.state === "priced" ? [found.cents] : [],
+	);
 	return {
 		answers,
 		exclusions: lines.filter((line) => EXCLUDED.test(line)),
-		total: stated ?? pricedSum(answers),
+		total: stated ?? sum([...priced, ...shared]),
 	};
 }
 
@@ -237,22 +290,20 @@ function dateIn(text: string) {
 	return found.sort((x, y) => x.at - y.at)[0]?.on ?? null;
 }
 
-const DELIVERED_LINE = /deliver|possession|substantial\s+completion/i;
-// Estimates, promises and applications date a plan, not a finished milestone.
-const TENTATIVE =
-	/\b(?:estimated?|anticipated|expected|projected|target(?:ed)?|scheduled|planned|tentative|proposed|pending|appl(?:ied|ication)|will|shall|to\s+be)\b/i;
-const UNDONE = /\bnot\s+(?:yet\s+)?(?:issued|delivered|complete[d]?)\b/i;
-function evidence(files: Filed[], onLine: RegExp | null): DatedEvidence | null {
-	for (const file of files) {
-		if (TENTATIVE.test(words(file.name)) || UNDONE.test(textOf(file))) continue;
-		const lines = textOf(file)
-			.split("\n")
-			.filter(
-				(line) => (!onLine || onLine.test(line)) && !TENTATIVE.test(line),
-			);
-		const on = dateIn(lines.join("\n"));
-		if (on) return { on, source: file.name };
-	}
+// A milestone counts only from a sentence that says it happened, never from one that promises it.
+const DELIVERED =
+	/\b(?:delivered|tendered|took\s+possession|substantial(?:ly)?\s+complet(?:ed|ion))\b/i;
+const ISSUED = /\bissu(?:ed?|ance)\b/i;
+const PROMISED = /\b(?:will|shall)\b/i;
+function evidence(files: Filed[], happened: RegExp): DatedEvidence | null {
+	for (const file of files)
+		for (const sentence of sentencesOf(textOf(file).replace(/\s+/g, " "))) {
+			const on =
+				happened.test(sentence) && !PROMISED.test(sentence)
+					? dateIn(sentence)
+					: null;
+			if (on) return { on, source: file.name };
+		}
 	return null;
 }
 
@@ -283,11 +334,14 @@ function timing(
 		: { basis: "after_delivery", days, source };
 }
 
-// A period ends a sentence only before a capital, so "sq. ft." and "s.f." stay whole.
+// Dotted area units lose their inner periods, and a period ends a sentence only before a capital.
+const DOTTED_UNITS = /\b(?:sq\.\s*f(?:ee)?t|(?:[nrup]\.\s*)*s\.\s*f)\b\.?/gi;
 const sentencesOf = (text: string | null) =>
-	text?.split(/(?<=;)\s+|(?<=\.)\s+(?=[A-Z])|\n+/) ?? [];
+	text
+		?.replace(DOTTED_UNITS, (unit) => unit.replace(/\.(?!$)/g, ""))
+		.split(/(?<=;)\s+|(?<=\.)\s+(?=[A-Z])|\n+/) ?? [];
 const PER_SF =
-	/^\s*(?:\/|per)\s*(?:rentable\s+|usable\s+)?(?:sq(?:uare)?\.?\s*(?:ft|feet|foot)|[ru]?\.?s\.?\s?f)\b/i;
+	/^\s*(?:(?:\/|per)\s*(?:rentable\s+|usable\s+)?(?:sq(?:uare)?\s*(?:ft|feet|foot)|n?[ru]?s\s?f)|p\s?sf)\b/i;
 function statedAllowance(text: string | null) {
 	for (const sentence of sentencesOf(text)) {
 		const [amount] = amountsIn(sentence);
@@ -344,12 +398,15 @@ const LANDLORD_WORK =
 	/\blandlord(?:'s|’s)?\s+work\b|\blandlord\s+(?:shall|will)\b|\bat\s+landlord(?:'s|’s)\s+(?:sole\s+)?(?:cost|expense)|\bturn-?key\b/i;
 const TENANT_WORK =
 	/\btenant(?:'s|’s)?\s+work\b|\btenant\s+(?:shall|will)\b|\bat\s+tenant(?:'s|’s)\s+(?:sole\s+)?(?:cost|expense)/i;
-// "Not to exceed" caps a cost; any other "not" denies a duty, so that sentence assigns no one.
-const NEGATED = /\bnot\b(?!\s+to\s+exceed)|n['’]t\b|\bnever\b/i;
+// Cost limits bound a price; any other denial or exclusion leaves the sentence's trades unassigned.
+const COST_LIMITS =
+	/\bnot\s+to\s+exceed\b|\bat\s+no\s+(?:additional\s+)?(?:cost|charge|expense)\b/gi;
+const DENIED =
+	/\b(?:not|no|never|neither|nor|none|without|exclud(?:e[sd]?|ing)|except(?:ing)?)\b|n['’]t\b/i;
 function responsibilities(text: string | null, trades: string[]) {
 	const found = new Map<string, Set<Responsibility>>();
 	for (const sentence of sentencesOf(text)) {
-		if (NEGATED.test(sentence)) continue;
+		if (DENIED.test(sentence.replace(COST_LIMITS, ""))) continue;
 		const landlord = LANDLORD_WORK.test(sentence);
 		if (landlord === TENANT_WORK.test(sentence)) continue;
 		for (const trade of tradesIn(sentence))
@@ -504,7 +561,7 @@ function datesOf(
 	{ lease, offer, move_in_on }: BuildoutFacts,
 	filesOf: (kind: FileClass) => Filed[],
 ) {
-	const delivery = evidence(filesOf("delivery"), DELIVERED_LINE);
+	const delivery = evidence(filesOf("delivery"), DELIVERED);
 	const leaseSource = `Lease version ${lease?.version}`;
 	const rent_start: Timing = lease
 		? timing(
@@ -523,7 +580,7 @@ function datesOf(
 					`Accepted round ${offer.round}`,
 					delivery,
 				);
-	const occupied = evidence(filesOf("certificate_of_occupancy"), null);
+	const occupied = evidence(filesOf("certificate_of_occupancy"), ISSUED);
 	const occupancy: Occupancy = occupied
 		? { state: "evidenced", ...occupied }
 		: move_in_on

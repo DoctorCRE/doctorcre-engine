@@ -616,3 +616,336 @@ test("a negated duty assigns no one the trade", () => {
 	assert.equal(of("Electrical"), "unassigned");
 	assert.equal(of("HVAC"), "landlord");
 });
+
+test("a price belongs to the scope it follows, not to the trades its notes exclude or include", () => {
+	for (const line of [
+		"Plumbing $8,000 (excludes electrical)",
+		"Plumbing (excludes electrical) $8,000",
+		"Plumbing $8,000 excluding electrical",
+		"Plumbing $8,000, except electrical",
+		"Plumbing $8,000 not including electrical",
+		"Plumbing $8,000 (electrical by others)",
+		"Plumbing $8,000 - electrical excluded",
+		"Plumbing $8,000\nElectrical by others $4,000",
+	]) {
+		const read = bid(
+			buildoutOf(facts(only("inline", "Inline bid.pdf", [line]))),
+			"inline",
+		);
+		assert.deepEqual(
+			read.answers.Plumbing,
+			{ state: "priced", cents: 800_000 },
+			line,
+		);
+		assert.deepEqual(read.answers.Electrical, { state: "excluded" }, line);
+		assert.deepEqual(read.open_trades, ["Electrical"], line);
+		assert.deepEqual(read.exclusions, [line.split("\n").at(-1)], line);
+		assert.equal(read.total_cents, 800_000, line);
+	}
+	const noted = bid(
+		buildoutOf(
+			facts(
+				only("noted", "Noted bid.pdf", [
+					"Electrical $5,000 (permits included)\nPainting $1,000 includes ceilings\nElectrical (rough-in and trim, $2,000)",
+				]),
+			),
+		),
+		"noted",
+	);
+	assert.deepEqual(noted.answers.Electrical, {
+		state: "priced",
+		cents: 700_000,
+	});
+	assert.deepEqual(noted.answers.Permits, { state: "included" });
+	assert.deepEqual(noted.answers.Ceilings, { state: "included" });
+	assert.deepEqual(noted.answers.Painting, { state: "priced", cents: 100_000 });
+});
+
+test("one price over several trades counts once and leaves each trade open", () => {
+	const shared = bid(
+		buildoutOf(
+			facts(
+				only("shared", "Shared bid.pdf", [
+					"Electrical and low voltage $5,000\nPainting $1,000",
+				]),
+			),
+		),
+		"shared",
+	);
+	assert.deepEqual(shared.answers.Electrical, { state: "open" });
+	assert.deepEqual(shared.answers["Low voltage"], { state: "open" });
+	assert.deepEqual(shared.open_trades, ["Electrical", "Low voltage"]);
+	assert.equal(shared.total_cents, 600_000);
+});
+
+test("a trade total counts once beside its itemized lines and a conflicting total leaves the trade open", () => {
+	const read = (pages: string) =>
+		bid(buildoutOf(facts(only("t", "Totals bid.pdf", [pages]))), "t");
+	for (const word of ["total", "subtotal", "Sub-total"]) {
+		const agreed = read(
+			`Electrical rough-in $6,000\nElectrical trim $5,000\nElectrical ${word} $11,000\nPainting $1,000`,
+		);
+		assert.deepEqual(
+			agreed.answers.Electrical,
+			{ state: "priced", cents: 1_100_000 },
+			word,
+		);
+		assert.equal(agreed.total_cents, 1_200_000, word);
+	}
+	const alone = read("Electrical total $9,000");
+	assert.deepEqual(alone.answers.Electrical, {
+		state: "priced",
+		cents: 900_000,
+	});
+	const conflict = read(
+		"Electrical rough-in $6,000\nElectrical trim $5,000\nElectrical total $12,000\nPainting $1,000",
+	);
+	assert.deepEqual(conflict.answers.Electrical, { state: "open" });
+	assert.deepEqual(conflict.open_trades, ["Electrical"]);
+	assert.equal(conflict.total_cents, 100_000);
+	const twoTotals = read("Electrical total $9,000\nElectrical total $8,000");
+	assert.deepEqual(twoTotals.answers.Electrical, { state: "open" });
+	const shared = read(
+		"Electrical $10,000\nPlumbing $10,000\nElectrical and plumbing subtotal $20,000",
+	);
+	assert.equal(shared.total_cents, 2_000_000);
+});
+
+test("a change order with several amounts is read only from one total its items add up to", () => {
+	const { change_orders } = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "equal",
+					name: "Change order 1.pdf",
+					pages: ["Electrical $500\nPlumbing $500"],
+				},
+				{
+					id: "summed",
+					name: "Change order 2.pdf",
+					pages: ["Electrical $500\nPlumbing $500\nTotal $1,000"],
+				},
+				{
+					id: "off",
+					name: "Change order 3.pdf",
+					pages: ["Electrical $500\nTotal $700"],
+				},
+				{
+					id: "sums",
+					name: "Change order 4.pdf",
+					pages: [
+						"Original contract total $11,000\nRevised contract total $11,500",
+					],
+				},
+				{ id: "repeat", name: "Change order 5.pdf", pages: ["$500", "$500"] },
+				{
+					id: "two-totals",
+					name: "Change order 6.pdf",
+					pages: [
+						"This change $500\nChange order total $500\nRevised contract total $11,500",
+					],
+				},
+			],
+		}),
+	);
+	assert.deepEqual(
+		change_orders.map(({ file, cents }) => [file.id, cents]),
+		[
+			["equal", null],
+			["summed", 100_000],
+			["off", null],
+			["sums", null],
+			["repeat", null],
+			["two-totals", null],
+		],
+	);
+});
+
+test("dotted area units in any case never split the allowance sentence", () => {
+	for (const terms of [
+		"Tenant shall receive a TI allowance of $45 per Sq. Ft. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 per SQ. FT. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 per Sq.Ft. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 per S.F. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 per R.S.F. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 per U.S.F. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 per N.R.S.F. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 P.S.F. Landlord shall install HVAC.",
+		"Tenant shall receive a TI allowance of $45 PSF. Landlord shall install HVAC.",
+	]) {
+		const buildout = buildoutOf(
+			facts({ lease: { ...lease, ti_per_sf: null, other_terms: terms } }),
+		);
+		assert.equal(buildout.allowance?.unit, "per_sf", terms);
+		assert.equal(buildout.allowance?.total_cents, 11_250_000, terms);
+		assert.equal(
+			buildout.trades.find(({ trade }) => trade === "HVAC")?.responsibility,
+			"landlord",
+			terms,
+		);
+	}
+});
+
+test("headings, wrapped lines and file names that leave a milestone unsettled are not evidence", () => {
+	const unsettled = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "1",
+					name: "Delivery schedule.pdf",
+					pages: ["Estimated dates\nDelivery: 2027-04-01"],
+				},
+				{
+					id: "2",
+					name: "Delivery letter.pdf",
+					pages: ["Landlord shall\ndeliver on 2027-04-01"],
+				},
+				{
+					id: "3",
+					name: "Delivery update.pdf",
+					pages: ["Premises delivery: 2027-04-01"],
+				},
+				{
+					id: "4",
+					name: "Delivery projection.pdf",
+					pages: ["Projected\nPremises delivered 2027-04-01"],
+				},
+				{
+					id: "4b",
+					name: "Delivery letter 2.pdf",
+					pages: ["The premises will be\ndelivered on 2027-04-01."],
+				},
+				{
+					id: "4c",
+					name: "Delivery schedule rev 2.pdf",
+					pages: ["Substantial completion 2027-04-01"],
+				},
+				{
+					id: "5",
+					name: "Certificate of occupancy.pdf",
+					pages: [
+						"Application for certificate of occupancy\nSubmitted: 2027-04-01",
+					],
+				},
+				{
+					id: "6",
+					name: "Certificate of occupancy - not issued.pdf",
+					pages: ["Certificate of occupancy\nIssued 2027-04-01"],
+				},
+				{
+					id: "7",
+					name: "Certificate of occupancy draft.pdf",
+					pages: ["Issued 2027-04-01"],
+				},
+				{
+					id: "8",
+					name: "Occupancy permit.pdf",
+					pages: ["Issue pending\n2027-04-01"],
+				},
+			],
+		}),
+	);
+	assert.equal(unsettled.delivery, null);
+	assert.equal(unsettled.rent_start.basis, "after_delivery");
+	assert.deepEqual(unsettled.occupancy, { state: "unknown" });
+	assert.deepEqual(
+		unsettled.proof.find(({ need }) => need === "certificate_of_occupancy")
+			?.files,
+		[],
+	);
+	const settled = buildoutOf(
+		facts({
+			files: [
+				{
+					id: "notice",
+					name: "Delivery notice.pdf",
+					pages: [
+						"Landlord delivered the premises\non January 15, 2027. Rent shall start 90 days later.",
+					],
+				},
+				{
+					id: "co",
+					name: "Certificate of occupancy.pdf",
+					pages: ["Certificate of occupancy\nDate issued:\n05/20/2027"],
+				},
+			],
+		}),
+	);
+	assert.deepEqual(settled.delivery, {
+		on: "2027-01-15",
+		source: "Delivery notice.pdf",
+	});
+	assert.deepEqual(settled.occupancy, {
+		state: "evidenced",
+		on: "2027-05-20",
+		source: "Certificate of occupancy.pdf",
+	});
+	const inspected = buildoutOf(
+		facts(
+			only("co", "Certificate of occupancy.pdf", [
+				"Certificate of occupancy\nInspection: 2027-04-01",
+			]),
+		),
+	);
+	assert.deepEqual(inspected.occupancy, { state: "unknown" });
+});
+
+test("an invoice whose name or text says it is unpaid is not proof of payment", () => {
+	const { proof } = buildoutOf(
+		facts({
+			files: [
+				{ id: "1", name: "Invoice not yet paid.pdf", pages: null },
+				{ id: "2", name: "Invoice - never paid.pdf", pages: null },
+				{ id: "3", name: "Invoice_still_not_paid.pdf", pages: null },
+				{ id: "4", name: "Invoice has not been paid.pdf", pages: null },
+				{ id: "5", name: "Awaiting payment receipt.pdf", pages: null },
+				{
+					id: "6",
+					name: "Paid invoice 4.pdf",
+					pages: ["Status: pending payment"],
+				},
+				{ id: "7", name: "Paid invoice 5.pdf", pages: ["Status: not\npaid"] },
+				{
+					id: "paid",
+					name: "Paid invoice 6.pdf",
+					pages: ["Paid in full 2027-02-01"],
+				},
+			],
+		}),
+	);
+	assert.deepEqual(
+		proof[0]?.files.map(({ id }) => id),
+		["paid"],
+	);
+});
+
+test("a sentence that disclaims a duty assigns no one, while cost caps still assign", () => {
+	const { trades } = buildoutOf(
+		facts({
+			lease: {
+				...lease,
+				other_terms: [
+					"Tenant shall have no responsibility for electrical work.",
+					"Tenant is not responsible for plumbing.",
+					"Landlord shall have no obligation to provide flooring.",
+					"Medical gas is excluded from Landlord's Work.",
+					"Landlord shall install HVAC at no cost to Tenant, not to exceed $5,000.",
+					"Tenant's Work: low voltage cabling.",
+				].join(" "),
+			},
+		}),
+	);
+	assert.deepEqual(
+		Object.fromEntries(
+			trades.map(({ trade, responsibility }) => [trade, responsibility]),
+		),
+		{
+			Electrical: "unassigned",
+			Flooring: "unassigned",
+			HVAC: "landlord",
+			"Low voltage": "tenant",
+			"Medical gas": "unassigned",
+			Plumbing: "unassigned",
+		},
+	);
+});
