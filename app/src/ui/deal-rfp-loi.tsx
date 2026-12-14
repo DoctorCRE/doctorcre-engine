@@ -459,6 +459,11 @@ function Packages({ dealId, request, changed }: Options & { changed: number }) {
 }
 
 export function mountDealRfpLoi(element: Element, options: Options) {
+  const heading = element.parentElement;
+  const headingStyle = heading?.classList.contains("workspace-tab-heading") ? heading.style : null;
+  const previousWrap = headingStyle?.flexWrap ?? "";
+  if (headingStyle) headingStyle.flexWrap = "wrap";
+
   const root = createRoot(element);
   let revision = options.revision;
   let changed = 0;
@@ -473,6 +478,7 @@ export function mountDealRfpLoi(element: Element, options: Options) {
     },
     dispose() {
       root.unmount();
+      if (headingStyle) headingStyle.flexWrap = previousWrap;
     },
   };
 }
