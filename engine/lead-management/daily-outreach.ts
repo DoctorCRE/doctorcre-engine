@@ -129,8 +129,8 @@ async function rankedPool(
 	const address = trimmed(sourceEmail);
 	const { rows } = await sql<PoolRow>`
 		select id, play_category, vertical from (
-			select c.id, c.play_category, c.vertical, ${likelihood} as score,
-				row_number() over (partition by c.play_category, c.vertical order by ${likelihood} desc, c.id) as place
+			select *, row_number() over (partition by play_category, vertical order by score desc, id) as place
+			from (select c.id, c.play_category, c.vertical, ${likelihood} as score
 			from candidate c
 			join lateral (select status from candidate_email_check where email = ${address} limit 1) ch on true
 			${signals}
@@ -139,7 +139,7 @@ async function rankedPool(
 				and c.id not in (select candidate_id from lead_sequence_enrollment
 					where candidate_id is not null and stop_reason is distinct from 'draft_superseded')
 				and ${address} not in (select recipient_email from lead_sequence_enrollment
-					where stop_reason is distinct from 'draft_superseded')
+					where stop_reason is distinct from 'draft_superseded')) pool
 		) ranked
 		where place <= ${perGroup}
 		order by score desc, id limit 500
