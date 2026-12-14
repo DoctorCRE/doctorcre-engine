@@ -29,7 +29,7 @@ import { SnapshotView } from "./territory-radar/snapshot-view.tsx";
 // The drawing docks the 400px pane from 1024px up and uses the bottom sheet below it.
 const SHEET_LAYOUT = "(max-width:1023px)";
 const VIEWS = [
-  { view: "snapshot", label: "Weekly Snapshot" },
+  { view: "snapshot", label: "Weekly Edition" },
   { view: "all", label: "All Signals" },
 ] as const;
 type View = (typeof VIEWS)[number]["view"];
@@ -307,6 +307,7 @@ function RadarContent({
   filters,
   selectedId,
   onOpen,
+  onState,
   onShowAll,
   onFilters,
   onMore,
@@ -318,6 +319,7 @@ function RadarContent({
   filters: RadarFilters;
   selectedId: string | null;
   onOpen: (id: string) => void;
+  onState: (id: string, state: RadarPartnerState | null) => void;
   onShowAll: (corridor?: RadarFilters["corridor"]) => void;
   onFilters: (next: RadarFilters) => void;
   onMore: () => void;
@@ -332,6 +334,7 @@ function RadarContent({
           snapshot={state.snapshot}
           selectedId={selectedId}
           onOpen={onOpen}
+          onState={onState}
           onCorridorMore={(corridor) => onShowAll(corridor)}
           onBrowseAll={() => onShowAll()}
           onReload={onReloadSnapshot}
@@ -437,6 +440,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
             filters={filters}
             selectedId={selectedId}
             onOpen={open}
+            onState={(id, next) => void session.saveState(id, next)}
             onShowAll={(corridor) => showView("all", corridor)}
             onFilters={setFilters}
             onMore={() => void session.loadMore()}

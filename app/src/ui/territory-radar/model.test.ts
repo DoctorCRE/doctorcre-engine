@@ -34,6 +34,7 @@ import {
 const SIGNAL_A = "00000000-0000-4000-8000-00000000a001";
 const SIGNAL_B = "00000000-0000-4000-8000-00000000a002";
 const SIGNAL_C = "00000000-0000-4000-8000-00000000a003";
+const SIGNAL_D = "00000000-0000-4000-8000-00000000a004";
 
 const item = (overrides: Partial<RadarItem> = {}): RadarItem => ({
   id: SIGNAL_A,
@@ -135,6 +136,39 @@ const feed = (): RadarFeed => ({
   items: [item()],
   next_before: "2026-12-06T02:00:00Z|00000000-0000-4000-8000-00000000a001",
   sources: { enabled: 54, ok_last_run: 52, failed_last_run: 2, last_run_finished_at: "2026-12-07T02:14:00Z" },
+});
+
+test("the Weekly Edition parses with its cited cards, which the reading pane finds first", () => {
+  const tower = card({ item_id: SIGNAL_D, title: "Harbor Regional Hospital patient tower" });
+  const story = {
+    headline: "Harbor Regional Hospital goes vertical",
+    kicker: "Pensacola · Medical",
+    corridor: "pensacola",
+    category: "medical",
+    writeup: "A four-story tower is coming.",
+    why_it_matters: "More beds bring more staff to nearby offices.",
+    sources: [tower],
+  } as const;
+  const edition = {
+    masthead: "Gulf Coast Development Dispatch",
+    editors_note: "A tall week.",
+    lead_story: story,
+    briefs: [],
+    corridor_dispatches: [],
+    rumor_mill: [],
+    composed_by: "editorial",
+    composed_at: "2026-12-07T03:00:00Z",
+  } as const;
+  const parsed = parseRadarSnapshot({ ...snapshot(), edition });
+  assert.deepEqual(parsed?.edition, edition);
+  assert.ok(parsed);
+  assert.deepEqual(
+    snapshotCards(parsed).map(({ item_id }) => item_id),
+    [SIGNAL_D, SIGNAL_A, SIGNAL_B, SIGNAL_C],
+  );
+  assert.equal(findSignal(SIGNAL_D, parsed, null, "snapshot")?.title, "Harbor Regional Hospital patient tower");
+  assert.equal(parseRadarSnapshot({ ...snapshot(), edition: { ...edition, lead_story: { ...story, sources: [] } } }), null);
+  assert.equal(parseRadarSnapshot({ ...snapshot(), edition: { ...edition, composed_by: "ghostwriter" } }), null);
 });
 
 test("snapshot parsing is jitless, strict about the contract, and keeps the shared corridor labels", () => {

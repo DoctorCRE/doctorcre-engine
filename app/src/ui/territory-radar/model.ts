@@ -16,6 +16,7 @@ import {
   type RadarCategory,
   type RadarConfidence,
   type RadarCorridor,
+  type RadarEditionRead,
   type RadarFeed,
   type RadarItem,
   type RadarLiveMatches,
@@ -126,6 +127,34 @@ const corridorDisplay = (corridor: RadarCorridor): RadarCorridorDisplay => {
   return display;
 };
 
+const sourced = { sources: z.array(radarCardSchema).min(1) };
+const editionStorySchema = z.object({
+  headline: z.string().min(1),
+  kicker: z.string(),
+  corridor: corridorSchema,
+  category: categorySchema,
+  writeup: z.string(),
+  why_it_matters: z.string(),
+  ...sourced,
+});
+const radarEditionSchema = z.object({
+  masthead: z.string().min(1),
+  editors_note: z.string(),
+  lead_story: editionStorySchema.nullable(),
+  briefs: z.array(editionStorySchema),
+  corridor_dispatches: z.array(
+    z.object({ corridor: corridorSchema, headline: z.string().min(1), writeup: z.string(), ...sourced }),
+  ),
+  rumor_mill: z.array(
+    z.object({ headline: z.string().min(1), corridor: corridorSchema, writeup: z.string(), ...sourced }),
+  ),
+  composed_by: z.enum(["editorial", "fallback"]),
+  composed_at: timestamp,
+}) satisfies z.ZodType<RadarEditionRead>;
+
+/** The Engine always attaches the edition; Home and an Engine mid-release may read a snapshot without one. */
+export type RadarSnapshotView = RadarSnapshot & { edition?: RadarEditionRead | undefined };
+
 const radarSnapshotSchema = z.object({
   schema_version: z.literal(RADAR_SNAPSHOT_VERSION),
   week_of: z.iso.date(),
@@ -139,7 +168,8 @@ const radarSnapshotSchema = z.object({
   ),
   rumor_watch: z.array(radarCardSchema),
   counts: z.object({ stories: count, items: count, stage_changes: count }),
-}) satisfies z.ZodType<RadarSnapshot>;
+  edition: radarEditionSchema.optional(),
+}) satisfies z.ZodType<RadarSnapshotView>;
 
 const radarFeedSchema = z.object({
   schema_version: z.literal(RADAR_FEED_VERSION),
@@ -159,7 +189,7 @@ const radarStateResponseSchema = z.object({
   updated_at: timestamp.nullable(),
 }) satisfies z.ZodType<RadarStateResponse>;
 
-export const parseRadarSnapshot = (value: unknown): RadarSnapshot | null =>
+export const parseRadarSnapshot = (value: unknown): RadarSnapshotView | null =>
   radarSnapshotSchema.safeParse(value).data ?? null;
 export const parseRadarFeed = (value: unknown): RadarFeed | null => radarFeedSchema.safeParse(value).data ?? null;
 export const parseRadarStateResponse = (value: unknown): RadarStateResponse | null =>
@@ -234,12 +264,25 @@ export const signalFromCard = (card: RadarCard): RadarSignal => ({
   corroborations: card.corroborations,
 });
 
+/** Every story of an edition, front page first, then the dispatches and the rumor mill. */
+export function editionStories(edition: RadarEditionRead) {
+  return [
+    ...(edition.lead_story ? [edition.lead_story] : []),
+    ...edition.briefs,
+    ...edition.corridor_dispatches,
+    ...edition.rumor_mill,
+  ];
+}
+
 /** Every card in a snapshot, in reading order, once each. */
-export function snapshotCards(snapshot: RadarSnapshot): RadarCard[] {
+export function snapshotCards(snapshot: RadarSnapshotView): RadarCard[] {
   const seen = new Set<string>();
-  return [...snapshot.top, ...snapshot.corridors.flatMap(({ items }) => items), ...snapshot.rumor_watch].filter(
-    (card) => !seen.has(card.item_id) && Boolean(seen.add(card.item_id)),
-  );
+  return [
+    ...(snapshot.edition ? editionStories(snapshot.edition).flatMap(({ sources }) => sources) : []),
+    ...snapshot.top,
+    ...snapshot.corridors.flatMap(({ items }) => items),
+    ...snapshot.rumor_watch,
+  ].filter((card) => !seen.has(card.item_id) && Boolean(seen.add(card.item_id)));
 }
 
 export function hasRadarItem(entry: RadarItem | RadarCard, id: string) {
@@ -249,7 +292,7 @@ export function hasRadarItem(entry: RadarItem | RadarCard, id: string) {
 /** The fullest record of one signal across the loaded reads; a feed row carries location and dates a card omits. */
 export function findSignal(
   id: string,
-  snapshot: RadarSnapshot | null,
+  snapshot: RadarSnapshotView | null,
   feed: RadarFeed | null,
   view: "snapshot" | "all" = "all",
 ): RadarSignal | null {

@@ -1,6 +1,6 @@
-import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../../shared/territory-radar-wire.ts";
+import type { RadarCard, RadarFeed, RadarPartnerState } from "../../../../shared/territory-radar-wire.ts";
 import type { RadarClient } from "./client.ts";
-import { hasRadarItem, snapshotCards } from "./model.ts";
+import { hasRadarItem, type RadarSnapshotView, snapshotCards } from "./model.ts";
 
 /** app/docs/statecharts/radar-watch-management.mmd, region Read. */
 export type ReadPhase = "reading" | "confirmed" | "unavailable" | "hidden";
@@ -33,7 +33,7 @@ export type RadarNotice =
 export type RadarSessionState = {
   session: SessionPhase;
   epoch: number;
-  snapshot: { read: ReadPhase; data: RadarSnapshot | null; absent: boolean };
+  snapshot: { read: ReadPhase; data: RadarSnapshotView | null; absent: boolean };
   feed: {
     read: ReadPhase;
     data: RadarFeed | null;
@@ -59,11 +59,27 @@ export type RadarSession = {
   dispose(): void;
 };
 
-function patchSnapshot(snapshot: RadarSnapshot, itemId: string, state: RadarPartnerState | null): RadarSnapshot {
-  const cards = (list: RadarSnapshot["top"]) =>
+function patchSnapshot(
+  snapshot: RadarSnapshotView,
+  itemId: string,
+  state: RadarPartnerState | null,
+): RadarSnapshotView {
+  const cards = (list: RadarCard[]) =>
     list.map((card) => (hasRadarItem(card, itemId) ? { ...card, my_state: state } : card));
+  const sourced = <Story extends { sources: RadarCard[] }>(stories: Story[]) =>
+    stories.map((story) => ({ ...story, sources: cards(story.sources) }));
+  const { edition } = snapshot;
   return {
     ...snapshot,
+    ...(edition && {
+      edition: {
+        ...edition,
+        lead_story: edition.lead_story && { ...edition.lead_story, sources: cards(edition.lead_story.sources) },
+        briefs: sourced(edition.briefs),
+        corridor_dispatches: sourced(edition.corridor_dispatches),
+        rumor_mill: sourced(edition.rumor_mill),
+      },
+    }),
     top: cards(snapshot.top),
     corridors: snapshot.corridors.map((corridor) => ({ ...corridor, items: cards(corridor.items) })),
     rumor_watch: cards(snapshot.rumor_watch),
