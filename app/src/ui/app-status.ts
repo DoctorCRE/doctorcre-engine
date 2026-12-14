@@ -65,12 +65,15 @@ function mountAppStatus(section: HTMLElement) {
   const detail = section.querySelector<HTMLElement>("#appStatusDetail");
   const button = section.querySelector<HTMLButtonElement>("#appStatusRefresh");
   if (!headline || !detail || !button) return;
-  const about = section.ownerDocument.createElement("details");
+  const existingAbout = section.querySelector<HTMLDetailsElement>("#appReleaseDetails");
+  const about = existingAbout ?? section.ownerDocument.createElement("details");
   about.className = "app-release";
-  about.hidden = true;
-  const summary = section.ownerDocument.createElement("summary");
+  if (!existingAbout) {
+    about.hidden = true;
+    section.append(about);
+  }
+  const summary = about.querySelector("summary") ?? section.ownerDocument.createElement("summary");
   summary.textContent = "Release details";
-  section.append(about);
   const glyph = section.ownerDocument.createElement("span");
   glyph.className = "v2-status-glyph";
   glyph.setAttribute("aria-hidden", "true");

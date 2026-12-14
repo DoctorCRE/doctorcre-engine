@@ -45,7 +45,10 @@
           <div class="setting-row">
             <div class="setting-text">
               <span class="setting-name" id="appStatusHeadline" role="status">Updating…</span>
-              <span class="setting-hint" id="appStatusDetail">App build unknown</span>
+              <div class="app-status-meta">
+                <span class="setting-hint" id="appStatusDetail">App build unknown</span>
+                <details class="app-release" id="appReleaseDetails"><summary>Release details</summary></details>
+              </div>
             </div>
             <button class="v2-btn v2-btn--secondary" type="button" id="appStatusRefresh">Refresh</button>
           </div>
@@ -74,7 +77,7 @@
           </div>
           <form class="pref-form" id="prefForm" novalidate hidden>
             <label class="setting-row" for="deviceOptIn">
-              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Account alerts. Save preferences to apply.</span></span>
+              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Alerts for me · Use Save preferences</span></span>
               <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
             </label>
             <div class="setting-row" role="group" aria-labelledby="quietHoursName">
