@@ -17,6 +17,8 @@ const lead = id(5);
 const message = id(6);
 const playbook = id(7);
 const mailPlaybook = id(8);
+const vendor = id(9);
+const dellMessage = id(10);
 const mcpResult = z.object({
 	result: z.object({ structuredContent: z.record(z.string(), z.unknown()) }),
 });
@@ -43,6 +45,20 @@ test("Own Claude lists record actions it can take and hands off the rest", async
 		insert into deal (id, name, owner_user_id, kind) values
 			('${leaseDeal}', 'Example routed lease', '${joe}', 'lease'),
 			('${otherDeal}', 'Example routed other', '${joe}', null);
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${lead}', 'person', 'Example Lead', 'referral'), ('${vendor}', 'company', 'Example Vendor', null);
+		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into stage (role, slug, label) values ('lead', 'new', 'New') on conflict do nothing;
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into activity (id, kind, happened_at) values
+			('${message}', 'email', '2026-03-01T16:00Z'), ('${dellMessage}', 'email', '2026-03-02T16:00Z');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body, conversation_id) values
+			('${message}', 'joe@example.test', 'host@example.test', 'Example Host', 'Example', 'Example.', '${message}'),
+			('${dellMessage}', 'dell@example.test', 'host@example.test', 'Example Host', 'Example', 'Example.', '${dellMessage}');
+		insert into email_mailbox (activity_id, user_id) values ('${message}', '${joe}'), ('${dellMessage}', '${dell}');
+		insert into activity_about (activity_id, party_id) values ('${message}', '${lead}'), ('${dellMessage}', '${lead}');
 		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt") values
 			('example-joe', '${joe}', 'Example Joe', 'joe@example.test', true, now(), now());
 		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt") values
@@ -236,6 +252,34 @@ test("Own Claude lists record actions it can take and hands off the rest", async
 						href: `${issuer}/doc-chats?lead=${lead}`,
 					},
 				],
+			);
+		},
+	);
+
+	await t.test(
+		"a missing or unreadable record gets no actions or handoffs",
+		async () => {
+			for (const record of [
+				{ kind: "deal", id: id(99) },
+				{ kind: "lead", id: id(99) },
+				{ kind: "lead", id: vendor },
+				{ kind: "vendor", id: joe },
+				{ kind: "email", id: id(99) },
+				{ kind: "email", id: dellMessage },
+			])
+				assert.deepEqual(
+					await invoke("list_actions", record, proposer),
+					{ status: "not_found" },
+					JSON.stringify(record),
+				);
+			assert.deepEqual(
+				await invoke("list_actions", { kind: "vendor", id: vendor }, proposer),
+				{
+					status: "ok",
+					record: { kind: "vendor", id: vendor },
+					actions: [],
+					handoffs: [],
+				},
 			);
 		},
 	);

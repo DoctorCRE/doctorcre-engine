@@ -6,6 +6,7 @@ import type {
 	DocWorkflowLaunch,
 } from "../shared/doc.ts";
 import type { DB } from "./next-database.d.ts";
+import { searchableLead } from "./search/records.ts";
 
 type LaunchName =
 	| Extract<DocWorkflowLaunch, { skill: string }>["skill"]
@@ -100,12 +101,23 @@ function askDocHref(launch: DocWorkflowLaunch, id: string) {
 function askDocLaunches(
 	launches: DocWorkflowLaunch[],
 	record: DocLaunchRecord | null,
+	chatSkill: boolean,
 ) {
-	if (record)
+	if (record) {
+		const scoped = launches.filter(({ kind }) => kind === record.kind);
+		if (!chatSkill) return { launches: scoped, handoffs: [] };
+		// A chat already working on a skill keeps it, so a workflow starts in a new chat.
 		return {
-			launches: launches.filter(({ kind }) => kind === record.kind),
-			handoffs: [],
+			launches: scoped.filter((launch) => "skill" in launch),
+			handoffs: scoped
+				.filter((launch) => "workflow" in launch)
+				.map((launch) => ({
+					launch,
+					reason: `Start this in a new chat for the same ${record.kind}.`,
+					href: askDocHref(launch, record.id),
+				})),
 		};
+	}
 	const handoffs: DocLaunchHandoff[] = [];
 	const available: DocWorkflowLaunch[] = [];
 	for (const launch of launches) {
@@ -115,6 +127,18 @@ function askDocLaunches(
 		else available.push(launch);
 	}
 	return { launches: available, handoffs };
+}
+
+function recordReadable(record: DocLaunchRecord | null, owner: string) {
+	if (!record) return sql<boolean>`true`;
+	const id = sql`${record.id}::uuid`;
+	const rows = {
+		deal: sql`select from deal where id = ${id}`,
+		lead: sql`select from party_role r where r.party_id = ${id} and ${searchableLead}`,
+		vendor: sql`select from party_role where party_id = ${id} and role = 'vendor'`,
+		email: sql`select from email_mailbox where activity_id = ${id} and user_id = ${owner}::uuid`,
+	};
+	return sql<boolean>`exists (${rows[record.kind]})`;
 }
 
 export async function readDocWorkflows(
@@ -130,7 +154,7 @@ export async function readDocWorkflows(
 	const deal = record?.kind === "deal" ? record.id : null;
 	const {
 		rows: [menu],
-	} = await sql<{ workflows: WorkflowRow[] }>`
+	} = await sql<{ workflows: WorkflowRow[]; record_readable: boolean }>`
 		select coalesce((
 			select jsonb_agg(item order by lower(item.title) collate "C", item.item_id)
 			from (
@@ -156,26 +180,37 @@ export async function readDocWorkflows(
 								and (t.slug ilike ${pattern} or t.label ilike ${pattern})
 						))
 			) item
-		), '[]') as workflows
+		), '[]') as workflows, ${recordReadable(record, owner)} as record_readable
 		where knowledge_partner() = ${owner}::uuid
 	`.execute(db);
-	return menu?.workflows.map(({ live_workflow, ...item }) => ({
-		item,
-		launches: liveLaunches({ ...item, live_workflow }),
-	}));
+	return (
+		menu && {
+			recordReadable: menu.record_readable,
+			rows: menu.workflows.map(({ live_workflow, ...item }) => ({
+				item,
+				// Guidance stays readable, but nothing launches on a record the partner can't open.
+				launches: menu.record_readable
+					? liveLaunches({ ...item, live_workflow })
+					: [],
+			})),
+		}
+	);
 }
 
+type WorkflowRead = NonNullable<Awaited<ReturnType<typeof readDocWorkflows>>>;
+
 export const askDocWorkflows = (
-	rows: NonNullable<Awaited<ReturnType<typeof readDocWorkflows>>>,
+	{ rows }: WorkflowRead,
 	record: DocLaunchRecord | null,
+	chatSkill: boolean,
 ): DocWorkflow[] =>
 	rows.map(({ item, launches }) => ({
 		...item,
-		...askDocLaunches(launches, record),
+		...askDocLaunches(launches, record, chatSkill),
 	}));
 
 export function ownClaudeActions(
-	rows: NonNullable<Awaited<ReturnType<typeof readDocWorkflows>>>,
+	rows: WorkflowRead["rows"],
 	record: DocLaunchRecord,
 	{ origin, canPropose }: { origin: string; canPropose: boolean },
 ) {

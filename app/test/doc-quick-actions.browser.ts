@@ -11,6 +11,7 @@ Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: F
 
 const chat = "00000000-0000-4000-8000-000000000401";
 const dealId = "00000000-0000-4000-8000-000000000402";
+const otherDealId = "00000000-0000-4000-8000-000000000406";
 const vendorReason = "Example reason from the Engine: choose a vendor first.";
 const base = {
   version: 1,
@@ -45,11 +46,30 @@ const general = { workflows: [requirement, outreach, vendor] } satisfies DocWork
 const forDeal = {
   workflows: [requirement, { ...outreach, launches: [] }, { ...vendor, handoffs: [] }],
 } satisfies DocWorkflowList;
+const followUp = {
+  ...base,
+  item_id: "00000000-0000-4000-8000-000000000407",
+  kind: "workflow",
+  title: "Standard lease workflow",
+  deal_kind: "lease",
+  selector: "standard",
+  launches: [{ kind: "deal", workflow: "deal_follow_up" }],
+} satisfies DocWorkflow;
+const defaultMenu = (query: URLSearchParams) => (query.get("record_kind") === "deal" ? forDeal : general);
 
-async function fixture(t: TestContext, path: string, { width = 1440, touch = false } = {}) {
+async function fixture(
+  t: TestContext,
+  path: string,
+  {
+    width = 1440,
+    touch = false,
+    menu = defaultMenu,
+    first,
+  }: { width?: number; touch?: boolean; menu?: (query: URLSearchParams) => DocWorkflowList; first?: object } = {},
+) {
   const requests: URL[] = [];
   const asks: unknown[] = [];
-  let turn: object | undefined;
+  let turn = first;
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -73,9 +93,16 @@ async function fixture(t: TestContext, path: string, { width = 1440, touch = fal
             case "/api/engine/doc/link":
               return Response.json({ status: "ready", readiness_code: "doc_ready", backend: null });
             case "/api/engine/doc/workflows":
-              return Response.json(url.searchParams.get("record_kind") === "deal" ? forDeal : general);
+              return Response.json(menu(url.searchParams));
             case `/api/engine/deals/${dealId}`:
               return Response.json({ deal_id: dealId, name: "Example Birch Deal" });
+            case "/api/engine/doc/records":
+              return Response.json({
+                records: [
+                  { ref: { kind: "deal", id: dealId }, label: "Example Birch Deal", city: null },
+                  { ref: { kind: "deal", id: otherDealId }, label: "Example Cedar Deal", city: null },
+                ],
+              });
             case "/api/engine/doc/turns": {
               const ask = await request.json();
               asks.push(ask);
@@ -124,6 +151,86 @@ async function fixture(t: TestContext, path: string, { width = 1440, touch = fal
   const workflowReads = () => requests.filter(({ pathname }) => pathname === "/api/engine/doc/workflows");
   return { page, composer, asks, workflowReads };
 }
+
+async function pickDeal(page: Page, name: string) {
+  await page.getByRole("button", { name: "Choose a deal" }).click();
+  await page.getByRole("searchbox", { name: "Find a deal" }).fill("Example");
+  await page.getByRole("button", { name: new RegExp(name) }).click();
+}
+
+for (const deals of [["Example Cedar Deal"], ["Example Birch Deal", "Example Cedar Deal"]]) {
+  test(`A chosen workflow is dropped when ${deals.join(" then ")} has no matching workflow`, async (t) => {
+    const { page, composer, asks, workflowReads } = await fixture(t, "", {
+      menu: (query) => ({
+        workflows: [query.get("record_id") === otherDealId ? { ...followUp, launches: [] } : followUp],
+      }),
+    });
+    await composer.pressSequentially("/standard");
+    await page.getByRole("option", { name: "Standard lease workflow" }).click();
+    const chip = page.getByRole("button", { name: "Remove Standard lease workflow" });
+    await expect(chip).toBeVisible();
+    for (const deal of deals) {
+      await pickDeal(page, deal);
+      await expect(page.getByRole("button", { name: `Remove ${deal}` })).toBeVisible();
+      await expect(chip).toHaveCount(deal === "Example Cedar Deal" ? 0 : 1);
+    }
+    await composer.fill("What should happen next?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => asks.length).toBe(1);
+    assert.partialDeepStrictEqual(asks, [{ context: { kind: "deal", id: otherDealId } }]);
+    assert.ok(!JSON.stringify(asks).includes("deal_follow_up"));
+    assert.equal(workflowReads().at(-1)?.search, `?record_kind=deal&record_id=${otherDealId}`);
+  });
+}
+
+test("A skill chat links deal follow-up to a new signed-in chat for the same deal", async (t) => {
+  const followUpChat = `/doc-chats?deal=${dealId}&workflow=deal_follow_up`;
+  const { page, composer, asks, workflowReads } = await fixture(t, `&chat=${chat}`, {
+    first: {
+      id: chat,
+      position: 1,
+      created_at: "2026-01-01T00:00:00Z",
+      question: "Catch me up on the example deal.",
+      idempotency_key: chat,
+      context: { kind: "deal", id: dealId, skill: "catch_me_up" },
+      draft_review: null,
+      waiting_reason: null,
+      confirmation: null,
+      state: "answered",
+      answer: { kind: "answer", text: "Example summary.", sources: [], proposal: null, follow_ups: [] },
+    },
+    menu: (query) => ({
+      workflows: [
+        query.get("skill") === "catch_me_up"
+          ? {
+              ...followUp,
+              launches: [],
+              handoffs: [
+                {
+                  launch: { kind: "deal", workflow: "deal_follow_up" },
+                  reason: "Start this in a new chat for the same deal.",
+                  href: followUpChat,
+                },
+              ],
+            }
+          : followUp,
+      ],
+    }),
+  });
+  await composer.pressSequentially("/standard");
+  await page.getByRole("option", { name: "Review Standard lease workflow" }).click();
+  assert.equal(workflowReads()[0]?.search, `?record_kind=deal&record_id=${dealId}&skill=catch_me_up`);
+  const link = page
+    .getByRole("complementary", { name: "Approved guidance" })
+    .getByRole("link", { name: "Start this in a new chat for the same deal." });
+  await expect(link).toHaveAttribute("href", followUpChat);
+  await page.goto(new URL(`${followUpChat}&mode=live`, page.url()).href);
+  await expect(page.getByRole("link", { name: "Linked deal: Example Birch Deal" })).toBeVisible();
+  await composer.fill("What is the next follow-up?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => asks.length).toBe(1);
+  assert.partialDeepStrictEqual(asks, [{ context: { kind: "deal", id: dealId, workflow: "deal_follow_up" } }]);
+});
 
 test("Quick actions follow the active deal and offer only the Engine's launches", async (t) => {
   const { page, composer, workflowReads } = await fixture(t, `&deal=${dealId}`);

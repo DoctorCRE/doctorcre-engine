@@ -24,7 +24,7 @@ With an exact deal, the playbook read includes a signed-in link for file review 
 
 ### Actions for a record
 
-Call `list_actions` with a deal, lead, vendor or message. Each action names the approved guidance and the tools Claude uses for it. A deal's follow-up comes from that deal's own workflow and needs a connection that can propose saves. Each handoff explains a step Claude cannot take, such as one that needs DoctorCRE files, a draft or the mailbox owner, and links to the signed-in screen where the partner continues. A playbook that mentions a workflow adds no action. Fact reads such as `find` and `get_deal` carry no actions or coaching. [Action rules](../engine/doc-launches.ts)
+Call `list_actions` with a deal, lead, vendor or message. Each action names the approved guidance and the tools Claude uses for it. A deal's follow-up comes from that deal's own workflow and needs a connection that can propose saves. Each handoff explains a step Claude cannot take, such as one that needs DoctorCRE files, a draft or the mailbox owner, and links to the signed-in screen where the partner continues. A record that doesn't exist or that the partner can't open returns `not_found`. A playbook that mentions a workflow adds no action. Fact reads such as `find` and `get_deal` carry no actions or coaching. [Action rules](../engine/doc-launches.ts)
 
 ## Propose and confirm a save
 

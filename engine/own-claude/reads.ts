@@ -379,15 +379,15 @@ async function listActions(
 	{ db, userId, origin, canPropose }: Viewer,
 	record: z.infer<typeof actionsInput>,
 ) {
-	const rows = await readDocWorkflows(db, userId, {
+	const read = await readDocWorkflows(db, userId, {
 		pattern: null,
 		kind: null,
 		record,
 	});
-	if (!rows) return notFound;
+	if (!read?.recordReadable) return notFound;
 	return ok({
 		record,
-		...ownClaudeActions(rows, record, { origin, canPropose }),
+		...ownClaudeActions(read.rows, record, { origin, canPropose }),
 	});
 }
 

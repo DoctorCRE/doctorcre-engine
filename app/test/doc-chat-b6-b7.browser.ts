@@ -313,7 +313,7 @@ test("Quick actions hand off approved guidance without sending the question or l
   assert.equal(requests.filter((route) => route.endsWith("/prerequisites")).length, 0);
 });
 
-test("Quick actions load once, filter and pair with a record before an explicit send", async (t) => {
+test("Quick actions load once per record, filter and pair with a record before an explicit send", async (t) => {
   const { page, composer, requests, asks } = await fixture(t, "");
   const menu = page.getByRole("listbox", { name: "Quick actions" });
   await expect(composer).toBeEnabled();
@@ -359,7 +359,7 @@ test("Quick actions load once, filter and pair with a record before an explicit 
   await composer.fill("Draft requirements for this example site.");
   await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
   assert.equal(asks.length, 0);
-  assert.equal(requests.filter((route) => route.endsWith("/workflows")).length, 1);
+  assert.equal(requests.filter((route) => route.endsWith("/workflows")).length, 2);
   await page.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => asks.length).toBe(1);
   const [submitted] = asks;

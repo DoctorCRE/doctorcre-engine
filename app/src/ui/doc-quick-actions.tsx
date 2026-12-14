@@ -10,9 +10,9 @@ import type {
 
 z.config({ jitless: true });
 
-export type WorkflowLaunch = DocWorkflow["launches"][number];
+type WorkflowLaunch = DocWorkflow["launches"][number];
 type QuickAction = { key: string; title: string; label: string; launch: WorkflowLaunch };
-type Guidance = { key: string; label: string; review: DocWorkflow; handoffs: DocLaunchHandoff[]; restart: boolean };
+type Guidance = { key: string; label: string; review: DocWorkflow; handoffs: DocLaunchHandoff[] };
 export type QuickChoice = QuickAction | Guidance;
 
 const workflowLaunch = z.union([
@@ -65,7 +65,7 @@ function slashTrigger(box: HTMLTextAreaElement): Trigger | undefined {
   if (/^[\p{L}\p{N}_ \t-]*$/u.test(query)) return { start, end: selectionStart, query };
 }
 
-function options(workflows: DocWorkflow[], query: string, accepts: (launch: WorkflowLaunch) => boolean) {
+function options(workflows: DocWorkflow[], query: string) {
   const normalize = (text: string) =>
     text
       .toLowerCase()
@@ -78,28 +78,26 @@ function options(workflows: DocWorkflow[], query: string, accepts: (launch: Work
     const { item_id, title, summary, topics, launches } = review;
     const matches = normalize([title, summary, ...topics].join(" ")).includes(term);
     const named = (launch: WorkflowLaunch) => matches || normalize(launchName(launch)).includes(term);
-    const filtered = launches.filter(named);
-    for (const launch of filtered.filter(accepts)) {
+    for (const launch of launches.filter(named)) {
       const name = launchName(launch);
       const label = launches.length === 1 ? title : `${title} · ${name.replaceAll("_", " ")}`;
       actions.push({ key: `${item_id}:${name}`, title, label, launch });
     }
     const handoffs = review.handoffs.filter(({ launch }) => named(launch));
-    const restart = filtered.some((launch) => !accepts(launch));
-    if (handoffs.length || restart || (matches && !launches.length && !review.handoffs.length)) {
-      guidance.push({ key: item_id, label: `Review ${title}`, review, handoffs, restart });
+    if (handoffs.length || (matches && !launches.length && !review.handoffs.length)) {
+      guidance.push({ key: item_id, label: `Review ${title}`, review, handoffs });
     }
   }
   return [...actions, ...guidance];
 }
 
 export function GuidanceReview({ choice, onClose }: { choice: Guidance; onClose(): void }) {
-  const { review, handoffs, restart } = choice;
+  const { review, handoffs } = choice;
   return (
     <aside className="doc-chat__guidance" aria-label="Approved guidance">
       <strong>{review.title}</strong> · {review.private ? "Private" : "Shared"} · Revision {review.version}
       {review.summary && <div>{review.summary}</div>}
-      {!handoffs.length && !restart && <div>This guidance has no quick action.</div>}
+      {!handoffs.length && <div>This guidance has no quick action.</div>}
       {handoffs.map(({ launch, reason, href }) => (
         <div key={launchName(launch)}>
           <a href={href} target="_blank" rel="noopener noreferrer">
@@ -107,7 +105,6 @@ export function GuidanceReview({ choice, onClose }: { choice: Guidance; onClose(
           </a>
         </div>
       ))}
-      {restart && <div>Start a new chat and choose the deal to review follow-up.</div>}
       <a href={`/knowledge?item=${review.item_id}&version=${review.version}`} target="_blank" rel="noopener noreferrer">
         Open in Knowledge
       </a>{" "}
@@ -190,34 +187,46 @@ export function TemplatePrerequisites({
   );
 }
 
-function workflowsPath(record: DocLaunchRecord | undefined) {
+function workflowsPath(record: DocLaunchRecord | undefined, skill: string | undefined) {
   if (!record) return "/workflows";
-  return `/workflows?${new URLSearchParams({ record_kind: record.kind, record_id: record.id })}`;
+  const query = new URLSearchParams({ record_kind: record.kind, record_id: record.id });
+  if (skill) query.set("skill", skill);
+  return `/workflows?${query}`;
 }
 
 export function useDocQuickActions({
   enabled,
   record,
-  accepts,
+  skill,
+  selected,
   load,
   onPick,
+  onStale,
 }: {
   enabled: boolean;
   record: DocLaunchRecord | undefined;
-  accepts(launch: WorkflowLaunch): boolean;
+  skill: string | undefined;
+  selected: QuickChoice | undefined;
   load(path: string, signal: AbortSignal): Promise<DocWorkflowList>;
   onPick(action: QuickChoice, trigger: Trigger): void;
+  onStale(): void;
 }) {
   const [trigger, setTrigger] = useState<Trigger>();
   const [active, setActive] = useState(0);
-  const path = workflowsPath(record);
+  const path = workflowsPath(record, skill);
   const [loaded, setLoaded] = useState<{ path: string; workflows: DocWorkflow[] | null }>();
   const workflows = loaded?.path === path ? loaded.workflows : undefined;
   const dismissedAt = useRef<number>(undefined);
   const list = useRef<HTMLDivElement>(null);
   const lifetime = useRef<{ path: string; controller: AbortController }>(null);
   const open = enabled && !!trigger;
-  const choices = open ? options(workflows ?? [], trigger.query, accepts) : [];
+  const choices = open ? options(workflows ?? [], trigger.query) : [];
+  const selectedAction = selected && "launch" in selected ? selected.key : undefined;
+  // A chosen action stays only while the Engine still offers it for the chat's current record.
+  const offered =
+    selectedAction && workflows !== undefined
+      ? !!workflows && options(workflows, "").some(({ key }) => key === selectedAction)
+      : undefined;
   const index = Math.min(active, choices.length - 1);
   const close = () => setTrigger(undefined);
 
@@ -230,6 +239,10 @@ export function useDocQuickActions({
     if (enabled) return;
     setTrigger(undefined);
   }, [enabled]);
+  useEffect(() => {
+    if (selectedAction) request();
+    if (offered === false) onStale();
+  });
 
   function update(box: HTMLTextAreaElement) {
     if (!enabled) return;
@@ -238,7 +251,11 @@ export function useDocQuickActions({
     dismissedAt.current = undefined;
     setTrigger(next);
     setActive(0);
-    if (!next || lifetime.current?.path === path) return;
+    if (next) request();
+  }
+
+  function request() {
+    if (lifetime.current?.path === path) return;
     lifetime.current?.controller.abort();
     const controller = new AbortController();
     lifetime.current = { path, controller };
@@ -291,6 +308,7 @@ export function useDocQuickActions({
     },
     update,
     keyDown,
+    selectionOffered: !selectedAction || offered === true,
     menu: open && (
       <div className="doc-chat__quick-actions">
         <div ref={list} id={listId} role="listbox" aria-label="Quick actions">

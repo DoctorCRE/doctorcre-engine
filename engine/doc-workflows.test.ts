@@ -10,6 +10,10 @@ const path = "/api/engine/doc/workflows";
 const owner = randomUUID();
 const other = randomUUID();
 const nonPartner = randomUUID();
+const lead = randomUUID();
+const vendor = randomUUID();
+const ownEmail = randomUUID();
+const otherEmail = randomUUID();
 const workflowNotes = `${"Example workflow notes. ".repeat(12)}Check 70% at Example\\North.`;
 const fixture = copyTest();
 const { db } = fixture;
@@ -40,6 +44,25 @@ async function addPartners(database: typeof db) {
 			('${nonPartner}', 'person', 'Example Three');
 		insert into app_user (id, slug, is_account_partner) values
 			('${owner}', 'joe', true), ('${other}', 'dell', true), ('${nonPartner}', 'former_partner', false);
+		commit;`);
+}
+
+function addLaunchRecords() {
+	return db.query(`begin; set local engine.job = 'old_system';
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${lead}', 'person', 'Example Lead', 'referral'), ('${vendor}', 'company', 'Example Vendor', null);
+		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into stage (role, slug, label) values ('lead', 'new', 'New') on conflict do nothing;
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into activity (id, kind, happened_at) values
+			('${ownEmail}', 'email', '2026-03-01T16:00Z'), ('${otherEmail}', 'email', '2026-03-02T16:00Z');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body, conversation_id) values
+			('${ownEmail}', 'own@example.test', 'host@example.test', 'Example Host', 'Example', 'Example.', '${ownEmail}'),
+			('${otherEmail}', 'other@example.test', 'host@example.test', 'Example Host', 'Example', 'Example.', '${otherEmail}');
+		insert into email_mailbox (activity_id, user_id) values ('${ownEmail}', '${owner}'), ('${otherEmail}', '${other}');
+		insert into activity_about (activity_id, party_id) values ('${ownEmail}', '${lead}'), ('${otherEmail}', '${lead}');
 		commit;`);
 }
 
@@ -126,6 +149,7 @@ describe("Doc workflows", () => {
 	before(async () => {
 		await fixture.setup();
 		await addPartners(db);
+		await addLaunchRecords();
 		await db.query(`begin; set local engine.job = 'old_system';
 			insert into phase (slug, label)
 			select p, p from unnest(array['pending', 'research', 'site_selection', 'negotiation',
@@ -232,7 +256,7 @@ describe("Doc workflows", () => {
 	});
 
 	test("a playbook without a live workflow can be read but never offers a workflow write", async () => {
-		for (const query of ["", "?record_kind=email&record_id=" + owner]) {
+		for (const query of ["", `?record_kind=email&record_id=${ownEmail}`]) {
 			const playbook = (await workflows(query)).find(
 				(row) => row.item_id === sharedPlaybook,
 			);
@@ -273,14 +297,14 @@ describe("Doc workflows", () => {
 				href: "/vendors",
 			},
 		]);
-		const vendor = await workflows(
-			`?kind=playbook&record_kind=vendor&record_id=${owner}`,
+		const vendorMenu = await workflows(
+			`?kind=playbook&record_kind=vendor&record_id=${vendor}`,
 			"dell",
 		);
-		assert.deepEqual(vendor[0]?.launches, [
+		assert.deepEqual(vendorMenu[0]?.launches, [
 			{ kind: "vendor", skill: "vendor_outreach" },
 		]);
-		assert.deepEqual(vendor[0].handoffs, []);
+		assert.deepEqual(vendorMenu[0].handoffs, []);
 	});
 
 	test("offers only the active record's launches and the deal's own workflow", async () => {
@@ -315,13 +339,53 @@ describe("Doc workflows", () => {
 		});
 		const other = await launches(`record_kind=deal&record_id=${otherDeal}`);
 		assert.deepEqual(other[workflow], { launches: [], handoffs: [] });
-		const lead = await launches(`record_kind=lead&record_id=${owner}`);
-		assert.deepEqual(lead[workflow], { launches: [], handoffs: [] });
-		assert.deepEqual(lead[ownPlaybook], {
+		const leadMenu = await launches(`record_kind=lead&record_id=${lead}`);
+		assert.deepEqual(leadMenu[workflow], { launches: [], handoffs: [] });
+		assert.deepEqual(leadMenu[ownPlaybook], {
 			launches: [{ kind: "lead", skill: "lead_outreach" }],
 			handoffs: [],
 		});
-		assert.deepEqual(lead[sharedPlaybook], { launches: [], handoffs: [] });
+		assert.deepEqual(leadMenu[sharedPlaybook], { launches: [], handoffs: [] });
+		const skillChat = await launches(
+			`record_kind=deal&record_id=${leaseDeal}&skill=compare_lois`,
+		);
+		assert.deepEqual(skillChat[workflow], {
+			launches: [],
+			handoffs: [
+				{
+					launch: { kind: "deal", workflow: "deal_follow_up" },
+					reason: "Start this in a new chat for the same deal.",
+					href: `/doc-chats?deal=${leaseDeal}&workflow=deal_follow_up`,
+				},
+			],
+		});
+		assert.deepEqual(skillChat[ownPlaybook], lease[ownPlaybook]);
+	});
+
+	test("keeps guidance readable but offers nothing for a missing or unreadable record", async () => {
+		const listed = (await workflows()).map(({ item_id }) => item_id);
+		for (const [kind, id] of [
+			["deal", randomUUID()],
+			["lead", randomUUID()],
+			["lead", vendor],
+			["vendor", owner],
+			["vendor", lead],
+			["email", randomUUID()],
+			["email", otherEmail],
+		]) {
+			const query = `?record_kind=${kind}&record_id=${id}`;
+			const rows = await workflows(query);
+			assert.deepEqual(
+				rows.map(({ item_id }) => item_id),
+				listed,
+				query,
+			);
+			assert.deepEqual(
+				rows.flatMap(({ launches, handoffs }) => [...launches, ...handoffs]),
+				[],
+				query,
+			);
+		}
 	});
 
 	test("filters literal title, notes and topic matches case-insensitively", async () => {
@@ -447,6 +511,8 @@ describe("Doc workflows", () => {
 			`record_kind=client&record_id=${owner}`,
 			"record_kind=deal&record_id=missing",
 			`record_kind=deal&record_kind=lead&record_id=${owner}`,
+			"skill=compare_lois",
+			`record_kind=deal&record_id=${owner}&skill=unknown`,
 		]) {
 			const response = await request(`?${query}`);
 			assert.equal(response.status, 400, await response.clone().text());

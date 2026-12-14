@@ -295,15 +295,19 @@ const workflowQuery = z
 			.tuple([z.enum(["deal", "lead", "vendor", "email"])])
 			.optional(),
 		record_id: z.tuple([contextId]).optional(),
+		skill: z
+			.tuple([z.string().refine((name) => Object.hasOwn(skillTitles, name))])
+			.optional(),
 	})
-	.refine(({ record_kind, record_id }) => !record_kind === !record_id);
+	.refine(({ record_kind, record_id }) => !record_kind === !record_id)
+	.refine(({ record_id, skill }) => record_id || !skill);
 
 async function listDocWorkflows(c: Context<DocEnv>) {
 	const parsed = workflowQuery.safeParse(c.req.queries());
 	if (!parsed.success) return reject(400, "invalid_field_value");
 	const connection = c.env.DATABASE?.connectionString;
 	if (!connection) return reject(503, "database_unavailable");
-	const { q, kind, record_kind, record_id } = parsed.data;
+	const { q, kind, record_kind, record_id, skill } = parsed.data;
 	const text = q?.[0];
 	const pattern = text ? `%${text.replace(/([\\%_])/g, "\\$1")}%` : null;
 	const record =
@@ -315,13 +319,13 @@ async function listDocWorkflows(c: Context<DocEnv>) {
 		c.get("partner").slug,
 		async (db, owner) => {
 			if (!owner) return reject(422, "unauthenticated");
-			const rows = await readDocWorkflows(db, owner, {
+			const read = await readDocWorkflows(db, owner, {
 				pattern,
 				kind: kind?.[0] ?? null,
 				record,
 			});
-			if (!rows) return reject(422, "unauthenticated");
-			return askDocWorkflows(rows, record);
+			if (!read) return reject(422, "unauthenticated");
+			return askDocWorkflows(read, record, !!skill);
 		},
 	);
 	return c.json({ workflows } satisfies DocWorkflowList);
