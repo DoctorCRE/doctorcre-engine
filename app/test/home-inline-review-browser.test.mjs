@@ -126,7 +126,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`in
   const { page, panel, calls } = await setup(t, { width, theme });
   await page.locator('[data-inbox-row] h3 a').click();
   await panel.getByLabel('Subject', { exact: true }).waitFor();
-  assert.match(await panel.textContent(), /Review this card.*Their email.*Demo sender.*Nov 2.*Synthetic incoming email.*Can you confirm the tour time\?.*Exact reply for review/s);
+  assert.match(await panel.textContent(), /Review this card.*Exact reply for review.*Their email.*Demo sender.*Nov 2.*Synthetic incoming email.*Can you confirm the tour time\?/s);
   assert.equal(await panel.getByLabel('Message', { exact: true }).inputValue(), 'Synthetic body');
   assert.equal(await panel.getByRole('button', { name: 'Mark done', exact: true }).count(), 0);
   assert.equal(calls.filter(c => ['edit-email-draft', 'submit-email-draft'].includes(c.name)).length, 0);

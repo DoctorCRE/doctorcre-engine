@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type ReactNode,
   type Ref,
   useEffect,
@@ -1249,33 +1250,8 @@ export function ReviewCard<Item extends ReviewItem>({
         ))}
     </>
   );
-  return (
-    <section
-      className={embedded ? "home-inline-review home-embedded-review" : "home-inline-review"}
-      ref={host}
-      tabIndex={-1}
-      aria-label={`Details for ${item.title}`}
-      onTouchStart={(event) => event.stopPropagation()}
-      onTouchEnd={(event) => event.stopPropagation()}
-    >
-      {!embedded && (
-        <header>
-          <h4>{client ? "Review this card" : item.title}</h4>
-          {position && (
-            <span className="home-review-position">
-              {position.at} of {position.of}
-            </span>
-          )}
-          {position && position.of > 1 && (
-            <button type="button" disabled={holding || !position.next} onClick={position.next}>
-              Next
-            </button>
-          )}
-          <button type="button" disabled={holding} onClick={close}>
-            {closeLabel ?? (client && item.review_reference?.kind !== "action" ? "Close review" : "Close")}
-          </button>
-        </header>
-      )}
+  const supportingDetails = (
+    <Fragment key="supporting-details">
       {openItem && review && (
         <div className="inbox-actions">
           <button
@@ -1305,9 +1281,62 @@ export function ReviewCard<Item extends ReviewItem>({
         canQuoteInReply={Boolean(engineReply && canEditDraft && !readOnly)}
         onQuoteInReply={quoteInReply}
       />
+    </Fragment>
+  );
+  const reviewAlerts = (
+    <>
+      {state.phase === "conflict" && (
+        <>
+          <p role="alert">{state.message}</p>
+          <button type="button" onClick={() => void reload()}>
+            Review updated card
+          </button>
+        </>
+      )}
+      {state.phase === "uncertain" && (
+        <>
+          <p role="alert">The result is uncertain. Your exact request is kept. Nothing retries automatically.</p>
+          <button type="button" onClick={() => void run(state.request, state.review)}>
+            Retry same review request
+          </button>
+        </>
+      )}
+    </>
+  );
+  const reviewStatus = message && <p role="status">{message}</p>;
+  return (
+    <section
+      className={embedded ? "home-inline-review home-embedded-review" : "home-inline-review"}
+      ref={host}
+      tabIndex={-1}
+      aria-label={`Details for ${item.title}`}
+      onTouchStart={(event) => event.stopPropagation()}
+      onTouchEnd={(event) => event.stopPropagation()}
+    >
+      {!embedded && (
+        <header>
+          <h4>{client ? "Review this card" : item.title}</h4>
+          {position && (
+            <span className="home-review-position">
+              {position.at} of {position.of}
+            </span>
+          )}
+          {position && position.of > 1 && (
+            <button type="button" disabled={holding || !position.next} onClick={position.next}>
+              Next
+            </button>
+          )}
+          <button type="button" disabled={holding} onClick={close}>
+            {closeLabel ?? (client && item.review_reference?.kind !== "action" ? "Close review" : "Close")}
+          </button>
+        </header>
+      )}
       {client && state.phase === "loading" && <p role="status">Loading current evidence…</p>}
       {(state.phase === "refused" || state.phase === "done") && <p role="status">{state.message}</p>}
       {state.phase === "proposal-refused" && !state.filing && <p role="alert">{state.message}</p>}
+      {savedDraft && reviewAlerts}
+      {savedDraft && reviewStatus}
+      {!savedDraft && supportingDetails}
       {review && (
         <form
           ref={form}
@@ -1317,9 +1346,6 @@ export function ReviewCard<Item extends ReviewItem>({
             setMessage("");
           }}
         >
-          {engineReply && proposalLed && proposals.length > 0 && (
-            <fieldset disabled={!editable}>{suggestionFields}</fieldset>
-          )}
           <fieldset disabled={!editable}>
             <legend className={engineReply ? "home-reply-label" : undefined}>
               {review.kind === "reply_draft"
@@ -1335,7 +1361,7 @@ export function ReviewCard<Item extends ReviewItem>({
                   : "Task"}
             </legend>
             {review.kind === "action" && <p>{review.title}</p>}
-            {proposalLed && !engineReply && suggestionFields}
+            {proposalLed && !savedDraft && suggestionFields}
             {review.kind === "reply_draft" && draft && (
               <>
                 {answeredMessage && (
@@ -1672,25 +1698,13 @@ export function ReviewCard<Item extends ReviewItem>({
               onCancel={() => void runScheduleAction("cancel")}
             />
           )}
-          {!proposalLed && proposals.length > 0 && <fieldset disabled={!editable}>{suggestionFields}</fieldset>}
+          {(savedDraft || !proposalLed) && proposals.length > 0 && (
+            <fieldset disabled={!editable}>{suggestionFields}</fieldset>
+          )}
         </form>
       )}
-      {state.phase === "conflict" && (
-        <>
-          <p role="alert">{state.message}</p>
-          <button type="button" onClick={() => void reload()}>
-            Review updated card
-          </button>
-        </>
-      )}
-      {state.phase === "uncertain" && (
-        <>
-          <p role="alert">The result is uncertain. Your exact request is kept. Nothing retries automatically.</p>
-          <button type="button" onClick={() => void run(state.request, state.review)}>
-            Retry same review request
-          </button>
-        </>
-      )}
+      {savedDraft && supportingDetails}
+      {!savedDraft && reviewAlerts}
       {drop && (
         <DropReason
           title={drop.title}
@@ -1707,7 +1721,7 @@ export function ReviewCard<Item extends ReviewItem>({
           }}
         />
       )}
-      {message && <p role="status">{message}</p>}
+      {!savedDraft && reviewStatus}
     </section>
   );
 }
