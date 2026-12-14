@@ -205,8 +205,12 @@ const UNDATED_MIN_WIDTH = 60;
 const UNDATED_TAIL_DAYS = 4;
 const DEFAULT_ROW_HEIGHT = 34;
 const DIAMOND_HALF = 8.5;
+// A date mark starts this far before its diamond's centre (.timeline-date-mark in timeline.css).
+const MARK_LEAD = 9;
 const BESIDE_CUTOUT_OFFSET = 13;
 const DIAMOND_LABEL_OFFSET = 14;
+// Flipped labels clear an incoming arrow tip (10px) + arrowhead depth (4.5px) before the diamond's centre.
+const FLIPPED_DIAMOND_LABEL_OFFSET = 20;
 const GROUP_LABEL_OFFSET = 9;
 // A folded date's name either covers its bar's end or leaves at least this much bar after it.
 const LABEL_TAIL = 24;
@@ -271,11 +275,42 @@ function foldedDateOverlapsSigning(label: HTMLElement, bounds: DOMRect, cue: num
   });
 }
 
+// The visible diamonds whose names would run past the chart's right edge but fit on their left.
+function flippedDiamonds(node: HTMLElement, edge: number, cue: number) {
+  const flipped = new Set<string>();
+  const extra = FLIPPED_DIAMOND_LABEL_OFFSET - DIAMOND_LABEL_OFFSET;
+  for (const mark of node.querySelectorAll<HTMLElement>("[data-row] .timeline-date-mark")) {
+    const diamond = mark.querySelector(".timeline-diamond")?.getBoundingClientRect();
+    const id = mark.closest<HTMLElement>("[data-row]")?.dataset.row;
+    if (!diamond || !id) continue;
+    if (diamond.left < edge || diamond.right > cue - 2) continue;
+    const center = diamond.left + diamond.width / 2;
+    const rightWidth = mark.offsetWidth - (mark.hasAttribute("data-flip") ? extra : 0);
+    const fitsRight = center - MARK_LEAD + rightWidth <= cue - 2;
+    if (!fitsRight && center + MARK_LEAD - (rightWidth + extra) >= edge) flipped.add(id);
+  }
+  return flipped;
+}
+
+const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  a.size === b.size && [...a].every((id) => b.has(id));
+
+// A flipped diamond's label sits clear of incoming arrowheads on its left, and so does its arrow cutout.
+function placeCutouts(cutouts: readonly Cutout[], boxes: ReadonlyMap<string, RowBox>, flipped: ReadonlySet<string>) {
+  return cutouts.map((cutout) => {
+    const box = flipped.has(cutout.id) ? boxes.get(cutout.id) : undefined;
+    return box?.kind === "date"
+      ? { ...cutout, x: box.spec.center - FLIPPED_DIAMOND_LABEL_OFFSET + 3 - cutout.width }
+      : cutout;
+  });
+}
+
 // Hide labels whose text would be cut off by the sticky list column.
 function useCoveredLabels(
   scroller: RefObject<HTMLElement | null>,
   corner: RefObject<HTMLElement | null>,
   board: boolean | undefined,
+  [flipped, setFlipped]: readonly [ReadonlySet<string>, (next: ReadonlySet<string>) => void],
 ) {
   const cover = useCallback(() => {
     const node = scroller.current;
@@ -283,6 +318,8 @@ function useCoveredLabels(
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
     const right = node.getBoundingClientRect().left + node.clientWidth;
     const cue = right - scrollCueWidth(node);
+    const flips = flippedDiamonds(node, edge, cue);
+    if (!sameIds(flipped, flips)) setFlipped(flips);
     for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
       const foldedDate = label.classList.contains("timeline-group-date-label");
       if (board && foldedDate) continue;
@@ -306,7 +343,7 @@ function useCoveredLabels(
         label.dataset.covered = "";
       else delete label.dataset.covered;
     }
-  }, [scroller, corner, board]);
+  }, [scroller, corner, board, flipped, setFlipped]);
 
   useLayoutEffect(cover);
 
@@ -320,6 +357,18 @@ function useCoveredLabels(
       window.removeEventListener("resize", cover);
     };
   }, [scroller, cover]);
+}
+
+/** The continuation chevron's band at the chart's right edge while later dates lie beyond it (timeline.css). */
+const CONTINUATION_BAND = 12;
+
+// A diamond the right edge would slice reads as a stray bracket against the continuation chevron, so it waits until it is whole.
+function hideSlicedGlyphs(node: HTMLElement, right: number) {
+  const band = Math.ceil(node.scrollLeft + node.clientWidth) < node.scrollWidth ? CONTINUATION_BAND : 0;
+  for (const glyph of node.querySelectorAll<HTMLElement>(".timeline-group .timeline-track .timeline-glyph-diamond")) {
+    const box = glyph.getBoundingClientRect();
+    glyph.toggleAttribute("data-sliced", box.left < right && box.right > right - band);
+  }
 }
 
 function positionBoardCaptions(node: HTMLElement, left: number, right: number) {
@@ -340,19 +389,26 @@ function positionBoardCaptions(node: HTMLElement, left: number, right: number) {
       const glyph = mark.querySelector(".timeline-glyph-diamond");
       const caption = mark.querySelector<HTMLElement>(".timeline-group-date-label, .timeline-signing-date");
       return glyph && caption
-        ? [{ anchor: mark.getBoundingClientRect().left, glyph: glyph.getBoundingClientRect(), caption }]
+        ? [
+            {
+              anchor: mark.getBoundingClientRect().left,
+              glyph: glyph.getBoundingClientRect(),
+              caption,
+              sliced: glyph.hasAttribute("data-sliced"),
+            },
+          ]
         : [];
     });
     const occupied = marks.map(({ glyph }) => ({ left: glyph.left, right: glyph.right }));
     if (today) occupied.push(today);
-    for (const { anchor, glyph, caption } of marks) {
+    for (const { anchor, glyph, caption, sliced } of marks) {
       const width = caption.getBoundingClientRect().width;
       const fits = (x: number) =>
         x >= visibleLeft + edgeGap &&
         x + width <= visibleRight - edgeGap &&
         occupied.every((box) => x + width + gap <= box.left || x >= box.right + gap);
       const x =
-        glyph.left >= visibleLeft && glyph.right <= visibleRight
+        !sliced && glyph.left >= visibleLeft && glyph.right <= visibleRight
           ? [glyph.right + gap, glyph.left - gap - width].find(fits)
           : undefined;
       if (x !== undefined) occupied.push({ left: x, right: x + width });
@@ -377,6 +433,7 @@ function useSigningSides(
     const edge = corner.current?.getBoundingClientRect().right ?? box.left;
     const end = box.left + node.clientWidth;
     if (board) {
+      hideSlicedGlyphs(node, end);
       positionBoardCaptions(node, edge, end);
       return;
     }
@@ -831,9 +888,10 @@ interface MarkProps {
   onEnter: () => void;
   onLeave: () => void;
   onOpen?: (() => void) | undefined;
+  flipped?: boolean;
 }
 
-function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
+function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen, flipped }: MarkProps) {
   if (!box) return null;
   const events = {
     "data-hovered": hovered ? "" : undefined,
@@ -850,7 +908,13 @@ function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
   if (box.kind === "date") {
     const { row, meta, spec } = box;
     return (
-      <button type="button" className="timeline-date-mark" {...events} style={{ left: spec.center }}>
+      <button
+        type="button"
+        className="timeline-date-mark"
+        data-flip={flipped ? "" : undefined}
+        {...events}
+        style={{ left: spec.center }}
+      >
         <i
           className="timeline-diamond"
           data-mark={`date-${row.state}`}
@@ -1175,8 +1239,8 @@ function nextMilestone(group: TimelineGroup, today: string) {
   const dates = group.rows.filter((row) => row.kind === "date");
   const next = dates.filter((row) => row.day >= today).sort((a, b) => a.day.localeCompare(b.day))[0];
   if (signing && signing.day >= today && (!next || signing.day < next.day))
-    return { name: signing.recorded ? "Lease signed" : "Est. signing", day: signing.day };
-  return next;
+    return { name: signing.recorded ? "Lease signed" : "Est. signing", day: signing.day, tone: "default" as const };
+  return next && { name: next.name, day: next.day, tone: dateTone(next, dayOf(today)) };
 }
 
 function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: string }) {
@@ -1202,7 +1266,7 @@ function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: s
         </span>
       )}
       {next && (
-        <span className="timeline-next">
+        <span className="timeline-next" data-tone={optTone(next.tone)}>
           <span>{next.name}</span>
           <time dateTime={next.day}> · {shortDate(dayOf(next.day), yearOf(dayOf(today)))}</time>
         </span>
@@ -1214,6 +1278,113 @@ function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: s
       )}
     </>
   );
+}
+
+function revealRowDay(row: TimelineRow, fallback: string) {
+  if (row.kind === "date") return row.day;
+  if ("end" in row) return row.end;
+  if ("due" in row) return row.due;
+  return fallback;
+}
+
+function resolveRevealTarget(
+  groups: readonly TimelineGroup[],
+  reveal: NonNullable<TimelineViewProps["reveal"]>,
+): { parent: TimelineGroup; itemId: string | undefined; day: string } | null {
+  const direct = groups.find((group) =>
+    reveal.row ? group.rows.some((item) => item.id === reveal.row) : group.id === reveal.group,
+  );
+  if (direct) return { parent: direct, itemId: reveal.row, day: reveal.day };
+  if (!reveal.focus) return null;
+  const visible = groups.flatMap((group) => group.rows.map((row) => ({ group, row })));
+  const next = visible[Math.min(reveal.fallbackIndex ?? 0, visible.length - 1)];
+  if (!next) return null;
+  return { parent: next.group, itemId: next.row.id, day: revealRowDay(next.row, reveal.day) };
+}
+
+function revealFitZoom(
+  fitKind: "item" | "milestone",
+  span: number,
+  center: number,
+  visible: number,
+  zoom: Zoom,
+  px: number,
+  toDay: number,
+): Zoom {
+  if (span * px > visible * 0.8) {
+    return ZOOMS.find((candidate) => (span + 2) * DAY_WIDTH[candidate] <= visible * 0.8) ?? "month";
+  }
+  const remaining = toDay - center;
+  if (fitKind === "milestone" && (zoom === "month" || remaining * px < visible / 2)) {
+    return remaining * DAY_WIDTH.week < visible / 2 ? "day" : "week";
+  }
+  return zoom;
+}
+
+function useRevealEffect(args: {
+  reveal: TimelineViewProps["reveal"];
+  handledReveal: RefObject<TimelineViewProps["reveal"]>;
+  scroller: RefObject<HTMLElement | null>;
+  corner: RefObject<HTMLDivElement | null>;
+  groups: readonly TimelineGroup[];
+  folds: Folds;
+  setFolds: (next: Folds) => void;
+  setView: (next: { zoom: Zoom; middle: number | null }) => void;
+  start: number;
+  px: number;
+  zoom: Zoom;
+  to: string;
+}) {
+  const { reveal, handledReveal, scroller, corner, groups, folds, setFolds, setView, start, px, zoom, to } = args;
+  useLayoutEffect(() => {
+    if (!reveal || reveal === handledReveal.current || !scroller.current) return;
+    const scroll = scroller.current;
+    const target = resolveRevealTarget(groups, reveal);
+    if (!target) {
+      if (reveal.focus) {
+        handledReveal.current = reveal;
+        scroll.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const { parent, itemId, day } = target;
+    if ((itemId || reveal.fit) && (folds[parent.id] ?? parent.startsFolded)) {
+      setFolds({ ...folds, [parent.id]: false });
+      return;
+    }
+    const row = [...scroll.querySelectorAll<HTMLElement>("[data-row], [data-group]")].find((item) =>
+      itemId ? item.dataset.row === itemId : item.dataset.group === parent.id,
+    );
+    if (!row) return;
+    const visible = visibleTrack(scroll, corner.current);
+    const item = parent.rows.find((candidate) => candidate.id === itemId);
+    const end = dayOf(day) + 0.5;
+    const first = reveal.fit === "item" && item && "start" in item ? dayOf(item.start) : end;
+    const span = Math.max(0, end - first);
+    const center = (first + end) / 2;
+    if (reveal.fit) {
+      const nextZoom = revealFitZoom(reveal.fit, span, center, visible, zoom, px, dayOf(to));
+      if (nextZoom !== zoom) {
+        setView({ zoom: nextZoom, middle: center });
+        return;
+      }
+    }
+    handledReveal.current = reveal;
+    scroll.scrollTo({
+      left: (center - start) * px - visible / 2,
+      behavior: reveal.fit && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
+      top:
+        scroll.scrollTop +
+        row.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top -
+        (corner.current?.offsetHeight ?? 0),
+    });
+    if (reveal.focus) {
+      const focusable =
+        row.querySelector<HTMLElement>(".timeline-grip") ?? row.querySelector<HTMLElement>("button.timeline-name");
+      (focusable ?? scroll).focus({ preventScroll: true });
+    }
+  }, [reveal, handledReveal, scroller, corner, folds, groups, start, px, setFolds, setView, zoom, to]);
 }
 
 export function Timeline({
@@ -1243,6 +1414,7 @@ export function Timeline({
   }));
   const [folds, setFolds] = phaseFolds;
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
   const rootRef = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLElement>(null);
   const corner = useRef<HTMLDivElement>(null);
@@ -1321,74 +1493,9 @@ export function Timeline({
   }, [view, now, start, opening, foldedPhone]);
 
   useSigningSides(scroller, corner, board);
-  useCoveredLabels(scroller, corner, board);
+  useCoveredLabels(scroller, corner, board, [flipped, setFlipped]);
 
-  useLayoutEffect(() => {
-    if (!reveal || reveal === handledReveal.current || !scroller.current) return;
-    const scroll = scroller.current;
-    let parent = groups.find((group) =>
-      reveal.row ? group.rows.some((item) => item.id === reveal.row) : group.id === reveal.group,
-    );
-    let itemId = reveal.row;
-    let day = reveal.day;
-    if (!parent && reveal.focus) {
-      const visible = groups.flatMap((group) => group.rows.map((row) => ({ group, row })));
-      const next = visible[Math.min(reveal.fallbackIndex ?? 0, visible.length - 1)];
-      if (!next) {
-        handledReveal.current = reveal;
-        scroll.focus({ preventScroll: true });
-        return;
-      }
-      parent = next.group;
-      itemId = next.row.id;
-      const row = next.row;
-      day = (row.kind === "date" ? row.day : "end" in row ? row.end : "due" in row ? row.due : null) ?? day;
-    }
-    if (!parent) return;
-    if ((itemId || reveal.fit) && (folds[parent.id] ?? parent.startsFolded)) {
-      setFolds({ ...folds, [parent.id]: false });
-      return;
-    }
-    const row = [...scroll.querySelectorAll<HTMLElement>("[data-row], [data-group]")].find((item) =>
-      itemId ? item.dataset.row === itemId : item.dataset.group === parent.id,
-    );
-    if (!row) return;
-    const visible = visibleTrack(scroll, corner.current);
-    const item = parent.rows.find((candidate) => candidate.id === itemId);
-    const end = dayOf(day) + 0.5;
-    const first = reveal.fit === "item" && item && "start" in item ? dayOf(item.start) : end;
-    const span = Math.max(0, end - first);
-    const center = (first + end) / 2;
-    if (reveal.fit) {
-      const fit = span * px > visible * 0.8;
-      const remaining = dayOf(to) - center;
-      const dateZoom = remaining * DAY_WIDTH.week < visible / 2 ? "day" : "week";
-      const nextZoom = fit
-        ? (ZOOMS.find((candidate) => (span + 2) * DAY_WIDTH[candidate] <= visible * 0.8) ?? "month")
-        : reveal.fit === "milestone" && (zoom === "month" || remaining * px < visible / 2)
-          ? dateZoom
-          : zoom;
-      if (nextZoom !== zoom) {
-        setView({ zoom: nextZoom, middle: center });
-        return;
-      }
-    }
-    handledReveal.current = reveal;
-    scroll.scrollTo({
-      left: (center - start) * px - visible / 2,
-      behavior: reveal.fit && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
-      top:
-        scroll.scrollTop +
-        row.getBoundingClientRect().top -
-        scroll.getBoundingClientRect().top -
-        (corner.current?.offsetHeight ?? 0),
-    });
-    if (reveal.focus) {
-      const target =
-        row.querySelector<HTMLElement>(".timeline-grip") ?? row.querySelector<HTMLElement>("button.timeline-name");
-      (target ?? scroll).focus({ preventScroll: true });
-    }
-  }, [reveal, folds, groups, start, px, setFolds, zoom, to]);
+  useRevealEffect({ reveal, handledReveal, scroller, corner, groups, folds, setFolds, setView, start, px, zoom, to });
 
   function changeZoom(next: Zoom) {
     const left = scroller.current?.scrollLeft ?? 0;
@@ -1407,7 +1514,10 @@ export function Timeline({
     boxes,
     cutouts,
     bodyHeight,
-  } = layoutTimeline(groups, folds, rowHeight, start, now, px, measure, dayOf(to));
+  } = useMemo(
+    () => layoutTimeline(groups, folds, rowHeight, start, now, px, measure, dayOf(to)),
+    [groups, folds, rowHeight, start, now, px, measure, to],
+  );
   const preview = changeDate?.preview;
   const previewBox = preview && boxes.get(preview.id);
   const original = preview && changeDate?.source(preview.id);
@@ -1458,7 +1568,7 @@ export function Timeline({
         <div className="timeline-canvas">
           <div className="timeline-head">
             <div className="timeline-corner" ref={corner}>
-              {cornerLabel && <span className="deal-plan-count">{cornerLabel}</span>}
+              {cornerLabel}
             </div>
             <div className="timeline-dates" style={{ width }} aria-hidden="true">
               {months.map((month, index) => {
@@ -1509,7 +1619,7 @@ export function Timeline({
             <Arrows
               links={links}
               boxes={boxes}
-              cutouts={cutouts}
+              cutouts={placeCutouts(cutouts, boxes, flipped)}
               hoveredId={activeHovered}
               width={width}
               height={bodyHeight}
@@ -1668,6 +1778,7 @@ export function Timeline({
                               onOpen={onOpen && (() => onOpen(row.id))}
                               onEnter={() => setHoveredId(row.id)}
                               onLeave={() => clearHover(row.id)}
+                              flipped={flipped.has(row.id)}
                             />
                             {changeDate && zoom !== "month" && box?.kind === "bar" && changeDate.canMove(row) && (
                               <DateGrip box={box} change={changeDate} today={today} px={px} />

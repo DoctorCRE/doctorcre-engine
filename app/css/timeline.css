@@ -104,6 +104,11 @@
 .timeline-bar[data-mark="todo-done"], .timeline-bar[data-mark="todo-stale"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); box-shadow: none; }
 .timeline-bar[data-mark="todo-expected"] { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--bg-sheet)); outline-offset: -1px; }
 .timeline-bar[data-mark="todo-expected"] .timeline-bar-name { color: var(--fg-2); }
+/* A name over a solid recorded fill sits on a sheet chip, so it reads in every phase colour and theme. */
+.deal-plan[data-board] .timeline-bar:is([data-mark="todo-done"], [data-mark="todo-stale"], :has(> .timeline-bar-fill[data-full]))[data-label-pos="inside"] .timeline-bar-name {
+  flex: 0 1 auto; margin-inline: 3px auto; padding-inline: var(--space-1); border-radius: var(--radius-1);
+  background: var(--bg-sheet); line-height: 16px; text-overflow: ellipsis;
+}
 
 .timeline-step { top: 8px; height: 18px; border-radius: var(--radius-round); background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); box-shadow: none; }
 .timeline-step[data-mark="step-done"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); }
@@ -118,6 +123,8 @@
 .timeline-diamond[data-state="expected"] { background: var(--bg-sheet); outline: 1px dashed var(--tone); outline-offset: -1px; }
 .timeline-diamond-label { position: relative; font-size: var(--font-size-small); color: var(--fg-1); white-space: nowrap; z-index: 2; line-height: var(--line-height-small); background-color: var(--bg-sheet); }
 .timeline-diamond-detail { color: var(--fg-3); margin-left: var(--space-2); }
+/* A name that would run past the chart's right edge reads to the left of its diamond, clear of an incoming arrowhead (flippedDiamonds in timeline.tsx). */
+.timeline-date-mark[data-flip] { flex-direction: row-reverse; gap: 14px; padding-inline: 0 3px; translate: calc(18px - 100%) 0; }
 
 /* Dependency arrows: right-angle routes under marks, masked around labels. */
 .timeline-links { position: absolute; left: var(--list); top: 0; z-index: 1; overflow: visible; pointer-events: none; }
@@ -150,6 +157,8 @@
   .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-column: 2; line-height: 20px; }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 16px; }
   .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; }
+  /* The name's line box carries more leading above its ink than the phase line below, so the pair rides up to sit centred. */
+  .deal-plan[data-board] .timeline-group :is(.timeline-group-title > .timeline-name, .timeline-group-meta) { translate: 0 -2px; }
 }
 @media (max-width: 760px), (min-width: 1024px) {
   .deal-plan[data-board] .timeline-group .timeline-label { display: grid; }
@@ -246,14 +255,26 @@
   white-space: normal;
   overflow-wrap: break-word;
 }
-.deal-plan[data-board] .deal-plan-list span > small { grid-area: 2 / 1 / 3 / -1; white-space: normal; }
+.deal-plan[data-board] .deal-plan-list span > small { grid-area: 2 / 1 / 3 / -1; }
 .deal-plan[data-board] .deal-plan-list button > small { grid-area: 1 / 3; }
 .deal-plan[data-board] > .deal-plan-list > button { grid-template-columns: minmax(0, 1fr) auto; align-items: center; white-space: nowrap; }
 .deal-plan[data-board] > .deal-plan-list > button > small { grid-area: 1 / 2; }
+.deal-plan[data-board] { grid-template-columns: 244px minmax(0, 1fr); gap: 0; }
 .deal-plan[data-board] > .deal-plan-list { padding-inline-end: var(--space-2); border-inline-end: 1px solid var(--line-1); }
+.deal-plan[data-board] .deal-plan-list > h2 { flex: none; padding-inline: var(--space-2); font-weight: var(--font-weight-medium); line-height: 20px; }
+/* Milestones closes on the same hairline as the chart's 64px date header beside it. */
+.deal-plan[data-board] .deal-plan-list > h2:first-child { box-sizing: border-box; display: flex; align-items: flex-end; min-block-size: 64px; margin: 0 calc(-1 * var(--space-2)) var(--space-1) 0; padding-block-end: 1px; border-block-end: 1px solid var(--line-1); }
+.deal-plan[data-board] .deal-plan-list li button { padding-block: 2px; }
+.deal-plan[data-board] .deal-plan-list > h2:not(:first-child) { margin: var(--space-2) calc(-1 * var(--space-2)) var(--space-1) 0; padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
+.deal-plan[data-board] .deal-plan-list button { padding: 5px var(--space-2); transition: background var(--duration-hover), box-shadow var(--duration-hover); }
+.deal-plan[data-board] .deal-plan-list button:hover { color: var(--fg-1); }
+.deal-plan[data-board] .deal-plan-list button[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
+.deal-plan[data-board] .deal-plan-list button:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.deal-plan[data-board] .deal-plan-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-plan-gap { margin: 0; padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-3); font-size: var(--font-size-small); }
 .app-layout-main .deal-plan-footer { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 12px; }
+.app-layout-main .deal-plan[data-board] .deal-plan-footer { padding: var(--space-1) var(--space-3); border-block-start: 1px solid var(--line-1); }
 .deal-plan-legend { display: contents; }
 .deal-plan-legend > span::before { display: inline-block; box-sizing: border-box; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-2); }
 .deal-plan-legend > [data-key="expected"]::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
@@ -262,9 +283,12 @@
 .deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; margin-inline: 0; }
 .deal-plan[data-board] .deal-plan-legend > [data-key="attention"]::before { content: none; }
 .deal-plan[data-board] .deal-plan-legend > [data-key="expected"] i {
-  inline-size: 8px; block-size: 8px; transform: rotate(45deg);
+  inline-size: 8px; block-size: 8px; margin-inline: 2px; transform: rotate(45deg);
   outline: 1px dashed var(--fg-2); outline-offset: -1px;
 }
+/* A turned mark overhangs its box, so it keeps a margin that leaves the same gap as a flat swatch. */
+.deal-plan[data-board] .deal-plan-legend > [data-key="milestone"]::before { margin-inline: 2px; }
+.deal-plan[data-board] .deal-plan-legend > [data-key="late"]::before { margin-inline: var(--space-1); }
 .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 7px; background: var(--fg-1); transform: rotate(45deg); }
 #workspace-plan .deal-plan-legend > [data-key="milestone"]::before { background: var(--fg-1); }
 #workspace-plan :is(.deal-plan-list button i, .timeline-glyph-diamond):not([data-tone="soon"], [data-tone="late"]) { background: var(--tone, var(--fg-1)); }
@@ -281,8 +305,11 @@
 .deal-plan-legend > [data-key="late"]::before {
   background: var(--danger);
   border-radius: 0;
-  transform: rotate(45deg);
+  /* At risk reads by shape as well as colour (WCAG 1.4.1): a ringed diamond, unlike a milestone's solid one. */
+  transform: rotate(45deg) scale(0.7);
+  box-shadow: 0 0 0 2px var(--bg-sheet), 0 0 0 4px var(--danger);
 }
+.timeline-group-date > .timeline-glyph-diamond[data-tone="late"] { box-shadow: 0 0 0 2px var(--bg-sheet), 0 0 0 4px var(--danger), 0 0 0 6px var(--bg-sheet); }
 .deal-plan > .deal-plan-review { grid-column: 1 / -1; min-width: 0; }
 .deal-plan-details { min-width: 0; padding: var(--space-3); background: var(--bg-overlay); border: 1px solid var(--line-2); border-radius: var(--radius-3); }
 .deal-plan-details > button:first-child { float: right; }
@@ -336,10 +363,18 @@ button.deal-plan-part-status { cursor: pointer; }
 .timeline-group-date > .timeline-glyph-diamond { --tone: var(--fg-1); box-shadow: 0 0 0 2px var(--bg-sheet); }
 .timeline-group-date > .timeline-glyph-diamond[data-state="proposed"]:not([data-tone]) { background-color: var(--bg-sheet); box-shadow: 0 0 0 2px var(--bg-sheet), inset 0 0 0 1.5px var(--tone); }
 .timeline-group-date > .timeline-glyph-diamond[data-state="expected"]:not([data-tone]) { background-color: var(--bg-sheet); }
-.timeline-group-date > .timeline-glyph-diamond:is([data-tone="soon"], [data-tone="late"]) { box-shadow: none; }
+.timeline-glyph-diamond[data-sliced] { visibility: hidden; }
 .timeline-group-date-label { padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--bg-sheet); box-shadow: var(--tail, 0px) 0 0 var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .deal-plan[data-board] .timeline { --head: 64px; }
 .deal-plan[data-board] .timeline-today { top: 42px; }
+/* One hairline closes the date header across the name column and the dates, so the corner never floats. */
+.deal-plan[data-board] .timeline-head { box-shadow: inset 0 -1px 0 var(--line-1); }
+.deal-plan[data-board] .timeline .timeline-corner { align-items: flex-end; padding: 0 var(--space-3) 2px; box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1); }
+.deal-plan[data-board] .timeline-corner > * { padding-inline: 0; line-height: 20px; }
+.timeline-corner-head { color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+/* Pressing a deal row answers before the page changes. */
+.deal-plan[data-board] .timeline-row:active .timeline-label { box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1), inset 0 0 0 99px var(--pressed); }
+.deal-plan[data-board] .timeline-row:active .timeline-track { box-shadow: inset 0 0 0 99px var(--pressed); }
 .deal-plan[data-board] :is(.timeline-group-date, .timeline-group-signing) { display: block; transform: none; }
 .deal-plan[data-board] .timeline-group .timeline-glyph-diamond {
   position: absolute; inset-block-start: calc(var(--row) / 2 - 8px); translate: -50% -50%;
@@ -419,9 +454,14 @@ button.deal-plan-part-status { cursor: pointer; }
   cursor: pointer;
 }
 #boardTimelineTools .timeline-filters select:hover { border-color: var(--fg-3); }
-#boardTimelineTools .timeline-zoom { gap: 2px; padding: 0 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+#boardTimelineTools .timeline-zoom { gap: 2px; padding: 0 2px; border-radius: var(--radius-2); background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); }
 #boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); border-radius: var(--radius-1); }
 #boardTimelineTools .timeline-zoom [aria-pressed="true"] { background-color: var(--bg-thumb); }
+#boardTimelineTools .timeline-zoom button:active { background-color: var(--pressed); }
+/* Today is a framed secondary button like the sort field and zoom beside it. */
+#boardTimelineTools .timeline-tools > button { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); transition: box-shadow var(--duration-hover); }
+#boardTimelineTools .timeline-tools > button:hover { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
+#boardTimelineTools .timeline-tools > button:active { background-color: var(--bg-overlay); box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); translate: 0 1px; }
 @media (max-width: 760px) {
   body:not(.workspace-open) #appLayout > #appSheet:has(#boardTimeline:not([hidden])) {
     block-size: calc(100dvh - var(--layout-bottom) - 1px);
@@ -441,6 +481,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   #appTopbar #boardTimelineTools select { width: auto; min-width: 132px; }
   /* Sort, zoom and Today read at the same size as the view and owner controls beside them. */
   #boardTimelineTools :is(button, select) { font-size: var(--font-size-body); }
+  #boardTimelineTools .timeline-tools > button { padding-inline: var(--space-2); }
   body:not(.workspace-open) .app-layout-main:has(#boardTimeline:not([hidden])) { padding-block: 0 var(--space-1); }
   .pipeline-layout:has(#boardTimeline:not([hidden])) { margin-top: 0; }
   #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
@@ -449,7 +490,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
   .deal-plan[data-board] .timeline { --list: 216px; --row: 80px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
-    grid-template-columns: 44px minmax(0, 1fr) 18px;
+    grid-template-columns: 44px minmax(0, 1fr) 22px;
     grid-template-rows: auto 18px; align-content: center;
     column-gap: 0; row-gap: 2px; padding-inline: 0 4px;
   }
@@ -465,7 +506,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     max-block-size: 2.4em; overflow: hidden; font-size: var(--font-size-small); line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
   }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 18px; }
-  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; align-self: center; width: 16px; height: 16px; }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; align-self: center; width: 22px; height: 22px; }
   /* The negative margin keeps the pinned chevron within the chart's existing scroll range. */
   .deal-plan[data-board] .timeline-head::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
@@ -521,6 +562,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 #workspace-plan .deal-plan-legend > span:first-child::before { background: color-mix(in oklab, var(--fg-2) 28%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--fg-2); }
 #workspace-plan .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 5px; border-radius: 0; }
 #workspace-plan .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
+#workspace-plan .deal-plan-legend > [data-key="late"]::before { margin-inline: var(--space-1) var(--space-2); }
 #workspace-plan > .deal-plan > .deal-plan-chart { grid-area: 1 / 1; border-radius: 0; }
 /* An opened review scrolls in its own band under Milestones, so the chart keeps its height. */
 #workspace-plan > .deal-plan > .deal-plan-review {
@@ -598,10 +640,23 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     & .timeline-head:has(.deal-plan-count) { height: 24px; }
     & .timeline-group { height: auto; min-height: 68px; }
     & .timeline-group-title .timeline-name-text { font-size: var(--font-size-body); }
-    & .timeline-group .timeline-label { grid-template-rows: auto 18px auto; padding-block: var(--space-1); }
+    /* The name's 44px target runs down over its phase line, so the three lines sit centred in the row. */
+    & .timeline-group .timeline-label { grid-template-rows: auto 18px auto; padding-block: var(--space-2); }
+    & .timeline-group-title > .timeline-name { padding-block-end: 20px; margin-block-end: -20px; }
+    & .timeline-group-meta { pointer-events: none; }
+    /* One hairline under each card: no column edge and no fold line over the status bar. */
+    & .timeline .timeline-label, & .timeline-row:hover .timeline-label { box-shadow: inset 0 -1px 0 var(--line-1); }
+    & .timeline-row:active .timeline-label { box-shadow: inset 0 -1px 0 var(--line-1), inset 0 0 0 99px var(--pressed); }
+    & .timeline-scroll::after { display: none; }
     & .timeline-next { grid-area: 3 / 2; display: flex; font-size: var(--font-size-small); color: var(--fg-2); }
     & .timeline-next span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     & .timeline-next time { white-space: pre; }
+    & .timeline-next[data-tone="soon"] { color: var(--warn-ink); }
+    & .timeline-next[data-tone="late"] { color: var(--danger-ink); }
+    & .timeline-next[data-tone="late"]::before {
+      content: ""; flex: none; align-self: center; inline-size: 8px; block-size: 8px; margin-inline: 4px 8px;
+      background: var(--danger); transform: rotate(45deg) scale(0.7); box-shadow: 0 0 0 2px var(--bg-sheet), 0 0 0 4px var(--danger);
+    }
   }
   body:has(#boardTimeline:not([hidden])):not(:has(#boardTimeline [data-row])) {
     & #boardTimelineTools { flex-basis: auto; }
@@ -647,7 +702,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     .deal-plan[data-board] .timeline-scroll::after {
       --remainder: mod(100cqh + var(--space-4) - var(--head), var(--row));
       height: var(--remainder); margin-block-start: calc(-1px - var(--remainder));
-      bottom: calc(-1 * var(--space-4)); background: var(--bg-sheet);
+      bottom: calc(-1 * var(--space-4)); border-block-start-color: var(--line-1); background: var(--bg-sheet);
       box-shadow: 0 -4px 8px var(--bg-sheet);
     }
   }

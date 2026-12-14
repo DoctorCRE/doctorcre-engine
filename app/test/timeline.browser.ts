@@ -1157,6 +1157,61 @@ test("a diamond mark and its label form one continuous hover target with no dead
   assert.equal(await mark.evaluate((n) => getComputedStyle(n).outlineStyle), "none", "focus ring stays on the diamond");
 });
 
+test("a diamond name near the chart's right edge reads whole to the left of its diamond", async (t) => {
+  const { page, scroller } = await open(t);
+  const mark = page.locator('[data-row="loi-expiry"] .timeline-date-mark');
+  const placement = () =>
+    scroller.evaluate(async (node) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const row = node.querySelector('[data-row="loi-expiry"]');
+      const diamond = row?.querySelector(".timeline-diamond")?.getBoundingClientRect();
+      const label = row?.querySelector(".timeline-diamond-label")?.getBoundingClientRect();
+      const cutout = node.querySelector('mask rect[data-cutout="loi-expiry"]');
+      const svg = node.querySelector(".timeline-links")?.getBoundingClientRect();
+      if (!diamond || !label || !cutout || !svg) throw Error("no LOI expiry mark");
+      const x = Number(cutout.getAttribute("x")) + svg.left;
+      const cutoutRight = x + Number(cutout.getAttribute("width"));
+      const diamondCenter = diamond.left + diamond.width / 2;
+      return {
+        left: label.right <= diamond.left,
+        whole: label.right <= node.getBoundingClientRect().left + node.clientWidth,
+        masked: x <= label.left && cutoutRight >= label.right - 1,
+        // Incoming arrowhead spans [diamondCenter - 14.5, diamondCenter - 10]; keep it outside the mask cutout.
+        arrowheadClear: cutoutRight <= diamondCenter - 15.5,
+      };
+    });
+  assert.equal(await mark.getAttribute("data-flip"), null);
+  // Narrow the window until the chart's right edge sits 40px past the diamond.
+  const past = await scroller.evaluate((node) => {
+    const diamond = node.querySelector('[data-row="loi-expiry"] .timeline-diamond')?.getBoundingClientRect();
+    if (!diamond) throw Error("no LOI expiry diamond");
+    return node.getBoundingClientRect().left + node.clientWidth - diamond.right - 40;
+  });
+  await page.setViewportSize({ width: Math.round(1440 - past), height: 900 });
+  await expect.poll(() => mark.getAttribute("data-flip")).toBe("");
+  assert.deepEqual(await placement(), { left: true, whole: true, masked: true, arrowheadClear: true });
+
+  // Scroll the diamond past the chart's right edge: it must not flip while off-screen, and Tab focus reveals it cleanly.
+  await scroller.evaluate((node) => {
+    const diamond = node.querySelector('[data-row="loi-expiry"] .timeline-diamond')?.getBoundingClientRect();
+    if (!diamond) throw Error("no LOI expiry diamond");
+    const chartRight = node.getBoundingClientRect().left + node.clientWidth;
+    node.scrollLeft -= chartRight - diamond.left + 20;
+    node.dispatchEvent(new Event("scroll"));
+  });
+  await expect.poll(() => mark.getAttribute("data-flip")).toBe(null);
+  await mark.focus();
+  await frames(page);
+  const focused = await scroller.evaluate((node) => {
+    const diamond = node.querySelector('[data-row="loi-expiry"] .timeline-diamond')?.getBoundingClientRect();
+    const corner = node.querySelector(".timeline-corner")?.getBoundingClientRect();
+    if (!diamond || !corner) throw Error("no LOI expiry diamond");
+    const chartRight = node.getBoundingClientRect().left + node.clientWidth;
+    return diamond.left >= corner.right && diamond.right <= chartRight;
+  });
+  assert.equal(focused, true, "keyboard focus reveals an off-screen milestone diamond");
+});
+
 test("row metadata is computed once per visible row during layout and RowBox pairs each row kind with its spec", async (t) => {
   const { page } = await open(t);
   const result = await page.evaluate(async (baseChart) => {
