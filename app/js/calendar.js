@@ -106,9 +106,10 @@ function entryTags(entry) {
 /** The kind's own coloured mark, the same one its month chip carries. */
 const kindGlyph = entry => el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" });
 
-function entryChip(entry, { time = chipTime(entry), label = entry.label, title = [time, entry.label].filter(Boolean).join(" ") } = {}) {
+function entryChip(entry, { label = entry.label, title } = {}) {
+  const time = chipTime(entry);
   return el("span", {
-    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, title,
+    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, title: title ?? [time, entry.label].filter(Boolean).join(" "),
     "data-proposed": entry.status === "proposed" ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
   },
   kindGlyph(entry),
@@ -212,7 +213,7 @@ function weekEvents(rows, rules) {
     const width = 100 / lanes.length;
     const slot = rules.length;
     rules.push(`.cal-week-event[data-slot="${slot}"] { --start:${weekPercent(start - WEEK_START)}%; --duration:${weekPercent(end - start)}%; --lane:${lane * width}%; --width:${width}%; }`);
-    return el("span", { "class": "cal-week-event", "data-slot": slot }, entryChip(entry, { time: "", label, title: `${clock(entry)} · ${entry.label}` }));
+    return el("span", { "class": "cal-week-event", "data-slot": slot }, entryChip(entry, { label, title: `${clock(entry)} · ${entry.label}` }));
   }));
 }
 

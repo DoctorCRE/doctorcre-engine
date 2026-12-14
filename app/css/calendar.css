@@ -275,7 +275,7 @@
 }
 .cal-week-event .cal-chip { block-size: 100%; overflow: hidden; }
 @container cal-week-card (height < 16px) {
-  .cal-week-event .cal-chip-label { visibility: hidden; }
+  .cal-week-event :is(.cal-chip-label, .cal-chip-time) { visibility: hidden; }
 }
 
 /* List: the week's seven dates over its agenda. */
@@ -460,7 +460,9 @@
   .cal-grid[data-view="month"] .cal-chip:nth-child(n+4) { display: none; }
   .cal-grid[data-view="month"] .cal-day-num { justify-items: center; min-inline-size: 24px; block-size: 24px; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
   .cal-grid[data-view="month"] .cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); font-weight: var(--font-weight-regular); }
-  .cal-week-schedule { grid-template-columns: 56px repeat(7, minmax(128px, 1fr)); }
+  .cal-week-schedule { grid-template-columns: 56px repeat(7, minmax(224px, 1fr)); }
+  .cal-week-time { min-block-size: calc(var(--week-hours) * 4 * var(--line-height-small)); }
+  .cal-week-event .cal-chip-label { white-space: normal; overflow-wrap: anywhere; }
   .cal-chip { block-size: auto; min-block-size: 24px; }
   .cal-chip-time { display: block; }
   .cal-entry-for a { display: inline-flex; align-items: center; min-block-size: 44px; }
