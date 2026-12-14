@@ -438,23 +438,28 @@ test("Returning to Closing anniversaries reads care again and drops the old draf
   assert.equal(await panel.getByText("Copied").count(), 0, "the copy note is gone");
 });
 
-test("Client care drafts and record links are finger-sized on a wide touch screen", async (t) => {
-  const { page, panel } = await openLeases(
-    t,
-    1440,
-    (route) => route.fulfill({ json: [] }),
-    undefined,
-    (route) => route.fulfill({ json: careRows }),
-    true,
-  );
-  const care = panel.getByRole("region", { name: "Client care", exact: true });
-  await care.locator("summary").first().waitFor();
-  assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
-  const targets = await care
-    .locator("summary, article > p:first-child a")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => ({ text: node.textContent, height: node.getBoundingClientRect().height })),
+for (const width of [320, 1440])
+  test(`Client care drafts and short record links are finger-sized on a touch screen at ${width}`, async (t) => {
+    const rows = [{ ...careRows[0], client_name: "ABC", deal_name: "Suite" }, ...careRows.slice(1)];
+    const { page, panel } = await openLeases(
+      t,
+      width,
+      (route) => route.fulfill({ json: [] }),
+      undefined,
+      (route) => route.fulfill({ json: rows }),
+      true,
     );
-  assert.ok(targets.length > 8, JSON.stringify(targets));
-  for (const target of targets) assert.ok(target.height >= 44, JSON.stringify(target));
-});
+    const care = panel.getByRole("region", { name: "Client care", exact: true });
+    await care.locator("summary").first().waitFor();
+    assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
+    const targets = await care.locator("summary, article > p:first-child a").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { width, height } = node.getBoundingClientRect();
+        return { text: node.textContent, width, height };
+      }),
+    );
+    assert.ok(targets.length > 8, JSON.stringify(targets));
+    const labels = targets.map((target) => target.text);
+    assert.ok(labels.includes("ABC") && labels.includes("Suite"), JSON.stringify(labels));
+    for (const target of targets) assert.ok(target.width >= 44 && target.height >= 44, JSON.stringify(target));
+  });
