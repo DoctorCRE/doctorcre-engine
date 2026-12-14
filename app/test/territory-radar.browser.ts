@@ -5,7 +5,12 @@ import type { RadarFeed, RadarLiveMatches } from "../../shared/territory-radar-w
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.mjs";
-import { DEAL, LEAD, edition as editionFixture, snapshot as editionSnapshot } from "./territory-radar-edition.fixture.ts";
+import {
+  DEAL,
+  edition as editionFixture,
+  snapshot as editionSnapshot,
+  LEAD,
+} from "./territory-radar-edition.fixture.ts";
 
 const signal = "00000000-0000-4000-8000-000000000201";
 const deal = "00000000-0000-4000-8000-000000000401";
@@ -198,7 +203,7 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
           if (path === "/api/engine/territory-radar/snapshot") return Response.json(editionSnapshot);
           if (path === "/api/engine/territory-radar") return Response.json(archive);
           if (path.endsWith("/state")) {
-            const { state } = (await request.json()) as { state: string | null };
+            const { state } = await request.json();
             saves.push([path.split("/").at(-2), state]);
             return Response.json({ item_id: path.split("/").at(-2), state, updated_at: "2026-12-14T13:00:00Z" });
           }
@@ -241,7 +246,10 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       await expect(lead.getByText("Why it matters")).toBeVisible();
       await expect(lead.getByText("Space need · Example Surgery Suite Search")).toBeVisible();
       await expect(page.locator(".radar-rumor").getByText("Unconfirmed rumor")).toBeVisible();
-      assert.equal(await page.locator(".radar-rumors").evaluate((node) => getComputedStyle(node).borderTopStyle), "dashed");
+      assert.equal(
+        await page.locator(".radar-rumors").evaluate((node) => getComputedStyle(node).borderTopStyle),
+        "dashed",
+      );
       const briefTops = await page
         .locator(".radar-briefs .radar-story")
         .evaluateAll((stories) => stories.slice(0, 2).map((story) => Math.round(story.getBoundingClientRect().top)));
@@ -267,10 +275,12 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       await expect.poll(() => saves).toEqual([[LEAD, "watching"]]);
       await lead.getByRole("button", { name: "Watching" }).click();
       await expect(lead.getByRole("button", { name: "Watch", exact: true })).toHaveAttribute("aria-pressed", "false");
-      await expect.poll(() => saves).toEqual([
-        [LEAD, "watching"],
-        [LEAD, null],
-      ]);
+      await expect
+        .poll(() => saves)
+        .toEqual([
+          [LEAD, "watching"],
+          [LEAD, null],
+        ]);
 
       await lead.getByRole("button", { name: "Read source & matches" }).click();
       const pane = page.locator(width < 1024 ? ".radar-sheet" : ".radar-pane");
@@ -283,7 +293,11 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
 
       await page.getByRole("button", { name: "View all in All Signals" }).click();
       await expect(page.locator(".radar-rows > li")).toHaveCount(40);
-      assert.equal(await page.evaluate(() => scrollY), 0, "All Signals opens at its filters, not the dispatch's offset");
+      assert.equal(
+        await page.evaluate(() => scrollY),
+        0,
+        "All Signals opens at its filters, not the dispatch's offset",
+      );
     });
   }
 });

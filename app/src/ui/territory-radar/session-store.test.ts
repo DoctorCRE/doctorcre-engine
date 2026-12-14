@@ -12,6 +12,7 @@ import type {
   RadarStateResponse,
 } from "../../../../shared/territory-radar-wire.ts";
 import { createRadarClient, type RadarClient, type RadarOutcome } from "./client.ts";
+import type { RadarSnapshotView } from "./model.ts";
 import {
   createRadarSession,
   type RadarEvent,
@@ -25,7 +26,6 @@ import {
   type SessionPhase,
   sessionTransition,
 } from "./session-store.ts";
-import type { RadarSnapshotView } from "./model.ts";
 
 // Synthetic Gulf Coast signals only.
 const SIGNAL_A = "00000000-0000-4000-8000-00000000a001";
@@ -424,8 +424,12 @@ test("a choice shows at once on every Weekly Edition story that cites the signal
         editors_note: "A synthetic week.",
         lead_story: story,
         briefs: [story],
-        corridor_dispatches: [{ corridor: "south-baldwin", headline: "Around Foley", writeup: "One sale.", sources: [cited] }],
-        rumor_mill: [{ headline: "Talk of a pad", corridor: "south-baldwin", writeup: "Unconfirmed.", sources: [cited] }],
+        corridor_dispatches: [
+          { corridor: "south-baldwin", headline: "Around Foley", writeup: "One sale.", sources: [cited] },
+        ],
+        rumor_mill: [
+          { headline: "Talk of a pad", corridor: "south-baldwin", writeup: "Unconfirmed.", sources: [cited] },
+        ],
         composed_by: "editorial",
         composed_at: "2026-12-07T03:00:00Z",
       },
@@ -435,9 +439,12 @@ test("a choice shows at once on every Weekly Edition story that cites the signal
   const watching = session.saveState(SIGNAL_D, "watching");
   const edition = session.getState().snapshot.data?.edition;
   assert.deepEqual(
-    [edition?.lead_story, ...(edition?.briefs ?? []), ...(edition?.corridor_dispatches ?? []), ...(edition?.rumor_mill ?? [])].map(
-      (entry) => entry?.sources[0]?.my_state,
-    ),
+    [
+      edition?.lead_story,
+      ...(edition?.briefs ?? []),
+      ...(edition?.corridor_dispatches ?? []),
+      ...(edition?.rumor_mill ?? []),
+    ].map((entry) => entry?.sources[0]?.my_state),
     ["watching", "watching", "watching", "watching"],
   );
   at(fake.saves, 0).reply(saved(SIGNAL_D, "watching"));

@@ -206,10 +206,7 @@ function Paper({
   onCorridorMore,
   ...actions
 }: { edition: RadarEditionRead; onCorridorMore: (corridor: RadarCorridor) => void } & StoryActions) {
-  const [lead, ...briefs] = visibleStories([
-    ...(edition.lead_story ? [edition.lead_story] : []),
-    ...edition.briefs,
-  ]);
+  const [lead, ...briefs] = visibleStories([...(edition.lead_story ? [edition.lead_story] : []), ...edition.briefs]);
   const dispatches = visibleStories(edition.corridor_dispatches);
   const rumors = visibleStories(edition.rumor_mill);
   return (
@@ -292,7 +289,9 @@ function Paper({
               <li key={rumor.sources[0]?.item_id ?? rumor.headline}>
                 <article
                   className={
-                    cites(rumor.sources, actions.selectedId) ? "radar-story radar-rumor is-selected" : "radar-story radar-rumor"
+                    cites(rumor.sources, actions.selectedId)
+                      ? "radar-story radar-rumor is-selected"
+                      : "radar-story radar-rumor"
                   }
                   data-rumor=""
                 >
@@ -362,7 +361,8 @@ export function SnapshotView({
         <h2 id="radar-masthead-week">{formatWeekOf(data.week_of)}</h2>
         <p className="radar-muted">
           {counts.stories} {counts.stories === 1 ? "story" : "stories"} · {counts.stage_changes} moved stage
-          {edition && (edition.composed_by === "editorial" ? " · Edited by Doc" : " · Laid out from this week's signals")}
+          {edition &&
+            (edition.composed_by === "editorial" ? " · Edited by Doc" : " · Laid out from this week's signals")}
         </p>
       </header>
       <SnapshotBanners data={data} read={read} onReload={onReload} />

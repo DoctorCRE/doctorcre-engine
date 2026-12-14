@@ -147,13 +147,16 @@ const everyCard = (base: RadarSnapshotView, change: (entry: RadarCard) => RadarC
     ...(base.edition && {
       edition: {
         ...base.edition,
-        lead_story: base.edition.lead_story && sourced([base.edition.lead_story])[0],
+        lead_story: base.edition.lead_story && {
+          ...base.edition.lead_story,
+          sources: base.edition.lead_story.sources.map(change),
+        },
         briefs: sourced(base.edition.briefs),
         corridor_dispatches: sourced(base.edition.corridor_dispatches),
         rumor_mill: sourced(base.edition.rumor_mill),
       },
     }),
-  } as RadarSnapshotView;
+  };
 };
 
 const snapshot = (overrides: Partial<RadarSnapshotView> = {}): RadarSnapshotView => ({
@@ -421,7 +424,10 @@ test("inline Watch saves the story's source, and a story whose sources are dismi
   buttonNamed("Watch", '[aria-labelledby="radar-briefs-heading"]')?.click();
   await settle();
   assert.deepEqual(saves.at(-1), [SIGNAL_B, "watching"]);
-  assert.equal(buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"), "true");
+  assert.equal(
+    buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"),
+    "true",
+  );
   buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.click();
   await settle();
   assert.deepEqual(saves.at(-1), [SIGNAL_B, null]);
@@ -434,9 +440,7 @@ test("inline Watch saves the story's source, and a story whose sources are dismi
       snapshot: () =>
         json(
           200,
-          everyCard(snapshot(), (entry) =>
-            entry.item_id === SIGNAL_A ? { ...entry, my_state: "dismissed" } : entry,
-          ),
+          everyCard(snapshot(), (entry) => (entry.item_id === SIGNAL_A ? { ...entry, my_state: "dismissed" } : entry)),
         ),
     }),
   );

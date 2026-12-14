@@ -167,7 +167,10 @@ test("the Weekly Edition parses with its cited cards, which the reading pane fin
     [SIGNAL_D, SIGNAL_A, SIGNAL_B, SIGNAL_C],
   );
   assert.equal(findSignal(SIGNAL_D, parsed, null, "snapshot")?.title, "Harbor Regional Hospital patient tower");
-  assert.equal(parseRadarSnapshot({ ...snapshot(), edition: { ...edition, lead_story: { ...story, sources: [] } } }), null);
+  assert.equal(
+    parseRadarSnapshot({ ...snapshot(), edition: { ...edition, lead_story: { ...story, sources: [] } } }),
+    null,
+  );
   assert.equal(parseRadarSnapshot({ ...snapshot(), edition: { ...edition, composed_by: "ghostwriter" } }), null);
 });
 

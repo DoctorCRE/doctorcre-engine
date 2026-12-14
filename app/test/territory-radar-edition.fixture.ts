@@ -84,7 +84,15 @@ const rumor = card(RUMOR, {
 const story = (sources: RadarCard[], headline: string, kicker: string, writeup: string, why: string) => {
   const [first] = sources;
   if (!first) throw new Error("A story needs a source");
-  return { headline, kicker, corridor: first.corridor, category: first.category, writeup, why_it_matters: why, sources };
+  return {
+    headline,
+    kicker,
+    corridor: first.corridor,
+    category: first.category,
+    writeup,
+    why_it_matters: why,
+    sources,
+  };
 };
 
 export const edition: RadarEditionRead = {
