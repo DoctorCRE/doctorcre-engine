@@ -28,8 +28,8 @@ import {
   SOP_IDS,
   WALK_IN_OUTCOMES,
 } from "../../../../shared/lead-management-wire.ts";
-import { marketingAttributionSchema } from "../../../../shared/marketing-attribution.ts";
 import { setDocFocus } from "../doc-companion.ts";
+import { marketingAttributionSchema } from "../marketing-ads-model.ts";
 
 export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
 const leadVerticalSchema = z.enum(LEAD_VERTICALS);

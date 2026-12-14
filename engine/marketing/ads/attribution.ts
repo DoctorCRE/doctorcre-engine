@@ -61,7 +61,7 @@ export async function readMarketingAttribution(
 				select coalesce(bool_or(${conversation} or
 					a.kind = 'email' and (a.from_party_id = i.party_id or e.sender = i.email)), false) as responded,
 					coalesce(bool_or(${conversation} and m.id is not null), false) as qualified,
-					coalesce(bool_or(a.kind = 'meeting' or a.kind = 'call' and a.reached and m.to_stage in ('engaged', 'opportunity')), false) as engaged
+					coalesce(bool_or(${conversation} and m.to_stage in ('engaged', 'opportunity')), false) as engaged
 				from activity_about link join activity a on a.id = link.activity_id
 				left join email e on a.kind = 'email' and e.activity_id = a.id
 				left join lead_stage_move m on m.activity_id = a.id and m.party_id = i.party_id

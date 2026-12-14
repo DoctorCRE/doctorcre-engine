@@ -1,37 +1,33 @@
-import { z } from "zod";
+export const MARKETING_ATTRIBUTION_ORIGINS = [
+	"tracked",
+	"self_reported",
+	"recorded",
+	"referral",
+	"unknown",
+	"disputed",
+] as const;
 
-const count = z.int().nonnegative();
-const attributionCounts = z.object({
-	unique_inquiries: count,
-	actual_responses: count,
-	qualified_conversations: count,
-	engagements: count,
-	executed_representation: count,
-	wins: count,
-	collected_revenue_cents: count,
-	first_touches: count,
-	subsequent_touches: count,
-});
+type MarketingAttributionCounts = {
+	unique_inquiries: number;
+	actual_responses: number;
+	qualified_conversations: number;
+	engagements: number;
+	executed_representation: number;
+	wins: number;
+	collected_revenue_cents: number;
+	first_touches: number;
+	subsequent_touches: number;
+};
 
-const attributionSource = attributionCounts.extend({
-	origin: z.enum([
-		"tracked",
-		"self_reported",
-		"recorded",
-		"referral",
-		"unknown",
-		"disputed",
-	]),
-	channel: z.string().nullable(),
-	campaign_id: z.string().nullable(),
-	ad_id: z.uuid().nullable(),
-	ad_name: z.string().nullable(),
-});
+export type MarketingAttributionSource = MarketingAttributionCounts & {
+	origin: (typeof MARKETING_ATTRIBUTION_ORIGINS)[number];
+	channel: string | null;
+	campaign_id: string | null;
+	ad_id: string | null;
+	ad_name: string | null;
+};
 
-export const marketingAttributionSchema = z.object({
-	totals: attributionCounts,
-	sources: z.array(attributionSource),
-});
-
-export type MarketingAttribution = z.infer<typeof marketingAttributionSchema>;
-export type MarketingAttributionSource = z.infer<typeof attributionSource>;
+export type MarketingAttribution = {
+	totals: MarketingAttributionCounts;
+	sources: MarketingAttributionSource[];
+};

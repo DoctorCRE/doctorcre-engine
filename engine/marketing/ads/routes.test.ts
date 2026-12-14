@@ -1732,6 +1732,34 @@ test("paid ads reads cap each list with deterministic ties and aggregate every q
 		assert.equal(card.paid.spend_cents, 20500);
 	}));
 
+test("a meeting without a stage move does not count as an engagement", () =>
+	withDatabase(async ({ db }, env) => {
+		await db.query(`
+			insert into party (id, kind, name) values ('${id(302)}', 'person', 'Example Prospect');
+			insert into tracked_link (code, post_id, destination, offer)
+				values ('meet319', '${postId}', 'https://go.example.test/inquire/meet319', 'lease_timeline_audit');
+		`);
+		await db.query(`
+			insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id)
+				values ('${id(305)}', '2025-02-01T14:00:00Z', 'meet319', '${postId}', 'lease_timeline_audit',
+					'Example Prospect', 'prospect@example.test', 'known_contact', '${id(302)}');
+			insert into activity (id, kind, happened_at) values ('${id(310)}', 'meeting', '2025-02-02T14:00:00Z');
+			insert into activity_about (activity_id, party_id) values ('${id(310)}', '${id(302)}');
+		`);
+
+		const response = await call("/scorecard?month=2025-02", undefined, env);
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			attribution: {
+				totals: {
+					actual_responses: 1,
+					qualified_conversations: 0,
+					engagements: 0,
+				},
+			},
+		});
+	}));
+
 test("verified marketing results follow recorded outcomes and collect each paid installment once", () =>
 	withDatabase(async ({ db }, env) => {
 		await db.query(`

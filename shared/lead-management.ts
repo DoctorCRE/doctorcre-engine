@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { marketingAttributionSchema } from "../engine/marketing/ads/attribution-schema.ts";
 import {
 	ACTION_CHANNELS,
 	EMAIL_CHECK_STATUSES,
@@ -21,7 +22,6 @@ import {
 	SOP_IDS,
 	WALK_IN_OUTCOMES,
 } from "./lead-management-wire.ts";
-import { marketingAttributionSchema } from "./marketing-attribution.ts";
 
 export {
 	type ActionChannel,
