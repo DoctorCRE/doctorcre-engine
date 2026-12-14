@@ -177,6 +177,32 @@ test("Closing anniversaries gives names equal room, underlines them only under t
   }
 });
 
+test("Closing anniversaries tiers Today, Tomorrow, week-ahead, and later rows under the When column", async (t) => {
+  const rows = [
+    { ...closing, deal_id: "d-today", days_until: 0, anniversary_on: "2026-12-08" },
+    { ...closing, deal_id: "d-tomorrow", days_until: 1, anniversary_on: "2026-12-09" },
+    { ...closing, deal_id: "d-near", days_until: 5, anniversary_on: "2026-12-13" },
+    { ...closing, deal_id: "d-later", days_until: 12, anniversary_on: "2026-12-20" },
+  ];
+  const { panel } = await openLeases(t, 1440, (route) => route.fulfill({ json: rows }));
+  const table = panel.getByRole("table");
+  await table.waitFor();
+  assert.equal(await table.locator("thead th").nth(3).textContent(), "When");
+  const tiers = await table.locator("tbody tr td:nth-child(4)").evaluateAll((cells) =>
+    cells.map((cell) => ({
+      text: cell.textContent?.trim(),
+      soon: cell.getAttribute("data-soon"),
+      near: cell.hasAttribute("data-near"),
+    })),
+  );
+  assert.deepEqual(tiers, [
+    { text: "Today", soon: "today", near: false },
+    { text: "Tomorrow", soon: "tomorrow", near: false },
+    { text: "In 5 days", soon: null, near: true },
+    { text: "In 12 days", soon: null, near: false },
+  ]);
+});
+
 test("On a phone an anniversary gives the date its own line below the deal, outside both full-size links", async (t) => {
   const clientTitle = "Example Pediatric Dental and Orthodontics Group of North County";
   const dealTitle = "Example clinic relocation and expansion to a second practice location";
