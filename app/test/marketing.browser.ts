@@ -4975,3 +4975,45 @@ test("phone Accounts tab stays fully inside the 390px viewport and unobscured", 
     `Accounts tab stays fully in view at 390px: ${JSON.stringify(box)}`,
   );
 });
+
+for (const width of [320, 390, 1280]) {
+  test(`day-seven lessons can be checked and reviewed at ${width}px`, async (t) => {
+    const engine = controlRoomEngine();
+    const page = await openMarketing(
+      t,
+      { name: "lesson", viewport: { width, height: 900 }, hasTouch: true },
+      engine,
+      "tab=brain",
+    );
+    const title = "LinkedIn format test for Dental";
+    const notes = [
+      "Try photo posts for Dental and compare their next day-seven results with text posts.",
+      "Day-7 evidence\n5 photo posts compared with 5 text posts.",
+      "Counterexamples\n1 of 5 photo posts fell short.",
+      "Expires 2027-03-02",
+    ].join("\n\n");
+    await page.route(`**${brainPath}/performance-lessons`, async (route) => {
+      assert.equal(route.request().postDataJSON().week, week);
+      engine.brain.pending.push({ ...pendingRow(450, "marketing_learning", title, "proposed"), kind: "lesson", notes });
+      await route.fulfill({ json: { result: "proposed" } });
+    });
+    const check = button(page, "Check day-7 results");
+    await check.click();
+    const revision = page.getByRole("listitem", { name: title });
+    await revision.getByText(/Try photo posts/).waitFor();
+    assert.equal(await revision.getByText(/1 of 5 photo posts/).isVisible(), false);
+    const evidence = revision.getByText("Day-7 evidence", { exact: true });
+    await evidence.click();
+    await revision.getByText(/1 of 5 photo posts/).waitFor();
+    assert.ok(await revision.getByText(/Expires/).isVisible());
+    const reviewTargets = [check, evidence, button(revision, "Approve"), button(revision, "Decline")];
+    for (const target of reviewTargets) {
+      const bounds = await target.boundingBox();
+      assert.ok(bounds && bounds.width >= 44 && bounds.height >= 44);
+    }
+    assert.ok(await noOverflow(page));
+    await button(revision, "Decline").click();
+    await revision.waitFor({ state: "hidden" });
+    await page.getByText(voiceTitle, { exact: true }).waitFor();
+  });
+}

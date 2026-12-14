@@ -11,6 +11,8 @@ import { DATABASE_UNAVAILABLE } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import { type Reading, rollingChannelRankings } from "./diagnostics.ts";
+import { checkPerformanceWeek } from "./lessons.ts";
+import { readPerformanceWeek } from "./readings.ts";
 
 const ruleTopic = z.enum([
 	"marketing_claims",
@@ -33,6 +35,15 @@ const request = z.strictObject({
 		.refine(isUuid)
 		.transform((key) => key.toLowerCase()),
 });
+function isMarketingWeek(week: unknown): week is string {
+	return (
+		typeof week === "string" &&
+		isCalendarDate(week) &&
+		!week.startsWith("0000-") &&
+		new Date(`${week}T00:00:00Z`).getUTCDay() === 1
+	);
+}
+const checkWeek = request.extend({ week: z.string().refine(isMarketingWeek) });
 const content = request.extend({
 	title: z.string().refine(isStoredText),
 	notes: z.string().refine(isStoredText),
@@ -114,7 +125,10 @@ async function readBrain(db: Transaction<DB>, week: string, now: Date) {
 				)
 			order by r.item_id, r.version desc, t.priority
 		), pending as (
-			select distinct on (r.item_id) r.item_id, r.version, r.title, r.notes, t.topic, r.status,
+			select distinct on (r.item_id) r.item_id, r.version, r.title,
+				case when r.import_key like 'marketing:generated:performance:%' and r.expires_on is not null
+					then r.notes || E'\n\nExpires ' || r.expires_on::text else r.notes end as notes,
+				t.topic, r.status,
 				i.private_to_user_id is not null as is_private, i.kind, t.priority
 			from knowledge_item i
 			join knowledge_revision r on r.item_id = i.id
@@ -361,12 +375,7 @@ const brainPath = "/marketing/brain";
 export const marketingBrain = new Hono<NextSaveEnv>()
 	.get(brainPath, async (c) => {
 		const week = c.req.query("week");
-		if (
-			!isCalendarDate(week) ||
-			week.startsWith("0000-") ||
-			new Date(`${week}T00:00:00Z`).getUTCDay() !== 1
-		)
-			return c.json({ error: "invalid_week" }, 400);
+		if (!isMarketingWeek(week)) return c.json({ error: "invalid_week" }, 400);
 		const database = c.env.DATABASE;
 		if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
 		const brain = await nextPartnerRead(
@@ -375,6 +384,31 @@ export const marketingBrain = new Hono<NextSaveEnv>()
 			(db) => readBrain(db, week, new Date()),
 		);
 		return brain ? c.json(brain) : c.json({ error: "unknown_owner" }, 400);
+	})
+	.post(`${brainPath}/performance-lessons`, async (c): Promise<Response> => {
+		if (!c.get("stamp")?.user)
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		return answerNextSave(
+			c,
+			"check-marketing-performance",
+			(body) => parse(checkWeek, body),
+			async (tx, { week }) => {
+				await requirePartner(tx);
+				const database = c.env.DATABASE;
+				if (!database)
+					throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+				const now = new Date();
+				const cohort = await nextPartnerRead(
+					database.connectionString,
+					c.get("partner").slug,
+					(db) => readPerformanceWeek(db, week, now),
+				);
+				return checkPerformanceWeek(tx, cohort, now);
+			},
+			200,
+			undefined,
+			{ partnerReceipt: true },
+		);
 	})
 	.post(`${brainPath}/rules`, async (c): Promise<Response> => {
 		if (!c.get("stamp")?.user)
