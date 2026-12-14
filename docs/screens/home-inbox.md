@@ -1,16 +1,14 @@
 # Home
 
-Home collects the moves, decisions, and meetings that need a partner's attention. The header shows the Central date, a **Desk | Memo** switch beside it, and **Ask Doc** (Alt+J) at the trailing edge. Each device remembers the choice in `doctorcre.home.view`. A missing, unrecognized, or unreadable preference opens Desk. Press either option or use the arrow keys while focused on the switch. The switch keeps focus and the selected move and uses the data already loaded. If the device cannot save a change, the chosen view lasts for the visit. A decision save disables the switch until it finishes. Partner Cover is in the sidebar account menu.
+Home collects the moves, decisions, and meetings that need a partner's attention. Home has one layout, Desk, on desktop and phone. The header shows the Central date and **Ask Doc** (Alt+J) at the trailing edge. Partner Cover is in the sidebar account menu.
 
-## Desk and Memo
+## Desk
 
 Desk has a 48 px Day Ribbon, taller when it lists the day's timed meetings, above two work areas. A 360–380 px column starts with the **Doc's read** card, then shows the All, Email, and Tasks filters across the column with counts, the grouped moves, and the boards and Territory Radar at the foot. The **Decision Workbench** centers the selected move in a 680 px card. One header strip names the move's kind and record with Open deal or Open record. The title follows with the estimated fee and due date when known, then **Doc's take** when Doc drafted or prepared the move or it leads the queue, the facts on one card, the draft editor where available, Ask Doc, and the actions. A step's items list under its facts as rows with a status ring, each marked done or reopened in one click, never as checkboxes. The actions, including **Talk to Doc**, stay at the bottom of the workbench.
 
-Memo puts **Doc's read** at the top of one centered, 680 px column. Moves follow under Overdue, Today, and This week. Opening a move collapses the previous card and brings the new one into view with the same evidence and actions as Desk. The open move's row keeps its kind, record and due date, and its title shows once, in the card. The boards and Territory Radar close the memo. The Day Ribbon and filters belong to Desk.
+Doc docks on the right when opened with Alt+J, the navigation link, or a question sent from the move. Desk gives up the space around the workbench first. In a tight desktop window with Doc docked, the queue can narrow to 300 px and the card reflows. Closing Doc restores the centered card.
 
-Doc docks on the right when opened with Alt+J, the navigation link, or a question sent from the move. Desk gives up the space around the workbench first. In a tight desktop window with Doc docked, the queue can narrow to 300 px and the card reflows. Memo narrows its column when Doc docks. Closing Doc restores the centered card or column.
-
-At 1280 × 640, Desk fits the window with a one-line ribbon. The queue and workbench scroll independently. Home draws the queue, Doc's read and the workbench once the dashboard and critical dates have answered, holds the 48 px ribbon while calendar meetings load, and keeps an open move in place if later reads arrive. On a phone, Desk shows framed strips for the next meeting, Stakes in play, and any Doc watch above Doc's read, the filters, and the moves, each move on its own card. The boards follow the moves. Both views open a move in the same detail sheet with actions at the bottom. Doc opens as a full sheet and dismissing it returns to the same move. Both themes fit the viewport width and give each touch control a target of at least 44 × 44 px.
+At 1280 × 640, Desk fits the window with a one-line ribbon. The queue and workbench scroll independently. Home draws the queue, Doc's read and the workbench once the dashboard and critical dates have answered, holds the 48 px ribbon while calendar meetings load, and keeps an open move in place if later reads arrive. On a phone, Desk shows framed strips for the next meeting, Stakes in play, and any Doc watch above Doc's read, the filters, and the moves, each move on its own card. The boards follow the moves. A move opens in a detail sheet with actions at the bottom. Doc opens as a full sheet and dismissing it returns to the same move. Both themes fit the viewport width and give each touch control a target of at least 44 × 44 px.
 
 ## Your Moves
 
@@ -18,7 +16,7 @@ The queue combines email, steps, dates, meeting prep and reviews, partner asks, 
 
 Home opens the lead move in the first group with a decision to make. The oldest overdue move takes priority, followed by the nearest scheduled move today, the largest estimated fee, and then the first eligible row. Work in motion is ineligible. The partner's own selection stays open until they leave Home or the move leaves the queue. Changing the Desk filter opens that filter's lead.
 
-Doc's read uses the full queue in either view. It summarizes the move count, the lead and its reason, and the next meeting when available. When the queue holds work Doc prepared, a line under it counts the reply drafts waiting for review, the meeting briefs, and the replies already in motion. Home composes it on the device once the dashboard loads and leaves out information from failed reads.
+Doc's read uses the full queue, whatever the filter. It summarizes the move count, the lead and its reason, and the next meeting when available. When the queue holds work Doc prepared, a line under it counts the reply drafts waiting for review, the meeting briefs, and the replies already in motion. Home composes it on the device once the dashboard loads and leaves out information from failed reads.
 
 A move whose saved subject is not a deal, such as a mail review or a client's own task, shows deal context from the strongest evidence only: an explicit deal or a building's only open deal, then the deal its exact source email or call is filed to, then the one open deal where the party is the represented client. More than one deal, a removed link, or parked or ended work at that step shows no deal rather than a different active one. The move still saves against its own IDs. A partner-owned task for a client with one active deal joins Home this way without replacing that deal's own tasks.
 
@@ -46,7 +44,7 @@ Home orders confirmed dates and meeting prep by Central day and time. The viewer
 
 A failed or incomplete read identifies the affected source and keeps the other moves available. The queue shows **No open moves** only after the dashboard, meeting reviews, and critical dates have loaded, including when every item is snoozed or held.
 
-Mark done advances to the next lead in the current view after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
+Mark done advances to the next lead in the current filter after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
 
 ## Schedule and boards
 

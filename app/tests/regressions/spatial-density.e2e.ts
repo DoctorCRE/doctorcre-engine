@@ -2311,7 +2311,7 @@ test("Home appointment summaries draw a 3:1 focus ring in every theme", {
   ]) {
     await browser.setViewport(viewport);
     await app.open("/");
-    const controls = browser.locator(".home-day-ribbon .home-ribbon-calendar, .home-view-switch .v2-segment");
+    const controls = browser.locator(".home-day-ribbon .home-ribbon-calendar");
     await expect(controls.first()).toBeVisible();
     await settled(browser);
     for (const [theme, assist] of [
@@ -2330,9 +2330,7 @@ test("Home appointment summaries draw a 3:1 focus ring in every theme", {
       );
       for (let index = 0; index < (await controls.count()); index++) {
         await browser.evaluate((index) => {
-          document
-            .querySelectorAll<HTMLElement>(".home-day-ribbon .home-ribbon-calendar, .home-view-switch .v2-segment")
-            [index]?.focus();
+          document.querySelectorAll<HTMLElement>(".home-day-ribbon .home-ribbon-calendar")[index]?.focus();
           return null;
         }, index);
         await browser.keyboard.press("Shift+Tab");
