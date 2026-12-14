@@ -133,23 +133,25 @@ for (const [state, query, opens] of computerStates)
           const thumbs = document.querySelector(".marketing-thumbs");
           const slide = document.querySelector(".marketing-slide img");
           const caption = document.querySelector(".marketing-caption");
-          const annotate = [...document.querySelectorAll(".marketing-preview > button")].find(
+          const actions = document.querySelector(".marketing-preview-actions");
+          const annotate = [...(actions?.querySelectorAll("button") ?? [])].find(
             (button) => button.textContent?.trim() === "Annotate image",
           );
-          if (!thumbs || !slide || !caption || !annotate) throw Error("Missing the preview controls");
+          const leading = actions?.querySelector("button");
+          if (!thumbs || !slide || !caption || !annotate || !leading) throw Error("Missing the preview controls");
           const box = thumbs.getBoundingClientRect();
           const end = box.left + thumbs.clientWidth;
           const partial = [...thumbs.querySelectorAll("button")].some((button) => {
             const rect = button.getBoundingClientRect();
             return (rect.left < end && rect.right > end) || (rect.left < box.left && rect.right > box.left);
           });
+          const leadingEdge = leading.classList.contains("v2-btn--quiet")
+            ? leading.getBoundingClientRect().left + parseFloat(getComputedStyle(leading).paddingInlineStart)
+            : leading.getBoundingClientRect().left;
           return {
             partial,
             overlap: box.top - slide.getBoundingClientRect().bottom,
-            labelOffset:
-              annotate.getBoundingClientRect().left +
-              parseFloat(getComputedStyle(annotate).paddingInlineStart) -
-              caption.getBoundingClientRect().left,
+            labelOffset: leadingEdge - caption.getBoundingClientRect().left,
           };
         });
         await expect(browser.locator('[data-post-card][aria-current="true"] .marketing-tile-words')).toHaveText(
