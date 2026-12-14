@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import type { MeetingPlanning } from "../../shared/vendor-meetings.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { vendorMeetings as route } from "./meeting-routes.ts";
+import { meetingOpening } from "./meetings-planning.ts";
 
 const at = (hours: number) =>
 	new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -81,6 +83,7 @@ type Answer = {
 		contact: { id: string; name: string };
 		missing: string[];
 		possible_meetings: { title: string }[];
+		plan: MeetingPlanning;
 	}[];
 	calendar: {
 		state: string;
@@ -198,6 +201,136 @@ test("Research pages follow their cursor within and across vendors", async (t) =
 		await meetings(`?view=research&q=Pat&limit=1&cursor=${cursor}`),
 		400,
 		"vendor_meetings_query_invalid",
+	);
+});
+
+test("meeting plans keep reviewed office presence, service territory and next steps separate", async (t) => {
+	const { db, meetings } = await vendorMeetings(t);
+	await seedVendors(db);
+	await db.query(`begin;
+		select set_config('engine.user_id', '${ACTOR}', true);
+		with regions as (
+			insert into territory (name) values ('Example Coast'), ('Example Valley') returning id, name
+		), coverage as (
+			insert into party_territory (party_id, territory_id)
+			select case when name = 'Example Coast' then '${ORG}'::uuid else '${NEW_ORG}'::uuid end, id
+			from regions returning id, party_id
+		)
+		insert into party_territory_review (party_territory_id, has_office, coverage, source)
+		select id, party_id = '${NEW_ORG}', 'Regional coverage', 'Example directory' from coverage;
+		with call as (
+			insert into activity (kind, happened_at, summary)
+			values ('call', now() - interval '1 day', 'Discussed clinic lending') returning id
+		)
+		insert into activity_about (activity_id, party_id) select id, '${PAT}' from call;
+		insert into next_step (party_id, owner_party_id, what, due_on, repeat_cadence, purpose)
+		values ('${ORG}', '${ACTOR}', 'Review draw schedules', current_date, 'every_quarter', 'vendor_nurture');
+		commit;`);
+	const { items } = await ready(await meetings("?q=Pat"));
+	assert.partialDeepStrictEqual(items[0], {
+		office: null,
+		service_coverage: "Example Coast",
+		plan: {
+			territories: [{ name: "Example Coast", has_office: false }],
+			last_contact: { kind: "call", summary: "Discussed clinic lending" },
+			open_steps: [{ what: "Review draw schedules" }],
+			cadence: { repeat: "every_quarter" },
+			status: "ready",
+			quiet_follow_up: false,
+		},
+	});
+	const draft = items[0]?.plan.draft;
+	assert.ok(draft);
+	assert.match(draft.body, /Example Coast/);
+	assert.match(draft.body, /Discussed clinic lending/);
+	assert.match(draft.body, /Review draw schedules/);
+	const local = await ready(await meetings("?q=Example%20Valley"));
+	assert.partialDeepStrictEqual(local.items[0], {
+		office: null,
+		plan: { territories: [{ name: "Example Valley", has_office: true }] },
+	});
+});
+
+test("a booking applies to the whole vendor, even in a search for a different contact", async (t) => {
+	const { db, meetings, save } = await vendorMeetings(t);
+	await seedVendors(db);
+	await db.query(`begin;
+		select set_config('engine.user_id', '${ACTOR}', true);
+		update party_role set created_at = now() - interval '200 days' where party_id = '${ORG}' and role = 'vendor';
+		insert into party_email (party_id, address, label) values ('${PAT}', 'pat-other@example.test', 'work');
+		commit;`);
+	const visit = {
+		key: "abcd1234abcd1234",
+		title: "Example visit",
+		start: at(24 * 10),
+		end: at(24 * 10 + 1),
+		attendees: [{ email: "PAT-OTHER@example.test" }],
+	};
+	const [status] = await save(
+		{ job: "mail_capture", for_user: "joe" },
+		"calendar/agenda",
+		agenda([visit, visit]),
+		"PUT",
+	);
+	assert.equal(status, 200);
+	const page = await ready(await meetings("?q=Example%20Lending"));
+	assert.equal(page.items.length, 2);
+	for (const item of page.items)
+		assert.partialDeepStrictEqual(item, {
+			plan: { status: "booked", quiet_follow_up: false, draft: null },
+		});
+	assert.deepEqual(
+		page.items.flatMap((row) => row.possible_meetings.map((m) => m.title)),
+		["Example visit"],
+	);
+	const sam = await ready(await meetings("?q=Sam"));
+	assert.partialDeepStrictEqual(sam.items[0], {
+		plan: { status: "booked", draft: null },
+		possible_meetings: [{ title: "Example visit" }],
+	});
+	assert.partialDeepStrictEqual(
+		(await ready(await meetings("?q=Sam", "dell"))).items[0],
+		{
+			plan: { status: "ready", quiet_follow_up: true },
+			possible_meetings: [],
+		},
+	);
+});
+
+test("Avoid and active contact restrictions each block a meeting request", async (t) => {
+	const { db, meetings } = await vendorMeetings(t);
+	await seedVendors(db);
+	await db.query(`begin;
+		select set_config('engine.user_id', '${ACTOR}', true);
+		update party_role set disposition = 'avoid', disposition_reason = 'Example ruling'
+			where party_id = '${ORG}' and role = 'vendor';
+		insert into candidate (source, source_key, source_row, name, qualification, status, reason)
+		values ('example', 'held', '{"email":"new-contact@example.test"}', 'Example', 'Example', 'suppressed', 'do_not_contact');
+		commit;`);
+	assert.partialDeepStrictEqual(
+		(await ready(await meetings("?q=Pat"))).items[0],
+		{
+			reason: null,
+			plan: { status: "avoid", draft: null, quiet_follow_up: false },
+		},
+	);
+	assert.partialDeepStrictEqual(
+		(await ready(await meetings("?q=New%20Contact"))).items[0],
+		{
+			reason: null,
+			plan: { status: "hold", draft: null, quiet_follow_up: false },
+		},
+	);
+});
+
+test("a suggested visit fits a half-hour weekday opening in Central time", () => {
+	assert.equal(
+		meetingOpening([
+			{ start: "2026-11-15T16:00:00Z", end: "2026-11-15T18:00:00Z" },
+			{ start: "2026-11-16T14:00:00Z", end: "2026-11-16T15:14:00Z" },
+			{ start: "2026-11-16T16:03:00Z", end: "2026-11-16T17:00:00Z" },
+		]),
+		"2026-11-16T16:30:00.000Z",
 	);
 });
 

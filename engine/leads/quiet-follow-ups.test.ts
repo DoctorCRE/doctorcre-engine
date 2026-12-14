@@ -400,6 +400,75 @@ test("a quiet lead never offers an address a held party shares", () =>
 		);
 	}));
 
+test("a booked visit replaces a vendor's quiet follow-up in both reads", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await vendor(tx, 10, { owner: 1 });
+		await vendor(tx, 11, { owner: 1 });
+		await lead(tx, 12, { owner: 1 });
+		await vendor(tx, 13, { owner: 1 });
+		await vendor(tx, 14, { owner: 1 });
+		await party(tx, 20);
+		await sql`update party set kind = 'company' where id = ${uuid(10)}`.execute(
+			tx,
+		);
+		await sql`insert into party_company (person_id, company_id) values (${uuid(20)}, ${uuid(10)})`.execute(
+			tx,
+		);
+		await sql`insert into party_email (party_id, address, label)
+			values (${uuid(20)}, 'visit@example.test', 'work'),
+				(${uuid(11)}, 'cancelled@example.test', 'work'),
+				(${uuid(12)}, 'lead@example.test', 'work'),
+				(${uuid(13)}, 'past@example.test', 'work'),
+				(${uuid(14)}, 'private@example.test', 'work')`.execute(tx);
+		const starts = new Date(Date.now() + 86_400_000).toISOString();
+		const ends = new Date(Date.now() + 90_000_000).toISOString();
+		const visit = { title: "Example visit", start: starts, end: ends };
+		const own = [
+			{
+				...visit,
+				attendees: [
+					{ email: "Visit@Example.Test" },
+					{ email: "lead@example.test" },
+				],
+			},
+			{
+				...visit,
+				key: "abcd1234abcd1234",
+				organizer: { email: "cancelled@example.test" },
+			},
+			{
+				...visit,
+				start: "2020-01-01T10:00:00Z",
+				end: "2020-01-01T11:00:00Z",
+				organizer: { email: "past@example.test" },
+			},
+		];
+		const other = [{ ...visit, organizer: { email: "private@example.test" } }];
+		for (const [partner, items] of [
+			[1, own],
+			[2, other],
+		] as const) {
+			const snapshot = { schema: "carr-calendar-agenda.v1", items };
+			await sql`insert into calendar_agenda (user_id, observed_at, snapshot)
+				values (${uuid(partner)}, now(), ${JSON.stringify(snapshot)}::json)`.execute(
+				tx,
+			);
+		}
+		await sql`insert into calendar_occurrence (user_id, key, revision, status, starts_at, ends_at, observed_at)
+			values (${uuid(1)}, 'abcd1234abcd1234', 2, 'cancelled', ${starts}, ${ends}, now())`.execute(
+			tx,
+		);
+		const expected = [uuid(12), uuid(11), uuid(13), uuid(14)];
+		assert.deepEqual(await ids(tx, DEFAULT, "joe"), expected);
+		const { rows } = await sql<{ items: { subject_id: string }[] }>`
+			select (${partnerQuietFollowUps(uuid(1), 10)}) as items`.execute(tx);
+		assert.deepEqual(
+			rows[0]?.items.map((item) => item.subject_id),
+			expected,
+		);
+	}));
+
 test("an open next action on the record leaves it out", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
