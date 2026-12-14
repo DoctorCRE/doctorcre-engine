@@ -293,7 +293,13 @@ test("the daily batch drafts the likeliest prospects once, one campaign at a tim
 		avery?.touches.map(({ step_order }) => step_order),
 		[1, 2, 3],
 	);
-	assert.match(avery?.touches[0]?.body ?? "", /Example Partner/);
+	const averyIntro = avery?.touches[0]?.body ?? "";
+	assert.match(averyIntro, /^Confidential\n\nAvery,\n\n/);
+	assert.match(
+		averyIntro,
+		/\.\n\nIf you prefer no further emails, reply and I will close the loop\.$/,
+	);
+	assert.doesNotMatch(averyIntro, /\*|Best regards|Example Partner/);
 	assert.equal(
 		ready.drafts.find(({ name }) => name === "Emery Medical")?.sequence_name,
 		"Medical and APRN Associates",
@@ -337,6 +343,12 @@ test("the daily batch drafts the likeliest prospects once, one campaign at a tim
 		),
 		{ approved: 4, sends_queued: 12, excluded: [] },
 	);
+	const { rows: queued } = await db.query<{ body: string }>(`
+		select s.body from lead_outreach_send s
+		join lead_sequence_enrollment e on e.id = s.enrollment_id
+		where e.candidate_id = '${candidateId(301)}' and s.step_order = 1
+	`);
+	assert.deepEqual(queued, [{ body: averyIntro }]);
 	const { rows: firstTouches } = await db.query<{ local: string }>(`
 		select to_char(scheduled_for at time zone 'America/Chicago', 'YYYY-MM-DD HH24:MI') as local
 		from lead_outreach_send where step_order = 1 order by scheduled_for

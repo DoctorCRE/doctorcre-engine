@@ -105,6 +105,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 
 - Lists all seeded play sequences and their steps (`delay_days`, `subject_template`, `body_template`, `offer_label`) with token preview (`{{first_name}}`, `{{last_name}}`, `{{practice_name}}`, `{{city}}`, `{{corridor_signal}}`, `{{partner_name}}`).
 - Partners can edit template copy and step delays; edits apply to newly queued sends without mutating already-sent history.
+- Every touch is rendered as plain text for Outlook before preview, fingerprinting and storage: all-caps license-list names, cities and practice names read in title case with credentials and state codes kept, markdown asterisks are dropped, and a `Best regards` sign-off naming the sending partner is removed because Outlook adds the partner's signature.
 
 ### LM-13 Batch Enrollment, One-Tap Approval & Staggered Jitter Scheduler (`POST /api/engine/lead-management/campaigns/enroll` + `/approve-batch`)
 
