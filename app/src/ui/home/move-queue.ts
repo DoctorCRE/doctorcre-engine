@@ -292,6 +292,18 @@ export function queueMoves(
   });
 }
 
+export type MoveTone = "danger" | "prep" | "deal" | "lead" | "vendor";
+
+/** The dot beside a move's category: late or failed first, then its line of work. */
+export function moveTone(move: QueueMove): MoveTone | undefined {
+  if (move.group === "Overdue" || move.status === "danger") return "danger";
+  if (move.kind === "prep") return "prep";
+  if (move.category.startsWith("Deal")) return "deal";
+  if (move.category.startsWith("Lead")) return "lead";
+  if (move.category.startsWith("Vendor")) return "vendor";
+  return undefined;
+}
+
 export function moveMatches(move: QueueMove, filter: MoveFilter) {
   return filter === "all" || move.filter === filter;
 }

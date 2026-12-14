@@ -85,7 +85,8 @@ for (const [width, height] of [
             next.boundingBox(),
           ]);
           assert.ok(arrow && strip);
-          assert.ok(Math.abs(arrow.x + arrow.width - (width - 16)) <= 0.5, JSON.stringify(arrow));
+          // The framed strip sits on the 16px gutter and keeps its chevron 12px inside its 1px edge.
+          assert.ok(Math.abs(arrow.x + arrow.width - (width - 16 - 13)) <= 0.5, JSON.stringify(arrow));
           assert.ok(Math.abs(arrow.y + arrow.height / 2 - (strip.y + strip.height / 2)) <= 0.5);
         });
         const layout = await phoneLayout(page);
@@ -180,12 +181,11 @@ for (const [width, height] of [
           const filter = document.querySelector(".home-queue .home-band .v2-segmented");
           const row = document.querySelector(".home-move-row");
           if (!filter || !row) throw Error("Missing moves filter or row");
-          return {
-            filter: filter.getBoundingClientRect().right,
-            row: row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingInlineEnd),
-          };
+          const [bar, move] = [filter.getBoundingClientRect(), row.getBoundingClientRect()];
+          return { left: bar.left - move.left, right: bar.right - move.right };
         });
-        assert.ok(Math.abs(edges.filter - edges.row) <= 0.5, JSON.stringify(edges));
+        // The filter spans the queue on the same edges as the move rows under it.
+        assert.ok(Math.abs(edges.left) <= 0.5 && Math.abs(edges.right) <= 0.5, JSON.stringify(edges));
       }
       await queue.getByRole("button", { name: /Email 1/ }).click();
       await expect(queue.getByRole("button", { name: /File the confirmation email/ })).toBeVisible();

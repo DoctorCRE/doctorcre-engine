@@ -1,7 +1,16 @@
 import { centralToday } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
+import { draftReference } from "./engine-review.ts";
 import { type LeadMove, leadMove, moveDealFee, paneHeader, type QueueMove } from "./move-queue.ts";
+import { tileOf } from "./sections.tsx";
 import { type MeetingRow, nowLine } from "./today-lines.ts";
+
+export const wholeDollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
 
 type Stakes = {
   estimatedFee: number;
@@ -59,5 +68,45 @@ export function docsRead(
     const when = centralToday(start) === today ? "" : "tomorrow at ";
     sentences.push(`Next meeting ${when}${formatClock(start)}.`);
   }
+  return sentences.join(" ") || null;
+}
+
+type DocWork = "draft" | "prep" | "in motion";
+
+/** What Doc already did for a move: a reply it drafted, one it is sending, or a meeting brief it built. */
+export function docWork(move: QueueMove): DocWork | null {
+  if (move.kind === "prep") return "prep";
+  if (move.kind !== "item" || !draftReference(move.item)) return null;
+  return tileOf(move.item) === "waiting" ? "in motion" : "draft";
+}
+
+const counted = (count: number, one: string, many = `${one}s`) =>
+  count ? `${count} ${count === 1 ? one : many}` : null;
+
+/** The work Doc prepared in the loaded queue, so Joe sees what is ready before what needs his call. */
+export function docActivity(moves: readonly QueueMove[] | undefined): string | null {
+  if (!moves) return null;
+  const work = moves.map(docWork);
+  const parts = [
+    counted(work.filter((kind) => kind === "draft").length, "draft"),
+    counted(work.filter((kind) => kind === "prep").length, "prep"),
+    counted(work.filter((kind) => kind === "in motion").length, "in motion", "in motion"),
+  ].filter(Boolean);
+  return parts.length ? `Doc prepared · ${parts.join(" · ")}` : null;
+}
+
+const docLines: Record<DocWork, string> = {
+  draft: "Doc drafted this reply. Check it, then send.",
+  prep: "Doc built this meeting brief.",
+  "in motion": "Doc's reply is already in motion.",
+};
+
+/** Doc's take on the open move, from what Doc did for it and why it leads the queue. */
+export function docsTake(move: QueueMove, moves: readonly QueueMove[], today: string): string | null {
+  const work = docWork(move);
+  const lead = leadMove(moves, today);
+  const sentences = [work && docLines[work], lead?.move.id === move.id && `Start here: ${leadReason(lead)}.`].filter(
+    Boolean,
+  );
   return sentences.join(" ") || null;
 }
