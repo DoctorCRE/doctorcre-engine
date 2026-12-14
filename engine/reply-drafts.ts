@@ -50,6 +50,7 @@ import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB, ReplyDraft } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
+import { otherPartnerEmail, readOtherPartnerEmail } from "./partner-email.ts";
 import { defaultPartnerTimeZone } from "./preferences.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
 import { resolveReplySchedule } from "./reply-schedule.ts";
@@ -482,7 +483,9 @@ export const replyDrafts = new Hono<ReplyEnv>().post(
 					subject: request.subject,
 					body: request.body,
 					to_address: request.to,
-					cc_address: request.cc,
+					cc_address:
+						(await readOtherPartnerEmail(tx, draft.owner_user_id)) ??
+						request.cc,
 					failure_reason: null,
 				})
 					.returning("revision")
@@ -606,11 +609,10 @@ replyDrafts
 					), e.sender) else r.to_address end)`.as("to"),
 					sql<
 						string | null
-					>`coalesce(cancelled.manifest ->> 'cc', case when r.status = 'pending' then (
-						select min(pe.address::text) from app_user u join party_email pe on pe.party_id = u.id
-						where u.id <> r.owner_user_id and pe.is_primary and pe.label = 'work'
-						having count(*) = 1
-					) else r.cc_address end)`.as("cc"),
+					>`coalesce(cancelled.manifest ->> 'cc', case when r.status = 'pending' then
+						${otherPartnerEmail(sql.ref("r.owner_user_id"))} else r.cc_address end)`.as(
+						"cc",
+					),
 				])
 				.select((eb) => [
 					sourceInMailbox(eb.ref("e.activity_id"), userId, {
@@ -1127,7 +1129,7 @@ async function freezeRelease(
 		subject,
 		body,
 		to_address: to,
-		cc_address: cc,
+		cc_address: (await readOtherPartnerEmail(tx, draft.owner_user_id)) ?? cc,
 		failure_reason: null,
 	})
 		.returning(["revision", "to_address", "cc_address"])

@@ -70,15 +70,20 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		randomUUID(),
 		randomUUID(),
 	];
+	const otherPartner = randomUUID();
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
-		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact');
-		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Broker'),
+			('${otherPartner}', 'person', 'Other Broker'), ('${contact}', 'person', 'Example Contact');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'partner_a', true), ('${otherPartner}', 'partner_b', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${contact}', 'client_contact');
 		insert into party_email (id, party_id, address, label) values ('${email}', '${contact}', 'contact@example.test', 'work');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${owner}', 'broker@example.test', 'work', true), ('${otherPartner}', 'other-broker@example.test', 'work', true);
 		insert into next_step (id, deal_id, what, owner_party_id) values ('${step}', '${deal}', 'Pick tour dates', '${owner}');
 		insert into playbook_snapshot (id, deal_id, prepared_by_user_id, content, input_hash, released_by_user_id, released_at)
 			values ('${copy}', '${deal}', '${owner}', 'Example copy', repeat('a', 64), '${owner}', now());
@@ -96,6 +101,14 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		.all(`${path}/sharing/*`, partnerPortalSharing)
 		.all(`${path}/messages/*`, partnerPortalMessages);
 	const background: Promise<unknown>[] = [];
+	const mails: EmailMessageBuilder[] = [];
+	const portalMail: Pick<SendEmail, "send"> = {
+		async send(message) {
+			assert.ok("subject" in message);
+			mails.push(message);
+			return { messageId: randomUUID() };
+		},
+	};
 	const call = (route: string, body?: unknown) =>
 		app.request(
 			`/api/engine/deals/${deal}/client-portal/${route}`,
@@ -103,6 +116,7 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 			{
 				DATABASE_WRITER: { connectionString },
 				CLIENT_PORTAL_ORIGIN: "https://client.example.test",
+				PORTAL_MAIL: portalMail,
 			},
 			{
 				waitUntil: (work: Promise<unknown>) => background.push(work),
@@ -112,8 +126,15 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		);
 
 	assert.equal(
-		(await call("sharing/enroll", { party: contact, email })).status,
+		(await call("sharing/enroll", { party: contact, email, invite: true }))
+			.status,
 		204,
+	);
+	assert.equal(background.length, 1);
+	await background.shift();
+	assert.deepEqual(
+		mails.map(({ to, cc }) => ({ to, cc })),
+		[{ to: "contact@example.test", cc: "other-broker@example.test" }],
 	);
 	const shared = await call("sharing/releases", {
 		kind: "next_step",
@@ -156,6 +177,7 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 	const sent = await call("messages/send", { body: "Example reply" });
 	assert.equal(sent.status, 201);
 	assert.equal(background.length, 1, "client notices wait for the commit");
+	await background.shift();
 	const thread = (await (await call("messages/thread")).json()) as {
 		visible_to: string[];
 	};

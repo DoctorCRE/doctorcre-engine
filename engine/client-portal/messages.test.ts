@@ -49,15 +49,18 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		randomUUID(),
 		randomUUID(),
 	];
+	const otherPartner = randomUUID();
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(await readSchema("add-partner-push-devices.sql"));
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
-			('${owner}', 'person', 'Example Broker'), ('${contactA}', 'person', 'Example Contact A'),
+			('${owner}', 'person', 'Example Broker'), ('${otherPartner}', 'person', 'Other Broker'),
+			('${contactA}', 'person', 'Example Contact A'),
 			('${contactB}', 'person', 'Example Contact B');
-		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'partner_a', true), ('${otherPartner}', 'partner_b', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values
@@ -65,7 +68,8 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		insert into party_email (id, party_id, address, label, is_primary) values
 			('${emailA}', '${contactA}', 'contact-a@example.test', 'work', true),
 			('${emailB}', '${contactB}', 'contact-b@example.test', 'work', true),
-			('${ownerEmail}', '${owner}', 'broker@example.test', 'work', true);
+			('${ownerEmail}', '${owner}', 'broker@example.test', 'work', true),
+			(gen_random_uuid(), '${otherPartner}', 'other-broker@example.test', 'work', true);
 		insert into portal_contact (party_id, email_id) values ('${contactA}', '${emailA}'), ('${contactB}', '${emailB}');
 		insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
 			select deal_id, party_id, role, '${owner}' from deal_party;
@@ -333,6 +337,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 					"You have a new message in your DoctorCRE portal",
 				);
 				assert.equal(message.replyTo, "broker@example.test");
+				assert.equal(message.cc, "other-broker@example.test");
 				assert.ok(message.text?.includes(`${origin}/m/${id}`));
 				assert.ok(!message.text?.includes("Example reply"));
 				assert.ok(!message.text?.includes("Example Deal"));
@@ -364,20 +369,22 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			const id = await sendPartnerMessage(
 				connectionString,
 				deal,
-				owner,
+				otherPartner,
 				"Example staging reply",
 			);
 			assert.ok(id);
 			await sendMessageNotices(env, id);
-			await sendPortalInvite(env, deal, contactA);
+			await sendPortalInvite(env, deal, contactA, otherPartner);
 			await db.query("delete from save_receipt where verb = 'portal-invite'");
 			delete env.ENGINE_ENVIRONMENT;
 			assert.equal(sent.length, 3);
-			for (const message of sent)
+			for (const message of sent) {
 				assert.deepEqual(message.from, {
 					name: "DoctorCRE Client Portal",
 					email: "portal-staging@doctorcre.com",
 				});
+				assert.equal(message.cc, "broker@example.test");
+			}
 		},
 	);
 
@@ -386,15 +393,16 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		async () => {
 			sent.length = 0;
 			await Promise.all([
-				sendPortalInvite(env, deal, contactA),
-				sendPortalInvite(env, deal, contactA),
+				sendPortalInvite(env, deal, contactA, owner),
+				sendPortalInvite(env, deal, contactA, owner),
 			]);
-			await sendPortalInvite(env, deal, contactA);
+			await sendPortalInvite(env, deal, contactA, owner);
 			const [invite] = sent;
 			assert.ok(invite);
 			assert.equal(sent.length, 1);
 			assert.equal(invite.to, "contact-a@example.test");
 			assert.equal(invite.replyTo, "broker@example.test");
+			assert.equal(invite.cc, "other-broker@example.test");
 			assert.equal(invite.subject, "Your DoctorCRE portal is ready");
 			assert.ok(invite.text?.includes(`${origin}/sign-in`));
 			assert.ok(!invite.text?.includes("Example Deal"));

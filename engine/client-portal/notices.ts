@@ -3,6 +3,7 @@ import { publishLiveNotices } from "../live/publish.ts";
 import type { LiveChannelBinding } from "../live/session.ts";
 import { changeNotices, type LiveChange } from "../live/topics.ts";
 import { nextTransaction } from "../next-connection.ts";
+import { otherPartnerEmail } from "../partner-email.ts";
 import { admitPhonePush } from "../phone-push/outbox.ts";
 import {
 	type PushConfigBindings,
@@ -74,7 +75,11 @@ export async function announcePortalActivity(
 	);
 }
 
-type Recipient = { address: string; reply_to: string | null };
+type Recipient = {
+	address: string;
+	reply_to: string | null;
+	cc: string | null;
+};
 
 function mailer(env: NoticeBindings) {
 	const writer = env.DATABASE_WRITER?.connectionString;
@@ -86,13 +91,14 @@ function mailer(env: NoticeBindings) {
 
 function send(
 	{ mail, sender }: Pick<ReturnType<typeof mailer>, "mail" | "sender">,
-	{ address, reply_to }: Recipient,
+	{ address, reply_to, cc }: Recipient,
 	subject: string,
 	text: string,
 ) {
 	return mail.send({
 		from: { name: "DoctorCRE Client Portal", email: sender },
 		to: address,
+		...(cc && { cc }),
 		...(reply_to && { replyTo: reply_to }),
 		subject,
 		text,
@@ -116,7 +122,8 @@ export async function sendMessageNotices(
 	const recipients = await nextTransaction(writer, "save", async (tx) => {
 		const { rows } = await sql<Recipient>`
 			with recipient as (
-				select e.party_id, p.address, ${ownerAddress} as reply_to
+				select e.party_id, p.address, ${ownerAddress} as reply_to,
+					${otherPartnerEmail(sql.ref("m.author_user_id"))} as cc
 				from portal_message m
 				join deal d on d.id = m.deal_id
 				join portal_enrollment e on e.deal_id = m.deal_id and e.revoked_at is null
@@ -128,7 +135,7 @@ export async function sendMessageNotices(
 				select ${messageId}, party_id from recipient
 				on conflict do nothing returning party_id
 			)
-			select r.address, r.reply_to from recipient r join claimed using (party_id)
+			select r.address, r.reply_to, r.cc from recipient r join claimed using (party_id)
 			order by r.address`.execute(tx);
 		return rows;
 	});
@@ -146,12 +153,14 @@ export async function sendPortalInvite(
 	env: NoticeBindings,
 	deal: string,
 	party: string,
+	sender: string,
 ) {
 	const { writer, origin, ...outbound } = mailer(env);
 	const recipient = await nextTransaction(writer, "save", async (tx) => {
 		const { rows } = await sql<Recipient>`
 			with recipient as (
 				select p.address, ${ownerAddress} as reply_to,
+					${otherPartnerEmail(sql.val(sender))} as cc,
 					encode(sha256(convert_to('portal-invite:' || e.id::text, 'UTF8')), 'hex') as invite_hash
 				from portal_enrollment e
 				join deal d on d.id = e.deal_id
@@ -163,7 +172,7 @@ export async function sendPortalInvite(
 				select left(invite_hash, 32)::uuid, 'portal-invite', invite_hash, '{}'::jsonb from recipient
 				on conflict do nothing returning idempotency_key
 			)
-			select r.address, r.reply_to from recipient r
+			select r.address, r.reply_to, r.cc from recipient r
 			join claimed c on c.idempotency_key = left(r.invite_hash, 32)::uuid`.execute(
 			tx,
 		);

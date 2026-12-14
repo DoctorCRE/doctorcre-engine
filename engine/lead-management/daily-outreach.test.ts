@@ -348,7 +348,7 @@ test("the daily batch drafts the likeliest prospects once, one campaign at a tim
 	});
 	for (const [index, minute] of minutes.entries()) {
 		assert.ok(
-			(minute >= 465 && minute <= 675) || (minute >= 810 && minute <= 975),
+			(minute >= 465 && minute <= 675) || (minute >= 810 && minute <= 1050),
 		);
 		const previous = minutes[index - 1];
 		if (previous !== undefined) assert.ok(minute - previous >= 22);
@@ -646,8 +646,7 @@ test("today's batch fits the sends already booked today and says when a late app
 		/^2026-12-15T/,
 	);
 
-	// 5:00 PM Central Wednesday, after the afternoon window closes.
-	t.mock.timers.setTime(tuesday + DAY + 10 * 60 * 60_000);
+	t.mock.timers.setTime(Date.parse("2026-12-16T23:35:00Z"));
 	const late = await daily(partner("/outreach/daily-batch/prepare", {}));
 	assert.ok(late.drafts.length > 0);
 	const lateApproval = await expectJson(
@@ -661,6 +660,24 @@ test("today's batch fits the sends already booked today and says when a late app
 		),
 		/^2026-12-17T/,
 	);
+});
+
+test("an approval at 4:45 Central starts Touch 1 that afternoon", async (t) => {
+	const { partner, daily } = await setup(t);
+	await expectJson(await partner("/outreach/control", { daily_cap: 1 }));
+	const batch = await daily(partner("/outreach/daily-batch/prepare", {}));
+	t.mock.timers.setTime(Date.parse("2026-12-15T22:45:00Z"));
+	const approval = await expectJson(
+		await partner("/outreach/daily-batch/approve", {
+			preview_fingerprint: batch.preview_fingerprint,
+		}),
+	);
+	assert.partialDeepStrictEqual(approval, { approved: 1 });
+	const first = Date.parse(
+		String((approval as { first_scheduled_at?: unknown }).first_scheduled_at),
+	);
+	assert.ok(first >= Date.parse("2026-12-15T22:45:00Z"));
+	assert.ok(first <= Date.parse("2026-12-15T23:30:00Z"));
 });
 
 test("a campaign roster past one page reports its true size and loads the rest", async (t) => {

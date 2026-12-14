@@ -115,7 +115,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
   - Marks enrollments `active` with `approved_by_user_id` and `approved_at`.
   - Pure scheduler `scheduleStaggeredSends({ sends, dailyCap, startAt, timeZone: "America/Chicago" })` assigns exact UTC `scheduled_for` instants obeying:
     - Max `daily_cap` sends/day per partner (default 5 in Week 1, configurable up to hard cap 15).
-    - Mon–Fri only, inside `07:45–11:15` and `13:30–16:15` Central.
+    - Mon–Fri only, inside `07:45–11:15` and `13:30–17:30` Central.
     - Deterministic-seeded pseudo-random jitter of 22–58 minutes between consecutive sends (never round `:00/:30` clocks).
     - Follow-up touches (`step_order > 1`) scheduled `delay_days` after Touch 1 and automatically cancelled if any prior step triggers reply/bounce/DNC.
 

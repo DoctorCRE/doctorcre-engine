@@ -271,6 +271,9 @@ def dispatch_release(config, root, door, row, transport: SavedTransport, allowed
         raise ValueError("release_manifest_mismatch")
     expires = datetime.fromisoformat(claim.body["claim_expires_at"])
     draft = {**manifest, "version": version, "sha256": text_digest(manifest)}
+    # PostgreSQL requires an empty CC in Doc approval manifests. The mailbox supplies the delivery CC.
+    if manifest.get("kind") == "doc_new_email":
+        draft["cc"] = config.partner_cc
     validate(config, draft)
     sent_items = sent()
     if possible_prior_send(config, draft, sent_items, now().timestamp()):
