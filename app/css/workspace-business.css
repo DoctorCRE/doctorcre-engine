@@ -13,7 +13,7 @@
 /* Sections part by whitespace, not rules. */
 .record-panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .record-section h4 { margin: 0 0 var(--space-1); color: var(--fg-muted); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
-.record-section ul:not([class]) { margin: 0; padding-inline-start: var(--space-4); font-size: var(--font-size-body); line-height: var(--line-height-body); }
+.record-section ul:not([class]):not(.client-deals-section .deal-diagram ul) { margin: 0; padding-inline-start: var(--space-4); font-size: var(--font-size-body); line-height: var(--line-height-body); }
 .record-panel-body .activity-note .btn { min-height: var(--touch); }
 .record-panel-body :is(.note-summary, .entry-detail, .client-deals) { font-size: var(--font-size-body); }
 .record-panel-body :is([data-retry='activity'], .client-deals-retry) { min-height: 28px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--fg); font: inherit; text-decoration: underline; cursor: pointer; }
@@ -235,9 +235,14 @@ dialog.party-editor::backdrop { background: var(--scrim); }
 .deal-diagram[data-size="large"] li:only-child::after { display: none; }
 /* A client's card: one diagram per deal, and the opened deal in place of the table. */
 .client-deals-section:empty, .vendor-relationships-section:empty { display: none; }
-.client-deal + .client-deal { padding-top: var(--space-4); border-top: 1px solid var(--hairline); }
+.client-deals-section .deal-diagram-box { box-shadow: inset 0 0 0 1px var(--card-edge); }
+.client-deals-section .deal-diagram-box[data-tone="client"] { box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+:root[data-theme="light"] .client-deals-section .deal-diagram-box[data-tone="client"] { background: var(--fill); }
+.client-deals-section .deal-diagram-initial { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); }
+.client-deals-section .deal-diagram-junction > span { padding-inline-start: var(--space-1); }
+.client-deal + .client-deal { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--hairline); }
 .client-deal-head { display: flex; align-items: center; min-width: 0; gap: var(--space-2); min-height: 32px; margin-bottom: var(--space-2); }
-.client-deal-head a { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--fg); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; text-decoration: none; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.client-deal-head a { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--fg); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; text-decoration: none; text-wrap: balance; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .client-deal-head a:hover { text-decoration: underline; }
 .client-deal-head > span { flex: none; color: var(--fg-quiet); font-size: var(--font-size-small); }
 .client-deal-control { display: grid; flex: none; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-quiet); font: inherit; font-size: var(--font-size-title); cursor: pointer; }
@@ -265,7 +270,7 @@ dialog.party-editor::backdrop { background: var(--scrim); }
 .vendor-diagram-middle > ul { margin-top: calc(var(--space-2) - 28px); }
 .vendor-diagram-partner { position: relative; }
 .vendor-diagram-partner::after { content: ""; position: absolute; top: 100%; left: 50%; height: 28px; border-left: 1.5px solid var(--line); }
-@media (max-width: 767px) { .client-deal-open { display: none; } .client-deal-head a { line-height: var(--touch); } }
+@media (max-width: 767px) { .client-deal-open { display: none; } .client-deal-head a { display: inline-flex; align-items: center; min-block-size: var(--touch); line-height: var(--line-height-body); } }
 .rel-button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); color: var(--rel); font: inherit; font-size: var(--font-size-body); cursor: pointer; anchor-name: --rel-button; }
 .rel-button:hover:not(:disabled) { background: var(--surface-3); }
 .rel-button:disabled { cursor: progress; }

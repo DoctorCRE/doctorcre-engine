@@ -234,3 +234,39 @@ test("On a phone an anniversary gives the date its own line below the deal, outs
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
+
+test("Switching from All clients to Closing anniversaries hides the client scope bar", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/clients*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: "client-1", name: "Example Dental", type: "dental", owner: "joe", updated_at: "2026-12-08T18:00:00Z" },
+        ],
+        total: 1,
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.route("**/api/engine/closing-anniversaries", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/engine/closing-anniversaries/next", (route) =>
+    route.fulfill({ json: { next_anniversary_on: null } }),
+  );
+  await page.goto(`${server.origin}/clients?all=true`);
+  await page.locator("#vendorScopeTitle").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Closing anniversaries", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Closing anniversaries", exact: true })
+    .getByText("None in the next 30 days.", { exact: true })
+    .waitFor();
+  assert.equal(
+    await page.locator("#vendorScope").isHidden(),
+    true,
+    "stale scope bar hides when entering Closing anniversaries",
+  );
+});
