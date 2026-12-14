@@ -47,6 +47,8 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
   const content = el("div", { class: "rel-detail" });
   let record: RelationshipRecordView | null = null;
   let shown: HTMLElement | null = null;
+  let eyebrowEl: HTMLElement | null = null;
+  let titleEl: HTMLElement | null = null;
   let key = "";
   let visible = PAGE_SIZE;
   let readFailed = false;
@@ -56,6 +58,8 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     if (!shown) return;
     const closing = shown;
     shown = null;
+    eyebrowEl = null;
+    titleEl = null;
     if (closing instanceof HTMLDialogElement && closing.open) closing.close();
     host.replaceChildren();
     host.hidden = true;
@@ -65,17 +69,19 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
   function mount() {
     const view = (touch ? sheet : pane)({
       record: { eyebrow: "", title: "", facts: [], renderDetails: (body) => body.append(content) },
+      docTab: false,
       onClose: () => {
         if (shown === view) close();
       },
     });
     view.id = "networkDetail";
     view.classList.add("relationship-detail");
-    const title = view.querySelector<HTMLElement>(".v2-pane-title");
+    eyebrowEl = view.querySelector<HTMLElement>(".v2-pane-eyebrow");
+    titleEl = view.querySelector<HTMLElement>(".v2-pane-title");
     const closeButton = view.querySelector(".v2-pane-band")?.lastElementChild;
-    if (title) {
-      title.id = "relationshipTitle";
-      title.tabIndex = -1;
+    if (titleEl) {
+      titleEl.id = "relationshipTitle";
+      titleEl.tabIndex = -1;
     }
     if (closeButton instanceof HTMLElement) {
       closeButton.id = "networkDetailClose";
@@ -93,27 +99,48 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
   }
 
   function connection(item: RelationshipConnectionView) {
+    const detailed = item.evidence.filter(({ detail }) => Boolean(detail));
+    const separateEvidence = detailed.length > 1 || (detailed.length === 1 && item.evidence.length > 1);
     return el(
       "li",
       { class: "rel-connection" },
       el(
         "button",
-        { type: "button", class: "v2-row", "data-open-node": item.id, "data-card-key": `connection:${item.id}` },
+        {
+          type: "button",
+          class: "v2-row rel-connection-btn",
+          "data-open-node": item.id,
+          "data-card-key": `connection:${item.id}`,
+        },
         el("span", { class: "v2-row-title" }, item.name),
         el("span", { class: "v2-row-meta" }, item.meta),
+        item.date ? el("time", { datetime: item.date.iso }, item.date.text) : "",
+        separateEvidence
+          ? ""
+          : item.evidence.map(({ excerpt }) =>
+              excerpt ? el("span", { class: "rel-connection-excerpt" }, excerpt) : "",
+            ),
       ),
-      item.date ? el("time", { datetime: item.date.iso }, item.date.text) : "",
-      item.evidence.map(({ id, excerpt, detail }) => [
-        excerpt ? el("p", null, excerpt) : "",
-        detail
-          ? el(
+      separateEvidence
+        ? item.evidence.map(({ id, excerpt, detail }) => [
+            excerpt ? el("p", null, excerpt) : "",
+            detail
+              ? el(
+                  "details",
+                  { "data-entry": id },
+                  el("summary", { "data-card-key": `detail:${id}` }, "Details"),
+                  el("p", null, detail),
+                )
+              : "",
+          ])
+        : detailed.map(({ id, detail }) =>
+            el(
               "details",
               { "data-entry": id },
               el("summary", { "data-card-key": `detail:${id}` }, "Details"),
               el("p", null, detail),
-            )
-          : "",
-      ]),
+            ),
+          ),
     );
   }
 
@@ -148,11 +175,9 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
 
   function paintBand(view: HTMLElement, shownRecord: RelationshipRecordView) {
     view.setAttribute("aria-label", shownRecord.name);
-    const eyebrow = view.querySelector(".v2-pane-eyebrow");
-    const title = view.querySelector(".v2-pane-title");
     const open = view.querySelector<HTMLAnchorElement>("#networkDetailOpen");
-    if (eyebrow) eyebrow.textContent = shownRecord.kind;
-    if (title) title.textContent = shownRecord.name;
+    if (eyebrowEl) eyebrowEl.textContent = shownRecord.kind;
+    if (titleEl) titleEl.textContent = shownRecord.name;
     if (open) {
       open.hidden = !shownRecord.open;
       open.href = shownRecord.open?.href ?? "";
@@ -186,6 +211,14 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     );
   }
 
+  function routeSegments(route: string): Child[] {
+    const parts = route.split(" → ");
+    return parts.flatMap((part, index) => [
+      index ? " " : "",
+      el("span", { class: "rel-route-hop" }, index < parts.length - 1 ? `${part} →` : part),
+    ]);
+  }
+
   function offerSection(offers: RelationshipRecordView["offers"]) {
     return offers.length
       ? section(
@@ -194,7 +227,7 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
           String(offers.length),
           el(
             "ul",
-            { class: "rel-connections" },
+            { class: "rel-connections rel-offers" },
             offers.map((offer) =>
               el(
                 "li",
@@ -203,12 +236,12 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
                   "button",
                   {
                     type: "button",
-                    class: "v2-row",
+                    class: "v2-row rel-offer-row",
                     "data-review-introduction": offer.id,
                     "data-card-key": `introduction:${offer.id}`,
                   },
                   el("span", { class: "v2-row-title" }, "Review introduction"),
-                  el("span", { class: "v2-row-meta" }, offer.route),
+                  el("span", { class: "v2-row-meta" }, ...routeSegments(offer.route)),
                 ),
               ),
             ),

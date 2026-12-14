@@ -174,7 +174,7 @@ test("deal camps group seats by provenance, show roles and count work shared acr
   assert.equal(camps[1]?.title, "Joe's team");
   assert.deepEqual(camps[0]?.seats[0]?.badges, ["Brought by Demo Alpha", "Lender"]);
   assert.deepEqual(camps[1]?.seats[0]?.badges, ["Worked on"]);
-  assert.deepEqual(camps[2]?.seats[0]?.badges, ["Client's own", "Works with"]);
+  assert.deepEqual(camps[2]?.seats[0]?.badges, ["Works with"]);
   assert.deepEqual(camps[1]?.seats[0]?.ties, [{ other: delta, label: "Knows · Works with", sharedDeals: 1 }]);
   assert.deepEqual(camps[0]?.headTies, []);
   assert.deepEqual(

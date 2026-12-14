@@ -108,8 +108,7 @@ test("Network shows people while Deal Teams groups seats into their sponsor camp
     "Demo Healthcare Lending",
     "→ referred ",
     "Demo Coastal Dental",
-    "→ deal owned by ",
-    "Joe",
+    "Owner Joe",
     "Closed · Won",
   ]);
   const camp = (key: string) => page.locator(`[data-camp="${key}"]`);
@@ -123,7 +122,7 @@ test("Network shows people while Deal Teams groups seats into their sponsor camp
   await expect(camp("owner").locator("h3")).toContainText("Joe's team");
   await expect(camp("owner").locator(".rel-card .v2-tag")).toHaveText("Legal counsel");
   await expect(camp("client").locator(".rel-card--head .v2-tag")).toHaveText("Referred client");
-  await expect(camp("client").locator('.rel-card[data-node="party:demo-adviser"]')).toContainText("Client's own");
+  await expect(camp("client").locator('.rel-card[data-node="party:demo-adviser"]')).toContainText("Practice adviser");
   assert.deepEqual((await cards(page)).sort(), [
     "party:demo-adviser",
     "party:demo-build",

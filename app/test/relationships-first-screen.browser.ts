@@ -231,11 +231,26 @@ for (const [width, height] of [
     const well = await page.locator(".rel-map").boundingBox();
     assert.ok(well && well.y <= 112 && well.y + well.height <= height);
     assert.ok((await bottom(page, "#networkLegend")) <= height);
+    const closeBefore = await page.locator("#networkDetailClose").boundingBox();
     const card = lens.locator(".rel-node").first();
     const id = await card.getAttribute("data-node");
+    await card.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(
+      await card.evaluate((el) => getComputedStyle(el).outlineOffset),
+      "-2px",
+      "map card focus ring stays inset so it never cuts through incoming arrowheads",
+    );
     await card.click();
     await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", id ?? "");
     await expect(lens.locator(".rel-crumb")).toHaveCount(2);
+    await expect(page.locator("#networkDetailOpen")).toBeHidden();
+    const closeAfter = await page.locator("#networkDetailClose").boundingBox();
+    assert.ok(
+      closeBefore && closeAfter && Math.abs(closeAfter.x + closeAfter.width - (closeBefore.x + closeBefore.width)) <= 1,
+      `close button stays pinned to the trailing edge when Open is hidden: ${JSON.stringify({ closeBefore, closeAfter })}`,
+    );
     assert.equal((await page.locator("#networkPaneHost").boundingBox())?.width, 400);
     assert.deepEqual(
       await lens.locator(".rel-card").evaluateAll((cards) => {
@@ -927,4 +942,115 @@ test("the default pane follows the filtered centre and closes when no records ma
   await search.fill("no matching record anywhere");
   await expect(page.locator("#networkDetail")).toHaveCount(0);
   assert.equal(new URL(page.url()).searchParams.has("node"), false);
+});
+
+test("pane omits empty Doc tab, selects whole connection rows, exposes accessible kinds, and syncs map center", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0);
+  await expect(page.locator('#networkDetail [role="group"][aria-label="Record view"]')).toHaveCount(0);
+  const firstExcerpt = page.locator("#networkDetail .rel-connection-excerpt").first();
+  if ((await firstExcerpt.count()) > 0) {
+    const targetName =
+      (await page.locator("#networkDetail .rel-connection-btn .v2-row-title").first().textContent())?.trim() ?? "";
+    await firstExcerpt.click();
+    await expect(page.locator("#relationshipTitle")).toHaveText(targetName);
+  }
+  await page.locator("#referralsTab").click();
+  const referrer = page.locator("#networkReferrals .rel-row").first();
+  await expect(referrer.locator(".sr-only")).toHaveText("Vendor, ");
+  await page.locator("#mapTab").click();
+  const pathButton = page.locator(".rel-path-node").first();
+  await expect(pathButton).toHaveAttribute("aria-label", /, (Vendor|Client|Lead|Contact|Deal)$/);
+  const drawnCenter = (await page.locator(".rel-lens-focus .rel-card-name").textContent())?.trim() ?? "";
+  const dealConnection = page.locator('#networkDetail [data-open-node^="deal:"]').first();
+  if ((await dealConnection.count()) > 0) {
+    await dealConnection.click();
+    await expect(page.locator("#networkCentreName")).toHaveText(drawnCenter);
+  }
+});
+
+test("singular closed deal wording, multi-offer selection continuity, paired details, and Deal Teams legend/tab centering", async (t) => {
+  const page = await openRelationships(
+    t,
+    1440,
+    900,
+    0,
+    "referrals",
+    (network) => {
+      const [offer] = network.suggestions;
+      const [edge] = network.edges;
+      if (offer && edge) {
+        network.edges.push(
+          {
+            ...edge,
+            id: "demo-offer-second",
+            from: "party:demo-build",
+            to: offer.to,
+            via: null,
+            kind: "can_introduce",
+            summary: "Second introducer reaching the same lead.",
+            detail: "Second introducer detail.",
+          },
+          {
+            ...edge,
+            id: "demo-pair-1",
+            from: "party:demo-lender",
+            to: "party:demo-build",
+            kind: "knows",
+            summary: "First shared note",
+            detail: "First full detail body for verification.",
+          },
+          {
+            ...edge,
+            id: "demo-pair-2",
+            from: "party:demo-lender",
+            to: "party:demo-build",
+            kind: "works_with",
+            summary: "Second shared note",
+            detail: "Second full detail body for verification.",
+          },
+        );
+        network.suggestions.push({
+          ...offer,
+          id: "demo-offer-second",
+          from: "party:demo-build",
+          via: null,
+          reason: "Second introducer reaching the same lead.",
+        });
+      }
+      return network;
+    },
+    "party:demo-lender",
+  );
+  await expect(page.locator("#networkDetail")).toContainText("100% · Won 1 of 1 closed deal");
+  await expect(page.locator("#networkDetail")).not.toContainText("1 closed deals");
+  const secondOffer = page.locator('#networkIntroductions [data-suggestion="demo-offer-second"]');
+  await secondOffer.click();
+  await expect(secondOffer).toHaveClass(/is-selected/);
+  await secondOffer.focus();
+  await page.locator("#networkRefresh").click();
+  await expect(page.locator('#networkIntroductions [data-suggestion="demo-offer-second"]')).toHaveClass(/is-selected/);
+  await page.locator("#listTab").click();
+  await page.locator('#networkNodes [data-node^="deal:"]').first().click();
+  await expect(page.locator("#networkCentreName")).not.toHaveText("Most connected");
+  await page.locator("#mapTab").click();
+  await expect(page.locator("#networkCentreName")).not.toHaveText("Most connected");
+  await page.locator("#listTab").click();
+  await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
+  const paired = page
+    .locator("#networkDetail .rel-connection")
+    .filter({ has: page.locator('[data-open-node="party:demo-build"]') });
+  const childTags = await paired
+    .locator(":scope > *")
+    .evaluateAll((els) => els.map((el) => `${el.tagName}:${el.getAttribute("data-entry") ?? ""}`));
+  const firstNoteIdx = childTags.indexOf("P:");
+  const firstDetailsIdx = childTags.findIndex((tag) => tag.startsWith("DETAILS:demo-pair-"));
+  assert.ok(firstNoteIdx >= 0 && firstDetailsIdx === firstNoteIdx + 1, `paired details order: ${childTags.join(", ")}`);
+  await page.locator("#teamsTab").click();
+  assert.equal(await page.locator("#teamsTab").evaluate((el) => getComputedStyle(el).textAlign), "center");
+  await expect(page.locator("#networkLegend li:has(.rel-line)").first()).toBeHidden();
+  await page.locator("#mapTab").click();
+  await page.locator("#networkOwner").getByRole("button", { name: "Dell" }).click();
+  await page.locator("#networkCentre").click();
+  await expect(page.locator('#networkCentreChoices [data-centre="party:demo-lender"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
 });
