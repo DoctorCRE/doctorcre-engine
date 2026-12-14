@@ -3,6 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ClosingRoomSection } from "./closing-room.tsx";
 import { ContractReview } from "./contract-review.tsx";
+import { IntakePrepSection } from "./deal-intake-prep.tsx";
 import { savePlanChange, TypicalLengths } from "./deal-plan-lengths.tsx";
 import {
   chartLinks,
@@ -1106,12 +1107,14 @@ function PlanScreen(props: Inputs) {
     </span>
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";
-  const review = props.mode === "plan" && (props.plan.contract_review || props.plan.closing_room) && (
-    <>
-      {props.plan.contract_review && <ContractReview review={props.plan.contract_review} />}
-      <ClosingRoomSection room={props.plan.closing_room} />
-    </>
-  );
+  const review = props.mode === "plan" &&
+    (props.plan.contract_review || props.plan.closing_room || props.plan.intake_prep) && (
+      <>
+        <IntakePrepSection prep={props.plan.intake_prep} />
+        {props.plan.contract_review && <ContractReview review={props.plan.contract_review} />}
+        <ClosingRoomSection room={props.plan.closing_room} />
+      </>
+    );
   const gap = notice && <p className="deal-plan-gap">{notice}</p>;
   if (list)
     return (

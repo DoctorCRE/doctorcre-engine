@@ -48,6 +48,11 @@ import { checklistType } from "./checklist.ts";
 import { readClosingRoom } from "./closing-room.ts";
 import { readContractReview } from "./contract-review.ts";
 import { buildDealSummaryBrief, noteDigests } from "./deal-summary.ts";
+import {
+	type IntakeRecords,
+	intakePrepFor,
+	intakeRecordsOf,
+} from "./intake-prep.ts";
 import { invoiceOf } from "./invoice.ts";
 import {
 	checkInNextStep,
@@ -457,6 +462,13 @@ const proposalBallHolders = (deal: Expression<string>) => sql<
 
 const notFound = { error: "not_found" } as const;
 
+// Only the signed-in page builds intake prep.
+const intakeRecords = (signedIn: boolean) =>
+	(signedIn
+		? intakeRecordsOf(sql.ref("detail.id"))
+		: sql<IntakeRecords | null>`null`
+	).as("intake_records");
+
 export async function readNextDealDetail(
 	db: Transaction<DB>,
 	deal: string,
@@ -475,12 +487,20 @@ export async function readNextDealPage(
 	if (!read) return notFound;
 	const review = await readContractReview(db, userId, read.timeline);
 	const closing = await readClosingRoom(db, userId, read.timeline);
+	const intake = intakePrepFor(
+		{
+			...read.timeline,
+			target_move_in_on: read.timeline.vitals.target_move_in_on,
+		},
+		read.intake,
+	);
 	const page = {
 		...read.timeline,
 		plan: {
 			...read.timeline.plan,
 			...(review && { contract_review: review }),
 			...(closing && { closing_room: closing }),
+			...(intake && { intake_prep: intake }),
 		},
 		proposal_ball_holders: read.holders,
 	};
@@ -594,6 +614,7 @@ async function readDealTimeline(
 				? proposalBallHolders(sql.ref("detail.id"))
 				: sql<ProposalBallHolder[]>`'[]'::json`
 			).as("proposal_ball_holders"),
+			intakeRecords(withHolders),
 		])
 		.executeTakeFirst();
 	if (!record) return null;
@@ -616,6 +637,7 @@ async function readDealTimeline(
 		workflow_suggestions,
 		latest_released,
 		proposal_ball_holders,
+		intake_records,
 		...detail
 	} = record;
 	const {
@@ -826,6 +848,7 @@ async function readDealTimeline(
 			note_digests: noteDigests(timeline.thread),
 		} satisfies NextDealTimeline,
 		holders: proposal_ball_holders,
+		intake: intake_records,
 	};
 }
 

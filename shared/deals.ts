@@ -1,3 +1,5 @@
+import type { KnowledgeSource } from "./knowledge.ts";
+
 export const DEAL_BOARD_VERSION = "local-deals-board.v2";
 export const DEAL_TIMELINE_VERSION = "deal-timeline.v1";
 export const DEAL_ITEMS_VERSION = "deal-items.v1";
@@ -343,6 +345,67 @@ export type PlanClosingRoom = {
 		unreadable: { id: string; name: string; reason: string }[];
 	};
 	packets: { closing: ClosingPacket; documents: ClosingPacket };
+};
+
+/** A note a partner copies or opens in Mail. `emails` holds only reviewed addresses from the deal's own records. */
+export type IntakeDraft = {
+	to: string;
+	emails: string[];
+	subject: string;
+	body: string;
+};
+
+export type IntakeCheck = {
+	label: string;
+	state: "ready" | "missing" | "verify";
+	detail: string;
+};
+
+export type IntakeContact = {
+	name: string;
+	email: string | null;
+	phone: string | null;
+};
+
+export type ProfessionalRole =
+	| "attorney"
+	| "lender"
+	| "title"
+	| "cpa"
+	| "contractor"
+	| "architect"
+	| "equipment_it";
+
+/** Read-only: nothing here is sent, saved or added to the deal. A partner makes each decision by hand. */
+export type PlanIntakePrep = {
+	representation: {
+		state: "signed" | "awaiting_signature" | "skipped" | "missing";
+		detail: string;
+	};
+	/** Why outbound welcome or listing-side outreach waits. */
+	holds: string[];
+	welcome: IntakeDraft;
+	feasibility: {
+		verified: { label: string; value: string; source: string }[];
+		/** Assumptions a partner confirms before touring or offering. */
+		unverified: { label: string; question: string }[];
+	};
+	guidance: {
+		step: string;
+		title: string;
+		notes: string | null;
+		sources: KnowledgeSource[];
+		freshness: { due_on: string; stale: boolean };
+	}[];
+	/** Each draft goes to one side only: the professional on the deal, or the client when the role is missing. */
+	team: {
+		role: ProfessionalRole;
+		label: string;
+		reason: string;
+		on_deal: IntakeContact[];
+		introduction: IntakeDraft;
+	}[];
+	market: IntakeCheck[];
 };
 
 export type ContractClause =
