@@ -20,18 +20,34 @@ OFFER_AMOUNTS = {"rent_per_sf_yr": 99999999.99, "nnn_per_sf_yr": 99999999.99, "t
 OFFER_INTS = {"answers_round": 1, "term_months": 0, "commencement_days_after_delivery": 0}
 OFFER_DATES = ("expires_on", "commencement_on")
 EVIDENCE_FIELDS = {"evidence": {"type": "string"}, "confidence": {"type": "number", "minimum": .85, "maximum": 1}}
+QUOTE = {"type": "object", "required": ["quote"], "additionalProperties": False,
+         "properties": {"quote": {"type": "string"}}}
+OPTIONAL_QUOTE = {"anyOf": [QUOTE, {"type": "null"}]}
+RESPONSE_EVENTS = {"human": {"interested", "decline", "other"}, "automatic": {None}, "bounce": {None},
+                   "complaint": {None}, "opt_out": {None}, "unknown": {None}, "sent": {None}}
+RESPONSE = {"type": "object", "required": ["event", "intent", "proof"], "additionalProperties": False,
+            "properties": {"event": {"enum": sorted(RESPONSE_EVENTS)},
+                           "intent": {"enum": ["interested", "decline", "other", None]}, "proof": OPTIONAL_QUOTE}}
+DUTY = {"type": "object", "additionalProperties": False,
+        "required": ["act", "speaker", "obligor", "beneficiary", "polarity", "condition", "statement", "object",
+                     "date", "draft_intent"],
+        "properties": {"act": {"enum": ["request", "promise"]}, "speaker": {"enum": ["sender"]},
+                       "obligor": {"enum": ["sender", "to"]}, "beneficiary": {"enum": ["sender", "to"]},
+                       "polarity": {"enum": ["affirmed", "negated", "unclear"]},
+                       "condition": {"enum": ["unconditional", "conditional", "reported", "unclear"]},
+                       "statement": QUOTE, "object": QUOTE, "date": OPTIONAL_QUOTE,
+                       "draft_intent": {"enum": ["answer", "chase", None]}}}
 TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]"
                      r"(?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-SCHEMA = {"type": "object", "required": ["proposals"], "additionalProperties": False,
-          "properties": {"proposals": {"type": "array", "maxItems": 6, "items": {
+SCHEMA = {"type": "object", "required": ["response", "proposals"], "additionalProperties": False,
+          "properties": {"response": RESPONSE, "proposals": {"type": "array", "maxItems": 6, "items": {
               "type": "object", "required": ["kind", "evidence", "confidence"],
               "additionalProperties": False, "properties": {
                   "kind": {"enum": sorted(KINDS)}, "evidence": {"type": "string"},
                   "confidence": {"type": "number"}, "body": {"type": "string"},
-                  "deal_id": {"type": "string"}, "what": {"type": "string"},
-                  "due_on": {"type": "string"},
+                  "deal_id": {"type": "string"}, "what": {"type": "string"}, "duty": DUTY,
               },
           }}, "reconciliations": {"type": "array", "maxItems": 6, "items": {
               "type": "object", "required": ["next_step_id", "resolution", "evidence", "confidence"],
@@ -88,7 +104,8 @@ possible_new_deal only for a genuinely separate transaction. Suggest email_lead 
 concrete new business enquiry from an unknown external sender. Use what for its short
 factual summary. Suggest phase_move only for a reported tour, offer or lease milestone on
 the filed deal. Suggest next_step only for a concrete action the partner owes apart from
-replying. Use what for the action and due_on for its date. A reply the partner owes is a
+replying, or for the partner's follow-up when another person promised or was asked for
+something. Use what for the partner's action. A reply the partner owes is a
 reply_draft, with body containing a grounded draft for review. Avoid invented claims,
 commitments and responses to notifications. Keep evidence verbatim from the message body.
 Use the fewest possible words in next_step and email_lead what,
@@ -121,13 +138,27 @@ property tour itinerary. Use YYYY-MM-DD for planned_on, HH:MM in 24-hour time fo
 start times, exact property_id values from the deal's properties, stops in itinerary order,
 and brief notes if needed. Each offer or tour needs confidence of at least 0.85 and a verbatim
 quote from the subject or body that supports the extraction.
+Return response for the message's own author: human with intent interested, decline or
+other and proof quoted verbatim from the author's own words; automatic, bounce, complaint or
+opt_out with proof; unknown when unclear; sent when the mailbox partner wrote it.
+Give each next_step and reply_draft a duty for one statement the sender wrote in this message,
+never in quoted history. Set act to request or promise, speaker to sender, and obligor and
+beneficiary to sender or to. Quote statement verbatim and use it as evidence. Quote object and
+any stated date verbatim from inside the statement. Set draft_intent to answer for a question a
+reply alone answers, chase for the partner's follow-up on someone else's promise or request,
+otherwise null. Mark negated, conditional or reported statements as such.
 Return confidence from 0 to 1 and empty arrays when nothing applies."""
 
 CHICAGO = ZoneInfo("America/Chicago")
 
 
 def classify(binary, model, mail, deals, steps, today):
-    data = {**mail, "body": (mail.get("body") or "")[:12000]}
+    body = mail.get("body") or ""
+    source = authored_source(mail)
+    data = {**{k: v for k, v in mail.items() if k != "mail_source"}, "body": body[:MODEL_TEXT],
+            "authored": [[start, min(end, MODEL_TEXT)] for start, end in (source or {}).get("authored", [])
+                         if start < MODEL_TEXT] if source else None,
+            "truncated": len(body) > MODEL_TEXT}
     cmd = [str(binary), "-p", "--model", model, "--no-session-persistence", "--tools", "",
            "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
            "--exclude-dynamic-system-prompt-sections", "--output-format", "json",
@@ -144,9 +175,18 @@ def classify(binary, model, mail, deals, steps, today):
             or not isinstance(output.setdefault("todo_results", []), list)
             or not isinstance(output.setdefault("contact_updates", []), list)
             or not isinstance(output.setdefault("offers", []), list)
-            or not isinstance(output.setdefault("tour_plans", []), list)):
+            or not isinstance(output.setdefault("tour_plans", []), list)
+            or not valid_response(output.get("response"))):
         raise JobError("router_model_unavailable")
     return output
+
+
+def valid_response(response):
+    proof = response.get("proof") if isinstance(response, dict) else None
+    return (isinstance(response, dict) and set(response) == {"event", "intent", "proof"}
+            and response.get("intent") in RESPONSE_EVENTS.get(response.get("event"), ())
+            and (proof is None if response["event"] in {"unknown", "sent"}
+                 else isinstance(proof, dict) and isinstance(proof.get("quote"), str)))
 
 
 def people(mail):
@@ -205,7 +245,7 @@ def thread_predecessor(mail, open_deals):
     return prior
 
 
-REPLY_ACTION = re.compile(r"^\s*(?:reply|respond)\b", re.I)
+MODEL_TEXT = 12000
 DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"))
 
 
@@ -530,14 +570,120 @@ def new_engagement_write(mail, event, sent, seen):
                               "idempotency_key": key("studio-mail-router", event, "new-engagement", digest)}
 
 
-def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), inherited=False, recheck=False):
+def python_index(text, offset):
+    # The Engine counts UTF-16 units; a range that splits a character is no evidence.
+    units = 0
+    for index, char in enumerate(text):
+        if units == offset:
+            return index
+        units += 2 if ord(char) > 0xFFFF else 1
+    return len(text) if units == offset else None
+
+
+def utf16_offset(text, index):
+    return len(text[:index].encode("utf-16-le")) // 2
+
+
+def authored_source(mail):
+    source, body = mail.get("mail_source") or {}, mail.get("body") or ""
+    ranges = source.get("authored")
+    if not isinstance(source.get("revision"), str) or not isinstance(ranges, list):
+        return None
+    authored = []
+    for item in ranges:
+        start = python_index(body, item.get("start")) if isinstance(item, dict) else None
+        end = python_index(body, item.get("end")) if isinstance(item, dict) else None
+        if start is None or end is None or start >= end:
+            return None
+        authored.append((start, end))
+    return {"revision": source["revision"], "body": body, "authored": authored,
+            "truncated": len(body) > MODEL_TEXT}
+
+
+def quoted(value):
+    return value.get("quote") if isinstance(value, dict) else None
+
+
+def ground(source, quote, within=None):
+    """The one verbatim place of a quote in the authored text, or inside a statement."""
+    if not isinstance(quote, str) or not quote:
+        return None
+    body = source["body"]
+    found = []
+    for start, end in [within] if within else source["authored"]:
+        at = body.find(quote, start, end)
+        while at >= 0:
+            found.append(at)
+            at = body.find(quote, at + 1, end)
+    if len(found) != 1:
+        return None
+    start, end = found[0], found[0] + len(quote)
+    return (start, end), {"start": utf16_offset(body, start), "end": utf16_offset(body, end), "quote": quote}
+
+
+def mail_direction(config, mail):
+    to, sender = to_addresses(mail), (mail["sender"].get("address") or "").casefold()
+    if len(to) != 1:
+        return None
+    if mail.get("outgoing") and sender == config.account and to[0] != config.account:
+        return "sent"
+    if not mail.get("outgoing") and to == [config.account] and sender != config.account:
+        return "inbound"
+    return None
+
+
+def typed_response(source, response, direction):
+    """A sent message needs nothing more; inbound mail needs a grounded human author who did not decline."""
+    if not source or source["truncated"] or not isinstance(response, dict):
+        return None
+    if response.get("event") == "sent" or direction == "sent":
+        return {"event": "sent", "intent": None, "proof": None} if response.get("event") == direction else None
+    proof = ground(source, quoted(response.get("proof")))
+    if response.get("event") != "human" or response.get("intent") not in {"interested", "other"} or not proof:
+        return None
+    return {"event": "human", "intent": response["intent"], "proof": proof[1]}
+
+
+MAIL_EVENTS = {("inbound", "request"): "inbound_request", ("sent", "promise"): "sent_promise",
+               ("inbound", "promise"): "inbound_promise", ("sent", "request"): "sent_request"}
+CHASED = {"inbound_promise", "sent_request"}
+
+
+def typed_duty(source, duty, evidence, direction, kind):
+    """A request obligates To for the sender; a promise obligates the sender for To."""
+    if (not isinstance(duty, dict) or duty.get("speaker") != "sender" or duty.get("polarity") != "affirmed"
+            or duty.get("condition") != "unconditional" or duty.get("act") not in {"request", "promise"}):
+        return None
+    act = duty["act"]
+    obligor, beneficiary = ("to", "sender") if act == "request" else ("sender", "to")
+    statement = ground(source, quoted(duty.get("statement")))
+    if (duty.get("obligor") != obligor or duty.get("beneficiary") != beneficiary or not statement
+            or statement[1]["quote"] != evidence or not 10 <= len(evidence) <= 2000):
+        return None
+    thing = ground(source, quoted(duty.get("object")), within=statement[0])
+    date = ground(source, quoted(duty.get("date")), within=statement[0])
+    event = MAIL_EVENTS[(direction, act)]
+    intent = "answer" if kind == "reply_draft" else "chase" if event in CHASED else None
+    if not thing or duty.get("draft_intent") != intent or kind == "reply_draft" and event != "inbound_request":
+        return None
+    return {"act": act, "speaker": "sender", "obligor": obligor, "beneficiary": beneficiary,
+            "polarity": "affirmed", "condition": "unconditional", "statement": statement[1],
+            "object": thing[1], "date": date and date[1], "draft_intent": intent}
+
+
+def proposed_writes(config, mail, open_deals, output, *, open_steps=(), inherited=False, recheck=False):
     event, text, sender = mail["activity_id"], mail.get("body") or "", mail["sender"]
     outgoing = mail.get("outgoing")
     deal, party = mail.get("deal_id"), contact(mail).get("party_id")
     result_deal = deal
     partner_sent = outgoing and (sender.get("address") or "").casefold() != config.account
+    source, direction = authored_source(mail), mail_direction(config, mail)
+    response = typed_response(source, output.get("response"), direction)
+    # Ungrounded inbound intent is unknown, so only a human reply or the partner's own Sent settles a step.
+    grounded = (outgoing and not partner_sent) or (response or {}).get("event") == "human"
     steps = relevant_steps(mail, open_deals, open_steps)
-    settled = {} if partner_sent else settlements(mail, steps, output.get("reconciliations", []))
+    settled = settlements(mail, steps, output.get("reconciliations", [])) if grounded else {}
+    statements = set()
     for step, settlement in settled.items():
         yield f"/jobs/next-steps/{step}/reconcile", {
             "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
@@ -557,6 +703,12 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         elif evidence[:2000] not in text:
             continue
         common = {"activity_id": event, "evidence": evidence[:2000]}
+        typed = None
+        if kind in {"next_step", "reply_draft"}:
+            duty = response and direction and typed_duty(source, item.get("duty"), evidence, direction, kind)
+            if not duty or evidence in statements:
+                continue
+            typed = {"revision": source["revision"], "truncated": False, "response": response, "duty": duty}
         if (partner_sent and kind != "file_to_deal"
                 or outgoing and kind not in {"next_step", "file_to_deal", "possible_new_deal"}
                 or recheck and (kind != "reply_draft" or outgoing)
@@ -570,8 +722,8 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
             if not isinstance(body, str) or not body.strip() or len(body) > 20_000 or len(subject) > 998:
                 continue
             endpoint, request = "/jobs/reply-drafts", {
-                **common, "body": body, "subject": subject,
-                "idempotency_key": key("studio-mail-router", event, kind, config.owner),
+                **common, "body": body, "subject": subject, "mail": typed,
+                "idempotency_key": key("studio-mail-router-v2", config.owner, event, kind, typed["revision"], ""),
             }
         elif kind == "email_lead":
             address, summary = sender.get("address") or "", item.get("what")
@@ -592,15 +744,13 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
                 request["conversation_id"] = mail["conversation_id"]
             request["idempotency_key"] = key("engine", f"{config.owner}|{config.account}", "email-lead", address, ref)
         elif kind == "next_step":
-            action, due = item.get("what"), item.get("due_on") or today.isoformat()
-            if not (deal or party) or not isinstance(action, str) or not action.strip() or REPLY_ACTION.match(action):
-                continue
-            try:
-                date.fromisoformat(due)
-            except (ValueError, TypeError):
+            action = item.get("what")
+            if not (deal or party) or not isinstance(action, str) or not action.strip() or len(action) > 500:
                 continue
             record = {"deal_id": deal} if deal else {"party_id": party}
-            request = {**common, **record, "kind": kind, "what": action[:500], "due_on": due}
+            request = {**common, **record, "kind": kind, "what": action, "mail": typed,
+                       "idempotency_key": key("studio-mail-router-v2", config.owner, event, kind, typed["revision"],
+                                              deal or party)}
         elif kind == "phase_move" and deal:
             request = {**common, "kind": kind, "deal_id": deal}
         elif (kind == "file_to_deal" and not deal and not mail.get("several_deals") and not mail.get("lead_source")
@@ -623,6 +773,8 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
         else:
             continue
         seen.add(kind)
+        if typed:
+            statements.add(evidence)
         request.setdefault("idempotency_key", key("studio-mail-router", event, kind, request.get("deal_id", "")))
         yield endpoint, request
     yield from new_engagement_write(mail, event, partner_sent or outgoing or recheck, seen)
@@ -690,6 +842,8 @@ def can_resume(plan, config, mail, deals, filing):
 
 def still_applicable(path, request, config, mail, deals, steps, filing, plan, bindings):
     deal = mail["deal_id"]
+    if "mail" in request and request["mail"]["revision"] != (mail.get("mail_source") or {}).get("revision"):
+        return False
     if path == filing:
         return (not deal and not filing_review(mail)
                 and not has_competing_open_deal(mail, deals, request["about"][0]["deal_id"]))
@@ -804,7 +958,7 @@ def route(config, state, save, door, model, now, clock=monotonic):
                 else:
                     today = now.astimezone(config.timezone).date()
                     output = model(context, list(deals.values()), relevant_steps(context, deals, open_steps), today)
-                    writes = list(proposed_writes(config, context, deals, today, output, open_steps=open_steps,
+                    writes = list(proposed_writes(config, context, deals, output, open_steps=open_steps,
                                                   inherited=inherited, recheck=ident in recheck))
                     plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings,
                                                 thread_refused)

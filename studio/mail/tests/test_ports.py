@@ -375,8 +375,11 @@ class FilingTests(unittest.TestCase):
             self.assertEqual(writes[0]["email"]["sent_capture"]["binding_id"], expected)
 
     def test_router_retries_same_grounded_proposal_and_leaves_other_mailbox_alone(self):
-        source = {"activity_id": DRAFT, "mailbox_user": "joe", "body": "Can you send the listing details?",
-                  "subject": "Listing", "happened_at": NOW.isoformat(), "sender": {"address": SENDER}}
+        question = "Can you send the listing details?"
+        source = {"activity_id": DRAFT, "mailbox_user": "joe", "body": question,
+                  "subject": "Listing", "happened_at": NOW.isoformat(), "sender": {"address": SENDER},
+                  "recipients": [{"address": ACCOUNT, "kind": "to", "internal": True}],
+                  "mail_source": {"revision": "c" * 64, "authored": [{"start": 0, "end": len(question)}]}}
         statuses = iter([503, 200])
         door = Engine(**{"/jobs/router-queue?days=3&limit=200": {"emails": [source], "open_deals": []},
                          "/jobs/reply-drafts": lambda _: Reply(next(statuses), {})})
@@ -384,9 +387,12 @@ class FilingTests(unittest.TestCase):
         model_calls = []
         def model(*args):
             model_calls.append(args)
-            return {"proposals": [
+            return {"response": {"event": "human", "intent": "other", "proof": {"quote": question}}, "proposals": [
                 {"kind": "phase_move", "evidence": "Nothing in the email", "confidence": 1},
-                {"kind": "reply_draft", "evidence": source["body"], "confidence": .9, "body": "I can send the details."},
+                {"kind": "reply_draft", "evidence": question, "confidence": .9, "body": "I can send the details.",
+                 "duty": {"act": "request", "speaker": "sender", "obligor": "to", "beneficiary": "sender",
+                          "polarity": "affirmed", "condition": "unconditional", "statement": {"quote": question},
+                          "object": {"quote": "the listing details"}, "date": None, "draft_intent": "answer"}},
             ]}
         self.assertFalse(route(CONFIG, state, lambda: None, door, model, NOW))
         self.assertTrue(route(CONFIG, state, lambda: None, door, model, NOW))
