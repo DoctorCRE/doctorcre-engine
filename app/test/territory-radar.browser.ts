@@ -198,7 +198,7 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
           if (path === "/api/engine/territory-radar/snapshot") return Response.json(editionSnapshot);
           if (path === "/api/engine/territory-radar") return Response.json(archive);
           if (path.endsWith("/state")) {
-            const { state } = await request.json<{ state: string | null }>();
+            const { state } = (await request.json()) as { state: string | null };
             saves.push([path.split("/").at(-2), state]);
             return Response.json({ item_id: path.split("/").at(-2), state, updated_at: "2026-12-14T13:00:00Z" });
           }
