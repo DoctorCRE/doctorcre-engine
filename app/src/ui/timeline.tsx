@@ -1175,8 +1175,8 @@ function nextMilestone(group: TimelineGroup, today: string) {
   const dates = group.rows.filter((row) => row.kind === "date");
   const next = dates.filter((row) => row.day >= today).sort((a, b) => a.day.localeCompare(b.day))[0];
   if (signing && signing.day >= today && (!next || signing.day < next.day))
-    return { name: signing.recorded ? "Lease signed" : "Est. signing", day: signing.day };
-  return next;
+    return { name: signing.recorded ? "Lease signed" : "Est. signing", day: signing.day, tone: "default" as const };
+  return next && { name: next.name, day: next.day, tone: dateTone(next, dayOf(today)) };
 }
 
 function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: string }) {
@@ -1202,7 +1202,7 @@ function TimelineGroupHeading({ group, today }: { group: TimelineGroup; today: s
         </span>
       )}
       {next && (
-        <span className="timeline-next">
+        <span className="timeline-next" data-tone={optTone(next.tone)}>
           <span>{next.name}</span>
           <time dateTime={next.day}> · {shortDate(dayOf(next.day), yearOf(dayOf(today)))}</time>
         </span>
@@ -1458,7 +1458,7 @@ export function Timeline({
         <div className="timeline-canvas">
           <div className="timeline-head">
             <div className="timeline-corner" ref={corner}>
-              {cornerLabel && <span className="deal-plan-count">{cornerLabel}</span>}
+              {cornerLabel}
             </div>
             <div className="timeline-dates" style={{ width }} aria-hidden="true">
               {months.map((month, index) => {

@@ -1224,7 +1224,7 @@ function PlanScreen(props: Inputs) {
                 >
                   <i data-phase={item.group} data-tone={item.tone} aria-hidden="true" />
                   <span>
-                    {item.label}
+                    <span>{item.label}</span>
                     {item.deal && <small>{item.deal}</small>}
                   </span>
                   <small>
@@ -1268,18 +1268,18 @@ function PlanScreen(props: Inputs) {
           }
           cornerLabel={
             board ? (
-              groups.length ? (
-                count
+              groups.length && !count ? (
+                <span className="timeline-corner-head">Deal</span>
               ) : (
-                "No matching items"
+                <span className="deal-plan-count">{groups.length ? count : "No matching items"}</span>
               )
             ) : (
-              <>
+              <span className="deal-plan-count">
                 <span className="deal-plan-corner-head">
                   <span>{groups.length ? count : "No matching items"}</span>
                 </span>
                 {legend}
-              </>
+              </span>
             )
           }
           changeDate={

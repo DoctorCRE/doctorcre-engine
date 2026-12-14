@@ -246,14 +246,25 @@
   white-space: normal;
   overflow-wrap: break-word;
 }
-.deal-plan[data-board] .deal-plan-list span > small { grid-area: 2 / 1 / 3 / -1; white-space: normal; }
+.deal-plan[data-board] .deal-plan-list span > small { grid-area: 2 / 1 / 3 / -1; }
 .deal-plan[data-board] .deal-plan-list button > small { grid-area: 1 / 3; }
 .deal-plan[data-board] > .deal-plan-list > button { grid-template-columns: minmax(0, 1fr) auto; align-items: center; white-space: nowrap; }
 .deal-plan[data-board] > .deal-plan-list > button > small { grid-area: 1 / 2; }
 .deal-plan[data-board] > .deal-plan-list { padding-inline-end: var(--space-2); border-inline-end: 1px solid var(--line-1); }
+.deal-plan[data-board] .deal-plan-list > h2 { flex: none; padding-inline: var(--space-1); font-weight: var(--font-weight-medium); line-height: 20px; }
+/* Milestones closes on the same hairline as the chart's 64px date header beside it. */
+.deal-plan[data-board] .deal-plan-list > h2:first-child { box-sizing: border-box; display: flex; align-items: flex-end; min-block-size: 64px; margin: 0 0 var(--space-1); padding-block-end: 1px; border-block-end: 1px solid var(--line-1); }
+.deal-plan[data-board] .deal-plan-list li button { padding-block: 2px; }
+.deal-plan[data-board] .deal-plan-list > h2:not(:first-child) { margin: var(--space-2) 0 var(--space-1); padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
+.deal-plan[data-board] .deal-plan-list button { transition: background var(--duration-hover), box-shadow var(--duration-hover); }
+.deal-plan[data-board] .deal-plan-list button:hover { color: var(--fg-1); }
+.deal-plan[data-board] .deal-plan-list button[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
+.deal-plan[data-board] .deal-plan-list button:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.deal-plan[data-board] .deal-plan-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-plan-gap { margin: 0; padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-3); font-size: var(--font-size-small); }
 .app-layout-main .deal-plan-footer { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 12px; }
+.app-layout-main .deal-plan[data-board] .deal-plan-footer { padding: var(--space-1) var(--space-3); border-block-start: 1px solid var(--line-1); }
 .deal-plan-legend { display: contents; }
 .deal-plan-legend > span::before { display: inline-block; box-sizing: border-box; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-2); }
 .deal-plan-legend > [data-key="expected"]::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
@@ -340,6 +351,14 @@ button.deal-plan-part-status { cursor: pointer; }
 .timeline-group-date-label { padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--bg-sheet); box-shadow: var(--tail, 0px) 0 0 var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .deal-plan[data-board] .timeline { --head: 64px; }
 .deal-plan[data-board] .timeline-today { top: 42px; }
+/* One hairline closes the date header across the name column and the dates, so the corner never floats. */
+.deal-plan[data-board] .timeline-head { box-shadow: inset 0 -1px 0 var(--line-1); }
+.deal-plan[data-board] .timeline .timeline-corner { align-items: flex-end; padding: 0 var(--space-3) 2px; box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1); }
+.deal-plan[data-board] .timeline-corner > * { padding-inline: 0; line-height: 20px; }
+.timeline-corner-head { color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+/* Pressing a deal row answers before the page changes. */
+.deal-plan[data-board] .timeline-row:active .timeline-label { box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1), inset 0 0 0 99px var(--pressed); }
+.deal-plan[data-board] .timeline-row:active .timeline-track { box-shadow: inset 0 0 0 99px var(--pressed); }
 .deal-plan[data-board] :is(.timeline-group-date, .timeline-group-signing) { display: block; transform: none; }
 .deal-plan[data-board] .timeline-group .timeline-glyph-diamond {
   position: absolute; inset-block-start: calc(var(--row) / 2 - 8px); translate: -50% -50%;
@@ -419,9 +438,14 @@ button.deal-plan-part-status { cursor: pointer; }
   cursor: pointer;
 }
 #boardTimelineTools .timeline-filters select:hover { border-color: var(--fg-3); }
-#boardTimelineTools .timeline-zoom { gap: 2px; padding: 0 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+#boardTimelineTools .timeline-zoom { gap: 2px; padding: 0 2px; border-radius: var(--radius-2); background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); }
 #boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); border-radius: var(--radius-1); }
 #boardTimelineTools .timeline-zoom [aria-pressed="true"] { background-color: var(--bg-thumb); }
+#boardTimelineTools .timeline-zoom button:active { background-color: var(--pressed); }
+/* Today is a framed secondary button like the sort field and zoom beside it. */
+#boardTimelineTools .timeline-tools > button { background: var(--fill); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); transition: box-shadow var(--duration-hover); }
+#boardTimelineTools .timeline-tools > button:hover { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
+#boardTimelineTools .timeline-tools > button:active { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
 @media (max-width: 760px) {
   body:not(.workspace-open) #appLayout > #appSheet:has(#boardTimeline:not([hidden])) {
     block-size: calc(100dvh - var(--layout-bottom) - 1px);
@@ -441,6 +465,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   #appTopbar #boardTimelineTools select { width: auto; min-width: 132px; }
   /* Sort, zoom and Today read at the same size as the view and owner controls beside them. */
   #boardTimelineTools :is(button, select) { font-size: var(--font-size-body); }
+  #boardTimelineTools .timeline-tools > button { padding-inline: var(--space-2); }
   body:not(.workspace-open) .app-layout-main:has(#boardTimeline:not([hidden])) { padding-block: 0 var(--space-1); }
   .pipeline-layout:has(#boardTimeline:not([hidden])) { margin-top: 0; }
   #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
@@ -449,7 +474,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
   .deal-plan[data-board] .timeline { --list: 216px; --row: 80px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
-    grid-template-columns: 44px minmax(0, 1fr) 18px;
+    grid-template-columns: 44px minmax(0, 1fr) 22px;
     grid-template-rows: auto 18px; align-content: center;
     column-gap: 0; row-gap: 2px; padding-inline: 0 4px;
   }
@@ -465,7 +490,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     max-block-size: 2.4em; overflow: hidden; font-size: var(--font-size-small); line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
   }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 18px; }
-  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; align-self: center; width: 16px; height: 16px; }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; align-self: center; width: 22px; height: 22px; }
   /* The negative margin keeps the pinned chevron within the chart's existing scroll range. */
   .deal-plan[data-board] .timeline-head::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
@@ -602,6 +627,8 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
     & .timeline-next { grid-area: 3 / 2; display: flex; font-size: var(--font-size-small); color: var(--fg-2); }
     & .timeline-next span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     & .timeline-next time { white-space: pre; }
+    & .timeline-next[data-tone="soon"] { color: var(--warn-ink); }
+    & .timeline-next[data-tone="late"] { color: var(--danger-ink); }
   }
   body:has(#boardTimeline:not([hidden])):not(:has(#boardTimeline [data-row])) {
     & #boardTimelineTools { flex-basis: auto; }
