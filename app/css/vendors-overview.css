@@ -5,40 +5,52 @@
 body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-host { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; overflow: auto; }
 .vendor-meetings { container-type: inline-size; display: flex; flex: 1; flex-direction: column; min-block-size: 0; min-inline-size: 0; overflow-wrap: anywhere; }
 .vendor-meetings > section { display: grid; flex: 1; grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr); align-items: center; min-block-size: 0; }
-.vendor-meetings h2 { margin: 0; padding: var(--space-2) var(--space-5); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
-.vendor-meetings label.field { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: var(--space-2) var(--space-5) var(--space-2) 0; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
+.vendor-meetings h2 { margin: 0; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+.vendor-meetings label.field { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: var(--space-3) var(--space-5) var(--space-3) 0; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
 .vendor-meetings label.field input { flex: 0 1 24rem; inline-size: auto; min-inline-size: 0; min-block-size: 28px; box-sizing: border-box; padding-inline: var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
-#vendor-meetings-results { grid-column: 1 / -1; align-self: stretch; display: flex; flex-direction: column; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; box-shadow: inset 0 1px 0 var(--line-1); }
+#vendor-meetings-results { grid-column: 1 / -1; align-self: stretch; display: flex; flex-direction: column; min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; padding-block-end: var(--space-4); box-shadow: inset 0 1px 0 var(--line-1); }
 #vendor-meetings-results > * { flex: none; }
-#vendor-meetings-results > :is([role="status"], [role="alert"], p) { align-self: start; margin: var(--space-3) var(--space-5) 0; color: var(--fg-2); }
+#vendor-meetings-results > :is([role="status"], [role="alert"], p) { align-self: start; margin: var(--space-3) var(--space-5) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); }
 #vendor-meetings-results > [role="alert"] { color: var(--warn-ink); }
+.vendor-meetings-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-3) var(--space-5) 0; }
 #vendor-meetings-results > .action { align-self: start; margin: var(--space-2) var(--space-5); }
-.vendor-meetings-list { display: grid; gap: 0; margin: var(--space-2) 0 0; padding: 0; list-style: none; }
-.vendor-meetings-list > li { display: grid; align-content: start; gap: 2px; padding: var(--space-2) var(--space-5); }
+.vendor-meetings-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.vendor-meetings-list > li { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-3) var(--space-5); }
 .vendor-meetings-list > li + li { box-shadow: inset 0 1px 0 var(--line-1); }
 .vendor-meetings-list > li > a { justify-self: start; color: var(--fg-1); font-weight: var(--font-weight-medium); text-decoration: none; }
 .vendor-meetings-list > li > a:hover { text-decoration: underline; }
-.vendor-meetings-list p { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); }
-.vendor-meetings-list > li > a + p:not([data-meeting-office], [data-meeting-reason], [data-meeting-phone]) { color: var(--fg-1); }
+.vendor-meetings-list p { max-inline-size: none; margin: 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.vendor-meetings-list > li > a + p:not([data-meeting-office], [data-meeting-reason], [data-meeting-phone]) { color: var(--fg-2); }
+.vendor-meeting-details { display: grid; align-content: start; gap: 3px; min-inline-size: 0; }
 /* What still needs research is a dashed mark; a possible meeting is a suggestion, not a meeting. */
 .vendor-meetings-list ul { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-1) 0 0; padding: 0; list-style: none; }
-.vendor-meetings-list ul[aria-label="Research needed"] > li { padding: 0 6px; border-radius: var(--radius-1); outline: 1px dashed var(--ring); outline-offset: -1px; color: var(--fg-2); font-size: var(--font-size-small); }
+.vendor-meetings-list ul[aria-label="Research needed"] > li { padding: 2px 8px; border-radius: var(--radius-1); outline: 1px dashed var(--ring); outline-offset: -1px; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .vendor-meetings-list h3 { margin: var(--space-2) 0 0; color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
-.vendor-meetings-list h3 + ul { display: grid; gap: 2px; font-size: var(--font-size-small); }
+.vendor-meetings-list h3 + ul { display: grid; gap: 2px; margin-block-start: 2px; font-size: var(--font-size-small); color: var(--fg-1); }
 
 /* With room, a row reads across in three columns: who, how to reach them and why, then what is still needed. */
 @container (min-width: 48rem) {
-  .vendor-meetings-list > li { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: dense; align-items: start; column-gap: var(--space-4); }
-  .vendor-meetings-list > li > * { grid-column: 2; }
-  .vendor-meetings-list > li > :is(a, a + p:not([data-meeting-office], [data-meeting-reason], [data-meeting-phone])) { grid-column: 1; }
-  .vendor-meetings-list > li > ul[aria-label="Research needed"] { grid-column: 3; grid-row: 1 / span 3; margin: 0; }
+  .vendor-meetings-list > li {
+    grid-template-columns: minmax(11rem, 0.9fr) minmax(0, 1.55fr) minmax(12rem, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    row-gap: 2px;
+    column-gap: var(--space-5);
+  }
+  .vendor-meetings-list > li > a { grid-column: 1; grid-row: 1; }
+  .vendor-meetings-list > li > a + p:not([data-meeting-office], [data-meeting-reason], [data-meeting-phone]) { grid-column: 1; grid-row: 2; align-self: start; }
+  .vendor-meetings-list > li > .vendor-meeting-details { grid-column: 2; grid-row: 1 / span 2; }
+  .vendor-meetings-list > li > ul[aria-label="Research needed"] { grid-column: 3; grid-row: 1 / span 2; margin: 0; }
 }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .vendor-meetings > section { grid-template-columns: minmax(0, 1fr); }
-  .vendor-meetings h2 { padding-inline: var(--space-4); }
-  .vendor-meetings label.field { flex-wrap: wrap; padding-inline: var(--space-4); white-space: normal; }
+  .vendor-meetings h2 { padding: var(--space-3) var(--space-4) var(--space-1); }
+  .vendor-meetings label.field { flex-wrap: wrap; gap: var(--space-1); padding: 0 var(--space-4) var(--space-3); white-space: normal; }
   .vendor-meetings label.field input { flex: 1 1 100%; min-block-size: 44px; }
+  #vendor-meetings-results > :is([role="status"], [role="alert"], p) { margin-inline: var(--space-4); }
+  .vendor-meetings-actions { padding-inline: var(--space-4); }
+  .vendor-meetings-actions .v2-btn, #vendor-meetings-results > .action { min-block-size: 44px; min-inline-size: 44px; }
   .vendor-meetings-list > li { padding-inline: var(--space-4); }
   .vendor-meetings-list > li > a { display: inline-flex; align-items: center; min-block-size: 44px; min-inline-size: 44px; }
   #vendor-meetings-results { overflow: visible; }

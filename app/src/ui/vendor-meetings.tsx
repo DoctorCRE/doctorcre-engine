@@ -13,6 +13,17 @@ type Options = {
   open: (href: string, returnFocusId: string) => void;
 };
 type State = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; page: MeetingPage };
+function compactEndTime(startText: string, endText: string): { end: string; sameDay: boolean } {
+  const splitDate = (text: string) => {
+    const idx = text.lastIndexOf(", ");
+    return idx > 0 ? { date: text.slice(0, idx), time: text.slice(idx + 2) } : null;
+  };
+  const s = splitDate(startText);
+  const e = splitDate(endText);
+  if (s && e && s.date === e.date) return { end: e.time, sameDay: true };
+  return { end: endText, sameDay: false };
+}
+
 function VendorMeetings({ options }: { options: Options }) {
   const [query, setQuery] = useState<MeetingQuery>({ q: "", limit: 5 });
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -70,7 +81,7 @@ function VendorMeetings({ options }: { options: Options }) {
             <p role="alert">
               {calendarUnavailable ? "Calendar unavailable." : "People could not be loaded. Try again."}
             </p>
-            <button type="button" className="action" onClick={() => change({ ...query })}>
+            <button type="button" className="v2-btn v2-btn--secondary action" onClick={() => change({ ...query })}>
               {calendarUnavailable ? "Retry calendar" : "Retry people"}
             </button>
           </>
@@ -98,15 +109,44 @@ function VendorMeetings({ options }: { options: Options }) {
                     {options.nameLabel(row.contact?.name || row.company?.name || "Open vendor")}
                   </a>
                   {row.contact && row.company && <p>{options.nameLabel(row.company.name)}</p>}
-                  {row.office && (
-                    <p data-meeting-office>
-                      {row.office.street_address}, {row.office.city}, {row.office.state}
-                    </p>
-                  )}
-                  {row.reason && <p data-meeting-reason>{options.nameLabel(row.reason)}</p>}
-                  {row.contact?.email && <p>{row.contact.email}</p>}
-                  {(row.contact?.phone || row.contact?.cell) && (
-                    <p data-meeting-phone>{options.phoneLabel(row.contact.phone || row.contact.cell || "")}</p>
+                  {(row.office ||
+                    row.reason ||
+                    row.contact?.email ||
+                    row.contact?.phone ||
+                    row.contact?.cell ||
+                    row.possible_meetings.length > 0) && (
+                    <div className="vendor-meeting-details">
+                      {row.office && (
+                        <p data-meeting-office>
+                          {row.office.street_address}, {row.office.city}, {row.office.state}
+                        </p>
+                      )}
+                      {row.reason && <p data-meeting-reason>{options.nameLabel(row.reason)}</p>}
+                      {row.contact?.email && <p>{row.contact.email}</p>}
+                      {(row.contact?.phone || row.contact?.cell) && (
+                        <p data-meeting-phone>{options.phoneLabel(row.contact.phone || row.contact.cell || "")}</p>
+                      )}
+                      {row.possible_meetings.length > 0 && (
+                        <>
+                          <h3>Possible meetings</h3>
+                          <ul>
+                            {row.possible_meetings.map((meeting) => {
+                              const startLabel = options.timeLabel(meeting.start);
+                              const endLabel = options.timeLabel(meeting.end);
+                              const { end, sameDay } = compactEndTime(startLabel, endLabel);
+                              return (
+                                <li key={`${meeting.title}-${meeting.start}-${meeting.end}-${meeting.location}`}>
+                                  {meeting.title} · <time dateTime={meeting.start}>{startLabel}</time>
+                                  {sameDay ? "–" : " to "}
+                                  <time dateTime={meeting.end}>{end}</time>
+                                  {meeting.location ? ` · ${meeting.location}` : ""}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </>
+                      )}
+                    </div>
                   )}
                   {row.missing.length > 0 && (
                     <ul aria-label="Research needed">
@@ -115,38 +155,32 @@ function VendorMeetings({ options }: { options: Options }) {
                       ))}
                     </ul>
                   )}
-                  {row.possible_meetings.length > 0 && (
-                    <>
-                      <h3>Possible meetings</h3>
-                      <ul>
-                        {row.possible_meetings.map((meeting) => (
-                          <li key={`${meeting.title}-${meeting.start}-${meeting.end}-${meeting.location}`}>
-                            {meeting.title} · <time dateTime={meeting.start}>{options.timeLabel(meeting.start)}</time>{" "}
-                            to <time dateTime={meeting.end}>{options.timeLabel(meeting.end)}</time>
-                            {meeting.location ? ` · ${meeting.location}` : ""}
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
                 </li>
               ))}
             </ul>
-            {state.page.has_more && (
-              <button
-                type="button"
-                className="action"
-                onClick={() => {
-                  if (state.page.next_cursor) change({ ...query, cursor: state.page.next_cursor });
-                }}
-              >
-                Next people
-              </button>
-            )}
-            {query.cursor && (
-              <button type="button" className="action" onClick={() => change({ q: query.q, limit: 5 })}>
-                Back to first people
-              </button>
+            {(state.page.has_more || query.cursor) && (
+              <div className="vendor-meetings-actions">
+                {state.page.has_more && (
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn--secondary action"
+                    onClick={() => {
+                      if (state.page.next_cursor) change({ ...query, cursor: state.page.next_cursor });
+                    }}
+                  >
+                    Next page
+                  </button>
+                )}
+                {query.cursor && (
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn--secondary action"
+                    onClick={() => change({ q: query.q, limit: 5 })}
+                  >
+                    First page
+                  </button>
+                )}
+              </div>
             )}
           </>
         )}
@@ -166,7 +200,7 @@ export function mountVendorMeetings(host: HTMLElement, options: Options) {
   window.addEventListener("doctorcre-session-invalidated", dispose);
   flushSync(() =>
     root.render(
-      <div className="module-card glass vendor-meetings">
+      <div className="vendor-meetings">
         <VendorMeetings options={options} />
       </div>,
     ),
