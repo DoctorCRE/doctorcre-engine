@@ -25,7 +25,7 @@ import {
 } from "./match-read.ts";
 import { radarOpenEditionWeek, radarSnapshotWindow } from "./schedule.ts";
 
-export type SnapshotItem = Pick<
+type SnapshotItem = Pick<
 	RadarItem,
 	| "id"
 	| "story_key"
@@ -50,7 +50,7 @@ type StoredPayload = RadarSnapshot & {
 	items?: SnapshotItem[];
 	edition?: RadarEdition;
 };
-export type StoredSnapshot = { id: string; payload: StoredPayload };
+type StoredSnapshot = { id: string; payload: StoredPayload };
 
 const confidenceRank = { official: 0, reported: 1, rumor: 2 };
 const scoreOrder = (a: SnapshotItem | RadarCard, b: SnapshotItem | RadarCard) =>
@@ -246,7 +246,7 @@ type SnapshotCandidates = {
 	items: SnapshotItem[];
 };
 
-export async function snapshotCandidates(
+async function snapshotCandidates(
 	tx: Transaction<DB>,
 	weekOf: string,
 ): Promise<SnapshotCandidates> {

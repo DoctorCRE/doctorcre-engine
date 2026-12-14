@@ -146,8 +146,8 @@ function StoryActionRow({ sources, onOpen, onState }: Sourced & Omit<StoryAction
   );
 }
 
-const storyClass = (base: string, sources: RadarCard[], selectedId: string | null) =>
-  sources.some(({ item_id }) => item_id === selectedId) ? `${base} is-selected` : base;
+const cites = (sources: RadarCard[], selectedId: string | null) =>
+  sources.some(({ item_id }) => item_id === selectedId);
 
 function FrontPageStory({
   story,
@@ -158,7 +158,9 @@ function FrontPageStory({
 }: { story: RadarEditionStory & Sourced; lead?: boolean } & StoryActions) {
   const Headline = lead ? "h3" : "h4";
   return (
-    <article className={storyClass(lead ? "radar-story radar-lead" : "radar-story", story.sources, selectedId)}>
+    <article
+      className={`${lead ? "radar-story radar-lead" : "radar-story"}${cites(story.sources, selectedId) ? " is-selected" : ""}`}
+    >
       <p className="radar-kicker">{story.kicker}</p>
       <Headline className="radar-headline">{story.headline}</Headline>
       <p className="radar-writeup">{story.writeup}</p>
@@ -242,7 +244,7 @@ function Paper({
           {dispatches.map((dispatch) => (
             <article
               key={dispatch.corridor}
-              className={storyClass("radar-dispatch", dispatch.sources, actions.selectedId)}
+              className={cites(dispatch.sources, actions.selectedId) ? "radar-dispatch is-selected" : "radar-dispatch"}
               aria-labelledby={`radar-dispatch-${dispatch.corridor}`}
             >
               <p className="radar-kicker">{corridorLabel(dispatch.corridor)}</p>
@@ -288,7 +290,12 @@ function Paper({
           <ol className="radar-briefs">
             {rumors.map((rumor) => (
               <li key={rumor.sources[0]?.item_id ?? rumor.headline}>
-                <article className={storyClass("radar-story radar-rumor", rumor.sources, actions.selectedId)} data-rumor="">
+                <article
+                  className={
+                    cites(rumor.sources, actions.selectedId) ? "radar-story radar-rumor is-selected" : "radar-story radar-rumor"
+                  }
+                  data-rumor=""
+                >
                   <p className="radar-kicker">
                     <ConfidenceTag confidence="rumor" /> {corridorLabel(rumor.corridor)}
                   </p>

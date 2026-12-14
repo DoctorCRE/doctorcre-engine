@@ -265,7 +265,7 @@ export const signalFromCard = (card: RadarCard): RadarSignal => ({
 });
 
 /** Every story of an edition, front page first, then the dispatches and the rumor mill. */
-export function editionStories(edition: RadarEditionRead) {
+function editionStories(edition: RadarEditionRead) {
   return [
     ...(edition.lead_story ? [edition.lead_story] : []),
     ...edition.briefs,
