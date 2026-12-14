@@ -40,6 +40,14 @@ function formatMeetingTime(meeting: MeetingRow["meeting"]): string {
   return meeting.all_day === true ? "All day" : clock.format(new Date(meeting.start));
 }
 
+function stakesMeta(stakes: NonNullable<ReturnType<typeof stakesInPlay>>): string {
+  const deals = stakes.dealCount
+    ? `${stakes.dealCount} ${stakes.dealCount === 1 ? "deal" : "deals"}`
+    : "No fees listed";
+  const overdue = stakes.overdueCount ? `${stakes.overdueCount} overdue` : "none overdue";
+  return `${deals}, ${overdue}`;
+}
+
 /** Preserves answered ended meetings across refreshes for the same actor so tile and Focus Modal agree. */
 export function useMeetingRows(data: MeetingRead | undefined, today: string): MeetingRow[] {
   const [view, setView] = useState<{
@@ -215,10 +223,7 @@ export function DayRibbon({
           <strong>Stakes in play</strong>
           <span className="home-stakes-figure">{wholeDollars.format(stakes.estimatedFee)}</span>
           <span className="sr-only"> in </span>
-          <span className="home-stakes-meta">
-            {stakes.dealCount} {stakes.dealCount === 1 ? "deal" : "deals"},{" "}
-            {stakes.overdueCount ? `${stakes.overdueCount} overdue` : "none overdue"}
-          </span>
+          <span className="home-stakes-meta">{stakesMeta(stakes)}</span>
         </div>
       ) : (
         // Holds the cell's place until the queue answers, so the rail never slides over.
