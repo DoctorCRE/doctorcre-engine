@@ -2660,7 +2660,7 @@ function Inbox({
             )}
             {settled && (
               <div className="home-move-list">
-                <DailyOutreachList outreach={outreach} />
+                <DailyOutreachList outreach={outreach} locked={openingLocked} />
                 {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
                   <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
                     Inquiries awaiting a response ({query.data.inquiry_count})

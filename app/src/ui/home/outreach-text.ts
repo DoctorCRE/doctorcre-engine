@@ -9,8 +9,9 @@ const KEEP_CAPS = new Set(
   ),
 );
 // Outlook appends the partner's signature, so a typed closing and name would sign the email twice.
+// The seeded templates follow the name with a one-line opt-out paragraph, which stays.
 const SIGN_OFF =
-  /\n+[ \t]*(?:Best regards|Kind regards|Warm regards|Best|Regards|Sincerely|Thanks|Thank you),?[ \t]*\n[ \t]*\p{Lu}[\p{L}.'-]*(?:[ \t]+\p{Lu}[\p{L}.'-]*){0,2}\s*$/u;
+  /\n+[ \t]*(?:Best regards|Kind regards|Warm regards|Best|Regards|Sincerely|Thanks|Thank you),?[ \t]*\n[ \t]*\p{Lu}[\p{L}.'-]*(?:[ \t]+\p{Lu}[\p{L}.'-]*){0,2}[ \t]*(\n[ \t]*\n[^\n]+)?\s*$/u;
 const MARKDOWN_STARS = /\*{1,2}([^*\n]+?)\*{1,2}/g;
 
 const shouting = (text: string) => !/\p{Ll}/u.test(text);
@@ -33,6 +34,6 @@ export function outreachPreview({ name, city, touches }: OutreachDraft) {
   return {
     name: displayCase(name),
     city: city && displayCase(city),
-    touch: first ? { subject: calm(first.subject), body: calm(first.body).replace(SIGN_OFF, "") } : null,
+    touch: first ? { subject: calm(first.subject), body: calm(first.body).replace(SIGN_OFF, "$1") } : null,
   };
 }

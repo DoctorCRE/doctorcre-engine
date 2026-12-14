@@ -215,6 +215,92 @@ test("Picking a move after a draft returns the pane to that move", async (t) => 
   await expect(blair).toHaveAttribute("aria-pressed", "false");
 });
 
+test("E on a picked draft leaves the outreach batch alone", async (t) => {
+  const writes: string[] = [];
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    async configure(page) {
+      await page.route(`**${outreachApi}**`, (route) => {
+        const path = new URL(route.request().url()).pathname.slice(outreachApi.length);
+        if (route.request().method() === "GET") return route.fulfill({ json: outreachBatch });
+        writes.push(path);
+        return route.fulfill({ json: { ...outreachBatch, drafts: outreachBatch.drafts.slice(1) } });
+      });
+    },
+  });
+  const outreach = page.getByRole("region", { name: "Today’s outreach" });
+  const avery = outreach.getByRole("button", { name: /Avery Example/ });
+  await avery.click();
+  await expect(avery).toBeFocused();
+  await page.keyboard.press("e");
+  // Skip posts after any approval E might have sent, so its answer proves no approval went first.
+  await page.locator(".home-focus").getByRole("button", { name: "Skip this lead" }).click();
+  await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
+  assert.deepEqual(writes, ["/skip"]);
+});
+
+test("A draft waits while a move's save is in flight", async (t) => {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    async configure(page) {
+      await page.route(`**${outreachApi}`, (route) => route.fulfill({ json: outreachBatch }));
+      await page.route("**/mcp", async (route) => {
+        const request = route.request().postDataJSON();
+        if (request.params.name !== "end-engine-home-step") return route.fallback();
+        // The save never answers, so Home stays mid-save for the whole check.
+        return new Promise<void>(() => {});
+      });
+    },
+  });
+  const queue = page.getByRole("region", { name: "Your Moves" });
+  const avery = queue.getByRole("button", { name: /Avery Example/ });
+  await queue.getByRole("button", { name: overdue.title }).click();
+  await expect(avery).not.toHaveAttribute("aria-disabled");
+  await page.locator(".home-focus").getByRole("button", { name: "Mark done", exact: true }).click();
+  await expect(avery).toHaveAttribute("aria-disabled", "true");
+  await avery.click({ force: true });
+  await expect(avery).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`A late Skip answer updates the drafts without reopening one the partner left at ${width} × ${height}`, async (t) => {
+    let answer = () => {};
+    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+      async configure(page) {
+        await page.route(`**${outreachApi}**`, async (route) => {
+          if (route.request().method() === "GET") return route.fulfill({ json: outreachBatch });
+          await new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+          return route.fulfill({
+            json: { ...outreachBatch, drafts: outreachBatch.drafts.slice(1), preview_fingerprint: "b".repeat(64) },
+          });
+        });
+      },
+    });
+    const queue = page.getByRole("region", { name: "Your Moves" });
+    const outreach = queue.getByRole("region", { name: "Today’s outreach" });
+    await outreach.getByRole("button", { name: /Avery Example/ }).click();
+    const detail = width === 390 ? page.getByRole("dialog") : page.locator(".home-focus");
+    const skip = detail.getByRole("button", { name: "Skip this lead" });
+    await skip.click();
+    await expect(skip).toBeDisabled();
+    if (width === 390) {
+      await detail.getByRole("button", { name: "Close" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    } else {
+      await queue.getByRole("button", { name: new RegExp(step.title) }).click();
+      await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
+    }
+    answer();
+    await expect(outreach.getByRole("heading", { name: "Today’s outreach 1 ready" })).toBeVisible();
+    await expect(outreach.locator("[aria-pressed=true]")).toHaveCount(0);
+    if (width === 390) await expect(page.getByRole("dialog")).toHaveCount(0);
+    else await expect(page.getByRole("heading", { name: step.title, exact: true })).toBeVisible();
+  });
+
 function phoneLayout(page: Page) {
   return page.evaluate(() => {
     const next = document.querySelector(".home-next-meeting");

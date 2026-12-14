@@ -52,6 +52,15 @@ test("the Touch 1 preview drops markdown stars and the typed sign-off Outlook al
   });
 });
 
+test("the seeded Touch 1 footer loses its typed sign-off and keeps the opt-out line", () => {
+  // The footer schema/next.sql appends to every seeded step: closing, partner name, then the opt-out line.
+  const optOut = "If you prefer no further emails, reply and I will close the loop.";
+  const preview = outreachPreview(
+    draft({}, "EXAMPLE BEACH market", `AVERY,\n\nGood to connect with you.\n\nBest regards,\nJoe Example\n\n${optOut}`),
+  );
+  assert.equal(preview.touch?.body, `Avery,\n\nGood to connect with you.\n\n${optOut}`);
+});
+
 test("the preview keeps a mixed-case prospect's words, credentials and a closing that is not a sign-off", () => {
   const preview = outreachPreview(
     draft(

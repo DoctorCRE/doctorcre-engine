@@ -96,12 +96,12 @@ function Desk(props: { client: LeadClient; store: Pick<Storage, "getItem" | "set
   return createElement(
     Fragment,
     null,
-    createElement("div", { className: "queue" }, createElement(DailyOutreachList, { outreach })),
+    createElement("div", { className: "queue" }, createElement(DailyOutreachList, { outreach, locked: false })),
     createElement("div", { className: "pane" }, createElement(DailyOutreachDetail, { outreach, phone: false })),
   );
 }
 
-async function mount(answer: (call: Call) => Reply, readOnly = false) {
+async function mount(answer: (call: Call) => Reply | Promise<Reply>, readOnly = false) {
   const calls: Call[] = [];
   const client = createLeadClient(async (path, init) => {
     const call = {
@@ -110,7 +110,7 @@ async function mount(answer: (call: Call) => Reply, readOnly = false) {
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     };
     calls.push(call);
-    const reply = answer(call);
+    const reply = await answer(call);
     return Response.json(reply.body, { status: reply.status });
   });
   const values = new Map<string, string>();
@@ -253,6 +253,28 @@ test("skipping the open draft opens the next one, and skipping the last leaves t
   await home.click(".pane .home-daily-outreach-skip");
   assert.equal(home.pane(), "");
   assert.equal(home.text(), "");
+  await home.unmount();
+});
+
+test("a Skip that answers after the partner opened another draft leaves that draft open", async () => {
+  let current = batch({ drafts: [draft(1, "Avery Example"), draft(2, "Blair Example"), draft(3, "Casey Example")] });
+  let answer = (_reply: Reply) => {};
+  const home = await mount(({ method }) => {
+    if (method === "GET") return { status: 200, body: current };
+    current = batch({ drafts: current.drafts.slice(1), preview_fingerprint: "c".repeat(64) });
+    return new Promise<Reply>((resolve) => {
+      answer = resolve;
+    });
+  });
+  await home.click(row);
+  await home.click(".pane .home-daily-outreach-skip");
+  const casey = home.all(row)[2];
+  assert.ok(casey);
+  await flush(() => casey.click());
+  assert.match(home.pane(), /Casey Example/);
+  await flush(() => answer({ status: 200, body: current }));
+  assert.match(home.text(), /Today’s outreach 2 ready/);
+  assert.match(home.pane(), /Casey Example/, "the answer does not pull the pane back to the skipped draft's place");
   await home.unmount();
 });
 

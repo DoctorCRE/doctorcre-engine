@@ -69,14 +69,14 @@ export function useDailyOutreach({
   const drafts = ready?.drafts ?? [];
   const picked = drafts.find(({ enrollment_id }) => enrollment_id === pickedId) ?? null;
 
-  // Skip acts on the open draft, so the pane moves to the draft that takes its place.
+  // Skip acts on the open draft, so the pane moves to the draft that takes its place unless the partner moved on.
   const skip = (enrollmentId: string) =>
     void run(async () => {
       const at = drafts.findIndex(({ enrollment_id }) => enrollment_id === enrollmentId);
       const next = await client.skipDailyDraft(enrollmentId);
       cache.setQueryData(OUTREACH_QUERY_KEY, next);
       const left = next.state === "ready" ? next.drafts : [];
-      pick(left[Math.min(at, left.length - 1)]?.enrollment_id ?? null);
+      pick((open) => (open === enrollmentId ? (left[Math.min(at, left.length - 1)]?.enrollment_id ?? null) : open));
     });
   const approve = () =>
     void run(async () => {
@@ -103,7 +103,7 @@ function draftMeta(draft: OutreachDraft, city: string | null) {
 }
 
 /** Today's drafts as queue rows at the top of Your Moves, or the day's confirmation once approved. */
-export function DailyOutreachList({ outreach }: { outreach: DailyOutreach }) {
+export function DailyOutreachList({ outreach, locked }: { outreach: DailyOutreach; locked: boolean }) {
   const { drafts, confirmed, picked, pick } = outreach;
   if (confirmed)
     return (
@@ -131,7 +131,10 @@ export function DailyOutreachList({ outreach }: { outreach: DailyOutreach }) {
               className="v2-row home-move-row"
               type="button"
               aria-pressed={picked?.enrollment_id === draft.enrollment_id}
-              onClick={() => pick(draft.enrollment_id)}
+              aria-disabled={locked || undefined}
+              onClick={() => {
+                if (!locked) pick(draft.enrollment_id);
+              }}
             >
               <span className="v2-row-meta">
                 <span className="v2-tag home-move-tag" data-tone="lead">
@@ -212,7 +215,6 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
           <button
             type="button"
             className="v2-btn v2-btn--primary home-daily-outreach-approve"
-            data-pane-primary=""
             disabled={busy}
             onClick={approve}
           >
