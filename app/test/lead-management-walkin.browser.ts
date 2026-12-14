@@ -4,11 +4,16 @@ import { expect } from "@playwright/test";
 import { chromium } from "./browser-harness.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
 
-for (const width of [320, 390, 1440]) {
-  test(`Calendar opens an accessible office visit route for its day at ${width}px`, async (t) => {
+const viewports = [320, 390, 1440].flatMap((width) => [
+  { width, hasTouch: true },
+  { width, hasTouch: false },
+]);
+
+for (const { width, hasTouch } of viewports) {
+  test(`Calendar opens an office visit route for its day at ${width}px with ${hasTouch ? "touch" : "mouse"}`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: true });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch, reducedMotion: "reduce" });
     const day = "2030-04-23";
     const office = {
       id: "00000000-0000-4000-8000-000000000001",
@@ -57,15 +62,32 @@ for (const width of [320, 390, 1440]) {
         },
       });
     });
-    await page.goto(`http://localhost/calendar?view=list&d=${day}`);
+    await page.clock.setFixedTime(new Date("2030-03-15T17:00:00Z"));
+    await page.goto("http://localhost/calendar?view=list&d=2030-04-22");
+    const filter = page.getByRole("button", { name: "Filter" });
+    const menu = page.getByRole("menu", { name: "Filter" });
+    const calendarLink = menu.getByRole("menuitem", { name: "Plan office visits" });
+    if (width === 320 && hasTouch) {
+      await filter.tap();
+      await menu.getByRole("menuitemradio", { name: "Month" }).tap();
+      await expect(calendarLink).toHaveAttribute("href", "/leads?tab=sops&walk-ins=2030-04-01&mode=live");
+      await menu.getByRole("menuitemradio", { name: "List" }).tap();
+      await page.keyboard.press("Escape");
+    }
     await page.locator(`#calStrip [data-select-day="${day}"]`).click();
-    const calendarLink = page.getByRole("link", { name: "Plan office visits" });
-    await expect(calendarLink).toBeVisible();
+    await filter.click();
+    await expect(calendarLink).toBeInViewport({ ratio: 1 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    await expect(page.locator(".cal-office-visits[style]")).toHaveCount(0);
-    const calendarHeight = await calendarLink.evaluate((node) => node.getBoundingClientRect().height);
-    assert.ok(calendarHeight >= 44, `Calendar action measures ${calendarHeight}px`);
-    await calendarLink.click();
+    await expect(calendarLink).not.toHaveAttribute("style");
+    if (hasTouch) {
+      const { width, height } = await calendarLink.evaluate((node) => node.getBoundingClientRect());
+      assert.ok(width >= 44 && height >= 44, `Calendar action measures ${width}×${height}px`);
+      await calendarLink.tap();
+    } else {
+      await page.keyboard.press("ArrowUp");
+      await expect(calendarLink).toBeFocused();
+      await calendarLink.click();
+    }
     await expect(page.getByLabel("Visit date")).toHaveValue(day);
     await page.getByRole("button", { name: "Find offices" }).click();
     await page.getByLabel("Opens").fill("09:00");
@@ -84,6 +106,7 @@ for (const width of [320, 390, 1440]) {
         })
         .map((element) => element.textContent || element.getAttribute("name")),
     }));
-    assert.deepEqual(layout, { overflow: false, small: [] });
+    assert.equal(layout.overflow, false);
+    if (hasTouch) assert.deepEqual(layout.small, []);
   });
 }

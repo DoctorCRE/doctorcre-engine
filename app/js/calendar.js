@@ -169,10 +169,6 @@ function paintGrid(layout) {
   grid.replaceChildren(fragment(header, weeks));
 }
 
-function planOfficeVisits(day) {
-  return el("a", { "class": "v2-btn v2-btn--secondary cal-office-visits", "href": `/leads?${new URLSearchParams({ tab: "sops", "walk-ins": day, mode: "live" })}` }, "Plan office visits");
-}
-
 function paintAgenda(days) {
   $("calAgenda").replaceChildren(fragment(days.map(({ day }) => el("section", { "class": "cal-agenda-group", "data-day": day },
     el("h2", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? [" · ", el("span", { "class": "cal-today-mark" }, "Today")] : ""),
@@ -185,7 +181,6 @@ function paintAgenda(days) {
         ),
       ),
     ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
-    view.state.view === "list" && day === selectedDay() ? planOfficeVisits(day) : "",
   ))));
 }
 
@@ -353,7 +348,6 @@ function withActions(container, day, { meeting = false, entry = null } = {}) {
   critical.addEventListener("click", () => document.querySelector("[data-quick-add-trigger]")?.click());
   if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, icon("plus"), "New meeting"));
   actions.append(critical);
-  if (!entry && day !== UNDATED && view.state.view !== "list") actions.append(planOfficeVisits(day));
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
   const eyebrow = container.querySelector(".v2-pane-eyebrow");
   if (eyebrow && !entry && day === view.today) {
@@ -467,7 +461,9 @@ function paintBand() {
   const missing = view.result.undated?.length ?? 0;
   $("calUndated").hidden = missing === 0;
   $("calUndated").textContent = `${missing} without a date`;
-  $("calNewMeeting").href = newMeetingHref(selectedDay());
+  const day = selectedDay();
+  $("calNewMeeting").href = newMeetingHref(day);
+  view.filterMenu?.setDay(day);
 }
 
 function paintNotices(phase) {
@@ -634,6 +630,13 @@ function toggleFilter() {
     "class": "v2-menu-item", "type": "button", "role": "menuitemcheckbox", "data-kind": kind.type,
     "aria-checked": String(view.state.kinds.includes(kind.type)),
   }, kind.many)));
+  const officeVisits = el("a", { "class": "v2-menu-item", "role": "menuitem" }, "Plan office visits");
+  function setDay(day) {
+    if (day === UNDATED) return officeVisits.remove();
+    officeVisits.href = `/leads?${new URLSearchParams({ tab: "sops", "walk-ins": day, mode: "live" })}`;
+    if (!officeVisits.parentElement) menu.append(officeVisits);
+  }
+  setDay(selectedDay());
   menu.addEventListener("click", event => {
     const radio = event.target.closest("[data-group]");
     if (radio) {
@@ -649,13 +652,13 @@ function toggleFilter() {
     go({ ...view.state, kinds: KINDS.map(kind => kind.type).filter(type => kinds.includes(type)) }, { push: false });
   });
   menu.addEventListener("keydown", event => {
-    const items = [...menu.querySelectorAll("button")];
+    const items = [...menu.querySelectorAll("button, a")];
     const at = items.indexOf(document.activeElement);
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (step) { event.preventDefault(); items[(at + step + items.length) % items.length].focus(); }
   });
   const opened = popover(filter, menu);
-  view.filterMenu = { close: () => { opened.close(); view.filterMenu = null; } };
+  view.filterMenu = { close: () => { opened.close(); view.filterMenu = null; }, setDay };
   menu.parentElement.addEventListener("toggle", () => { if (!menu.parentElement?.matches(":popover-open")) view.filterMenu = null; });
   menu.querySelector("button").focus();
 }
