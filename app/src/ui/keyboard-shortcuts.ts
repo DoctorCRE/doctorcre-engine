@@ -269,7 +269,11 @@ export function mountKeyboardShortcuts({
       return;
     }
     const modal = root.querySelector("dialog:modal");
-    if (!event.repeat && event.key.toLowerCase() === "e" && activateShortcut(modal ?? root, "[data-pane-primary]")) {
+    if (
+      !event.repeat &&
+      event.key.toLowerCase() === "e" &&
+      activateShortcut(modal ?? root, "[data-pane-primary]:not(.home-focus-host *)")
+    ) {
       event.preventDefault();
       return;
     }

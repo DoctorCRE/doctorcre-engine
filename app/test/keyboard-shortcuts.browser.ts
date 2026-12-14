@@ -828,17 +828,39 @@ test("E and S do nothing on another row while an item is open", async (t) => {
   await homeRows(page).first().waitFor();
   const names = await rowNames(page);
   assert.ok(names.length >= 2, "Home shows at least two cards");
+  const pane = page.getByRole("complementary", { name: names[0] ?? "", exact: true });
+  await pane.waitFor();
   await page.keyboard.press("j");
   await page.keyboard.press("Enter");
-  await page.getByRole("complementary", { name: names[0] ?? "", exact: true }).waitFor();
-  // Opening moves focus to the pane title, so j first returns to the open row and then moves on.
+  await pane
+    .getByRole("heading", { name: names[0] ?? "", exact: true })
+    .and(page.locator(":focus"))
+    .waitFor();
   await page.keyboard.press("j");
-  assert.equal(await focused(page), names[0]);
+  assert.equal(await isFocused(homeRow(page, names[0] ?? "")), true);
   await page.keyboard.press("j");
-  assert.equal(await focused(page), names[1]);
-  assert.equal(await homeRow(page, names[1] ?? "").getAttribute("aria-pressed"), "false");
+  const other = homeRow(page, names[1] ?? "");
+  assert.equal(await isFocused(other), true);
+  assert.equal(await other.getAttribute("aria-pressed"), "false");
+  for (const name of ["Mark done", "Snooze"]) {
+    const button = pane.getByRole("button", { name, exact: true });
+    await button.waitFor();
+    assert.equal(await button.isEnabled(), true);
+  }
+  const paneClicks = await pane.evaluateHandle((node) => {
+    const clicks: string[] = [];
+    node.addEventListener(
+      "click",
+      (event) => {
+        if (event.target instanceof Element) clicks.push(event.target.textContent?.trim() ?? "");
+      },
+      { capture: true },
+    );
+    return clicks;
+  });
   await page.keyboard.press("e");
   await page.keyboard.press("s");
+  assert.deepEqual(await paneClicks.jsonValue(), []);
   await nextPaint(page);
   assert.equal(await page.locator(".toast").filter({ hasText: "Marked done" }).count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0);
