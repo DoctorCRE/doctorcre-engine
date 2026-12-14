@@ -547,6 +547,7 @@ test("Agenda hygiene drops code clauses and empty headings and keeps venues and 
 		["6. Sec. 54-12 Retail parking standards", undefined, true],
 		["4.1. 449.2.2 Hospital occupancy separation", undefined, true],
 		["6.2) Sec. 54-12 Retail parking standards", undefined, true],
+		["4.1.2. Harbor Medical Plaza clinic site plan", undefined, false],
 		["4.1. Harbor Medical Plaza 4-story clinic site plan", undefined, false],
 		["B) § 12-3 Clinic zoning text", undefined, true],
 		["Harbor Regional Hospital expansion", undefined, false],

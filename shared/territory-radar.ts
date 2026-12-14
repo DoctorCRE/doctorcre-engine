@@ -254,9 +254,9 @@ export type RadarEditionSignal = Pick<
 >;
 
 /**
- * Keeps each story's citations of the week's signals that share its corridor and kind (a mixed-use signal
- * fits any kind); rumors support only the Rumor Mill. Null when a week with signals is left without a story,
- * or when every story the edition wrote cited none of them.
+ * Keeps a story only when every signal it cites is in the week and shares its corridor and kind; rumors support
+ * only the Rumor Mill. A story with one unsupported citation is dropped whole, since its prose may rest on it.
+ * Null when a week with signals is left without a story, or when every story the edition wrote was dropped.
  */
 export function groundEdition(
 	edition: RadarEdition,
@@ -275,19 +275,18 @@ export function groundEdition(
 		section: "news" | "rumor",
 	) =>
 		stories.flatMap((story) => {
-			const cited = [...new Set(story.item_ids)];
-			const item_ids = cited.filter((id) => {
+			const item_ids = [...new Set(story.item_ids)];
+			const supported = item_ids.every((id) => {
 				const signal = known.get(id);
 				return (
 					signal?.corridor === story.corridor &&
 					(section === "rumor" || signal.confidence !== "rumor") &&
-					(!story.category ||
-						signal.category === story.category ||
-						signal.category === "mixed_use")
+					(!story.category || signal.category === story.category)
 				);
 			});
-			dropped += cited.length - item_ids.length;
-			return item_ids.length ? [{ ...story, item_ids }] : [];
+			if (supported) return [{ ...story, item_ids }];
+			dropped += item_ids.length;
+			return [];
 		});
 	const grounded = {
 		...edition,

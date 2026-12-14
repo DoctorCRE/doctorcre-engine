@@ -18,7 +18,7 @@ const location =
 	/\b\d{1,6}\s+(?:[\p{L}\d.'’-]+\s+){1,8}?(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|highway|hwy|lane|ln|parkway|pkwy|court|ct|way|circle|cir|place|pl|terrace|ter|trail|trl)\b|\bparcel(?:\s+(?:id|number|no\.?))?\s*[:#]?\s*(\d[\d.-]*\d)\b/iu;
 
 const codeClause = /^\s*(?:§|sec\.?\s*\d+-\d+\b|\d+\.\d+\.\d+|\d{3,}\.\d+)/i;
-const listPrefix = /^\s*(?:\d+|[a-z])[.)]\s+/i;
+const listPrefix = /^\s*(?:\d+(?:\.\d+)*|[a-z])[.)]\s+/i;
 const bareHeading =
 	/^\s*(?:(?:\d+(?:\.\d+)*|[a-z])[.)]?\s+)?(?:agenda|minutes|packet)(?:\s+packet)?\s*:?\s*$/i;
 

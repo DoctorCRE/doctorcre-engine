@@ -59,8 +59,8 @@ const story = (item_ids: string[]) => ({
 
 const answer = {
 	editors_note: "Hospitals and drive-thrus led the week.",
-	lead_story: story([hospital, invented]),
-	briefs: [story([invented])],
+	lead_story: story([hospital]),
+	briefs: [story([hospital, invented])],
 	corridor_dispatches: [
 		{
 			corridor: "pensacola",

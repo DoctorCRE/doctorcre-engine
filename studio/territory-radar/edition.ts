@@ -25,7 +25,7 @@ const brief = [
 	"Write like an insider who knows what is coming before the public does: engaging, concrete and conversational, in short paragraphs.",
 	"For each story explain why it matters for car and foot traffic, visibility, evening crowds and the offices nearby.",
 	"Never invent facts, tenants, dates, sizes or prices. Never claim space is available. Never describe DoctorCRE as a brokerage.",
-	"Cite only ids from the input items in item_ids; every story needs at least one, from its own corridor and category.",
+	"Cite only ids from the input items in item_ids; every story needs at least one, and each must share the story's corridor and category or the story is dropped.",
 	"Rumor items support only rumor_mill stories; call them unconfirmed. Use the input corridor and category values exactly.",
 	`Return one JSON object with editors_note (two or three sentences on the week's momentum), lead_story (or null on a quiet week), briefs (three to ${RADAR_EDITION_BRIEFS}), corridor_dispatches (one short roundup per active corridor) and rumor_mill.`,
 	"A lead story or brief has headline, kicker (corridor and category, such as 'Pensacola · Restaurant'), corridor, category, writeup (three to five sentences), why_it_matters (one or two sentences) and item_ids.",
