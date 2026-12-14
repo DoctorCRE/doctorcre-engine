@@ -5,6 +5,7 @@ import { isCalendarDate } from "../calendar-date.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../request-shape.ts";
+import { dealBuildout } from "./plan-buildout.ts";
 
 // The figures a round and a signed lease version both record, in display order.
 const TERMS = [
@@ -151,9 +152,10 @@ async function readMarketTerms(db: Transaction<DB>, filters: Filters) {
 	return { schema_version: "compare-terms.v1", ...filters, rows };
 }
 
-export const marketTerms = new Hono<DatabaseEnv>().get(
-	"/market-terms",
-	async (c): Promise<Response> => {
+// A deal's build-out lines up its own terms against bids; it shares this router's mount.
+export const marketTerms = new Hono<DatabaseEnv>()
+	.route("/", dealBuildout)
+	.get("/market-terms", async (c): Promise<Response> => {
 		const params = new URL(c.req.url).searchParams;
 		const refused = checkFields(params, FIELDS);
 		if (refused) return refuse(c, refused);
@@ -174,5 +176,4 @@ export const marketTerms = new Hono<DatabaseEnv>().get(
 		return answerNextRead(c, "read-market-terms", (db) =>
 			readMarketTerms(db, filters),
 		);
-	},
-);
+	});
