@@ -17,7 +17,26 @@ insert into how_found values ('referral', 'Referral');
 insert into role (slug, label) values
 	('client', 'Client'), ('lead', 'Lead'), ('vendor', 'Vendor'), ('client_contact', 'Client contact');
 insert into stage (role, slug, label) values ('lead', 'new', 'New');
-insert into phase values ('negotiation', 'Negotiation');
+insert into phase (slug, label)
+	select distinct phase, initcap(replace(phase, '_', ' '))
+	from workflow_baseline() where 'lease' = any(templates);
+insert into deal_kind (slug, label) values ('lease', 'Lease');
+insert into knowledge_item (id, kind) values (pg_temp.fixture_id('workflow', 1), 'workflow');
+insert into workflow (id, deal_kind, selector)
+	values (pg_temp.fixture_id('workflow', 1), 'lease', 'standard');
+insert into knowledge_revision (item_id, title)
+	values (pg_temp.fixture_id('workflow', 1), 'Example lease workflow');
+insert into knowledge_revision_topic (item_id, version, topic)
+	values (pg_temp.fixture_id('workflow', 1), 1, 'deal_workflow');
+insert into knowledge_source (item_id, version, locator)
+	values (pg_temp.fixture_id('workflow', 1), 1, 'Example lease playbook');
+insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common)
+	select pg_temp.fixture_id('workflow', 1), 1, todo_key, phase,
+		row_number() over (partition by phase order by placement), label, true
+	from workflow_baseline() where 'lease' = any(templates);
+select from decide_knowledge_revision(pg_temp.fixture_id('workflow', 1), 1, 'draft', 'proposed');
+select from decide_knowledge_revision(pg_temp.fixture_id('workflow', 1), 1, 'proposed', 'approved',
+	'2026-01-01', '2026-01-01');
 insert into party (id, kind, name, how_found)
 	select pg_temp.fixture_id('party', n), case when n <= 100 or n > 200 then 'company' else 'person' end,
 		'Example party ' || n, 'referral' from generate_series(1, 260) n;
@@ -34,8 +53,8 @@ insert into party_email (id, party_id, address, label)
 insert into client (party_id, owner_user_id)
 	select pg_temp.fixture_id('party', n), pg_temp.fixture_id('partner', 1 + n % 2)
 	from generate_series(1, 100) n;
-insert into deal (id, name, owner_user_id, created_at)
-	select pg_temp.fixture_id('deal', n), 'Example deal ' || n,
+insert into deal (id, name, kind, owner_user_id, created_at)
+	select pg_temp.fixture_id('deal', n), 'Example deal ' || n, 'lease',
 		pg_temp.fixture_id('partner', 1 + n % 2), '2026-01-01'::date + n
 	from generate_series(1, 100) n;
 insert into deal_party (deal_id, party_id, role, created_at)
