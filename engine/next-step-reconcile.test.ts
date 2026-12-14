@@ -260,15 +260,26 @@ test("an email-completed deal step records one change, shows on Home and can be 
 	assert.equal((await step(once))?.status, "open");
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  update next_step set resolution = 'cancelled', resolution_reason = 'Replaced', resolved_at = now() where id = '${once}';
- insert into next_step (id, what, owner_party_id, deal_id, due_on, created_at, repeat_cadence) values
-  ('${repeating}', 'Check in on the example tour', '${ALEX}', '${deal}', '2026-12-03', now() - interval '1 day', 'every_week');
+ insert into next_step (id, what, owner_party_id, deal_id, due_on, created_at, repeat_cadence, purpose) values
+  ('${repeating}', 'Check in on the example tour', '${ALEX}', '${deal}', '2026-12-03', now() - interval '1 day', 'every_week', 'follow_up');
  commit;`);
-	const [undoneRepeat, receipt] = await undo(
-		repeating,
-		await settle(repeating),
-	);
+	const settled = await settle(repeating);
+	const successor = async () =>
+		(
+			await db.query(
+				"select purpose, status from next_step where repeat_predecessor_id = $1",
+				[repeating],
+			)
+		).rows;
+	assert.deepEqual(await successor(), [
+		{ purpose: "follow_up", status: "open" },
+	]);
+	const [undoneRepeat, receipt] = await undo(repeating, settled);
 	assert.equal(undoneRepeat, 200, JSON.stringify(receipt));
 	assert.equal((await step(repeating))?.status, "open");
+	assert.deepEqual(await successor(), [
+		{ purpose: "follow_up", status: "expired" },
+	]);
 });
 
 test("a completion from an email refuses a cancellation reason", async () => {

@@ -1,13 +1,15 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import type {
-	HomeCardGroup,
-	HomeDashboard,
-	HomeDashboardCard,
-	HomeDealStakes,
-	HomeInbox,
-	HomeQuietFollowUp,
-	HomeWarmReply,
+import type { StepPurpose } from "../shared/deals.ts";
+import {
+	type HomeCardGroup,
+	type HomeDashboard,
+	type HomeDashboardCard,
+	type HomeDealStakes,
+	type HomeInbox,
+	type HomeQuietFollowUp,
+	type HomeWarmReply,
+	homeStepDirection,
 } from "../shared/home.ts";
 import {
 	answerNextRead,
@@ -94,6 +96,7 @@ interface Step extends HomeStep, HomeStepTarget {
 	waiting_reason: string | null;
 	step_version: string;
 	repeat_cadence: string | null;
+	purpose: StepPurpose | null;
 	step_items: StepItem[];
 	undo_completion: boolean;
 	mark_version: string | null;
@@ -167,7 +170,7 @@ function stepSelect(
 			), false) as vendor_warm,`
 					: sql``
 			}
-			s.due_on, s.repeat_cadence, items.step_items, s.created_at,
+			s.due_on, s.repeat_cadence, s.purpose, items.step_items, s.created_at,
 			case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
 				and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
 				then initcap(setter_user.slug) else setter.name end as set_by,
@@ -250,6 +253,7 @@ function copyKeys(step: Step, reviewed: boolean) {
 		step.what,
 		step.due_on,
 		step.repeat_cadence,
+		step.purpose,
 		step.snoozed_until,
 		step.hold_until,
 		step.waiting_reason,
@@ -371,6 +375,7 @@ function stepCard(
 		hold_until,
 		due_on: step.due_on,
 		...(step.repeat_cadence && { repeat_cadence: step.repeat_cadence }),
+		...homeStepDirection(step.purpose),
 		...stepItemFields(step.step_items),
 		snoozed_until,
 		disposition,

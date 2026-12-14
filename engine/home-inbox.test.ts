@@ -662,6 +662,69 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 	});
 });
 
+test("same words and date with different purposes stay two cards while true copies share one", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-11-18T18:00Z"),
+	});
+	const viewer = randomUUID();
+	const [owed, chase, copy] = Array.from({ length: 3 }, randomUUID);
+	await db
+		.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${viewer}', 'person', 'Purpose Viewer');
+		insert into app_user (id, slug) values ('${viewer}', 'purpose-viewer');
+		insert into next_step (id, property_id, owner_party_id, what, due_on, purpose, created_at) values
+			('${owed}', '${building}', '${viewer}', 'Send the example plan', '2026-11-17', 'fulfill', '2026-11-01T12:00Z'),
+			('${chase}', '${building}', '${viewer}', 'Send the example plan', '2026-11-17', 'follow_up', '2026-11-01T13:00Z'),
+			('${copy}', '${building}', '${viewer}', 'Send the example plan', '2026-11-17', 'follow_up', '2026-11-01T14:00Z');
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const response = await request(
+		{ user: "purpose-viewer" },
+		`${path}?view=dashboard`,
+		{ method: "GET" },
+		reader,
+	);
+	assert.equal(response.status, 200);
+	const result: unknown = await response.json();
+	assert.ok(isArguments(result));
+	const cards = Object.values(result)
+		.filter(isArguments)
+		.flatMap((group) => (Array.isArray(group.items) ? group.items : []))
+		.filter(isArguments)
+		.filter((card) => [owed, chase, copy].includes(String(card.action_id)));
+	assert.deepEqual(
+		cards.map(({ action_id, purpose, draft_intent, merged_source_ids }) => ({
+			action_id,
+			purpose,
+			draft_intent,
+			merged_source_ids,
+		})),
+		[
+			{
+				action_id: owed,
+				purpose: "fulfill",
+				draft_intent: undefined,
+				merged_source_ids: [owed],
+			},
+			{
+				action_id: copy,
+				purpose: "follow_up",
+				draft_intent: "chase",
+				merged_source_ids: [copy, chase],
+			},
+		].sort(
+			(a, b) =>
+				cards.findIndex((c) => c.action_id === a.action_id) -
+				cards.findIndex((c) => c.action_id === b.action_id),
+		),
+	);
+});
+
 test("copies share a card only in one Home state and on one record whatever their origin", async (t) => {
 	t.mock.timers.enable({
 		apis: ["Date"],

@@ -1,3 +1,4 @@
+import { STEP_PURPOSES, type StepPurpose } from "./deals.ts";
 import type { QuietContactKind } from "./leads.ts";
 
 type HomeInboxCapabilities = {
@@ -62,6 +63,34 @@ export type HomeTaskCategory =
 	| "Buildings"
 	| "Marketing"
 	| "Knowledge";
+
+/** Who owes a typed step's action; a chase is the partner's follow-up on another person's promise or request. */
+export type HomeStepDirection =
+	| { purpose: Exclude<StepPurpose, "follow_up"> }
+	| { purpose: "follow_up"; draft_intent: "chase" };
+
+export const homeStepDirection = (
+	purpose: StepPurpose | null,
+): HomeStepDirection | null =>
+	purpose === null
+		? null
+		: purpose === "follow_up"
+			? { purpose, draft_intent: "chase" }
+			: { purpose };
+
+/** Reads only a recognized purpose with its matching draft intent. */
+export function readHomeStepDirection(card: {
+	purpose?: unknown;
+	draft_intent?: unknown;
+}) {
+	const purpose = STEP_PURPOSES.find((known) => known === card.purpose);
+	const direction = homeStepDirection(purpose ?? null);
+	const intent =
+		direction && "draft_intent" in direction
+			? direction.draft_intent
+			: undefined;
+	return direction && card.draft_intent === intent ? direction : null;
+}
 
 export type HomeContact = {
 	name: string;
