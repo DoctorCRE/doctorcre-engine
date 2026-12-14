@@ -165,6 +165,11 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     target.replaceChildren(...children);
     if (key) focusVisible([...target.querySelectorAll('[data-invoice-key]')].find(node => node.dataset.invoiceKey === key));
   };
+  // Cents read quieter than dollars; the text stays the one formatted amount.
+  const money = amount => {
+    const decimal = amount.lastIndexOf('.');
+    return decimal < 0 ? [amount] : [amount.slice(0, decimal), element('span', { class: 'row-cents' }, amount.slice(decimal))];
+  };
   function invoiceTag(row) {
     const tone = row.overdue ? 'danger' : { paid: 'ok', unpaid: 'info', awaiting: 'hold' }[row.status];
     return tag(statusLabel(row), tone);
@@ -182,21 +187,22 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   function renderSummary(owned) {
     const totals = invoiceSummary(owned);
     const knownTotal = totals.unpaid === 0 || totals.unpaid > totals.unknown;
-    $('invoiceOwed').textContent = knownTotal ? invoiceMoney(totals.owed) : '—';
+    $('invoiceOwed').replaceChildren(...money(knownTotal ? invoiceMoney(totals.owed) : '—'));
     const overdue = owned.filter(row => row.overdue).length;
     $('invoiceUnpaid').replaceChildren(`${totals.unpaid} unpaid`,
       ...(overdue ? [' · ', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`)] : []),
       missingAmounts(totals.unknown));
     const largest = Math.max(0, ...totals.buckets.map(bucket => bucket.amount));
     paint($('invoiceAging'), ...totals.buckets.map(({ label, index, count, unknown, amount }) => {
-      const money = count === 0 || count > unknown ? invoiceMoney(amount) : '—';
+      const owed = count === 0 || count > unknown ? invoiceMoney(amount) : '—';
       const segment = element('button', {
         type: 'button', class: 'invoice-age v2-btn v2-btn--secondary', 'data-age': index,
         'data-invoice-key': `age:${index}`, 'aria-pressed': age === index,
-        'aria-label': `${label}, ${money}, ${count} ${count === 1 ? 'invoice' : 'invoices'}${missingAmounts(unknown)}`,
+        'aria-label': `${label}, ${owed}, ${count} ${count === 1 ? 'invoice' : 'invoices'}${missingAmounts(unknown)}`,
       }, element('span', { class: 'invoice-age-bar', 'aria-hidden': 'true' }),
       element('span', { class: 'invoice-age-label' }, label),
-      element('strong', {}, money));
+      element('span', { class: 'invoice-age-count', 'aria-hidden': 'true' }, count),
+      element('strong', {}, ...money(owed)));
       const share = largest ? Math.max(0, amount) * 100 / largest : 0;
       segment.style.setProperty('--bucket-color', `var(--age-${index})`);
       segment.style.setProperty('--bucket-share', `${share}%`);
@@ -207,10 +213,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const invoiceDay = invoiceDate(row.invoiceDay);
     const shortDay = invoiceDay.replace(/,\s*\d{4}$/, '');
     const amount = invoiceMoney(row.amount);
-    const decimal = amount.lastIndexOf('.');
-    const money = row.amount === null
+    const commission = row.amount === null
       ? element('span', { class: 'row-money', 'data-empty': 'true' }, amount)
-      : element('span', { class: 'row-money' }, amount.slice(0, decimal), element('span', { class: 'row-cents' }, amount.slice(decimal)));
+      : element('span', { class: 'row-money' }, ...money(amount));
     const ageLabel = ageText(row);
     const partner = ownerLabel(row.owner);
     return element('button', {
@@ -225,7 +230,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       ...(row.age === null ? [] : [element('span', { class: 'invoice-sub-age' }, ` · ${ageLabel}`)])),
     element('span', { class: 'row-date' }, invoiceDay),
     element('span', { class: 'invoice-state' }, invoiceTag(row)),
-    element('span', { class: 'row-age' }, ageLabel), money);
+    element('span', { class: 'row-age' }, ageLabel), commission);
   }
   function renderFilters() {
     const chip = (label, key, remove) => {
@@ -307,7 +312,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const row = selectedRow();
     if (!row) { closeDetail(); return; }
     const amount = invoiceMoney(row.amount);
-    detail.querySelector('.v2-pane-title').textContent = amount;
+    detail.querySelector('.v2-pane-title').replaceChildren(...money(amount));
     detail.setAttribute('aria-label', row.name);
     detail.querySelector('.v2-pane-eyebrow').textContent = row.name;
     const open = detail.querySelector('#invoiceOpenDeal');
@@ -451,6 +456,13 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     // The wide ledger previews a row on arrival. Only an intentional selection scopes Ask Doc.
     pickedInvoice = focus;
     if (selected !== key) {
+      // A docked pane eases its new invoice in; the phone sheet keeps its own rise.
+      const body = detail?.matches('.v2-pane:not(.v2-sheet)') && detail.querySelector('.v2-pane-body');
+      if (body) {
+        delete body.dataset.entering;
+        void body.offsetWidth;
+        body.dataset.entering = '';
+      }
       docQuestion.value = '';
       const previousDeal = selectedRow()?.deal_id;
       selected = lastSelected = key;
