@@ -13,7 +13,6 @@ import type {
   RadarItem,
   RadarLiveMatches,
   RadarPartnerState,
-  RadarSnapshot,
 } from "../../../../shared/territory-radar-wire.ts";
 import type { mountTerritoryRadar as Mount } from "../territory-radar.tsx";
 import type { RadarSnapshotView } from "./model.ts";
