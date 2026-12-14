@@ -156,6 +156,9 @@
   /* Opaque, so the unfilled track stays visible on hovered and pressed cards in both themes. */
   background-color: color-mix(in srgb, var(--fg-1) 12%, var(--bg-raised));
 }
+.invoice-age.v2-btn:is(:active, [data-preview-state="active"]) .invoice-age-bar {
+  background-color: color-mix(in srgb, var(--fg-1) 22%, var(--bg-raised));
+}
 .invoice-age-bar::before {
   content: "";
   position: absolute;
@@ -219,7 +222,7 @@
   clip-path: none;
 }
 #invoiceOrder {
-  margin: var(--space-1) var(--space-5);
+  margin: var(--space-3) var(--space-3) var(--space-4);
   color: var(--fg-3);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
@@ -365,6 +368,7 @@
   inline-size: 1px;
   background-color: var(--line-2);
 }
+:root[data-theme="dark"] #invoiceTimeline::before { background-color: color-mix(in srgb, var(--fg-3) 42%, transparent); }
 #invoiceTimeline dt { display: flex; align-items: center; gap: var(--space-2); }
 #invoiceTimeline dt[data-step="done"] { color: var(--fg-1); }
 #invoiceTimeline dt[data-step="pending"] { color: var(--fg-3); }
@@ -492,7 +496,7 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   #invoicePhoneTabs .invoice-tabs > .v2-tab { flex: 1 1 auto; }
   .invoice-workspace { block-size: auto; }
   .invoice-ledger { display: block; }
-  #invoiceOrder { margin: var(--space-2) var(--space-4) var(--space-5); }
+  #invoiceOrder { margin: var(--space-4) var(--space-3) var(--space-5); }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }
   .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
   .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); padding: var(--space-2) var(--space-4); }
