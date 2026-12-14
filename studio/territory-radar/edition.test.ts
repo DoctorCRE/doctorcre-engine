@@ -10,6 +10,7 @@ import { runEdition } from "./runtime.ts";
 const hospital = "00000000-0000-4000-8000-00000000a001";
 const drive = "00000000-0000-4000-8000-00000000a002";
 const bowling = "00000000-0000-4000-8000-00000000a003";
+const commons = "00000000-0000-4000-8000-00000000a004";
 const invented = "00000000-0000-4000-8000-00000000dead";
 const now = new Date("2027-01-04T02:50:00Z");
 
@@ -143,6 +144,11 @@ test("a misattributed or story-less answer on a week with signals leaves the pla
 				confidence: "rumor",
 				stage: "rumored",
 			}),
+			item(commons, {
+				title: "Example Commons shops and apartments filed",
+				category: "mixed_use",
+				stage: "filed",
+			}),
 		],
 	};
 	const noteOnly = {
@@ -152,9 +158,17 @@ test("a misattributed or story-less answer on a week with signals leaves the pla
 		corridor_dispatches: [],
 		rumor_mill: [],
 	};
+	const lanesApproved = {
+		corridor: "pensacola",
+		headline: "Coffee and lanes",
+		writeup: "Coffee is coming, and Bayside Bowling & Lanes won approval.",
+		item_ids: [drive, bowling],
+	};
 	for (const answered of [
 		{ ...noteOnly, lead_story: story([bowling]) },
 		{ ...noteOnly, briefs: [story([drive])] },
+		{ ...noteOnly, lead_story: story([commons]) },
+		{ ...noteOnly, corridor_dispatches: [lanesApproved] },
 		noteOnly,
 	])
 		assert.deepEqual(
@@ -165,6 +179,20 @@ test("a misattributed or story-less answer on a week with signals leaves the pla
 			}),
 			{ reason: "ungrounded" },
 		);
+	const mixed = await composeEdition({
+		input: withRumor,
+		now,
+		editor: async () => ({
+			...noteOnly,
+			lead_story: story([hospital]),
+			briefs: [story([commons])],
+			corridor_dispatches: [lanesApproved],
+		}),
+	});
+	assert.ok("edition" in mixed);
+	assert.deepEqual(mixed.edition.lead_story?.item_ids, [hospital]);
+	assert.deepEqual(mixed.edition.briefs, []);
+	assert.deepEqual(mixed.edition.corridor_dispatches, []);
 	const quiet = await composeEdition({
 		input: { ...input, items: [] },
 		now,

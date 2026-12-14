@@ -285,6 +285,61 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	assert.deepEqual(sentValidators.get(source.id), { etag: '"after"' });
 });
 
+test("the weekly collector drops nested-numbered code clauses linked from an index page", async () => {
+	const { runWeekly } = await import("./runtime.ts");
+	const index = {
+		...source,
+		id: "example-index",
+		url: "https://records.example.test/meetings/",
+		adapter: "html-index",
+		params: { link_pattern: "/items/" },
+		corridors: ["eastern-shore"],
+	} satisfies RadarSource;
+	const project = "4.1. Harbor Medical Plaza 4-story clinic site plan";
+	const page = [
+		"4.1. 449.2.2 Hospital occupancy separation",
+		"6.2) Sec. 54-12 Retail parking standards",
+		project,
+	]
+		.map((title, at) => `<a href="/items/${at}">${title}</a>`)
+		.join("");
+	const bodies: string[] = [];
+	const fetcher: typeof fetch = async (input, init) => {
+		const request = new Request(input, init);
+		if (request.url === index.url) return new Response(page);
+		switch (new URL(request.url).pathname) {
+			case "/jobs/territory-radar/sources":
+				return Response.json({
+					schema_version: "territory-radar-sources.v1",
+					sources: [index],
+					markets,
+				} satisfies RadarSources);
+			case "/jobs/territory-radar/recent":
+				return Response.json({
+					schema_version: "territory-radar-recent.v1",
+					items: [],
+				});
+			case "/jobs/territory-radar/ingest":
+				bodies.push(await request.text());
+				return Response.json(emptyReceipt);
+			default:
+				assert.fail(request.url);
+		}
+	};
+	await runWeekly({
+		env: config,
+		fetcher,
+		lookup: publicLookup,
+		now: () => instant,
+		validators: new Map(),
+	});
+	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+	assert.deepEqual(
+		batch.items.map(({ title }) => title),
+		[project],
+	);
+});
+
 test("retries a network failure exactly three times with the original body and run key", async () => {
 	const { runWeekly } = await import("./runtime.ts");
 	const bodies: string[] = [];
