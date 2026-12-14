@@ -208,7 +208,7 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
                     </div>
                   ))}
                 </dl>
-              ) : (
+              ) : item.disputed?.length ? null : (
                 <p>The current record matches this report.</p>
               )}
               {canSave && (

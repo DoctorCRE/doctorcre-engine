@@ -710,6 +710,24 @@ test("file terms are grounded on the email's attachment, an exact page and an ex
 			"quote_not_on_page",
 		],
 		[
+			{
+				status: "open",
+				attachment_terms: [fileTerm(document, "rent_per_sf_yr", 24, "$24.")],
+			},
+			422,
+			"quote_not_on_page",
+		],
+		[
+			{
+				status: "open",
+				attachment_terms: [
+					fileTerm(document, "rent_per_sf_yr", 0.5, ".50 per SF"),
+				],
+			},
+			422,
+			"quote_not_on_page",
+		],
+		[
 			{ status: "open", attachment_terms: [{ ...term, page: 1 }] },
 			422,
 			"quote_not_on_page",
@@ -952,4 +970,46 @@ test("a pending file report costs the review no more reads than an email report"
 	assert.equal(held.status, "pending");
 	assert.equal((await f.pending()).length, 3);
 	assert.equal((await reads()) - two, two - one);
+});
+
+test("while a term is disputed, the review compares the file's other terms with the filed round", async (t) => {
+	const f = await fixture(t);
+	const document = await attachFile(f);
+	await f.postOffer({ status: "open", term_months: 48, rent_per_sf_yr: 20 });
+	const [, held] = await f.postOffer({
+		status: "open",
+		term_months: 60,
+		attachment_terms: [
+			fileTerm(document, "term_months", 72, "(72) months"),
+			fileTerm(document, "rent_per_sf_yr", 24.5, "$24.50 per SF"),
+		],
+	});
+	assert.equal(held.status, "pending");
+	const [change] = await f.pending();
+	assert.ok(change);
+	assert.partialDeepStrictEqual(change, { disputed: ["term_months"] });
+	const rent = change.differences.find(
+		({ label }) => label === "Rent ($/sf/year)",
+	);
+	assert.ok(rent);
+	assert.deepEqual(rent, {
+		label: "Rent ($/sf/year)",
+		before: "20",
+		after: "24.5",
+	});
+	const [status, body] = await f.save(
+		{ user: "example" },
+		`deals/${f.deal}/mail-changes/${change.id}/decision`,
+		{
+			action: "round",
+			version: change.version,
+			idempotency_key: randomUUID(),
+			use: { term_months: "file" },
+		},
+	);
+	assert.equal(status, 200, JSON.stringify(body));
+	const { rows } = await f.db.query(
+		"select term_months, rent_per_sf_yr::float as rent from offer where round = 2",
+	);
+	assert.deepEqual(rows, [{ term_months: 72, rent: Number(rent.after) }]);
 });

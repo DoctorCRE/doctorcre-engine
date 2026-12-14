@@ -645,13 +645,21 @@ function reviewOf(
 ) {
 	if (!("property_id" in report) || !report.attachment_terms)
 		return comparison(terms(report), targets, addresses);
-	const { actions, differences, version } = comparison(
+	const { actions, version } = comparison(
 		terms(settle(report) ?? report),
 		targets,
 		addresses,
 	);
 	const read = readings(report);
 	const disputed = disputedFields(read);
+	// Undisputed file values count while a disputed term waits for its source.
+	const pending: TermChoices = {};
+	for (const field of disputed) pending[field] = "email";
+	const { differences } = comparison(
+		terms(settle(report, pending) ?? report),
+		targets,
+		addresses,
+	);
 	const unsettled = new Set(disputed.map((field) => FILE_TERM_LABELS[field]));
 	return {
 		version,

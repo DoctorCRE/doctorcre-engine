@@ -53,7 +53,12 @@ const change = {
 };
 
 // The same report forwarded in a second email has the same version.
-const forwarded = { ...change, id: "00000000-0000-4000-8000-000000000322", title: "Offer · forwarded copy" };
+const forwarded = {
+  ...change,
+  id: "00000000-0000-4000-8000-000000000322",
+  title: "Offer · forwarded copy",
+  differences: [],
+};
 
 test("email and attached file terms stay side by side until the partner chooses a source", async (t) => {
   const artifact = temporaryDirectory("doctorcre-mail-changes-", t);
@@ -156,6 +161,8 @@ test("email and attached file terms stay side by side until the partner chooses 
         await expect(record).toBeEnabled();
         await expect(second.getByRole("button", { name: "Use file · 72" })).toHaveAttribute("aria-pressed", "false");
         await expect(second.getByRole("button", { name: "Record new round" })).toBeDisabled();
+        // Neither source of a disputed term matches the record, even with no other change.
+        await expect(second).not.toContainText("The current record matches this report.");
         await record.click();
         await expect(dialog).not.toBeVisible();
         const posts = await page.evaluate(() => Reflect.get(window, "mailTest").posts);

@@ -54,9 +54,12 @@ export function fitsOfferColumn(field: FileTermField, value: number) {
 }
 
 const plain = (text: string) => text.replace(/\s+/g, " ").trim();
-// A digit, or a separator before a digit, continues a number past the quote's edge.
-const continuesBefore = /(?:\d|\d[.,])$/;
-const continuesAfter = /^(?:\d|[.,]\d)/;
+// Digits and separators on both sides of an edge belong to one number, such as 24.|50 or 1,|000.
+function splitsNumber(left: string, right: string) {
+	const tail = left.match(/[\d.,]*$/)?.[0] ?? "";
+	const head = right.match(/^[\d.,]*/)?.[0] ?? "";
+	return /\d/.test(tail) && /\d/.test(head);
+}
 
 /** Whether a page states the quote whole, never as part of a longer number. */
 export function pageStatesQuote(page: string, quote: string) {
@@ -70,10 +73,7 @@ export function pageStatesQuote(page: string, quote: string) {
 	) {
 		const before = text.slice(0, at);
 		const after = text.slice(at + words.length);
-		if (
-			!(/^\d/.test(words) && continuesBefore.test(before)) &&
-			!(/\d$/.test(words) && continuesAfter.test(after))
-		)
+		if (!splitsNumber(before, words) && !splitsNumber(words, after))
 			return true;
 	}
 	return false;
