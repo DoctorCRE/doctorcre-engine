@@ -62,8 +62,7 @@ async function openDeals(t: TestContext) {
             return Response.json({ actor: { slug: data.actor }, csrf_token: data.csrf });
           if (pathname === "/api/engine/deals") {
             counts.board++;
-            await gates.board?.promise;
-            return Response.json({
+            const board = {
               schema_version: "local-deals-board.v2",
               actor: data.actor,
               deals: [deal()],
@@ -71,7 +70,9 @@ async function openDeals(t: TestContext) {
               lost_deals: [],
               accounts: [],
               next_deal_saves: data.nextDealSaves,
-            });
+            };
+            await gates.board?.promise;
+            return Response.json(board);
           }
           if (request.method === "POST" && pathname === `/api/engine/deals/${dealId}/plan-dates`) {
             await gates.write?.promise;
@@ -356,6 +357,42 @@ test("a Plan date save retires the saved board without a live notice", async (t)
   await expect(moveIn.getByRole("button", { name: "Save date", exact: true })).toHaveCount(0);
   assert.equal(deals.counts.board, board, "no board read follows without a live notice");
   assert.equal(await savedBoards(deals.page), 0, "the board saved before the Plan change stays retired");
+});
+
+test("a board read opened before a Plan date save is not kept when it lands after the save", async (t) => {
+  const deals = await openDeals(t);
+  deals.data.nextDealSaves = true;
+  await deals.visit(`&deal=${dealId}&tab=plan`);
+  const plan = deals.page.getByRole("tabpanel", { name: "Plan" });
+  await plan.locator(".timeline-label").getByRole("button", { name: "Move-in", exact: true }).click();
+  const moveIn = plan.getByRole("region", { name: "Move-in" });
+  await moveIn.getByRole("button", { name: "Set your own date", exact: true }).click();
+  await moveIn.getByLabel("New date", { exact: true }).fill("2027-06-15");
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  const release = deals.hold("board");
+  const board = deals.counts.board;
+  const beforeSave = "Example Dental Relocation Before Save";
+  deals.data.name = beforeSave;
+  await deals.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board);
+  deals.data.name = joeDeal;
+  await moveIn.getByRole("button", { name: "Save date", exact: true }).click();
+  await expect(moveIn.getByRole("button", { name: "Save date", exact: true })).toHaveCount(0);
+  assert.equal(await savedBoards(deals.page), 0, "the board saved before the Plan change is retired");
+  release();
+  await deals.page.locator(".kanban-card .card-open", { hasText: beforeSave }).waitFor({ state: "attached" });
+  assert.equal(await savedBoards(deals.page), 0, "a read that began before the save does not bring the old board back");
+  await deals.leave();
+  deals.painted.clear();
+  const releaseRevisit = deals.hold("board");
+  await deals.visit();
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board + 1);
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.deepEqual([...deals.painted], [], "the pre-save board does not paint on return");
+  releaseRevisit();
+  await card(deals.page, joeDeal).waitFor();
 });
 
 test("a deal move retires the saved board while the write is open", async (t) => {

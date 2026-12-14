@@ -43,7 +43,7 @@ async function open(t,{holdPipelineBoot=false,width=1440,height=960,hasTouch=fal
     if(url.pathname.startsWith('/api/')||url.pathname==='/app-release') return route.fulfill({contentType:'application/json',body:'{}'});
     if(holdPipelineBoot && url.pathname==='/js/pipeline.js'){
       const source=await readFile(new URL('js/pipeline.js',root),'utf8');
-      const assignment='  state.client = resolved.mode';
+      const assignment='  state.client = live ?';
       assert.equal(source.split(assignment).length,2,'held boot targets exactly one pipeline client acquisition');
       return route.fulfill({contentType:'text/javascript',body:source.replace(assignment,'  globalThis.__pipelineBootHeld = true; await globalThis.__pipelineBoot;\n'+assignment)});
     }

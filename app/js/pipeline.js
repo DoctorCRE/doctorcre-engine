@@ -1451,6 +1451,7 @@ function syncProspects(enabled) {
   void import('./ui-deal-prospects.generated.js').then(({ mountProspects }) => {
     if (!host.isConnected) return;
     prospects = mountProspects(host, prospectClient(state.client), count => {
+      if (!host.isConnected) return;
       state.prospectCount = count;
       updateProspectsCount();
       renderBoardMessage();
@@ -1460,7 +1461,7 @@ function syncProspects(enabled) {
       backToReview: incomingScope.has('prospect') && dealsPageOrigin('review') ? () => returnToDealsPage(dealsPageOrigin('review')) : null,
     });
     renderBoard();
-  });
+  }, error => reportDealFailure('load prospects', error));
 }
 
 async function loadBoard() {
@@ -5390,12 +5391,18 @@ function mountDock() {
 
 
 const boardSnapshotStore = () => privateSession()?.textDraft('deals-board', 'team');
-function forgetBoardSnapshot() { boardSnapshotStore()?.write(''); }
-// A board read while a write is open may predate it, so it is not kept; the read after the write is.
+// Retiring the saved board also outdates every board read still open.
+let snapshotEpoch = 0;
+const outdatedRead = Symbol('outdatedRead');
+function forgetBoardSnapshot() {
+  snapshotEpoch++;
+  boardSnapshotStore()?.write('');
+}
+// A board read that began before a write or notice may predate it, so it is not kept; the read after it is.
 function keepBoardSnapshot(board) {
   const store = boardSnapshotStore();
   if (!store) return;
-  if (boardWrites) store.write('');
+  if (boardWrites || board[outdatedRead]) store.write('');
   else saveBoardSnapshot(store, board);
 }
 // A return visit paints the partner's last board once the session is verified; the fresh read then replaces it.
@@ -5403,7 +5410,7 @@ async function paintBoardSnapshot() {
   const session = privateSession();
   const { actor } = await session.verify();
   const board = readBoardSnapshot(session.textDraft('deals-board', 'team'), actor.slug);
-  if (board && !state.boardRead) applyBoardSnapshot(board, { ticket: { reason: 'snapshot' } });
+  if (board && !state.boardRead && !['closed','lost'].includes(state.view)) applyBoardSnapshot(board, { ticket: { reason: 'snapshot' } });
 }
 
 let itemSheet;
@@ -5448,12 +5455,13 @@ async function boot() {
   $('deploymentBadge').title = identity.detail;
   state.selfActor = state.client.selfActor || null;
   state.boardSync = createBoardSync({
-    readBoard: () => {
-      const read = firstBoard;
+    readBoard: async () => {
+      const preloaded = firstBoard;
       firstBoard = null;
-      if (read) return read;
-      forgetBoardSnapshot();
-      return state.client.getBoard({ workspace: 'team' });
+      if (!preloaded) forgetBoardSnapshot();
+      const epoch = snapshotEpoch;
+      const board = await (preloaded ?? state.client.getBoard({ workspace: 'team' }));
+      return epoch === snapshotEpoch ? board : { ...board, [outdatedRead]: true };
     },
     readChanges: (cursor) => state.client.getChanges(cursor),
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client.changeFeedEnabled !== false,
