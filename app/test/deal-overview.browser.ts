@@ -1407,13 +1407,27 @@ test("Deal Overview opens every Doc request beside the deal and waits for Enter"
 
 test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", async (t) => {
   const { page, turns } = await openDealWithDocSkills(t, docSkillFixtures);
+  const linkStatus = Promise.withResolvers<void>();
+  await page.route("**/api/engine/doc/link", async (route) => {
+    await linkStatus.promise;
+    await route.fulfill({ json: { status: "ready" } });
+  });
   const [skill, prompt] = ["client_website", "Draft a client portal update for this deal."];
-  await page
-    .getByRole("region", { name: "Quick actions" })
-    .getByRole("button", { name: "Update portal", exact: true })
-    .click({ timeout: 5000 });
-  const question = page.locator("#docCompanion").getByLabel("Question for Doc");
-  await expect(question).toHaveValue(prompt);
+  const panel = page.locator("#docCompanion");
+  const question = panel.getByLabel("Question for Doc");
+  const send = panel.getByRole("button", { name: "Send", exact: true });
+  try {
+    await page
+      .getByRole("region", { name: "Quick actions" })
+      .getByRole("button", { name: "Update portal", exact: true })
+      .click({ timeout: 5000 });
+    await expect(question).toHaveValue(prompt);
+    await expect(question).toBeFocused();
+    await expect(send).toBeDisabled();
+  } finally {
+    linkStatus.resolve();
+  }
+  await expect(send).toBeEnabled();
   await question.press("Enter");
   await expect.poll(() => turns.length).toBe(1);
   assert.partialDeepStrictEqual(turns[0], { question: prompt, context: { kind: "deal", id: dealId, skill } });
