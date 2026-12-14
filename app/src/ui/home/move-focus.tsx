@@ -11,9 +11,16 @@ import { askDocHref, askDocSuggestion, askDocSuggestionLabel } from "./ask-doc.t
 import { wholeDollars } from "./briefing.ts";
 import { DocSpark } from "./doc-spark.tsx";
 import { object } from "./inbox.tsx";
-import { type HomeMove, paneHeader, type QueueMove } from "./move-queue.ts";
+import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
 
 let previousDesktopMoveId: string | null = null;
+
+function moveKindTag(move: QueueMove): HTMLElement {
+  const node = tag(move.category, move.status);
+  node.classList.add("home-move-tag");
+  node.dataset.tone = moveTone(move);
+  return node;
+}
 
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
@@ -208,7 +215,7 @@ export function MoveFocus({
     const surface = phone ? sheet(config) : pane(config);
     surface.querySelector(".v2-pane-body")?.after(doc);
     const eyebrow = surface.querySelector(".v2-pane-eyebrow");
-    eyebrow?.prepend(tag(first.move.category, first.move.status));
+    eyebrow?.prepend(moveKindTag(first.move));
     // One header strip: the move's kind and its record lead, the record link trails.
     if (eyebrow) surface.querySelector(".v2-pane-band")?.prepend(eyebrow);
     surface.querySelector(".v2-pane-title")?.after(lead);
@@ -272,7 +279,7 @@ export function MoveFocus({
     shown.current = key;
     surface.setAttribute("aria-label", move.title);
     title.textContent = move.title;
-    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(tag(move.category, move.status));
+    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(moveKindTag(move));
     const next = paneFacts(record.facts);
     const current = surface.querySelector(".v2-pane-facts");
     if (current && next.childElementCount) current.replaceWith(next);
@@ -351,9 +358,10 @@ export function MoveFocus({
           {!phone && (
             <button
               type="button"
-              className="v2-btn v2-btn--quiet home-talk-doc"
+              className="v2-btn v2-btn--secondary home-talk-doc"
               onClick={() => openDoc(href, { label: move.record ?? move.title })}
             >
+              <DocSpark />
               Talk to Doc
             </button>
           )}

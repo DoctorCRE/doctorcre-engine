@@ -44,7 +44,11 @@ function stakesMeta(stakes: NonNullable<ReturnType<typeof stakesInPlay>>): strin
   const deals = stakes.dealCount
     ? `${stakes.dealCount} ${stakes.dealCount === 1 ? "deal" : "deals"}`
     : "No fees listed";
-  const overdue = stakes.overdueCount ? `${stakes.overdueCount} overdue` : "none overdue";
+  const overdue = stakes.overdueCount
+    ? stakes.dealCount
+      ? `${stakes.overdueCount} overdue`
+      : `${stakes.overdueCount} ${stakes.overdueCount === 1 ? "move" : "moves"} overdue`
+    : "none overdue";
   return `${deals}, ${overdue}`;
 }
 
@@ -110,8 +114,8 @@ function NextMeeting({
             : pending
               ? "Loading…"
               : tomorrow
-                ? "No meetings tomorrow"
-                : "No more meetings today")}
+                ? "Nothing scheduled tomorrow"
+                : "Nothing scheduled today")}
       </span>
       {meeting && !tomorrow && meeting.all_day !== true && (
         <small className="home-next-cue" aria-hidden="true">
@@ -176,9 +180,11 @@ export function DayRibbon({
                 data-ended={ended(meeting, now) || undefined}
                 data-next={index === marker || undefined}
               >
-                {index === marker && <span className="home-schedule-next">Next</span>}
-                <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
-                <span>{meeting.title}</span>
+                <a className="home-schedule-chip-link" href={calendar}>
+                  {index === marker && <span className="home-schedule-next">Next</span>}
+                  <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
+                  <span>{meeting.title}</span>
+                </a>
               </li>
             </Fragment>
           ))}
@@ -221,8 +227,16 @@ export function DayRibbon({
       {stakes ? (
         <div className="home-stakes" data-empty={!stakes.dealCount || undefined}>
           <strong>Stakes in play</strong>
-          <span className="home-stakes-figure">{wholeDollars.format(stakes.estimatedFee)}</span>
-          <span className="sr-only"> in </span>
+          {stakes.dealCount ? (
+            <>
+              <span className="home-stakes-figure">{wholeDollars.format(stakes.estimatedFee)}</span>
+              <span className="sr-only"> in </span>
+            </>
+          ) : (
+            <span className="home-stakes-figure" aria-hidden="true">
+              —
+            </span>
+          )}
           <span className="home-stakes-meta">{stakesMeta(stakes)}</span>
         </div>
       ) : (

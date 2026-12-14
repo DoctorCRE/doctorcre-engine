@@ -107,10 +107,7 @@ export function docsTake(move: QueueMove, moves: readonly QueueMove[], today: st
   const lead = leadMove(moves, today);
   const isLead = lead?.move.id === move.id;
   if (!work && isLead && move.kind === "item") {
-    const why = (move.item.taskWhy ?? move.item.presentation?.why)?.trim();
-    if (why && why !== move.title) {
-      return `${why.replace(/\.$/, "")}. Clear this first — it leads your queue.`;
-    }
+    return `Clear this first — ${leadReason(lead)}. Ask Doc below to draft an update if you need one.`;
   }
   const sentences = [work && docLines[work], isLead && lead && `Start here: ${leadReason(lead)}.`].filter(Boolean);
   return sentences.join(" ") || null;
