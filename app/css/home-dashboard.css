@@ -467,7 +467,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   inset-inline-start: calc(var(--from) * 100%);
   inline-size: max(2px, calc((var(--to) - var(--from)) * 100% - 1px));
   block-size: 8px;
-  border-radius: 2px;
+  border-radius: var(--radius-1);
   background-color: var(--fg-3);
 }
 .home-schedule-bars > a[data-mark="next"] { background-color: var(--accent-mark); }
