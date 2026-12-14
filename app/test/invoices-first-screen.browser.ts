@@ -200,8 +200,8 @@ for (const [width, height, partial] of [
     if (width === 1280 && partial) {
       for (const [narrowWidth, narrowHeight] of [
         [1280, 640],
-        [1340, 800],
         [1364, 800],
+        [1384, 800],
       ] as const) {
         await page.setViewportSize({ width: narrowWidth, height: narrowHeight });
         await page.evaluate(() => {
