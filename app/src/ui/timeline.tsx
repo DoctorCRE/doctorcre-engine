@@ -209,6 +209,8 @@ const DIAMOND_HALF = 8.5;
 const MARK_LEAD = 9;
 const BESIDE_CUTOUT_OFFSET = 13;
 const DIAMOND_LABEL_OFFSET = 14;
+// Flipped labels clear an incoming arrow tip (10px) + arrowhead depth (4.5px) before the diamond's centre.
+const FLIPPED_DIAMOND_LABEL_OFFSET = 20;
 const GROUP_LABEL_OFFSET = 9;
 // A folded date's name either covers its bar's end or leaves at least this much bar after it.
 const LABEL_TAIL = 24;
@@ -273,16 +275,19 @@ function foldedDateOverlapsSigning(label: HTMLElement, bounds: DOMRect, cue: num
   });
 }
 
-// The diamonds whose names would run past the chart's right edge but fit on their left.
+// The visible diamonds whose names would run past the chart's right edge but fit on their left.
 function flippedDiamonds(node: HTMLElement, edge: number, cue: number) {
   const flipped = new Set<string>();
+  const extra = FLIPPED_DIAMOND_LABEL_OFFSET - DIAMOND_LABEL_OFFSET;
   for (const mark of node.querySelectorAll<HTMLElement>("[data-row] .timeline-date-mark")) {
     const diamond = mark.querySelector(".timeline-diamond")?.getBoundingClientRect();
     const id = mark.closest<HTMLElement>("[data-row]")?.dataset.row;
     if (!diamond || !id) continue;
+    if (diamond.left < edge || diamond.right > cue - 2) continue;
     const center = diamond.left + diamond.width / 2;
-    const fitsRight = center - MARK_LEAD + mark.offsetWidth <= cue - 2;
-    if (!fitsRight && center + MARK_LEAD - mark.offsetWidth >= edge) flipped.add(id);
+    const rightWidth = mark.offsetWidth - (mark.hasAttribute("data-flip") ? extra : 0);
+    const fitsRight = center - MARK_LEAD + rightWidth <= cue - 2;
+    if (!fitsRight && center + MARK_LEAD - (rightWidth + extra) >= edge) flipped.add(id);
   }
   return flipped;
 }
@@ -290,11 +295,13 @@ function flippedDiamonds(node: HTMLElement, edge: number, cue: number) {
 const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a.size === b.size && [...a].every((id) => b.has(id));
 
-// A flipped diamond's label sits mirrored about its centre, and so does its arrow cutout.
+// A flipped diamond's label sits clear of incoming arrowheads on its left, and so does its arrow cutout.
 function placeCutouts(cutouts: readonly Cutout[], boxes: ReadonlyMap<string, RowBox>, flipped: ReadonlySet<string>) {
   return cutouts.map((cutout) => {
     const box = flipped.has(cutout.id) ? boxes.get(cutout.id) : undefined;
-    return box?.kind === "date" ? { ...cutout, x: 2 * box.spec.center - cutout.x - cutout.width } : cutout;
+    return box?.kind === "date"
+      ? { ...cutout, x: box.spec.center - FLIPPED_DIAMOND_LABEL_OFFSET + 3 - cutout.width }
+      : cutout;
   });
 }
 

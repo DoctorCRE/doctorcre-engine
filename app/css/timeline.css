@@ -123,8 +123,8 @@
 .timeline-diamond[data-state="expected"] { background: var(--bg-sheet); outline: 1px dashed var(--tone); outline-offset: -1px; }
 .timeline-diamond-label { position: relative; font-size: var(--font-size-small); color: var(--fg-1); white-space: nowrap; z-index: 2; line-height: var(--line-height-small); background-color: var(--bg-sheet); }
 .timeline-diamond-detail { color: var(--fg-3); margin-left: var(--space-2); }
-/* A name that would run past the chart's right edge reads to the left of its diamond (flippedDiamonds in timeline.tsx). */
-.timeline-date-mark[data-flip] { flex-direction: row-reverse; padding-inline: 0 3px; translate: calc(18px - 100%) 0; }
+/* A name that would run past the chart's right edge reads to the left of its diamond, clear of an incoming arrowhead (flippedDiamonds in timeline.tsx). */
+.timeline-date-mark[data-flip] { flex-direction: row-reverse; gap: 14px; padding-inline: 0 3px; translate: calc(18px - 100%) 0; }
 
 /* Dependency arrows: right-angle routes under marks, masked around labels. */
 .timeline-links { position: absolute; left: var(--list); top: 0; z-index: 1; overflow: visible; pointer-events: none; }
