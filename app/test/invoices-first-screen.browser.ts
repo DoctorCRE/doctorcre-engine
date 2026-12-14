@@ -163,13 +163,21 @@ for (const [width, height, partial] of [
       layout.segments.every(({ box, bar }) => box.width >= 84 && box.height >= 56 && bar?.height === 6),
       report,
     );
-    const captionBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) =>
-      buttons.map((button) => {
+    const captionBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) => {
+      const textBox = (node: Element | null) => {
+        if (!node) return null;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      };
+      return buttons.map((button) => {
         const box = button.getBoundingClientRect();
-        const label = button.querySelector(".invoice-age-label")?.getBoundingClientRect();
-        const count = button.querySelector(".invoice-age-count")?.getBoundingClientRect();
+        const label = textBox(button.querySelector(".invoice-age-label"));
+        const count = textBox(button.querySelector(".invoice-age-count"));
+        const amount = textBox(button.querySelector("strong"));
         return {
           gap: label && count ? count.left - label.right : 0,
+          amountGap: amount && label ? label.top - amount.bottom : 0,
           overflowRight: count ? count.right - box.right : 0,
           visibleText: [...button.querySelectorAll(".invoice-age-label, strong, .invoice-age-count")]
             .map((node) => node.textContent?.trim() ?? "")
@@ -177,11 +185,11 @@ for (const [width, height, partial] of [
             .join(" "),
           accessibleName: button.getAttribute("aria-label") ?? "",
         };
-      }),
-    );
+      });
+    });
     assert.ok(
-      captionBounds.every(({ gap, overflowRight }) => gap >= 2 && overflowRight <= 0),
-      `aging labels and counts keep clean separation: ${JSON.stringify(captionBounds)}`,
+      captionBounds.every(({ gap, amountGap, overflowRight }) => gap >= 2 && amountGap >= 0 && overflowRight <= 0),
+      `aging labels, amounts and counts keep clean separation: ${JSON.stringify(captionBounds)}`,
     );
     assert.ok(
       captionBounds.every(({ visibleText, accessibleName }) =>
@@ -189,6 +197,39 @@ for (const [width, height, partial] of [
       ),
       `aging visible text stays inside aria-label: ${JSON.stringify(captionBounds)}`,
     );
+    if (width === 1280 && partial) {
+      await page.setViewportSize({ width: 1280, height: 640 });
+      await page.evaluate(() => {
+        document.documentElement.dataset.sidebarMode = "expanded";
+      });
+      const expandedBounds = await page.locator("#invoiceAging .invoice-age").evaluateAll((buttons) => {
+        const textBox = (node: Element | null) => {
+          if (!node) return null;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        return buttons.map((button) => {
+          const box = button.getBoundingClientRect();
+          const label = textBox(button.querySelector(".invoice-age-label"));
+          const count = textBox(button.querySelector(".invoice-age-count"));
+          const amount = textBox(button.querySelector("strong"));
+          return {
+            gap: label && count ? count.left - label.right : 0,
+            amountGap: amount && label ? label.top - amount.bottom : 0,
+            overflowRight: count ? count.right - box.right : 0,
+          };
+        });
+      });
+      assert.ok(
+        expandedBounds.every(({ gap, amountGap, overflowRight }) => gap >= 2 && amountGap >= 0 && overflowRight <= 0),
+        `expanded-sidebar 1280x640 aging cards keep clean text bounds: ${JSON.stringify(expandedBounds)}`,
+      );
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.sidebarMode;
+      });
+      await page.setViewportSize({ width, height });
+    }
     assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated \d{1,2}:\d{2}\s?[AP]M$/);
     assert.equal(await page.getByRole("button", { name: /Refresh/ }).count(), 1);
     await page.locator(".invoice-table").evaluate((node) => node.scrollTo(0, node.scrollHeight));

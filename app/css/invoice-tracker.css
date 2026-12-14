@@ -213,7 +213,7 @@
   #invoiceOwed { font-size: 28px; letter-spacing: var(--tracking-figure); }
   .invoice-aging { gap: var(--space-2); }
   /* The card's hairline comes out of its padding, so each range still ends on the unpaid caption's baseline. */
-  .invoice-age.v2-btn { grid-template-rows: 6px 20px 16px; align-content: end; gap: 4px var(--space-1); padding: calc(var(--space-2) - 1px) var(--space-3); }
+  .invoice-age.v2-btn { grid-template-rows: 6px minmax(20px, auto) auto; align-content: end; gap: 4px var(--space-1); padding: calc(var(--space-2) - 1px) var(--space-3); }
   .invoice-age-bar { block-size: 6px; }
   .invoice-age strong { grid-row: 2; font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
   .invoice-age-label, .invoice-age-count { grid-row: 3; }
@@ -435,8 +435,9 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   html[data-doc-open] .invoice-summary { row-gap: 0; padding-inline: var(--space-3); }
 }
 
-@container (max-width: 510px) {
-  .invoice-summary { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 680px) {
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-2); }
+  #invoiceTotals { max-inline-size: none; padding-block-end: 0; }
 }
 
 /* Narrow: name and amount on the first line; owner, date and age then the status pill, right-aligned under the amount. */
