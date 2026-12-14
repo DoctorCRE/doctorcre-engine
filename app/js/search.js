@@ -291,9 +291,29 @@ function renderChips(groups) {
   focused?.focus({ preventScroll: true });
   const pressed = focused?.matches('[aria-pressed="true"]') ? focused : bar.querySelector('[aria-pressed="true"]');
   revealHorizontalChild(bar, pressed, 32);
+  syncScopeChipClip();
 }
 
 let recentSearchesObserver = null;
+
+function syncScopeChipClip() {
+  const bar = $("searchChips");
+  if (!bar) return;
+  const chips = [...bar.querySelectorAll(".chip")];
+  const overflowEnd = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+  if (!overflowEnd) {
+    for (const chip of chips) chip.removeAttribute("data-chip-clipped");
+    return;
+  }
+  const row = bar.getBoundingClientRect();
+  const cap = Number.parseFloat(bar.ownerDocument.defaultView?.getComputedStyle(bar, "::after").width) || 24;
+  const limit = row.right - cap;
+  for (let i = 0; i < chips.length; i++) {
+    const box = chips[i].getBoundingClientRect();
+    const clipped = i > 0 && box.width > 0 && box.right > limit + 0.5;
+    chips[i].toggleAttribute("data-chip-clipped", clipped);
+  }
+}
 
 function syncRecentSearchChipReach() {
   const bar = $("recentSearches");
@@ -561,6 +581,8 @@ function wire() {
     $("searchQuery")?.focus();
   });
 
+  globalThis.addEventListener?.("resize", syncScopeChipClip);
+  $("searchChips")?.addEventListener("scroll", syncScopeChipClip, { passive: true });
   $("searchChips")?.addEventListener("click", (event) => {
     const chip = event.target.closest("[data-chip], [data-chip-all]");
     if (!chip) return;
@@ -633,6 +655,7 @@ function browserStorage() {
  * one of them.
  */
 export function mountSearch({ client: searchClient, storage: storageImpl } = {}) {
+  globalThis.removeEventListener?.("resize", syncScopeChipClip);
   recentSearchesObserver?.disconnect();
   recentSearchesObserver = null;
   client = searchClient;

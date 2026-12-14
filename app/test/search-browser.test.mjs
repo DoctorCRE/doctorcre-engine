@@ -1148,3 +1148,67 @@ test('Search reading pane frames facts and linked deals, contextualizes Ask Doc,
   assert.equal(dealCard.hasIcon, true);
   assert.equal(dealCard.placeholder, 'Ask about this client');
 });
+
+test('Phone scope pills never clip mid-word behind the overflow cap across arbitrary kind combinations', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  const payload = {
+    schema_version: 'search.v1',
+    parties: [
+      { id: '00000000-0000-4000-8000-000000000301', name: 'Harbor Client Group', kind: 'company', roles: ['client'], city: 'Mobile', lead_id: null, deals: [] },
+      { id: '00000000-0000-4000-8000-000000000302', name: 'Harbor Vendor Builders', kind: 'company', roles: ['vendor'], city: 'Mobile', lead_id: null, deals: [] },
+      { id: '00000000-0000-4000-8000-000000000303', name: 'Harbor Holdings LLC', kind: 'company', roles: [], city: 'Mobile', lead_id: null, deals: [] },
+    ],
+    deals: [{ id: 'deal-304', name: 'Harbor Medical Suite', phase: 'research', owner: 'joe' }],
+  };
+  await page.route('**/{auth/session,api/system-work/session}', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/mcp', route => {
+    const { id, params } = route.request().postDataJSON();
+    const result = params.name === 'find' ? payload : {};
+    return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } } });
+  });
+  await page.goto(`${server.origin}/search?mode=live&q=Harbor`);
+  await page.locator('#searchChips [data-chip="deals"]').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+
+  const initial = await page.evaluate(() => {
+    const bar = document.getElementById('searchChips');
+    const row = bar.getBoundingClientRect();
+    const cap = Number.parseFloat(getComputedStyle(bar, '::after').width) || 24;
+    const limit = row.right - cap;
+    return {
+      slides: bar.scrollWidth > bar.clientWidth,
+      limit,
+      chips: [...bar.querySelectorAll('.chip')].map(chip => ({
+        label: chip.textContent,
+        right: chip.getBoundingClientRect().right,
+        opacity: getComputedStyle(chip).opacity,
+        clipped: chip.hasAttribute('data-chip-clipped'),
+      })),
+    };
+  });
+  assert.equal(initial.slides, true);
+  for (const chip of initial.chips) {
+    if (chip.opacity !== '0') {
+      assert.ok(chip.right <= initial.limit + 0.5, `${chip.label} (${chip.right}) must not cross cap edge (${initial.limit})`);
+    }
+  }
+
+  await page.evaluate(() => {
+    const bar = document.getElementById('searchChips');
+    bar.scrollLeft = bar.scrollWidth;
+    bar.dispatchEvent(new Event('scroll'));
+  });
+  const endState = await page.evaluate(() =>
+    [...document.querySelectorAll('#searchChips .chip')].map(chip => ({
+      label: chip.textContent,
+      opacity: getComputedStyle(chip).opacity,
+      clipped: chip.hasAttribute('data-chip-clipped'),
+    })),
+  );
+  assert.equal(endState.every(chip => chip.opacity === '1' && !chip.clipped), true);
+});

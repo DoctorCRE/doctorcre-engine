@@ -27,6 +27,7 @@
 /* The band keeps one height whether or not the pills show. A row too long for its room slides a whole pill at a time. */
 #searchChips { --chip-gap: var(--space-1); gap: var(--chip-gap); padding-block: 0; padding-inline-end: 0; scroll-snap-type: x proximity; scroll-padding-inline: 2px var(--space-6); container-type: scroll-state; }
 #searchChips .chip { scroll-snap-align: start; }
+#searchChips .chip[data-chip-clipped]:not(:focus-visible) { opacity: 0; pointer-events: none; }
 #searchChips .chip:last-child { margin-inline-end: 2px; }
 /* Cancel the flex gap and cap width so the scroll range stays the same as the cap appears or disappears.
    The cap takes the tap itself, so a pill half under it is never chosen by accident; a swipe still slides the row. */
@@ -116,7 +117,7 @@
 .search-row:has(h3 a):not([data-selected="true"]):active { background-color: var(--pressed); }
 .search-row[data-selected="true"] {
   background-color: color-mix(in srgb, var(--accent) 9%, var(--bg-sheet));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-ink) 75%, var(--bg-sheet));
 }
 [data-color-assist="on"] .search-row[data-selected="true"] { box-shadow: inset 0 0 0 1px var(--ring); }
 .search-row[data-selected="true"] > .search-row-icon { color: var(--accent-ink); }
@@ -189,7 +190,7 @@
   text-decoration: none;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-:root[data-theme="light"] .search-pane :is(.v2-pane-facts, .search-pane-deals a) { background-color: var(--bg-app); }
+:root[data-theme="light"] .search-pane :is(.v2-pane-facts, .search-pane-deals a:not(:hover, :active)) { background-color: var(--bg-app); }
 .search-pane-deals a:hover { background-color: var(--card-hover); border-color: var(--line-2); }
 .search-pane-deals a:active { background-color: var(--card-pressed); }
 .search-pane-deals a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
