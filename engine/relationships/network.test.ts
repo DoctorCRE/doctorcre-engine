@@ -703,9 +703,12 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			assert.equal(node(`party:${lead}`)?.summary, "Copied lead note");
 		},
 	);
-	await t.test("only a current hold shows as paused", () => {
-		assert.equal(node(`party:${person}`)?.contact_state, "active");
-		assert.equal(node(`party:${person}`)?.contact_state_until, null);
+	await t.test("current holds include a person’s active company", () => {
+		assert.equal(node(`party:${person}`)?.contact_state, "paused");
+		assert.equal(
+			node(`party:${person}`)?.contact_state_until,
+			node(`party:${newClient}`)?.contact_state_until,
+		);
 		assert.equal(node(`party:${newClient}`)?.contact_state, "paused");
 	});
 	await t.test("team introductions show a distinct recorded introducer", () => {
@@ -746,10 +749,7 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 				);
 			const refs = forDeal("referred");
 			assert.equal(refs.length, 1);
-			assert.equal(
-				refs[0]?.detail,
-				"2026-01-02 · First referral\n2026-01-03 · Second referral",
-			);
+			assert.equal(refs[0]?.detail, "2026-01-02\n2026-01-03");
 			const worked = forDeal("worked");
 			assert.equal(worked.length, 1);
 			assert.equal(

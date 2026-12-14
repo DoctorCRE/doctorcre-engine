@@ -1,7 +1,9 @@
 import { sql, type Transaction } from "kysely";
+import { heldParties } from "../contact-holds.ts";
 import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import type { Snapshot } from "./network.ts";
+import { activeDates, warmEvidence } from "./next-network-paths.ts";
 
 // The app rejects names consisting only of characters removed by String.trim().
 const nameWhitespace =
@@ -12,7 +14,16 @@ const automatedMailbox =
 export async function readNextNetwork(db: Transaction<DB>) {
 	const deals = db
 		.selectFrom(selectNextDeals(db).as("board"))
-		.select(["id", "name", "owner", "phase", "outcome", "market", "client_id"]);
+		.select([
+			"id",
+			"name",
+			"owner",
+			"phase",
+			"outcome",
+			"market",
+			"client_id",
+			"closed_on",
+		]);
 	const network = sql<Snapshot>`
 		(with parties as (
 			select * from party where btrim(name, ${nameWhitespace}) <> ''
@@ -22,21 +33,22 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				)
 		), deals as (
 			select * from (${deals}) d where btrim(d.name, ${nameWhitespace}) <> ''
-		), introductions as (
+		), holds as (${heldParties}), introductions as (
 			select i.*, coalesce(i.introduced_on::timestamptz, i.created_at) as happened_at,
 				nullif(nullif(i.introduced_by_user_id, i.introduced_party_id), i.vendor_id) as via
 			from introduction i join parties v on v.id = i.vendor_id
-			join parties p on p.id = i.introduced_party_id
+			join parties p on p.id = i.introduced_party_id where i.confirmed
 		), credits (party_id, deal_id, kind, happened_at, summary, detail) as (
 			select i.vendor_id, i.deal_id, 'referred', i.happened_at, 'referred',
-				concat_ws(' · ', i.happened_at::date, i.note)
+				i.happened_at::date::text
 			from introductions i join deals d on d.id = i.deal_id where i.made_by = 'vendor'
 			union all
 			select p.party_id, p.deal_id,
 				case when p.role = 'client' then 'client_deal'
 					when r.slug = 'vendor' or r.category_of = 'vendor' then 'worked'
 					else 'works_with' end,
-				null, case when p.role = 'client' then d.phase else r.label end,
+				case when d.outcome = 'won' and p.role <> 'client' then d.closed_on::timestamptz end,
+				case when p.role = 'client' then d.phase else r.label end,
 				case when p.role <> 'client' then concat(r.label, ' (recorded ', p.created_at::date, ')') end
 			from deal_party p join role r on r.slug = p.role join deals d on d.id = p.deal_id
 			join parties party on party.id = p.party_id
@@ -77,8 +89,7 @@ export async function readNextNetwork(db: Transaction<DB>) {
 			select 'link:' || l.id, 'party:' || l.party_id, 'party:' || l.other_party_id, null,
 				l.kind, coalesce(l.started_on::timestamptz, l.created_at), left(coalesce(l.note, ''), 180), l.note
 			from party_link l join parties f on f.id = l.party_id join parties t on t.id = l.other_party_id
-			where (l.started_on is null or l.started_on <= current_date)
-				and (l.ended_on is null or l.ended_on > current_date)
+			where ${activeDates}
 			union all
 			select 'introduction:' || i.id,
 				'party:' || case when i.made_by = 'vendor' then i.vendor_id else i.introduced_party_id end,
@@ -108,7 +119,7 @@ export async function readNextNetwork(db: Transaction<DB>) {
 					(select array_agg(vertical order by vertical) from vendor_vertical where party_id = p.id),
 					array_remove(array[coalesce(cv.vertical, l.segment)], null)),
 				'owner', owner.slug, 'summary', coalesce(v.offers, notes.summary),
-				'contact_state', case when held.party_id is null then 'active'
+				'contact_state', case when h.party_id is null then 'active'
 					when held.until_date is null then 'do_not_contact' else 'paused' end,
 				'contact_state_until', held.until_date,
 				'restricted', v.disposition is not distinct from 'avoid',
@@ -124,7 +135,12 @@ export async function readNextNetwork(db: Transaction<DB>) {
 			left join client_vertical cv on cv.party_id = p.id
 			left join party_role l on l.party_id = p.id and l.role = 'lead'
 			left join app_user owner on owner.id = coalesce(v.owner_user_id, c.owner_user_id, l.owner_user_id)
-			left join active_do_not_contact held on held.party_id = p.id
+			left join holds h on h.party_id = p.id
+			left join lateral (
+				select case when bool_and(until_date is not null) then max(until_date) end as until_date
+				from active_do_not_contact dnc where dnc.party_id = h.party_id or dnc.party_id in (
+					select company_id from party_company where person_id = h.party_id and ${activeDates})
+			) held on h.party_id is not null
 			where v.party_id is not null or cr.party_id is not null or l.party_id is not null
 				or ('party:' || p.id) in (select unnest(array["from", "to", via]) from edges)
 			union all
@@ -137,6 +153,10 @@ export async function readNextNetwork(db: Transaction<DB>) {
 		select jsonb_build_object(
 			'nodes', coalesce((select jsonb_agg(item order by item->>'name', item->>'id') from nodes), '[]'),
 			'edges', coalesce((select jsonb_agg(to_jsonb(e) order by e.id) from edges e), '[]'),
+			'warm_facts', coalesce((select jsonb_object_agg('party:' || p.id, ${warmEvidence(sql.ref("p.id"), sql.ref("v.disposition"))})
+				from parties p left join party_role v on v.party_id = p.id and v.role = 'vendor'
+				where exists (select from party_link l where l.kind = 'can_introduce'
+					and ${activeDates} and p.id in (l.party_id, l.other_party_id))), '{}'),
 			'referrals', coalesce((select jsonb_agg(to_jsonb(t) order by t.node_id) from (
 				select 'party:' || r.party_id as node_id, count(*) as deals,
 					count(*) filter (where d.outcome = 'won') as won,

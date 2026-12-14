@@ -2,15 +2,20 @@ import type { RelationshipEdge, RelationshipNetwork, RelationshipNode } from "..
 import { compareIds, compareNames, EDGE_LABELS, participants, relationshipTime } from "./relationship-shapes.ts";
 
 export type LensNode = Pick<RelationshipNode, "id" | "name"> &
-  Partial<Pick<RelationshipNode, "owner" | "summary">> & { kind: string; unnamed?: boolean };
+  Partial<Pick<RelationshipNode, "owner" | "summary" | "restricted" | "contact_state" | "contact_state_until">> & {
+    kind: string;
+    unnamed?: boolean;
+  };
 type LensEdge = Pick<RelationshipEdge, "id" | "from" | "to" | "via" | "kind" | "when"> &
   Partial<Pick<RelationshipEdge, "summary">>;
-type LensSuggestion = Pick<RelationshipNetwork["suggestions"][number], "id" | "from" | "via" | "to">;
+type LensSuggestion = Pick<RelationshipNetwork["suggestions"][number], "id" | "from" | "via" | "to"> &
+  Partial<Pick<RelationshipNetwork["suggestions"][number], "reason">>;
 type LensNetwork = {
   nodes: LensNode[];
   edges: LensEdge[];
   suggestions: LensSuggestion[];
   can_request_introductions?: boolean;
+  observed_at?: string;
 };
 
 export const LENS_CAP = 6;
@@ -197,16 +202,8 @@ function firstPredecessors(visit: Visit, count: number) {
   return first;
 }
 
-function pathTo(
-  visit: Visit,
-  hops: 2 | 3,
-  centre: LensNode,
-  suggestions: Set<string> | undefined,
-  predecessors: Map<Visit, Visit[]>,
-): WarmPath {
+function pathTo(visit: Visit, hops: 2 | 3, predecessors: Map<Visit, Visit[]>): WarmPath {
   const { node: target, routes } = visit;
-  const onOffer = (steps: LensNode[]) =>
-    Boolean(suggestions?.has(centre.id) || steps.some(({ id }) => suggestions?.has(id)));
   if (hops === 2 && routes >= 2) {
     const middles = (predecessors.get(visit) ?? []).map(({ node }) => node);
     return {
@@ -216,33 +213,70 @@ function pathTo(
       routes,
       middles,
       moreMiddles: visit.predecessors.length - middles.length,
-      offered: onOffer(middles),
+      offered: false,
     };
   }
   const previous = predecessors.get(visit)?.[0];
   const first = hops === 3 && previous ? predecessors.get(previous)?.[0]?.node : undefined;
   const chain = [first, previous?.node, target].filter((node) => node !== undefined);
-  return { target, shape: "line", hops, routes, chain, offered: onOffer(chain) };
+  return { target, shape: "line", hops, routes, chain, offered: false };
+}
+
+type RankedOffer = { offer: LensSuggestion; rank: number };
+
+function offerRank(path: WarmPath, centre: string, offers: RankedOffer[]) {
+  const routes =
+    path.shape === "fork"
+      ? path.middles.map(({ id }) => [centre, id, path.target.id])
+      : [[centre, ...path.chain.map(({ id }) => id)]];
+  const match = offers.find(({ offer }) =>
+    routes.some((route) => participants(offer).every((id) => route.includes(id))),
+  );
+  return match?.rank ?? Infinity;
 }
 
 export function warmPaths(network: LensNetwork, centre: string, limit = 3): WarmPath[] {
-  const nodes = new Map(network.nodes.map((node) => [node.id, node]));
+  const today = network.observed_at?.slice(0, 10);
+  const nodes = new Map(
+    network.nodes
+      .filter((node) => {
+        const held =
+          node.contact_state &&
+          node.contact_state !== "active" &&
+          !(today && node.contact_state_until && node.contact_state_until < today);
+        return !node.restricted && !held;
+      })
+      .map((node) => [node.id, node]),
+  );
   const start = nodes.get(centre);
   if (!start || limit <= 0) return [];
-  const suggested = adjacency(offers(network), nodes);
-  const compare = (a: WarmPath, b: WarmPath) =>
-    Number(b.offered) - Number(a.offered) || b.routes - a.routes || a.hops - b.hops || compareNames(a.target, b.target);
-  const paths: WarmPath[] = [];
-  const visits = shortestRoutes(nodes, network.edges, start);
+  const edges = network.edges.filter((edge) => participants(edge).every((id) => nodes.has(id)));
+  const ranked = new Map<string, RankedOffer[]>();
+  network.suggestions.forEach((offer, rank) => {
+    if (network.can_request_introductions === false && !offer.reason?.trim()) return;
+    const targetOffers = ranked.get(offer.to) ?? [];
+    targetOffers.push({ offer, rank });
+    ranked.set(offer.to, targetOffers);
+  });
+  const paths: { path: WarmPath; rank: number }[] = [];
+  const visits = shortestRoutes(nodes, edges, start);
   const predecessors = new Map(visits.map((visit) => [visit, firstPredecessors(visit, 2)]));
   for (const visit of visits) {
     if (visit.hops !== 2 && visit.hops !== 3) continue;
-    const path = pathTo(visit, visit.hops, start, suggested.get(visit.node.id), predecessors);
-    const index = paths.findIndex((candidate) => compare(path, candidate) < 0);
-    paths.splice(index === -1 ? paths.length : index, 0, path);
+    const path = pathTo(visit, visit.hops, predecessors);
+    const rank = offerRank(path, centre, ranked.get(path.target.id) ?? []);
+    path.offered = rank !== Infinity;
+    const index = paths.findIndex(
+      ({ rank: otherRank, path: other }) =>
+        (rank - otherRank ||
+          other.routes - path.routes ||
+          path.hops - other.hops ||
+          compareNames(path.target, other.target)) < 0,
+    );
+    paths.splice(index === -1 ? paths.length : index, 0, { path, rank });
     if (paths.length > limit) paths.pop();
   }
-  return paths;
+  return paths.map(({ path }) => path);
 }
 
 export function nextTrail(trail: readonly string[], id: string, cap = 6): string[] {

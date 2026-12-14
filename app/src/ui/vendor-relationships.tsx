@@ -5,6 +5,12 @@ import type {
   VendorRelationships as EngineVendorRelationships,
   RelationshipParty,
 } from "../../../shared/relationships.ts";
+import {
+  type VendorWarmPaths,
+  WARM_DRAFT_LABEL,
+  WARM_PATH_STATUS,
+  type WarmDraft,
+} from "../../../shared/warm-paths.ts";
 import { type CardSectionProps, mountCardSection, OpenControl, OpenedFrame, useRead } from "./client-deals.tsx";
 import {
   Box,
@@ -18,9 +24,10 @@ import {
   withRole,
 } from "./deal-diagram.tsx";
 import { relationshipMarkContents } from "./relationship-shapes.ts";
+import { WarmPaths } from "./vendor-relationships-warm.tsx";
 
 export type VendorRelationships = Omit<EngineVendorRelationships, "client_brought_in"> &
-  Partial<Pick<EngineVendorRelationships, "client_brought_in">>;
+  Partial<Pick<EngineVendorRelationships, "client_brought_in">> & { warm_paths?: VendorWarmPaths };
 
 type Introduction = VendorRelationships["sent_us"][number];
 type ChosenIntroduction = NonNullable<VendorRelationships["client_brought_in"]>[number];
@@ -46,6 +53,33 @@ const teamIntroduction = (value: unknown): value is TeamIntroduction =>
 const workedDeal = (value: unknown): value is VendorRelationships["worked_with"][number] =>
   dealRecord(value) && "client" in value && (value.client === null || partyRecord(value.client));
 
+const warmDraft = (entry: unknown): entry is WarmDraft =>
+  object(entry) &&
+  typeof entry.kind === "string" &&
+  Object.hasOwn(WARM_DRAFT_LABEL, entry.kind) &&
+  typeof entry.text === "string";
+const draftList = (value: unknown): value is WarmDraft[] => Array.isArray(value) && value.every(warmDraft);
+const warmPaths = (value: unknown): value is VendorWarmPaths =>
+  object(value) &&
+  typeof value.status === "string" &&
+  Object.hasOwn(WARM_PATH_STATUS, value.status) &&
+  draftList(value.drafts) &&
+  Array.isArray(value.routes) &&
+  value.routes.every(
+    (route: unknown) =>
+      object(route) &&
+      typeof route.id === "string" &&
+      typeof route.reason === "string" &&
+      Array.isArray(route.via) &&
+      route.via.length > 0 &&
+      route.via.every(partyRecord) &&
+      draftList(route.drafts),
+  ) &&
+  Array.isArray(value.credits) &&
+  value.credits.every(
+    (credit: unknown) => object(credit) && typeof credit.maker === "string" && typeof credit.outcomes === "number",
+  );
+
 function parseRelationships(value: unknown): VendorRelationships {
   if (
     !object(value) ||
@@ -62,6 +96,7 @@ function parseRelationships(value: unknown): VendorRelationships {
     !value.knows.every(partyRecord) ||
     !Array.isArray(value.can_introduce) ||
     !value.can_introduce.every(partyRecord) ||
+    (value.warm_paths !== undefined && !warmPaths(value.warm_paths)) ||
     !object(value.counts)
   )
     throw new Error("Invalid vendor relationships response");
@@ -82,6 +117,7 @@ function parseRelationships(value: unknown): VendorRelationships {
     knows: value.knows,
     can_introduce: value.can_introduce,
     counts: { sent_us, we_sent_them, chosen, knows },
+    ...(value.warm_paths === undefined ? {} : { warm_paths: value.warm_paths }),
   };
 }
 
@@ -333,7 +369,7 @@ function SidesView({ vendor, partner, groups }: DiagramProps) {
 }
 
 function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<VendorRelationships>) {
-  const [read, retry] = useRead(load);
+  const [read, reload] = useRead(load);
   const [opened, setOpened] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   if (read.state === "loading") return <p className="record-note">Loading relationships…</p>;
@@ -343,15 +379,20 @@ function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<V
         <h3>Relationships</h3>
         <p className="record-note">
           Couldn't load relationships.{" "}
-          <button type="button" className="client-deals-retry" onClick={retry}>
+          <button type="button" className="client-deals-retry" onClick={reload}>
             Try again
           </button>
         </p>
       </>
     );
   const groups = groupsOf(read.value);
-  if (groups.length === 0) return null;
-  const { counts } = read.value;
+  const { counts, warm_paths } = read.value;
+  const refresh = () => {
+    setOpened(false);
+    reload();
+  };
+  const paths = warm_paths && <WarmPaths read={warm_paths} refresh={refresh} />;
+  if (groups.length === 0) return paths ?? null;
   const diagram = { vendor: subject, partner: read.value.relationship_partner, groups };
   const close = () => {
     setOpened(false);
@@ -383,6 +424,7 @@ function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<V
         ))}
       </p>
       <CardTree {...diagram} />
+      {paths}
       {opened &&
         createPortal(
           <OpenedFrame

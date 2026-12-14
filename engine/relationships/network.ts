@@ -10,10 +10,17 @@ import { BusinessRefusal } from "../clients/read.ts";
 import type { Reader } from "../reader.ts";
 import { associations } from "../vendors/track-record.ts";
 
+import {
+	compareWarmPaths,
+	type WarmEvidence,
+	warmReason,
+} from "./next-network-paths.ts";
+
 export type Snapshot = {
 	edges: RelationshipEdge[];
 	nodes: RelationshipNode[];
 	referrals: ReferralCount[];
+	warm_facts?: Record<string, WarmEvidence>;
 };
 
 // Two of the app's 60-second refreshes.
@@ -152,6 +159,52 @@ function merge(group: RelationshipEdge[]): RelationshipEdge[] {
 const mergeEdges = (edges: RelationshipEdge[]) =>
 	[...Map.groupBy(edges, connection).values()].flatMap(merge);
 
+function rankOffers(
+	offers: RelationshipEdge[],
+	edges: RelationshipEdge[],
+	nodes: Map<string, RelationshipNode>,
+	facts: Record<string, WarmEvidence>,
+): RelationshipNetwork["suggestions"] {
+	const work = new Map<string, Map<string, string>>();
+	for (const { from, to, kind, when } of edges) {
+		if (!when || (kind !== "worked" && kind !== "works_with")) continue;
+		const deals = work.get(from) ?? new Map<string, string>();
+		deals.set(to, when.slice(0, 10));
+		work.set(from, deals);
+	}
+	return offers
+		.map((edge) => {
+			const maker = edge.via ?? edge.from;
+			const workedOn =
+				[...(work.get(maker) ?? [])]
+					.filter(([deal]) => work.get(edge.to)?.has(deal))
+					.map(([, on]) => on)
+					.sort()
+					.at(-1) ?? null;
+			return {
+				...edge,
+				offered: true,
+				evidence: facts[edge.to],
+				contactOn:
+					facts[maker]?.contact_on ?? facts[edge.to]?.contact_on ?? null,
+				workedOn,
+			};
+		})
+		.sort(compareWarmPaths)
+		.map((route) => ({
+			id: route.id,
+			from: route.from,
+			to: route.to,
+			via: route.via,
+			when: route.when,
+			detail: null,
+			reason: warmReason(
+				`${nodes.get(route.via ?? route.from)?.name} offered an introduction.`,
+				route,
+			),
+		}));
+}
+
 // An introduction worth offering: a noted `can_introduce` link between two
 // people neither held nor already introduced, through a broker not held.
 export function projectNetwork(
@@ -169,39 +222,42 @@ export function projectNetwork(
 		if (INTRODUCED.includes(edge.kind))
 			introducedPairs.add(unorderedPair(edge));
 	}
+	const { warm_facts, ...graph } = snapshot;
 	const free = (id: string) => {
 		const node = nodes.get(id);
 		return node !== undefined && !held(node, today);
 	};
-	const suggestions = edges
-		.filter(
-			(edge) =>
-				edge.kind === "can_introduce" &&
-				edge.detail?.trim() &&
-				free(edge.from) &&
-				free(edge.to) &&
-				(edge.via === null || free(edge.via)) &&
-				!introducedPairs.has(unorderedPair(edge)),
-		)
-		// The old Worker's localeCompare, which is not byte order.
-		.sort(
-			(a, b) =>
-				(b.when ?? "").localeCompare(a.when ?? "") || a.id.localeCompare(b.id),
-		)
-		.map((edge) => ({
-			id: edge.id,
-			from: edge.from,
-			to: edge.to,
-			via: edge.via,
-			reason: edge.summary,
-			detail: edge.detail,
-			when: edge.when,
-		}));
+	const offers = edges.filter(
+		(edge) =>
+			edge.kind === "can_introduce" &&
+			(warm_facts !== undefined || edge.detail?.trim()) &&
+			free(edge.from) &&
+			free(edge.to) &&
+			(edge.via === null || free(edge.via)) &&
+			!introducedPairs.has(unorderedPair(edge)),
+	);
+	const suggestions = warm_facts
+		? rankOffers(offers, edges, nodes, warm_facts)
+		: offers
+				.sort(
+					(a, b) =>
+						(b.when ?? "").localeCompare(a.when ?? "") ||
+						a.id.localeCompare(b.id),
+				)
+				.map((edge) => ({
+					id: edge.id,
+					from: edge.from,
+					to: edge.to,
+					via: edge.via,
+					reason: edge.summary,
+					detail: edge.detail,
+					when: edge.when,
+				}));
 	return {
 		schema: RELATIONSHIP_NETWORK_SCHEMA,
 		observed_at,
 		valid_until: new Date(observedAt.valueOf() + VALID_FOR_MS).toISOString(),
-		...snapshot,
+		...graph,
 		edges,
 		referrals: snapshot.referrals.map((row) => ({
 			...row,
