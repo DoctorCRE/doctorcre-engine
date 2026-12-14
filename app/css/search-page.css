@@ -15,6 +15,8 @@
 /* The box gives up width before the pills do, so on a computer every pill sits whole beside it. */
 #searchForm { display: flex; flex: 0 1000 26rem; gap: var(--space-1); min-inline-size: 12rem; }
 #searchQuery { flex: 1; min-inline-size: 0; padding-inline: var(--space-3); }
+/* At rest the search box is a quiet hairline; hover and focus bring back its full edge. */
+#searchQuery:not(:hover, :focus-visible) { border-color: var(--line-2); }
 #searchQuery::-webkit-search-cancel-button { cursor: pointer; }
 #searchCount { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #searchCount::before { content: ""; inline-size: 1px; block-size: 16px; background-color: var(--line-2); }
@@ -24,14 +26,15 @@
 :is(#searchChips, #recentSearches, #savedViewList) { display: flex; flex-wrap: nowrap; gap: var(--space-1); min-inline-size: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding: 2px; }
 :is(#searchChips, #recentSearches, #savedViewList)::-webkit-scrollbar { display: none; }
 /* The band keeps one height whether or not the pills show. A row too long for its room slides a whole pill at a time. */
-#searchChips { padding-block: 0; padding-inline-end: 0; scroll-snap-type: x proximity; scroll-padding-inline: 2px var(--space-6); container-type: scroll-state; }
+#searchChips { --chip-gap: var(--space-1); gap: var(--chip-gap); padding-block: 0; padding-inline-end: 0; scroll-snap-type: x proximity; scroll-padding-inline: 2px var(--space-6); container-type: scroll-state; }
 #searchChips .chip { scroll-snap-align: start; }
 #searchChips .chip:last-child { margin-inline-end: 2px; }
 /* Cancel the flex gap and cap width so the scroll range stays the same as the cap appears or disappears.
    The cap takes the tap itself, so a pill half under it is never chosen by accident; a swipe still slides the row. */
 #searchChips::after {
   content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
-  place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * (var(--space-6) + var(--space-1)));
+  place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * (var(--space-6) + var(--chip-gap)));
+  border-inline-start: 1px solid var(--line-1);
   background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body);
 }
 @container scroll-state(scrollable: inline-end) {
@@ -103,9 +106,14 @@
 .search-row + .search-row::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3); block-size: 1px; background-color: var(--line-1); pointer-events: none; transition: background-color var(--duration-hover) var(--ease-out); }
 .search-row:is(:has(h3 a):hover, [data-selected="true"], :has(h3 a:focus-visible))::before,
 .search-row:is(:has(h3 a):hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { background-color: transparent; }
-.search-row:has(h3 a):hover { background-color: var(--hover); }
+.search-row:has(h3 a):not([data-selected="true"]):hover { background-color: var(--hover); }
+:root[data-theme="light"] .search-row:has(h3 a):not([data-selected="true"]):hover { background-color: color-mix(in srgb, var(--fg-1) 5%, transparent); }
 .search-row:has(h3 a):active { background-color: var(--pressed); }
-.search-row[data-selected="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.search-row[data-selected="true"] {
+  background-color: color-mix(in srgb, var(--accent) 9%, var(--bg-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+[data-color-assist="on"] .search-row[data-selected="true"] { box-shadow: inset 0 0 0 1px var(--ring); }
 .search-row[data-selected="true"] > .search-row-icon { color: var(--accent-ink); }
 .search-row h3 { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--fg-1); font-size: var(--font-size-body); line-height: var(--leading-body); font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; }
 .search-row h3 a { color: var(--fg-1); text-decoration: none; }
@@ -116,15 +124,15 @@
 /* A match reads as emphasis, not a link: a heavier weight in the name's own ink, with no box or rule around it, so the
  * accent stays for focus and the chosen result. */
 .search-row mark { padding: 0; background: none; color: inherit; font: inherit; font-weight: var(--font-weight-strong); }
-.search-meta [data-phase="pending"] { --tone: var(--phase-pending); }
-.search-meta [data-phase="research"] { --tone: var(--phase-research); }
-.search-meta [data-phase="site_selection"] { --tone: var(--phase-site-selection); }
-.search-meta [data-phase="negotiation"] { --tone: var(--phase-negotiation); }
-.search-meta [data-phase="legal"] { --tone: var(--phase-legal); }
-.search-meta [data-phase="due_diligence"] { --tone: var(--phase-due-diligence); }
-.search-meta [data-phase="closing"] { --tone: var(--phase-closing); }
-.search-meta [data-phase="closed"] { --tone: var(--phase-closed); }
-.search-meta [data-phase] { color: color-mix(in oklab, var(--tone, var(--fg-2)) 65%, var(--fg-1)); font-weight: var(--font-weight-medium); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="pending"] { --tone: var(--phase-pending); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="research"] { --tone: var(--phase-research); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="site_selection"] { --tone: var(--phase-site-selection); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="negotiation"] { --tone: var(--phase-negotiation); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="legal"] { --tone: var(--phase-legal); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="due_diligence"] { --tone: var(--phase-due-diligence); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="closing"] { --tone: var(--phase-closing); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase="closed"] { --tone: var(--phase-closed); }
+:is(.search-meta, .search-pane .v2-pane-facts) [data-phase] { color: color-mix(in oklab, var(--tone, var(--fg-2)) 65%, var(--fg-1)); font-weight: var(--font-weight-medium); }
 .search-meta { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .search-row:is([data-selected="true"], :has(h3 a):active) .search-meta { color: var(--fg-2); }
 .search-deal-links { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); min-inline-size: 0; }
@@ -136,13 +144,48 @@
 
 /* Ask Doc stays below the scrolling facts and linked deals. */
 .search-pane .v2-pane-band { gap: var(--space-1); padding-inline: var(--space-5) var(--space-3); }
+.search-pane.v2-sheet .v2-pane-band { gap: var(--space-2); padding-inline: var(--space-4); }
 .search-pane .v2-pane-actions { flex-wrap: nowrap; }
+.search-pane .v2-pane-actions .v2-btn--secondary { gap: var(--space-1); border: 1px solid var(--line-2); }
 .search-pane .v2-field { flex: 1; }
 .search-pane .v2-pane-body { overflow-wrap: anywhere; }
+@keyframes search-pane-enter {
+  from { opacity: 0.7; transform: translateY(3px); }
+}
+.search-pane .v2-pane-body[data-entering] > * { animation: search-pane-enter 100ms ease-in; }
+@media (prefers-reduced-motion: reduce) {
+  .search-pane .v2-pane-body[data-entering] > * { animation: none; }
+}
+:root[data-motion="reduced"] .search-pane .v2-pane-body[data-entering] > * { animation: none; }
 .search-pane .v2-pane-title:focus { outline: none; }
+.search-pane .v2-pane-facts {
+  grid-template-columns: minmax(80px, auto) minmax(0, 1fr);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-3);
+  background-color: var(--bg-raised);
+}
+.search-pane .v2-pane-facts:empty { display: none; }
 .search-pane-heading { margin: var(--space-4) 0 var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
-.search-pane-deals { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
-.search-pane-deals a { display: inline-flex; align-items: center; min-block-size: var(--touch); color: var(--fg-1); }
+.search-pane-deals { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.search-pane-deals a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: max(36px, var(--touch));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-2);
+  background-color: var(--bg-raised);
+  color: var(--fg-1);
+  text-decoration: none;
+  transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
+}
+.search-pane-deals a:hover { background-color: var(--card-hover); border-color: var(--line-2); }
+.search-pane-deals a:active { background-color: var(--card-pressed); }
+.search-pane-deals a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.search-pane-deals a > .v2-icon { flex: none; color: var(--fg-3); }
 
 /* Saved views along the foot: what is saved, then a name and Save; Reset clears them. */
 .search-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2) var(--space-4) var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }
@@ -171,9 +214,10 @@
   /* Results keep a reading measure on a wide screen rather than stretching a short name across the sheet. */
   .search-results > section { max-inline-size: 56rem; }
   .search-views { padding-block: var(--space-1); }
+  #saveViewName { margin-inline-start: auto; }
   .search-row { min-block-size: 48px; padding-block: 6px; }
-  .search-row:not(:has(.search-meta, .search-deal-links)) { min-block-size: max(32px, var(--touch)); }
-  #searchForm { margin-inline-end: var(--space-2); }
+  .search-row:not(:has(.search-meta, .search-deal-links)) { min-block-size: max(38px, var(--touch)); }
+  #searchForm { margin-inline-end: var(--space-3); }
   .search-results > section + section { margin-block-start: var(--space-1); }
 }
 /* A short screen spends less on each heading, so a run of one-result groups still leaves the later groups in view.
@@ -192,8 +236,8 @@
   #searchForm { flex: 1 1 0; min-inline-size: 0; order: 0; }
   #searchCount { order: 1; }
   #searchCount::before { display: none; }
-  #searchChips { order: 2; flex: 1 1 100%; margin-inline: -2px; font-size: var(--font-size-small); }
-  #searchChips .chip { min-inline-size: 44px; min-block-size: 44px; }
+  #searchChips { order: 2; flex: 1 1 100%; --chip-gap: var(--space-2); margin-inline: -2px; font-size: var(--font-size-small); }
+  #searchChips .chip { min-inline-size: 44px; min-block-size: 44px; padding-inline: var(--space-3); }
   .search-results { overflow: visible; padding-inline: var(--space-1); }
   .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
   .search-row { min-block-size: 56px; }

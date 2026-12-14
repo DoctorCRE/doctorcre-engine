@@ -1254,6 +1254,10 @@ test("Search keeps the facts and question together and uses the chosen record on
   const link = () => new URL(required(document.querySelector<HTMLAnchorElement>("#searchPane form a")).href);
   select("clients");
   assert.equal(required(document.getElementById("searchPaneTitle")).textContent, "Demo Practice");
+  assert.equal(input().placeholder, "Ask about Demo Practice");
+  assert.ok(document.querySelector("#searchPane .v2-pane-band a .v2-icon"));
+  assert.ok(document.querySelector("#searchPane form a .v2-icon"));
+  assert.equal(document.querySelector("#searchPane .v2-pane-body")?.hasAttribute("data-entering"), true);
   assert.equal(link().search, `?client=${id}`);
   input().value = "Who signed & when?";
   input().dispatchEvent(new dom.window.Event("input"));
@@ -1261,6 +1265,8 @@ test("Search keeps the facts and question together and uses the chosen record on
   assert.equal(link().search, `?client=${id}`);
   select("deals");
   assert.equal(input().value, "");
+  assert.equal(input().placeholder, "Ask about Demo Lease");
+  assert.equal(document.querySelector('#searchPane .v2-pane-facts [data-phase="research"]')?.textContent, "Research");
   assert.equal(link().search, `?deal=${id}`);
   select("leads");
   assert.equal(link().search, `?lead=${leadParty}`);

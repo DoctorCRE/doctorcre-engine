@@ -1050,3 +1050,82 @@ test('Singleton groups leave room for seven results at 1280×640', async t => {
     });
   }
 });
+
+test('Search reading pane frames facts and linked deals, contextualizes Ask Doc, and tints selection', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const payload = {
+    schema_version: 'search.v1',
+    deals: [{ id: 'd-craft-1', name: 'Demo Cedar Renewal', phase: 'negotiation', owner: 'joe', ref: 'D-201' }],
+    parties: [{
+      id: 'p-craft-1', name: 'Demo Cedar Practice', kind: 'company', roles: ['client'], city: 'Example City', lead_id: null,
+      deals: [{ id: 'd-craft-2', name: 'Demo Cedar Expansion', ref: 'D-202' }],
+    }],
+  };
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme: 'light' })));
+  await page.route('**/{auth/session,api/system-work/session}', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/mcp', route => {
+    const { id, params } = route.request().postDataJSON();
+    const result = params.name === 'find' ? payload : {};
+    return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } } });
+  });
+  await page.goto(`${server.origin}/search?mode=live&q=Cedar`);
+  const dealRow = page.locator('[data-group="deals"] .search-row').first();
+  await dealRow.locator('h3 a').click();
+  const pane = page.locator('#searchPane');
+  await pane.locator('.v2-pane-facts').waitFor();
+
+  const dealStyle = await page.evaluate(() => {
+    const row = document.querySelector('[data-group="deals"] .search-row[data-selected="true"]');
+    const facts = document.querySelector('#searchPane .v2-pane-facts');
+    const phase = facts.querySelector('[data-phase="negotiation"]');
+    const input = document.querySelector('#searchPane form input');
+    const ask = document.querySelector('#searchPane form a');
+    const open = document.querySelector('#searchPane .v2-pane-band a');
+    const note = document.getElementById('savedViewNote').getBoundingClientRect();
+    const saveInput = document.getElementById('saveViewName').getBoundingClientRect();
+    const warmShadow = getComputedStyle(row).boxShadow;
+    document.documentElement.dataset.colorAssist = 'on';
+    const assistShadow = getComputedStyle(row).boxShadow;
+    delete document.documentElement.dataset.colorAssist;
+    return {
+      rowBg: getComputedStyle(row).backgroundColor,
+      warmShadow,
+      assistShadow,
+      factsBorder: getComputedStyle(facts).borderTopWidth,
+      factsRadius: getComputedStyle(facts).borderTopLeftRadius,
+      phaseToneDiffers: getComputedStyle(phase).color !== getComputedStyle(facts.querySelector('dd')).color,
+      placeholder: input.placeholder,
+      askHasIcon: Boolean(ask.querySelector('.v2-icon')),
+      openHasIcon: Boolean(open.querySelector('.v2-icon')),
+      saveRightAligned: saveInput.left > note.right + 200,
+    };
+  });
+  assert.notEqual(dealStyle.rowBg, 'rgba(0, 0, 0, 0)');
+  assert.match(dealStyle.warmShadow, /inset/);
+  assert.notEqual(dealStyle.assistShadow, dealStyle.warmShadow);
+  assert.match(dealStyle.assistShadow, /inset/);
+  assert.equal(dealStyle.factsBorder, '1px');
+  assert.notEqual(dealStyle.factsRadius, '0px');
+  assert.equal(dealStyle.phaseToneDiffers, true);
+  assert.equal(dealStyle.placeholder, 'Ask about Demo Cedar Renewal');
+  assert.equal(dealStyle.askHasIcon, true);
+  assert.equal(dealStyle.openHasIcon, true);
+  assert.equal(dealStyle.saveRightAligned, true);
+
+  await page.locator('[data-group="clients"] .search-row h3 a').first().click();
+  const dealCard = await pane.locator('.search-pane-deals a').first().evaluate(link => ({
+    border: getComputedStyle(link).borderTopWidth,
+    decoration: getComputedStyle(link).textDecorationLine,
+    hasIcon: Boolean(link.querySelector('.v2-icon')),
+    placeholder: document.querySelector('#searchPane form input').placeholder,
+  }));
+  assert.equal(dealCard.border, '1px');
+  assert.equal(dealCard.decoration, 'none');
+  assert.equal(dealCard.hasIcon, true);
+  assert.equal(dealCard.placeholder, 'Ask about Demo Cedar Practice');
+});

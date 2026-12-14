@@ -1,6 +1,7 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { recordDestinationIcons } from "./routes.js";
 import { revealHorizontalChild } from "./ui-dom.generated.js";
+import { icon } from "./ui-primitives.generated.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
 import { selectDocRecord, setDocFilters } from './doc-context.js';
@@ -42,6 +43,7 @@ let client = null;
 let savedViewActor = null;
 let storage = null;
 let idleTimer = null;
+let lastPaneKey = null;
 const searchReads = createCurrentRead();
 
 /* -------------------------------------------------------------------- painting */
@@ -142,9 +144,9 @@ function askAboutResult({ row, group }, name) {
   const kind = DEAL_GROUPS.includes(group.id) ? "deal" : searchDocRole(view.payload.parties.find(party => party.id === row.id));
   const href = docRecordHref(kind, row.id);
   const field = el("input", { class: "v2-field", autocomplete: "off", maxlength: "2000",
-    placeholder: "Ask about this result", "aria-label": `Question for Doc about ${name}` });
+    placeholder: `Ask about ${name}`, "aria-label": `Question for Doc about ${name}` });
   field.value = view.questions.get(key) ?? "";
-  const link = el("a", { class: "v2-btn v2-btn--secondary" }, "Ask Doc");
+  const link = el("a", { class: "v2-btn v2-btn--secondary" }, icon("spark"), "Ask Doc");
   function update() {
     const typed = field.value.trim();
     // Names can be ambiguous. Show them in the editable question when there is no exact Doc link.
@@ -160,31 +162,56 @@ function askAboutResult({ row, group }, name) {
   return form;
 }
 
-function paneParts(found) {
+function paneParts(found, entering = false) {
   const { row, group } = found;
   const name = resultName(row, group);
   const facts = paneFacts(row, group);
+  const isDeal = DEAL_GROUPS.includes(group.id);
   const body = [
     el("p", { class: "v2-pane-eyebrow" }, KIND_LABELS[group.id] ?? ""),
     el("h2", { class: "v2-pane-title", id: "searchPaneTitle", tabindex: "-1" }, name),
-    el("dl", { class: "v2-pane-facts" },
-      facts.map(([label, value]) => [el("dt", null, String(label)), el("dd", null, String(value))]),
-    ),
+    facts.length
+      ? el("dl", { class: "v2-pane-facts" },
+          facts.map(([label, value]) => [
+            el("dt", null, String(label)),
+            el("dd", null, label === "Phase" && isDeal
+              ? el("span", { "data-phase": dealPhase(row)?.slug }, String(value))
+              : String(value)),
+          ]),
+        )
+      : "",
     row.deals?.length
       ? [el("h3", { class: "search-pane-heading" }, "Linked deals"),
           el("ul", { class: "search-pane-deals" },
-            row.deals.map((deal) => el("li", null, el("a", { href: deal.link ?? "" }, [dealName(deal.name), deal.ref].filter(Boolean).join(" · "))))),
+            row.deals.map((deal) =>
+              el("li", null,
+                el("a", { href: deal.link ?? "" },
+                  el("span", null, [dealName(deal.name), deal.ref].filter(Boolean).join(" · ")),
+                  icon("arrow-up-right"),
+                ),
+              ),
+            )),
         ]
       : "",
   ];
   return [
     el("header", { class: "v2-pane-band v2-pane-band--controls" },
-      row.link ? el("a", { class: "v2-btn v2-btn--primary", href: row.link, "aria-keyshortcuts": "Enter" }, "Open") : "",
+      row.link ? el("a", { class: "v2-btn v2-btn--primary", href: row.link, "aria-keyshortcuts": "Enter" }, "Open", icon("arrow-up-right")) : "",
       el("button", { class: "v2-btn v2-btn--quiet", type: "button", "data-pane-close": "" }, "Close"),
     ),
-    el("div", { class: "v2-pane-body" }, body),
+    el("div", { class: "v2-pane-body", "data-entering": entering ? "" : null }, body),
     askAboutResult(found, name),
   ];
+}
+
+function replacePane(host, found, entering) {
+  const field = host.querySelector("input");
+  const caret = field && field === document.activeElement ? [field.selectionStart, field.selectionEnd] : null;
+  host.replaceChildren(...childNodes(paneParts(found, entering)));
+  if (!caret) return;
+  const input = host.querySelector("input");
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(...caret);
 }
 
 function renderPane(groups) {
@@ -203,21 +230,17 @@ function renderPane(groups) {
   pane.hidden = !found || phone;
   $("searchBody")?.toggleAttribute("data-pane", Boolean(found) && !phone);
   if (!found) {
+    lastPaneKey = null;
     pane.replaceChildren();
     sheet.replaceChildren();
     if (sheet.open) sheet.close();
     return;
   }
+  const entering = !phone && view.selected !== lastPaneKey;
+  lastPaneKey = view.selected;
   // A refresh can retain the visible pane after the filters changed.
   selectDocRecord(DEAL_GROUPS.includes(found.group.id) ? "deal" : "party", found.row.id);
-  const field = host.querySelector("input");
-  const caret = field && field === document.activeElement ? [field.selectionStart, field.selectionEnd] : null;
-  host.replaceChildren(...childNodes(paneParts(found)));
-  if (caret) {
-    const input = host.querySelector("input");
-    input.focus({ preventScroll: true });
-    input.setSelectionRange(...caret);
-  }
+  replacePane(host, found, entering);
   if (phone && !sheet.open) sheet.showModal();
 }
 
@@ -616,6 +639,7 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
   view.views = [];
   view.recents = [];
   view.questions.clear();
+  lastPaneKey = null;
   const boundary = privateSession();
   const identity = boundary ? boundary.verify() : Promise.resolve({actor:{slug:client.selfActor}});
   void identity.then(session => {
@@ -632,6 +656,7 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
   globalThis.addEventListener?.('doctorcre-session-invalidated', () => {
     savedViewActor = null; view.views = []; view.recents = []; view.query = ''; view.payload = null; view.status = 'idle';
     view.questions.clear();
+    lastPaneKey = null;
     searchReads.invalidate(); clearTimeout(idleTimer);
     renderSavedViews();
     renderRecentSearches();
