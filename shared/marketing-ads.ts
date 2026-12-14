@@ -1,5 +1,5 @@
 // Spend is read from Meta every 15 minutes, so an hour without a reading means four missed reads.
-export const spendFreshForMs = 60 * 60_000;
+const spendFreshForMs = 60 * 60_000;
 
 /** What the Engine knows about an ad's spend; only `measured` and `not_running` figures are complete. */
 export type SpendMeasure =
