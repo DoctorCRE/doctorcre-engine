@@ -1,18 +1,104 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import {
-  canDispatch, classifyPriority, contrastRatio, createFeedback, feedbackLabel, formatCalendarDate,
-  formatClock, formatDueStamp, orderWork, parseQuickAdd, partnerName, preferenceAttributes,
-  readTokens, resolvePreferences, transitionFeedback, weekdayName, withoutRecordCodes,
-} from "../js/visual-system.js";
+import test from "node:test";
+import { formatCalendarDate, formatClock, withoutRecordCodes } from "../js/visual-system.js";
+
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error("Expected a value");
+  return value;
+}
+
+type Preferences = { theme: string; density: string; motion: string };
+type Feedback = { state: string; reason: string; retryable: boolean; refusedEvent?: string };
+type Work = { due?: string; pinned?: boolean; blocked?: boolean; blockedOn?: string };
+type Priority = { priority: string; reason: string };
+type QuickAdd = {
+  owner: string;
+  ownerDefaulted: boolean;
+  due: string | null;
+  dueTime: string | null;
+  dueLabel: string | null;
+  related: string | null;
+  action: string | null;
+  questions: string[];
+  complete: boolean;
+};
+type VisualSystem = {
+  canDispatch(record: Feedback): boolean;
+  classifyPriority(item: Work, now: string): Priority;
+  contrastRatio(foreground: string, background: string): number;
+  createFeedback(id: string, summary: string): Feedback;
+  feedbackLabel(record: Feedback): string;
+  formatDueStamp(date: string, time?: string): string | null;
+  orderWork<T extends Work & { id: string }>(items: T[], now: string): (T & Priority)[];
+  parseQuickAdd(text: string, options: number | { now: number; viewer?: string; records?: string[] }): QuickAdd;
+  partnerName(value: string | null): string;
+  preferenceAttributes(preferences: Preferences): Record<string, string>;
+  readTokens(css: string, selector: string): Record<string, string>;
+  resolvePreferences(stored?: Partial<Preferences>, system?: { prefersReducedMotion: boolean }): Preferences;
+  transitionFeedback(record: Feedback, event: string, detail?: { reason: string }): Feedback;
+  weekdayName(date: string): string;
+};
+const visualFunctions: readonly (keyof VisualSystem)[] = [
+  "canDispatch",
+  "classifyPriority",
+  "contrastRatio",
+  "createFeedback",
+  "feedbackLabel",
+  "formatDueStamp",
+  "orderWork",
+  "parseQuickAdd",
+  "partnerName",
+  "preferenceAttributes",
+  "readTokens",
+  "resolvePreferences",
+  "transitionFeedback",
+  "weekdayName",
+];
+function isVisualSystem(value: unknown): value is VisualSystem {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    visualFunctions.every((name) => typeof Reflect.get(value, name) === "function")
+  );
+}
+const visualSystem: unknown = await import(import.meta.resolve("../js/visual-system.js"));
+if (!isVisualSystem(visualSystem)) throw new Error("Missing visual system functions");
+const {
+  canDispatch,
+  classifyPriority,
+  contrastRatio,
+  createFeedback,
+  feedbackLabel,
+  formatDueStamp,
+  orderWork,
+  parseQuickAdd,
+  partnerName,
+  preferenceAttributes,
+  readTokens,
+  resolvePreferences,
+  transitionFeedback,
+  weekdayName,
+} = visualSystem;
 
 test("preferences resolve to known values, fall back per key, and honour the system motion request only when nothing is stored", () => {
   assert.deepEqual(resolvePreferences(), { theme: "dark", density: "comfortable", motion: "full" });
-  assert.deepEqual(resolvePreferences({ theme: "light", density: "loose", motion: "nope" }), { theme: "light", density: "comfortable", motion: "full" });
-  assert.deepEqual(resolvePreferences({}, { prefersReducedMotion: true }), { theme: "dark", density: "comfortable", motion: "reduced" });
+  assert.deepEqual(resolvePreferences({ theme: "light", density: "loose", motion: "nope" }), {
+    theme: "light",
+    density: "comfortable",
+    motion: "full",
+  });
+  assert.deepEqual(resolvePreferences({}, { prefersReducedMotion: true }), {
+    theme: "dark",
+    density: "comfortable",
+    motion: "reduced",
+  });
   assert.deepEqual(resolvePreferences({ motion: "full" }, { prefersReducedMotion: true }).motion, "full");
-  assert.deepEqual(preferenceAttributes(resolvePreferences({ theme: "light" })), { "data-theme": "light", "data-density": "comfortable", "data-motion": "full" });
+  assert.deepEqual(preferenceAttributes(resolvePreferences({ theme: "light" })), {
+    "data-theme": "light",
+    "data-density": "comfortable",
+    "data-motion": "full",
+  });
 });
 
 test("command feedback: saving is not confirmed, refusal keeps the operation retryable, timeout is unknown and must reconcile before a retry", () => {
@@ -48,15 +134,28 @@ test("work ordering puts pins first, then overdue, deadline, blocked, ordinary, 
   const now = "2026-09-16T14:00:00Z";
   assert.deepEqual(classifyPriority({ due: "2026-09-15" }, now), { priority: "overdue", reason: "due 1 day ago" });
   assert.deepEqual(classifyPriority({ due: "2026-09-18" }, now), { priority: "deadline", reason: "due in 2 days" });
-  assert.deepEqual(classifyPriority({ blocked: true, blockedOn: "signed ETL" }, now), { priority: "blocked", reason: "blocked on signed ETL" });
+  assert.deepEqual(classifyPriority({ blocked: true, blockedOn: "signed ETL" }, now), {
+    priority: "blocked",
+    reason: "blocked on signed ETL",
+  });
   assert.deepEqual(classifyPriority({ due: "2026-10-02" }, now), { priority: "ordinary", reason: "" });
   assert.deepEqual(classifyPriority({ due: "not a date" }, now).priority, "ordinary");
-  const ordered = orderWork([
-    { id: "a", due: "2026-10-02" }, { id: "b", blocked: true }, { id: "c", due: "2026-09-18" },
-    { id: "d", due: "2026-09-15" }, { id: "e", due: "2026-10-03", pinned: true }, { id: "f", due: "2026-10-04" },
-  ], now);
-  assert.deepEqual(ordered.map((item) => item.id), ["e", "d", "c", "b", "a", "f"]);
-  assert.equal(ordered[0].priority, "ordinary");
+  const ordered = orderWork(
+    [
+      { id: "a", due: "2026-10-02" },
+      { id: "b", blocked: true },
+      { id: "c", due: "2026-09-18" },
+      { id: "d", due: "2026-09-15" },
+      { id: "e", due: "2026-10-03", pinned: true },
+      { id: "f", due: "2026-10-04" },
+    ],
+    now,
+  );
+  assert.deepEqual(
+    ordered.map((item) => item.id),
+    ["e", "d", "c", "b", "a", "f"],
+  );
+  assert.equal(required(ordered[0]).priority, "ordinary");
 });
 
 test("clock and calendar formatting are 12-hour AM/PM and a readable calendar date", () => {
@@ -80,7 +179,10 @@ test("display names remove the V-SUP three-digit record code", () => {
 });
 
 test("display names preserve ambiguous parentheticals", () => {
-  assert.equal(withoutRecordCodes("Example Clinic (B-52) (TBD: intake) (V-OTHER-901)"), "Example Clinic (B-52) (TBD: intake) (V-OTHER-901)");
+  assert.equal(
+    withoutRecordCodes("Example Clinic (B-52) (TBD: intake) (V-OTHER-901)"),
+    "Example Clinic (B-52) (TBD: intake) (V-OTHER-901)",
+  );
 });
 
 test("display names fall back to the stored name when it is only a code", () => {
@@ -90,14 +192,18 @@ test("display names fall back to the stored name when it is only a code", () => 
 test("Quick add fills owner, due and related from the sentence and never leaves them unknown when the sentence holds them", () => {
   const now = Date.parse("2026-09-16T14:00:00Z");
   const records = ["Demo Gulf Breeze Dental", "Demo Pace Pediatrics", "Demo Crestview Derm"];
-  const placeholder = parseQuickAdd("Call Dr. Patel Friday 10 AM about the Demo Crestview Derm LOI", { now, viewer: "joe", records });
+  const placeholder = parseQuickAdd("Call Dr. Patel Friday 10 AM about the Demo Crestview Derm LOI", {
+    now,
+    viewer: "joe",
+    records,
+  });
   assert.equal(placeholder.owner, "joe", "the viewer owns what the viewer captures");
   assert.equal(placeholder.ownerDefaulted, true);
   assert.equal(placeholder.due, "2026-09-18");
   assert.equal(placeholder.dueTime, "10:00 AM");
   assert.equal(placeholder.dueLabel, "Fri, Sep 18, 2026 · 10:00 AM");
   assert.equal(placeholder.related, "Demo Crestview Derm", "the sentence names a record on the board");
-  assert.match(placeholder.action, /^Call Dr\. Patel/);
+  assert.match(required(placeholder.action), /^Call Dr\. Patel/);
   assert.deepEqual(placeholder.questions, []);
   assert.equal(placeholder.complete, true);
 
@@ -120,7 +226,11 @@ test("Quick add fills owner, due and related from the sentence and never leaves 
 
   assert.equal(parseQuickAdd("", { now }).action, null);
   assert.deepEqual(parseQuickAdd("", { now }).questions, ["What is the action?"]);
-  assert.equal(parseQuickAdd("Call the CPA", Date.parse("2026-09-16T14:00:00Z")).owner, "joe", "a bare number is still accepted as now");
+  assert.equal(
+    parseQuickAdd("Call the CPA", Date.parse("2026-09-16T14:00:00Z")).owner,
+    "joe",
+    "a bare number is still accepted as now",
+  );
 });
 
 test("contrast arithmetic matches the WCAG reference values", () => {
@@ -131,12 +241,16 @@ test("contrast arithmetic matches the WCAG reference values", () => {
   assert.throws(() => contrastRatio("navy", "#fff"), TypeError);
 });
 
-test('only css/tokens.css declares palette or type tokens', async () => {
-  const { readdir } = await import('node:fs/promises');
-  for (const name of await readdir(new URL('../css/', import.meta.url))) {
-    if (!name.endsWith('.css') || name === 'tokens.css') continue;
-    const source = await readFile(new URL(`../css/${name}`, import.meta.url), 'utf8');
-    assert.doesNotMatch(source, /--(?:surface-\d|hairline(?:-strong)?|fg(?:-muted|-quiet)?|accent(?:-ink|-hover)?|font-size-\d|font-text)\s*:/, `css/${name} redeclares a V2 token`);
+test("only css/tokens.css declares palette or type tokens", async () => {
+  const { readdir } = await import("node:fs/promises");
+  for (const name of await readdir(new URL("../css/", import.meta.url))) {
+    if (!name.endsWith(".css") || name === "tokens.css") continue;
+    const source = await readFile(new URL(`../css/${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(
+      source,
+      /--(?:surface-\d|hairline(?:-strong)?|fg(?:-muted|-quiet)?|accent(?:-ink|-hover)?|font-size-\d|font-text)\s*:/,
+      `css/${name} redeclares a V2 token`,
+    );
   }
 });
 
@@ -147,14 +261,14 @@ test("a partner is named by first name only, from a slug or a full name", () => 
   assert.equal(partnerName(null), "");
 });
 
-test('legacy palette aliases resolve to v2 roles in each theme', async () => {
-  const css = await readFile(new URL('../css/tokens.css', import.meta.url), 'utf8');
-  const dark = readTokens(css, ':root {');
+test("legacy palette aliases resolve to v2 roles in each theme", async () => {
+  const css = await readFile(new URL("../css/tokens.css", import.meta.url), "utf8");
+  const dark = readTokens(css, ":root {");
   const light = { ...dark, ...readTokens(css, ':root[data-theme="light"]') };
   for (const tokens of [dark, light]) {
-    assert.equal(tokens['--ground'], 'var(--bg-app)');
-    assert.equal(tokens['--fg-quiet'], 'var(--fg-3)');
-    assert.equal(tokens['--field-border'], 'var(--ring)');
-    assert.equal(tokens['--status-warn-ink'], 'var(--warn-ink)');
+    assert.equal(tokens["--ground"], "var(--bg-app)");
+    assert.equal(tokens["--fg-quiet"], "var(--fg-3)");
+    assert.equal(tokens["--field-border"], "var(--ring)");
+    assert.equal(tokens["--status-warn-ink"], "var(--warn-ink)");
   }
 });
