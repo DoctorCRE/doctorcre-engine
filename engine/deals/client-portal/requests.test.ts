@@ -48,13 +48,13 @@ test("DC-1 a partner can request a file only from an enrolled contact on that de
 
 test("DC-6 re-upload keeps the earlier file, then concurrent accepts file the next upload once", async (t) => {
 	const f = await laneCFixture(t);
-	const upload = async () => {
+	const upload = async (pdf = samplePdf()) => {
 		const result = await f.client(
 			`/deals/${f.deal}/requests/${f.request}/upload?attempt=${randomUUID()}&extension=pdf`,
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/pdf" },
-				body: Uint8Array.from(samplePdf()),
+				body: Uint8Array.from(pdf),
 			},
 		);
 		assert.equal(result.status, 201);
@@ -72,7 +72,7 @@ test("DC-6 re-upload keeps the earlier file, then concurrent accepts file the ne
 	).json<Listing>();
 	assert.equal(client.requests[0]?.state, "requested");
 	assert.equal(client.requests[0]?.review_note, "Please include all pages");
-	const current = await upload();
+	const current = await upload(samplePdf("/Example true"));
 	await f.pending();
 	const accept = () =>
 		f.partner(`requests/${current}/review`, post({ decision: "accepted" }));
@@ -103,5 +103,175 @@ test("DC-6 re-upload keeps the earlier file, then concurrent accepts file the ne
 	assert.equal(
 		(await f.partner(`requests/${old}/file`, {}, f.siblingDeal)).status,
 		404,
+	);
+});
+
+type Obligation = {
+	id: string;
+	state: string;
+	chase: string;
+	review_note: string | null;
+	uploads: {
+		id: string;
+		state: string;
+		review_note: string | null;
+		filed_as: string | null;
+	}[];
+};
+
+test("S03 a returned file pauses the chase, keeps the request open, and a replacement is confirmed then filed separately", async (t) => {
+	const f = await laneCFixture(t);
+	const listed = async () => {
+		const list = await (await f.partner("requests/list")).json<{
+			requests: Obligation[];
+		}>();
+		const found = list.requests.find(({ id }) => id === f.request);
+		assert.ok(found);
+		return found;
+	};
+	const upload = (bytes: Buffer) =>
+		f.client(
+			`/deals/${f.deal}/requests/${f.request}/upload?attempt=${randomUUID()}&extension=pdf`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/pdf" },
+				body: Uint8Array.from(bytes),
+			},
+		);
+	const filed = async () =>
+		(
+			await f.db.query(
+				"select kind from document where r2_key like 'portal-quarantine/%'",
+			)
+		).rows;
+	assert.equal((await listed()).chase, "active");
+
+	const wrong = await upload(samplePdf());
+	assert.equal(wrong.status, 201);
+	const { upload_id: wrongId } = await wrong.json<{ upload_id: string }>();
+	await f.pending();
+	const received = await listed();
+	assert.equal(received.state, "in_review", "the request stays open");
+	assert.equal(received.chase, "paused");
+	assert.equal(
+		(await f.partner(`requests/${wrongId}/filing`, post({ kind: "lease" })))
+			.status,
+		404,
+		"a file in review is never filed",
+	);
+	assert.equal(
+		(
+			await f.partner(
+				`requests/${wrongId}/review`,
+				post({ decision: "needs_reupload", note: "Page 2 is missing" }),
+			)
+		).status,
+		200,
+	);
+	const reopened = await listed();
+	assert.equal(reopened.state, "requested");
+	assert.equal(reopened.chase, "active");
+	assert.deepEqual(await filed(), []);
+
+	const again = await upload(samplePdf());
+	assert.equal(again.status, 409);
+	assert.deepEqual(await again.json(), {
+		error: "file_already_returned",
+		message:
+			"This file was already returned for changes. Upload an updated file.",
+	});
+	assert.equal((await f.db.query("select from portal_upload")).rowCount, 1);
+	assert.equal((await listed()).chase, "active");
+
+	const replacement = await upload(samplePdf("/Example true"));
+	assert.equal(replacement.status, 201);
+	const { upload_id } = await replacement.json<{ upload_id: string }>();
+	await f.pending();
+	assert.equal((await listed()).chase, "paused");
+	assert.equal(
+		(
+			await f.partner(
+				`requests/${upload_id}/review`,
+				post({ decision: "accepted" }),
+			)
+		).status,
+		200,
+	);
+	const confirmed = await listed();
+	assert.equal(confirmed.state, "accepted");
+	assert.equal(confirmed.chase, "done");
+	assert.equal(confirmed.uploads[0]?.filed_as, null, "confirmed is not filed");
+	assert.deepEqual(await filed(), [{ kind: "other" }]);
+
+	const file = (kind: string, scope = f.deal, id = upload_id) =>
+		f.partner(`requests/${id}/filing`, post({ kind }), scope);
+	assert.equal((await file("other")).status, 400);
+	assert.equal((await file("lease", f.siblingDeal)).status, 404);
+	assert.equal((await file("lease", f.deal, wrongId)).status, 404);
+	const answers = await Promise.all([file("lease"), file("lease")]);
+	assert.deepEqual(await Promise.all(answers.map((answer) => answer.json())), [
+		{ filed_as: "lease" },
+		{ filed_as: "lease" },
+	]);
+	const refiled = await file("loi");
+	assert.equal(refiled.status, 409);
+	assert.deepEqual(await refiled.json(), {
+		error: "already_filed",
+		filed_as: "lease",
+	});
+	assert.deepEqual(await filed(), [{ kind: "lease" }]);
+	assert.deepEqual(
+		(await listed()).uploads.map(({ id, state, review_note, filed_as }) => ({
+			id,
+			state,
+			review_note,
+			filed_as,
+		})),
+		[
+			{
+				id: upload_id,
+				state: "accepted",
+				review_note: null,
+				filed_as: "lease",
+			},
+			{
+				id: wrongId,
+				state: "needs_reupload",
+				review_note: "Page 2 is missing",
+				filed_as: null,
+			},
+		],
+	);
+});
+
+test("S03 a request names one enrolled contact and never shows to another contact", async (t) => {
+	const f = await laneCFixture(t);
+	await f.db.query(
+		"update portal_document_request set review_note = 'Example private note' where id = $1",
+		[f.request],
+	);
+	const theirs = await (
+		await f.client(`/deals/${f.deal}/documents`, {}, "other")
+	).json<Listing>();
+	assert.deepEqual(theirs.requests, []);
+	await f.db.query(
+		"update portal_enrollment set revoked_at = now() where deal_id = $1 and party_id = $2",
+		[f.deal, f.other],
+	);
+	assert.equal(
+		(
+			await f.partner(
+				"requests/create",
+				post({ party_id: f.other, label: "Example signed page" }),
+			)
+		).status,
+		404,
+	);
+	const list = await (await f.partner("requests/list")).json<{
+		contacts: { party_id: string }[];
+	}>();
+	assert.deepEqual(
+		list.contacts.map(({ party_id }) => party_id),
+		[f.member],
 	);
 });

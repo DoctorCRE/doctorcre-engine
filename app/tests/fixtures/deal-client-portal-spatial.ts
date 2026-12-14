@@ -77,10 +77,19 @@ export const fullRequests: Json = {
     contact: `Demo Contact ${(index % 3) + 1}`,
     due_on: day(index + 3),
     state: index % 2 ? "in_review" : "requested",
+    chase: index % 2 ? "paused" : "active",
     review_note: null,
     uploads:
       index % 2
-        ? [{ id: uuid(12600 + index), state: "in_review", created_at: `${day(-index)}T12:00:00Z`, review_note: null }]
+        ? [
+            {
+              id: uuid(12600 + index),
+              state: "in_review",
+              created_at: `${day(-index)}T12:00:00Z`,
+              review_note: null,
+              filed_as: null,
+            },
+          ]
         : [],
   })),
 };

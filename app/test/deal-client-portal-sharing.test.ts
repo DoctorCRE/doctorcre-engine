@@ -98,6 +98,7 @@ test("SH-1 to SH-5 the sharing list starts private and names each action", (t) =
 test("MS-1 the client composer names who sees it and cannot send to no one", () => {
   const html = threadHtml({
     visibleTo: ["Example Contact", "Second Contact"],
+    awaitingReply: [],
     messages: [
       { author: "Example Contact", broker: false, body: "Line one\n<i>two</i>", sentAt: "2026-12-01T14:00:00Z" },
     ],
@@ -106,8 +107,22 @@ test("MS-1 the client composer names who sees it and cannot send to no one", () 
   assert.match(html, /Visible to: Example Contact, Second Contact/);
   assert.match(html, /Line one\n&lt;i&gt;two&lt;\/i&gt;/);
   assert.doesNotMatch(html, /internal note/i);
-  const nobody = threadHtml({ visibleTo: [], messages: [] });
+  assert.doesNotMatch(html, /Needs a reply/);
+  const nobody = threadHtml({ visibleTo: [], awaitingReply: [], messages: [] });
   assert.match(nobody, /type="submit" disabled>Send to client/);
+});
+
+test("S03 two contacts' differing replies both show and both need a reply", () => {
+  const html = threadHtml({
+    visibleTo: ["Example Contact", "Second <Contact>"],
+    awaitingReply: ["Example Contact", "Second <Contact>"],
+    messages: [
+      { author: "Example Contact", broker: false, body: "Example yes", sentAt: "2026-12-01T14:00:00Z" },
+      { author: "Second <Contact>", broker: false, body: "Example no", sentAt: "2026-12-01T14:05:00Z" },
+    ],
+  });
+  assert.match(html, /Example yes[\s\S]*Example no/);
+  assert.match(html, /Needs a reply: Example Contact, Second &lt;Contact&gt;/);
 });
 
 test("Manage links each shared file to its download, as the client's portal does", (t) => {

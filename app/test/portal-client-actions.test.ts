@@ -185,6 +185,10 @@ test("DC-4 announces transmitted bytes and review and checks a staged upload wit
   input.dispatchEvent(new window.Event("change"));
   assert.equal(button.disabled, false);
   form.dispatchEvent(new window.Event("submit", { cancelable: true }));
+  uploads.shift()?.finish(409, { error: "file_already_returned" });
+  assert.equal(status.textContent, "This file was already returned for changes. Upload an updated file.");
+  assert.equal(button.textContent, "Upload");
+  form.dispatchEvent(new window.Event("submit", { cancelable: true }));
   assert.equal(status.textContent, "Uploading…");
   const [upload] = uploads;
   assert.ok(upload);

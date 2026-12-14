@@ -237,7 +237,7 @@ export async function laneCFixture(t: TestContext) {
 			('${member}', 'person', 'Example client'), ('${other}', 'person', 'Example co-contact');
 		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
-		insert into document_kind (slug, label) values ('other', 'Other');
+		insert into document_kind (slug, label) values ('other', 'Other'), ('lease', 'Lease'), ('loi', 'LOI');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example deal', '${owner}'),
 			('${siblingDeal}', 'Another example deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${member}', 'client_contact'),
@@ -419,6 +419,7 @@ export async function laneCFixture(t: TestContext) {
 
 	return {
 		db,
+		connectionString,
 		owner,
 		deal,
 		siblingDeal,

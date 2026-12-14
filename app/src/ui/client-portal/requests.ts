@@ -1,4 +1,5 @@
 import { z } from "zod/mini";
+import { type Chase, chases, filingKinds } from "../../../../shared/client-portal-requests.ts";
 import type { ClientPortalView } from "../deal-client-portal.ts";
 
 export function portalElement<K extends keyof HTMLElementTagNameMap>(
@@ -47,6 +48,7 @@ const requests = z.object({
       contact: z.string(),
       due_on: z.nullable(z.string()),
       state: z.string(),
+      chase: z.nullable(z.enum(chases)),
       review_note: z.nullable(z.string()),
       uploads: z.array(
         z.object({
@@ -54,6 +56,7 @@ const requests = z.object({
           state: z.string(),
           created_at: z.string(),
           review_note: z.nullable(z.string()),
+          filed_as: z.nullable(z.string()),
         }),
       ),
     }),
@@ -121,6 +124,37 @@ function uploadDateLabel(createdAt: string) {
     : day;
 }
 
+/** A confirmed file is filed by a second, explicit choice of where it goes in the deal's files. */
+function filing(upload: z.infer<typeof requests>["requests"][number]["uploads"][number]) {
+  if (upload.state !== "accepted") return "";
+  if (upload.filed_as) {
+    const label = filingKinds.find(([slug]) => slug === upload.filed_as)?.[1] ?? upload.filed_as;
+    return el("p", { class: "deal-client-portal-filing" }, `Filed as ${label}`);
+  }
+  return el(
+    "form",
+    { "data-filing": upload.id },
+    "\n              ",
+    el("p", { class: "deal-client-portal-filing" }, "Sufficient, not filed"),
+    "\n              ",
+    el(
+      "label",
+      {},
+      "File as ",
+      el("select", { name: "kind" }, ...filingKinds.map(([slug, label]) => el("option", { value: slug }, label))),
+    ),
+    "\n              ",
+    el("button", { class: "btn", type: "submit" }, "File to deal"),
+    "\n            ",
+  );
+}
+
+function chaseLabel(chase: Chase | null, dueOn: string | null, today: string) {
+  if (chase === "paused") return "Reminders paused · file in review";
+  if (chase !== "active") return null;
+  return dueOn && dueOn < today ? "Overdue · reminders on" : "Reminders on";
+}
+
 function uploadRow(
   base: string,
   upload: z.infer<typeof requests>["requests"][number]["uploads"][number],
@@ -135,7 +169,7 @@ function uploadRow(
           "\n              ",
           el("label", {}, "Re-upload note ", el("input", { name: "note" })),
           "\n              ",
-          el("button", { class: "btn btn-primary", type: "submit", value: "accepted" }, "Accept"),
+          el("button", { class: "btn btn-primary", type: "submit", value: "accepted" }, "Confirm sufficient"),
           "\n              ",
           el("button", { class: "btn", type: "submit", value: "needs_reupload" }, "Needs re-upload"),
           "\n            ",
@@ -155,12 +189,14 @@ function uploadRow(
     distinctNote ? el("p", {}, distinctNote) : "",
     "\n            ",
     review,
+    filing(upload),
     "\n          ",
   );
 }
 
 function requestRow(base: string, request: z.infer<typeof requests>["requests"][number]) {
-  const { label, contact, due_on, state, review_note, uploads } = request;
+  const { label, contact, due_on, state, chase, review_note, uploads } = request;
+  const reminder = chaseLabel(chase, due_on, new Date().toLocaleDateString("en-CA"));
   return el(
     "article",
     {},
@@ -172,6 +208,12 @@ function requestRow(base: string, request: z.infer<typeof requests>["requests"][
       el("span", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""}`),
       el("span", { class: "deal-client-portal-vis-sep" }, " · "),
       el("span", { class: "portal-request-status", "data-status": state }, requestStatus(state)),
+      ...(reminder
+        ? [
+            el("span", { class: "deal-client-portal-vis-sep" }, " · "),
+            el("span", { class: "portal-request-chase", "data-chase": chase ?? "" }, reminder),
+          ]
+        : []),
     ),
     "\n          ",
     review_note ? el("p", {}, review_note) : "",
@@ -226,6 +268,8 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
                   return;
                 }
                 void this.save(form, `${base}/${form.dataset.review}/review`, body);
+              } else if (form.dataset.filing) {
+                void this.save(form, `${base}/${form.dataset.filing}/filing`, { kind: values.get("kind") });
               } else {
                 const accepted_types = values.getAll("mime");
                 if (!accepted_types.length) {

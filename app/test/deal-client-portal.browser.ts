@@ -33,7 +33,63 @@ type PortalOptions = {
   recordedMarket?: boolean;
   websiteParity?: boolean;
   overview?: boolean;
+  collecting?: boolean;
 };
+
+const confirmedUpload = "00000000-0000-4000-8000-00000000f301";
+const listedUpload = (
+  id: string,
+  state: string,
+  review_note: string | null = null,
+  filed_as: string | null = null,
+) => ({
+  id,
+  state,
+  created_at: "2026-12-10T15:00:00Z",
+  review_note,
+  filed_as,
+});
+const collection = (filed: boolean) => ({
+  contacts: [
+    { party_id: contactId, name: "Example Contact A" },
+    { party_id: "00000000-0000-4000-8000-00000000c172", name: "Example Contact B" },
+  ],
+  requests: [
+    {
+      id: "00000000-0000-4000-8000-00000000f201",
+      label: "Example signed lease",
+      contact: "Example Contact A",
+      due_on: null,
+      state: "accepted",
+      chase: "done",
+      review_note: null,
+      uploads: [
+        listedUpload(confirmedUpload, "accepted", null, filed ? "lease" : null),
+        listedUpload("00000000-0000-4000-8000-00000000f302", "needs_reupload", "Example page 2 is missing"),
+      ],
+    },
+    {
+      id: "00000000-0000-4000-8000-00000000f202",
+      label: "Example signed lease",
+      contact: "Example Contact B",
+      due_on: null,
+      state: "in_review",
+      chase: "paused",
+      review_note: null,
+      uploads: [listedUpload("00000000-0000-4000-8000-00000000f303", "in_review")],
+    },
+    {
+      id: "00000000-0000-4000-8000-00000000f203",
+      label: "Example tax return",
+      contact: "Example Contact A",
+      due_on: "2020-01-02",
+      state: "requested",
+      chase: "active",
+      review_note: null,
+      uploads: [],
+    },
+  ],
+});
 
 const originalCopy = "Review <space needs>\n  Space per operatory: 100–120 sq ft per operatory\n";
 const updatedCopy = "Review <space needs>\n  Space per operatory: 110–130 sq ft per operatory\n";
@@ -54,8 +110,10 @@ async function openPortal(
     recordedMarket = true,
     websiteParity = false,
     overview = false,
+    collecting = false,
   }: PortalOptions = {},
 ) {
+  const filings: unknown[] = [];
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -171,6 +229,31 @@ async function openPortal(
             shareable: [],
             website_parity_revision: websiteParity ? 2 : null,
           });
+        if (collecting && path === `${portalPath}/requests/${confirmedUpload}/filing`) {
+          assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
+          filings.push(await request.json());
+          return Response.json({ filed_as: "lease" });
+        }
+        if (collecting && path === `${portalPath}/requests/list`) return Response.json(collection(filings.length > 0));
+        if (collecting && path === `${portalPath}/messages/thread`)
+          return Response.json({
+            visible_to: ["Example Contact A", "Example Contact B"],
+            awaiting_reply: ["Example Contact A", "Example Contact B"],
+            messages: [
+              {
+                author: "Example Contact A",
+                author_kind: "client",
+                body: "Example yes, sign it",
+                sent_at: "2026-12-10T15:00:00Z",
+              },
+              {
+                author: "Example Contact B",
+                author_kind: "client",
+                body: "Example no, wait for new terms",
+                sent_at: "2026-12-10T15:05:00Z",
+              },
+            ],
+          });
         if (path === `${portalPath}/requests/list`)
           return Response.json({
             contacts: [{ party_id: contactId, name: "Example Contact" }],
@@ -182,6 +265,7 @@ async function openPortal(
                     contact: "Example Contact",
                     due_on: null,
                     state: "requested",
+                    chase: "active",
                     review_note: null,
                     uploads: [],
                   },
@@ -333,6 +417,7 @@ async function openPortal(
     previews,
     approvals,
     parityApprovals,
+    filings,
     loseWorkflow: () => {
       workflowAvailable = false;
     },
@@ -761,6 +846,27 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   await review.getByRole("button", { name: "Confirm match and publish", exact: true }).click();
   await review.getByRole("status").getByText("Website published in the client portal.").waitFor();
   assert.deepEqual(parityApprovals, [{ decision: "matches" }]);
+});
+
+test("S03 the partner sees paused and overdue reminders, both signers' replies, and files a confirmed file separately", async (t) => {
+  const { page, filings } = await openPortal(t, { collecting: true });
+  const requests = page.locator("partner-portal-requests");
+  const confirmed = requests.locator("article").filter({ hasText: "Example Contact A" }).first();
+  const inReview = requests.locator("article").filter({ hasText: "Example Contact B" });
+  await inReview.getByText("Reminders paused · file in review", { exact: true }).waitFor();
+  await inReview.getByRole("button", { name: "Confirm sufficient", exact: true }).waitFor();
+  await requests.getByText("Overdue · reminders on", { exact: true }).waitFor();
+  await confirmed.getByText("Example page 2 is missing", { exact: true }).waitFor();
+  await confirmed.getByText("Sufficient, not filed", { exact: true }).waitFor();
+  assert.deepEqual(filings, []);
+  await confirmed.getByLabel("File as").selectOption("lease");
+  await confirmed.getByRole("button", { name: "File to deal", exact: true }).click();
+  await requests.getByText("Filed as Lease", { exact: true }).waitFor();
+  assert.deepEqual(filings, [{ kind: "lease" }]);
+  const thread = page.locator("deal-client-portal-messages");
+  await thread.getByText("Example yes, sign it", { exact: true }).waitFor();
+  await thread.getByText("Example no, wait for new terms", { exact: true }).waitFor();
+  await thread.getByText("Needs a reply: Example Contact A, Example Contact B", { exact: true }).waitFor();
 });
 
 test("the client portal serves its standalone upload module and posts the selected file", async (t) => {
