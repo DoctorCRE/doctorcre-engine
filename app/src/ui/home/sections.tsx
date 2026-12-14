@@ -42,15 +42,15 @@ export function StepChecklist({
     <div className="step-checklist">
       <p aria-live="polite">{checklist.summary}</p>
       {checklist.items.map(({ id, text, date, checked }) => (
-        <label key={id}>
-          <input
-            type="checkbox"
-            checked={checked}
-            aria-disabled={disabled || undefined}
-            onChange={() => {
-              if (!disabled) change(id, !checked);
-            }}
-          />
+        <button
+          key={id}
+          type="button"
+          aria-pressed={checked}
+          aria-disabled={disabled || undefined}
+          onClick={() => {
+            if (!disabled) change(id, !checked);
+          }}
+        >
           <span>
             {date && (
               <>
@@ -59,7 +59,7 @@ export function StepChecklist({
             )}
             {text}
           </span>
-        </label>
+        </button>
       ))}
     </div>
   );

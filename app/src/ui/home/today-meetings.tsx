@@ -1,14 +1,34 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { OpenArrow } from "./board-snapshot.tsx";
 import { type stakesInPlay, wholeDollars } from "./briefing.ts";
 import type { MeetingRead } from "./meetings";
-import { ended, type MeetingRow, meetingRows, nextChange, nowLine, scheduleTitle, startsIn } from "./today-lines.ts";
+import {
+  ended,
+  type MeetingRow,
+  meetingRows,
+  nextChange,
+  nowLine,
+  type RibbonSlot,
+  ribbonScale,
+  ribbonSlots,
+  scheduleTitle,
+  startsIn,
+} from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
 export type TodayTour = { key: string; label: string; records: { name: string; url: string | null }[] };
 type CalendarRead = { status: string; entries: ({ type: string } & TodayTour)[] };
+type RibbonPlace = CSSProperties & ({ "--at": number } | { "--from": number; "--to": number; "--until": number });
+
+// An hourly tick from 7 AM through 7 PM, labelled every other hour so the labels never crowd.
+const hourMarks = Array.from({ length: 13 }, (_, index) => {
+  const hour = 7 + index;
+  return { at: index / 12, label: index % 2 ? null : `${hour % 12 || 12}${hour < 12 ? "a" : "p"}` };
+});
+const place = (at: number): RibbonPlace => ({ "--at": at });
+const slotPlace = ({ from, to, until }: RibbonSlot): RibbonPlace => ({ "--from": from, "--to": to, "--until": until });
 
 /** Today's planned tours from the same read Calendar uses, so both show the same tours. */
 async function readTours(today: string) {
@@ -154,9 +174,14 @@ export function DayRibbon({
   const marker = nowLine(rows, now);
   const calendar = `/calendar?view=day&d=${today}`;
   const upcoming = tomorrow ? undefined : rows[marker]?.meeting;
-  // The live Now mark sits between the meetings already started and the next one, on today's rail only.
-  const nowMark = (index: number) =>
-    !tomorrow && index === marker && <li className="home-schedule-now" aria-hidden="true" />;
+  const slots = ribbonSlots(rows, today);
+  const empty = !rows.length && !tours.length && !failed && !toursError;
+  const notices = [
+    ...(failed ? ["Meetings unavailable."] : []),
+    ...(toursError ? ["Tours unavailable."] : []),
+    ...(empty ? [pending ? "Loading schedule…" : `Nothing scheduled ${tomorrow ? "tomorrow" : "today"}.`] : []),
+  ];
+  const allDay = rows.filter((_, index) => !slots[index]);
   return (
     <section className="home-day-ribbon" aria-label="Day Ribbon">
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)}>
@@ -164,49 +189,68 @@ export function DayRibbon({
           <strong>{tomorrow ? "Tomorrow" : "Today"}</strong>
           {upcoming && upcoming.all_day !== true && <span>in {startsIn(upcoming.start, now)}</span>}
         </p>
-        <ul className="home-schedule-chips" aria-label="Meetings and tours">
-          {tours.map((tour) => (
-            <li key={tour.key}>
-              <a className="home-schedule-chip" href={tour.records[0]?.url ?? calendar}>
-                <span>Tour</span> {tour.records[0]?.name ?? tour.label}
-              </a>
-            </li>
-          ))}
-          {rows.map(({ id, meeting }, index) => (
-            <Fragment key={id}>
-              {nowMark(index)}
-              <li
-                className="home-schedule-chip"
-                data-ended={ended(meeting, now) || undefined}
-                data-next={index === marker || undefined}
-              >
-                <a className="home-schedule-chip-link" href={calendar}>
-                  {index === marker && <span className="home-schedule-next">Next</span>}
+        {(tours.length > 0 || allDay.length > 0 || notices.length > 0) && (
+          <ul className="home-schedule-untimed" aria-label="All day and tours">
+            {tours.map((tour) => (
+              <li key={tour.key}>
+                <a className="home-schedule-chip" href={tour.records[0]?.url ?? calendar}>
+                  <span>Tour</span> {tour.records[0]?.name ?? tour.label}
+                </a>
+              </li>
+            ))}
+            {allDay.map(({ id, meeting }) => (
+              <li key={id} className="home-schedule-chip">
+                <a className="home-schedule-chip-link" href={calendar} title={meeting.title}>
                   <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
                   <span>{meeting.title}</span>
                 </a>
               </li>
-            </Fragment>
-          ))}
-          {rows.length > 0 && nowMark(rows.length)}
-          {failed && (
-            <li>
-              <span role="status">Meetings unavailable.</span>
-            </li>
+            ))}
+            {notices.map((notice) => (
+              <li key={notice}>
+                <span role="status">{notice}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="home-schedule-track">
+          <ol className="home-schedule-hours" aria-hidden="true">
+            {hourMarks.map(({ at, label }) => (
+              <li key={at} style={place(at)}>
+                {label && <span>{label}</span>}
+              </li>
+            ))}
+          </ol>
+          <ul className="home-schedule-chips" aria-label="Meetings">
+            {rows.map(({ id, meeting }, index) => {
+              const slot = slots[index];
+              return (
+                slot && (
+                  <li
+                    key={id}
+                    className="home-schedule-chip"
+                    style={slotPlace(slot)}
+                    data-ended={ended(meeting, now) || undefined}
+                    data-next={index === marker || undefined}
+                  >
+                    <a
+                      className="home-schedule-chip-link"
+                      href={calendar}
+                      title={`${formatMeetingTime(meeting)} ${meeting.title}`}
+                    >
+                      {index === marker && <span className="home-schedule-next">Next</span>}
+                      <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
+                      <span>{meeting.title}</span>
+                    </a>
+                  </li>
+                )
+              );
+            })}
+          </ul>
+          {!tomorrow && (
+            <span className="home-schedule-now" style={place(ribbonScale(today)(now))} aria-hidden="true" />
           )}
-          {toursError && (
-            <li>
-              <span role="status">Tours unavailable.</span>
-            </li>
-          )}
-          {!rows.length && !tours.length && !failed && !toursError && (
-            <li>
-              <span role="status">
-                {pending ? "Loading schedule…" : `Nothing scheduled ${tomorrow ? "tomorrow" : "today"}.`}
-              </span>
-            </li>
-          )}
-        </ul>
+        </div>
         <a
           className="v2-btn v2-btn--quiet home-ribbon-calendar"
           href={calendar}

@@ -1,9 +1,11 @@
-import { centralToday } from "../central-time.ts";
+import { centralInstant, centralToday } from "../central-time.ts";
 
 export type Meeting = Record<string, unknown> & { key: string | null; title: string; start: string; end: string };
 type Review = Meeting & { key: string };
 export type MeetingRow = { id: string; meeting: Meeting; reviewed: boolean };
 export type Agenda = { day: "today" | "tomorrow"; date: string };
+/** A timed meeting on the Day Ribbon as shares of its span: where it starts and ends, and where the next one starts. */
+export type RibbonSlot = { from: number; to: number; until: number };
 
 const calendarDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const nextDay = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -73,4 +75,25 @@ export function startsIn(start: string, now: number) {
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
+}
+
+const ribbonHours = 12;
+
+/** Where an instant sits on the Day Ribbon's 7 AM to 7 PM Central span, pinned to its ends. */
+export function ribbonScale(day: string) {
+  const opens = Date.parse(centralInstant(`${day}T07:00`));
+  return (at: number) => Math.min(1, Math.max(0, (at - opens) / (ribbonHours * 3_600_000)));
+}
+
+/** Each row's place on the Day Ribbon, null for an all-day meeting, which has no time to hold. */
+export function ribbonSlots(rows: readonly MeetingRow[], day: string): (RibbonSlot | null)[] {
+  const share = ribbonScale(day);
+  const timed = rows.flatMap(({ meeting }) => (meeting.all_day === true ? [] : [Date.parse(meeting.start)]));
+  return rows.map(({ meeting }) => {
+    if (meeting.all_day === true) return null;
+    const start = Date.parse(meeting.start);
+    // With no later meeting the next start is Infinity, which the scale pins to the ribbon's end.
+    const next = Math.min(...timed.filter((at) => at > start));
+    return { from: share(start), to: share(Date.parse(meeting.end)), until: share(next) };
+  });
 }
