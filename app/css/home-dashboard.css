@@ -565,6 +565,24 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-radar-row .v2-tag { white-space: normal; overflow-wrap: anywhere; }
 .home-radar-open, .home-radar-link, .home-radar-retry { min-block-size: var(--touch); margin: var(--space-1) var(--space-3) var(--space-2); }
 
+/* Today's outreach: one row per drafted email, a quiet Skip beside each, one approval for all. */
+.home-outreach-title { margin: var(--space-2) var(--space-3) var(--space-1); }
+.home-outreach-list { display: grid; gap: var(--space-2); margin: 0; padding: 0 var(--space-3); list-style: none; }
+.home-outreach-draft { display: flex; align-items: flex-start; gap: var(--space-2); min-inline-size: 0; }
+.home-outreach-who { display: grid; flex: 1; gap: 2px; min-inline-size: 0; }
+.home-outreach-name { color: var(--fg-1); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
+.home-outreach-who .v2-row-meta, .home-outreach-reason, .home-outreach-preview {
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.home-outreach-preview summary { cursor: pointer; color: var(--fg-1); }
+.home-outreach-preview p { margin: var(--space-1) 0 0; white-space: pre-line; }
+.home-outreach-subject { color: var(--fg-1); font-weight: var(--font-weight-medium); }
+.home-outreach-draft .v2-btn { flex: none; min-block-size: var(--touch); }
+.home-outreach-approve, .home-outreach-link { min-block-size: var(--touch); margin: var(--space-2) var(--space-3); }
+
 /* Ask Doc sits under the move's details and above its actions: a suggested start, then one field with Send. */
 .home-ask-doc-host { padding: var(--space-3) var(--space-5); border-block-start: 1px solid var(--line-1); }
 .v2-sheet .home-ask-doc-host { padding: var(--space-4) var(--space-4) var(--space-3); }

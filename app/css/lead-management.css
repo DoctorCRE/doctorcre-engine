@@ -234,3 +234,5 @@
   .office-visit-form :is(.v2-field, .v2-btn),
   .office-visits-link { min-block-size: 46px; min-inline-size: 46px; }
 }
+/* Manual enrollment waits behind its summary so Campaigns opens on the rosters and the queue. */
+.lead-management-manual > summary { display: flex; align-items: center; min-block-size: var(--touch); cursor: pointer; font-weight: var(--font-weight-strong); }

@@ -3,10 +3,12 @@ import {
   type EmailCheckStatus,
   LEAD_PLAY_CATEGORIES,
   LEAD_VERTICALS,
+  type LeadCampaignRosters,
   type LeadCampaigns,
   type LeadPlayCategory,
   type LeadVertical,
   OUTREACH_HARD_CAP,
+  SEQUENCE_AUDIENCES,
 } from "../../../../shared/lead-management-wire.ts";
 import {
   type EnrollmentPreview,
@@ -257,9 +259,7 @@ type Recipient = { kind: "candidate" | "party"; id: string };
 
 function defaultSpecialties(sequence: Sequence): LeadVertical[] {
   if (sequence.vertical) return [sequence.vertical];
-  if (sequence.slug === "dental-opto-associates") return ["dental", "optometry"];
-  if (sequence.slug === "medical-aprn-associates") return ["medical", "aprn"];
-  return [];
+  return [...(SEQUENCE_AUDIENCES[sequence.slug] ?? [])];
 }
 
 type BatchPreview = {
@@ -624,6 +624,78 @@ function SendQueue({ queue, counts }: Pick<LeadCampaigns, "queue" | "counts">) {
   );
 }
 
+type Roster = LeadCampaignRosters["sequences"][number];
+type RosterPerson = Roster["people"][number];
+
+const centralDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
+const onDay = (at: string) => centralDay.format(new Date(at));
+
+export function rosterStage({ status, last_sent, next_send, stopped_at }: RosterPerson) {
+  const ended = (label: string) => (stopped_at ? `${label} · ${onDay(stopped_at)}` : label);
+  switch (status) {
+    case "replied":
+      return ended("Replied");
+    case "stopped":
+      return ended("Stopped");
+    case "paused":
+      return "Paused for a possible reply";
+    case "completed":
+      return last_sent ? `Completed · Touch ${last_sent.step_order} sent ${onDay(last_sent.at)}` : "Completed";
+    case "active":
+      return (
+        [
+          last_sent && `Touch ${last_sent.step_order} sent · ${onDay(last_sent.at)}`,
+          next_send && `Touch ${next_send.step_order} scheduled · ${onDay(next_send.at)}`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || "Active"
+      );
+  }
+}
+
+function CampaignRoster({ roster, mode }: { roster: Roster; mode: string }) {
+  const { counts, people } = roster;
+  const metrics: [string, number][] = [
+    ["Active", counts.active],
+    ...counts.touches.map(({ step_order, count }): [string, number] => [`Touch ${step_order}`, count]),
+    ["Replied", counts.replied],
+    ["Completed", counts.completed],
+    ["Stopped", counts.stopped],
+  ];
+  return (
+    <section className="lead-management-card lead-management-form" aria-label={roster.name}>
+      <h4>{roster.name}</h4>
+      <dl className="lead-management-metrics">
+        {metrics.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {people.length ? (
+        <details>
+          <summary>Enrolled people ({people.length})</summary>
+          <ul className="lead-management-list">
+            {people.map((person) => (
+              <li key={person.enrollment_id}>
+                <ProfileLink id={person.profile_id} mode={mode}>
+                  {person.name}
+                </ProfileLink>
+                <small>
+                  {rosterStage(person)} · {person.partner}
+                </small>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : (
+        <p className="lead-management-muted">No one enrolled yet.</p>
+      )}
+    </section>
+  );
+}
+
 export function CampaignsView({
   client,
   recipient,
@@ -638,9 +710,11 @@ export function CampaignsView({
   const queue = useLeadRead(client.outreachQueue);
   const sources = useLeadRead(client.sources);
   const scorecard = useLeadRead(client.scorecard);
+  const rosters = useLeadRead(client.rosters);
   const refreshDispatch = () => {
     control.refresh();
     queue.refresh();
+    rosters.refresh();
   };
   return (
     <>
@@ -658,6 +732,7 @@ export function CampaignsView({
               sequences.refresh();
               sources.refresh();
               scorecard.refresh();
+              rosters.refresh();
             }}
           >
             Refresh campaigns
@@ -681,19 +756,34 @@ export function CampaignsView({
         {queue.state.kind === "loading" && <p role="status">Loading send queue…</p>}
         {queue.state.kind === "error" && <p role="alert">Could not load today’s queue. {queue.state.message}</p>}
       </div>
+      <section className="lead-management-stack" aria-labelledby="campaign-rosters">
+        <h3 id="campaign-rosters">Who is in each campaign</h3>
+        {rosters.state.kind === "loading" && <p role="status">Loading campaign rosters…</p>}
+        {rosters.state.kind === "error" && <p role="alert">Could not load campaign rosters. {rosters.state.message}</p>}
+        {rosters.state.kind === "ready" && (
+          <div className="lead-management-grid">
+            {rosters.state.data.sequences.map((roster) => (
+              <CampaignRoster key={roster.sequence_id} roster={roster} mode={mode} />
+            ))}
+          </div>
+        )}
+      </section>
       {sequences.state.kind === "loading" && <p role="status">Loading sequences…</p>}
       {sequences.state.kind === "error" && <p role="alert">Could not load sequences. {sequences.state.message}</p>}
       {sequences.state.kind === "ready" && (
         <div className="lead-management-grid">
           {control.state.kind === "ready" && (
-            <BatchWizard
-              client={client}
-              sequences={sequences.state.data.sequences}
-              control={control.state.data.control}
-              recipient={recipient}
-              mode={mode}
-              refresh={refreshDispatch}
-            />
+            <details className="lead-management-manual" open={recipient !== null || undefined}>
+              <summary>Enroll a batch by hand</summary>
+              <BatchWizard
+                client={client}
+                sequences={sequences.state.data.sequences}
+                control={control.state.data.control}
+                recipient={recipient}
+                mode={mode}
+                refresh={refreshDispatch}
+              />
+            </details>
           )}
           <SequenceEditor client={client} sequences={sequences.state.data.sequences} refresh={sequences.refresh} />
         </div>

@@ -3,11 +3,14 @@ import { z } from "zod";
 import {
   ACTION_CHANNELS,
   type ActionChannel,
+  DAILY_OUTREACH_STATES,
   EMAIL_CHECK_STATUSES,
   EMAIL_VERIFIER_PROVIDERS,
   type EmailCheckStatus,
   type EmailVerifierSummary,
+  LEAD_CAMPAIGN_ROSTERS_VERSION,
   LEAD_CAMPAIGN_SCORECARD_VERSION,
+  LEAD_DAILY_OUTREACH_VERSION,
   LEAD_HUB_CATEGORIES_V2_VERSION,
   LEAD_PLAY_CATEGORIES,
   LEAD_PROFILE_V2_VERSION,
@@ -15,7 +18,9 @@ import {
   LEAD_SOPS_VERSION,
   LEAD_VERTICALS,
   type LEASE_RENEWAL_WINDOW,
+  type LeadCampaignRosters,
   type LeadCampaignScorecard,
+  type LeadDailyOutreach,
   type LeadEnrolledBy,
   type LeadHubCategoriesV2,
   type LeadPlayCategory,
@@ -25,6 +30,7 @@ import {
   type LeaseBucket,
   OUTREACH_HARD_CAP,
   OUTREACH_SEND_STATUSES,
+  ROSTER_STATUSES,
   SOP_IDS,
   WALK_IN_OUTCOMES,
 } from "../../../../shared/lead-management-wire.ts";
@@ -327,6 +333,62 @@ const campaignScorecard: z.ZodType<LeadCampaignScorecard> = z.strictObject({
   generated_at: timestamp,
 });
 
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const dailyOutreach: z.ZodType<LeadDailyOutreach> = z.strictObject({
+  schema_version: z.literal(LEAD_DAILY_OUTREACH_VERSION),
+  date,
+  state: z.enum(DAILY_OUTREACH_STATES),
+  preview_fingerprint: sha256.nullable(),
+  approved: count,
+  drafts: z.array(
+    z.strictObject({
+      enrollment_id: id,
+      profile_id: id,
+      name: text,
+      vertical: leadVerticalSchema,
+      city: text.nullable(),
+      sequence_name: text,
+      reason: text,
+      touches: z.array(
+        z.strictObject({ step_order: z.int().positive(), delay_days: count, subject: text, body: text }),
+      ),
+    }),
+  ),
+});
+const rosterTouch = z.strictObject({ step_order: z.int().positive(), at: timestamp }).nullable();
+const campaignRosters: z.ZodType<LeadCampaignRosters> = z.strictObject({
+  schema_version: z.literal(LEAD_CAMPAIGN_ROSTERS_VERSION),
+  sequences: z.array(
+    z.strictObject({
+      sequence_id: id,
+      name: text,
+      counts: z.strictObject({
+        active: count,
+        replied: count,
+        completed: count,
+        stopped: count,
+        touches: z.array(z.strictObject({ step_order: z.int().positive(), count })),
+      }),
+      people: z.array(
+        z.strictObject({
+          enrollment_id: id,
+          profile_id: id,
+          name: text,
+          partner: text,
+          status: z.enum(ROSTER_STATUSES),
+          last_sent: rosterTouch,
+          next_send: rosterTouch,
+          stopped_at: timestamp.nullable(),
+        }),
+      ),
+    }),
+  ),
+});
+const dailyApproval = z.union([
+  z.object({ approved: count, sends_queued: count }),
+  z.object({ replayed: z.literal(true) }),
+]);
+
 const verifierSummary: z.ZodType<EmailVerifierSummary> = z.object({
   provider: z.enum(EMAIL_VERIFIER_PROVIDERS).nullable().catch(null),
   paid: z.boolean(),
@@ -426,7 +488,11 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
           case "batch_superseded":
             throw new Error("A newer draft replaced this batch. Preview the batch again.");
           case "batch_preview_changed":
-            throw new Error("This batch changed. Preview the batch again from selection.");
+            throw new Error(
+              path.startsWith("/outreach/daily-batch")
+                ? "Today’s outreach changed. Review the refreshed drafts and approve again."
+                : "This batch changed. Preview the batch again from selection.",
+            );
           case "invalid_csv":
             throw new Error("This file could not be read. Choose a Florida licensure CSV or TSV file.");
         }
@@ -476,6 +542,19 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     sequences: (signal: AbortSignal) => read("/sequences", sequenceList, signal),
     outreachControl: (signal: AbortSignal) => read("/outreach/control", outreachControl, signal),
     outreachQueue: (signal: AbortSignal) => read("/outreach/queue", outreachQueue, signal),
+    rosters: (signal: AbortSignal) => read("/campaigns/rosters", campaignRosters, signal),
+    dailyOutreach: (signal: AbortSignal) => read("/outreach/daily-batch", dailyOutreach, signal),
+    async prepareDailyOutreach() {
+      return dailyOutreach.parse(await (await post("/outreach/daily-batch/prepare", {})).json());
+    },
+    async skipDailyDraft(enrollmentId: string) {
+      const response = await post("/outreach/daily-batch/skip", { enrollment_id: enrollmentId });
+      return dailyOutreach.parse(await response.json());
+    },
+    async approveDailyOutreach(fingerprint: string) {
+      const response = await post("/outreach/daily-batch/approve", { preview_fingerprint: fingerprint });
+      return dailyApproval.parse(await response.json());
+    },
     claim: (id: string) => post(`/candidates/${encodeURIComponent(id)}/promote`, {}),
     decline: (id: string, reason: string) => post(`/candidates/${encodeURIComponent(id)}/decline`, { reason }),
     officeVisitPlan: async (day: string, q: string, hours: VerifiedOfficeHours[]) => {
