@@ -10,7 +10,7 @@ import { businessDay } from './business-date.js';
 import { daysBetween, toDay } from './calendar-model.js';
 import { formatCalendarDate } from './visual-system.js';
 import { automaticPhaseReceipt, dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './deal-items.js';
-import { dealTypeLabel } from './live-client.js';
+import { dealTypeLabel, fetchRead } from './live-client.js';
 import { attentionReason, requireReviewReceipt } from './deal-review-model.js';
 import { showToast } from './toast.js';
 import {onDialogClosed} from './dialog-lifecycle.js';
@@ -47,6 +47,8 @@ const state = {
   // the changes feed drives receipts, presence and capture, and asks for a new
   // snapshot, but never writes a value. See board-sync.mjs.
   boardSync: null,
+  // Which applied snapshot is on screen; the account's locations read again on each new one.
+  boardSnapshot: 0,
   mode: 'fixture',
   accountId: null, filter: 'active', query: '',
   changed: new Set(),
@@ -613,14 +615,48 @@ function renderAccountKanban(deals) {
 }
 
 let boardRows;
+// Props for the open account's rollup, or null; each queued step brings the island to the latest.
+let rollupWanted = null;
+let accountRollup = Promise.resolve(null);
+// A partner's Refresh still reading the board; the open account's copy waits for it.
+let manualBoardRead = null;
+
+async function readEngine(path, signal) {
+  const response = await fetchRead(`/api/engine/${path}`, { headers: { accept: 'application/json' }, cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`Engine read answered ${response.status}`);
+  return response.json();
+}
+
+async function settleAccountRollup(handle) {
+  if (!rollupWanted) { handle?.dispose(); return null; }
+  if (handle) { handle.update(rollupWanted); return handle; }
+  const { mountNationalAccountRollup } = await import('./ui-client-deals.generated.js');
+  // Leaving the account while the bundle loaded means there is nothing to mount.
+  return rollupWanted && mountNationalAccountRollup($('#accountRollup'), rollupWanted);
+}
+
+const accountDetailShown = () => Boolean(state.accountId) && !state.query && $('#closedDealsView').hidden;
+
+// The open account's locations, deal owners, territory flags and brand update come from the engine.
+function syncAccountRollup() {
+  const accountId = accountDetailShown() && state.boardFromEngine ? state.accountId : null;
+  const host = $('#accountRollup');
+  host.hidden = !accountId;
+  rollupWanted = accountId && {
+    accountId, read: readEngine, boardSnapshot: state.boardSnapshot, boardReading: Boolean(manualBoardRead),
+  };
+  accountRollup = accountRollup.then(settleAccountRollup)
+    .catch(() => { host.textContent = "Couldn't load locations."; return null; });
+}
 
 function renderBoardOnly() {
   // Before the board's own visibility is considered: an unconfirmed change
   // belongs to the page, not to whichever workspace or filter is showing.
   renderPendingWrites();
   const closed = !$('#closedDealsView').hidden;
-  const accountDetail = Boolean(state.accountId) && !state.query && !closed;
+  const accountDetail = accountDetailShown();
   $('#accountKanban').hidden = !accountDetail;
+  syncAccountRollup();
   $('#tableFrame').hidden = accountDetail || closed;
   $('.sticky-table-header').hidden = accountDetail || closed;
   if (closed) { renderNationalClosedDeals(); return; }
@@ -2173,7 +2209,15 @@ function wireEvents() {
     if (accountId) $(`[data-account="${CSS.escape(accountId)}"]`)?.focus({ preventScroll: true });
   };
   $('#stickyAddButton').onclick = addMarketDealForm;
-  $('#nationalRefresh').onclick = () => void state.boardSync.refreshBoard({ reason: 'manual' });
+  $('#nationalRefresh').onclick = async () => {
+    const read = state.boardSync.refreshBoard({ reason: 'manual' });
+    manualBoardRead = read;
+    syncAccountRollup();
+    try { await read; } finally {
+      if (manualBoardRead === read) manualBoardRead = null;
+      syncAccountRollup();
+    }
+  };
   $('#receiptsJump').onclick = goToReceipts;
   $('#ownerButton').onclick = accountOwnerForm;
   $('#callModeButton').onclick = () => state.callModeUi.open();
@@ -2223,7 +2267,12 @@ async function boot() {
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client.changeFeedEnabled !== false,
     // Only a snapshot that is still current reaches this callback, and it
     // already carries any value a confirmed local write is holding.
-    applyBoard: (board) => { applyBoardSnapshot(board); if (!userIsEditing()) renderPreservingFocus(); },
+    applyBoard: (board, { snapshot }) => {
+      state.boardSnapshot = snapshot;
+      applyBoardSnapshot(board);
+      // Editing defers the board's repaint, never the open account's locations.
+      if (userIsEditing()) syncAccountRollup(); else renderPreservingFocus();
+    },
     onStatus: setSync,
   });
   installCallMode();

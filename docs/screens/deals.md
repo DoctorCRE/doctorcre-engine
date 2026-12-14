@@ -44,6 +44,8 @@ The account owner manages the brand relationship. Individual deals belong to fra
 
 National accounts appear in a horizontal row of tiles. The plus tile opens Add national account. Selecting an account shows its active deals by phase below the tiles. The update time sits in the footer.
 
+Below the phases, Locations lists each member location as of a chosen day, today by default. The day decides which locations and referrals count. Each deal still shows its current state, its own owner and the brand program requirements still missing, and the screen and the copied update both say so. Two locations with open deals in one market are flagged as duplicate territory. Copy brand update copies a plain update for that brand only: each location's deal states, owners and missing program requirements. It never includes files, notes, terms, territory flags or internal close-out steps, and nothing is sent. Copy waits while a newer day or a refreshed board is still being read. On a desktop the phases keep room for their deal cards, and the page scrolls to Locations when both do not fit.
+
 ## Deal page
 
 The deal page is the working record. Its header identifies one deal and makes its place in the board or review clear. Use the record name once and preserve where the partner came from.
