@@ -115,6 +115,8 @@ const HINTS = {
 	lesson_supersession_unavailable: "Remove predecessor items from this lesson.",
 	playbook_unavailable: "Open a deal with an approved workflow.",
 	preview_changed: "Prepare a new preview before releasing this copy.",
+	no_material_change:
+		"Nothing the client sees changed since the last approved update.",
 	deal_not_found: "Choose an existing deal.",
 	invalid_amount: "Enter a positive amount with up to two decimal places.",
 	payments_exceed_gross: "The installments would exceed the recorded gross.",

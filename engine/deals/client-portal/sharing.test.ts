@@ -62,7 +62,8 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
 	t.after(cleanup);
-	const [owner, deal, contact, email, step] = [
+	const [owner, deal, contact, email, step, copy] = [
+		randomUUID(),
 		randomUUID(),
 		randomUUID(),
 		randomUUID(),
@@ -73,12 +74,14 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${contact}', 'client_contact');
 		insert into party_email (id, party_id, address, label) values ('${email}', '${contact}', 'contact@example.test', 'work');
 		insert into next_step (id, deal_id, what, owner_party_id) values ('${step}', '${deal}', 'Pick tour dates', '${owner}');
+		insert into playbook_snapshot (id, deal_id, prepared_by_user_id, content, input_hash, released_by_user_id, released_at)
+			values ('${copy}', '${deal}', '${owner}', 'Example copy', repeat('a', 64), '${owner}', now());
 		commit;
 	`);
 	const path = "/api/engine/deals/:deal/client-portal";
@@ -126,6 +129,12 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 			})
 		).status,
 		404,
+	);
+	assert.equal(
+		(await call("sharing/releases", { kind: "client_copy", subject: copy }))
+			.status,
+		404,
+		"a client copy reaches the portal only through its revalidated release",
 	);
 	const state = (await (await call("sharing/state")).json()) as {
 		portal_url: string;
