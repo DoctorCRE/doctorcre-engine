@@ -316,6 +316,7 @@ type InboxProps = {
   docLinkRequest: DocLinkRequest | undefined;
   drafts: DraftEdits;
   actor?: "joe" | "dell" | null | undefined;
+  readOnly?: boolean;
 };
 function PartnerAskCard({
   itemId,
@@ -797,6 +798,7 @@ function Inbox({
   drafts,
   coverPartner,
   actor,
+  readOnly = false,
 }: InboxProps & { coverPartner?: (() => void) | undefined }) {
   const route = useLocation();
   const home = route.pathname === "/";
@@ -2679,7 +2681,7 @@ function Inbox({
               </div>
             )}
             <div className="home-board-figures">
-              <DailyOutreachCard enabled={redesigned} />
+              <DailyOutreachCard enabled={redesigned} readOnly={readOnly} />
               <DealBoardSnapshot
                 data={deals.data}
                 unavailable={deals.isError}
@@ -3093,6 +3095,7 @@ export function mountInbox(
   docLinkRequest?: DocLinkRequest,
   drafts = createDraftEdits(),
   actor?: InboxProps["actor"],
+  readOnly = false,
 ) {
   const query = new QueryClient({
     defaultOptions: {
@@ -3111,7 +3114,7 @@ export function mountInbox(
     },
   });
   const root = createRoot(host);
-  const props = { client, docLinkRequest, drafts, actor };
+  const props = { client, docLinkRequest, drafts, actor, readOnly };
   const inbox: ReactNode = <Inbox {...props} />;
   root.render(
     <QueryClientProvider client={query}>

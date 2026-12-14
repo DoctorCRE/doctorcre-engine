@@ -28,11 +28,10 @@ function touchOneTiming({ date, firstAt }: Approval) {
   return `Touch 1 goes out through Outlook in the next send window, ${sendDay.format(new Date(firstAt))}`;
 }
 
-// Home asks the Engine to draft at most once a session per day; a read-only session cannot draft and shows nothing.
-async function todaysOutreach(client: LeadClient, store: PrepareStore, signal: AbortSignal) {
+async function todaysOutreach(client: LeadClient, store: PrepareStore, readOnly: boolean, signal: AbortSignal) {
   const today = await client.dailyOutreach(signal);
   const asked = `doctorcre-daily-outreach:${today.date}`;
-  if (today.state !== "unprepared" || store.getItem(asked)) return today;
+  if (today.state !== "unprepared" || readOnly || store.getItem(asked)) return today;
   store.setItem(asked, "1");
   return client.prepareDailyOutreach().catch(() => today);
 }
@@ -74,17 +73,19 @@ function Draft({ draft, busy, skip }: { draft: LeadDailyOutreach["drafts"][numbe
 /** Today's drafted lead emails, approved together with one tap. Hidden when nothing waits for approval. */
 export function DailyOutreachCard({
   enabled,
+  readOnly,
   client = defaultClient,
   store,
 }: {
   enabled: boolean;
+  readOnly: boolean;
   client?: LeadClient;
   store?: PrepareStore;
 }) {
   const cache = useQueryClient();
   const read = useQuery({
     queryKey: OUTREACH_QUERY_KEY,
-    queryFn: ({ signal }) => todaysOutreach(client, store ?? sessionStorage, signal),
+    queryFn: ({ signal }) => todaysOutreach(client, store ?? sessionStorage, readOnly, signal),
     enabled,
   });
   const [approved, setApproved] = useState<Approval | null>(null);

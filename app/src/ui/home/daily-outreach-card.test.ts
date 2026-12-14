@@ -90,7 +90,7 @@ async function flush(work: () => unknown = () => {}): Promise<void> {
   });
 }
 
-async function mount(answer: (call: Call) => Reply, seed: Record<string, string> = {}) {
+async function mount(answer: (call: Call) => Reply, readOnly = false) {
   const calls: Call[] = [];
   const client = createLeadClient(async (path, init) => {
     const call = {
@@ -102,7 +102,7 @@ async function mount(answer: (call: Call) => Reply, seed: Record<string, string>
     const reply = answer(call);
     return Response.json(reply.body, { status: reply.status });
   });
-  const values = new Map(Object.entries(seed));
+  const values = new Map<string, string>();
   const store = {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => void values.set(key, value),
@@ -114,7 +114,7 @@ async function mount(answer: (call: Call) => Reply, seed: Record<string, string>
     defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
   });
   const root = createRoot(host);
-  const element = createElement(DailyOutreachCard, { enabled: true, client, store });
+  const element = createElement(DailyOutreachCard, { enabled: true, readOnly, client, store });
   await flush(() => root.render(createElement(QueryClientProvider, { client: queries }, element)));
   return {
     calls,
@@ -189,7 +189,7 @@ test("Home shows today's drafts with previews, skips one, then approves the rest
   await home.unmount();
 });
 
-test("Home drafts today's batch once a day and stays quiet when a read-only session cannot", async () => {
+test("Home drafts today's batch once a day in a writable session", async () => {
   const drafted = await mount(({ method }) =>
     method === "GET"
       ? { status: 200, body: batch({ state: "unprepared", preview_fingerprint: null, drafts: [] }) }
@@ -201,24 +201,24 @@ test("Home drafts today's batch once a day and stays quiet when a read-only sess
   );
   assert.match(drafted.text(), /\(2 ready\)/);
   assert.equal(drafted.values.get("doctorcre-daily-outreach:2026-12-15"), "1");
-  await drafted.unmount();
 
-  const unprepared = batch({ state: "unprepared", preview_fingerprint: null, drafts: [] });
-  const asked = await mount(() => ({ status: 200, body: unprepared }), { "doctorcre-daily-outreach:2026-12-15": "1" });
+  await drafted.refresh();
   assert.deepEqual(
-    asked.calls.map(({ method }) => method),
-    ["GET"],
+    drafted.calls.map(({ method }) => method),
+    ["GET", "POST", "GET"],
   );
-  assert.equal(asked.text(), "");
-  await asked.unmount();
+  assert.equal(drafted.text(), "");
+  await drafted.unmount();
+});
 
-  const readOnly = await mount(({ method }) =>
-    method === "GET" ? { status: 200, body: unprepared } : { status: 403, body: { error: "read_only_session" } },
-  );
+test("Home reads the unprepared batch without drafting in a read-only session", async () => {
+  const unprepared = batch({ state: "unprepared", preview_fingerprint: null, drafts: [] });
+  const readOnly = await mount(() => ({ status: 200, body: unprepared }), true);
   assert.deepEqual(
     readOnly.calls.map(({ method }) => method),
-    ["GET", "POST"],
+    ["GET"],
   );
+  assert.equal(readOnly.values.size, 0);
   assert.equal(readOnly.text(), "");
   await readOnly.unmount();
 });

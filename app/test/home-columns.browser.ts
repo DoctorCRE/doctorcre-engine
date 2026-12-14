@@ -64,10 +64,12 @@ test("Read-only Home stays open when today's outreach is unprepared", async (t) 
   loaded.resolve();
   await Promise.race([
     ended,
-    expect.poll(async () => {
-      await page.getByRole("button", { name: "Refresh Home" }).click();
-      return reads;
-    }).toBeGreaterThan(1),
+    expect
+      .poll(async () => {
+        await page.getByRole("button", { name: "Refresh Home" }).click();
+        return reads;
+      })
+      .toBeGreaterThan(1),
   ]);
   assert.deepEqual({ path: new URL(page.url()).pathname, prepares }, { path: "/", prepares: 0 });
   await expect(page.getByRole("heading", { name: "Your Moves" })).toBeVisible();
