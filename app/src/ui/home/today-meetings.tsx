@@ -9,9 +9,9 @@ import {
   meetingRows,
   nextChange,
   nowLine,
-  type RibbonSlot,
+  type RibbonBar,
+  ribbonBars,
   ribbonScale,
-  ribbonSlots,
   scheduleTitle,
   startsIn,
 } from "./today-lines.ts";
@@ -21,7 +21,7 @@ const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", ho
 export type TodayTour = { key: string; label: string; records: { name: string; url: string | null }[] };
 type CalendarRead = { status: string; entries: ({ type: string } & TodayTour)[] };
 type RibbonPlace = CSSProperties &
-  ({ "--at": number } | { "--lanes": number } | Record<`--${Exclude<keyof RibbonSlot, "lanes">}`, number>);
+  ({ "--at": number } | { "--lanes": number } | Record<`--${"from" | "to" | "lane"}`, number>);
 
 // An hourly tick from 7 AM through 7 PM, labelled every other hour so the labels never crowd.
 const hourMarks = Array.from({ length: 13 }, (_, index) => {
@@ -29,17 +29,7 @@ const hourMarks = Array.from({ length: 13 }, (_, index) => {
   return { at: index / 12, label: index % 2 ? null : `${hour % 12 || 12}${hour < 12 ? "a" : "p"}` };
 });
 const place = (at: number): RibbonPlace => ({ "--at": at });
-const slotPlace = ({ from, to, left, until, lane }: RibbonSlot): RibbonPlace => ({
-  "--from": from,
-  "--to": to,
-  "--left": left,
-  "--until": until,
-  "--lane": lane,
-});
-// The ribbon grows a lane for each extra lane its most crowded run of chips needs.
-const lanePlace = (slots: readonly (RibbonSlot | null)[]): RibbonPlace => ({
-  "--lanes": Math.max(1, ...slots.map((slot) => slot?.lanes ?? 1)),
-});
+const barPlace = ({ from, to, lane }: RibbonBar): RibbonPlace => ({ "--from": from, "--to": to, "--lane": lane });
 
 /** Today's planned tours from the same read Calendar uses, so both show the same tours. */
 async function readTours(today: string) {
@@ -158,6 +148,84 @@ function NextMeeting({
   );
 }
 
+type TimedMeeting = {
+  id: string;
+  meeting: MeetingRow["meeting"];
+  bar: RibbonBar;
+  label: string;
+  next: true | undefined;
+  ended: true | undefined;
+};
+
+const lanePlace = (timed: readonly TimedMeeting[]): RibbonPlace => ({
+  "--lanes": Math.max(1, ...timed.map(({ bar }) => bar.lane + 1)),
+});
+
+function timedMeetings(rows: readonly MeetingRow[], bars: readonly (RibbonBar | null)[], marker: number, now: number) {
+  return rows.flatMap(({ id, meeting }, index): TimedMeeting[] => {
+    const bar = bars[index];
+    if (!bar) return [];
+    const label = `${formatMeetingTime(meeting)} ${meeting.title}`;
+    return [{ id, meeting, bar, label, next: index === marker || undefined, ended: ended(meeting, now) || undefined }];
+  });
+}
+
+/** The 7 AM to 7 PM scale with a bar per timed meeting, the current time on today's, and the meetings listed under it. */
+function ScheduleTimeline({
+  timed,
+  calendar,
+  now,
+}: {
+  timed: readonly TimedMeeting[];
+  calendar: string;
+  now: number | undefined;
+}) {
+  return (
+    <div className="home-schedule-timeline">
+      <div className="home-schedule-track" style={lanePlace(timed)}>
+        <ol className="home-schedule-hours" aria-hidden="true">
+          {hourMarks.map(({ at, label }) => (
+            <li key={at} style={place(at)}>
+              {label && <span>{label}</span>}
+            </li>
+          ))}
+        </ol>
+        {/* Each bar repeats its chip's link for the pointer; the chip below is the one keyboard stop. */}
+        <div className="home-schedule-bars">
+          {timed.map(({ id, bar, label, next, ended }) => (
+            <a
+              key={id}
+              href={calendar}
+              tabIndex={-1}
+              title={label}
+              style={barPlace(bar)}
+              data-mark={next ? "next" : ended && "ended"}
+              data-early={bar.early || undefined}
+              data-late={bar.late || undefined}
+            >
+              <span className="sr-only">{label}</span>
+            </a>
+          ))}
+        </div>
+        {now !== undefined && <span className="home-schedule-now" style={place(now)} aria-hidden="true" />}
+      </div>
+      {timed.length > 0 && (
+        <ul className="home-schedule-chips" aria-label="Meetings">
+          {timed.map(({ id, meeting, label, next, ended }) => (
+            <li key={id} className="home-schedule-chip" data-next={next} data-ended={ended}>
+              <a className="home-schedule-chip-link" href={calendar} title={label}>
+                {next && <span className="home-schedule-next">Next</span>}
+                <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
+                <span>{meeting.title}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function DayRibbon({
   rows,
   today,
@@ -185,16 +253,16 @@ export function DayRibbon({
   const marker = nowLine(rows, now);
   const calendar = `/calendar?view=day&d=${today}`;
   const upcoming = tomorrow ? undefined : rows[marker]?.meeting;
-  const slots = ribbonSlots(rows, today, marker);
+  const bars = ribbonBars(rows, today);
   const empty = !rows.length && !tours.length && !failed && !toursError;
   const notices = [
     ...(failed ? ["Meetings unavailable."] : []),
     ...(toursError ? ["Tours unavailable."] : []),
     ...(empty ? [pending ? "Loading schedule…" : `Nothing scheduled ${tomorrow ? "tomorrow" : "today"}.`] : []),
   ];
-  const allDay = rows.filter((_, index) => !slots[index]);
+  const allDay = rows.filter((_, index) => !bars[index]);
   return (
-    <section className="home-day-ribbon" aria-label="Day Ribbon" style={lanePlace(slots)}>
+    <section className="home-day-ribbon" aria-label="Day Ribbon">
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)}>
         <p className="home-schedule-day">
           <strong>{tomorrow ? "Tomorrow" : "Today"}</strong>
@@ -224,46 +292,11 @@ export function DayRibbon({
             ))}
           </ul>
         )}
-        <div className="home-schedule-track">
-          <ol className="home-schedule-hours" aria-hidden="true">
-            {hourMarks.map(({ at, label }) => (
-              <li key={at} style={place(at)}>
-                {label && <span>{label}</span>}
-              </li>
-            ))}
-          </ol>
-          <ul className="home-schedule-chips" aria-label="Meetings">
-            {rows.map(({ id, meeting }, index) => {
-              const slot = slots[index];
-              return (
-                slot && (
-                  <li
-                    key={id}
-                    className="home-schedule-chip"
-                    style={slotPlace(slot)}
-                    data-stacked={slot.lanes > 1 || undefined}
-                    data-late={slot.left < slot.from || undefined}
-                    data-ended={ended(meeting, now) || undefined}
-                    data-next={index === marker || undefined}
-                  >
-                    <a
-                      className="home-schedule-chip-link"
-                      href={calendar}
-                      title={`${formatMeetingTime(meeting)} ${meeting.title}`}
-                    >
-                      {index === marker && <span className="home-schedule-next">Next</span>}
-                      <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>
-                      <span>{meeting.title}</span>
-                    </a>
-                  </li>
-                )
-              );
-            })}
-          </ul>
-          {!tomorrow && (
-            <span className="home-schedule-now" style={place(ribbonScale(today)(now))} aria-hidden="true" />
-          )}
-        </div>
+        <ScheduleTimeline
+          timed={timedMeetings(rows, bars, marker, now)}
+          calendar={calendar}
+          now={tomorrow ? undefined : ribbonScale(today)(now)}
+        />
         <a
           className="v2-btn v2-btn--quiet home-ribbon-calendar"
           href={calendar}

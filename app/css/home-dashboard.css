@@ -364,13 +364,13 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 }
 .home-v2 [data-inbox-row] { overflow: clip; }
 
-/* A 48px bar, so the schedule, stakes and watch fill in place as their reads answer; each extra meeting lane adds one chip row. */
+/* A 48px bar, so the schedule, stakes and watch fill in place as their reads answer; a day with timed meetings lists them below it. */
 .home-day-ribbon {
   grid-column: 1 / -1;
   display: flex;
   align-items: stretch;
   box-sizing: border-box;
-  block-size: calc(48px + (var(--lanes, 1) - 1) * 26px);
+  min-block-size: 48px;
   min-inline-size: 0;
   border-block-end: 1px solid var(--line-1);
 }
@@ -414,16 +414,21 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   line-height: var(--line-height-small);
 }
 .home-schedule-untimed > li { min-inline-size: 0; }
-/* The day from 7 AM to 7 PM: hourly ticks on a hairline axis, each meeting placed at its own time above it. */
-.home-schedule-track {
-  position: relative;
+/* The day from 7 AM to 7 PM with the meetings listed under it. */
+.home-schedule-timeline {
+  display: flex;
   flex: 1 1 0;
+  flex-direction: column;
   align-self: stretch;
+  gap: 2px;
   min-inline-size: 160px;
   margin-inline: var(--space-2);
-  container-type: inline-size;
-  overflow: clip;
-  overflow-clip-margin: 4px;
+}
+/* Hourly ticks on a hairline axis with a bar for each meeting's time above it: it fills the ribbon alone and keeps to its lanes over the list. */
+.home-schedule-track {
+  position: relative;
+  flex: 1 0 auto;
+  min-block-size: calc(20px + var(--lanes) * 9px);
 }
 .home-schedule-hours {
   position: absolute;
@@ -455,12 +460,28 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-schedule-hours span { position: absolute; inset-block-start: 6px; translate: -50%; }
 .home-schedule-hours > li:first-child span { translate: none; }
 .home-schedule-hours > li:last-child span { translate: -100%; }
-.home-schedule-chips {
+/* A bar covers its meeting's time with a pixel of air before the next; an arrow end marks a meeting that runs past the scale. */
+.home-schedule-bars > a {
   position: absolute;
-  inset: 4px 0 auto;
-  block-size: 24px;
+  inset-block-end: calc(19px + var(--lane) * 9px);
+  inset-inline-start: calc(var(--from) * 100%);
+  inline-size: max(2px, calc((var(--to) - var(--from)) * 100% - 1px));
+  block-size: 8px;
+  border-radius: 2px;
+  background-color: var(--fg-3);
+}
+.home-schedule-bars > a[data-mark="next"] { background-color: var(--accent-mark); }
+.home-schedule-bars > a[data-mark="ended"] { background-color: var(--line-2); }
+.home-schedule-bars > a[data-early] { clip-path: polygon(4px 0, 100% 0, 100% 100%, 4px 100%, 0 50%); }
+.home-schedule-bars > a[data-late] { clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 0 100%); }
+.home-schedule-bars > a[data-early][data-late] { clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%); }
+.home-schedule-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-inline-size: 0;
   margin: 0;
-  padding: 0;
+  padding: 0 0 3px;
   list-style: none;
   white-space: nowrap;
   color: var(--fg-2);
@@ -481,45 +502,20 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   border-radius: var(--radius-2);
   background-color: var(--bg-sheet);
 }
-/* A meeting starts at its time and covers its length; its label may run on into free time, never past the next chip in its lane. */
-.home-schedule-chips > .home-schedule-chip {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: calc(var(--left) * 100%);
-  inline-size: max-content;
-  min-inline-size: max(calc((var(--to) - var(--left)) * 100%), 8px);
-  max-inline-size: calc((var(--until) - var(--left)) * 100% - 2px);
-}
-/* Chips that would cover each other stack in lanes of full height above the axis. */
-.home-schedule-chips > .home-schedule-chip[data-stacked] { inset-block-start: calc(var(--lane) * 26px); }
-/* Too late for its label to run right, a chip fills its label room up to 7 PM; a notch marks its exact start. */
-.home-schedule-chips > .home-schedule-chip[data-late] {
-  inset-inline: auto 0;
-  min-inline-size: calc((var(--until) - var(--left)) * 100% - 2px);
-}
-.home-schedule-chips > .home-schedule-chip[data-late]::after {
-  content: "";
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline-end: max(0px, calc((1 - var(--from)) * 100cqi - 2px));
-  inline-size: 2px;
-  block-size: 5px;
-  background-color: currentColor;
-}
-.home-schedule-chips > .home-schedule-chip:is(:hover, :focus-within) { z-index: 2; max-inline-size: none; }
-/* A late chip grows leftward, so it stops at the track's start. */
-.home-schedule-chips > .home-schedule-chip[data-late]:is(:hover, :focus-within) { max-inline-size: 100%; }
+/* Chips share a row down to 140px each before wrapping, and none grows past its own text; the Next chip asks for all of its text. */
+.home-schedule-chips > .home-schedule-chip { flex: 1 1 0; min-inline-size: min(100%, 140px); max-inline-size: max-content; }
+.home-schedule-chips > .home-schedule-chip[data-next] { flex-basis: auto; }
 .home-schedule-chip time { font-variant-numeric: tabular-nums; }
 .home-schedule-chip-link { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 5px; min-inline-size: 0; max-inline-size: 100%; overflow: hidden; color: inherit; text-decoration: none; }
 .home-schedule-chip-link > :is(.home-schedule-next, time) { flex: none; }
 .home-schedule-chip-link > span:last-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-schedule-chip-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-1); }
-.home-schedule-chip[data-next] { z-index: 1; border-color: var(--ring); background-color: var(--bg-raised); color: var(--fg-1); }
+.home-schedule-chip[data-next] { border-color: var(--ring); background-color: var(--bg-raised); color: var(--fg-1); }
 .home-schedule-chip[data-ended] { border-color: var(--line-1); color: var(--fg-3); }
 .home-schedule-next { color: var(--accent-ink); font-weight: var(--font-weight-strong); }
 .home-schedule-now {
   position: absolute;
-  z-index: 3;
+  z-index: 1;
   inset-block: 2px 16px;
   inset-inline-start: calc(var(--at) * 100% - 1px);
   inline-size: 2px;
