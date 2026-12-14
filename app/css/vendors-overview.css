@@ -61,12 +61,13 @@ body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-
   .vendor-meetings h2 { padding: var(--space-3) var(--space-4) var(--space-2); }
   .vendor-meetings label.field { max-inline-size: none; padding: 0 var(--space-4) var(--space-3); }
   .vendor-meetings .vendor-meetings-search-icon { inset-inline-start: calc(var(--space-4) + var(--space-2)); }
-  .vendor-meetings label.field input { min-block-size: 44px; }
+  .vendor-meetings label.field input { min-block-size: 44px; font-size: var(--font-size-body); }
   #vendor-meetings-results > :is([role="status"], [role="alert"], p) { margin-inline: var(--space-4); }
   #vendor-meetings-results > [role="status"][data-calendar-status="partial"] { margin: 0; padding: var(--space-2) var(--space-4); }
   .vendor-meetings-actions { padding-inline: var(--space-4); }
   .vendor-meetings-actions .v2-btn, #vendor-meetings-results > .action { min-block-size: 44px; min-inline-size: 44px; }
   .vendor-meetings-list > li { gap: var(--space-1); padding: var(--space-3) var(--space-4); }
   .vendor-meetings-list > li > a { display: inline-flex; align-items: center; min-block-size: 44px; min-inline-size: 44px; margin-block: -10px; }
+  .vendor-meetings-list > li > ul[aria-label="Research needed"] { margin: 0; }
   #vendor-meetings-results { overflow: visible; }
 }

@@ -713,10 +713,13 @@ async function launchVendorEmail() {
 }
 
 function vendorContactsHtml(record) {
-  const contacts = (record.people || []).map(({ company, contact, office }) => el("li", null,
+  const vendorName = withoutRecordCodes(record.name);
+  const contacts = (record.people || []).map(({ company, contact, office }) => {
+    const companyName = company ? withoutRecordCodes(company.name) : "";
+    return el("li", null,
       el("h4", null, withoutRecordCodes(contact.name)),
       "\n      ",
-      company ? el("p", { "class": "note-summary" }, withoutRecordCodes(company.name)) : '',
+      companyName && companyName !== vendorName ? el("p", { "class": "note-summary" }, companyName) : '',
       "\n      ",
       el("dl", null,
         "\n        ",
@@ -737,7 +740,8 @@ function vendorContactsHtml(record) {
         office.expires_on ? ` · Expires ${office.expires_on}` : '',
       ) : '',
       "\n    ",
-    ));
+    );
+  });
   if (!contacts.length) return "";
   return el("section", { "class": "record-section vendor-contacts-section", "aria-label": "Vendor contacts" },
     el("h3", null, "Contacts & offices"),
@@ -1402,18 +1406,18 @@ function renderScope() {
     rows ? stageChipsHtml(rows, chosen) : "",
   ]);
   const prevScroll = dom.vendorScope.querySelector(".stage-chips")?.scrollLeft ?? 0;
-  if (sameChildren(dom.vendorScope, content)) return;
-  dom.vendorScope.replaceChildren(content);
+  const unchanged = sameChildren(dom.vendorScope, content);
+  if (!unchanged) dom.vendorScope.replaceChildren(content);
   const bar = dom.vendorScope.querySelector(".stage-chips");
   if (bar) {
-    bar.scrollLeft = prevScroll;
+    if (!unchanged) bar.scrollLeft = prevScroll;
     const focusTarget = focus ? dom.vendorScope.querySelector(focus) : null;
     const activeChip = focusTarget?.closest(".stage-chips") === bar
       ? focusTarget
       : bar.querySelector('.stage-chip[aria-pressed="true"]');
     if (activeChip) revealHorizontalChild(bar, activeChip, 8);
   }
-  if (focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
+  if (!unchanged && focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
 }
 
 // Closing anniversaries is its own read and table, mounted once into its tab. The footer says when its rows last

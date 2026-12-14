@@ -114,7 +114,7 @@ function VendorMeetings({ options }: { options: Options }) {
                   aria-hidden="true"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="2"
+                  strokeWidth="2.25"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
