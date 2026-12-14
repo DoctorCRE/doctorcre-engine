@@ -77,37 +77,83 @@
 [data-color-assist="on"] .radar-banner[data-status="warn"] { outline: 1px dashed var(--ring); outline-offset: -1px; }
 [data-color-assist="on"] .radar-banner[data-status="danger"] { outline: 3px double var(--ring); outline-offset: -3px; }
 
-/* Weekly Snapshot. */
-.radar-snapshot { display: grid; gap: var(--space-5); }
-.radar-week { display: grid; gap: var(--space-1); }
-.radar-week h2 { font-size: var(--font-size-title); line-height: var(--line-height-title); }
-.radar-section { display: grid; gap: var(--space-3); }
-.radar-section > h3 { font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
-.radar-corridor { display: grid; gap: var(--space-2); }
-.radar-corridor > h4 { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
-.radar-more { justify-self: start; }
-.radar-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-2); }
-
-/* Cards and rows: title, place, then stage, confidence and the partner's own state. */
-.radar-card, .radar-row { display: grid; gap: var(--space-1); text-align: start; }
-.radar-card-head { display: flex; align-items: flex-start; gap: var(--space-2); }
-.radar-rank {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  inline-size: 24px;
-  block-size: 24px;
-  border-radius: var(--radius-round);
-  background-color: var(--fill);
-  font-weight: var(--font-weight-strong);
+/* Weekly Edition: a newspaper front page at a readable measure, built from the shared tokens. */
+.radar-paper { display: grid; gap: var(--space-6); max-inline-size: 72rem; margin-inline: auto; }
+.radar-masthead {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding-block: var(--space-4) var(--space-3);
+  border-block: 3px double var(--line-2);
+  text-align: center;
 }
-.radar-card-place { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.radar-masthead-title {
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  font-weight: var(--font-weight-strong);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.radar-masthead h2 { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
+.radar-section-label {
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--line-1);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  font-weight: var(--font-weight-strong);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.radar-editors-note, .radar-paper-section { display: grid; gap: var(--space-4); }
+.radar-editors-note > p { max-inline-size: 68ch; font-size: var(--font-size-title); line-height: 1.6; }
+.radar-story, .radar-dispatch { display: grid; align-content: start; gap: var(--space-2); min-inline-size: 0; }
+.radar-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--accent-ink);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.radar-headline { font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); letter-spacing: var(--tracking-title); }
+.radar-lead .radar-headline { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
+.radar-writeup { max-inline-size: 68ch; line-height: var(--line-height-body); }
+.radar-lead .radar-writeup { font-size: var(--font-size-title); line-height: 1.6; }
+.radar-why {
+  max-inline-size: 68ch;
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-2);
+  background-color: var(--fill);
+  color: var(--fg-1);
+}
+.radar-why-label { font-weight: var(--font-weight-strong); }
+.radar-briefs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-5) var(--space-6); }
+.radar-briefs .radar-story, .radar-dispatch + .radar-dispatch { padding-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); }
+.radar-paper .v2-btn { min-inline-size: 44px; justify-content: center; }
+.radar-story-matches, .radar-story-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.radar-story-matches .v2-tag { max-inline-size: 100%; white-space: normal; }
+.radar-dispatch-sources { display: grid; justify-items: start; gap: 2px; }
+.radar-story-source { max-inline-size: 100%; white-space: normal; text-align: start; }
+.radar-more { justify-self: start; }
+.radar-paper .is-selected { border-radius: var(--radius-2); background-color: var(--fill); box-shadow: 0 0 0 var(--space-2) var(--fill); }
+/* The Rumor Mill keeps a dashed edge beside every story's Unconfirmed rumor tag. */
+.radar-rumors { padding: var(--space-4); border: 1px dashed var(--warn); border-radius: var(--radius-2); }
+
+/* Rows: title, place, then stage, confidence and the partner's own state. */
+.radar-row { display: grid; gap: var(--space-1); text-align: start; }
 .radar-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .radar-badges > .v2-tag { max-inline-size: 100%; white-space: normal; }
 .radar-confidence { display: inline-flex; align-items: center; gap: var(--space-1); }
 .radar-mine { font-weight: var(--font-weight-medium); }
-/* A rumor is never mistaken for a filing: a dashed edge on every rumor card and row, beside its Unconfirmed tag. */
-:is(.radar-card, .radar-row)[data-rumor] { outline: 1px dashed var(--warn); outline-offset: -1px; }
+/* A rumor is never mistaken for a filing: a dashed edge on every rumor row, beside its Unconfirmed tag. */
+.radar-row[data-rumor] { outline: 1px dashed var(--warn); outline-offset: -1px; }
 .radar-rows { display: grid; gap: 2px; }
 .radar-more-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-3); padding-block: var(--space-4); }
 
@@ -135,7 +181,8 @@
   .radar-freshness-note { inset-inline-start: 0; inset-inline-end: auto; inline-size: min(320px, calc(100vw - var(--space-4) * 2)); }
   :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
     .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,
-    .radar-card, .radar-row) { min-block-size: 44px; }
+    .radar-row, .radar-paper .v2-btn) { min-block-size: 44px; }
+  .radar-story-actions > :first-child { flex-basis: 100%; justify-content: center; }
   /* The sheet's slide-in transform can round a 44px link below 44px. */
   .radar-sheet .v2-decision-card .v2-btn { min-block-size: 45px; }
   .radar-sheet a:not(.v2-btn) { display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; }

@@ -93,11 +93,14 @@ async function radarSchema(db: pg.Client) {
 	};
 }
 
-test("Territory Radar migration commits once, rolls back on repeat, and with the Wave 2 seed and Triumph proposals update matches the fresh schema", async () => {
+test("Territory Radar migration commits once, rolls back on repeat, and with the Wave 2 seed, Triumph proposals update and edition grant matches the fresh schema", async () => {
 	const migration = await readSchema("add-territory-radar.sql");
 	const wave2 = await readSchema("seed-territory-radar-wave2.sql");
 	const triumph = await readSchema(
 		"update-territory-radar-triumph-proposals.sql",
+	);
+	const editionGrant = await readSchema(
+		"grant-territory-radar-snapshot-edition.sql",
 	);
 	const schema = pinnedSchema();
 	const template = process.env.TEST_SNAPSHOT;
@@ -126,7 +129,6 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 			tables.map((name) => `next.${name}`),
 		);
 		assert.deepEqual(migrated.jobs, jobs);
-		assert.deepEqual(migrated, await radarSchema(fresh.db));
 		const sourceRows = async (db: pg.Client) =>
 			(await db.query("select * from next.territory_radar_source order by id"))
 				.rows;
@@ -181,6 +183,10 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 		assert.deepEqual(updated, await sourceRows(fresh.db));
 		await prior.db.query(triumph);
 		assert.deepEqual(await sourceRows(prior.db), updated);
+
+		await prior.db.query(editionGrant);
+		await prior.db.query(editionGrant);
+		assert.deepEqual(await radarSchema(prior.db), await radarSchema(fresh.db));
 	} finally {
 		await prior.cleanup();
 	}

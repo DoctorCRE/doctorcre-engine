@@ -1,12 +1,15 @@
 import { z } from "zod";
 import {
 	RADAR_CORRIDORS,
+	RADAR_EDITION_VERSION,
 	RADAR_RECEIPT_VERSION,
 	RADAR_RECENT_VERSION,
 	RADAR_STAGE_LABELS,
+	type RadarEdition,
 	type RadarIngestBatch,
 	type RadarReceipt,
 	type RadarRecent,
+	radarEditionInputSchema,
 	radarIngestBatchSchema,
 	radarSourcesSchema,
 } from "../../shared/territory-radar.ts";
@@ -43,6 +46,11 @@ const receipt = z.strictObject({
 	replayed: z.boolean(),
 }) satisfies z.ZodType<RadarReceipt>;
 
+const editionReceipt = z.strictObject({
+	week_of: z.iso.date(),
+	dropped_item_ids: z.int().nonnegative(),
+});
+
 async function retryIngest<T>(
 	send: () => Promise<T>,
 	sleep: (ms: number) => Promise<void>,
@@ -70,7 +78,7 @@ export function territoryRadarClient(
 	};
 
 	async function request<T>(
-		endpoint: "sources" | "recent" | "ingest",
+		endpoint: "sources" | "recent" | "ingest" | "edition",
 		schema: z.ZodType<T>,
 		body?: string,
 	) {
@@ -111,6 +119,17 @@ export function territoryRadarClient(
 				"ingest",
 				receipt,
 				JSON.stringify(radarIngestBatchSchema.parse(batch)),
+			),
+		editionInput: () => request("edition", radarEditionInputSchema),
+		publishEdition: (week_of: string, edition: RadarEdition) =>
+			request(
+				"edition",
+				editionReceipt,
+				JSON.stringify({
+					schema_version: RADAR_EDITION_VERSION,
+					week_of,
+					edition,
+				}),
 			),
 	};
 }

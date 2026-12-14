@@ -1,19 +1,17 @@
 import {
-  RADAR_CATEGORY_LABELS,
   RADAR_CONFIDENCE_LABELS,
-  RADAR_CORRIDOR_LIMIT,
-  RADAR_CORRIDORS,
   RADAR_PARTNER_STATE_LABELS,
-  RADAR_RUMOR_LIMIT,
   RADAR_STAGE_LABELS,
-  RADAR_TOP_PICKS,
   type RadarCard,
   type RadarConfidence,
   type RadarCorridor,
+  type RadarEditionRead,
+  type RadarEditionStory,
+  type RadarPartnerState,
 } from "../../../../shared/territory-radar-wire.ts";
 import {
+  askDocHref,
   corridorLabel,
-  formatCentralDate,
   formatCentralDateTime,
   formatWeekOf,
   type RadarSignal,
@@ -59,139 +57,130 @@ export function SignalBadges({ signal }: { signal: RadarSignal }) {
 
 export type OpenSignal = (id: string) => void;
 
-function SignalCard({
-  signal,
-  rank,
-  selected,
-  onOpen,
-}: {
-  signal: RadarSignal;
-  rank?: number;
-  selected: boolean;
-  onOpen: OpenSignal;
-}) {
-  const published = formatCentralDate(signal.published_at);
-  return (
-    <button
-      type="button"
-      className={selected ? "v2-card radar-card is-selected" : "v2-card radar-card"}
-      data-signal-id={signal.id}
-      data-rumor={signal.confidence === "rumor" ? "" : undefined}
-      aria-current={selected ? "true" : undefined}
-      onClick={() => onOpen(signal.id)}
-    >
-      <span className="radar-card-head">
-        {rank !== undefined && (
-          <span className="radar-rank" aria-hidden="true">
-            {rank}
-          </span>
-        )}
-        <span className="v2-card-title">{signal.title}</span>
-      </span>
-      <span className="radar-card-place">
-        {corridorLabel(signal.corridor)} · {RADAR_CATEGORY_LABELS[signal.category]}
-      </span>
-      <SignalBadges signal={signal} />
-      <span className="v2-card-meta">
-        <span>{signal.source_name}</span>
-        {published && <span>{published}</span>}
-      </span>
-    </button>
-  );
-}
-
-const visible = (cards: RadarCard[]) => cards.filter(({ my_state }) => my_state !== "dismissed");
-const corridorOrder = (corridor: RadarCorridor) => RADAR_CORRIDORS.findIndex((entry) => entry.corridor === corridor);
-
-function CardList({
-  cards,
-  ranked = false,
-  selectedId,
-  onOpen,
-}: {
-  cards: RadarCard[];
-  ranked?: boolean;
+type Sourced = { sources: RadarCard[] };
+type StoryActions = {
   selectedId: string | null;
   onOpen: OpenSignal;
-}) {
+  onState: (itemId: string, state: RadarPartnerState | null) => void;
+};
+
+const MATCH_KINDS = { space_need: "Space need", renewal: "Client renewal", lead: "Lead" };
+
+/** A story stays in the paper while the partner still sees one of its sources. */
+function visibleStories<Story extends Sourced>(stories: Story[]): Story[] {
+  return stories.flatMap((story) => {
+    const sources = story.sources.filter(({ my_state }) => my_state !== "dismissed");
+    return sources.length ? [{ ...story, sources }] : [];
+  });
+}
+
+function StoryMatches({ sources }: Sourced) {
+  const targets = [
+    ...new Map(
+      sources.flatMap(({ live_matches }) =>
+        (live_matches?.targets ?? []).map((target) => [`${target.kind}:${target.id}`, target] as const),
+      ),
+    ).values(),
+  ];
+  if (!targets.length) return null;
   return (
-    <ol className="radar-cards">
-      {cards.map((card, index) => (
-        <li key={card.item_id}>
-          <SignalCard
-            signal={signalFromCard(card)}
-            selected={card.item_id === selectedId}
-            onOpen={onOpen}
-            {...(ranked ? { rank: index + 1 } : {})}
-          />
+    <ul className="radar-story-matches" aria-label="Possible matches">
+      {targets.map(({ kind, id, name }) => (
+        <li key={`${kind}:${id}`}>
+          <span className="v2-tag" data-status="info">
+            <span className="v2-status-glyph" aria-hidden="true" />
+            {MATCH_KINDS[kind]} · {name}
+          </span>
         </li>
       ))}
-    </ol>
+    </ul>
   );
 }
 
-export function SnapshotView({
-  snapshot,
+/** Quiet controls on the story's first source: the reading pane, Watch, Pin and Ask Doc. */
+function StoryActionRow({ sources, onOpen, onState }: Sourced & Omit<StoryActions, "selectedId">) {
+  const [primary, ...others] = sources;
+  if (!primary) return null;
+  const toggle = (state: RadarPartnerState) => onState(primary.item_id, primary.my_state === state ? null : state);
+  return (
+    <div className="radar-story-actions">
+      <button
+        type="button"
+        className="v2-btn v2-btn--secondary"
+        data-signal-id={primary.item_id}
+        onClick={() => onOpen(primary.item_id)}
+      >
+        Read source &amp; matches
+      </button>
+      <button
+        type="button"
+        className="v2-btn v2-btn--ghost"
+        aria-pressed={primary.my_state === "watching"}
+        onClick={() => toggle("watching")}
+      >
+        {primary.my_state === "watching" ? "Watching" : "Watch"}
+      </button>
+      <button
+        type="button"
+        className="v2-btn v2-btn--ghost"
+        aria-pressed={primary.my_state === "pinned"}
+        onClick={() => toggle("pinned")}
+      >
+        {primary.my_state === "pinned" ? "Pinned" : "Pin"}
+      </button>
+      <a className="v2-btn v2-btn--ghost" href={askDocHref(signalFromCard(primary))}>
+        Ask Doc
+      </a>
+      {others.map((card) => (
+        <button
+          key={card.item_id}
+          type="button"
+          className="v2-btn v2-btn--ghost radar-story-source"
+          data-signal-id={card.item_id}
+          onClick={() => onOpen(card.item_id)}
+        >
+          {card.source_name} · {RADAR_STAGE_LABELS[card.stage]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const cites = (sources: RadarCard[], selectedId: string | null) =>
+  sources.some(({ item_id }) => item_id === selectedId);
+
+function FrontPageStory({
+  story,
+  lead = false,
   selectedId,
   onOpen,
-  onCorridorMore,
-  onBrowseAll,
-  onReload,
-}: {
-  snapshot: RadarSessionState["snapshot"];
-  selectedId: string | null;
-  onOpen: OpenSignal;
-  onCorridorMore: (corridor: RadarCorridor) => void;
-  onBrowseAll: () => void;
-  onReload: () => void;
-}) {
-  const { data, read, absent } = snapshot;
-  if (!data) {
-    if (absent)
-      return (
-        <div className="radar-state">
-          <p>No weekly snapshot yet — check All Signals to browse live signals.</p>
-          <button type="button" className="v2-btn v2-btn--secondary" onClick={onBrowseAll}>
-            Browse All Signals
-          </button>
-        </div>
-      );
-    if (read === "unavailable")
-      return (
-        <div className="radar-banner" data-status="danger" role="alert">
-          <span className="v2-status-glyph" aria-hidden="true" />
-          <span>Weekly snapshot unavailable.</span>
-          <button type="button" className="v2-btn v2-btn--secondary" onClick={onReload}>
-            Try again
-          </button>
-        </div>
-      );
-    return (
-      <p className="radar-state" aria-busy="true">
-        Loading this week's snapshot…
+  onState,
+}: { story: RadarEditionStory & Sourced; lead?: boolean } & StoryActions) {
+  const Headline = lead ? "h3" : "h4";
+  return (
+    <article
+      className={`${lead ? "radar-story radar-lead" : "radar-story"}${cites(story.sources, selectedId) ? " is-selected" : ""}`}
+    >
+      <p className="radar-kicker">{story.kicker}</p>
+      <Headline className="radar-headline">{story.headline}</Headline>
+      <p className="radar-writeup">{story.writeup}</p>
+      <p className="radar-why">
+        <span className="radar-why-label">Why it matters</span> {story.why_it_matters}
       </p>
-    );
-  }
-  const top = visible(data.top).slice(0, RADAR_TOP_PICKS);
-  const corridors = [...data.corridors]
-    .sort((left, right) => corridorOrder(left.corridor) - corridorOrder(right.corridor))
-    .map((corridor) => ({ ...corridor, items: visible(corridor.items).slice(0, RADAR_CORRIDOR_LIMIT) }))
-    .filter(({ items, more }) => items.length > 0 || more > 0);
-  const rumors = visible(data.rumor_watch).slice(0, RADAR_RUMOR_LIMIT);
+      <StoryMatches sources={story.sources} />
+      <StoryActionRow sources={story.sources} onOpen={onOpen} onState={onState} />
+    </article>
+  );
+}
+
+function SnapshotBanners({ data, read, onReload }: { data: RadarSnapshotData; read: string; onReload: () => void }) {
   const lastRun = formatCentralDateTime(data.collector.last_run_finished_at);
   return (
-    <div className="radar-snapshot">
-      <header className="radar-week">
-        <h2>{formatWeekOf(data.week_of)}</h2>
-        <p className="radar-muted">
-          {data.counts.stories} {data.counts.stories === 1 ? "story" : "stories"} · {data.counts.stage_changes} moved
-          stage
-        </p>
-      </header>
+    <>
       {read === "unavailable" && (
         <div className="radar-banner" data-status="danger" role="alert">
           <span className="v2-status-glyph" aria-hidden="true" />
-          <span>Weekly snapshot may be out of date.</span>
+          <span>Weekly Edition may be out of date.</span>
           <button type="button" className="v2-btn v2-btn--secondary" onClick={onReload}>
             Try again
           </button>
@@ -206,57 +195,202 @@ export function SnapshotView({
           </span>
         </p>
       )}
-      {data.counts.stories === 0 ? (
+    </>
+  );
+}
+
+type RadarSnapshotData = NonNullable<RadarSessionState["snapshot"]["data"]>;
+
+function Paper({
+  edition,
+  onCorridorMore,
+  ...actions
+}: { edition: RadarEditionRead; onCorridorMore: (corridor: RadarCorridor) => void } & StoryActions) {
+  const [lead, ...briefs] = visibleStories([...(edition.lead_story ? [edition.lead_story] : []), ...edition.briefs]);
+  const dispatches = visibleStories(edition.corridor_dispatches);
+  const rumors = visibleStories(edition.rumor_mill);
+  return (
+    <>
+      {lead && (
+        <section className="radar-paper-section" aria-labelledby="radar-lead-heading">
+          <h3 id="radar-lead-heading" className="radar-section-label">
+            Lead Story
+          </h3>
+          <FrontPageStory story={lead} lead {...actions} />
+        </section>
+      )}
+      {briefs.length > 0 && (
+        <section className="radar-paper-section" aria-labelledby="radar-briefs-heading">
+          <h3 id="radar-briefs-heading" className="radar-section-label">
+            Front-Page Briefs
+          </h3>
+          <ol className="radar-briefs">
+            {briefs.map((story) => (
+              <li key={story.sources[0]?.item_id ?? story.headline}>
+                <FrontPageStory story={story} {...actions} />
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {dispatches.length > 0 && (
+        <section className="radar-paper-section" aria-labelledby="radar-dispatch-heading">
+          <h3 id="radar-dispatch-heading" className="radar-section-label">
+            Corridor Dispatches
+          </h3>
+          {dispatches.map((dispatch) => (
+            <article
+              key={dispatch.corridor}
+              className={cites(dispatch.sources, actions.selectedId) ? "radar-dispatch is-selected" : "radar-dispatch"}
+              aria-labelledby={`radar-dispatch-${dispatch.corridor}`}
+            >
+              <p className="radar-kicker">{corridorLabel(dispatch.corridor)}</p>
+              <h4 id={`radar-dispatch-${dispatch.corridor}`} className="radar-headline">
+                {dispatch.headline}
+              </h4>
+              <p className="radar-writeup">{dispatch.writeup}</p>
+              <StoryMatches sources={dispatch.sources} />
+              <ul className="radar-dispatch-sources" aria-label="Signals in this dispatch">
+                {dispatch.sources.map((card) => (
+                  <li key={card.item_id}>
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn--ghost radar-story-source"
+                      data-signal-id={card.item_id}
+                      onClick={() => actions.onOpen(card.item_id)}
+                    >
+                      {card.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className="v2-btn v2-btn--ghost radar-more"
+                onClick={() => onCorridorMore(dispatch.corridor)}
+              >
+                View all in All Signals
+              </button>
+            </article>
+          ))}
+        </section>
+      )}
+      {rumors.length > 0 && (
+        <section className="radar-paper-section radar-rumors" aria-labelledby="radar-rumor-heading">
+          <h3 id="radar-rumor-heading" className="radar-section-label">
+            Rumor Mill
+          </h3>
+          <p className="radar-banner" data-status="warn" role="note">
+            <span className="v2-status-glyph" aria-hidden="true" />
+            <span>Unconfirmed: rumors are talk, not filings or reported news. Verify before acting.</span>
+          </p>
+          <ol className="radar-briefs">
+            {rumors.map((rumor) => (
+              <li key={rumor.sources[0]?.item_id ?? rumor.headline}>
+                <article
+                  className={
+                    cites(rumor.sources, actions.selectedId)
+                      ? "radar-story radar-rumor is-selected"
+                      : "radar-story radar-rumor"
+                  }
+                  data-rumor=""
+                >
+                  <p className="radar-kicker">
+                    <ConfidenceTag confidence="rumor" /> {corridorLabel(rumor.corridor)}
+                  </p>
+                  <h4 className="radar-headline">{rumor.headline}</h4>
+                  <p className="radar-writeup">{rumor.writeup}</p>
+                  <StoryMatches sources={rumor.sources} />
+                  <StoryActionRow sources={rumor.sources} onOpen={actions.onOpen} onState={actions.onState} />
+                </article>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+    </>
+  );
+}
+
+export function SnapshotView({
+  snapshot,
+  selectedId,
+  onOpen,
+  onState,
+  onCorridorMore,
+  onBrowseAll,
+  onReload,
+}: {
+  snapshot: RadarSessionState["snapshot"];
+  onCorridorMore: (corridor: RadarCorridor) => void;
+  onBrowseAll: () => void;
+  onReload: () => void;
+} & StoryActions) {
+  const { data, read, absent } = snapshot;
+  if (!data) {
+    if (absent)
+      return (
+        <div className="radar-state">
+          <p>No Weekly Edition yet. All Signals has every live signal.</p>
+          <button type="button" className="v2-btn v2-btn--secondary" onClick={onBrowseAll}>
+            Browse All Signals
+          </button>
+        </div>
+      );
+    if (read === "unavailable")
+      return (
+        <div className="radar-banner" data-status="danger" role="alert">
+          <span className="v2-status-glyph" aria-hidden="true" />
+          <span>Weekly Edition unavailable.</span>
+          <button type="button" className="v2-btn v2-btn--secondary" onClick={onReload}>
+            Try again
+          </button>
+        </div>
+      );
+    return (
+      <p className="radar-state" aria-busy="true">
+        Loading this week's edition…
+      </p>
+    );
+  }
+  const { edition, counts } = data;
+  return (
+    <article className="radar-paper" aria-labelledby="radar-masthead-week">
+      <header className="radar-masthead">
+        <p className="radar-masthead-title">{edition?.masthead ?? "Weekly Edition"}</p>
+        <h2 id="radar-masthead-week">{formatWeekOf(data.week_of)}</h2>
+        <p className="radar-muted">
+          {counts.stories} {counts.stories === 1 ? "story" : "stories"} · {counts.stage_changes} moved stage
+          {edition &&
+            (edition.composed_by === "editorial" ? " · Edited by Doc" : " · Laid out from this week's signals")}
+        </p>
+      </header>
+      <SnapshotBanners data={data} read={read} onReload={onReload} />
+      {edition?.editors_note && (
+        <section className="radar-editors-note" aria-labelledby="radar-note-heading">
+          <h3 id="radar-note-heading" className="radar-section-label">
+            Editor's Note
+          </h3>
+          <p>{edition.editors_note}</p>
+        </section>
+      )}
+      {counts.stories === 0 && (
         <div className="radar-state">
           <p>Quiet week — no new signals.</p>
           <button type="button" className="v2-btn v2-btn--secondary" onClick={onBrowseAll}>
             Browse All Signals
           </button>
         </div>
-      ) : null}
-      {top.length > 0 && (
-        <section className="radar-section" aria-labelledby="radar-top-heading">
-          <h3 id="radar-top-heading">Top Don't-Miss</h3>
-          <CardList cards={top} ranked selectedId={selectedId} onOpen={onOpen} />
-        </section>
       )}
-      {corridors.length > 0 && (
-        <section className="radar-section" aria-labelledby="radar-corridor-heading">
-          <h3 id="radar-corridor-heading">By Corridor</h3>
-          {corridors.map((corridor) => (
-            <section
-              key={corridor.corridor}
-              className="radar-corridor"
-              aria-labelledby={`radar-corridor-${corridor.corridor}`}
-            >
-              <h4 id={`radar-corridor-${corridor.corridor}`}>
-                {corridor.label}
-                {corridor.group === "extended" && <span className="radar-muted"> · Extended</span>}
-              </h4>
-              <CardList cards={corridor.items} selectedId={selectedId} onOpen={onOpen} />
-              {corridor.more > 0 && (
-                <button
-                  type="button"
-                  className="v2-btn v2-btn--ghost radar-more"
-                  onClick={() => onCorridorMore(corridor.corridor)}
-                >
-                  View {corridor.more} more in All Signals
-                </button>
-              )}
-            </section>
-          ))}
-        </section>
+      {edition && (
+        <Paper
+          edition={edition}
+          selectedId={selectedId}
+          onOpen={onOpen}
+          onState={onState}
+          onCorridorMore={onCorridorMore}
+        />
       )}
-      {rumors.length > 0 && (
-        <section className="radar-section radar-rumors" aria-labelledby="radar-rumor-heading">
-          <h3 id="radar-rumor-heading">Rumor Watch</h3>
-          <p className="radar-banner" data-status="warn" role="note">
-            <span className="v2-status-glyph" aria-hidden="true" />
-            <span>Unconfirmed — rumors are unverified talk, not official filings or reported news.</span>
-          </p>
-          <CardList cards={rumors} selectedId={selectedId} onOpen={onOpen} />
-        </section>
-      )}
-    </div>
+    </article>
   );
 }

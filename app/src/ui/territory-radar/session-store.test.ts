@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type {
   RadarCard,
+  RadarEditionRead,
   RadarFeed,
   RadarItem,
   RadarPartnerState,
@@ -11,6 +12,7 @@ import type {
   RadarStateResponse,
 } from "../../../../shared/territory-radar-wire.ts";
 import { createRadarClient, type RadarClient, type RadarOutcome } from "./client.ts";
+import type { RadarSnapshotView } from "./model.ts";
 import {
   createRadarSession,
   type RadarEvent,
@@ -102,7 +104,7 @@ const saved = (id: string, state: RadarPartnerState | null): RadarOutcome<RadarS
 type Pending<Data, Args> = { args: Args; signal: AbortSignal; reply: (outcome: RadarOutcome<Data>) => void };
 
 function fakeClient() {
-  const snapshots: Pending<RadarSnapshot, null>[] = [];
+  const snapshots: Pending<RadarSnapshotView, null>[] = [];
   const feeds: Pending<RadarFeed, string>[] = [];
   const saves: Pending<RadarStateResponse, { itemId: string; state: RadarPartnerState | null }>[] = [];
   function pending<Data, Args>(list: Pending<Data, Args>[], args: Args, signal: AbortSignal) {
@@ -129,7 +131,7 @@ function at<Entry>(list: Entry[], index: number): Entry {
 async function loaded(
   session: RadarSession,
   fake: ReturnType<typeof fakeClient>,
-  data = { snapshot: snapshot(), feed: feed() },
+  data: { snapshot: RadarSnapshotView; feed: RadarFeed } = { snapshot: snapshot(), feed: feed() },
 ) {
   const reads = [session.loadSnapshot(), session.loadFeed(new URLSearchParams("state=active&limit=50"))];
   at(fake.snapshots, fake.snapshots.length - 1).reply({ kind: "ok", data: data.snapshot });
@@ -398,6 +400,55 @@ test("Watch shows at once everywhere, confirms, and Pin or Dismiss revalidates t
   at(fake.snapshots, 1).reply({ kind: "ok", data: refill });
   await settle();
   assert.equal(session.getState().snapshot.data?.top[0]?.item_id, SIGNAL_B);
+  session.dispose();
+});
+
+test("a choice shows at once on every Weekly Edition story that cites the signal", async () => {
+  const fake = fakeClient();
+  const session = createRadarSession(fake.client, new EventTarget());
+  const cited = card(SIGNAL_D);
+  const story: RadarEditionRead["briefs"][number] = {
+    headline: "Synthetic tract changes hands",
+    kicker: "Orange Beach · Land sale",
+    corridor: "south-baldwin",
+    category: "land_sale",
+    writeup: "A synthetic tract sold.",
+    why_it_matters: "A land sale is often the first sign of what gets built.",
+    sources: [cited],
+  };
+  await loaded(session, fake, {
+    snapshot: {
+      ...snapshot(),
+      edition: {
+        masthead: "Gulf Coast Development Dispatch",
+        editors_note: "A synthetic week.",
+        lead_story: story,
+        briefs: [story],
+        corridor_dispatches: [
+          { corridor: "south-baldwin", headline: "Around Foley", writeup: "One sale.", sources: [cited] },
+        ],
+        rumor_mill: [
+          { headline: "Talk of a pad", corridor: "south-baldwin", writeup: "Unconfirmed.", sources: [cited] },
+        ],
+        composed_by: "editorial",
+        composed_at: "2026-12-07T03:00:00Z",
+      },
+    },
+    feed: feed(),
+  });
+  const watching = session.saveState(SIGNAL_D, "watching");
+  const edition = session.getState().snapshot.data?.edition;
+  assert.deepEqual(
+    [
+      edition?.lead_story,
+      ...(edition?.briefs ?? []),
+      ...(edition?.corridor_dispatches ?? []),
+      ...(edition?.rumor_mill ?? []),
+    ].map((entry) => entry?.sources[0]?.my_state),
+    ["watching", "watching", "watching", "watching"],
+  );
+  at(fake.saves, 0).reply(saved(SIGNAL_D, "watching"));
+  await watching;
   session.dispose();
 });
 

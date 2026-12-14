@@ -8,13 +8,14 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import type {
   RadarCard,
+  RadarEditionRead,
   RadarFeed,
   RadarItem,
   RadarLiveMatches,
   RadarPartnerState,
-  RadarSnapshot,
 } from "../../../../shared/territory-radar-wire.ts";
 import type { mountTerritoryRadar as Mount } from "../territory-radar.tsx";
+import type { RadarSnapshotView } from "./model.ts";
 
 // Synthetic Gulf Coast signals from the drawing's verification scenario; nothing here is a real record.
 const SIGNAL_A = "00000000-0000-4000-8000-00000000a001";
@@ -65,7 +66,100 @@ const signalC = card(SIGNAL_C, {
   corroborations: 0,
 });
 
-const snapshot = (overrides: Partial<RadarSnapshot> = {}): RadarSnapshot => ({
+const leadMatches: RadarLiveMatches = {
+  targets: [
+    {
+      kind: "space_need",
+      id: "00000000-0000-4000-8000-00000000d001",
+      name: "Synthetic Surgery Suite Search",
+      segment: null,
+      constraints: [{ kind: "use", text: "Surgery" }],
+      next_move: "research",
+    },
+  ],
+  sources: [
+    {
+      name: "Escambia Development Review Committee",
+      url: "https://example.test/agenda/101",
+      at: "2026-12-04T18:00:00Z",
+      date_kind: "published",
+      stage: "hearing_scheduled",
+      area: null,
+      delivery: null,
+      use: "Surgery",
+    },
+  ],
+  conflicts: [],
+};
+
+const edition = (cards: { a: RadarCard; b: RadarCard; c: RadarCard }): RadarEditionRead => ({
+  masthead: "Gulf Coast Development Dispatch",
+  editors_note: "Surgery suites and a waterfront pad led a busy week along the Gulf Coast.",
+  lead_story: {
+    headline: "Westside surgery center heads to its hearing",
+    kicker: "Pensacola · Medical",
+    corridor: "pensacola",
+    category: "medical",
+    writeup: "The review committee set a hearing for a new outpatient surgery center on the west side.",
+    why_it_matters: "Outpatient surgery brings daily patients and staff past every office on the block.",
+    sources: [{ ...cards.a, live_matches: leadMatches }],
+  },
+  briefs: [
+    {
+      headline: "Bayfront Commons adds shops and offices",
+      kicker: "Eastern Shore · Mixed use",
+      corridor: "eastern-shore",
+      category: "mixed_use",
+      writeup: "Phase II adds a retail and office pad by the water.",
+      why_it_matters: "Shops and offices together keep the corner busy into the evening.",
+      sources: [cards.b],
+    },
+  ],
+  corridor_dispatches: [
+    {
+      corridor: "eastern-shore",
+      headline: "Eastern Shore keeps building",
+      writeup: "Bayfront Commons leads a steady week of filings.",
+      sources: [cards.b],
+    },
+  ],
+  rumor_mill: [
+    {
+      headline: "Drive-thru coffee may land near State Road 85",
+      corridor: "okaloosa",
+      writeup: "Talk of a drive-thru coffee concept near the corridor.",
+      sources: [cards.c],
+    },
+  ],
+  composed_by: "editorial",
+  composed_at: "2026-12-07T03:00:00Z",
+});
+
+/** Applies one card change everywhere a snapshot shows that card, as the Engine would. */
+const everyCard = (base: RadarSnapshotView, change: (entry: RadarCard) => RadarCard): RadarSnapshotView => {
+  const sourced = <Story extends { sources: RadarCard[] }>(stories: Story[]) =>
+    stories.map((story) => ({ ...story, sources: story.sources.map(change) }));
+  return {
+    ...base,
+    top: base.top.map(change),
+    corridors: base.corridors.map((corridor) => ({ ...corridor, items: corridor.items.map(change) })),
+    rumor_watch: base.rumor_watch.map(change),
+    ...(base.edition && {
+      edition: {
+        ...base.edition,
+        lead_story: base.edition.lead_story && {
+          ...base.edition.lead_story,
+          sources: base.edition.lead_story.sources.map(change),
+        },
+        briefs: sourced(base.edition.briefs),
+        corridor_dispatches: sourced(base.edition.corridor_dispatches),
+        rumor_mill: sourced(base.edition.rumor_mill),
+      },
+    }),
+  };
+};
+
+const snapshot = (overrides: Partial<RadarSnapshotView> = {}): RadarSnapshotView => ({
   schema_version: "territory-radar-snapshot.v1",
   week_of: "2026-12-07",
   window: { from: "2026-11-30T12:30:00Z", to: "2026-12-07T12:30:00Z" },
@@ -84,6 +178,7 @@ const snapshot = (overrides: Partial<RadarSnapshot> = {}): RadarSnapshot => ({
   ],
   rumor_watch: [signalC],
   counts: { stories: 7, items: 9, stage_changes: 2 },
+  edition: edition({ a: card(SIGNAL_A), b: signalB, c: signalC }),
   ...overrides,
 });
 
@@ -235,33 +330,47 @@ const buttonNamed = (label: string, scope = "body") =>
 const feedCalls = (calls: Call[]) =>
   calls.filter(({ path }) => /\/territory-radar\?/.test(path)).map(({ path }) => new URL(path, "https://x.test"));
 
-test("Weekly Snapshot opens by default with Top Don't-Miss, ordered corridors and badged Rumor Watch", async (t) => {
+test("Weekly Edition opens by default as a newspaper with every section and quiet inline actions", async (t) => {
   const { host } = open(t, "/territory-radar", routes({}));
   await settle();
+  assert.equal($("#radar-tab-snapshot")?.textContent, "Weekly Edition");
   assert.equal($("#radar-tab-snapshot")?.getAttribute("aria-selected"), "true");
   assert.equal($("#radar-tab-all")?.getAttribute("aria-selected"), "false");
-  assert.equal(text(".radar-week h2"), "Week of Dec 7");
-  assert.match(text(".radar-week p"), /7 stories · 2 moved stage/);
+  assert.equal(text(".radar-masthead-title"), "Gulf Coast Development Dispatch");
+  assert.equal(text(".radar-masthead h2"), "Week of Dec 7");
+  assert.equal(text(".radar-masthead .radar-muted"), "7 stories · 2 moved stage · Edited by Doc");
+  assert.match(text(".radar-editors-note"), /^Editor's NoteSurgery suites and a waterfront pad/);
 
-  const top = $$('[aria-labelledby="radar-top-heading"] [data-signal-id]');
+  const lead = $('[aria-labelledby="radar-lead-heading"] .radar-lead');
+  assert.equal(lead?.querySelector("h3.radar-headline")?.textContent, "Westside surgery center heads to its hearing");
+  assert.equal(lead?.querySelector(".radar-kicker")?.textContent, "Pensacola · Medical");
+  assert.match(lead?.querySelector(".radar-why")?.textContent ?? "", /^Why it matters Outpatient surgery/);
+  assert.equal(lead?.querySelector(".radar-story-matches")?.textContent, "Space need · Synthetic Surgery Suite Search");
   assert.deepEqual(
-    top.map((node) => node.dataset.signalId),
-    [SIGNAL_A],
+    [...(lead?.querySelectorAll(".radar-story-actions > *") ?? [])].map((node) => node.textContent),
+    ["Read source & matches", "Watch", "Pin", "Ask Doc"],
   );
-  assert.match(top[0]?.textContent ?? "", /Moved from Filed/);
-  assert.match(top[0]?.textContent ?? "", /\+2 sources/);
-  assert.equal(top[0]?.querySelector(".radar-rank")?.textContent, "1");
+  const ask = new URL(lead?.querySelector("a")?.getAttribute("href") ?? "", "https://app.example.test");
+  assert.equal(ask.pathname, "/doc-chats");
+  assert.match(new URLSearchParams(ask.hash.slice(1)).get("question") ?? "", /Westside Outpatient Surgery Center/);
 
-  const corridors = $$(".radar-corridor h4").map((node) => node.textContent);
-  assert.deepEqual(corridors, ["Pensacola · Escambia", "Eastern Shore · Daphne · Fairhope · Spanish Fort"]);
-  assert.match(text(".radar-corridor:nth-of-type(2)"), /Pinned/);
+  const brief = $('[aria-labelledby="radar-briefs-heading"] .radar-story');
+  assert.equal(brief?.querySelector("h4")?.textContent, "Bayfront Commons adds shops and offices");
+  assert.equal(buttonNamed("Pinned", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"), "true");
 
-  const rumor = $('[aria-labelledby="radar-rumor-heading"]');
-  assert.match(rumor?.textContent ?? "", /Unconfirmed — rumors are unverified talk/);
-  const rumorCard = signal(SIGNAL_C);
-  assert.ok(rumorCard?.hasAttribute("data-rumor"));
-  assert.match(rumorCard?.textContent ?? "", /Unconfirmed rumor/);
-  assert.equal(rumorCard?.querySelector(".radar-confidence")?.getAttribute("data-status"), "warn");
+  assert.deepEqual(
+    $$(".radar-dispatch h4").map((node) => node.textContent),
+    ["Eastern Shore keeps building"],
+  );
+  assert.equal(text(".radar-dispatch .radar-kicker"), "Eastern Shore · Daphne · Fairhope · Spanish Fort");
+
+  const rumors = $('[aria-labelledby="radar-rumor-heading"]');
+  assert.match(rumors?.textContent ?? "", /Unconfirmed: rumors are talk, not filings/);
+  const rumor = rumors?.querySelector<HTMLElement>(".radar-rumor");
+  assert.ok(rumor?.hasAttribute("data-rumor"));
+  assert.match(rumor?.textContent ?? "", /Unconfirmed rumor/);
+  assert.equal(rumor?.querySelector(".radar-confidence")?.getAttribute("data-status"), "warn");
+  assert.ok(signal(SIGNAL_C));
 
   const pill = $(".radar-freshness-pill");
   assert.match(pill?.textContent ?? "", /^52\/54 sources healthy · 2 failed · Sun 8:14\sPM$/);
@@ -269,13 +378,13 @@ test("Weekly Snapshot opens by default with Top Don't-Miss, ordered corridors an
   pill?.click();
   await settle(2);
   assert.match(text("#radar-freshness-note"), /healthy source still publish normally/);
-  assert.ok(host.querySelector(".radar-cards"));
+  assert.equal(host.querySelectorAll("[style]").length, 0);
 });
 
-test("a corridor's more link opens All Signals filtered to that corridor", async (t) => {
+test("a dispatch's All Signals link opens All Signals filtered to that corridor", async (t) => {
   const { calls } = open(t, "/territory-radar", routes({}));
   await settle();
-  buttonNamed("View 3 more in All Signals")?.click();
+  buttonNamed("View all in All Signals")?.click();
   await settle();
   assert.equal(dom.window.location.search, "?view=all&corridor=eastern-shore");
   assert.equal($("#radar-tab-all")?.getAttribute("aria-selected"), "true");
@@ -283,6 +392,67 @@ test("a corridor's more link opens All Signals filtered to that corridor", async
   assert.equal(last?.searchParams.get("corridor"), "eastern-shore");
   assert.equal(last?.searchParams.get("state"), "active");
   assert.equal(dom.window.document.querySelector<HTMLSelectElement>("select")?.value, "eastern-shore");
+});
+
+test("inline Watch saves the story's source, and a story whose sources are dismissed leaves the paper", async (t) => {
+  const saves: unknown[] = [];
+  const states = new Map<string, RadarPartnerState | null>();
+  open(
+    t,
+    "/territory-radar",
+    routes({
+      snapshot: () =>
+        json(
+          200,
+          everyCard(snapshot(), (entry) =>
+            states.has(entry.item_id) ? { ...entry, my_state: states.get(entry.item_id) ?? null } : entry,
+          ),
+        ),
+      save: (path, init) => {
+        const sent: { state: RadarPartnerState | null } = JSON.parse(String(init.body));
+        saves.push([path.split("/").at(-2), sent.state]);
+        states.set(path.split("/").at(-2) ?? "", sent.state);
+        return json(200, { item_id: path.split("/").at(-2), state: sent.state, updated_at: "2026-12-07T13:00:00Z" });
+      },
+    }),
+  );
+  await settle();
+  buttonNamed("Watch", ".radar-lead")?.click();
+  await settle();
+  assert.deepEqual(saves, [[SIGNAL_A, "watching"]]);
+  assert.equal(buttonNamed("Watching", ".radar-lead")?.getAttribute("aria-pressed"), "true");
+  buttonNamed("Watch", '[aria-labelledby="radar-briefs-heading"]')?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), [SIGNAL_B, "watching"]);
+  assert.equal(
+    buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"),
+    "true",
+  );
+  buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), [SIGNAL_B, null]);
+  assert.equal(buttonNamed("Pin", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"), "false");
+
+  open(
+    t,
+    "/territory-radar",
+    routes({
+      snapshot: () =>
+        json(
+          200,
+          everyCard(snapshot(), (entry) => (entry.item_id === SIGNAL_A ? { ...entry, my_state: "dismissed" } : entry)),
+        ),
+    }),
+  );
+  await settle();
+  assert.ok(!signal(SIGNAL_A), "the dismissed lead leaves this partner's paper");
+  assert.equal(text(".radar-lead .radar-headline"), "Bayfront Commons adds shops and offices");
+  assert.ok(!$('[aria-labelledby="radar-briefs-heading"]'));
+
+  open(t, "/territory-radar", routes({ snapshot: () => json(200, { ...snapshot(), edition: undefined }) }));
+  await settle();
+  assert.equal(text(".radar-masthead-title"), "Weekly Edition");
+  assert.equal(text(".radar-masthead h2"), "Week of Dec 7");
 });
 
 test("the snapshot's missed harvest, quiet week, first run and outage states stay calm", async (t) => {
@@ -310,16 +480,28 @@ test("the snapshot's missed harvest, quiet week, first run and outage states sta
       snapshot: () =>
         json(
           200,
-          snapshot({ top: [], corridors: [], rumor_watch: [], counts: { stories: 0, items: 0, stage_changes: 0 } }),
+          snapshot({
+            top: [],
+            corridors: [],
+            rumor_watch: [],
+            counts: { stories: 0, items: 0, stage_changes: 0 },
+            edition: {
+              ...edition({ a: card(SIGNAL_A), b: signalB, c: signalC }),
+              lead_story: null,
+              briefs: [],
+              corridor_dispatches: [],
+              rumor_mill: [],
+            },
+          }),
         ),
     }),
   );
   await settle();
-  assert.match(text(".radar-snapshot"), /Quiet week — no new signals/);
+  assert.match(text(".radar-paper"), /Quiet week — no new signals/);
 
   open(t, "/territory-radar", routes({ snapshot: () => json(404, { error: "not_found" }) }));
   await settle();
-  assert.match(text("#host"), /No weekly snapshot yet — check All Signals/);
+  assert.match(text("#host"), /No Weekly Edition yet\. All Signals has every live signal\./);
   buttonNamed("Browse All Signals")?.click();
   await settle();
   assert.equal(dom.window.location.search, "?view=all");
@@ -330,7 +512,7 @@ test("the snapshot's missed harvest, quiet week, first run and outage states sta
   answer = json(503, { error: "database_unavailable" });
   buttonNamed("Refresh")?.click();
   await settle();
-  assert.match(text('.radar-banner[data-status="danger"]'), /Weekly snapshot may be out of date/);
+  assert.match(text('.radar-banner[data-status="danger"]'), /Weekly Edition may be out of date/);
   assert.ok(signal(SIGNAL_A), "the last snapshot stays on screen");
 });
 
@@ -465,14 +647,7 @@ test("Watch saves privately, Dismiss hides the card with Undo, and a failed Pin 
     t,
     `/territory-radar?item=${SIGNAL_A}`,
     routes({
-      snapshot: () => {
-        const base = snapshot();
-        return json(200, {
-          ...base,
-          top: base.top.map(mine),
-          corridors: base.corridors.map((corridor) => ({ ...corridor, items: corridor.items.map(mine) })),
-        });
-      },
+      snapshot: () => json(200, everyCard(snapshot(), mine)),
       save: (_path, init) => {
         const sent: { state: RadarPartnerState | null } = JSON.parse(String(init.body));
         saves.push(sent);
@@ -487,7 +662,7 @@ test("Watch saves privately, Dismiss hides the card with Undo, and a failed Pin 
   await settle();
   assert.deepEqual(saves.at(-1), { state: "watching" });
   assert.equal(buttonNamed("Watch", ".radar-pane")?.getAttribute("aria-pressed"), "true");
-  assert.match(signal(SIGNAL_A)?.textContent ?? "", /Watching/);
+  assert.equal(buttonNamed("Watching", ".radar-lead")?.getAttribute("aria-pressed"), "true");
   assert.equal(text(".radar-live"), "Watching this signal.");
 
   failNext = true;
@@ -700,7 +875,7 @@ test("All Signals and the reading pane show the match, competing reports and nat
     assert.ok(region.querySelector('a[href="https://journal.example.test/project"]'));
     assert.doesNotMatch(region.textContent ?? "", /available (space|now)|send outreach/i);
   }
-  const stored = snapshot({ top: [card(SIGNAL_A, { source_item_ids: [SIGNAL_D] })] });
+  const stored = snapshot({ top: [card(SIGNAL_A, { source_item_ids: [SIGNAL_D] })], edition: undefined });
   const cached = feed([{ ...item(SIGNAL_A), source_item_ids: [SIGNAL_D], live_matches: live }]);
   assert.equal(findSignal(SIGNAL_D, stored, cached, "snapshot")?.live_matches, undefined);
   assert.deepEqual(findSignal(SIGNAL_D, stored, cached, "all")?.live_matches, live);

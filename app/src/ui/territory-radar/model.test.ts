@@ -20,6 +20,7 @@ import {
   parseRadarStateResponse,
   RADAR_FEED_STATES,
   type RadarFeedState,
+  type RadarSnapshotView,
   radarCardVisible,
   radarCollapsedKey,
   radarWeekOf,
@@ -34,6 +35,7 @@ import {
 const SIGNAL_A = "00000000-0000-4000-8000-00000000a001";
 const SIGNAL_B = "00000000-0000-4000-8000-00000000a002";
 const SIGNAL_C = "00000000-0000-4000-8000-00000000a003";
+const SIGNAL_D = "00000000-0000-4000-8000-00000000a004";
 
 const item = (overrides: Partial<RadarItem> = {}): RadarItem => ({
   id: SIGNAL_A,
@@ -135,6 +137,42 @@ const feed = (): RadarFeed => ({
   items: [item()],
   next_before: "2026-12-06T02:00:00Z|00000000-0000-4000-8000-00000000a001",
   sources: { enabled: 54, ok_last_run: 52, failed_last_run: 2, last_run_finished_at: "2026-12-07T02:14:00Z" },
+});
+
+test("the Weekly Edition parses with its cited cards, which the reading pane finds first", () => {
+  const tower = card({ item_id: SIGNAL_D, title: "Harbor Regional Hospital patient tower" });
+  const story = {
+    headline: "Harbor Regional Hospital goes vertical",
+    kicker: "Pensacola · Medical",
+    corridor: "pensacola",
+    category: "medical",
+    writeup: "A four-story tower is coming.",
+    why_it_matters: "More beds bring more staff to nearby offices.",
+    sources: [tower],
+  } as const;
+  const edition = {
+    masthead: "Gulf Coast Development Dispatch",
+    editors_note: "A tall week.",
+    lead_story: story,
+    briefs: [],
+    corridor_dispatches: [],
+    rumor_mill: [],
+    composed_by: "editorial",
+    composed_at: "2026-12-07T03:00:00Z",
+  } as const;
+  const parsed = parseRadarSnapshot({ ...snapshot(), edition });
+  assert.deepEqual(parsed?.edition, edition);
+  assert.ok(parsed);
+  assert.deepEqual(
+    snapshotCards(parsed).map(({ item_id }) => item_id),
+    [SIGNAL_D, SIGNAL_A, SIGNAL_B, SIGNAL_C],
+  );
+  assert.equal(findSignal(SIGNAL_D, parsed, null, "snapshot")?.title, "Harbor Regional Hospital patient tower");
+  assert.equal(
+    parseRadarSnapshot({ ...snapshot(), edition: { ...edition, lead_story: { ...story, sources: [] } } }),
+    null,
+  );
+  assert.equal(parseRadarSnapshot({ ...snapshot(), edition: { ...edition, composed_by: "ghostwriter" } }), null);
 });
 
 test("snapshot parsing is jitless, strict about the contract, and keeps the shared corridor labels", () => {
@@ -284,6 +322,51 @@ test("snapshot cards merge with feed rows into one fullest signal", () => {
   const cardOnly = findSignal(SIGNAL_C, data, feed());
   assert.deepEqual(cardOnly, signalFromCard(data.rumor_watch[0] ?? card()));
   assert.equal(findSignal("00000000-0000-4000-8000-0000000000ff", data, feed()), null);
+});
+
+test("a cited report opens its own record, not the story row the feed groups it under", () => {
+  const permit = card({
+    item_id: SIGNAL_D,
+    title: "Permit issued for the outpatient surgery center",
+    source_url: "https://example.test/permits/104",
+    source_item_ids: [SIGNAL_A],
+  });
+  const data: RadarSnapshotView = {
+    ...snapshot(),
+    top: [card({ source_item_ids: [SIGNAL_D] })],
+    edition: {
+      masthead: "Gulf Coast Development Dispatch",
+      editors_note: "A permit week.",
+      lead_story: {
+        headline: "The surgery center gets its permit",
+        kicker: "Pensacola · Medical",
+        corridor: "pensacola",
+        category: "medical",
+        writeup: "Work can start.",
+        why_it_matters: "Patients and staff arrive soon.",
+        sources: [card({ source_item_ids: [SIGNAL_D] }), permit],
+      },
+      briefs: [],
+      corridor_dispatches: [],
+      rumor_mill: [],
+      composed_by: "editorial",
+      composed_at: "2026-12-07T03:00:00Z",
+    },
+  };
+  const grouped: RadarFeed = { ...feed(), items: [item({ source_item_ids: [SIGNAL_D] })] };
+  const cited = findSignal(SIGNAL_D, data, grouped, "snapshot");
+  assert.equal(cited?.title, "Permit issued for the outpatient surgery center");
+  assert.equal(cited?.source_url, "https://example.test/permits/104");
+  assert.equal(findSignal(SIGNAL_A, data, grouped)?.source_url, "https://example.test/agenda/101");
+  const own = item({
+    id: SIGNAL_D,
+    title: permit.title,
+    source_url: permit.source_url,
+    jurisdiction: "Example County",
+  });
+  const both: RadarFeed = { ...feed(), items: [item({ source_item_ids: [SIGNAL_D] }), own] };
+  assert.equal(findSignal(SIGNAL_D, data, both)?.jurisdiction, "Example County");
+  assert.equal(findSignal(SIGNAL_D, null, grouped)?.title, "Westside Outpatient Surgery Center site plan review");
 });
 
 test("address filters fall back to defaults when the Engine would refuse them", () => {

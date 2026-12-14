@@ -16,6 +16,7 @@ import {
   type RadarCategory,
   type RadarConfidence,
   type RadarCorridor,
+  type RadarEditionRead,
   type RadarFeed,
   type RadarItem,
   type RadarLiveMatches,
@@ -126,6 +127,34 @@ const corridorDisplay = (corridor: RadarCorridor): RadarCorridorDisplay => {
   return display;
 };
 
+const sourced = { sources: z.array(radarCardSchema).min(1) };
+const editionStorySchema = z.object({
+  headline: z.string().min(1),
+  kicker: z.string(),
+  corridor: corridorSchema,
+  category: categorySchema,
+  writeup: z.string(),
+  why_it_matters: z.string(),
+  ...sourced,
+});
+const radarEditionSchema = z.object({
+  masthead: z.string().min(1),
+  editors_note: z.string(),
+  lead_story: editionStorySchema.nullable(),
+  briefs: z.array(editionStorySchema),
+  corridor_dispatches: z.array(
+    z.object({ corridor: corridorSchema, headline: z.string().min(1), writeup: z.string(), ...sourced }),
+  ),
+  rumor_mill: z.array(
+    z.object({ headline: z.string().min(1), corridor: corridorSchema, writeup: z.string(), ...sourced }),
+  ),
+  composed_by: z.enum(["editorial", "fallback"]),
+  composed_at: timestamp,
+}) satisfies z.ZodType<RadarEditionRead>;
+
+/** The Engine always attaches the edition; Home and an Engine mid-release may read a snapshot without one. */
+export type RadarSnapshotView = RadarSnapshot & { edition?: RadarEditionRead | undefined };
+
 const radarSnapshotSchema = z.object({
   schema_version: z.literal(RADAR_SNAPSHOT_VERSION),
   week_of: z.iso.date(),
@@ -139,7 +168,8 @@ const radarSnapshotSchema = z.object({
   ),
   rumor_watch: z.array(radarCardSchema),
   counts: z.object({ stories: count, items: count, stage_changes: count }),
-}) satisfies z.ZodType<RadarSnapshot>;
+  edition: radarEditionSchema.optional(),
+}) satisfies z.ZodType<RadarSnapshotView>;
 
 const radarFeedSchema = z.object({
   schema_version: z.literal(RADAR_FEED_VERSION),
@@ -159,7 +189,7 @@ const radarStateResponseSchema = z.object({
   updated_at: timestamp.nullable(),
 }) satisfies z.ZodType<RadarStateResponse>;
 
-export const parseRadarSnapshot = (value: unknown): RadarSnapshot | null =>
+export const parseRadarSnapshot = (value: unknown): RadarSnapshotView | null =>
   radarSnapshotSchema.safeParse(value).data ?? null;
 export const parseRadarFeed = (value: unknown): RadarFeed | null => radarFeedSchema.safeParse(value).data ?? null;
 export const parseRadarStateResponse = (value: unknown): RadarStateResponse | null =>
@@ -234,27 +264,49 @@ export const signalFromCard = (card: RadarCard): RadarSignal => ({
   corroborations: card.corroborations,
 });
 
-/** Every card in a snapshot, in reading order, once each. */
-export function snapshotCards(snapshot: RadarSnapshot): RadarCard[] {
-  const seen = new Set<string>();
-  return [...snapshot.top, ...snapshot.corridors.flatMap(({ items }) => items), ...snapshot.rumor_watch].filter(
-    (card) => !seen.has(card.item_id) && Boolean(seen.add(card.item_id)),
-  );
+/** Every story of an edition, front page first, then the dispatches and the rumor mill. */
+function editionStories(edition: RadarEditionRead) {
+  return [
+    ...(edition.lead_story ? [edition.lead_story] : []),
+    ...edition.briefs,
+    ...edition.corridor_dispatches,
+    ...edition.rumor_mill,
+  ];
 }
 
+/** Every card in a snapshot, in reading order, once each. */
+export function snapshotCards(snapshot: RadarSnapshotView): RadarCard[] {
+  const seen = new Set<string>();
+  return [
+    ...(snapshot.edition ? editionStories(snapshot.edition).flatMap(({ sources }) => sources) : []),
+    ...snapshot.top,
+    ...snapshot.corridors.flatMap(({ items }) => items),
+    ...snapshot.rumor_watch,
+  ].filter((card) => !seen.has(card.item_id) && Boolean(seen.add(card.item_id)));
+}
+
+const entryId = (entry: RadarItem | RadarCard) => ("id" in entry ? entry.id : entry.item_id);
+
 export function hasRadarItem(entry: RadarItem | RadarCard, id: string) {
-  return ("id" in entry ? entry.id : entry.item_id) === id || entry.source_item_ids?.includes(id) === true;
+  return entryId(entry) === id || entry.source_item_ids?.includes(id) === true;
+}
+
+/** A signal's own entry, else the story entry that groups it. */
+function findEntry<Entry extends RadarItem | RadarCard>(entries: readonly Entry[], id: string) {
+  return entries.find((entry) => entryId(entry) === id) ?? entries.find((entry) => hasRadarItem(entry, id));
 }
 
 /** The fullest record of one signal across the loaded reads; a feed row carries location and dates a card omits. */
 export function findSignal(
   id: string,
-  snapshot: RadarSnapshot | null,
+  snapshot: RadarSnapshotView | null,
   feed: RadarFeed | null,
   view: "snapshot" | "all" = "all",
 ): RadarSignal | null {
-  const item = feed?.items.find((entry) => hasRadarItem(entry, id));
-  const card = snapshot ? snapshotCards(snapshot).find((entry) => hasRadarItem(entry, id)) : undefined;
+  const card = snapshot ? findEntry(snapshotCards(snapshot), id) : undefined;
+  const items = feed?.items ?? [];
+  // A story row in the feed describes another report; a card of the cited report itself is closer.
+  const item = card?.item_id === id ? items.find((entry) => entry.id === id) : findEntry(items, id);
   if (item) {
     const { live_matches, ...signal } = signalFromItem(item);
     const matches = view === "snapshot" && card ? card.live_matches : live_matches;

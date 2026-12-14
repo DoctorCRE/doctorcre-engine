@@ -12,7 +12,13 @@ import { readHtmlIndexSource } from "./adapters/html-index.ts";
 import { nwfwmdSignals, readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource, rssSignals } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
-import { agendaSignals, createAgendaReader, pdfToText } from "./agenda-text.ts";
+import {
+	agendaSignals,
+	createAgendaReader,
+	pdfToText,
+	structuralNoise,
+} from "./agenda-text.ts";
+import { classifySignal } from "./classify.ts";
 import arcgis from "./fixtures/arcgis-erp.json" with { type: "json" };
 import civicEvents from "./fixtures/civicclerk-events.json" with {
 	type: "json",
@@ -496,6 +502,85 @@ test("Collector blocks gated hosts, backs off once on 429, and spaces same-host 
 	);
 	const [first, second] = ordinary.requests;
 	assert.ok(first && second && second.at - first.at >= 1000);
+});
+
+test("Agenda hygiene drops code clauses and empty headings and keeps venues and taprooms", () => {
+	const parent: RadarSignal = {
+		external_id: "1001:53",
+		title: "Planning board agenda",
+		source_url: "https://records.example.test/stream/53",
+		pdf: true,
+	};
+	const text = [
+		"1. Agenda",
+		"2. Retail Business and Services:",
+		"3. Sunshine Drive-Thru Coffee site plan",
+		"   449.2.2 The hospital code requires two exits.",
+		"   Two drive-thru lanes at 789 Example Parkway.",
+		"4.  449.2.2  Hospital occupancy separation",
+		"5. § 12-3 Hospital zoning text amendment",
+		"6. Sec. 54-12 Retail parking standards",
+		"7. Bayside Bowling & Lanes concept review",
+		"8. Harbor Taproom brewery site plan",
+		"449.2.2. Hospital occupancy separation",
+		"453.22.6.3. Hospital emergency power requirements",
+		"4.1. 449.2.2 Hospital occupancy separation",
+		"6.2) Sec. 54-12 Retail parking standards",
+		"4.1. Harbor Medical Plaza 4-story clinic site plan",
+		"6.2) Bayside Retail Outparcel site plan",
+	].join("\n");
+	const lines = agendaSignals({ parent, text });
+	assert.deepEqual(
+		lines.map(({ title, summary }) => [title, summary]),
+		[
+			[
+				"3. Sunshine Drive-Thru Coffee site plan",
+				"Two drive-thru lanes at 789 Example Parkway.",
+			],
+			["7. Bayside Bowling & Lanes concept review", ""],
+			["8. Harbor Taproom brewery site plan", ""],
+			["4.1. Harbor Medical Plaza 4-story clinic site plan", ""],
+			["6.2) Bayside Retail Outparcel site plan", ""],
+		],
+	);
+	for (const [title, summary, noise] of [
+		["Agenda", undefined, true],
+		["Minutes:", undefined, true],
+		["Agenda packet", "", true],
+		["2. Retail Business and Services:", "", true],
+		["2. Retail Business and Services:", "A new outparcel.", false],
+		["449.2.2 The Hospital Code", "Two exits.", true],
+		["1204.3 Medical occupancy", undefined, true],
+		["4. 449.2.2 Hospital occupancy separation", undefined, true],
+		["6. Sec. 54-12 Retail parking standards", undefined, true],
+		["4.1. 449.2.2 Hospital occupancy separation", undefined, true],
+		["6.2) Sec. 54-12 Retail parking standards", undefined, true],
+		["449.2.2. Hospital occupancy separation", undefined, true],
+		["453.22.6.3. Hospital emergency power requirements", undefined, true],
+		["453.22. Hospital emergency power requirements", undefined, true],
+		["4.1.2. Harbor Medical Plaza clinic site plan", undefined, true],
+		["6.2) Bayside Retail Outparcel site plan", undefined, false],
+		["4.1. Harbor Medical Plaza 4-story clinic site plan", undefined, false],
+		["B) § 12-3 Clinic zoning text", undefined, true],
+		["Harbor Regional Hospital expansion", undefined, false],
+		["4. Harbor Regional Hospital expansion", undefined, false],
+		["12. 2027 Sunshine Drive-Thru Coffee site plan", undefined, false],
+	] as const)
+		assert.equal(structuralNoise({ title, summary }), noise, title);
+	const source = {
+		adapter: "rss",
+		default_confidence: "reported",
+		signal_tier: 4,
+	} as const;
+	assert.deepEqual(
+		[
+			"Bayside Bowling & Lanes opens a second location",
+			"Harbor Taproom brewery wins approval",
+			"Example Corridor entertainment venue proposed",
+			"Movie theater and pickleball courts planned",
+		].map((title) => classifySignal({ source, title, summary: "" }).category),
+		["retail", "restaurant", "retail", "retail"],
+	);
 });
 
 test("Agenda packets emit numbered development lines and stop at both run PDF limits", async () => {

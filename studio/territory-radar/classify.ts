@@ -15,12 +15,12 @@ const categories: readonly [RadarCategory, number, RegExp][] = [
 	[
 		"restaurant",
 		10,
-		/\b(?:restaurant|drive-(?:thru|through)|coffee|cafe|eatery)\b/i,
+		/\b(?:restaurant|drive-(?:thru|through)|coffee|cafe|eatery|brewery|breweries|taprooms?|brewpub)\b/i,
 	],
 	[
 		"retail",
 		15,
-		/\b(?:retail|shopping center|store|grocery|outparcels?|pad site|convenience)\b/i,
+		/\b(?:retail|shopping center|store|grocery|outparcels?|pad site|convenience|bowling|entertainment (?:venue|center|complex)|movie theat(?:er|re)s?|cinemas?|pickleball|amusement)\b/i,
 	],
 	["hospitality", 5, /\b(?:hotel|motel|resort|inn|short-term rental)\b/i],
 	[
