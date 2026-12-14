@@ -136,6 +136,7 @@
 .radar-why-label { font-weight: var(--font-weight-strong); }
 .radar-briefs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-5) var(--space-6); }
 .radar-briefs .radar-story, .radar-dispatch + .radar-dispatch { padding-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); }
+.radar-paper .v2-btn { min-inline-size: 44px; justify-content: center; }
 .radar-story-matches, .radar-story-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .radar-story-matches .v2-tag { max-inline-size: 100%; white-space: normal; }
 .radar-dispatch-sources { display: grid; justify-items: start; gap: 2px; }
@@ -181,7 +182,7 @@
   :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
     .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,
     .radar-row, .radar-paper .v2-btn) { min-block-size: 44px; }
-  .radar-paper .v2-btn { min-inline-size: 44px; }
+  .radar-story-actions > :first-child { flex-basis: 100%; justify-content: center; }
   /* The sheet's slide-in transform can round a 44px link below 44px. */
   .radar-sheet .v2-decision-card .v2-btn { min-block-size: 45px; }
   .radar-sheet a:not(.v2-btn) { display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; }

@@ -127,7 +127,7 @@ function PaneContent({ signal, saving, onState, onClose, titleId }: PaneProps & 
             <h2 id={titleId} className="v2-pane-title" tabIndex={-1} ref={title}>
               Signal not found
             </h2>
-            <p>This signal is not in the loaded Weekly Snapshot or All Signals lists.</p>
+            <p>This signal is not in the loaded Weekly Edition or All Signals lists.</p>
           </>
         )}
       </div>
