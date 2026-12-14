@@ -1,10 +1,121 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
-import { chromium } from "./browser-harness.mjs";
+import { expect } from "@playwright/test";
+import { chromium, quietLiveSocket } from "./browser-harness.mjs";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.mjs";
+import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.mjs";
 
 const renderedText = "innerText";
+
+test("a recorded expansion segment stays a possible signal and a lead without a reason stays searchable", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await quietLiveSocket(page);
+  await routeLeads(page, {
+    getBoard: () => ({
+      ...workspace(),
+      leads: [
+        lead(1, { segment: "Associate Doctor" }),
+        lead(2, { segment: "New Entity - Formation" }),
+        lead(3, { segment: "Additional location" }),
+        lead(4, { segment: "Out-of-state mover" }),
+        lead(5, { segment: "Practice transition and exit" }),
+        lead(6, { est_lease_event: "2027-05-01", event_confidence: "medium", stage: "qualified" }),
+        lead(7, { doctor_name: "Example Unknown Practice", segment: "Other", stage: "qualified" }),
+      ],
+    }),
+  });
+  await page.goto("http://localhost/leads");
+  const board = page.locator("#leadBoard");
+  await expect(page.locator("#leadCount")).toHaveText("7 leads");
+  await expect(board.locator(".lead-badge")).toHaveText([
+    "Possible associate",
+    "Possible startup",
+    "Possible expansion",
+    "Possible relocation",
+    "Possible transition",
+    "Possible renewal",
+  ]);
+  await board.getByRole("button", { name: "Dr. Example 3", exact: true }).click();
+  const drawer = page.locator("#leadDetail[open]");
+  await expect(drawer.getByText("Possible expansion", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Additional location", { exact: true })).toBeVisible();
+  await page.locator("#closeDetail").click();
+  await page.locator("#leadSearch").fill("Unknown Practice");
+  await expect(page.locator("#leadCount")).toHaveText("1 lead");
+  await expect(board.getByRole("button", { name: "Example Unknown Practice" })).toBeVisible();
+});
+
+test("the ranked List moves urgent leads ahead of quiet stages and keeps the same totals and destinations on phones", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const quiet = [1, 2, 3, 4, 5];
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 320, height: 568 },
+    { width: 390, height: 844 },
+  ]) {
+    const page = await browser.newPage({ viewport, reducedMotion: "reduce", hasTouch: viewport.width < 400 });
+    await quietLiveSocket(page);
+    await page.clock.setFixedTime(new Date("2026-12-12T16:00:00Z"));
+    await routeLeads(page, {
+      getBoard: () => ({
+        ...workspace(),
+        leads: [
+          ...quiet.map((n) => lead(n)),
+          lead(6, { stage: "opportunity", next_action_date: "2026-12-11" }),
+          lead(7, { stage: "outreach_active", new_from_email: true }),
+          lead(8, { stage: "engaged", new_inquiry: true, city: "Mobile", state: "AL" }),
+          lead(9, { stage: "qualified", doctor_name: "Example Unknown Practice" }),
+        ],
+      }),
+      getQuiet: () => ({
+        ...emptyQuietFollowUps(),
+        proposals: quiet.map((n) => ({
+          subject_type: "lead",
+          subject_id: id(n),
+          ref: `L-${n}`,
+          name: `Dr. Example ${n}`,
+          basis: "last_contact",
+          anchor_on: "2026-10-01",
+          due_on: "2026-11-15",
+          days_overdue: 27,
+        })),
+      }),
+    });
+    await page.goto("http://localhost/leads");
+    await expect(page.locator("#quietFilter")).toHaveAccessibleName("Needs attention, 8");
+    if (viewport.width === 1440) await page.getByRole("button", { name: "List", exact: true }).click();
+
+    const board = page.locator("#leadBoard");
+    await expect(page.locator("#leadCount")).toHaveText("9 leads");
+    await expect(board.locator("[data-lead-name]")).toHaveText([
+      ...[8, 7, 6, ...quiet].map((n) => `Dr. Example ${n}`),
+      "Example Unknown Practice",
+    ]);
+    const first = board.locator("[data-lead-name]").first();
+    assert.ok(
+      await first.evaluate((name) => name.getBoundingClientRect().bottom <= innerHeight),
+      "the inquiry starts on screen",
+    );
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    const boardOverflow = await sideways();
+    assert.ok(boardOverflow <= 0, `${viewport.width}px board has ${boardOverflow}px sideways overflow`);
+
+    await first.click();
+    await expect(page.locator("#detailTitle")).toHaveText("Dr. Example 8");
+    await expect(page.locator("#openLeadPage")).toHaveAttribute("href", `/leads?lead=${id(8)}&record-view=page`);
+    const detailOverflow = await sideways();
+    assert.ok(detailOverflow <= 0, `${viewport.width}px detail has ${detailOverflow}px sideways overflow`);
+    await page.locator("#closeDetail").click();
+    await chooseFilter(page, "market", "Mobile, AL");
+    await expect(page.locator("#leadCount")).toHaveText("1 lead");
+    await expect(board.locator("[data-lead-name]")).toHaveText(["Dr. Example 8"]);
+    await page.close();
+  }
+});
 
 for (const width of [390, 800, 1280])
   for (const theme of ["dark", "light"] satisfies ("light" | "dark")[]) {

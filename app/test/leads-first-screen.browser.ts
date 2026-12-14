@@ -160,12 +160,10 @@ for (const width of [1440, 390])
       await expect(rows).toHaveText(prioritized);
       await page.locator("#leadView").getByRole("button", { name: "List" }).click();
       await expect(attention).toHaveAccessibleName("Needs attention, 7");
-      await expect(rows).toHaveText([...prioritized, ...ordinary, "Nurture Practice"]);
+      await expect(rows).toHaveText([prioritized[0] ?? "", "Nurture Practice", ...prioritized.slice(1), ...ordinary]);
       await page.locator("#leadView").getByRole("button", { name: "Board" }).click();
     } else {
-      // A phone keeps each stage to five rows, as the board's lanes do.
-      await expect(rows).toHaveText(prioritized);
-      await expect(page.getByRole("button", { name: "Show all 10 New leads", exact: true })).toBeVisible();
+      await expect(rows).toHaveText([...prioritized, ...ordinary]);
     }
     await attention.click();
     await expect(page.locator("#leadCount")).toHaveText("6 leads");
@@ -245,14 +243,6 @@ for (const width of [390, 1440])
     const names = (numbers: number[]) => numbers.map((n) => `Dr. Example ${n}`);
     const row = (n: number) =>
       board.getByRole("listitem").filter({ has: page.getByRole("button", { name: `Dr. Example ${n}`, exact: true }) });
-    const stageGroups = [
-      "New",
-      "Qualified",
-      "Outreach active",
-      "Engaged",
-      ...(desktop ? ["Nurture"] : []),
-      "Opportunity",
-    ];
     const ordered = [6, 5, 4, 3, 2, 1, ...(desktop ? [7] : [])];
     const count = ordered.length + routine.length;
     const filter = page.locator("#quietFilter");
@@ -288,9 +278,9 @@ for (const width of [390, 1440])
     await page.locator("#closeDetail").click();
 
     await filter.click();
-    await expect(board.getByRole("heading")).toHaveText(stageGroups.map((stage) => new RegExp(`^${stage} `)));
+    await expect(board.getByRole("heading")).toHaveText([/^New /, /^Outreach active /]);
     await expect(rows).toHaveText(
-      names(desktop ? [1, ...routine, 8, 2, 5, 6, 3, 7, 4] : [1, ...routine.slice(0, 4), 2, 5, 6, 3, 4]),
+      names(desktop ? [6, 4, 3, 2, 1, 7, ...routine, 8, 5] : [6, 4, 3, 2, 1, ...routine.slice(0, 5), 5]),
     );
   });
 

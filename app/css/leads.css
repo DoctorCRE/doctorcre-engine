@@ -368,12 +368,12 @@
   :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
-  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(140px, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
+  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
   .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
-  .leads-search { grid-area: 2 / 1; }
+  .leads-search { grid-area: 2 / 1; min-inline-size: 0; }
   #leadFilter { grid-area: 2 / 2; }
   #showInquiries { grid-area: 2 / 3; }
-  #quietFilter { grid-area: 3 / 1; justify-self: start; }
+  #quietFilter { grid-area: 3 / 1 / 4 / -1; justify-self: start; }
   @media (max-width: 360px) {
     .leads-body #appToolsSlot #leadSearch { padding-inline-start: var(--space-1); }
     .leads-search > .v2-icon { display: none; }
