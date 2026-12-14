@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { checkFields, Refusal, refuse } from "../answer.ts";
+import { readWebsitePhoto } from "../client-portal/websites.ts";
 import { failureKind } from "../failure.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
@@ -46,9 +47,47 @@ export async function readPublishedWebsiteContents(
 	return { website, properties };
 }
 
-export const dealClientWebsiteContents = new Hono<DatabaseEnv>().get(
-	"/deals/:deal/client-website",
-	async (c) => {
+type WebsiteContentsEnv = DatabaseEnv & {
+	Bindings: { DEAL_DOCUMENTS?: R2Bucket };
+};
+
+export const dealClientWebsiteContents = new Hono<WebsiteContentsEnv>()
+	.get("/deals/:deal/client-website/photos/:property", async (c) => {
+		const { deal, property } = c.req.param();
+		const notFound = new Refusal(404, "not_found");
+		if (!isUuid(deal) || !isUuid(property)) return refuse(c, notFound);
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		const database = c.env.DATABASE;
+		if (!database) return refuse(c, new Refusal(503, "database_unavailable"));
+		try {
+			const path = await nextPartnerRead(
+				database.connectionString,
+				c.get("partner").slug,
+				async (db, userId) => {
+					if (!userId) return null;
+					const link = await db
+						.selectFrom("deal_property")
+						.select("property_id")
+						.where("deal_id", "=", deal)
+						.where("property_id", "=", property)
+						.executeTakeFirst();
+					if (!link) return null;
+					const contents = await readPublishedWebsiteContents(db, { deal });
+					return contents?.properties.find(
+						({ property_id }) => property_id === property,
+					)?.photo_url;
+				},
+			);
+			return path
+				? readWebsitePhoto(c.env.DEAL_DOCUMENTS, path)
+				: refuse(c, notFound);
+		} catch (error) {
+			console.warn("client website photo read failed:", failureKind(error));
+			return refuse(c, new Refusal(503, "database_unavailable"));
+		}
+	})
+	.get("/deals/:deal/client-website", async (c) => {
 		const deal = c.req.param("deal");
 		if (!isUuid(deal)) return refuse(c, new Refusal(404, "not_found"));
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
@@ -80,5 +119,4 @@ export const dealClientWebsiteContents = new Hono<DatabaseEnv>().get(
 			console.warn("client website contents read failed:", failureKind(error));
 			return refuse(c, new Refusal(503, "database_unavailable"));
 		}
-	},
-);
+	});

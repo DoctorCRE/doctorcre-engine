@@ -26,6 +26,7 @@ import {
 	readHomeEmailThread,
 	senderLabel,
 	sendOutcome,
+	sourceInMailbox,
 } from "../home-email-thread.ts";
 import {
 	currentEmailSummary,
@@ -44,6 +45,7 @@ import {
 	recordLinks,
 } from "../old-record-names.ts";
 import { asText } from "../reader.ts";
+import { activeOpenDeal, unansweredDealMail } from "./attention.ts";
 import { checklistType } from "./checklist.ts";
 import { readClosingRoom } from "./closing-room.ts";
 import { readContractReview } from "./contract-review.ts";
@@ -119,10 +121,30 @@ const dealEmailOf = (db: Transaction<DB>, party: Expression<string | null>) =>
 		.orderBy("id", "desc")
 		.limit(1);
 
+const unansweredEmail = (userId: string) => sql<{
+	activity_id: string;
+	happened_at: string;
+	draft_id: string | null;
+} | null>`case when ${activeOpenDeal} then (
+	select json_build_object('activity_id', waiting.activity_id,
+		'happened_at', waiting.happened_at, 'draft_id', (
+			select draft.id from reply_draft draft
+			where draft.email_activity_id = waiting.activity_id
+				and draft.owner_user_id = ${userId} and draft.status = 'pending'
+			order by draft.id limit 1
+		))
+	from (${unansweredDealMail}) waiting
+	where waiting.due <= (now() at time zone 'America/Chicago')::date
+		and ${sourceInMailbox(sql.ref("waiting.activity_id"), userId, { requireMailbox: true })}
+	order by waiting.due, waiting.happened_at, waiting.activity_id
+	limit 1
+) end`;
+
 export function nextDealDetailQuery(
 	db: Transaction<DB>,
 	deal: string,
 	userId?: string,
+	overview = false,
 ) {
 	return selectNextDealsWithFacts(db)
 		.crossJoinLateral(workflowForRead(sql.ref("d.id")))
@@ -176,6 +198,9 @@ export function nextDealDetailQuery(
 				.$notNull()
 				.as("today"),
 			jsonArrayFrom(commissionsOf(db, eb.ref("d.id"))).as("commissions"),
+			...(overview && userId
+				? [unansweredEmail(userId).as("unanswered_email")]
+				: []),
 			jsonArrayFrom(
 				eb
 					.selectFrom("deal_property as dp")
@@ -194,7 +219,7 @@ export function nextDealDetailQuery(
 									"visited.activity_id",
 									"visit.id",
 								)
-								.select("visit.happened_at")
+								.select(["visit.happened_at", "tour.id as tour_id"])
 								.whereRef("tour.deal_id", "=", "dp.deal_id")
 								.whereRef("visited.property_id", "=", "dp.property_id")
 								.where("tour.cancelled_at", "is", null)
@@ -207,6 +232,47 @@ export function nextDealDetailQuery(
 						"p.id",
 						"p.name",
 						"p.address",
+						...(overview && userId
+							? ([
+									"p.building_class",
+									"p.building_type",
+									"p.year_built",
+									"p.stories",
+									"latest_visit.tour_id as last_tour_id",
+									sql<boolean>`exists (
+							select from deal_client_website_published_contents website
+							cross join lateral jsonb_array_elements(website.properties) item
+							where website.deal_id = dp.deal_id and item->>'property_id' = p.id::text
+								and item->>'photo_url' is not null
+						)`.as("has_photo"),
+									sql<string[]>`array(
+							select note.summary from activity_about link
+							join activity note on note.id = link.activity_id
+							join activity_about filed on filed.activity_id = note.id
+							where link.property_id = p.id and filed.deal_id = dp.deal_id
+								and note.kind = 'note' and note.summary is not null
+							order by note.happened_at desc, note.id desc limit 50
+						)`.as("notes"),
+									sql<string[]>`array(
+							select feedback.what from home_update feedback
+							where feedback.deal_id = dp.deal_id and feedback.property_id = p.id
+								and feedback.user_id = ${userId} and feedback.kind = 'tour_feedback'
+							order by feedback.created_at desc, feedback.id desc limit 50
+						)`.as("tour_feedback"),
+									sql`(
+							select json_build_object(
+								'version', terms.version, 'executed_on', terms.executed_on,
+								'commencement_on', terms.commencement_on, 'expiration_on', terms.expiration_on,
+								'rent_per_sf_yr', terms.rent_per_sf_yr, 'nnn_per_sf_yr', terms.nnn_per_sf_yr,
+								'term_months', terms.term_months, 'ti_per_sf', terms.ti_per_sf,
+								'free_rent_months', terms.free_rent_months, 'escalation_pct', terms.escalation_pct,
+								'rent_starts_on', terms.rent_starts_on, 'rent_days_after_delivery', terms.rent_days_after_delivery,
+								'expense_structure', terms.expense_structure, 'other_terms', terms.other_terms)
+							from lease agreement join current_lease terms on terms.lease_id = agreement.id
+							where (agreement.deal_id, agreement.property_id) = (dp.deal_id, p.id)
+						)`.as("lease_terms"),
+								] as const)
+							: []),
 						eb("latest_visit.happened_at", "is not", null)
 							.$castTo<boolean>()
 							.as("toured"),
@@ -503,6 +569,7 @@ export async function readNextDealPage(
 			...(intake && { intake_prep: intake }),
 		},
 		proposal_ball_holders: read.holders,
+		proposal_titles: read.titles,
 	};
 	return page satisfies NextDealTimeline;
 }
@@ -539,6 +606,25 @@ function viewerProposals<F extends Routed, W extends Routed>(
 	};
 }
 
+function proposalTitles(
+	holders: readonly ProposalBallHolder[],
+	rows: readonly {
+		proposal_id: string | null;
+		title?: string;
+		what: string | null;
+	}[],
+) {
+	const authorized = new Set(holders.map(({ proposal_id }) => proposal_id));
+	return Object.fromEntries(
+		rows.flatMap(({ proposal_id, what, title }) => {
+			const text = what || title;
+			return proposal_id && text && authorized.has(proposal_id)
+				? [[proposal_id, text] as const]
+				: [];
+		}),
+	);
+}
+
 async function readDealTimeline(
 	db: Transaction<DB>,
 	deal: string,
@@ -549,7 +635,7 @@ async function readDealTimeline(
 		.with(
 			(cte) => cte("detail").materialized(),
 			() =>
-				nextDealDetailQuery(db, deal, userId).select((eb) => [
+				nextDealDetailQuery(db, deal, userId, withHolders).select((eb) => [
 					sql<
 						string | null
 					>`(select closing.market_id from knowledge_deal_closings(d.id) closing
@@ -848,6 +934,10 @@ async function readDealTimeline(
 			note_digests: noteDigests(timeline.thread),
 		} satisfies NextDealTimeline,
 		holders: proposal_ball_holders,
+		titles: proposalTitles(proposal_ball_holders, [
+			...timeline.email_follow_ups,
+			...timeline.workflow_suggestions,
+		]),
 		intake: intake_records,
 	};
 }

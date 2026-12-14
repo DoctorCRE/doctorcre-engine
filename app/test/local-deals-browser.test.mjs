@@ -1375,7 +1375,7 @@ test('deal email threads show latest message dates and escape subjects', async t
       ]});
     });
     await page.locator('.kanban-column [data-id="d14"] .card-open').click();
-    await page.getByRole('tab', {name:'Activity'}).click();
+    await page.getByRole('button', {name:'All activity'}).click();
     await page.locator('#panelEvidence [data-kind=thread]').first().waitFor();
     await mkdir(new URL('out/test-artifacts/thread-dates/',root),{recursive:true});
     await page.locator('#panelEvidence').screenshot({path:new URL(`out/test-artifacts/thread-dates/${width}-${theme}.png`,root).pathname});

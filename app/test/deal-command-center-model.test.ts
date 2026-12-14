@@ -558,7 +558,7 @@ test("where we stand lists the partners' open steps in short lines, never intern
   assert.doesNotMatch(JSON.stringify(fromResearch), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
   assert.equal(view.stand.lastNote, null);
   assert.equal(view.stand.context, null);
-  assert.equal(view.stand.ballInCourt, null);
+  assert.deepEqual(view.stand.ballInCourt, []);
   const quiet = dealCommandCenter(input({ plan: null, next_actions: [] }));
   assert.deepEqual(quiet.stand.nextSteps, []);
   const workflow = input({ next_actions: [], plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") } });
@@ -609,11 +609,24 @@ test("Last note follows the Engine brief and falls back to the thread on older r
   assert.equal(long, "Landlord agreed to hold the rent", "a long note keeps its first sentence");
 });
 
-test("ball in court names each distinct holder", () => {
-  const view = dealCommandCenter(
-    input({ proposal_ball_holders: [{ display_name: "Dell" }, { display_name: "Dell" }, { display_name: "Joe" }] }),
+test("ball in court names the routed item and preserves its exact target", () => {
+  const { stand } = dealCommandCenter(
+    input({
+      deal_summary: { ...brief, waiting_on: { name: "Dell", role: "partner", reason: "Proposal to review" } },
+      proposal_ball_holders: [
+        { display_name: "Dell", proposal_id: "proposal-dell" },
+        { display_name: "Joe", proposal_id: "proposal-joe" },
+        { display_name: "Dell" },
+      ],
+      proposal_titles: { "proposal-dell": "Check the signage", "proposal-joe": "Read the counter" },
+      unanswered_email: { activity_id: "source-email", happened_at: "2026-12-03T15:00:00Z", draft_id: "draft" },
+    }),
   );
-  assert.equal(view.stand.ballInCourt, "Dell, Joe");
+  assert.deepEqual(stand.waitingAction, { kind: "proposal", id: "proposal-dell" });
+  assert.deepEqual(stand.ballInCourt, [
+    { name: "Joe", title: "Read the counter", action: { kind: "proposal", id: "proposal-joe" } },
+  ]);
+  assert.deepEqual(stand.unanswered, { label: "Email unanswered · 4d", activityId: "source-email", draftId: "draft" });
 });
 
 test("critical dates mark due-soon, and a passed date reads as passed with no alarm", () => {
@@ -830,7 +843,7 @@ test("no properties gives an empty list and a next-move Ask Doc chip", () => {
   );
 });
 
-test("contacts list the client first, skip partners, cap at four and carry call and email when recorded", () => {
+test("contacts list the client first, skip partners and carry call and email when recorded", () => {
   const view = dealCommandCenter(
     input({
       participants: [
@@ -849,17 +862,14 @@ test("contacts list the client first, skip partners, cap at four and carry call 
     }),
   );
   assert.deepEqual(
-    view.contacts.shown.map((contact) => `${contact.name} | ${contact.role} | ${contact.phone} | ${contact.email}`),
+    view.contacts.map((contact) => `${contact.name} | ${contact.role} | ${contact.phone} | ${contact.email}`),
     [
       "Demo Dental Group | Client | null | null",
       "Avery Example | Landlord's broker | +15555550178 | avery@example.com",
       "Sample Community Bank | Lender | null | null",
       "Sample Builders | General contractor | null | null",
+      "Sample Architects | Architect | null | null",
     ],
-  );
-  assert.deepEqual(
-    view.contacts.rest.map((contact) => contact.name),
-    ["Sample Architects"],
   );
 });
 
@@ -875,7 +885,7 @@ test("each contact calls and emails its own party, and the client its own record
     }),
   );
   assert.deepEqual(
-    view.contacts.shown.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
+    view.contacts.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
     [
       "Demo Dental Group | +15555550100 | office@example.com",
       "Sample Contact | null | first@example.com",
@@ -951,7 +961,7 @@ test("email touchpoints lead with the topic and show known roles and Central day
     { kind: "email", text: "Revised TI estimate", source: "General Contractor on Thursday" },
     { kind: "email", text: "The landlord accepted the terms", source: "Robin Example on Dec 10, 2025" },
   ]);
-  assert.equal(view.contacts.shown.find(({ name }) => name === "Avery Example")?.name, "Avery Example");
+  assert.equal(view.contacts.find(({ name }) => name === "Avery Example")?.name, "Avery Example");
 });
 
 test("Communication fills its three places after skipping the top note shown in Where we stand", () => {
@@ -1064,7 +1074,7 @@ test("the live client's Deal Detail keeps the client channels, vitals and tours 
   const detail = await client.getDeal("deal-demo");
   const view = dealCommandCenter({ ...detail, today, deal: { ...detail.deal, phase: "negotiation" } });
   assert.deepEqual(
-    view.contacts.shown.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
+    view.contacts.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
     ["Demo Dental Group | +15555550100 | office@example.com"],
   );
   assert.deepEqual(view.stand.vitals, [
@@ -1105,8 +1115,8 @@ test("Where we stand takes the Engine brief's waiting party, three issues, its d
     ["Second free month", "Parking ratio", "Signage rights"],
   );
   assert.ok(view.stand.openIssues.every((issue) => !issue.overdue));
-  assert.equal(view.stand.updated, "Updated Dec 6");
-  assert.equal(view.stand.ballInCourt, "Example Landlord", "the waiting party is not named twice");
+  assert.equal(view.stand.updated, "No new notes or events since Dec 6");
+  assert.deepEqual(view.stand.ballInCourt, []);
 });
 
 test("Where we stand shows the partners by first name alone", () => {
@@ -1121,7 +1131,7 @@ test("Where we stand shows the partners by first name alone", () => {
       }),
     );
     assert.deepEqual(stand.waitingOn, { name: firstName, role: "", reason });
-    assert.equal(stand.ballInCourt, null);
+    assert.deepEqual(stand.ballInCourt, []);
   }
 });
 
@@ -1159,7 +1169,7 @@ test("Where we stand drops a leading Next segment from context_line when Next st
   assert.equal(noSteps.stand.context, "Next: Review counter, due Dec 9");
 });
 
-test("the brief may sit on the deal, and a deal without one names every ball holder", () => {
+test("the brief may sit on the deal, and a bare holder has no item to open", () => {
   const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null } } }));
   assert.equal(nested.stand.lastNote, "Landlord holds the rate if the build-out drops");
   assert.equal(nested.stand.waitingOn, null);
@@ -1168,7 +1178,7 @@ test("the brief may sit on the deal, and a deal without one names every ball hol
     [none.stand.lastNote, none.stand.context, none.stand.waitingOn, none.stand.openIssues, none.stand.updated],
     [null, null, null, [], null],
   );
-  assert.equal(none.stand.ballInCourt, "Sample Avery Agent");
+  assert.deepEqual(none.stand.ballInCourt, []);
 });
 
 test("the Ask Doc box suggests a question from where the deal stands", () => {

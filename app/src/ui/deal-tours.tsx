@@ -136,7 +136,7 @@ export function mountDealTours(
   function setUrl(id?: string, push = false) {
     if (!active() || !view || view.location.pathname !== "/deals") return;
     const url = new URL(view.location.href);
-    url.searchParams.set("tab", "tours");
+    url.searchParams.set("tab", "client-portal");
     if (push && !url.searchParams.has("tour")) {
       navigate(url, false);
       url.searchParams.set("tour", id || "new");

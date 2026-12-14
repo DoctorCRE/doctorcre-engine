@@ -377,7 +377,7 @@ async function openDeal(
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
   await page.getByRole("region", { name: "Deal plan" }).waitFor();
   const dialog = page.getByRole("dialog", { name: "Suggested steps" });
-  await page.locator(".dcc-suggested").click();
+  await page.getByRole("button", { name: /^\d+ suggestions?$/ }).click();
   if (!holdEmail)
     await dialog.getByText("Our lender cannot fund until late February", { exact: false }).first().waitFor();
   return {

@@ -418,10 +418,11 @@ function toursFit(browser: Browser) {
     const slot = document.getElementById("appMainSlot");
     const root = document.getElementById("workspace-tours");
     const surface = root?.getBoundingClientRect();
-    const box = slot?.getBoundingClientRect();
-    const style = slot && getComputedStyle(slot);
+    const portalPane = root?.closest(".deal-client-portal-pane");
+    const box = portalPane?.getBoundingClientRect();
+    const style = portalPane && getComputedStyle(portalPane);
     const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
-    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    const right = box && style ? box.right - Number.parseFloat(style.paddingRight) : 0;
     const panes = [...(root?.querySelectorAll(".tour-plan-list, .deal-past-tours, .tour-editor-pane") ?? [])].filter(
       (node) => node.checkVisibility(),
     );
@@ -430,7 +431,7 @@ function toursFit(browser: Browser) {
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
       region: slot ? slot.scrollHeight - slot.clientHeight : 0,
-      surfaceBottom: surface ? surface.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      surfaceBottom: surface && box ? surface.bottom - Math.min(innerHeight, box.bottom) : Number.POSITIVE_INFINITY,
       gutter: surface ? Math.max(surface.left - left, right - surface.right) : Number.POSITIVE_INFINITY,
       panes: panes.map((pane) => (surface ? Math.round((pane.clientWidth / surface.width) * 100) / 100 : 0)),
       spill: Math.max(0, ...panes.map((pane) => (surface ? pane.getBoundingClientRect().bottom - surface.bottom : 0))),

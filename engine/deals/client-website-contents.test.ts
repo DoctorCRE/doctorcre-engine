@@ -57,6 +57,8 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 			('former-site', '${formerDeal}', '${client}', '$2b$12$' || repeat('x', 53));
 		insert into property (id, address) values
 			('${first}', '1 Example Way'), ('${second}', '2 Example Way'), ('${draft}', '3 Example Way');
+		insert into deal_property (deal_id, property_id) values
+			('${deal}', '${first}'), ('${deal}', '${second}'), ('${deal}', '${draft}'), ('${otherDeal}', '${first}');
 		commit;`);
 	await db.query(`
 		insert into deal_client_website_revision (slug, revision) values
@@ -122,6 +124,15 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 			},
 			{
 				DATABASE: { connectionString: readerUrl },
+				DEAL_DOCUMENTS: {
+					get: async (key: string) =>
+						key === photoUrl.slice(1)
+							? {
+									body: "example photo bytes",
+									httpMetadata: { contentType: "image/webp" },
+								}
+							: null,
+				},
 				TEST_SESSION: {
 					fetch: async () =>
 						Response.json({
@@ -134,6 +145,15 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 				},
 			},
 		);
+	const photo = (dealId: string, propertyId: string, signedOut = false) =>
+		partnerRead(dealId, { search: `/photos/${propertyId}`, signedOut });
+	const visiblePhoto = await photo(deal, first);
+	assert.equal(visiblePhoto.status, 200);
+	assert.equal(visiblePhoto.headers.get("content-type"), "image/webp");
+	assert.equal(await visiblePhoto.text(), "example photo bytes");
+	assert.equal((await photo(deal, first, true)).status, 401);
+	assert.equal((await photo(deal, second)).status, 404);
+	assert.equal((await photo(otherDeal, first)).status, 404);
 	const websiteRead = (slug: string) =>
 		nextTransaction(readerUrl, "read", (tx) =>
 			readPublishedWebsiteContents(tx, { slug }),

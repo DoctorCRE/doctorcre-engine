@@ -18,7 +18,7 @@ test("past tours show named feedback, questions and a reversible next round draf
   let unavailable = true;
   const panel = mountDealTourPlans(host, {
     dealId,
-    counted() {},
+
     tourSaved() {
       assert.fail("A draft must not save anything");
     },

@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { copyTest } from "../test-copy.ts";
 import { readNextBoard } from "./next-board.ts";
-import { readNextDealDetail } from "./next-detail.ts";
+import { readNextDealDetail, readNextDealPage } from "./next-detail.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -132,6 +132,7 @@ async function mail(
 		insert into email (activity_id, message_id, conversation_id, sender, subject, body) values
 		('${activityId}', '<${activityId}@example.test>', ${thread}, '${sender}', 'Example survey', 'Please send the survey.');
 		insert into activity_about (activity_id, deal_id) values ('${activityId}', '${dealId}');`);
+	return activityId;
 }
 
 async function suggestion(dealId: string, createdAt: string) {
@@ -290,6 +291,56 @@ test("a deal with no step and no suggestion says so, from the day the work stopp
 		since: addDays(today, -3),
 	});
 	assert.equal((await seen(covered)).attention, null);
+});
+
+test("the deal page opens the overdue message with only the reader's own reply draft", async () => {
+	const dealId = await deal("Example overdue reply");
+	const sentOn = addDays(today, -8);
+	const answered = await mail(
+		dealId,
+		addDays(sentOn, -2),
+		"clinic@example.test",
+		"example-answered",
+	);
+	const answer = await mail(
+		dealId,
+		addDays(sentOn, -1),
+		"joe@example.test",
+		"example-answered",
+	);
+	const waiting = await mail(
+		dealId,
+		sentOn,
+		"clinic@example.test",
+		"example-waiting",
+	);
+	const draftId = fresh();
+	await job(`
+		insert into email_mailbox (activity_id, user_id) values
+			('${answered}', '${joe}'), ('${answer}', '${joe}'), ('${waiting}', '${joe}'), ('${waiting}', '${dell}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, evidence, subject, body)
+		values ('${draftId}', '${waiting}', '${joe}', 'old_system', 'Example evidence', 'Example reply', 'Example private Joe draft');
+	`);
+	const read = (viewer: string) =>
+		nextPartnerRead(connectionString, viewer, async (tx, user) => {
+			assert.ok(user);
+			const page = await readNextDealPage(tx, dealId, user);
+			assert.ok(!("error" in page));
+			assert.doesNotMatch(JSON.stringify(page), /Example private Joe draft/);
+			return page.unanswered_email;
+		});
+	assert.partialDeepStrictEqual(await read("joe"), {
+		activity_id: waiting,
+		draft_id: draftId,
+	});
+	assert.partialDeepStrictEqual(await read("dell"), {
+		activity_id: waiting,
+		draft_id: null,
+	});
+	await job(
+		`delete from email_mailbox where activity_id = '${waiting}' and user_id = '${dell}';`,
+	);
+	assert.equal(await read("dell"), null);
 });
 
 test("an unanswered client or broker email waits two working days", async () => {

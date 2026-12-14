@@ -130,8 +130,33 @@
 /*
  * A deal's Activity (flows B3). One bar holds the heading, the filters, the note box, Find and the update time; it
  * never moves when an item opens. The list and an opened item scroll themselves under it.
- * The page's wrappers flatten into one grid so the bar's pieces and the panes line up on shared seams.
+ * The dialog's wrappers flatten into one grid so the bar's pieces and the panes line up on shared seams.
  */
+dialog:has(#workspace-activity) {
+  --activity-dialog-inset: var(--space-2);
+  inset-block: var(--activity-dialog-inset) auto;
+  margin-block: 0;
+  inline-size: min(1100px, calc(100vw - 24px));
+  max-block-size: calc(100dvh - 2 * var(--activity-dialog-inset));
+  overflow: hidden;
+}
+dialog:has(#workspace-activity) > article {
+  display: flex;
+  flex-direction: column;
+  max-block-size: inherit;
+}
+dialog:has(#workspace-activity) > article > header { padding: var(--space-1) var(--space-3); }
+dialog:has(#workspace-activity) .dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 650px) {
+  dialog:has(#workspace-activity) { inline-size: 100vw; max-inline-size: 100vw; }
+}
 #workspace-activity, .activity-find {
   /* A field, button or mark edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
   --activity-edge: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet));
@@ -182,17 +207,16 @@
 #workspace-activity .activity-message:first-child { border-block-start: 0; padding-block-start: 0; }
 
 /*
- * Computer: Activity is one flush surface under the deal header, like Overview and Plan (owner, 2026-12-04), on the
- * page's own left edge with no box of its own, and the page never scrolls. An opened item takes the bar's right side,
- * under the note box, Find and the update time.
+ * On a computer, the list and the opened item scroll alongside each other below the dialog toolbar.
  */
 @media (min-width: 1024px) {
+  dialog:has(#workspace-activity) { --activity-dialog-inset: 48px; }
+  dialog:has(#workspace-activity) > article { block-size: calc(100dvh - 2 * var(--activity-dialog-inset) - 2px); }
+  dialog:has(#workspace-activity) .dialog-body:has(.deal-activity) { flex: 1; overflow: hidden; }
   #workspace-activity { --activity-ground: var(--bg-sheet); }
-  .app-layout-main:has(#workspace-activity:not([hidden]) > .deal-activity) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
-  #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
+  #workspace-activity:has(> .deal-activity) {
     flex: 1;
-    grid-template: 47px auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
+    grid-template: minmax(47px, auto) auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
     align-items: stretch;
     min-height: 0;
     margin: 0;
@@ -201,6 +225,7 @@
   #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 4; align-self: center; margin-inline: var(--space-1) var(--space-2); }
   #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) 0; color: var(--fg-3); }
   #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-self: center; justify-self: start; max-inline-size: 100%; }
+  #workspace-activity .chip-bar > .chip { padding-inline: var(--space-1); }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-area: 1 / 3; align-self: center; max-inline-size: none; padding-inline: var(--space-3) var(--space-2); }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { align-self: stretch; align-content: center; padding-block: 0; border-inline-start: 1px solid var(--line-1); }
   #workspace-activity > .deal-activity:not([data-open]) > .activity-side > .activity-note { border-inline-start-color: transparent; }
@@ -292,24 +317,7 @@
   #workspace-activity > .deal-activity[data-open] > .activity-side > :is(.chip-bar, .activity-note, .activity-list, .activity-unavailable) { display: none; }
   .activity-close-wide { display: none; }
   .activity-close-narrow { display: inline; }
-}
-/* A phone tall enough docks the note box above the bottom menu; the list keeps room so its last row clears it. */
-@media (width < 1024px) and (height > 500px) {
-  #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-3) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: 0; border-radius: var(--radius-3); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
-  /* A short list still fills the screen, and the update time sits just above the docked note box. */
-  #appLayout > #appSheet:has(#workspace-activity:not([hidden]) > .deal-activity:not([data-open])) {
-    min-block-size: calc(100dvh - var(--layout-bottom, 0px));
-    padding-block-end: calc(max(44px, var(--touch)) + 4 * var(--space-2) + 2px);
-  }
-  /* A row scrolled or focused to the bottom edge stops above the docked note box, not under it. */
-  :root:has(#workspace-activity:not([hidden]) > .deal-activity:not([data-open])) {
-    scroll-padding-block-end: calc(var(--layout-bottom, 0px) + max(44px, var(--touch)) + 4 * var(--space-2) + 2px);
-  }
-}
-/* A turned phone is too short for a pinned header and a docked box: the header scrolls away and the note box sits above the list. */
-@media (width < 1024px) and (height <= 500px) {
-  #recordPanel:has(#workspace-activity:not([hidden])) > .workspace-header { position: static; }
-  #workspace-activity > .deal-activity > .activity-side > .activity-note { max-inline-size: none; margin-block-end: var(--space-2); }
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-row: 2; max-inline-size: none; margin-block: var(--space-1); }
 }
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
   #workspace-activity .deal-freshness > button { min-inline-size: 24px; inline-size: 24px; color: var(--fg-3); }

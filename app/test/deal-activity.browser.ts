@@ -242,15 +242,14 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
 
       variant = "many";
       await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-      await page.getByRole("tab", { name: "Activity" }).click();
-      const panel = page.getByRole("tabpanel", { name: "Activity" });
+      await page.getByRole("button", { name: "All activity" }).click();
+      const panel = page.getByRole("dialog", { name: "Activity" });
       const activity = panel.locator(".deal-activity");
       await panel.getByRole("heading", { name: "Activity", exact: true }).waitFor();
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-      assert.deepEqual(await page.getByRole("tab").allTextContents(), [
+      await expect(page.getByRole("tablist", { name: "Deal workspace tabs" }).getByRole("tab")).toHaveText([
         "Overview",
-        "Activity",
-        "Tours",
+        "Plan",
         "Documents",
         "Client portal",
       ]);
@@ -389,7 +388,10 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         await activity
           .locator('[data-activity-kind="notes"] [aria-current], [data-activity-kind="notes"] button:focus')
           .waitFor();
-        await page.getByRole("tab", { name: "Overview" }).click();
+        await page
+          .getByRole("dialog", { name: "Activity" })
+          .getByRole("button", { name: "Close", exact: true })
+          .click();
         await page.getByRole("region", { name: "Touchpoints" }).getByRole("button", { name: "All activity" }).click();
         await activity.waitFor();
       }
@@ -417,7 +419,7 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
 
       variant = "none";
       await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-      await page.getByRole("tab", { name: "Activity" }).click();
+      await page.getByRole("button", { name: "All activity" }).click();
       await activity.getByText("No emails.", { exact: true }).waitFor();
       assert.equal(await activity.locator(".activity-row").count(), 0);
       const note = activity.getByLabel("Note", { exact: true });
@@ -454,20 +456,20 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
     });
   });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-  await page.getByRole("tab", { name: "Activity" }).click();
-  const note = page.getByRole("tabpanel", { name: "Activity" }).getByLabel("Note", { exact: true });
+  await page.getByRole("button", { name: "All activity" }).click();
+  const note = page.getByRole("dialog", { name: "Activity" }).getByLabel("Note", { exact: true });
   await note.fill("Line one");
   await note.press("Shift+Enter");
   assert.match(await note.inputValue(), /Line one\n/);
   await note.fill("Called the example clinic");
   await note.press("Enter");
-  const saved = page.getByRole("tabpanel", { name: "Activity" });
+  const saved = page.getByRole("dialog", { name: "Activity" });
   await saved.getByRole("button", { name: "Notes", exact: true }).click();
   await saved.getByText("Called the example clinic", { exact: false }).waitFor();
   assert.equal(await saved.getByLabel("Note", { exact: true }).inputValue(), "");
   assert.equal(await saved.locator(".activity-empty:not([hidden])").count(), 0);
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&activity=${notes[0]?.id}`);
-  const exact = page.getByRole("tabpanel", { name: "Activity" });
+  const exact = page.getByRole("dialog", { name: "Activity" });
   const title = exact.locator("#activityPaneTitle:focus");
   await title.waitFor();
   assert.equal(await title.textContent(), "Called the example clinic");
@@ -630,7 +632,7 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       });
       const tab = width === 1440 && theme === "light" ? "timeline" : "activity";
       await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=${tab}&email=mail-1`);
-      const activity = page.getByRole("tabpanel", { name: "Activity" }).locator(".deal-activity");
+      const activity = page.getByRole("dialog", { name: "Activity" }).locator(".deal-activity");
       const shot = async (name: string) => {
         await page.screenshot({ path: `${shots}/di-C2-${name}-${width}-${theme}.png`, animations: "disabled" });
         if (evidence)
@@ -809,8 +811,8 @@ test("an opened imported change shows each fact once, and native suggestions are
     });
   });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-  await page.getByRole("tab", { name: "Activity" }).click();
-  const activity = page.getByRole("tabpanel", { name: "Activity" }).locator(".deal-activity");
+  await page.getByRole("button", { name: "All activity" }).click();
+  const activity = page.getByRole("dialog", { name: "Activity" }).locator(".deal-activity");
   await activity.getByRole("button", { name: "Changes", exact: true }).click();
   await activity.getByText("Imported history 1").click();
   await activity.getByRole("button", { name: /^Opened the deal/ }).click();
@@ -881,8 +883,8 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   await overview.and(page.locator(":placeholder-shown")).waitFor();
   await page.getByRole("dialog", { name: "Log update" }).getByRole("button", { name: "Close", exact: true }).click();
 
-  await page.getByRole("tab", { name: "Activity" }).click();
-  const activity = page.getByRole("tabpanel", { name: "Activity" });
+  await page.getByRole("button", { name: "All activity" }).press("Enter");
+  const activity = page.getByRole("dialog", { name: "Activity" });
   await activity.getByRole("button", { name: "Notes", exact: true }).click();
   const note = activity.getByRole("textbox", { name: "Note", exact: true });
   const firstLine = "- Call about lease";
@@ -930,7 +932,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   );
 
   await page.reload();
-  await page.getByRole("tab", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "All activity" }).click();
   await activity.getByRole("button", { name: "Notes", exact: true }).click();
   await activity.getByRole("button", { name: new RegExp(firstLine) }).click();
   const reopened = activity.getByRole("region", { name: firstLine, exact: true });
@@ -1085,8 +1087,8 @@ test("Find in Activity opens exact authorized matches and returns to the same re
         const page = await context.newPage();
         await page.clock.setFixedTime(new Date(now));
         await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-        await page.getByRole("tab", { name: "Activity" }).click();
-        const panel = page.getByRole("tabpanel", { name: "Activity" });
+        await page.getByRole("button", { name: "All activity" }).click();
+        const panel = page.getByRole("dialog", { name: "Activity" });
         const launcher = panel.getByRole("button", { name: "Find in Activity" });
         const filter = panel.getByRole("button", { name: "Notes", exact: true });
         await filter.click();
@@ -1249,7 +1251,7 @@ test("deep-linking an Activity note focuses its pane title even when the board r
   const socket = await liveSocket.promise;
   socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
   await secondDetailStarted.promise;
-  const exact = page.getByRole("tabpanel", { name: "Activity" });
+  const exact = page.getByRole("dialog", { name: "Activity" });
   const title = exact.locator("#activityPaneTitle:focus");
   await title.waitFor();
   assert.equal(await title.textContent(), note.text);
@@ -1461,7 +1463,7 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
       });
     });
     await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity`);
-    const panel = page.getByRole("tabpanel", { name: "Activity" });
+    const panel = page.getByRole("dialog", { name: "Activity" });
     await panel.locator(".activity-row:not([hidden])").first().waitFor();
     const small = () =>
       panel.evaluate((root) =>

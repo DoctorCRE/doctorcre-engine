@@ -90,7 +90,7 @@ test("Activity loads broker requests on demand, copies one draft, and asks befor
   t.after(() => context.close());
   const page = await context.newPage();
   await page.goto(`${server.origin}/deals?mode=live&deal=${deal}`);
-  await page.getByRole("tab", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "All activity" }).click();
   assert.deepEqual(reads, []);
   await page.getByText("Broker requests", { exact: true }).click();
   const first = page.getByRole("region", { name: "1 Sample A Road" });
@@ -131,7 +131,7 @@ test("Activity loads broker requests on demand, copies one draft, and asks befor
     });
     const navigation = await page.goto(`${server.origin}/deals?mode=live&deal=${deal}`);
     assert.match(navigation?.headers()["content-security-policy"] ?? "", /style-src 'self'/);
-    await page.getByRole("tab", { name: "Activity" }).tap();
+    await page.getByRole("button", { name: "All activity" }).tap();
     await page.getByText("Broker requests", { exact: true }).tap();
     const property = page.getByRole("region", { name: "1 Sample A Road" });
     await property.getByText("Compare an answer", { exact: true }).tap();

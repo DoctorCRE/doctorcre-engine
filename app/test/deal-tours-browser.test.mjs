@@ -57,8 +57,8 @@ async function plan(page, url) {
   await page.route(target => target.origin !== url, route => route.abort());
   await page.goto(url + '/deals?mode=live');
   await page.locator('.card-open').filter({ hasText: deal.name }).click();
-  await page.getByRole('tab', { name: 'Tours', exact: true }).or(page.getByRole('button', { name: 'Plan a tour' })).filter({ visible: true }).click();
-  await page.getByText('No planned tours.', { exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Client portal', exact: true }).click();
+  await page.locator('#dealToursContent').getByText('No planned tours.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Plan tour', exact: true }).click();
   await page.getByLabel('Tour date').fill(plannedOn);
   await page.getByRole('button', { name: `Add ${address}`, exact: true }).click();
@@ -88,7 +88,7 @@ test('deal Tours lists, opens, starts and recovers on the fixture server', async
       assert.equal(writes[0].planned_on, plannedOn);
       assert.equal(writes[0].notes, notes);
       await page.reload();
-      await page.getByRole('tab', { name: 'Tours', exact: true }).or(page.getByRole('button', { name: 'Plan a tour' })).filter({ visible: true }).click();
+      await page.getByRole('tab', { name: 'Client portal', exact: true }).click();
       await page.locator('.tour-plan > summary').filter({ hasText: plannedLabel }).click();
       await assertSaved(page);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -112,7 +112,7 @@ test('Tours settles a failed list read and reloads inside the same deal', async 
   await reload.waitFor();
   restoreList();
   await reload.click();
-  await page.getByText('No planned tours.', { exact: true }).waitFor();
+  await page.locator('#dealToursContent').getByText('No planned tours.', { exact: true }).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('deal'), deal.id);
 });
 
@@ -140,7 +140,7 @@ test('creation and pending-write departures preserve history and saved notes', a
       await page.goBack();
       await page.locator('.card-open').filter({ hasText: deal.name }).waitFor();
       await page.goForward();
-      await page.getByRole('tab', { name: 'Tours', exact: true }).or(page.getByRole('button', { name: 'Plan a tour' })).filter({ visible: true }).click();
+      await page.getByRole('tab', { name: 'Client portal', exact: true }).click();
       await page.locator('.tour-plan > summary').filter({ hasText: plannedLabel }).click();
       await assertSaved(page);
       assert.equal(writes.length, 1);

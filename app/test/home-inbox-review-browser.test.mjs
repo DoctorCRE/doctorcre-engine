@@ -843,12 +843,11 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   assert.ok((await detail.locator('.v2-pane-facts').innerText()).includes(feedback.why));
   await detail.getByRole('link', { name: 'Open deal', exact: true }).click();
   if (planner) await page.locator('html[data-deal-tours-from-engine]').waitFor({ state: 'attached' });
-  const propertyView = page.getByRole('region', { name: 'Property from tour feedback' });
+  const propertyView = page.getByRole('dialog', { name: 'Property', exact: true });
   await propertyView.getByText('100 Cedar Suite', { exact: true }).waitFor();
   assert.deepEqual(carrPropertyRequests, [property]);
   assert.equal(await propertyView.getByText('200 Other Suite', { exact: true }).count(), 0);
-  // The deal page counts its tours to fold an empty Tours tab; the property view reads none of its own.
-  assert.ok(tourRequests.every(url => url.endsWith(`/api/engine/deals/${deal}/tours`)), tourRequests.join());
+  assert.deepEqual(tourRequests, [], 'opening the property leaves Client portal closed');
   await show(feedback);
   await select(feedback);
   await detail.locator('.v2-pane-actions').getByRole('button', { name: 'Mark done', exact: true }).click();

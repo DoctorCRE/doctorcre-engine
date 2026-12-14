@@ -11,11 +11,7 @@ test("Deals opens the saved tour plan and shows its stop", async ({ page, rehear
   );
   await page.goto(`/deals?deal=${rehearsal.deal_id}`);
   await expect(page.locator("#panelTitle")).toHaveText(rehearsal.deal_name);
-  await page
-    .getByRole("tab", { name: "Tours", exact: true })
-    .or(page.getByRole("button", { name: "Plan a tour" }))
-    .filter({ visible: true })
-    .click();
+  await page.getByRole("tab", { name: "Client portal", exact: true }).click();
   const [plan] = await Promise.all([
     page.waitForResponse(`**/api/engine/deals/${rehearsal.deal_id}/tours/${rehearsal.tour_id}`),
     page.locator(".tour-plan > summary").click(),

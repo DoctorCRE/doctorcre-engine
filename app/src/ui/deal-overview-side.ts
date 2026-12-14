@@ -487,7 +487,7 @@ const WEBSITE_ACTION = "Build client portal";
 const WEBSITE_PROMPT = "Build the client portal website for this deal.";
 const skillDate = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
 
-/** The client portal skill on the Client portal and Tours tabs; the Command Center types the deal's other asks. */
+/** The client portal skill on the Client portal tab; the Command Center types the deal's other asks. */
 export function mountDealSkills(
   website: HTMLElement[],
   dealId: string,

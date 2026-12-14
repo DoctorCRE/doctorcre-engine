@@ -123,11 +123,11 @@ export async function deal(page: Page, number?: number): Promise<string> {
 }
 export async function tab(page: Page, name: RegExp): Promise<void> {
   await page.getByRole("tab", { name }).click();
-  if (name.test("Tours")) {
+  if (name.test("Client portal")) {
     const tours = page.locator("#workspace-tours");
     await expect(
       tours
-        .locator(".deal-tour-list")
+        .locator(".deal-tour-list, .deal-tour-plans")
         .or(tours.getByText(/^No tours for this deal\./))
         .or(tours.getByText(/^Tours unavailable\./)),
     ).toBeVisible();

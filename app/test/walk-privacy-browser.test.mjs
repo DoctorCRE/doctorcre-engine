@@ -212,7 +212,7 @@ test.afterEach(async ({context}) => { expect(await inboxItems(context)).toEqual(
 });
 
 test('deal and tour discovery waits for asynchronously rendered records', async t => {
-  const document = {contentType:'text/html',body:`<select id="dealView" aria-label="Deal view"><option value="board">Board</option><option value="list">List</option></select><span id="boardStatusLabel">Ready</span><span id="boardAsOf">Updated</span><a class="deal-link" data-open-deal="synthetic" onclick="document.querySelector('#recordPanel').hidden=false;setTimeout(()=>document.querySelector('#recordPanel').innerHTML='<section class=deal-opening-snapshot>Deal snapshot</section><details class=deal-checklist></details>',200)">TEST deal</a><div id="recordPanel" hidden></div><button role="tab" onclick="setTimeout(()=>document.querySelector('#workspace-tours').innerHTML='<ul class=deal-tour-list><li data-open-tour>TEST tour</li></ul>',200)">Tours</button><div id="workspace-tours">Loading tours…</div>`};
+  const document = {contentType:'text/html',body:`<select id="dealView" aria-label="Deal view"><option value="board">Board</option><option value="list">List</option></select><span id="boardStatusLabel">Ready</span><span id="boardAsOf">Updated</span><a class="deal-link" data-open-deal="synthetic" onclick="document.querySelector('#recordPanel').hidden=false;setTimeout(()=>document.querySelector('#recordPanel').innerHTML='<section class=deal-opening-snapshot>Deal snapshot</section><details class=deal-checklist></details>',200)">TEST deal</a><div id="recordPanel" hidden></div><button role="tab" onclick="setTimeout(()=>document.querySelector('#workspace-tours').innerHTML='<ul class=deal-tour-list><li data-open-tour>TEST tour</li></ul>',200)">Client portal</button><div id="workspace-tours">Loading tours…</div>`};
   const server = await startWorkerFixture({routes:new Map([['/',document],['/deals',document]])});
   t.after(() => server.close());
   const directory = temporaryDirectory('doctorcre-walk-discovery-', t);
@@ -223,7 +223,7 @@ import { deal, tab } from ${JSON.stringify(resolve('tests/walks/ui.ts'))};
 test('delayed deal and tour records exist before prerequisite counts', async ({page}) => {
   await deal(page);
   expect(await page.locator('.deal-checklist').count()).toBe(1);
-  await tab(page,/^Tours$/);
+  await tab(page,/^Client portal$/);
   expect(await page.locator('[data-open-tour]').count()).toBe(1);
 });`);
   const config = resolve(directory, 'playwright.config.ts');

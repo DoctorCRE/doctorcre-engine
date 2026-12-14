@@ -359,7 +359,7 @@ test("B3 Client portal styles stay on their own tab", spec, async ({ app, browse
   });
   expect(leaks, "every rule names the Client portal tab or its own parts").toEqual([]);
   // Leaving the tab hands the deal page back to each sibling tab's own layout, as if the portal never opened.
-  for (const sibling of ["overview", "activity"]) {
+  for (const sibling of ["overview", "documents"]) {
     await app.open(`/deals?deal=${full.id}&tab=${sibling}&mode=live`);
     await expect(browser.locator(`#workspace-${sibling}`)).toBeVisible();
     await settled(browser);

@@ -871,14 +871,15 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(new URL(page.url()).searchParams.get("deal"), dealId);
       await page.locator("#workspaceFacts").getByText(matchedClient.display_name).waitFor();
       assert.equal(await birchDetail.count(), 0);
-      await page.getByRole("tab", { name: "Activity" }).click();
-      const activity = page.getByRole("tabpanel", { name: "Activity" });
+      await page.getByRole("button", { name: "All activity" }).click();
+      const activity = page.getByRole("dialog", { name: "Activity" });
       await activity.getByRole("button", { name: "Notes", exact: true }).click();
       const dealNote = activity.getByText("Edited before saving", { exact: true });
       await dealNote.waitFor();
       assert.equal(await dealNote.count(), 1);
       assert.equal(conversionAttempts, 3);
       assert.equal(convertedNotes.length, 1);
+      await activity.getByRole("button", { name: "Close", exact: true }).click();
       await page.getByRole("button", { name: "Back to deals" }).click();
       await settles(async () => assert.equal(await lane.locator("#prospectRecords").getByRole("article").count(), 1));
       assert.equal(await birchName.count(), 0);

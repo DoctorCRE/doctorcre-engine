@@ -107,8 +107,8 @@ test("Tour Day bookmark opens the saved itinerary on the deal", async ({ browser
   const { page, server, close } = await localFixture(browser);
   try {
     await page.goto(`/tours/day.html?deal=${deal.id}&tour=${tour.id}&mode=live`);
-    await expect(page).toHaveURL(`/deals?deal=${deal.id}&tab=tours&tour=${tour.id}&mode=live`);
-    await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+    await expect(page).toHaveURL(`/deals?deal=${deal.id}&tab=client-portal&tour=${tour.id}&mode=live`);
+    await expect(page.getByRole("tab", { name: "Client portal", selected: true })).toBeVisible();
     await expectSavedTourOpen(page);
     await expect(page.getByText(tour.notes, { exact: true })).toBeVisible();
     await page.reload();

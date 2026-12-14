@@ -110,7 +110,7 @@ test('W9 board/list use the same addressable popup and Home href opens it direct
 for (const theme of ['light','dark']) test(`phone phase labels are legible along a dated rail in ${theme}`,async t=>{
  const {page,errors}=await open(t,{width:390,reducedMotion:'reduce'});
  await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
- await page.getByRole('tab',{name:'Activity',exact:true}).click();
+ await page.getByRole('button', {name:'All activity',exact:true}).click();
  const labels=await page.locator('.phase-rail li').evaluateAll(items=>items.map(item=>{
   const labels=[...item.querySelectorAll('span,abbr')].filter(n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);return s.display!=='none' && s.clipPath==='none' && r.width>=16 && r.height>=12 && parseFloat(s.fontSize)>=12;});
   return {top:item.getBoundingClientRect().top,labels:labels.map(n=>n.textContent)};
@@ -321,12 +321,13 @@ test('a missing Plan refresh clears Move-in Undo when Plan returns',async t=>{
  const {page,undo,reset}=await saveMoveInDate(t);
  const refresh=page.locator('[data-refresh-detail][aria-label="Refresh deal"]');
  const planTab=page.locator('#tab-plan');
+ const plan=page.getByRole('tabpanel',{name:'Plan'});
  await page.evaluate(()=>window.timelineProbe.hidePlan=true);
  await refresh.dispatchEvent('click');
- await page.getByRole('tab',{name:'Overview',selected:true}).waitFor();
- await planTab.waitFor({state:'hidden'});
+ await plan.getByText('No plan has been recorded.',{exact:true}).waitFor();
 
  await page.evaluate(()=>window.timelineProbe.hidePlan=false);
+ await page.getByRole('tab',{name:'Overview',exact:true}).click();
  await refresh.click();
  await planTab.click();
  await reset.waitFor();

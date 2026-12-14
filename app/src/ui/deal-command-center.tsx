@@ -16,8 +16,8 @@ import {
   type CommandCenterInput,
   type ContactView,
   dealCommandCenter,
-  type EmptyTab,
   type PhaseView,
+  type StandAction,
   type StepTarget,
   type StepView,
   type TrackPhase,
@@ -45,16 +45,12 @@ export type CommandCenterPorts = {
   addNote(): void;
   parkDeal(): void;
   openProperty(propertyId: string): void;
+  openUnanswered(activityId: string, draftId: string | null): void;
+  openProposal(id: string): void;
+  openStep(id: string): void;
   compareOffers(): void;
   addContact(): void;
   showActivity(): void;
-  /** Opens a Tours or Documents tab folded out of the strip. */
-  openTab(id: EmptyTab): void;
-};
-
-const EMPTY_TABS: Record<EmptyTab, [empty: string, action: string]> = {
-  documents: ["No files", "Add a document"],
-  tours: ["No tours planned", "Plan a tour"],
 };
 
 const ICONS = {
@@ -181,7 +177,22 @@ function Track({
 }
 
 function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandCenterPorts; phaseKey: TrackPhase }) {
-  const { nextSteps, lastNote, context, waitingOn, openIssues, updated, vitals, ballInCourt, suggested } = view.stand;
+  const {
+    nextSteps,
+    lastNote,
+    context,
+    waitingOn,
+    openIssues,
+    updated,
+    vitals,
+    ballInCourt,
+    suggested,
+    waitingAction,
+    unanswered,
+  } = view.stand;
+  const openItem = (action: StandAction) =>
+    action.kind === "proposal" ? ports.openProposal(action.id) : ports.openStep(action.id);
+  const WaitingPill = waitingAction ? "button" : "span";
   const waitingText = waitingOn && [waitingOn.role, waitingOn.reason].filter(Boolean).join(" · ");
   return (
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
@@ -263,7 +274,15 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
         )}
         <div className="dcc-stand-meta">
           {waitingOn && (
-            <span className="dcc-court" title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}>
+            <WaitingPill
+              className={waitingAction ? "dcc-court dcc-suggested" : "dcc-court"}
+              title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}
+              {...(waitingAction && {
+                type: "button",
+                "aria-haspopup": "dialog",
+                onClick: () => openItem(waitingAction),
+              })}
+            >
               <Icon name="clock" />
               <span className="dcc-court-copy">
                 <span className="dcc-court-who">
@@ -277,13 +296,32 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
                   </span>
                 )}
               </span>
-            </span>
+            </WaitingPill>
           )}
-          {ballInCourt && (
-            <span className="dcc-court">
+          {ballInCourt.map(({ name, title, action }) => (
+            <button
+              className="dcc-court dcc-suggested"
+              type="button"
+              aria-haspopup="dialog"
+              key={action.id}
+              onClick={() => openItem(action)}
+            >
               <Icon name="clock" />
-              Ball with <b>{ballInCourt}</b>
-            </span>
+              <span>
+                Ball with <b>{name}</b> · {title}
+              </span>
+            </button>
+          ))}
+          {unanswered && (
+            <button
+              className="dcc-court dcc-suggested"
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => ports.openUnanswered(unanswered.activityId, unanswered.draftId)}
+            >
+              <Icon name="mail" />
+              {unanswered.label}
+            </button>
           )}
           {suggested > 0 && (
             <button
@@ -661,21 +699,6 @@ function CompletedStep({ step }: { step: StepView }) {
   );
 }
 
-function EmptyTabs({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  return view.emptyTabs.length > 0 ? (
-    <div className="dcc-empty-tabs">
-      {view.emptyTabs.map((id) => (
-        <p className="deal-empty-tab" key={id}>
-          {EMPTY_TABS[id][0]} ·{" "}
-          <button className="dcc-link" type="button" onClick={() => ports.openTab(id)}>
-            {EMPTY_TABS[id][1]}
-          </button>
-        </p>
-      ))}
-    </div>
-  ) : null;
-}
-
 function Properties({
   view,
   ports,
@@ -694,7 +717,6 @@ function Properties({
         <div className="dcc-panel-head">
           <h2 id="dcc-properties-heading">Properties and offers</h2>
           <span className="dcc-empty">None linked</span>
-          <EmptyTabs view={view} ports={ports} />
         </div>
       </section>
     );
@@ -703,7 +725,6 @@ function Properties({
       <div className="dcc-panel-head dcc-properties-head">
         <h2 id="dcc-properties-heading">Properties and offers</h2>
         {summary && <span className="dcc-caption">{summary}</span>}
-        <EmptyTabs view={view} ports={ports} />
         {ports.request && !!input.properties?.length && (
           <button
             className="dcc-link"
@@ -726,6 +747,7 @@ function Properties({
           <button
             key={card.id}
             className="dcc-offer"
+            aria-haspopup="dialog"
             data-tag={card.tag.kind}
             type="button"
             disabled={!card.propertyId}
@@ -766,48 +788,49 @@ function Properties({
   );
 }
 
-function ContactRow({ contact }: { contact: ContactView }) {
+function ContactRow({ contact, index }: { contact: ContactView; index: number }) {
+  const cell = index < 10 ? { gridRow: (index % 5) + 1, gridColumn: index < 5 ? 1 : 2 } : undefined;
   return (
-    <li className="dcc-contact">
+    <li className="dcc-contact" style={cell}>
       <div className="dcc-who">
         {contact.href ? <a href={contact.href}>{contact.name}</a> : <span>{contact.name}</span>}
         <div className="dcc-caption">{contact.role}</div>
       </div>
-      <div className="dcc-ways">
-        {contact.phone && (
-          <a
-            className="dcc-way"
-            href={`tel:${contact.phone}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={`Call ${contact.name}`}
-            aria-label={`Call ${contact.name} (opens your phone app)`}
-          >
-            <Icon name="phone" />
-          </a>
-        )}
-        {contact.email && (
-          <a
-            className="dcc-way"
-            href={`mailto:${contact.email}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={`Email ${contact.name}`}
-            aria-label={`Email ${contact.name} (opens your mail app)`}
-          >
-            <Icon name="mail" />
-          </a>
-        )}
-      </div>
+      {(contact.phone || contact.email) && (
+        <div className="dcc-ways">
+          {contact.phone && (
+            <a
+              className="dcc-way"
+              href={`tel:${contact.phone}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Call ${contact.name}`}
+              aria-label={`Call ${contact.name} (opens your phone app)`}
+            >
+              <Icon name="phone" />
+            </a>
+          )}
+          {contact.email && (
+            <a
+              className="dcc-way"
+              href={`mailto:${contact.email}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Email ${contact.name}`}
+              aria-label={`Email ${contact.name} (opens your mail app)`}
+            >
+              <Icon name="mail" />
+            </a>
+          )}
+        </div>
+      )}
     </li>
   );
 }
 
 function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  const { shown, rest } = view.contacts;
-  const [open, setOpen] = useState(false);
-  const total = shown.length + rest.length;
-  const people = open ? [...shown, ...rest] : shown;
+  const people = view.contacts;
+  const total = people.length;
   return (
     <section className={total ? "dcc-panel" : "dcc-panel dcc-compact"} aria-labelledby="dcc-contacts-heading">
       <div className="dcc-panel-head">
@@ -824,22 +847,11 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
         </button>
       </div>
       {people.length > 0 && (
-        <ul className="dcc-contacts" id="dcc-contact-list">
-          {people.map((contact) => (
-            <ContactRow key={`${contact.name}|${contact.role}`} contact={contact} />
+        <ul className="dcc-contacts" tabIndex={total > 10 ? 0 : undefined} aria-label="Deal contacts">
+          {people.map((contact, index) => (
+            <ContactRow key={`${contact.href || contact.name}|${contact.role}`} contact={contact} index={index} />
           ))}
         </ul>
-      )}
-      {rest.length > 0 && (
-        <button
-          className="dcc-more"
-          type="button"
-          aria-expanded={open}
-          aria-controls="dcc-contact-list"
-          onClick={() => setOpen(!open)}
-        >
-          {open ? "Show fewer" : `+${rest.length} more`}
-        </button>
       )}
     </section>
   );
@@ -932,7 +944,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
               Review calls
             </button>
           )}
-          <button className="dcc-link" type="button" onClick={ports.showActivity}>
+          <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.showActivity}>
             All activity
           </button>
         </div>

@@ -24,7 +24,7 @@ Use the [local check](../README.md#local-check-with-docker) and [App setup](../a
 
 The App and Engine release from one checked source. Keep compatibility with the preceding App during the Engine-first release. If a release stops between the two, verify the live pair before continuing. A Durable Object migration failure requires a forward fix. Check the exact deployed Engine and App versions and the user behavior the change affects.
 
-The App's `/status` remains ungated for release checks. Partners can open the same read from the account menu's Status link in Settings, showing build, environment, publication and check times. Retired `/calls` and `/calls.html` addresses go to Deals; `/updates`, `/notifications` and `/notifications.html` go to Home; old tour addresses go to Deals or the named deal's Tours tab; `/deal-workflow` goes to Knowledge's Workflow playbook and preserves `deal`.
+The App's `/status` remains ungated for release checks. Partners can open the same read from the account menu's Status link in Settings, showing build, environment, publication and check times. Retired `/calls` and `/calls.html` addresses go to Deals; `/updates`, `/notifications` and `/notifications.html` go to Home; old tour addresses go to Deals or Client tours in the named deal's Client portal tab; `/deal-workflow` goes to Knowledge's Workflow playbook and preserves `deal`.
 
 <a name="the-switch-plan"></a>
 

@@ -105,7 +105,7 @@ test("V2 phone targets have zero undersized or covered controls in both themes",
           assert.equal(box?.height, 1, "Search label keeps its original sr-only height");
         }
         if (name === "Tour planner") {
-          const planner = page.getByRole("tabpanel", { name: "Tours", exact: true });
+          const planner = page.getByRole("tabpanel", { name: "Client portal", exact: true });
           for (const { name } of properties) {
             await planner.getByLabel("Property name or address").fill(name);
             await planner.getByRole("button", { name: "Search properties" }).click();

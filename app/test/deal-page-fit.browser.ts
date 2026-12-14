@@ -35,16 +35,10 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
         await topBar.getByRole("heading", { name: "Demo Surgical Practice", level: 1 }).waitFor();
         assert.equal(await topBar.getByRole("button", { name: "Back to deals" }).isVisible(), true, "Deals leads back");
         assert.equal(await topBar.getByRole("link", { name: "National Accounts" }).isVisible(), false);
-        // Show the full tab row, including the tabs whose engine data this fixture omits.
-        await page.locator('#workspaceTabs [role="tab"]').evaluateAll((tabs) => {
-          for (const tab of tabs) tab.removeAttribute("hidden");
-        });
         const strip = page.locator("#workspaceTabs");
         assert.deepEqual(await strip.getByRole("tab").allTextContents(), [
           "Overview",
           "Plan",
-          "Activity",
-          "Tours",
           "Documents",
           "Client portal",
         ]);
@@ -66,7 +60,7 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
               fits: node.getBoundingClientRect().height <= 48,
               overflow: document.documentElement.scrollWidth - innerWidth,
             })),
-            { scrolls: true, fits: true, overflow: 0 },
+            { scrolls: false, fits: true, overflow: 0 },
           );
         } else
           assert.equal(
@@ -132,7 +126,7 @@ test("opening a deal with reduced motion fades for 100 ms without movement", asy
   }
 });
 
-test("a scrolled deal page shows nothing above its pinned header", async (t) => {
+test("a legacy Activity link opens a dialog over an unscrolled deal", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
@@ -140,30 +134,17 @@ test("a scrolled deal page shows nothing above its pinned header", async (t) => 
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  await mkdir(shots, { recursive: true });
-
-  for (const [width, height] of [
-    [1000, 600],
-    [1280, 600],
-    [1440, 600],
-  ] as const)
+  for (const width of [1000, 1280, 1440])
     await t.test(`${width}`, async (t) => {
-      const page = await browser.newPage({ viewport: { width, height } });
+      const page = await browser.newPage({ viewport: { width, height: 600 } });
       t.after(() => page.close());
-      // Overview never scrolls on a computer; Activity's long history does.
       await page.goto(`${server.origin}/deals?mode=fixture&deal=d14&tab=activity`);
-      await page.locator("#panelTitle").filter({ hasText: "Demo Surgical Practice" }).waitFor();
-      await page.locator("#workspace-activity:not([hidden])").waitFor();
-      const probe = await page.locator(".deal-detail > .workspace-header").evaluate((header) => {
-        const scroller = header.closest<HTMLElement>(".app-layout-main");
-        if (!scroller) return { scrolled: false, underHeader: false };
-        scroller.scrollTop = 400;
-        const edge = scroller.getBoundingClientRect();
-        const top = document.elementFromPoint(edge.left + edge.width / 2, edge.top + 1);
-        return { scrolled: scroller.scrollTop > 0, underHeader: Boolean(top && header.contains(top)) };
-      });
-      await page.screenshot({ path: `${shots}/deal-header-scrolled-${width}.png` });
-      assert.deepEqual(probe, { scrolled: true, underHeader: true }, "the header covers the scroll region's top edge");
+      const activity = page.getByRole("dialog", { name: "Activity" });
+      await activity.waitFor();
+      assert.equal(await page.locator(".app-layout-main").evaluate((node) => node.scrollTop), 0);
+      await activity.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("tabpanel", { name: "Overview" }).waitFor();
+      assert.equal(await page.locator(".app-layout-main").evaluate((node) => node.scrollTop), 0);
     });
 });
 
