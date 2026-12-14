@@ -1413,15 +1413,14 @@ test("clicking a visible row preserves scroll while an off-screen deep link snap
   assert.ok(deepTarget);
   await page.addInitScript(() => {
     const postMessage = MessagePort.prototype.postMessage;
-    MessagePort.prototype.postMessage = function (...args: Parameters<MessagePort["postMessage"]>) {
-      if (!document.querySelector(".knowledge-list > li")) {
-        postMessage.apply(this, args);
-        return;
-      }
-      // Let the reveal scan see the committed rows before React's next task.
-      MessagePort.prototype.postMessage = postMessage;
-      requestAnimationFrame(() => postMessage.apply(this, args));
-    };
+    MessagePort.prototype.postMessage = new Proxy(postMessage, {
+      apply(target, port, args) {
+        if (!document.querySelector(".knowledge-list > li")) return Reflect.apply(target, port, args);
+        // Let the reveal scan see the committed rows before React's next task.
+        MessagePort.prototype.postMessage = postMessage;
+        requestAnimationFrame(() => Reflect.apply(target, port, args));
+      },
+    });
   });
   await page.goto(`${origin}/knowledge?mode=live&item=${deepTarget.item_id}&version=1`);
   await page.locator(".knowledge-detail").getByRole("heading", { name: deepTarget.title }).waitFor();
