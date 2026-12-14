@@ -375,7 +375,6 @@ export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: st
     if (!camp) continue;
     const badges = [];
     if (camp.key === "referrer") badges.push(referrerCamp.title);
-    if (camp.key === "client") badges.push(clientCamp.title);
     const edge = roles.get(node.id);
     let note: string | undefined;
     if (edge) {

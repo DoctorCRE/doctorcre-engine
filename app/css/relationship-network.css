@@ -146,7 +146,8 @@
   block-size: 100%;
   pointer-events: none;
 }
-.rel-lens-side:has(:focus-visible), .rel-lens-centre:has(:focus-visible) { position: relative; z-index: 2; }
+.rel-lens-side, .rel-lens-centre { position: relative; z-index: 1; }
+.rel-lens-side:has(:focus-visible), .rel-lens-centre:has(:focus-visible) { z-index: 2; }
 .rel-edge { fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
 .rel-edge[data-edge="referred"] { stroke-width: 3; }
 .rel-edge[data-edge="can_introduce"] { stroke-dasharray: 6 4; }
@@ -347,6 +348,9 @@
   column-gap: var(--space-3);
   text-align: start;
 }
+#networkReferrals .rel-row.v2-row:not(.rel-intro) {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
 .rel-row .v2-row-title { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
 .rel-row.is-selected { background-color: var(--selected); color: var(--fg-1); }
 .rel-row.is-selected:not(:focus-visible) { outline: 1px solid var(--ring); outline-offset: -1px; }
@@ -399,6 +403,7 @@
 .rel-connection > :not(.v2-row) { margin-inline: var(--space-3); }
 .rel-connections .v2-row { text-align: start; }
 .rel-connections .v2-row-meta { white-space: normal; }
+.rel-offer-row .v2-row-meta { display: block; }
 .rel-offers { margin-inline: 0; }
 .rel-offer-row.v2-row {
   padding: var(--space-2) var(--space-3);
@@ -485,8 +490,8 @@ body.relationships-page > dialog.introduction-review {
   #networkPaneToggle, .rel-centre-hint, #networkSummary, #appToolsSlot #networkChips { display: none; }
   /* The views take the band's first line and Owner and Filter the second, as on Deals and Invoices. */
   .relationships-page #appLayout > #appSheet { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
-  .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-2); }
-  .relationships-page :is(#appTabsSlot, #appToolsSlot) { flex-basis: 100%; }
+  .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-1); padding-block: var(--space-1); }
+  .relationships-page #appSheet > .app-layout-tabbar > :is(#appTabsSlot, #appToolsSlot) { flex-basis: 100%; max-block-size: none; }
   .rel-views { flex: 1; padding: 0; }
   /* Until the script moves them to the band, the views would push the header sideways beside the shell's search. */
   .rel-header > #networkViews { display: none; }
