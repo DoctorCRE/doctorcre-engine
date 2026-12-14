@@ -187,14 +187,20 @@ function paintList(layout) {
         el("span", { "class": "cal-agenda-time" }, clock(entry)),
         el("span", { "class": "cal-agenda-main" },
           el("span", { "class": "v2-row-title cal-chip-label" }, entry.label),
-          el("span", { "class": "v2-row-meta" }, kindGlyph(entry), entryTags(entry), el("span", { "class": "cal-agenda-record" }, [entry.type === "date" ? "" : typeLabel(entry), recordNames(entry), ownerNames(entry)].filter(Boolean).join(" · "))),
+          el("span", { "class": "v2-row-meta" }, kindGlyph(entry), entryTags(entry), el("span", { "class": "cal-agenda-record" }, [entry.type === "date" ? "" : typeLabel(entry), recordNames(entry), ownerNames(entry), entry.location].filter(Boolean).join(" · "))),
         ),
       ),
     ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
   ))));
 }
 
-const dayEntryMeta = entry => [entry.type === "date" ? "" : typeLabel(entry), ownerNames(entry), entry.location].filter(Boolean).join(" · ");
+function dayEntryMetaNodes(entry) {
+  const lead = [entry.type === "date" ? "" : typeLabel(entry), ownerNames(entry)].filter(Boolean).join(" · ");
+  if (!lead && !entry.location) return null;
+  if (!entry.location) return el("span", null, lead);
+  if (!lead) return el("span", null, el("span", { "class": "cal-meta-loc" }, entry.location));
+  return el("span", null, `${lead} · `, el("span", { "class": "cal-meta-loc" }, entry.location));
+}
 
 /** The pane and the sheet read one shape: the day's events in full, each linking its record. */
 function dayEntries(rows) {
@@ -206,7 +212,7 @@ function dayEntries(rows) {
     el("h3", null, entry.label),
     // The kind leads: its mark, then the Critical date tag or the kind's name, and only then Proposed.
     el("p", { "class": "v2-row-meta" }, kindGlyph(entry), entry.type === "date" ? tag("Critical date", "warn", true) : "",
-      dayEntryMeta(entry) ? el("span", null, dayEntryMeta(entry)) : "", entry.status === "proposed" ? tag("Proposed") : ""),
+      dayEntryMetaNodes(entry) ?? "", entry.status === "proposed" ? tag("Proposed") : ""),
     recordLinks(entry) ? el("p", { "class": "cal-entry-for" }, recordLinks(entry)) : "",
     entry.type === "date" ? el("p", { "class": "cal-entry-when" }, entryWhen(entry, view.today)) : "",
   ),
@@ -219,7 +225,7 @@ function comingUp(rows) {
     el("ol", null, rows.map(({ day, entry }) => el("li", null,
       el("button", { "class": "v2-row cal-day-next-row", "type": "button", "data-select-day": day },
         el("span", { "class": "cal-day-next-when" }, [shortDay(day, view.today), entry.type === "meeting" ? clock(entry) : ""].filter(Boolean).join("\n")),
-        el("span", { "class": "cal-day-next-title" }, entry.label),
+        el("span", { "class": "cal-day-next-main" }, kindGlyph(entry), el("span", { "class": "cal-day-next-title" }, entry.label)),
       ),
     ))),
   );
