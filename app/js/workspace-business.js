@@ -164,13 +164,13 @@ function prefetchClientDealsFor(id, sequence) {
     return;
   }
   if (prefetchedClientDeals?.id === id && prefetchedClientDeals.sequence === sequence && !prefetchedClientDeals.consumed) return;
-  const entry = { id, sequence, count: null, settled: false, consumed: false, promise: null };
+  const entry = { id, sequence, count: null, settled: false, consumed: false, error: null, promise: null };
   entry.promise = readCardSection(CARD_SECTIONS.clients, id).then(
     deals => { entry.count = deals.length; entry.settled = true; return deals; },
     error => { entry.settled = true; throw error; },
   );
   // Prevent unhandled rejection if the user navigates away before cardSectionHost consumes the prefetch.
-  entry.promise.catch(() => {});
+  entry.promise.catch(error => { entry.error = error; });
   prefetchedClientDeals = entry;
   void preloadCardMount("clients");
 }
