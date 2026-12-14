@@ -21,7 +21,8 @@ const dealId = "11111111-1111-4111-8111-111111111111";
 const propA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const propB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const comparisonFile = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-const privateText = /Site B|Example Owner|22\.75|comparison\.pdf|200 Example Avenue|dental/;
+const internalLabel = "backup to Site B at $22.75";
+const privateText = /backup|Site B|Example Owner|22\.75|comparison\.pdf|200 Example Avenue|dental/;
 const offer = (round: number, fields: Record<string, unknown>) => ({
   id: `00000000-0000-4000-8000-${String(round).padStart(12, "0")}`,
   deal_id: dealId,
@@ -119,7 +120,7 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
         {
           dealId,
           offers,
-          labels: { [propA]: "100 Example Road", [propB]: "200 Example Avenue" },
+          labels: { [propA]: internalLabel, [propB]: "200 Example Avenue" },
           documentNames: { [comparisonFile]: "Site B comparison.pdf" },
         },
       );
@@ -153,7 +154,7 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
         return page.evaluate(() => navigator.clipboard.readText());
       };
       const summary = await copied("client summary");
-      assert.match(summary, /Negotiation summary: 100 Example Road/);
+      assert.match(summary, /^Negotiation summary\nTheir quote: Round 3 \(document v2\)/);
       assert.doesNotMatch(summary, privateText);
       await grid.getByRole("button", { name: "Counter draft", exact: true }).click();
       assert.equal(await brief.getAttribute("data-brief"), "counter");
@@ -187,7 +188,7 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
       await page.getByRole("button", { name: "Close modeler" }).click();
       assert.equal(await grid.locator('thead [data-position="modeled"]').count(), 0);
 
-      await grid.getByRole("button", { name: "100 Example Road" }).click();
+      await grid.getByRole("button", { name: internalLabel }).click();
       await page.getByRole("button", { name: "Try terms from Round 3" }).click();
       await page.getByLabel("Base rent ($/SF/yr)").fill("33.33");
       await table.locator('[data-term="rent_per_sf_yr"]', { hasText: "$33.33/SF/yr" }).waitFor();

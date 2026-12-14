@@ -268,6 +268,28 @@ test("free-text remarks inside known and unknown clauses stay out of the client 
   );
 });
 
+test("a free-text property label stays on the partner's screen, never in the client summary or counter draft", () => {
+  const leaky = "backup to Site B at $22.75";
+  const grid = buildNegotiationGrid({
+    rounds: [latestQuote, counter],
+    modeled: null,
+    propertyLabels: new Map([[PROP_A, leaky]]),
+    today: TODAY,
+  });
+  const property = grid.properties[0];
+  if (!property) throw Error("Missing property");
+  assert.equal(property.label, leaky);
+  const [summary = "", draft = ""] = outward(property);
+  for (const text of [summary, draft]) assert.doesNotMatch(text, /Site B|backup|22\.75/);
+  assert.match(summary, /^Negotiation summary\nTheir quote: Round 3/);
+  assert.match(draft, /^Proposed counter \(response to Round 3\)\n/);
+  assert.match(draft, /In response to Round 3 \(document v2\), here is our proposal\./);
+  assert.match(
+    buildCoachingNotes(grid, PROP_A),
+    /Partner coaching \(internal, never send\): backup to Site B at \$22\.75/,
+  );
+});
+
 test("a model from a superseded, withdrawn, rejected or agreed round never joins the grid or counter draft", () => {
   const active = only([firstQuote, counter, latestQuote], modeledOn(latestQuote, 27.25));
   assert.equal(active.positions.modeled?.round, 3);

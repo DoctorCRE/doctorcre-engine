@@ -1,6 +1,6 @@
 // A deal's live negotiation, read from its exact filed offer rounds and the partner's unfiled model.
 // Client and other-side texts take one property and carry only numbers, canonical labels and round
-// references: free text and file names are unreviewed, so they stay on the partner's screen.
+// references: free text, property labels and file names are unreviewed, so they stay on the partner's screen.
 const NEGOTIATION_TERMS = [
 	"rent_per_sf_yr",
 	"nnn_per_sf_yr",
@@ -518,7 +518,7 @@ export function buildClientSummary(property: PropertyNegotiation) {
 			: [];
 	});
 	return [
-		`Negotiation summary: ${property.label}`,
+		"Negotiation summary",
 		...cited,
 		...section("Terms", termLines(property, FILED_STATES)),
 		...section(
@@ -558,13 +558,13 @@ export function buildCounterDraft(property: PropertyNegotiation) {
 		: [];
 	if (!terms.length && !points.length) return null;
 	return {
-		subject: `Proposed counter: ${property.label}${quoted ? ` (response to Round ${quoted.round})` : ""}`,
+		subject: `Proposed counter${quoted ? ` (response to Round ${quoted.round})` : ""}`,
 		body: [
 			"Hello,",
 			"",
 			quoted
-				? `In response to ${citePosition(quoted)} for ${property.label}, here is our proposal.`
-				: `Here is our proposal for ${property.label}.`,
+				? `In response to ${citePosition(quoted)}, here is our proposal.`
+				: "Here is our proposal.",
 			...section("Proposed terms", terms),
 			...points,
 			"",
