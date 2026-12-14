@@ -48,6 +48,7 @@ export async function bootInbox(host: HTMLElement) {
     let docLinkRequest: DocLinkRequest | undefined;
     const boot = resolveDealroomBoot(location);
     let actor: "joe" | "dell" | null = null;
+    let readOnly = false;
     if (boot.mode === "fixture") actor = boot.options?.selfActor === "dell" ? "dell" : "joe";
     if (boot.mode === "live") {
       const [{ privateSession }, { createMcpRequests }] = await Promise.all([
@@ -56,6 +57,7 @@ export async function bootInbox(host: HTMLElement) {
       ]);
       const session = privateSession();
       const verified = await session.verify();
+      readOnly = verified.read_only === true;
       const slug: unknown = verified?.actor?.slug;
       actor = slug === "joe" || slug === "dell" ? slug : null;
       stepOwners = {
@@ -91,7 +93,14 @@ export async function bootInbox(host: HTMLElement) {
       };
     }
     const drafts = createDraftEdits(reviewDraftStore);
-    mountInbox(host, createInboxClient(rpc, drafts.clearFilingReasons, stepOwners), docLinkRequest, drafts, actor);
+    mountInbox(
+      host,
+      createInboxClient(rpc, drafts.clearFilingReasons, stepOwners),
+      docLinkRequest,
+      drafts,
+      actor,
+      readOnly,
+    );
   } catch {
     host.replaceChildren();
     const notice = document.createElement("p");
