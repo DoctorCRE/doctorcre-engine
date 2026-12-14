@@ -246,11 +246,9 @@ export async function importManifest(
 	manifest: Manifest,
 ): Promise<KnowledgeManifestRehearsal> {
 	// Partners importing the same file version at once must see each other's drafts.
-	const fingerprints = manifest.files.flatMap((entry) =>
-		entry.access === "obtained" ? [entry.fingerprint] : [],
+	await sql`select pg_advisory_xact_lock(hashtextextended('knowledge manifest import', 0))`.execute(
+		tx,
 	);
-	await sql`select pg_advisory_xact_lock(hashtextextended('knowledge file ' || f, 0))
-		from unnest(${fingerprints}::text[]) f order by f`.execute(tx);
 	const rehearsal = await rehearseManifest(tx, manifest);
 	const files: KnowledgeRehearsedFile[] = [];
 	for (const [index, planned] of rehearsal.files.entries()) {
