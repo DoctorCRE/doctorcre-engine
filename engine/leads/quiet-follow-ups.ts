@@ -9,6 +9,10 @@ import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
 import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
+	agendaReader,
+	bookedVendorVisits,
+} from "../vendors/meetings-calendar.ts";
+import {
 	chicagoDay,
 	contactSummary,
 	copiedLeadIdentity,
@@ -38,6 +42,7 @@ export const dueQuietSubjects = (
 	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 	scope: "all" | "lead" = "all",
+	viewer = agendaReader,
 ) => sql`with open_steps as materialized (
 		select n.party_id,
 			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date,
@@ -76,8 +81,13 @@ export const dueQuietSubjects = (
 				and not exists (select from marketing_inquiry i where i.party_id = p.id
 					and i.received_at between now() - interval '15 days' and now())
 				and steps.has_regular_step is not true)
-			or (r.role = 'vendor' and not ${held(sql.ref("p.id"))}
-				and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}))
+			${
+				scope === "all"
+					? sql`or (r.role = 'vendor' and not ${held(sql.ref("p.id"))}
+				and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}
+				and p.id not in (select vendor_id from (${bookedVendorVisits(viewer)}) visits))`
+					: sql``
+			})
 	), due as (
 		select s.*, coalesce(last_contact_on, created_on) as anchor_on,
 			coalesce(next_action_date, coalesce(last_contact_on, created_on) + interval_days) as due_on
@@ -96,7 +106,7 @@ export const partnerQuietFollowUps = (userId: string, limit: number) =>
 			select d.subject_type, d.subject_id, d.party_id, d.name, d.owner,
 				to_char(d.last_contact_on, 'YYYY-MM-DD') as last_contact_on,
 				${today} - d.due_on as days_overdue, to_char(d.due_on, 'YYYY-MM-DD') as due_on
-			from (${dueQuietSubjects(DEFAULT_CADENCE, null)}) d
+			from (${dueQuietSubjects(DEFAULT_CADENCE, null, "all", sql`${userId}::uuid`)}) d
 			where d.owner_id = ${userId}::uuid
 			order by d.due_on, d.subject_type, d.subject_id
 			limit ${limit}

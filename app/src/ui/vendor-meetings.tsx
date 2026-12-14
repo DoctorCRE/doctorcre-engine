@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { MeetingPage, MeetingQuery } from "../../../shared/directory.ts";
+import type { MeetingQuery } from "../../../shared/directory.ts";
+import type { MeetingPlanning, PlanningPerson } from "../../../shared/vendor-meetings.ts";
 import { parseMeetingPage, researchReason } from "./vendor-meetings-client.ts";
 
 type Options = {
@@ -12,7 +13,103 @@ type Options = {
   timeLabel: (instant: string) => string;
   open: (href: string, returnFocusId: string) => void;
 };
-type State = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; page: MeetingPage };
+type State = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; page: ReturnType<typeof parseMeetingPage> };
+const cadenceLabels: Record<Extract<MeetingPlanning["cadence"], { repeat: string }>["repeat"], string> = {
+  every_week: "Weekly",
+  every_2_weeks: "Every two weeks",
+  every_month: "Monthly",
+  every_quarter: "Quarterly",
+  every_year: "Yearly",
+};
+
+function RequestDraft({ draft }: { draft: Extract<MeetingPlanning, { status: "ready" }>["draft"] }) {
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(`Subject: ${draft.subject}\n\n${draft.body}`);
+      setNotice("Copied");
+    } catch {
+      setNotice("Couldn’t copy. Select the text to copy it.");
+    }
+  }
+  return (
+    <>
+      <button type="button" className="v2-btn v2-btn--secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Meeting request
+      </button>
+      {open && (
+        <section aria-label="Meeting request draft">
+          <p>
+            <strong>{draft.subject}</strong>
+          </p>
+          <textarea className="v2-field" aria-label="Request text" cols={18} rows={7} readOnly value={draft.body} />{" "}
+          <button type="button" className="v2-btn v2-btn--secondary" onClick={() => void copy()}>
+            Copy request
+          </button>
+          {notice && <p role="status">{notice}</p>}
+        </section>
+      )}
+    </>
+  );
+}
+
+function PlanningDetails({ row, options }: { row: PlanningPerson; options: Options }) {
+  const plan = row.plan;
+  if (!plan) return null;
+  const offices = plan.territories.filter(({ has_office }) => has_office).map(({ name }) => name);
+  const remote = plan.territories.filter(({ has_office }) => has_office === false).map(({ name }) => name);
+  const unknown = plan.territories.filter(({ has_office }) => has_office === null).map(({ name }) => name);
+  const paused = plan.status === "hold" || plan.status === "avoid" || plan.status === "parked";
+  const cadence = plan.cadence;
+  return (
+    <>
+      {offices.length > 0 && <p>Verified office presence · {offices.join(", ")}. Street address unverified.</p>}
+      {plan.territories.length > remote.length && (
+        <p>
+          Service territory ·{" "}
+          {plan.territories
+            .filter(({ has_office }) => has_office !== false)
+            .map(({ name }) => name)
+            .join(", ")}
+        </p>
+      )}
+      {remote.length > 0 && <p>Remote — serves {remote.join(", ")}</p>}
+      {unknown.length > 0 && <p>Office unverified · {unknown.join(", ")}</p>}
+      {plan.status === "avoid" && <p>Avoid</p>}
+      {plan.status === "hold" && <p>Contact on hold</p>}
+      {plan.status === "parked" && <p>Parked</p>}
+      {!paused && (
+        <p>
+          {row.contact?.email ? "Email on file" : "No email"} ·{" "}
+          {row.contact?.phone || row.contact?.cell ? "Phone on file" : "No phone"}
+        </p>
+      )}
+      {plan.last_contact ? (
+        <p>
+          Last {plan.last_contact.kind} · <time dateTime={plan.last_contact.on}>{plan.last_contact.on}</time>
+          {plan.last_contact.summary ? ` · ${plan.last_contact.summary}` : ""}
+        </p>
+      ) : (
+        <p>No useful contact recorded</p>
+      )}
+      {plan.open_steps.map((step) => (
+        <p key={step.id}>
+          Open step · {step.what}
+          {step.due_on ? ` · Due ${step.due_on}` : ""}
+        </p>
+      ))}
+      <p>
+        {"repeat" in cadence
+          ? `Cadence · ${cadenceLabels[cadence.repeat]}`
+          : `Default check-in · Every ${cadence.default_days} days`}
+      </p>
+      {!paused && plan.status !== "booked" && plan.quiet_follow_up && <p>Quiet follow-up due</p>}
+      {plan.suggested_time && <p>Suggested opening · {options.timeLabel(plan.suggested_time)}</p>}
+      {plan.status === "ready" && <RequestDraft draft={plan.draft} />}
+    </>
+  );
+}
 function compactEndTime(startText: string, endText: string): { end: string; sameDay: boolean } {
   const splitDate = (text: string) => {
     const idx = text.lastIndexOf(", ");
@@ -153,7 +250,8 @@ function VendorMeetings({ options }: { options: Options }) {
                       ))}
                     </ul>
                   )}
-                  {(row.office ||
+                  {(row.plan ||
+                    row.office ||
                     row.reason ||
                     row.contact?.email ||
                     row.contact?.phone ||
@@ -165,21 +263,31 @@ function VendorMeetings({ options }: { options: Options }) {
                           {row.office.street_address}, {row.office.city}, {row.office.state}
                         </p>
                       )}
-                      {row.reason && <p data-meeting-reason>{options.nameLabel(row.reason)}</p>}
-                      {row.contact?.email && <p>{row.contact.email}</p>}
-                      {(row.contact?.phone || row.contact?.cell) && (
+                      {row.plan && <PlanningDetails row={row} options={options} />}
+                      {row.reason && (!row.plan || row.plan.status === "ready") && (
+                        <p data-meeting-reason>{options.nameLabel(row.reason)}</p>
+                      )}
+                      {!row.plan && row.contact?.email && <p>{row.contact.email}</p>}
+                      {!row.plan && (row.contact?.phone || row.contact?.cell) && (
                         <p data-meeting-phone>{options.phoneLabel(row.contact.phone || row.contact.cell || "")}</p>
                       )}
                       {row.possible_meetings.length > 0 && (
                         <>
-                          <h3>Possible meetings</h3>
+                          <h3>{row.plan ? "Booked visits" : "Possible meetings"}</h3>
                           <ul>
-                            {row.possible_meetings.map((meeting) => {
+                            {Array.from(
+                              new Map(
+                                row.possible_meetings.map((meeting) => [
+                                  JSON.stringify([meeting.title, meeting.start, meeting.end, meeting.location]),
+                                  meeting,
+                                ]),
+                              ),
+                            ).map(([key, meeting]) => {
                               const startLabel = options.timeLabel(meeting.start);
                               const endLabel = options.timeLabel(meeting.end);
                               const { end, sameDay } = compactEndTime(startLabel, endLabel);
                               return (
-                                <li key={`${meeting.title}-${meeting.start}-${meeting.end}-${meeting.location}`}>
+                                <li key={key}>
                                   {meeting.title} · <time dateTime={meeting.start}>{startLabel}</time>
                                   {sameDay ? "–" : " to "}
                                   <time dateTime={meeting.end}>{end}</time>

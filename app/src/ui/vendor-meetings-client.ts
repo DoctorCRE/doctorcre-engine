@@ -1,4 +1,6 @@
-import type { MeetingContact, MeetingOffice, MeetingPage, MeetingPerson } from "../../../shared/directory.ts";
+import { STEP_REPEAT_CADENCES } from "../../../shared/deals.ts";
+import type { MeetingContact, MeetingOffice, MeetingPage } from "../../../shared/directory.ts";
+import { MEETING_STATUSES, type MeetingPlanning, type PlanningPerson } from "../../../shared/vendor-meetings.ts";
 
 const missingLabels: Record<string, string> = {
   named_contact: "A named contact is needed",
@@ -35,7 +37,46 @@ function office(value: unknown): value is MeetingOffice {
     nullableText(value.expires_on)
   );
 }
-function person(value: unknown): value is MeetingPerson {
+function plan(value: unknown): value is MeetingPlanning {
+  if (
+    !object(value) ||
+    !MEETING_STATUSES.some((status) => status === value.status) ||
+    typeof value.quiet_follow_up !== "boolean" ||
+    !Array.isArray(value.territories) ||
+    !value.territories.every(
+      (t) => object(t) && text(t.name) && (t.has_office === null || typeof t.has_office === "boolean"),
+    ) ||
+    !Array.isArray(value.open_steps) ||
+    !value.open_steps.every((step) => object(step) && text(step.id) && text(step.what) && nullableText(step.due_on)) ||
+    !object(value.cadence)
+  )
+    return false;
+  const { cadence, last_contact, draft, suggested_time } = value;
+  const repeat = cadence.repeat;
+  if (
+    "repeat" in cadence
+      ? !STEP_REPEAT_CADENCES.some((option) => option === repeat)
+      : typeof cadence.default_days !== "number" || !Number.isInteger(cadence.default_days) || cadence.default_days < 1
+  )
+    return false;
+  if (
+    last_contact !== null &&
+    !(
+      object(last_contact) &&
+      ["email", "call", "meeting"].some((kind) => kind === last_contact.kind) &&
+      text(last_contact.on) &&
+      nullableText(last_contact.summary)
+    )
+  )
+    return false;
+  return value.status === "ready"
+    ? object(draft) &&
+        text(draft.subject) &&
+        text(draft.body) &&
+        (suggested_time === null || (text(suggested_time) && Number.isFinite(Date.parse(suggested_time))))
+    : draft === null && suggested_time === null;
+}
+function person(value: unknown): value is PlanningPerson {
   return (
     object(value) &&
     text(value.vendor_id) &&
@@ -44,6 +85,7 @@ function person(value: unknown): value is MeetingPerson {
     (value.company === null || (object(value.company) && text(value.company.id) && text(value.company.name))) &&
     (value.office === null || office(value.office)) &&
     nullableText(value.reason) &&
+    (value.plan === undefined || plan(value.plan)) &&
     Array.isArray(value.missing) &&
     value.missing.every(text) &&
     Array.isArray(value.possible_meetings) &&
@@ -52,7 +94,10 @@ function person(value: unknown): value is MeetingPerson {
     )
   );
 }
-export function parseMeetingPage(value: unknown, limit: number): MeetingPage {
+export function parseMeetingPage(
+  value: unknown,
+  limit: number,
+): Omit<MeetingPage, "items"> & { items: PlanningPerson[] } {
   if (
     !object(value) ||
     value.schema !== ("vendor-meetings.v1" satisfies MeetingPage["schema"]) ||

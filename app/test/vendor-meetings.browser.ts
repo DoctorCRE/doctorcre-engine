@@ -86,7 +86,7 @@ test("a person opened from People worth meeting on a turned phone keeps its card
   );
 });
 
-async function setup(t: import("node:test").TestContext, width = 1440, path = "/vendors") {
+async function setup(t: import("node:test").TestContext, width = 1440, path = "/vendors", items?: object[]) {
   const recording = JSON.parse(
     await readFile(new URL("./fixtures/vendor-meetings/recordings.json", import.meta.url), "utf8"),
   );
@@ -98,6 +98,10 @@ async function setup(t: import("node:test").TestContext, width = 1440, path = "/
   await page.route("https://**", (r) => r.abort());
   await page.route("**/api/v1/business/**", (r) => r.fulfill({ json: directoryFixture(r.request().url()) }));
   const requests: { view: string; q: string; cursor?: string }[] = [];
+  if (items) {
+    recording.research.items = items;
+    recording.research.total = items.length;
+  }
   recording.research.items[0].vendor_id = "00000000-0000-4000-8000-000000000001";
   let mode = "ready";
   let release: (() => void) | undefined;
@@ -146,6 +150,90 @@ async function setup(t: import("node:test").TestContext, width = 1440, path = "/
     release: () => release?.(),
   };
 }
+
+for (const width of [320, 390, 1440])
+  test(`meeting requests are copy-only and usable at ${width}px`, async (t) => {
+    const recording = JSON.parse(
+      await readFile(new URL("./fixtures/vendor-meetings/recordings.json", import.meta.url), "utf8"),
+    );
+    const [ada] = recording.research.items;
+    const territory = "Example Coast";
+    const draft = {
+      subject: "A quick meeting about Example Coast",
+      body: "Hi Ada,\n\nCould we talk about your coverage in Example Coast on Tuesday at 10:00 AM Central?\n\nI'd like to pick up on clinic lending and review draw schedules.",
+    };
+    const context = {
+      territories: [{ name: territory, has_office: false }],
+      last_contact: { kind: "call", on: "2026-11-10", summary: "Discussed clinic lending" },
+      open_steps: [{ id: "example-step", what: "Review draw schedules", due_on: null }],
+      cadence: { repeat: "every_quarter" },
+      suggested_time: "2026-11-17T16:00:00Z",
+    };
+    const visit = {
+      title: "Example visit",
+      start: "2026-11-17T16:00:00Z",
+      end: "2026-11-17T17:00:00Z",
+      location: null,
+    };
+    const { page, section } = await setup(t, width, "/vendors", [
+      {
+        ...ada,
+        service_coverage: territory,
+        plan: { ...context, status: "ready", quiet_follow_up: true, draft },
+      },
+      {
+        ...ada,
+        contact: { ...ada.contact, id: "booked", name: "Booked Example" },
+        possible_meetings: [visit, visit],
+        plan: { ...context, status: "booked", quiet_follow_up: true, draft: null, suggested_time: null },
+      },
+      ...["avoid", "hold"].map((status) => ({
+        ...ada,
+        contact: { ...ada.contact, id: status, name: `${status} Example` },
+        plan: { ...context, status, quiet_follow_up: false, draft: null, suggested_time: null },
+      })),
+    ]);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await section.getByText("Remote — serves Example Coast", { exact: true }).first().waitFor({ timeout: 3000 });
+    assert.equal(await section.locator("[data-meeting-office]").count(), 0);
+    assert.equal(await section.getByText(/Example visit/).count(), 1);
+    assert.equal(await section.getByText("Quiet follow-up due", { exact: true }).count(), 1);
+    assert.equal(await section.getByText("Avoid", { exact: true }).count(), 1);
+    assert.equal(await section.getByText("Contact on hold", { exact: true }).count(), 1);
+    const request = section.getByRole("button", { name: "Meeting request", exact: true });
+    assert.equal(await request.count(), 1);
+    const writes: string[] = [];
+    page.on("request", (req) => {
+      if (req.method() !== "GET") writes.push(req.url());
+    });
+    await request.click();
+    const copy = section.getByRole("button", { name: "Copy request" });
+    await copy.click();
+    await section.getByText("Copied", { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      `Subject: ${draft.subject}\n\n${draft.body}`,
+    );
+    assert.deepEqual(writes, []);
+    assert.equal(await section.locator('a[href^="mailto:"], [style]').count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(
+      await section.locator("#vendor-meetings-results").evaluate((el) => el.scrollWidth <= el.clientWidth),
+      true,
+    );
+    if (width < 700) {
+      const boxes = await Promise.all([
+        request.boundingBox(),
+        copy.boundingBox(),
+        section.getByRole("searchbox").boundingBox(),
+      ]);
+      assert.ok(
+        boxes.every((box) => box && box.width >= 44 && box.height >= 44),
+        JSON.stringify(boxes),
+      );
+    }
+  });
+
 test("empty, failure and retry remain distinct", async (t) => {
   const { section, setMode } = await setup(t);
   setMode("empty");
