@@ -1,5 +1,6 @@
 // A deal's live negotiation, read from its exact filed offer rounds and the partner's unfiled model.
-// Client and other-side texts take one property, so another property's terms cannot reach them.
+// Client and other-side texts take one property and carry only numbers, canonical labels and round
+// references: free text and file names are unreviewed, so they stay on the partner's screen.
 const NEGOTIATION_TERMS = [
 	"rent_per_sf_yr",
 	"nnn_per_sf_yr",
@@ -43,21 +44,20 @@ export type NegotiationRound = Economics & {
 	readonly claims: readonly Claim[];
 };
 
-export type ModeledTerms = Economics & {
-	readonly property_id: string;
-	readonly based_on_round: number;
-};
+export type ModeledTerms = Economics & { readonly offer_id: string };
 
 export type PositionState = "quoted" | "countered" | "modeled" | "agreed";
 type FiledState = Exclude<PositionState, "modeled">;
 type Clause = {
 	readonly topic: string;
 	readonly label: string;
+	readonly canonical: boolean;
 	readonly protection: boolean;
 	readonly text: string;
 };
 
 type Position = {
+	readonly offerId: string;
 	readonly state: PositionState;
 	readonly round: number;
 	readonly expiresOn: string | null;
@@ -71,6 +71,7 @@ type ClauseStatus = "aligned" | "redline" | "requested" | "offered" | "agreed";
 type ClauseRow = {
 	readonly topic: string;
 	readonly label: string;
+	readonly canonical: boolean;
 	readonly protection: boolean;
 	readonly status: ClauseStatus;
 	readonly values: Readonly<Record<FiledState, string | null>>;
@@ -118,7 +119,7 @@ const TERM_LABELS: Readonly<Record<NegotiationTerm, string>> = {
 	escalation_pct: "Annual escalation",
 };
 
-const OUR_ROLES = new Set(["client", "tenant", "buyer"]);
+const OUR_ROLES = new Set(["client", "client_contact", "tenant", "buyer"]);
 const CLOSED_REASONS: Partial<Record<RoundStatus, string>> = {
 	withdrawn: "Withdrawn",
 	rejected: "Rejected",
@@ -168,10 +169,16 @@ const CLAUSE_TOPICS: readonly {
 		pattern: /co-?tenancy/i,
 	},
 	{
-		topic: "first_right",
+		topic: "first_offer",
+		label: "Right of first offer",
+		protection: true,
+		pattern: /first offer|\brofo\b/i,
+	},
+	{
+		topic: "first_refusal",
 		label: "Right of first refusal",
 		protection: true,
-		pattern: /first (refusal|offer)/i,
+		pattern: /first refusal|\brofr\b/i,
 	},
 	{
 		topic: "non_disturbance",
@@ -222,6 +229,7 @@ function clausesOf(otherTerms: string | null): Clause[] {
 		clauses.set(topic, {
 			topic,
 			label: known?.label ?? text,
+			canonical: known !== undefined,
 			protection: known?.protection ?? false,
 			text: prior ? `${prior.text}; ${text}` : text,
 		});
@@ -231,6 +239,7 @@ function clausesOf(otherTerms: string | null): Clause[] {
 
 function filedPosition(state: FiledState, round: NegotiationRound): Position {
 	return {
+		offerId: round.id,
 		state,
 		round: round.round,
 		expiresOn: round.expires_on,
@@ -290,10 +299,20 @@ function sortPositions(
 	};
 }
 
-function modeledPosition(modeled: ModeledTerms): Position {
+// Only a live quote or counter can seed a model; a retired round's terms are history.
+function modeledPosition(
+	filed: PropertyNegotiation["positions"],
+	modeled: ModeledTerms | null,
+): Position | null {
+	if (!modeled) return null;
+	const source = [filed.quoted, filed.countered].find(
+		(position) => position?.offerId === modeled.offer_id,
+	);
+	if (!source) return null;
 	return {
+		offerId: source.offerId,
 		state: "modeled",
-		round: modeled.based_on_round,
+		round: source.round,
 		expiresOn: null,
 		documents: [],
 		economics: economicsOf(modeled),
@@ -318,7 +337,7 @@ function clauseRows(positions: PropertyNegotiation["positions"]): ClauseRow[] {
 	for (const state of states)
 		for (const clause of positions[state]?.clauses ?? [])
 			topics.set(clause.topic, topics.get(clause.topic) ?? clause);
-	return [...topics.values()].map(({ topic, label, protection }) => {
+	return [...topics.values()].map(({ topic, label, canonical, protection }) => {
 		const value = (state: FiledState) =>
 			positions[state]?.clauses.find((clause) => clause.topic === topic)
 				?.text ?? null;
@@ -327,7 +346,14 @@ function clauseRows(positions: PropertyNegotiation["positions"]): ClauseRow[] {
 			countered: value("countered"),
 			agreed: value("agreed"),
 		};
-		return { topic, label, protection, status: clauseStatus(values), values };
+		return {
+			topic,
+			label,
+			canonical,
+			protection,
+			status: clauseStatus(values),
+			values,
+		};
 	});
 }
 
@@ -367,10 +393,8 @@ export function buildNegotiationGrid(input: {
 	const properties = [...byProperty.entries()].map(
 		([propertyId, rounds], index): PropertyNegotiation => {
 			const { positions: filed, history } = sortPositions(rounds);
-			const positions =
-				input.modeled?.property_id === propertyId
-					? { ...filed, modeled: modeledPosition(input.modeled) }
-					: filed;
+			const modeled = modeledPosition(filed, input.modeled);
+			const positions = modeled ? { ...filed, modeled } : filed;
 			return {
 				propertyId,
 				label: input.propertyLabels.get(propertyId) ?? `Property ${index + 1}`,
@@ -426,14 +450,23 @@ export function formatExpiry(on: string) {
 	});
 }
 
-type TextOptions = { readonly documentNames?: ReadonlyMap<string, string> };
+export const CLAUSE_STATUS_LABELS: Readonly<Record<ClauseStatus, string>> = {
+	aligned: "Same both sides",
+	redline: "Redline",
+	requested: "Open request",
+	offered: "Their term",
+	agreed: "Agreed",
+};
 
-export function citePosition(position: Position, options: TextOptions = {}) {
+export function citePosition(
+	position: Position,
+	documentNames?: ReadonlyMap<string, string>,
+) {
 	if (position.state === "modeled")
 		return `Modeled from Round ${position.round} (not filed)`;
 	const files = position.documents.map(
 		({ document_id, version }) =>
-			`${options.documentNames?.get(document_id) ?? "Document"} v${version}`,
+			`${documentNames?.get(document_id) ?? "document"} v${version}`,
 	);
 	return files.length
 		? `Round ${position.round} (${files.join(", ")})`
@@ -458,9 +491,15 @@ function termLines(
 }
 
 const clauseLines = (
-	rows: readonly ClauseRow[],
-	value: (row: ClauseRow) => string,
-) => rows.map((row) => `- ${row.label}: ${value(row)}`);
+	property: PropertyNegotiation,
+	include: (row: ClauseRow) => boolean,
+) =>
+	property.clauses
+		.filter((row) => row.canonical && include(row))
+		.map(
+			(row) =>
+				`- ${row.label}${row.protection ? " (protection)" : ""}: ${CLAUSE_STATUS_LABELS[row.status].toLowerCase()}`,
+		);
 
 function section(title: string, lines: readonly string[]) {
 	return lines.length ? ["", `${title}:`, ...lines] : [];
@@ -471,93 +510,63 @@ const expiryLine = (property: PropertyNegotiation) =>
 		? `Next expiry: ${formatExpiry(property.nextExpiry.on)} (Round ${property.nextExpiry.round})`
 		: "Next expiry: none upcoming";
 
-export function buildClientSummary(
-	property: PropertyNegotiation,
-	options: TextOptions = {},
-) {
+export function buildClientSummary(property: PropertyNegotiation) {
 	const cited = FILED_STATES.flatMap((state) => {
 		const position = property.positions[state];
 		return position
-			? [`${POSITION_LABELS[state]}: ${citePosition(position, options)}`]
+			? [`${POSITION_LABELS[state]}: ${citePosition(position)}`]
 			: [];
 	});
-	const present = (row: ClauseRow) =>
-		FILED_STATES.flatMap((state) =>
-			row.values[state] === null
-				? []
-				: [`${POSITION_LABELS[state].toLowerCase()} "${row.values[state]}"`],
-		).join(" · ");
 	return [
 		`Negotiation summary: ${property.label}`,
 		...cited,
 		...section("Terms", termLines(property, FILED_STATES)),
 		...section(
-			"Open requests",
-			clauseLines(
-				property.clauses.filter((row) => row.status === "requested"),
-				(row) => row.values.countered ?? "",
-			),
-		),
-		...section(
-			"Redlines",
-			clauseLines(
-				property.clauses.filter((row) => row.status === "redline"),
-				present,
-			),
-		),
-		...section(
-			"Protections",
-			clauseLines(
-				property.clauses.filter((row) => row.protection),
-				present,
-			),
+			"Other terms",
+			clauseLines(property, () => true),
 		),
 		"",
 		expiryLine(property),
-		"Nothing here is accepted or chosen yet.",
+		...(property.positions.agreed
+			? []
+			: ["Nothing here is accepted or chosen yet."]),
 	].join("\n");
 }
 
-export function buildCounterDraft(
-	property: PropertyNegotiation,
-	options: TextOptions = {},
-) {
-	const { quoted } = property.positions;
-	const proposed = property.positions.modeled ?? property.positions.countered;
-	const opening = quoted
-		? `In response to ${citePosition(quoted, options)} for ${property.label}, here are our proposed terms:`
-		: `Here are our proposed terms for ${property.label}:`;
-	const terms = proposed
-		? NEGOTIATION_TERMS.flatMap((term) => {
-				const value = proposed.economics[term];
-				return value === null
-					? []
-					: [`- ${TERM_LABELS[term]}: ${formatNegotiationTerm(term, value)}`];
-			})
+// Null when we have no live counter or model to propose.
+export function buildCounterDraft(property: PropertyNegotiation) {
+	const { quoted, countered } = property.positions;
+	const proposed = property.positions.modeled ?? countered;
+	if (!proposed) return null;
+	const terms = NEGOTIATION_TERMS.flatMap((term) => {
+		const value = proposed.economics[term];
+		return value === null
+			? []
+			: [`- ${TERM_LABELS[term]}: ${formatNegotiationTerm(term, value)}`];
+	});
+	const points = countered
+		? section(
+				`Other terms, as set out in our Round ${countered.round}`,
+				clauseLines(
+					property,
+					(row) =>
+						row.status === "redline" ||
+						row.status === "requested" ||
+						(row.protection && row.status === "aligned"),
+				),
+			)
 		: [];
-	const ours = (status: ClauseStatus) =>
-		clauseLines(
-			property.clauses.filter((row) => row.status === status),
-			(row) => row.values.countered ?? "",
-		);
+	if (!terms.length && !points.length) return null;
 	return {
 		subject: `Proposed counter: ${property.label}${quoted ? ` (response to Round ${quoted.round})` : ""}`,
 		body: [
 			"Hello,",
 			"",
-			opening,
-			...terms,
-			...section("Our position on open points", ours("redline")),
-			...section("Still requested", ours("requested")),
-			...section(
-				"Protections we need",
-				clauseLines(
-					property.clauses.filter(
-						(row) => row.protection && row.status === "aligned",
-					),
-					(row) => row.values.countered ?? "",
-				),
-			),
+			quoted
+				? `In response to ${citePosition(quoted)} for ${property.label}, here is our proposal.`
+				: `Here is our proposal for ${property.label}.`,
+			...section("Proposed terms", terms),
+			...points,
 			"",
 			"Please let us know if these terms work as the basis for the next draft.",
 		].join("\n"),
@@ -576,25 +585,26 @@ const claimLine = (state: PositionState, round: number, claim: Claim) =>
 		.filter((part) => part !== null)
 		.join(" · ");
 
-function alternativeLine(property: PropertyNegotiation) {
-	const position =
-		property.positions.agreed ??
-		property.positions.quoted ??
-		property.positions.countered;
+function alternativeLine({
+	label,
+	positions,
+	nextExpiry,
+}: PropertyNegotiation) {
+	const position = positions.agreed ?? positions.quoted ?? positions.countered;
 	if (!position) return [];
 	const rent = position.economics.rent_per_sf_yr;
 	const term = position.economics.term_months;
 	return [
 		[
-			`- ${property.label}: ${POSITION_LABELS[position.state].toLowerCase()} Round ${position.round}`,
+			`- ${label}: ${POSITION_LABELS[position.state].toLowerCase()} Round ${position.round}`,
 			rent === null
 				? null
 				: `base rent ${formatNegotiationTerm("rent_per_sf_yr", rent)}`,
 			term === null
 				? null
 				: `term ${formatNegotiationTerm("term_months", term)}`,
-			property.nextExpiry
-				? `expires ${formatExpiry(property.nextExpiry.on)}`
+			nextExpiry
+				? `next expiry ${formatExpiry(nextExpiry.on)} (Round ${nextExpiry.round}, ${POSITION_LABELS[nextExpiry.state].toLowerCase()})`
 				: null,
 		]
 			.filter((part) => part !== null)

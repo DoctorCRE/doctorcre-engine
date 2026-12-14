@@ -1,6 +1,7 @@
 import { createRef, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import type { ModeledTerms } from "../../../shared/negotiation.ts";
 import { type DocumentView, fileKind } from "./deal-client-portal.ts";
 import {
   type ClauseEmailDraftReceipt,
@@ -207,7 +208,7 @@ type CounterofferModelerProps = {
   commissionRatePct?: number | null;
   onSaveDealNote?: (payload: CounterofferNotePayload) => void | Promise<void>;
   onDraftCounterEmail?: (payload: CounterofferEmailPayload) => void | Promise<void>;
-  onInputsChange(inputs: OfferScenarioInputs | null): void;
+  onModeledChange(modeled: ModeledTerms | null): void;
   onClose(): void;
 };
 
@@ -220,7 +221,7 @@ function CounterofferModeler({
   commissionRatePct,
   onSaveDealNote,
   onDraftCounterEmail,
-  onInputsChange,
+  onModeledChange,
   onClose,
 }: CounterofferModelerProps) {
   const idPrefix = useId();
@@ -247,7 +248,10 @@ function CounterofferModeler({
 
   const { inputs, errors } = useMemo(() => parseDraftStrings(draft), [draft]);
   const hasErrors = Object.keys(errors).length > 0;
-  useEffect(() => onInputsChange(hasErrors ? null : inputs), [hasErrors, inputs, onInputsChange]);
+  useEffect(() => {
+    onModeledChange(hasErrors ? null : modeledFromScenario(baseOffer, inputs));
+    return () => onModeledChange(null);
+  }, [hasErrors, baseOffer, inputs, onModeledChange]);
   const comparison = useMemo(
     () => compareCounterofferScenario(baseOffer, inputs, defaults),
     [baseOffer, inputs, defaults],
@@ -519,7 +523,7 @@ export function OfferRoundsPanel({
   const docNameMap = useMemo(() => toStringMap(documentNames), [documentNames]);
   const parsed = useMemo(() => parseDealOfferRounds(offers, dealId), [offers, dealId]);
   const groups = useMemo(() => groupAndCompareOfferRounds(parsed, dealId, labelMap), [parsed, dealId, labelMap]);
-  const [modeledInputs, setModeledInputs] = useState<OfferScenarioInputs | null>(null);
+  const [modeled, setModeled] = useState<ModeledTerms | null>(null);
 
   const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null);
   const selectedContext = useMemo(() => {
@@ -713,7 +717,7 @@ export function OfferRoundsPanel({
         offers={parsed}
         propertyLabels={labelMap}
         documentNames={docNameMap}
-        modeled={selectedContext && modeledInputs ? modeledFromScenario(selectedContext.offer, modeledInputs) : null}
+        modeled={modeled?.offer_id === selectedContext?.offer.id ? modeled : null}
       />
 
       {selectedContext && (
@@ -727,7 +731,7 @@ export function OfferRoundsPanel({
           {...(commissionRatePct !== undefined ? { commissionRatePct } : {})}
           {...(onSaveDealNote ? { onSaveDealNote } : {})}
           {...(onDraftCounterEmail ? { onDraftCounterEmail } : {})}
-          onInputsChange={setModeledInputs}
+          onModeledChange={setModeled}
           onClose={() => setSelectedOfferId(null)}
         />
       )}

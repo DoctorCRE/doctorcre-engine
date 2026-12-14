@@ -4,6 +4,7 @@ import {
   buildCoachingNotes,
   buildCounterDraft,
   buildNegotiationGrid,
+  CLAUSE_STATUS_LABELS,
   citePosition,
   formatExpiry,
   formatNegotiationTerm,
@@ -16,13 +17,6 @@ import { centralToday } from "./central-time.ts";
 import type { FiledOfferRound, OfferScenarioInputs } from "./offer-rounds.ts";
 
 const STATES: readonly PositionState[] = ["quoted", "countered", "modeled", "agreed"];
-const CLAUSE_STATUS_LABELS = {
-  aligned: "Same both sides",
-  redline: "Redline",
-  requested: "Open request",
-  offered: "Their term",
-  agreed: "Agreed",
-} as const;
 const OUTPUTS = [
   { key: "client", label: "Client summary", note: "Safe to share with the client. Covers this property only." },
   { key: "counter", label: "Counter draft", note: "Unsent draft for the other side. Covers this property only." },
@@ -32,8 +26,7 @@ type Output = (typeof OUTPUTS)[number]["key"];
 
 export function modeledFromScenario(offer: FiledOfferRound, inputs: OfferScenarioInputs): ModeledTerms {
   return {
-    property_id: offer.property_id,
-    based_on_round: offer.round,
+    offer_id: offer.id,
     rent_per_sf_yr: inputs.rent_per_sf_yr,
     nnn_per_sf_yr: inputs.nnn_per_sf_yr,
     term_months: inputs.term_months,
@@ -60,30 +53,31 @@ export function NegotiationBrief({
   );
   const [focusId, setFocusId] = useState<string | null>(null);
   const [output, setOutput] = useState<Output>("client");
-  const [copied, setCopied] = useState("");
+  const [copied, setCopied] = useState<{ text: string; message: string } | null>(null);
   const property = grid.properties.find((candidate) => candidate.propertyId === focusId) ?? grid.properties[0];
   if (!property) return null;
   const states = STATES.filter((state) => property.positions[state]);
-  const options = { documentNames };
-  const draft = buildCounterDraft(property, options);
+  const draft = buildCounterDraft(property);
   const text = {
-    client: buildClientSummary(property, options),
-    counter: `Subject: ${draft.subject}\n\n${draft.body}`,
+    client: buildClientSummary(property),
+    counter: draft && `Subject: ${draft.subject}\n\n${draft.body}`,
     coaching: buildCoachingNotes(grid, property.propertyId),
   }[output];
   const chosen = OUTPUTS.find(({ key }) => key === output);
+  // Each text names its own property, so a confirmation shows only while the same text is on screen.
+  const status = copied?.text === text ? copied.message : "";
 
-  async function copy() {
+  async function copy(copiedText: string) {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(`${chosen?.label} copied.`);
+      await navigator.clipboard.writeText(copiedText);
+      setCopied({ text: copiedText, message: `${chosen?.label} copied.` });
     } catch {
-      setCopied("Copy it from the box.");
+      setCopied({ text: copiedText, message: "Copy it from the box." });
     }
   }
 
   return (
-    <section className="offer-counter-modeler" aria-label="Negotiation grid">
+    <section className="offer-property-group" aria-label="Negotiation grid">
       <div className="offer-counter-head">
         <div>
           <h3>Negotiation grid</h3>
@@ -116,7 +110,7 @@ export function NegotiationBrief({
                 return (
                   <th scope="col" key={state} data-position={state}>
                     {POSITION_LABELS[state]}
-                    {position && <span className="offer-missing-hint">{citePosition(position, options)}</span>}
+                    {position && <span className="offer-missing-hint">{citePosition(position, documentNames)}</span>}
                   </th>
                 );
               })}
@@ -173,10 +167,7 @@ export function NegotiationBrief({
             className="btn"
             type="button"
             aria-pressed={output === key}
-            onClick={() => {
-              setOutput(key);
-              setCopied("");
-            }}
+            onClick={() => setOutput(key)}
           >
             {label}
           </button>
@@ -184,17 +175,23 @@ export function NegotiationBrief({
       </div>
       <section className="offer-draft-preview" aria-label={chosen?.label} data-brief={output}>
         <p>{chosen?.note}</p>
-        <pre>{text}</pre>
-        <div className="offer-handoff-actions">
-          <button className="btn" type="button" onClick={() => void copy()}>
-            Copy {chosen?.label.toLowerCase()}
-          </button>
-          {copied && (
-            <span className="offer-handoff-status" role="status">
-              {copied}
-            </span>
-          )}
-        </div>
+        {text === null ? (
+          <p>No counter proposal is ready. Try terms from their latest quote or our latest counter to model one.</p>
+        ) : (
+          <>
+            <pre>{text}</pre>
+            <div className="offer-handoff-actions">
+              <button className="btn" type="button" onClick={() => void copy(text)}>
+                Copy {chosen?.label.toLowerCase()}
+              </button>
+              {status && (
+                <span className="offer-handoff-status" role="status">
+                  {status}
+                </span>
+              )}
+            </div>
+          </>
+        )}
       </section>
     </section>
   );
