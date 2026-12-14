@@ -261,7 +261,8 @@ test('engine-backed national accounts confirm separate companies and save owner 
   assert.equal(savedOwner.path,`/api/engine/national-accounts/${accountId}/owner`);
   assert.deepEqual(savedOwner.args, {owner:'dell',base_version:0,idempotency_key:savedOwner.args.idempotency_key});
   await page.locator('#accountBack').click();
-  await card.getByText('Dell',{exact:true}).waitFor();
+  await card.getByTitle('Owned by Dell',{exact:true}).waitFor();
+  assert.equal(await card.locator('.account-owner [aria-hidden="true"]').textContent(),'D','the owner mark shows one initial, never the full name');
 });
 
 test('engine-backed market deals use account locations and an optional existing agent', async t => {
