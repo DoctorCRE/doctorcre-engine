@@ -228,7 +228,8 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .obs
   .stage-chip { flex: none; }
   body.directory-page[data-directory="vendors"] #appTabsSlot .v2-tab { padding-inline: var(--space-3); font-size: var(--font-size-body); }
   body.directory-page[data-directory="vendors"] .record-list > .record-item > .record-row {
-    grid-template-columns: minmax(0, max-content) auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, max-content) minmax(0, max-content);
+    column-gap: var(--space-1);
   }
 }
 
