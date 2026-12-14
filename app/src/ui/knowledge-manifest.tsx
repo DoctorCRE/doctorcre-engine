@@ -171,6 +171,7 @@ export function SourceChanges({ client }: { client: Client }) {
   const choose = (file: File | undefined) =>
     file &&
     run(async () => {
+      setLoaded(null);
       const manifest: unknown = JSON.parse(await file.text());
       setLoaded({ manifest, result: read(await client.rehearseKnowledgeManifest(manifest)) });
     }, checkError);

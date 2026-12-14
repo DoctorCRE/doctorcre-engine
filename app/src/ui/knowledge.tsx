@@ -1294,25 +1294,20 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
         <button className="v2-segment" type="button" aria-pressed={stale} onClick={() => chooseView("review")}>
           Needs review
         </button>
-        <button
-          className="v2-segment"
-          type="button"
-          aria-pressed={scope === "coverage"}
-          onClick={() => chooseView("coverage")}
-        >
+        <button className="v2-segment" type="button" aria-pressed={coverage} onClick={() => chooseView("coverage")}>
           Coverage
         </button>
-        {client.rehearseKnowledgeManifest && client.importKnowledgeManifest && (
-          <button
-            className="v2-segment"
-            type="button"
-            aria-pressed={scope === "sources"}
-            onClick={() => chooseView("sources")}
-          >
-            Source changes
-          </button>
-        )}
       </fieldset>
+      {coverage && client.rehearseKnowledgeManifest && client.importKnowledgeManifest && (
+        <button
+          className="v2-btn v2-btn--quiet"
+          type="button"
+          aria-pressed={scope === "sources"}
+          onClick={() => chooseView(scope === "sources" ? "coverage" : "sources")}
+        >
+          Source changes
+        </button>
+      )}
       {scope === "all" && (
         <button
           ref={filterButton}

@@ -1603,6 +1603,7 @@ for (const width of [320, 390, 1280]) {
       return route.fulfill({ status: 201, json: sourceRehearsal(true) });
     });
     await page.goto(`${origin}/knowledge?mode=live`);
+    await page.getByRole("button", { name: "Coverage", exact: true }).click();
     await page.getByRole("button", { name: "Source changes", exact: true }).click();
     const area = page.getByRole("region", { name: "Source changes", exact: true });
     await area.locator("input[type=file]").setInputFiles({
@@ -1647,3 +1648,37 @@ for (const width of [320, 390, 1280]) {
     );
   });
 }
+
+test("a replacement manifest that fails its check leaves nothing from the previous file to save", async (t) => {
+  const { page, origin } = await openApp(t, "light", 1280, false);
+  const saved: unknown[] = [];
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(/\/api\/engine\/knowledge(?:\?|$)/, (route) => route.fulfill({ json: { revisions: [] } }));
+  await page.route("**/api/engine/knowledge/coverage", (route) => route.fulfill({ json: {} }));
+  await page.route("**/api/engine/knowledge/manifest/rehearsal", (route) =>
+    route.fulfill({ json: sourceRehearsal(false) }),
+  );
+  await page.route("**/api/engine/knowledge/manifest/drafts", (route) => {
+    saved.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: sourceRehearsal(true) });
+  });
+  await page.goto(`${origin}/knowledge?mode=live`);
+  await page.getByRole("button", { name: "Coverage", exact: true }).click();
+  await page.getByRole("button", { name: "Source changes", exact: true }).click();
+  const area = page.getByRole("region", { name: "Source changes", exact: true });
+  const picker = area.locator("input[type=file]");
+  await picker.setInputFiles({
+    name: "first.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(sourceManifest)),
+  });
+  const save = area.getByRole("button", { name: "Save new advice as drafts" });
+  await save.waitFor();
+  await picker.setInputFiles({ name: "second.json", mimeType: "application/json", buffer: Buffer.from("{ not json") });
+  await area.getByText("This file is not a JSON manifest.", { exact: true }).waitFor();
+  await expect(save).toHaveCount(0);
+  await expect(area.getByRole("heading", { name: /^Manifest dated/ })).toHaveCount(0);
+  assert.deepEqual(saved, []);
+});

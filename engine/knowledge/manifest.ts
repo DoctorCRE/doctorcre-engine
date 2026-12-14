@@ -133,8 +133,8 @@ async function liveRuleConflicts(
 		select u.ref, r.item_id, r.version, r.title, i.kind
 		from jsonb_to_recordset(${JSON.stringify(wanted)}::jsonb) as u(ref text, topic text,
 			deal_kind text, practice_type text, phase text, supersedes uuid[])
-		join knowledge_item i on i.private_to_user_id is null and i.kind = any(${ruleKinds}::text[])
-			and (i.id = any(u.supersedes) or exists (
+		join knowledge_item i on i.private_to_user_id is null and (i.id = any(u.supersedes)
+			or i.kind = any(${ruleKinds}::text[]) and exists (
 				select from knowledge_revision_topic t where t.item_id = i.id and t.topic = u.topic))
 		cross join lateral live_knowledge_revision(i.id) r
 		where i.id = any(u.supersedes) or exists (
@@ -245,6 +245,12 @@ export async function importManifest(
 	tx: Transaction<DB>,
 	manifest: Manifest,
 ): Promise<KnowledgeManifestRehearsal> {
+	// Partners importing the same file version at once must see each other's drafts.
+	const fingerprints = manifest.files.flatMap((entry) =>
+		entry.access === "obtained" ? [entry.fingerprint] : [],
+	);
+	await sql`select pg_advisory_xact_lock(hashtextextended('knowledge file ' || f, 0))
+		from unnest(${fingerprints}::text[]) f order by f`.execute(tx);
 	const rehearsal = await rehearseManifest(tx, manifest);
 	const files: KnowledgeRehearsedFile[] = [];
 	for (const [index, planned] of rehearsal.files.entries()) {

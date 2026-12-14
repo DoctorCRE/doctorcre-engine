@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import pg from "pg";
 import type {
 	KnowledgeDistilledUnit,
 	KnowledgeManifest,
@@ -95,19 +96,22 @@ async function approvedRule(
 	title: string,
 	topic: string,
 	deal_kind: string | null,
+	kind: "company_rule" | "rule_of_thumb" = "company_rule",
 ) {
 	const item = randomUUID();
 	await db.query("begin");
 	try {
 		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
-		await db.query(
-			"insert into knowledge_item (id, kind) values ($1, 'company_rule')",
-			[item],
-		);
+		await db.query("insert into knowledge_item (id, kind) values ($1, $2)", [
+			item,
+			kind,
+		]);
 		await db.query("set local role engine");
 		await db.query(
-			"insert into knowledge_revision (item_id, title, notes) values ($1, $2, 'Example local rule')",
-			[item, title],
+			`insert into knowledge_revision (item_id, title, notes, measure, unit, amount)
+			values ($1, $2, 'Example local rule', case when $3 then 'space_per_operatory' end,
+				case when $3 then 'square_feet_per_operatory' end, case when $3 then 250 end)`,
+			[item, title, kind === "rule_of_thumb"],
 		);
 		await db.query(
 			"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example office memo')",
@@ -349,6 +353,82 @@ test("newer advice that conflicts with an approved local rule is routed to exact
 		],
 	});
 	assert.deepEqual(later.files[0]?.units[0]?.conflicts, []);
+});
+
+test("a rule naming a live rule of thumb it replaces shows that exact version before anything is saved", async () => {
+	const measured = await approvedRule(
+		"Example operatory size",
+		"lease_terms",
+		"lease",
+		"rule_of_thumb",
+	);
+	const manifest = {
+		manifest_on: "2026-12-05",
+		files: [
+			obtained("Example sizing call.m4a", "7", [
+				distilled("sizing_rule", {
+					topic: "lease_terms",
+					supersedes_item_ids: [measured],
+				}),
+			]),
+		],
+	} satisfies KnowledgeManifest;
+	const shown = (result: KnowledgeManifestRehearsal) =>
+		result.files[0]?.units[0]?.conflicts.map(({ item_id, version, kind }) => ({
+			item_id,
+			version,
+			kind,
+		}));
+	const expected = [{ item_id: measured, version: 1, kind: "rule_of_thumb" }];
+	assert.deepEqual(shown(await rehearse(manifest)), expected);
+	assert.deepEqual(shown(await importDrafts(manifest)), expected);
+	assert.deepEqual(await live(measured), [{ version: 1 }]);
+});
+
+test("two partners importing the same new file at once leave one draft", async () => {
+	const manifest = {
+		manifest_on: "2026-12-06",
+		files: [
+			obtained("Example shared seminar.m4a", "8", [distilled("shared_rule")]),
+		],
+	} satisfies KnowledgeManifest;
+	const before = await revisionCount();
+	const waiting = async (count: number) => {
+		for (;;) {
+			const { rows } = await db.query<{ waiting: number }>(
+				"select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+			);
+			if ((rows[0]?.waiting ?? 0) >= count) return;
+		}
+	};
+	const locker = new pg.Client({
+		connectionString: door.connectionString,
+		options: "-c search_path=next",
+	});
+	await locker.connect();
+	const pending: Promise<Response>[] = [];
+	try {
+		await locker.query("begin");
+		await locker.query("lock table knowledge_item in share mode");
+		for (const user of ["joe", "dell"] as const)
+			pending.push(
+				post("drafts", { idempotency_key: randomUUID(), manifest }, user),
+			);
+		await waiting(2);
+		await locker.query("commit");
+		const outcomes = await Promise.all(
+			pending.map(async (response) => {
+				const body = await answer(await response, 201);
+				return body.files[0]?.outcome;
+			}),
+		);
+		assert.deepEqual(outcomes.toSorted(), ["new", "unchanged"]);
+		assert.equal(await revisionCount(), (before ?? 0) + 1);
+	} finally {
+		await locker.query("rollback");
+		await Promise.allSettled(pending);
+		await locker.end();
+	}
 });
 
 test("lessons, preferences and rules stay separate and keep their actions, applicability, timing, exceptions and citations", async () => {
