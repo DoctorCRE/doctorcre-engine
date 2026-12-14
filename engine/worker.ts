@@ -8,6 +8,7 @@ import { filedEmails } from "./activity/filed-emails.ts";
 import { mailContactPolicy } from "./activity/mail-contact-policy.ts";
 import { activityDoor } from "./activity/next-record.ts";
 import { activity } from "./activity/routes.ts";
+import { agentVerifyMint, agentVerifyRedemption } from "./agent-verify.ts";
 import { attachmentFiles, attachments, dealDocuments } from "./attachments.ts";
 import { cadence } from "./cadence.ts";
 import { calendarDismissal, nextAgenda } from "./calendar/next-agenda.ts";
@@ -381,6 +382,7 @@ app.all("/api/engine/*", (c) =>
 	c.json(sessionRefusals[401](), 401, { "Cache-Control": "no-store" }),
 );
 partnerApp.route("/", partnerGoogle);
+partnerApp.route("/", agentVerifyRedemption);
 partnerApp.get("/auth/session", requirePartnerSession, partnerSessionStatus);
 partnerApp.get("/auth/sessions", requirePartnerSession, partnerSessions);
 partnerApp.post(
@@ -471,5 +473,6 @@ app.route("/jobs", mailContactPolicy);
 app.route("/jobs", invoiceEvidence);
 app.route("/jobs", paymentReceiptEvidence);
 app.route("/jobs", signInFixtures);
+app.route("/jobs", agentVerifyMint);
 
 export default app;

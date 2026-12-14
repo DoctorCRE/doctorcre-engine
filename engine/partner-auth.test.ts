@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { type TestContext, test } from "node:test";
-import { UnsecuredJWT } from "jose";
+import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from "jose";
 import pg from "pg";
+import { z } from "zod";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -171,6 +172,76 @@ test("partner sessions in PostgreSQL", async (t) => {
 					await db.query("delete from doctorcre_auth.session where id = $1", [
 						session.id,
 					]);
+				}
+			},
+		);
+		await t.test(
+			"read-only migration is repeatable, matches fresh schema and cannot be upgraded",
+			async () => {
+				const upgrade = await readSchema("add-agent-verify-session.sql");
+				const shape = async () =>
+					(
+						await db.query(`
+					select format_type(atttypid, atttypmod) as type, attnotnull as required,
+					       pg_get_expr(adbin, adrelid) as fallback, attacl::text as grants,
+					       (select pg_get_constraintdef(oid) from pg_constraint
+					        where conrelid = attrelid and conname = 'session_read_only_short') as rule,
+					       has_column_privilege('engine_partner_auth', attrelid, attnum, 'UPDATE') as upgradable
+					from pg_attribute left join pg_attrdef on adrelid = attrelid and adnum = attnum
+					where attrelid = 'doctorcre_auth.session'::regclass
+					  and attname = 'read_only' and not attisdropped
+				`)
+					).rows;
+				const fresh = await shape();
+				assert.deepEqual(fresh, [
+					{
+						type: "boolean",
+						required: true,
+						fallback: "false",
+						grants: null,
+						rule: 'CHECK (((NOT read_only) OR ("expiresAt" <= ("createdAt" + \'00:30:00\'::interval))))',
+						upgradable: false,
+					},
+				]);
+				const session = await issue(first.id);
+				try {
+					await db.query(`begin;
+						alter table doctorcre_auth.session drop constraint session_read_only_short;
+						alter table doctorcre_auth.session drop column read_only`);
+					for (let attempt = 0; attempt < 2; attempt++) {
+						await db.query(upgrade);
+						assert.deepEqual(await shape(), fresh);
+					}
+					const { rows } = await db.query(
+						"select read_only from doctorcre_auth.session where id = $1",
+						[session.id],
+					);
+					assert.deepEqual(rows, [{ read_only: false }]);
+					await assert.rejects(
+						db.query(
+							`update doctorcre_auth.session set read_only = true,
+								"expiresAt" = "createdAt" + interval '30 minutes 1 second' where id = $1`,
+							[session.id],
+						),
+						{ code: "23514", constraint: "session_read_only_short" },
+					);
+				} finally {
+					await db.query("rollback");
+					await db.query("delete from doctorcre_auth.session where id = $1", [
+						session.id,
+					]);
+				}
+				await db.query(`begin; set local role ${role}`);
+				try {
+					await assert.rejects(
+						db.query(
+							"update doctorcre_auth.session set read_only = false where id = $1",
+							[session.id],
+						),
+						{ code: "42501" },
+					);
+				} finally {
+					await db.query("rollback");
 				}
 			},
 		);
@@ -585,6 +656,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 						googleAuthenticatedAt: issuedAt,
 						expiresAt,
 						lastSeenAt: issuedAt,
+						readOnly: false,
 					});
 				}
 				const elsewhere = "https://other.example.test";
@@ -998,6 +1070,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 					assert.deepEqual(await status.json(), {
 						actor,
 						csrf_token: csrfToken,
+						read_only: false,
 						reauth_required: false,
 						reauth_url: "/auth/reauth?return_to=/",
 					});
@@ -1171,6 +1244,254 @@ test("partner sessions in PostgreSQL", async (t) => {
 							"grant delete on doctorcre_auth.session to engine_partner_auth",
 						);
 					}
+				},
+			);
+
+			await routes.test(
+				"automated verification opens a short read-only partner view",
+				async (sub) => {
+					const team = "https://example-team.cloudflareaccess.com";
+					const audience = "example-jobs-audience";
+					const keys = await generateKeyPair("RS256", { extractable: true });
+					const jwk = { ...(await exportJWK(keys.publicKey)), kid: "example" };
+					sub.mock.method(globalThis, "fetch", async () =>
+						Response.json({ keys: [jwk] }),
+					);
+					const jobEnv = {
+						...env,
+						ACCESS_TEAM_DOMAIN: team,
+						JOBS_ACCESS_AUD: audience,
+					};
+					const studio = async (job?: string) => ({
+						"Cf-Access-Jwt-Assertion": await new SignJWT({})
+							.setProtectedHeader({ alg: "RS256", kid: "example" })
+							.setIssuer(team)
+							.setAudience(audience)
+							.setExpirationTime("5 minutes")
+							.sign(keys.privateKey),
+						...(job && { "Engine-Job": job }),
+					});
+					const mint = async (body: object, headers?: Record<string, string>) =>
+						worker.fetch(
+							new Request(
+								"https://engine.example.test/jobs/agent-verify-session",
+								{
+									method: "POST",
+									headers: headers ?? (await studio("agent_verify")),
+									body: JSON.stringify(body),
+								},
+							),
+							jobEnv,
+						);
+					const minted = async (body: object = {}) => {
+						const response = await mint(body);
+						check(response, 201);
+						const answer = z
+							.strictObject({ url: z.url(), expires_at: z.iso.datetime() })
+							.parse(await response.json());
+						assert.equal(
+							answer.expires_at,
+							new Date(Date.now() + 60_000).toISOString(),
+						);
+						const url = new URL(answer.url);
+						assert.equal(
+							url.origin + url.pathname,
+							`${appOrigin}/auth/agent-verify`,
+						);
+						return url.pathname + url.search;
+					};
+					const redeem = (path: string, origin = appOrigin) =>
+						binding.fetch(new Request(origin + path));
+					const openView = async (body: object = {}) => {
+						const response = await redeem(await minted(body));
+						check(response, 303);
+						const cookie = response.headers.getSetCookie();
+						assert.equal(cookie.length, 1);
+						const headers = new Headers({
+							cookie: (cookie[0] ?? "").split(";", 1)[0] ?? "",
+						});
+						const status = await read(statusPath, headers);
+						check(status, 200);
+						const { csrf_token } = z
+							.object({ csrf_token: z.string() })
+							.parse(await status.json());
+						return { response, headers, proved: proofs(headers, csrf_token) };
+					};
+
+					check(await mint({}, {}), 401);
+					check(await mint({}, await studio()), 403);
+					const otherJob = await mint({}, await studio("agent"));
+					check(otherJob, 403);
+					assert.partialDeepStrictEqual(await otherJob.json(), {
+						error: "unknown_job",
+					});
+					for (const return_to of [
+						"//evil.example.test",
+						"https://evil.example.test/",
+						"/\\evil.example.test",
+						"deals",
+					]) {
+						const refused = await mint({ return_to });
+						check(refused, 422);
+						assert.partialDeepStrictEqual(await refused.json(), {
+							field: "return_to",
+						});
+					}
+					for (const partner_slug of ["nobody", other.slug])
+						check(await mint({ partner_slug }), 422);
+					check(await mint({ role: "admin" }), 400);
+					assert.equal(
+						(await publicRead("/auth/agent-verify?code=x", {})).status,
+						404,
+					);
+
+					const link = await minted({ return_to: "/deals?view=open#top" });
+					const code = new URL(link, appOrigin).searchParams.get("code") ?? "";
+					const { rows: stored } = await db.query<{
+						id: string;
+						value: string;
+					}>(
+						"select id, value from doctorcre_auth.verification where starts_with(id, 'agent-verify:')",
+					);
+					assert.deepEqual(
+						stored.map(({ id }) => id),
+						[
+							`agent-verify:${createHash("sha256").update(code).digest("base64url")}`,
+						],
+					);
+					assert.ok(!stored.some(({ value }) => value.includes(code)));
+					check(await redeem(link, elsewhere), 404);
+					const [first303, raced] = await Promise.all([
+						redeem(link),
+						redeem(link),
+					]);
+					const opened = [first303, raced].filter(
+						({ status }) => status === 303,
+					);
+					assert.equal(opened.length, 1);
+					const won = opened[0];
+					assert.ok(won);
+					assert.equal(
+						won.headers.get("Location"),
+						`${appOrigin}/deals?view=open#top`,
+					);
+					assert.equal(won.headers.get("Referrer-Policy"), "no-referrer");
+					assert.equal(won.headers.get("Cache-Control"), "no-store");
+					const [cookie] = won.headers.getSetCookie();
+					assert.match(
+						cookie ?? "",
+						/^__Host-doctorcre_session=[^;]+; Path=\/; Max-Age=1800; Secure; HttpOnly; SameSite=Lax$/,
+					);
+					for (const refused of [
+						first303 === won ? raced : first303,
+						await redeem(link),
+						await redeem("/auth/agent-verify?code=short"),
+						await redeem("/auth/agent-verify"),
+					]) {
+						check(refused, 401);
+						assert.deepEqual(refused.headers.getSetCookie(), []);
+					}
+
+					const late = await minted();
+					sub.mock.timers.tick(60_000);
+					check(await redeem(late), 401);
+					const onTime = await minted();
+					sub.mock.timers.tick(59_999);
+					check(await redeem(onTime), 303);
+
+					const view = await openView({ partner_slug: second.slug });
+					const status = await read(statusPath, view.headers);
+					assert.partialDeepStrictEqual(await status.json(), {
+						actor: { slug: second.slug, display: second.display },
+						read_only: true,
+					});
+					const { headers, proved } = await openView();
+					check(await read(whoamiPath, headers), 200);
+					check(await read("/api/engine/doc/standing-jobs", headers), 200);
+					assert.equal(
+						(
+							await binding.fetch(
+								new Request(appOrigin + whoamiPath, {
+									method: "HEAD",
+									headers,
+								}),
+							)
+						).status,
+						200,
+					);
+					for (const [method, path] of [
+						["POST", "/api/engine/prospects"],
+						["PUT", "/api/engine/doc/standing-jobs"],
+						["PATCH", "/api/engine/preferences"],
+						["DELETE", "/api/engine/doc/standing-jobs/example"],
+						["POST", "/api/engine/claude/decision"],
+						["POST", "/auth/sessions/revoke-others"],
+						["POST", "/api/engine/deals/example/client-portal/preview"],
+					] as const) {
+						const refused = await binding.fetch(
+							new Request(appOrigin + path, {
+								method,
+								headers: proved,
+								body: "{}",
+							}),
+						);
+						check(refused, 403);
+						assert.deepEqual(await refused.json(), {
+							error: "read_only_session",
+						});
+					}
+					assert.equal(
+						await withPartnerAuth(config, ({ resolveSession }) =>
+							resolveSession({ origin: appOrigin, headers }),
+						),
+						null,
+					);
+					const reauth = await bind({
+						...env,
+						PARTNER_GOOGLE_CLIENT_ID: "fixture-client",
+						PARTNER_GOOGLE_CLIENT_SECRET: randomBytes(32).toString("hex"),
+					}).fetch(request("/auth/reauth?return_to=/deals", headers));
+					assert.equal(reauth.status, 302);
+					assert.equal(
+						reauth.headers.get("Location"),
+						`${appOrigin}/auth/login?return_to=%2Fdeals`,
+					);
+
+					const owner = await browserSession();
+					const listed = await read(sessionsPath, owner.headers);
+					const { sessions } = z
+						.object({
+							sessions: z.array(
+								z.object({ id: z.string(), label: z.string() }),
+							),
+						})
+						.parse(await listed.json());
+					const automated = sessions.filter(
+						({ label }) => label === "Automated verification (read-only)",
+					);
+					assert.ok(automated.length >= 2);
+					for (const { id } of automated)
+						check(
+							await binding.fetch(
+								new Request(
+									`${appOrigin}${sessionsPath}/${encodeURIComponent(id)}/revoke`,
+									{
+										method: "POST",
+										headers: proofs(owner.headers, owner.csrfToken),
+									},
+								),
+							),
+							204,
+						);
+					check(await read(statusPath, headers), 401);
+					check(await read(statusPath, view.headers), 200);
+
+					const signedOut = await openView();
+					check(await signOut(signedOut.proved), 303);
+					check(await read(statusPath, signedOut.headers), 401);
+					const expiring = await openView();
+					sub.mock.timers.tick(30 * 60 * 1000);
+					check(await read(statusPath, expiring.headers), 401);
 				},
 			);
 

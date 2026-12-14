@@ -20,6 +20,10 @@ The Engine runs Better Auth because its callback can bind reauthentication to th
 
 Consent starts on the matching App origin and uses its Google-backed partner session. Use environment-specific issuer and resource origins and separate auth stores. Revoking a connector grant ends the connector's access under that grant. The connector continues to observe the record and mailbox limits of the consenting partner. [Own Claude](own-claude.md), [OAuth storage](../schema/add-own-claude-oauth.sql)
 
+## Automated verification signs in read-only
+
+A Studio job with the `agent_verify` identity can request a one-time sign-in link for a partner's view through the jobs door. The link works once, within one minute, and opens a 30-minute read-only session on the App origin. That session reads every screen and API as the partner. It may sign itself out and can change nothing else. Reauthentication and Claude consent treat it as signed out. Settings lists it as an automated verification sign-in that the partner can revoke. [Read-only sessions](../schema/add-agent-verify-session.sql)
+
 ## Rehearsal records on staging
 
 Use the [staging rehearsal setup](../schema/staging-sign-in-fixtures.sql) after provisioning or refreshing the staging database. Use the designated actor and a caller-generated run ID so cleanup addresses the exact synthetic fixtures. Clean up by that run ID even if the prepare response timed out. Verify the sign-in, page and record navigation, sign-out and the cleanup receipt. This rehearsal belongs on staging.
