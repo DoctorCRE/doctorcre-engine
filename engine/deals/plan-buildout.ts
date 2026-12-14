@@ -123,11 +123,13 @@ function readBid(file: Filed) {
 		const line = raw.trim();
 		const trades = tradesIn(line);
 		const cents = centsOf(line);
-		if (EXCLUDED.test(line)) {
-			exclusions.push(line);
-			for (const trade of trades) answers.set(trade, { state: "excluded" });
-		} else if (trades[0] && cents !== null)
+		const excluded = EXCLUDED.test(line);
+		if (excluded) exclusions.push(line);
+		// A priced line keeps its price even when it notes what the price leaves out.
+		if (trades[0] && cents !== null)
 			answers.set(trades[0], { state: "priced", cents });
+		else if (excluded)
+			for (const trade of trades) answers.set(trade, { state: "excluded" });
 		else if (trades.length && INCLUDED.test(line))
 			for (const trade of trades) answers.set(trade, { state: "included" });
 		else if (!trades.length && cents !== null && TOTAL.test(line))

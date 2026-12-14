@@ -42,7 +42,7 @@ const facts = (overrides: Partial<BuildoutFacts> = {}): BuildoutFacts => ({
 			id: "bid-a",
 			name: "Example Builders bid.pdf",
 			pages: [
-				"Example Builders proposal\nElectrical ..... $30,000\nPlumbing: $12,500\nFlooring $8,000\nTotal $50,500",
+				"Example Builders proposal\nElectrical ..... $30,000\nPlumbing: $12,500 (excludes fixtures)\nFlooring $8,000\nTotal $50,500",
 			],
 		},
 		{
@@ -67,6 +67,8 @@ test("two bids covering different trades keep each other's missing trades open, 
 	const a = bid(buildout, "bid-a");
 	const b = bid(buildout, "bid-b");
 	assert.deepEqual(a.answers.HVAC, { state: "open" });
+	assert.deepEqual(a.answers.Plumbing, { state: "priced", cents: 1_250_000 });
+	assert.deepEqual(a.exclusions, ["Plumbing: $12,500 (excludes fixtures)"]);
 	assert.deepEqual(a.answers["Medical gas"], { state: "open" });
 	assert.deepEqual(b.answers.Flooring, { state: "open" });
 	assert.deepEqual(b.answers.Plumbing, { state: "excluded" });
@@ -230,7 +232,11 @@ test("reimbursement proof lists what is on file and what is still needed", () =>
 			files: [
 				...facts().files,
 				{ id: "waiver", name: "Final lien waiver.pdf", pages: null },
-				{ id: "commission", name: "Commission invoice.pdf", pages: null },
+				{
+					id: "commission",
+					name: "Paid commission invoice receipt.pdf",
+					pages: null,
+				},
 			],
 		}),
 	);
