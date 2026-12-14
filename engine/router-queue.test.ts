@@ -482,13 +482,24 @@ test("authored text maps back to exact body offsets only when its place and hist
 		),
 		null,
 	);
+	assert.equal(
+		authoredRanges(
+			`${quoted.replace("\n\nThanks", "\n\nRegards")}\n\nThanks`,
+			"Please send it.\n\nThanks",
+			"On Monday someone wrote:\nPlease send it.\n\nRegards",
+		),
+		null,
+	);
 });
 
 test("the mail page gives each provisioned mailbox its own revision of the exact source and nothing to other jobs", async (t) => {
 	const { db, setup, cleanup, save } = doorTest();
 	await setup();
 	t.after(cleanup);
-	const [owner, other, staff, email, deal] = Array.from({ length: 5 }, randomUUID);
+	const [owner, other, staff, email, deal] = Array.from(
+		{ length: 5 },
+		randomUUID,
+	);
 	const body =
 		"Hi 😀 team,\n\nPlease send the plan.\n\n-----Original-----\nWe met Monday.\n\nThanks";
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
