@@ -54,15 +54,20 @@ async function applicableRules(
 	db: Transaction<DB>,
 	deals: string[],
 	gate:
-		| { actions: MandatoryAction[] | null; concepts?: readonly string[] }
+		| {
+				actions: MandatoryAction[] | null;
+				concepts?: readonly string[];
+				packageScope?: true;
+		  }
 		| { questionConcepts: string[] },
 ) {
 	const advisory = "questionConcepts" in gate;
 	const concepts = advisory ? gate.questionConcepts : (gate.concepts ?? []);
 	const actions = advisory ? null : gate.actions;
+	const packageScope = !advisory && gate.packageScope === true;
 	const { rows } = await sql<Rule>`
 		with ${dealContext(deals)}, matched as (
-			select concept from active union select unnest(${[...concepts]}::text[])
+			select concept from active where not ${packageScope} union select unnest(${[...concepts]}::text[])
 		)
 		select r.item_id, r.version, r.title, r.gate_on,
 			coalesce(scope.concept, linked.concept) as concept
@@ -429,4 +434,29 @@ export async function unreadAdvisoryRules(
 		await readQuestionAdvisories(db, question, deals),
 		sources,
 	);
+}
+
+export async function readPackageKnowledge(
+	db: Transaction<DB>,
+	deal: string,
+	concepts: string[],
+) {
+	const rules = await applicableRules(db, [deal], {
+		actions: ["document_draft", "email_draft"],
+		concepts,
+		packageScope: true,
+	});
+	const { rows: unresolved } = await sql<{ label: string }>`
+		select distinct k.label
+		from knowledge_concept_link l
+		join knowledge_concept k on k.slug = l.concept
+		join knowledge_item i on i.id = l.knowledge_item_id
+		where l.enforcement = 'mandatory_read' and l.concept = any(${concepts}::text[])
+			and not exists (select from live_knowledge_revision(i.id))
+		order by k.label
+	`.execute(db);
+	return {
+		rules: rules.map(({ gate_on: _actions, ...rule }) => rule),
+		unresolved: unresolved.map(({ label }) => label),
+	};
 }
