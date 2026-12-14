@@ -22,6 +22,10 @@ The same deal read includes `save_requirements` with the full applicable company
 
 With an exact deal, the playbook read includes a signed-in link for file review and [template prerequisites](../engine/doc-template-review.ts). Confirm the event and resolve any questions before using a template. Recipient roles describe the template, and the partner verifies actual addresses in the App. A general playbook read has no deal-specific suggestions.
 
+### Actions for a record
+
+Call `list_actions` with a deal, lead, vendor or message. Each action names the approved guidance and the tools Claude uses for it. A deal's follow-up comes from that deal's own workflow and needs a connection that can propose saves. Each handoff explains a step Claude cannot take, such as one that needs DoctorCRE files, a draft or the mailbox owner, and links to the signed-in screen where the partner continues. A playbook that mentions a workflow adds no action. Fact reads such as `find` and `get_deal` carry no actions or coaching. [Action rules](../engine/doc-launches.ts)
+
 ## Propose and confirm a save
 
 A proposal gives the signed-in partner a chance to inspect the exact target, evidence and business effect before accepting it. A request through Claude alone has no save authority. A denied, expired or stale proposal needs a new decision based on current evidence. Keep the original review and explain the specific change that made it stale.

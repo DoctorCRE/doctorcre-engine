@@ -1,12 +1,18 @@
 import { type KeyboardEvent, type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
-import type { DocTemplateReview, DocWorkflow, DocWorkflowList } from "../../../shared/doc.ts";
+import type {
+  DocLaunchHandoff,
+  DocLaunchRecord,
+  DocTemplateReview,
+  DocWorkflow,
+  DocWorkflowList,
+} from "../../../shared/doc.ts";
 
 z.config({ jitless: true });
 
 export type WorkflowLaunch = DocWorkflow["launches"][number];
 type QuickAction = { key: string; title: string; label: string; launch: WorkflowLaunch };
-type Guidance = { key: string; label: string; review: DocWorkflow; unavailable: WorkflowLaunch[] };
+type Guidance = { key: string; label: string; review: DocWorkflow; handoffs: DocLaunchHandoff[]; restart: boolean };
 export type QuickChoice = QuickAction | Guidance;
 
 const workflowLaunch = z.union([
@@ -19,6 +25,11 @@ const workflowLaunch = z.union([
   z.object({ kind: z.literal("lead"), skill: z.literal("lead_outreach") }),
   z.object({ kind: z.literal("vendor"), skill: z.literal("vendor_outreach") }),
 ]);
+
+export const launchRecord = z.object({
+  kind: z.enum(["deal", "lead", "vendor", "email"]),
+  id: z.guid(),
+}) satisfies z.ZodType<DocLaunchRecord>;
 
 export const docWorkflowList = z.object({
   workflows: z.array(
@@ -33,6 +44,9 @@ export const docWorkflowList = z.object({
       selector: z.enum(["standard", "renewal", "fallback"]).nullable(),
       private: z.boolean(),
       launches: z.array(workflowLaunch),
+      handoffs: z.array(
+        z.object({ launch: workflowLaunch, reason: z.string(), href: z.string().regex(/^\/(?![/\\])/) }),
+      ),
     }),
   ),
 }) satisfies z.ZodType<DocWorkflowList>;
@@ -51,62 +65,49 @@ function slashTrigger(box: HTMLTextAreaElement): Trigger | undefined {
   if (/^[\p{L}\p{N}_ \t-]*$/u.test(query)) return { start, end: selectionStart, query };
 }
 
-function options(
-  workflows: DocWorkflow[],
-  query: string,
-  accepts: (launch: WorkflowLaunch) => boolean,
-  context: string | undefined,
-) {
+function options(workflows: DocWorkflow[], query: string, accepts: (launch: WorkflowLaunch) => boolean) {
   const normalize = (text: string) =>
     text
       .toLowerCase()
       .replace(/[-_\s]+/g, " ")
       .trim();
   const term = normalize(query);
-  const suggested: QuickAction[] = [];
-  const other: QuickAction[] = [];
+  const actions: QuickAction[] = [];
   const guidance: Guidance[] = [];
   for (const review of workflows) {
     const { item_id, title, summary, topics, launches } = review;
     const matches = normalize([title, summary, ...topics].join(" ")).includes(term);
-    const filtered = launches.filter((launch) => matches || normalize(launchName(launch)).includes(term));
-    const permitted = filtered.filter(accepts);
-    for (const launch of permitted) {
+    const named = (launch: WorkflowLaunch) => matches || normalize(launchName(launch)).includes(term);
+    const filtered = launches.filter(named);
+    for (const launch of filtered.filter(accepts)) {
       const name = launchName(launch);
       const label = launches.length === 1 ? title : `${title} · ${name.replaceAll("_", " ")}`;
-      const group = launch.kind === context ? suggested : other;
-      group.push({ key: `${item_id}:${name}`, title, label, launch });
+      actions.push({ key: `${item_id}:${name}`, title, label, launch });
     }
-    const unavailable = filtered.filter((launch) => !accepts(launch));
-    if (unavailable.length || (matches && !launches.length)) {
-      guidance.push({ key: item_id, label: `Review ${title}`, review, unavailable });
+    const handoffs = review.handoffs.filter(({ launch }) => named(launch));
+    const restart = filtered.some((launch) => !accepts(launch));
+    if (handoffs.length || restart || (matches && !launches.length && !review.handoffs.length)) {
+      guidance.push({ key: item_id, label: `Review ${title}`, review, handoffs, restart });
     }
   }
-  return [...suggested, ...other, ...guidance];
+  return [...actions, ...guidance];
 }
 
 export function GuidanceReview({ choice, onClose }: { choice: Guidance; onClose(): void }) {
-  const { review, unavailable } = choice;
+  const { review, handoffs, restart } = choice;
   return (
     <aside className="doc-chat__guidance" aria-label="Approved guidance">
       <strong>{review.title}</strong> · {review.private ? "Private" : "Shared"} · Revision {review.version}
       {review.summary && <div>{review.summary}</div>}
-      {!unavailable.length && <div>This guidance has no quick action.</div>}
-      {unavailable.map((launch) => (
+      {!handoffs.length && !restart && <div>This guidance has no quick action.</div>}
+      {handoffs.map(({ launch, reason, href }) => (
         <div key={launchName(launch)}>
-          {launch.kind === "email" ? (
-            <a href="/inbox" target="_blank" rel="noopener noreferrer">
-              Open the message in Inbox to review a reply.
-            </a>
-          ) : launch.kind === "vendor" ? (
-            <a href="/vendors" target="_blank" rel="noopener noreferrer">
-              Choose a vendor in Vendors to start outreach.
-            </a>
-          ) : (
-            "Start a new chat and choose the deal to review follow-up."
-          )}
+          <a href={href} target="_blank" rel="noopener noreferrer">
+            {reason}
+          </a>
         </div>
       ))}
+      {restart && <div>Start a new chat and choose the deal to review follow-up.</div>}
       <a href={`/knowledge?item=${review.item_id}&version=${review.version}`} target="_blank" rel="noopener noreferrer">
         Open in Knowledge
       </a>{" "}
@@ -189,27 +190,34 @@ export function TemplatePrerequisites({
   );
 }
 
+function workflowsPath(record: DocLaunchRecord | undefined) {
+  if (!record) return "/workflows";
+  return `/workflows?${new URLSearchParams({ record_kind: record.kind, record_id: record.id })}`;
+}
+
 export function useDocQuickActions({
   enabled,
-  context,
+  record,
   accepts,
   load,
   onPick,
 }: {
   enabled: boolean;
-  context: string | undefined;
+  record: DocLaunchRecord | undefined;
   accepts(launch: WorkflowLaunch): boolean;
-  load(signal: AbortSignal): Promise<DocWorkflowList>;
+  load(path: string, signal: AbortSignal): Promise<DocWorkflowList>;
   onPick(action: QuickChoice, trigger: Trigger): void;
 }) {
   const [trigger, setTrigger] = useState<Trigger>();
   const [active, setActive] = useState(0);
-  const [workflows, setWorkflows] = useState<DocWorkflow[] | null>();
+  const path = workflowsPath(record);
+  const [loaded, setLoaded] = useState<{ path: string; workflows: DocWorkflow[] | null }>();
+  const workflows = loaded?.path === path ? loaded.workflows : undefined;
   const dismissedAt = useRef<number>(undefined);
   const list = useRef<HTMLDivElement>(null);
-  const lifetime = useRef<AbortController>(null);
+  const lifetime = useRef<{ path: string; controller: AbortController }>(null);
   const open = enabled && !!trigger;
-  const choices = open ? options(workflows ?? [], trigger.query, accepts, context) : [];
+  const choices = open ? options(workflows ?? [], trigger.query, accepts) : [];
   const index = Math.min(active, choices.length - 1);
   const close = () => setTrigger(undefined);
 
@@ -217,7 +225,7 @@ export function useDocQuickActions({
   useLayoutEffect(() => {
     if (activeId) list.current?.querySelector(`#${activeId}`)?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
-  useEffect(() => () => lifetime.current?.abort(), []);
+  useEffect(() => () => lifetime.current?.controller.abort(), []);
   useEffect(() => {
     if (enabled) return;
     setTrigger(undefined);
@@ -230,15 +238,16 @@ export function useDocQuickActions({
     dismissedAt.current = undefined;
     setTrigger(next);
     setActive(0);
-    if (!next || lifetime.current) return;
+    if (!next || lifetime.current?.path === path) return;
+    lifetime.current?.controller.abort();
     const controller = new AbortController();
-    lifetime.current = controller;
-    void load(controller.signal).then(
+    lifetime.current = { path, controller };
+    void load(path, controller.signal).then(
       (result) => {
-        if (!controller.signal.aborted) setWorkflows(result.workflows);
+        if (!controller.signal.aborted) setLoaded({ path, workflows: result.workflows });
       },
       () => {
-        if (!controller.signal.aborted) setWorkflows(null);
+        if (!controller.signal.aborted) setLoaded({ path, workflows: null });
       },
     );
   }

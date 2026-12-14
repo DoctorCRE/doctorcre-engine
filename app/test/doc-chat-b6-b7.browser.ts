@@ -58,6 +58,7 @@ const workflow = {
   deal_kind: null,
   selector: null,
   private: false,
+  handoffs: [],
 } satisfies Partial<DocWorkflow>;
 const workflowList = {
   workflows: [
@@ -92,7 +93,14 @@ const reviewList = {
       ...workflow,
       item_id: "00000000-0000-4000-8000-000000000305",
       title: "Mailbox response",
-      launches: [{ kind: "email", workflow: "email_reply" }],
+      launches: [],
+      handoffs: [
+        {
+          launch: { kind: "email", workflow: "email_reply" },
+          reason: "Open the message in Inbox, then ask Doc to review a reply.",
+          href: "/inbox",
+        },
+      ],
     },
   ],
 } satisfies DocWorkflowList;

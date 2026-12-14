@@ -210,6 +210,7 @@ describe("Doc workflows", () => {
 			selector: "standard",
 			private: false,
 			launches: [{ kind: "deal", workflow: "deal_follow_up" }],
+			handoffs: [],
 		});
 		assert.deepEqual(
 			rows.find((row) => row.item_id === sameTitle)?.launches,
@@ -225,11 +226,26 @@ describe("Doc workflows", () => {
 			deal_kind: null,
 			selector: null,
 			private: false,
-			launches: [
-				{ kind: "deal", skill: "compare_lois" },
-				{ kind: "email", workflow: "email_reply" },
-			],
+			launches: [{ kind: "deal", skill: "compare_lois" }],
+			handoffs: [],
 		});
+	});
+
+	test("a playbook without a live workflow can be read but never offers a workflow write", async () => {
+		for (const query of ["", "?record_kind=email&record_id=" + owner]) {
+			const playbook = (await workflows(query)).find(
+				(row) => row.item_id === sharedPlaybook,
+			);
+			assert.equal(playbook?.summary, "Example notes", query);
+			assert.deepEqual(
+				[
+					...playbook.launches,
+					...playbook.handoffs.map(({ launch }) => launch),
+				].filter((launch) => "workflow" in launch),
+				[],
+				query,
+			);
+		}
 	});
 
 	test("each partner sees only their own private playbooks and launch contexts", async () => {
@@ -249,9 +265,63 @@ describe("Doc workflows", () => {
 			[otherPlaybook, sharedPlaybook, sameTitle],
 		);
 		assert.equal(dell[0]?.private, true);
-		assert.deepEqual(dell[0].launches, [
+		assert.deepEqual(dell[0].launches, []);
+		assert.deepEqual(dell[0].handoffs, [
+			{
+				launch: { kind: "vendor", skill: "vendor_outreach" },
+				reason: "Choose a vendor in Vendors to start outreach.",
+				href: "/vendors",
+			},
+		]);
+		const vendor = await workflows(
+			`?kind=playbook&record_kind=vendor&record_id=${owner}`,
+			"dell",
+		);
+		assert.deepEqual(vendor[0]?.launches, [
 			{ kind: "vendor", skill: "vendor_outreach" },
 		]);
+		assert.deepEqual(vendor[0].handoffs, []);
+	});
+
+	test("offers only the active record's launches and the deal's own workflow", async () => {
+		const leaseDeal = randomUUID();
+		const otherDeal = randomUUID();
+		await db.query(`begin; set local engine.job = 'old_system';
+			insert into deal (id, name, owner_user_id, kind) values
+				('${leaseDeal}', 'Example routed lease', '${owner}', 'lease'),
+				('${otherDeal}', 'Example routed other', '${owner}', null);
+			commit;`);
+		const launches = async (record: string) =>
+			Object.fromEntries(
+				(await workflows(`?${record}`)).map(
+					({ item_id, launches, handoffs }) => [
+						item_id,
+						{ launches, handoffs },
+					],
+				),
+			);
+		const lease = await launches(`record_kind=deal&record_id=${leaseDeal}`);
+		assert.deepEqual(lease[workflow], {
+			launches: [{ kind: "deal", workflow: "deal_follow_up" }],
+			handoffs: [],
+		});
+		assert.deepEqual(lease[ownPlaybook], {
+			launches: [
+				{ kind: "deal", skill: "catch_me_up" },
+				{ kind: "deal", skill: "client_website" },
+				{ kind: "deal", skill: "requirement_email" },
+			],
+			handoffs: [],
+		});
+		const other = await launches(`record_kind=deal&record_id=${otherDeal}`);
+		assert.deepEqual(other[workflow], { launches: [], handoffs: [] });
+		const lead = await launches(`record_kind=lead&record_id=${owner}`);
+		assert.deepEqual(lead[workflow], { launches: [], handoffs: [] });
+		assert.deepEqual(lead[ownPlaybook], {
+			launches: [{ kind: "lead", skill: "lead_outreach" }],
+			handoffs: [],
+		});
+		assert.deepEqual(lead[sharedPlaybook], { launches: [], handoffs: [] });
 	});
 
 	test("filters literal title, notes and topic matches case-insensitively", async () => {
@@ -372,6 +442,11 @@ describe("Doc workflows", () => {
 			"kind=lesson",
 			"owner=dell",
 			`q=${"a".repeat(201)}`,
+			"record_kind=deal",
+			`record_id=${owner}`,
+			`record_kind=client&record_id=${owner}`,
+			"record_kind=deal&record_id=missing",
+			`record_kind=deal&record_kind=lead&record_id=${owner}`,
 		]) {
 			const response = await request(`?${query}`);
 			assert.equal(response.status, 400, await response.clone().text());

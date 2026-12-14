@@ -76,6 +76,7 @@ import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./d
 import {
   docWorkflowList,
   GuidanceReview,
+  launchRecord,
   type QuickChoice,
   TemplatePrerequisites,
   templateDeal,
@@ -6537,13 +6538,9 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
   const quickActions = useDocQuickActions({
     enabled: quickActionsReady,
-    context: quickTargets.find((target) => target)?.kind,
-    accepts: (launch: WorkflowLaunch) =>
-      (launch.kind === "deal" ||
-        launch.kind === "lead" ||
-        quickTargets.some((target) => target?.kind === launch.kind)) &&
-      ("skill" in launch || !boundSkill),
-    load: (signal) => docFetch("/workflows", docWorkflowList, { signal, boundRead: true }),
+    record: launchRecord.safeParse(quickTargets.find((target) => target)).data,
+    accepts: (launch: WorkflowLaunch) => "skill" in launch || !boundSkill,
+    load: (path, signal) => docFetch(path, docWorkflowList, { signal, boundRead: true }),
     onPick(action, { start, end }) {
       setQuickAction(action);
       recall.current = null;

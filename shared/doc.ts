@@ -87,7 +87,7 @@ export type DocConversationList = {
 	next_before: string | null;
 };
 
-type DocWorkflowLaunch =
+export type DocWorkflowLaunch =
 	| { kind: "deal"; workflow: "deal_follow_up" }
 	| { kind: "email"; workflow: "email_reply" }
 	| {
@@ -101,6 +101,14 @@ type DocWorkflowLaunch =
 	| { kind: "lead"; skill: "lead_outreach" }
 	| { kind: "vendor"; skill: "vendor_outreach" };
 
+export type DocLaunchRecord = { kind: DocWorkflowLaunch["kind"]; id: string };
+
+export type DocLaunchHandoff = {
+	launch: DocWorkflowLaunch;
+	reason: string;
+	href: string;
+};
+
 export type DocWorkflow = {
 	item_id: string;
 	version: number;
@@ -112,6 +120,7 @@ export type DocWorkflow = {
 	selector: "standard" | "renewal" | "fallback" | null;
 	private: boolean;
 	launches: DocWorkflowLaunch[];
+	handoffs: DocLaunchHandoff[];
 };
 
 export type DocWorkflowList = { workflows: DocWorkflow[] };
