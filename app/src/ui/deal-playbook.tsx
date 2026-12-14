@@ -128,6 +128,9 @@ function StepProof({ live, mode }: { live: PlaybookDeal["progress"][string]; mod
   );
 }
 
+const reopenable = ({ status }: BoardStep, live?: PlaybookDeal["progress"][string]) =>
+  status === "skipped" || status === "partner_checked" || live?.settlement?.state === "mail_reported";
+
 function TodoDetails({
   entry,
   deal,
@@ -233,7 +236,7 @@ function TodoDetails({
               </button>
             </>
           )}
-          {(status === "skipped" || status === "partner_checked" || live?.settlement?.state === "mail_reported") && (
+          {reopenable(entry, live) && (
             <button type="button" className="playbook-control" disabled={busy} onClick={() => onSave("reopen")}>
               Reopen
             </button>
