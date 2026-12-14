@@ -252,7 +252,7 @@ export function mountRelationshipNetwork({
     const active = detail.open ? shownId() : focus;
     const selectedSeat = [...canvas.querySelectorAll(".rel-seat > .rel-node")].find((node) => node.dataset.node === focus);
     const ties = new Set([...selectedSeat?.parentElement.querySelectorAll(".rel-tie") ?? []].map((tie) => tie.dataset.node));
-    for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus), .rel-table [data-node]:not(.rel-intro)")) {
+    for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus), .rel-table [data-node]")) {
       const current = Boolean(active) && node.dataset.node === active;
       node.classList.toggle("is-selected", current);
       if (node.matches(".rel-node")) node.classList.toggle("is-near", ties.has(node.dataset.node));

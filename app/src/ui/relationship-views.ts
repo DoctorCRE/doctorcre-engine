@@ -353,7 +353,7 @@ export function renderTeams(
           el(
             "ul",
             { role: "list" },
-            head && headBadge ? renderSeat(dom, head, nodeMeta, [headBadge], headTies, true) : null,
+            head ? renderSeat(dom, head, nodeMeta, headBadge ? [headBadge] : [], headTies, true) : null,
             seats.map(({ node, badges, note, ties }) => renderSeat(dom, node, nodeMeta, badges, ties, false, note)),
           ),
         );
@@ -410,6 +410,8 @@ export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
         const id = wire.node.dataset.node;
         const active = id === previous;
         const directed = wire.node.dataset.directed === "true";
+        const end = inbound ? anchor : wire.point;
+        const marker = directed ? end : { x: end.x - 2.5, y: end.y };
         return [
           svg("path", {
             d: wirePath(anchor, wire.point),
@@ -419,7 +421,7 @@ export function drawLensWires(svg: Dom["svg"], grid: HTMLElement) {
             "data-edge-to": inbound ? centreId : id,
           }),
           svg("path", {
-            d: edgeEnd(inbound ? anchor : wire.point, directed),
+            d: edgeEnd(marker, directed),
             class: active ? "rel-edge-end is-active" : "rel-edge-end",
             "data-edge-end": directed ? "arrow" : "dot",
           }),

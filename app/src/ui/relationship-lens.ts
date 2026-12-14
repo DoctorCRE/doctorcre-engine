@@ -384,7 +384,10 @@ export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: st
     }
     camp.seats.push({ node, badges, ...(note ? { note } : {}), ties: ties(node.id) });
   }
-  if (referrerCamp.head && !referrerCamp.seats.length) referrerCamp.title = "Referrer";
+  if (referrerCamp.head && !referrerCamp.seats.length) {
+    referrerCamp.title = "Referrer";
+    referrerCamp.headBadge = null;
+  }
   return [referrerCamp, ownerCamp, clientCamp].filter(({ head, seats }) => head || seats.length);
 }
 
