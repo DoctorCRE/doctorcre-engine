@@ -72,7 +72,7 @@ function fakeGraph(
 		read,
 		checkTransactions = true,
 	}: {
-		answer?: (sent: Sent) => Response | "drop" | undefined;
+		answer?: (sent: Sent) => Response | Promise<Response> | "drop" | undefined;
 		read?: (object: MetaObject, value: Record<string, unknown>) => void;
 		checkTransactions?: boolean;
 	} = {},
@@ -153,14 +153,17 @@ function fakeGraph(
 		const object = objects.get(first);
 		if (!object)
 			return Response.json({ error: { code: 100 } }, { status: 400 });
-		const value = readback(object);
+		const value = readback(object, objects);
 		read?.(object, value);
 		return Response.json(value);
 	};
 	return { fetcher, sent, objects, make };
 }
 
-function readback({ edge, body, status }: MetaObject): Record<string, unknown> {
+function readback(
+	{ edge, body, status }: MetaObject,
+	objects: ReadonlyMap<string, MetaObject>,
+): Record<string, unknown> {
 	switch (edge) {
 		case "campaigns":
 			return {
@@ -179,8 +182,17 @@ function readback({ edge, body, status }: MetaObject): Record<string, unknown> {
 				end_time: String(body.end_time).replace("Z", "-0000"),
 				targeting: body.targeting,
 			};
-		default:
-			return { name: body.name, status, creative: body.creative };
+		default: {
+			const { creative_id } = body.creative as { creative_id: string };
+			return {
+				name: body.name,
+				status,
+				creative: {
+					id: creative_id,
+					object_story_spec: objects.get(creative_id)?.body.object_story_spec,
+				},
+			};
+		}
 	}
 }
 
@@ -501,6 +513,330 @@ test("a crash after Meta answered and before the record re-finds the object by n
 		assert.equal((await adRow(db, ad))?.status, "live");
 		assert.equal((await handoffs(db, ad)).campaign, "120000000000000001");
 		assert.equal(posts(meta.sent, `${adAccount}/campaigns`).length, 1);
+	});
+});
+
+test("a creative Meta made before its answer timed out is found by name, so the Page gets one ad post", async () => {
+	await withLauncher(async ({ db }, env) => {
+		const ad = await insertAd(db, 306, { post: textPost });
+		let timeout = true;
+		const meta = fakeGraph(db, {
+			answer: ({ method, url, body }) => {
+				if (!timeout || method !== "POST" || !url.endsWith("/adcreatives"))
+					return;
+				timeout = false;
+				meta.make("adcreatives", body as Record<string, unknown>);
+				return "drop";
+			},
+		});
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal((await handoffs(db, ad)).creative, undefined);
+		await db.query(
+			"update ad set launch_claimed_until = now() - interval '1 second' where id = $1",
+			[ad],
+		);
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal((await adRow(db, ad))?.status, "live");
+		assert.equal(posts(meta.sent, `${adAccount}/adcreatives`).length, 1);
+		const creatives = [...meta.objects].filter(
+			([, { edge }]) => edge === "adcreatives",
+		);
+		assert.equal(creatives.length, 1);
+		assert.equal((await handoffs(db, ad)).creative, creatives[0]?.[0]);
+	});
+});
+
+// Meta's creative list ignores the name filter, so the lookup gets every creative a page at a time.
+function unfilteredCreatives(
+	meta: () => ReturnType<typeof fakeGraph>,
+	broken: () => boolean,
+) {
+	return (url: string) => {
+		const after = new URL(url).searchParams.get("after");
+		if (!after)
+			return Response.json({
+				data: [
+					{ id: "120000000000009001", name: "Example creative 1" },
+					{ id: "120000000000009002", name: "Example creative 2" },
+				],
+				paging: {
+					next: `${graph}/${adAccount}/adcreatives?after=page-2`,
+					cursors: { after: "page-2" },
+				},
+			});
+		if (broken()) return "drop" as const;
+		return Response.json({
+			data: [...meta().objects]
+				.filter(([, { edge }]) => edge === "adcreatives")
+				.map(([objectId, { body }]) => ({ id: objectId, name: body.name })),
+		});
+	};
+}
+
+test("a timed-out creative on a later page of Meta's list is found, and an unread page never counts as absent", async () => {
+	await withLauncher(async ({ db }, env) => {
+		const ad = await insertAd(db, 307, { post: textPost });
+		let timeout = true;
+		let broken = false;
+		const list = unfilteredCreatives(
+			() => meta,
+			() => broken,
+		);
+		const meta = fakeGraph(db, {
+			answer: ({ method, url, body }) => {
+				if (!new URL(url).pathname.endsWith("/adcreatives")) return;
+				if (method === "GET") return list(url);
+				if (!timeout) return;
+				timeout = false;
+				meta.make("adcreatives", body as Record<string, unknown>);
+				return "drop";
+			},
+		});
+		const relaunch = async () => {
+			await db.query(
+				"update ad set launch_claimed_until = now() - interval '1 second' where id = $1",
+				[ad],
+			);
+			await runAdLauncher(env, at, meta.fetcher);
+		};
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal((await handoffs(db, ad)).creative, undefined);
+		broken = true;
+		await relaunch();
+		assert.equal((await adRow(db, ad))?.status, "launching");
+		assert.equal((await handoffs(db, ad)).creative, undefined);
+		assert.equal(posts(meta.sent, `${adAccount}/adcreatives`).length, 1);
+		broken = false;
+		await relaunch();
+		assert.equal((await adRow(db, ad))?.status, "live");
+		assert.equal(posts(meta.sent, `${adAccount}/adcreatives`).length, 1);
+		const [made] = [...meta.objects].filter(
+			([, { edge }]) => edge === "adcreatives",
+		);
+		assert.equal((await handoffs(db, ad)).creative, made?.[0]);
+	});
+});
+
+const activations = (sent: Sent[]) =>
+	sent.filter(({ body }) => JSON.stringify(body) === '{"status":"ACTIVE"}');
+
+test("a same-name creative with another Page, message or link, or a changed audience, fails before ACTIVE", async () => {
+	await withLauncher(async ({ db }, env) => {
+		const impostor = await insertAd(db, 308, { post: textPost });
+		const meta = fakeGraph(db);
+		meta.make("adcreatives", {
+			name: `dcre-${impostor}-creative`,
+			object_story_spec: {
+				page_id: "900000000000099",
+				link_data: {
+					link: "https://example.test/elsewhere",
+					message: "Example other message.",
+				},
+			},
+		});
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal(posts(meta.sent, `${adAccount}/adcreatives`).length, 0);
+		assert.deepEqual(await adRow(db, impostor), {
+			status: "failed",
+			reason: "meta_mismatch",
+			final: true,
+			leased: false,
+		});
+		assert.deepEqual(activations(meta.sent), []);
+
+		type Targeting = { geo_locations: object; flexible_spec?: object[] };
+		for (const [n, change] of [
+			[
+				309,
+				({ geo_locations }: Targeting) => ({
+					geo_locations: { ...geo_locations, regions: [{ key: "4000" }] },
+				}),
+			],
+			[
+				310,
+				({ flexible_spec = [] }: Targeting) => ({
+					flexible_spec: [
+						...flexible_spec,
+						{ interests: [{ id: "6003000000099", name: "Example" }] },
+					],
+				}),
+			],
+		] as const) {
+			const ad = await insertAd(db, n, { post: textPost });
+			const changed = fakeGraph(db, {
+				read: (object, value) => {
+					if (object.edge !== "adsets") return;
+					const targeting = value.targeting as Targeting;
+					value.targeting = { ...targeting, ...change(targeting) };
+				},
+			});
+			await runAdLauncher(env, at, changed.fetcher);
+			assert.equal((await adRow(db, ad))?.reason, "meta_mismatch");
+			assert.deepEqual(activations(changed.sent), []);
+		}
+	});
+});
+
+test("a lookup held past the lease never creates the creative after another run took over", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	await withLauncher(async ({ db }, env) => {
+		const ad = await insertAd(db, 313, { post: textPost });
+		let reached!: () => void;
+		const pageHeld = new Promise<void>((resolve) => {
+			reached = resolve;
+		});
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let hold = true;
+		const meta = fakeGraph(db, {
+			answer: ({ method, url }) => {
+				if (method !== "GET" || !url.includes("/adcreatives?") || !hold) return;
+				hold = false;
+				reached();
+				return released.then(() => Response.json({ data: [] }));
+			},
+		});
+		const first = runAdLauncher(env, at, meta.fetcher);
+		await pageHeld;
+		t.mock.timers.setTime(Date.now() + 2 * 60_000);
+		await db.query(
+			"update ad set launch_claimed_until = now() - interval '1 second' where id = $1",
+			[ad],
+		);
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.equal((await adRow(db, ad))?.status, "live");
+		release();
+		await first;
+		assert.equal(posts(meta.sent, `${adAccount}/adcreatives`).length, 1);
+	});
+});
+
+type ReadStory = {
+	object_story_spec: {
+		link_data: {
+			name?: string;
+			call_to_action?: { type: string; value: { link: string } };
+		};
+	};
+};
+
+test("a creative whose headline or call to action changed at Meta fails before ACTIVE", async () => {
+	await withLauncher(async ({ db }, env) => {
+		for (const [n, change] of [
+			[
+				314,
+				(link: ReadStory["object_story_spec"]["link_data"]) => {
+					link.name = "Example other headline";
+				},
+			],
+			[
+				315,
+				(link: ReadStory["object_story_spec"]["link_data"]) => {
+					link.call_to_action = {
+						type: "LEARN_MORE",
+						value: { link: "https://example.test/elsewhere" },
+					};
+				},
+			],
+		] as const) {
+			const ad = await insertAd(db, n, { post: textPost });
+			const meta = fakeGraph(db, {
+				read: (object, value) => {
+					if (object.edge !== "ads") return;
+					const creative = structuredClone(value.creative) as ReadStory;
+					change(creative.object_story_spec.link_data);
+					value.creative = creative;
+				},
+			});
+			await runAdLauncher(env, at, meta.fetcher);
+			assert.equal((await adRow(db, ad))?.reason, "meta_mismatch");
+			assert.deepEqual(activations(meta.sent), []);
+		}
+	});
+});
+
+test("a retried activation reads Meta's copy again, so an edit after verification never goes live", async () => {
+	await withLauncher(async ({ db }, env) => {
+		const relaunch = async (ad: string, meta: ReturnType<typeof fakeGraph>) => {
+			await db.query(
+				"update ad set launch_claimed_until = now() - interval '1 second' where id = $1",
+				[ad],
+			);
+			await runAdLauncher(env, at, meta.fetcher);
+		};
+		const dropActive = (nth: number) => {
+			let seen = 0;
+			return ({ body }: Sent) =>
+				JSON.stringify(body) === '{"status":"ACTIVE"}' && ++seen === nth
+					? ("drop" as const)
+					: undefined;
+		};
+
+		const edited = await insertAd(db, 316, { post: textPost });
+		const meta = fakeGraph(db, { answer: dropActive(1) });
+		await runAdLauncher(env, at, meta.fetcher);
+		const done = await handoffs(db, edited);
+		assert.ok(done.verified && !done.activated);
+		const creative = meta.objects.get(String(done.creative))
+			?.body as ReadStory & Record<string, unknown>;
+		creative.object_story_spec.link_data.name = "Example edited headline";
+		await relaunch(edited, meta);
+		assert.equal((await adRow(db, edited))?.reason, "meta_mismatch");
+		assert.equal(activations(meta.sent).length, 1, "only the dropped ACTIVE");
+
+		const partial = await insertAd(db, 317, { post: textPost });
+		const resumed = fakeGraph(db, { answer: dropActive(2) });
+		await runAdLauncher(env, at, resumed.fetcher);
+		const ad = String((await handoffs(db, partial)).ad);
+		assert.equal(resumed.objects.get(ad)?.status, "ACTIVE");
+		await relaunch(partial, resumed);
+		assert.equal(
+			(await adRow(db, partial))?.status,
+			"live",
+			"children switched on before the interruption still match",
+		);
+	});
+});
+
+test("late readings of a stopped ad that use up the month's ceiling stop the next ad before ACTIVE", async () => {
+	await withLauncher(async ({ db }, env) => {
+		await db.query(
+			"update ad_spend_ceiling set ceiling_cents = 50000 where month = '2027-01-01'",
+		);
+		const stopped = await insertAd(db, 311, { post: textPost });
+		for (const status of ["launching", "live"])
+			await db.query("update ad set status = $2 where id = $1", [
+				stopped,
+				status,
+			]);
+		await db.query(
+			`update ad set status = 'stopped', reason = 'partner_stop', final_at = '2027-01-08T14:00:00Z' where id = $1;`,
+			[stopped],
+		);
+		await db.query(
+			"insert into ad_handoff (ad_id, step, external_id) values ($1, 'activated', '120000000000008001')",
+			[stopped],
+		);
+		const next = await insertAd(db, 312, { post: textPost });
+		await db.query(
+			`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+			values ($1, '2027-01-07', '2027-01-08T14:30:00Z', 25000, 10, 1),
+				($1, '2027-01-08', '2027-01-08T14:30:00Z', 25000, 10, 1)`,
+			[stopped],
+		);
+		const meta = fakeGraph(db);
+		await runAdLauncher(env, at, meta.fetcher);
+		assert.deepEqual(await adRow(db, next), {
+			status: "failed",
+			reason: "monthly_ceiling",
+			final: true,
+			leased: false,
+		});
+		assert.deepEqual(activations(meta.sent), []);
+		const campaign = (await handoffs(db, next)).campaign;
+		assert.equal(campaign && meta.objects.get(campaign)?.status, "ARCHIVED");
 	});
 });
 

@@ -14,6 +14,7 @@ import {
 	type MetaAdsAccess,
 	type MetaReadback,
 	matchesApproval,
+	matchesCreative,
 	metaDailyBudget,
 	metaOutcome,
 	readBack,
@@ -68,6 +69,18 @@ const readbackOk: MetaReadback = {
 	age_max: 65,
 	publisher_platforms: ["instagram", "facebook"],
 	advantage_audience: 0,
+	places: ["city:2400001:25 mile"],
+	interests: ["6003000000001"],
+	creative: {
+		id: creativeId,
+		page_id: pageId,
+		message: "Two new dental suites near Harbor City.",
+		link: trackedLink,
+		image_hash: imageHash,
+		headline: "Dental suites near Harbor City",
+		call_to_action: "LEARN_MORE",
+		call_to_action_link: trackedLink,
+	},
 	statuses: ["PAUSED", "PAUSED", "PAUSED"],
 };
 
@@ -333,6 +346,7 @@ test("matchesApproval accepts the drawn readback and names every mismatch in the
 		...readbackOk,
 		special_ad_categories: ["HOUSING"],
 		age_min: 18,
+		interests: [],
 	};
 	assert.deepEqual(
 		matchesApproval({ approved: housingVersion, read: housingRead }),
@@ -367,6 +381,9 @@ test("matchesApproval accepts the drawn readback and names every mismatch in the
 				age_max: 64,
 				publisher_platforms: ["facebook", "audience_network"],
 				advantage_audience: null,
+				places: ["city:2400001:40 mile", "countries:unknown"],
+				interests: ["6003000000001,6003000000002"],
+				creative: null,
 				statuses: ["ACTIVE", "PAUSED", "PAUSED"],
 			},
 		}),
@@ -381,9 +398,62 @@ test("matchesApproval accepts the drawn readback and names every mismatch in the
 			"age_max",
 			"publisher_platforms",
 			"advantage_audience",
+			"places",
+			"interests",
 			"status",
 		],
 	);
+});
+
+test("matchesApproval keeps interest group boundaries, so either-of and all-of never match", () => {
+	const both = {
+		...version,
+		audience: {
+			...version.audience,
+			interests: [
+				{ id: "6003000000001", name: "Dentistry" },
+				{ id: "6003000000002", name: "Orthodontics" },
+			],
+		},
+	};
+	const read = (interests: string[]) => ({ ...readbackOk, interests });
+	assert.deepEqual(
+		matchesApproval({
+			approved: both,
+			read: read(["6003000000001,6003000000002"]),
+		}),
+		[],
+	);
+	assert.deepEqual(
+		matchesApproval({
+			approved: both,
+			read: read(["6003000000001", "6003000000002"]),
+		}),
+		["interests"],
+	);
+});
+
+test("matchesCreative accepts only the recorded creative with the approved Page, message, link and image", () => {
+	const expected = readbackOk.creative;
+	assert.ok(expected);
+	assert.equal(matchesCreative({ expected, read: expected }), true);
+	assert.equal(matchesCreative({ expected, read: null }), false);
+	for (const changed of [
+		{ id: "120000000000000009" },
+		{ page_id: "900000000000099" },
+		{ message: "Example other message." },
+		{ message: null },
+		{ link: "https://example.test/elsewhere" },
+		{ image_hash: null },
+		{ headline: "Example other headline" },
+		{ call_to_action: "SIGN_UP" },
+		{ call_to_action_link: "https://example.test/elsewhere" },
+	])
+		assert.equal(
+			matchesCreative({ expected, read: { ...expected, ...changed } }),
+			false,
+			JSON.stringify(changed),
+		);
 });
 
 test("metaOutcome classifies every Graph answer as drawn", () => {
@@ -465,7 +535,7 @@ test("findByName searches each edge for the exact name and returns the one objec
 				"filtering",
 				JSON.stringify([{ field: "name", operator: "EQUAL", value: name }]),
 			],
-			["limit", "2"],
+			["limit", "200"],
 		],
 	);
 	assert.equal(
@@ -478,6 +548,65 @@ test("findByName searches each edge for the exact name and returns the one objec
 		assert.equal(init.body, undefined);
 	}
 	assertTokenOnlyInHeader(sent);
+});
+
+test("findByName reads every page before it calls a name absent, and an unread page is never absence", async () => {
+	const name = `dcre-${adId}-creative`;
+	const other = (n: number) => ({
+		id: `12000000000000010${n}`,
+		name: `Example creative ${n}`,
+	});
+	const next = (after: string) => ({
+		next: `${graph}/${adAccount}/adcreatives?after=${after}`,
+		cursors: { after },
+	});
+	const paged = fakeGraph([
+		Response.json({ data: [other(1), other(2)], paging: next("page-2") }),
+		Response.json({ data: [{ id: creativeId, name }] }),
+	]);
+	assert.deepEqual(
+		await findByName(paged.access, { edge: "adcreatives", name }),
+		{ outcome: "ok", value: { kind: "one", id: creativeId } },
+	);
+	assert.equal(
+		new URL(paged.sent[1]?.url ?? "").searchParams.get("after"),
+		"page-2",
+	);
+
+	const broken = fakeGraph([
+		Response.json({ data: [other(1)], paging: next("page-2") }),
+		new TypeError("Example network failure"),
+	]);
+	assert.deepEqual(
+		await findByName(broken.access, { edge: "adcreatives", name }),
+		{ outcome: "retry" },
+	);
+	const uncursored = fakeGraph([
+		Response.json({ data: [other(1)], paging: { next: `${graph}/next` } }),
+	]);
+	assert.deepEqual(
+		await findByName(uncursored.access, { edge: "adcreatives", name }),
+		{ outcome: "retry" },
+	);
+	const endless = fakeGraph(
+		Array.from({ length: 5 }, (_, n) =>
+			Response.json({ data: [other(n)], paging: next(`page-${n + 2}`) }),
+		),
+	);
+	assert.deepEqual(
+		await findByName(endless.access, { edge: "adcreatives", name }),
+		{ outcome: "retry" },
+	);
+	assert.equal(endless.sent.length, 5);
+	const later = fakeGraph([
+		Response.json({ data: [{ id: creativeId, name }], paging: next("p2") }),
+		Response.json({ data: [{ id: "120000000000000009", name }] }),
+	]);
+	assert.deepEqual(
+		await findByName(later.access, { edge: "adcreatives", name }),
+		{ outcome: "ok", value: { kind: "several" } },
+	);
+	assertTokenOnlyInHeader([...paged.sent, ...endless.sent]);
 });
 
 test("each create posts the drawn body to its edge and returns Meta's ID or the image hash", async () => {
@@ -569,7 +698,11 @@ test("readBack reads the drawn fields of the campaign, ad set and ad into the re
 				age_max: 65,
 				geo_locations: {
 					cities: [{ key: "2400001", radius: 25, distance_unit: "mile" }],
+					location_types: ["home", "recent"],
 				},
+				flexible_spec: [
+					{ interests: [{ id: "6003000000001", name: "Dentistry" }] },
+				],
 				publisher_platforms: ["instagram", "facebook"],
 				targeting_automation: { advantage_audience: 0 },
 			},
@@ -578,7 +711,22 @@ test("readBack reads the drawn fields of the campaign, ad set and ad into the re
 			id: metaAdId,
 			name: `dcre-${adId}-ad`,
 			status: "PAUSED",
-			creative: { id: creativeId },
+			creative: {
+				id: creativeId,
+				object_story_spec: {
+					page_id: pageId,
+					link_data: {
+						link: trackedLink,
+						message: "Two new dental suites near Harbor City.",
+						image_hash: imageHash,
+						name: "Dental suites near Harbor City",
+						call_to_action: {
+							type: "LEARN_MORE",
+							value: { link: trackedLink },
+						},
+					},
+				},
+			},
 		}),
 	]);
 	const read = await readBack(access, {
@@ -602,7 +750,7 @@ test("readBack reads the drawn fields of the campaign, ad set and ad into the re
 		[
 			`${graph}/${campaignId}?fields=name%2Cobjective%2Cstatus%2Cspend_cap%2Cspecial_ad_categories`,
 			`${graph}/${adSetId}?fields=name%2Cstatus%2Cdaily_budget%2Cstart_time%2Cend_time%2Ctargeting`,
-			`${graph}/${metaAdId}?fields=name%2Cstatus%2Ccreative%7Bid%7D`,
+			`${graph}/${metaAdId}?fields=name%2Cstatus%2Ccreative%7Bid%2Cobject_story_spec%7D`,
 		],
 	);
 	assertTokenOnlyInHeader(sent);
@@ -628,8 +776,11 @@ test("readBack reads the drawn fields of the campaign, ad set and ad into the re
 		"end_time",
 		"publisher_platforms",
 		"advantage_audience",
+		"places",
+		"interests",
 		"status",
 	]);
+	assert.equal(loose.value.creative, null);
 
 	const refused = fakeGraph([
 		Response.json({

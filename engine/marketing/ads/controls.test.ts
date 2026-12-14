@@ -194,7 +194,7 @@ async function insertAd(
 			[ad, campaignOf(n)],
 		);
 	}
-	if (todayCents)
+	if (status === "live" || status === "paused")
 		await db.query(
 			`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
 			values ($1, '2027-01-20', '2027-01-20T14:45:00Z', $2, 10, 1)`,
@@ -585,6 +585,200 @@ test("resume changes the ad only after Meta confirms and undoes an unclear answe
 			[campaignOf(312), { status: "PAUSED" }],
 		]);
 		assert.equal((await controls(db, silent))[1]?.outcome, "applied");
+	});
+});
+
+test("resume waits for a fresh spend reading, so unread spend never counts as $0", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-20T15:00:00Z"),
+	});
+	await withControls(async (db, env) => {
+		const meta = fakeMeta(t);
+		const stale = await insertAd(db, 314, "paused");
+		await db.query(
+			"update ad_spend_reading set read_at = '2027-01-20T13:59:00Z' where ad_id = $1",
+			[stale],
+		);
+		const unread = await insertAd(db, 315, "paused");
+		await db.query("delete from ad_spend_reading where ad_id = $1", [unread]);
+		for (const [n, ad] of [
+			[16, stale],
+			[17, unread],
+		] as const) {
+			await answer(
+				await call(
+					`/${ad}/control`,
+					{ idempotency_key: key(n), action: "resume" },
+					env,
+				),
+				422,
+				{ error: "ad_rules", codes: ["spend_unavailable"] },
+			);
+			assert.deepEqual(await controls(db, ad), []);
+			assert.equal((await adRow(db, ad))?.status, "paused");
+		}
+		assert.deepEqual(meta.sent, []);
+	});
+});
+
+test("resume needs a reading of today, so a fresh fetch of yesterday alone is refused and a measured $0 today is not", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-20T15:00:00Z"),
+	});
+	await withControls(async (db, env) => {
+		const meta = fakeMeta(t);
+		const yesterday = await insertAd(db, 316, "paused");
+		await db.query(
+			"update ad_spend_reading set day = '2027-01-19', spend_cents = 900 where ad_id = $1",
+			[yesterday],
+		);
+		await answer(
+			await call(
+				`/${yesterday}/control`,
+				{ idempotency_key: key(18), action: "resume" },
+				env,
+			),
+			422,
+			{ error: "ad_rules", codes: ["spend_unavailable"] },
+		);
+		assert.deepEqual(meta.sent, []);
+		const measuredZero = await insertAd(db, 317, "paused");
+		await answer(
+			await call(
+				`/${measuredZero}/control`,
+				{ idempotency_key: key(19), action: "resume" },
+				env,
+			),
+			200,
+			{ ad_id: measuredZero, status: "live" },
+		);
+		assert.deepEqual(calls(meta.sent), [
+			[campaignOf(317), { status: "ACTIVE" }],
+		]);
+	});
+});
+
+test("a pending resume replayed after its reading went stale is refused before Meta hears ACTIVE again", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-20T15:00:00Z"),
+	});
+	await withControls(async (db, env) => {
+		const ad = await insertAd(db, 322, "paused");
+		await db.query(
+			"update ad_spend_reading set read_at = '2027-01-20T14:00:01Z' where ad_id = $1",
+			[ad],
+		);
+		let atMeta!: () => void;
+		const firstAtMeta = new Promise<void>((resolve) => {
+			atMeta = resolve;
+		});
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const sent: unknown[] = [];
+		t.mock.method(
+			globalThis,
+			"fetch",
+			async (_input: unknown, init?: RequestInit) => {
+				sent.push(JSON.parse(String(init?.body)));
+				if (sent.length === 1) {
+					atMeta();
+					await released;
+				}
+				return Response.json({ success: true });
+			},
+		);
+		const body = { idempotency_key: key(322), action: "resume" };
+		const first = call(`/${ad}/control`, body, env);
+		await firstAtMeta;
+		t.mock.timers.setTime(Date.parse("2027-01-20T15:00:02Z"));
+		await answer(await call(`/${ad}/control`, body, env), 422, {
+			error: "ad_rules",
+			codes: ["spend_unavailable"],
+		});
+		assert.deepEqual(sent, [{ status: "ACTIVE" }]);
+		release();
+		await answer(await first, 502, { error: "meta_unconfirmed" });
+		assert.equal((await adRow(db, ad))?.status, "paused");
+		assert.deepEqual(sent, [{ status: "ACTIVE" }, { status: "PAUSED" }]);
+		assert.deepEqual(await controls(db, ad), [
+			{
+				action: "resume",
+				by: "partner_a",
+				guard_reason: null,
+				outcome: "refused",
+			},
+		]);
+		await answer(await call(`/${ad}/control`, body, env), 502, {
+			error: "meta_unconfirmed",
+		});
+		assert.equal(sent.length, 2, "a settled replay sends nothing");
+	});
+});
+
+test("resume refuses while a stopped ad's unread spend still holds the month's ceiling", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-20T15:00:00Z"),
+	});
+	await withControls(async (db, env) => {
+		const meta = fakeMeta(t);
+		await db.query(
+			"update ad_spend_ceiling set ceiling_cents = 30000 where month = '2027-01-01'",
+		);
+		const stopped = await insertAd(db, 323, "live");
+		await db.query("delete from ad_spend_reading where ad_id = $1", [stopped]);
+		await db.query(
+			"update ad set status = 'stopped', reason = 'partner_stop', final_at = '2027-01-20T14:50:00Z' where id = $1",
+			[stopped],
+		);
+		const paused = await insertAd(db, 324, "paused");
+		const resume = { idempotency_key: key(24), action: "resume" };
+		await answer(await call(`/${paused}/control`, resume, env), 422, {
+			error: "ad_rules",
+			codes: ["over_monthly_ceiling"],
+		});
+		assert.deepEqual(meta.sent, []);
+		const read = (at: string) =>
+			db.query(
+				`insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+				values ($1, '2027-01-20', $2, 1000, 10, 1)`,
+				[stopped, at],
+			);
+		const resumeAgain = (n: number) =>
+			call(
+				`/${paused}/control`,
+				{ idempotency_key: key(n), action: "resume" },
+				env,
+			);
+		await db.query(
+			"insert into ad_control (ad_id, action, requested_by_user_id, requested_at) values ($1, 'stop', $2, '2027-01-20T14:50:00Z')",
+			[stopped, partner],
+		);
+		await read("2027-01-20T14:55:00Z");
+		await answer(await resumeAgain(25), 422, {
+			error: "ad_rules",
+			codes: ["over_monthly_ceiling"],
+		});
+		await db.query(
+			"update ad_control set outcome = 'applied', settled_at = '2027-01-20T14:57:00Z' where ad_id = $1",
+			[stopped],
+		);
+		await answer(await resumeAgain(26), 422, {
+			error: "ad_rules",
+			codes: ["over_monthly_ceiling"],
+		});
+		assert.deepEqual(
+			meta.sent,
+			[],
+			"the cap stays committed until a reading after Meta confirmed the stop",
+		);
+		await read("2027-01-20T14:58:00Z");
+		await answer(await resumeAgain(27), 200, { ad_id: paused, status: "live" });
 	});
 });
 

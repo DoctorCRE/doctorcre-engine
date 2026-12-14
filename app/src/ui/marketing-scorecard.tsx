@@ -4,9 +4,9 @@ import type { ChannelRanking, MarketingBrain, MarketingQueue, Read, Week } from 
 import {
   adBadge,
   capMeter,
-  dollars,
   type PaidScorecard,
   platformLabels,
+  spendText,
   stageEstimateNote,
   stageReadingFacts,
 } from "./marketing-ads-model.ts";
@@ -22,7 +22,8 @@ const platformCounts = (counts: Record<string, number>) =>
     .join(" · ");
 
 const count = new Intl.NumberFormat("en-US");
-const costPerLead = (cents: number | null) => (cents === null ? "No leads yet" : dollars(cents));
+const costPerLead = (cents: number | null, partial: boolean) =>
+  cents === null ? "No leads yet" : spendText(cents, partial);
 const plural = (n: number, one: string, many: string) => `${count.format(n)} ${n === 1 ? one : many}`;
 const basisWords = { native: "high-intent actions per view", engagement: "engagement per view" } as const;
 
@@ -166,8 +167,14 @@ function HeardAbout({ read }: { read: Read<PaidScorecard> }) {
   );
 }
 
-function StageReadings({ results }: { results: Parameters<typeof stageReadingFacts>[0] }) {
-  return stageReadingFacts(results).map(({ label, value }) => (
+function StageReadings({
+  results,
+  partial = false,
+}: {
+  results: Parameters<typeof stageReadingFacts>[0];
+  partial?: boolean;
+}) {
+  return stageReadingFacts(results, partial).map(({ label, value }) => (
     <Fragment key={label}>
       <dt>{label}</dt>
       <dd>{value}</dd>
@@ -175,7 +182,9 @@ function StageReadings({ results }: { results: Parameters<typeof stageReadingFac
   ));
 }
 
+/** Spend missing readings makes every cost a lower bound. */
 function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
+  const partial = !results.spend_complete;
   return (
     <>
       <dt>Impressions</dt>
@@ -187,8 +196,8 @@ function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
       <dt>Leads</dt>
       <dd>{count.format(results.leads)}</dd>
       <dt>Cost per lead</dt>
-      <dd>{costPerLead(results.cost_per_lead_cents)}</dd>
-      <StageReadings results={results} />
+      <dd>{costPerLead(results.cost_per_lead_cents, partial)}</dd>
+      <StageReadings results={results} partial={partial} />
     </>
   );
 }
@@ -242,10 +251,11 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
     !organic.qualified_conversations
   )
     return null;
+  const partial = !paid.spend_complete;
   const spend =
     ceiling_cents === null
-      ? `${dollars(paid.spend_cents)} · No ceiling set`
-      : capMeter({ spent_cents: paid.spend_cents, cap_cents: ceiling_cents }).label;
+      ? `${spendText(paid.spend_cents, partial)} · No ceiling set`
+      : capMeter({ spent_cents: paid.spend_cents, cap_cents: ceiling_cents, partial }).label;
   return (
     <section className="marketing-scroll marketing-score-paid" aria-label="Paid ads this month">
       <h2>Paid ads this month</h2>
@@ -290,7 +300,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
               </span>
               <dl className="v2-pane-facts marketing-facts">
                 <dt>Spend</dt>
-                <dd>{dollars(ad.spend_cents)}</dd>
+                <dd>{spendText(ad.spend_cents, !ad.spend_complete)}</dd>
                 <PaidNumbers results={ad} />
               </dl>
             </li>

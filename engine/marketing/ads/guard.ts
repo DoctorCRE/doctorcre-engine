@@ -1,7 +1,12 @@
 import { sql, type Transaction } from "kysely";
+import {
+	type SpendMeasure,
+	spendMeasure,
+} from "../../../shared/marketing-ads.ts";
 import { failureKind } from "../../failure.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
+import { coveredDay, deliveryEnd, monthCommitment } from "./commitment.ts";
 import { metaAccess, type PaidAdsBindings, runAdLauncher } from "./launcher.ts";
 import {
 	type MetaAdsAccess,
@@ -39,7 +44,20 @@ export type SpendFigures = {
 	spend_today_cents: number;
 	month_spend_cents: number;
 	month_ceiling_cents: number | null;
+	/** Every approved total cap and stopped ad's spend the month can still be charged. */
+	month_commitment_cents: number;
+	measure: SpendMeasure;
 };
+
+/** Sending ACTIVE needs room under the month's ceiling for every ad that can still spend. */
+export const overCeiling = ({
+	month_spend_cents,
+	month_ceiling_cents,
+	month_commitment_cents,
+}: SpendFigures) =>
+	month_ceiling_cents === null ||
+	month_spend_cents >= month_ceiling_cents ||
+	month_commitment_cents > month_ceiling_cents;
 
 export function guardAction({
 	status,
@@ -84,7 +102,17 @@ export async function spendFigures(
 	ids: readonly string[],
 ): Promise<FigureRow[]> {
 	const { rows } = await sql<
-		Record<keyof SpendFigures | "id" | "control_id", string | null> & {
+		Record<
+			| Exclude<keyof SpendFigures, "measure">
+			| "id"
+			| "control_id"
+			| "activated_at"
+			| "final_at"
+			| "ended_at"
+			| "read_at"
+			| "day_read_at",
+			string | null
+		> & {
 			pending_control: Control | null;
 		}
 	>`
@@ -99,23 +127,34 @@ export async function spendFigures(
 				where r.day >= m.first_day and r.day < m.next_month
 				order by r.ad_id, r.day, r.read_at desc
 			) latest
+		), committed as (
+			select ${monthCommitment(sql.ref("month.first_day"))} as cents from month
 		)
 		select a.id, a.status, to_jsonb(v.ends_at)#>>'{}' as ends_at,
 			v.lifetime_cap_cents::text, v.daily_cap_cents::text,
 			spend.total_cents::text as spend_total_cents, spend.today_cents::text as spend_today_cents,
 			ms.cents::text as month_spend_cents, ceiling.ceiling_cents::text as month_ceiling_cents,
-			ctrl.id as control_id, ctrl.action as pending_control
+			committed.cents::text as month_commitment_cents,
+			ctrl.id as control_id, ctrl.action as pending_control,
+			to_jsonb(activated.recorded_at)#>>'{}' as activated_at, to_jsonb(a.final_at)#>>'{}' as final_at,
+			to_jsonb(ended.at)#>>'{}' as ended_at, to_jsonb(spend.read_at)#>>'{}' as read_at,
+			to_jsonb(spend.day_read_at)#>>'{}' as day_read_at
 		from ad a
 		join ad_approval ap on ap.ad_id = a.id
 		join ad_version v on (v.ad_id, v.version) = (ap.ad_id, ap.version)
 		cross join month m
 		cross join month_spend ms
+		cross join committed
 		left join ad_spend_ceiling ceiling on ceiling.month = m.first_day
 		left join ad_control ctrl on ctrl.ad_id = a.id and ctrl.outcome = 'pending'
+		left join ad_handoff activated on activated.ad_id = a.id and activated.step = 'activated'
+		cross join lateral (select ${deliveryEnd("a", "v")} as at) ended
 		cross join lateral (
 			select coalesce(sum(r.spend_cents), 0) as total_cents,
-				coalesce(sum(r.spend_cents) filter (where r.day = m.day), 0) as today_cents
-			from (select distinct on (day) day, spend_cents from ad_spend_reading
+				coalesce(sum(r.spend_cents) filter (where r.day = m.day), 0) as today_cents,
+				max(r.read_at) as read_at,
+				max(r.read_at) filter (where r.day = ${coveredDay(sql.ref("ended.at"), sql.ref("m.day"))}) as day_read_at
+			from (select distinct on (day) day, spend_cents, read_at from ad_spend_reading
 				where ad_id = a.id order by day, read_at desc) r
 		) spend
 		where a.id = any(${ids}::uuid[])
@@ -133,8 +172,10 @@ export async function spendFigures(
 		month_spend_cents: Number(row.month_spend_cents),
 		month_ceiling_cents:
 			row.month_ceiling_cents === null ? null : Number(row.month_ceiling_cents),
+		month_commitment_cents: Number(row.month_commitment_cents),
 		control_id: row.control_id,
 		pending_control: row.pending_control,
+		measure: spendMeasure({ ...row, now: at }),
 	}));
 }
 

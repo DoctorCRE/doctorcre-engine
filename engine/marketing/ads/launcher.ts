@@ -3,6 +3,7 @@ import { failureKind } from "../../failure.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
 import type { WriterEnv } from "../../save.ts";
+import { overCeiling, spendFigures } from "./guard.ts";
 import {
 	type ApprovedVersion,
 	adBody,
@@ -14,6 +15,7 @@ import {
 	type MetaAdsAccess,
 	type MetaOutcome,
 	matchesApproval,
+	matchesCreative,
 	readBack,
 	readInstagramAccount,
 	type SpecialAdCategory,
@@ -55,7 +57,7 @@ export type LaunchAction =
 	| "live";
 
 const unconfirmedAfterMs = 60 * 60_000;
-// A step makes at most three Graph calls of 20 seconds each.
+// A step starts only while a minute of the lease remains, and no Graph call starts that could outlive it.
 const stepBudgetMs = 60_000;
 const pageSize = 20;
 
@@ -200,8 +202,8 @@ function unfinished({
 
 async function findOrCreate(
 	access: MetaAdsAccess,
-	step: "campaign" | "ad_set" | "ad",
-	edge: "campaigns" | "adsets" | "ads",
+	step: "campaign" | "ad_set" | "creative" | "ad",
+	edge: "campaigns" | "adsets" | "adcreatives" | "ads",
 	body: { name: string },
 ): Promise<StepResult> {
 	// A crash after Meta answered leaves the object behind, so look for it by its exact name first.
@@ -259,9 +261,12 @@ async function createAdCreative(
 		? await readInstagramAccount(access, { page_id })
 		: ({ outcome: "ok", value: null } as const);
 	if (instagram.outcome !== "ok") return unfinished(instagram);
-	const created = await createObject(access, {
-		edge: "adcreatives",
-		body: creativeBody({
+	// The creative is a Page post, so a timed-out create must not publish a second one.
+	return findOrCreate(
+		access,
+		"creative",
+		"adcreatives",
+		creativeBody({
 			ad_id: ad.id,
 			page_id,
 			instagram_user_id: instagram.value,
@@ -271,32 +276,78 @@ async function createAdCreative(
 			link: trackedLink(env, ad.code),
 			image_hash: ad.done.image ?? null,
 		}),
-	});
-	return created.outcome === "ok"
-		? { kind: "done", step: "creative", external_id: created.value }
-		: unfinished(created);
+	);
 }
 
-async function verifyAd(
+// A creative found by name may be another one with that name, and Meta's copy can change
+// before an interrupted activation is retried, so both steps read everything back.
+async function mismatch(
 	ad: LaunchAd,
+	env: PaidAdsBindings,
 	access: MetaAdsAccess,
-): Promise<StepResult> {
-	const campaign_id = handoff(ad, "campaign");
+	{ activating }: { activating: boolean },
+): Promise<StepResult | null> {
 	const read = await readBack(access, {
-		campaign_id,
+		campaign_id: handoff(ad, "campaign"),
 		ad_set_id: handoff(ad, "ad_set"),
 		ad_id: handoff(ad, "ad"),
 	});
 	if (read.outcome !== "ok") return unfinished(read);
-	return matchesApproval({ approved: ad.version, read: read.value }).length
+	const { page_id } = ad;
+	if (!page_id) throw new Error("Facebook Page ID unavailable");
+	const link = trackedLink(env, ad.code);
+	const expected = {
+		id: handoff(ad, "creative"),
+		page_id,
+		message: ad.message,
+		link,
+		image_hash: ad.done.image ?? null,
+		headline: ad.version.headline,
+		call_to_action: ad.version.call_to_action,
+		call_to_action_link: link,
+	};
+	// A retried activation may find some children already switched on.
+	const fields = matchesApproval({
+		approved: ad.version,
+		read: read.value,
+	}).filter((field) => !activating || field !== "status");
+	return fields.length ||
+		!matchesCreative({ expected, read: read.value.creative })
 		? { kind: "fail", reason: "meta_mismatch" }
-		: { kind: "done", step: "verified", external_id: campaign_id };
+		: null;
 }
 
-async function activateAd(
+async function verifyAd(
 	ad: LaunchAd,
+	env: PaidAdsBindings,
 	access: MetaAdsAccess,
 ): Promise<StepResult> {
+	return (
+		(await mismatch(ad, env, access, { activating: false })) ?? {
+			kind: "done",
+			step: "verified",
+			external_id: handoff(ad, "campaign"),
+		}
+	);
+}
+
+// Approval left room under the ceiling, but a stopped ad's late readings can use it up before launch.
+async function activateAd(
+	connection: string,
+	ad: LaunchAd,
+	{
+		env,
+		access,
+		at,
+	}: { env: PaidAdsBindings; access: MetaAdsAccess; at: Date },
+): Promise<StepResult> {
+	const [figures] = await nextTransaction(connection, "job", (tx) =>
+		spendFigures(tx, at, [ad.id]),
+	);
+	if (!figures || overCeiling(figures))
+		return { kind: "fail", reason: "monthly_ceiling" };
+	const changed = await mismatch(ad, env, access, { activating: true });
+	if (changed) return changed;
 	const campaign_id = handoff(ad, "campaign");
 	// The campaign goes last, so nothing delivers until every child is active.
 	for (const object_id of [
@@ -313,8 +364,17 @@ async function activateAd(
 async function runStep(
 	action: StepAction,
 	ad: LaunchAd,
-	env: PaidAdsBindings,
-	access: MetaAdsAccess,
+	{
+		connection,
+		env,
+		access,
+		at,
+	}: {
+		connection: string;
+		env: PaidAdsBindings;
+		access: MetaAdsAccess;
+		at: Date;
+	},
 ): Promise<StepResult> {
 	switch (action) {
 		case "create:campaign":
@@ -355,9 +415,9 @@ async function runStep(
 				}),
 			);
 		case "verify":
-			return verifyAd(ad, access);
+			return verifyAd(ad, env, access);
 		case "activate":
-			return activateAd(ad, access);
+			return activateAd(connection, ad, { env, access, at });
 	}
 }
 
@@ -474,7 +534,7 @@ async function advanceLaunch(
 		return false;
 	}
 	if (Date.now() > deadline) return false;
-	const result = await runStep(action, ad, env, access);
+	const result = await runStep(action, ad, { connection, env, access, at });
 	if (result.kind === "retry") return false;
 	if (result.kind === "fail") {
 		await finish(connection, access, ad, {
@@ -500,11 +560,13 @@ async function launchAd(
 	if (!candidate || decide(candidate, at) === "skip") return;
 	const lease = await claim(connection, id, at);
 	if (!lease) return;
-	const deadline = Date.now() + lease.lease_ms - stepBudgetMs;
+	const until = Date.now() + lease.lease_ms;
+	const deadline = until - stepBudgetMs;
+	const leased = { ...access, until };
 	for (;;) {
 		const ad = await readAd(connection, id);
 		if (!ad) return;
-		const more = await advanceLaunch(connection, env, access, ad, at, deadline);
+		const more = await advanceLaunch(connection, env, leased, ad, at, deadline);
 		if (!more) return;
 	}
 }
