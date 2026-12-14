@@ -364,7 +364,12 @@ test(
   options,
   async ({ app, browser }) => {
     const phone = await isPhone(browser);
-    const sizes = phone ? [{ width: 390, height: 844 }] : [computerSizes[0], computerSizes[1]];
+    const sizes = phone
+      ? [{ width: 390, height: 844 }]
+      : [
+          { width: 1440, height: 900 },
+          { width: 1280, height: 640 },
+        ];
     for (const viewport of sizes) {
       if (!viewport) continue;
       await stubSettings(app, browser);
@@ -410,9 +415,9 @@ test(
         };
       });
       const deltaY = Math.abs(after.top - before);
-      const report = `${viewport.width}x${viewport.height}: deltaY=${deltaY.toFixed(1)} cls=${after.cls.toFixed(4)}`;
-      expect(deltaY, report).toBeLessThanOrEqual(20);
-      expect(after.cls, report).toBeLessThan(0.005);
+      const report = `${viewport.width}x${viewport.height}: deltaY=${deltaY.toFixed(1)} cls=${after.cls.toFixed(6)}`;
+      expect(deltaY, report).toBeLessThanOrEqual(2);
+      expect(after.cls, report).toBe(0);
     }
   },
 );

@@ -108,7 +108,7 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 .settings .btn:not(.btn-primary, .btn-danger) { border-color: var(--ring); }
 .settings .state-block { margin-block-start: var(--space-3); }
 #prefState[data-state="loading"] { box-sizing: border-box; min-block-size: 142px; }
-html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 200px; }
+html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 209px; }
 
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); min-block-size: 44px; padding: var(--space-2) 0; }
 .setting-row + .setting-row { border-block-start: 1px solid var(--line-1); }
@@ -252,7 +252,7 @@ label.setting-row { cursor: pointer; }
   .settings h2 { margin-block-end: var(--space-1); }
   .setting-row { min-block-size: 36px; padding-block: var(--space-1); }
   #prefForm .pref-act { padding-block-start: var(--space-2); }
-  html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 168px; }
+  html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 177px; }
 }
 /* On a phone the title keeps its 52px line beside the pinned search and account buttons, and the links take a full line
    under it at the touch size of the other screens' tabs; they slide a whole link at a time. */
