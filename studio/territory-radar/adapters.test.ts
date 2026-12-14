@@ -522,6 +522,12 @@ test("Agenda hygiene drops code clauses and empty headings and keeps venues and 
 		"6. Sec. 54-12 Retail parking standards",
 		"7. Bayside Bowling & Lanes concept review",
 		"8. Harbor Taproom brewery site plan",
+		"449.2.2. Hospital occupancy separation",
+		"453.22.6.3. Hospital emergency power requirements",
+		"4.1. 449.2.2 Hospital occupancy separation",
+		"6.2) Sec. 54-12 Retail parking standards",
+		"4.1. Harbor Medical Plaza 4-story clinic site plan",
+		"6.2) Bayside Retail Outparcel site plan",
 	].join("\n");
 	const lines = agendaSignals({ parent, text });
 	assert.deepEqual(
@@ -533,6 +539,8 @@ test("Agenda hygiene drops code clauses and empty headings and keeps venues and 
 			],
 			["7. Bayside Bowling & Lanes concept review", ""],
 			["8. Harbor Taproom brewery site plan", ""],
+			["4.1. Harbor Medical Plaza 4-story clinic site plan", ""],
+			["6.2) Bayside Retail Outparcel site plan", ""],
 		],
 	);
 	for (const [title, summary, noise] of [
@@ -547,7 +555,11 @@ test("Agenda hygiene drops code clauses and empty headings and keeps venues and 
 		["6. Sec. 54-12 Retail parking standards", undefined, true],
 		["4.1. 449.2.2 Hospital occupancy separation", undefined, true],
 		["6.2) Sec. 54-12 Retail parking standards", undefined, true],
-		["4.1.2. Harbor Medical Plaza clinic site plan", undefined, false],
+		["449.2.2. Hospital occupancy separation", undefined, true],
+		["453.22.6.3. Hospital emergency power requirements", undefined, true],
+		["453.22. Hospital emergency power requirements", undefined, true],
+		["4.1.2. Harbor Medical Plaza clinic site plan", undefined, true],
+		["6.2) Bayside Retail Outparcel site plan", undefined, false],
 		["4.1. Harbor Medical Plaza 4-story clinic site plan", undefined, false],
 		["B) § 12-3 Clinic zoning text", undefined, true],
 		["Harbor Regional Hospital expansion", undefined, false],

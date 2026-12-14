@@ -285,7 +285,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	assert.deepEqual(sentValidators.get(source.id), { etag: '"after"' });
 });
 
-test("the weekly collector drops nested-numbered code clauses linked from an index page", async () => {
+test("the weekly collector drops building-code clauses linked from an index page", async () => {
 	const { runWeekly } = await import("./runtime.ts");
 	const index = {
 		...source,
@@ -297,6 +297,8 @@ test("the weekly collector drops nested-numbered code clauses linked from an ind
 	} satisfies RadarSource;
 	const project = "4.1. Harbor Medical Plaza 4-story clinic site plan";
 	const page = [
+		"449.2.2. Hospital occupancy separation",
+		"453.22.6.3. Hospital emergency power requirements",
 		"4.1. 449.2.2 Hospital occupancy separation",
 		"6.2) Sec. 54-12 Retail parking standards",
 		project,
