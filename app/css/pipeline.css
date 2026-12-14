@@ -336,20 +336,35 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
 .deal-list-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .deal-list-fact { color: var(--fg-2); font-size: var(--font-size-small); }
 .deal-list-phase { min-width: 0; }
-.deal-list-phase > h3 { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); margin: 0; background-color: var(--bg-sheet); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.deal-list-phase + .deal-list-phase { margin-block-start: 2px; }
+.deal-list-phase > h3 {
+  position: sticky; inset-block-start: 0; z-index: var(--z-sticky); margin: 0;
+  border-radius: var(--radius-2);
+  background-color: color-mix(in srgb, var(--bg-app) 44%, var(--bg-sheet));
+  box-shadow: inset 0 1px 0 var(--line-1), inset 0 -1px 0 var(--line-1);
+  font-size: var(--font-size-small); line-height: var(--line-height-small);
+}
 .deal-list .deal-list-phase > h3 button {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px;
-  padding: 0 var(--space-3); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-2); font: inherit; font-weight: var(--font-weight-medium); text-align: left; cursor: pointer;
+  padding: 0 var(--space-3); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-strong); text-align: left; cursor: pointer;
+  transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out);
 }
 @media (pointer: coarse) { .deal-list .deal-list-phase > h3 button { min-height: var(--touch); } }
 .deal-list .deal-list-phase > h3 button:hover { background-color: var(--hover); color: var(--fg-1); }
 .deal-list .deal-list-phase > h3 button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-list-phase > h3 button::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--phase); }
 .deal-list-phase > h3 button:not(:has(> .disclosure-chevron))::after {
-  content: ""; flex: none; width: 6px; height: 6px; margin-inline-start: auto;
-  border: solid var(--fg-2); border-width: 0 1px 1px 0; transform: rotate(-45deg);
+  content: ""; flex: none; width: 6px; height: 6px; margin-inline-start: 2px;
+  border: solid var(--fg-3); border-width: 0 1.25px 1.25px 0; transform: rotate(-45deg);
+  transition: transform var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-.deal-list-phase > h3 button[aria-expanded="true"]::after { transform: rotate(45deg); }
+.deal-list-phase > h3 button:is(:hover, :focus-visible):not(:has(> .disclosure-chevron))::after { border-color: var(--fg-1); }
+.deal-list-phase > h3 button[aria-expanded="true"]::after { transform: rotate(45deg); margin-block-start: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .deal-list .deal-list-phase > h3 button,
+  .deal-list-phase > h3 button:not(:has(> .disclosure-chevron))::after,
+  .deal-list .deal-row { transition: none; }
+}
 .deal-list-phase small { color: var(--fg-3); font-size: inherit; font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 
 .deal-list .deal-row {
@@ -357,10 +372,12 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
   grid-template-areas: "name meta" "step step";
   align-items: center; gap: 0 var(--space-2); min-block-size: 36px; padding: 0 var(--space-3);
   border: 0; border-radius: var(--radius-2); background: none; box-shadow: none;
+  transition: background-color var(--duration-hover) var(--ease-out);
 }
 .deal-list .deal-row + .deal-row { box-shadow: inset 0 1px 0 var(--line-1); }
 .deal-list .deal-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-list .deal-row .card-open { font-weight: var(--font-weight-medium); }
+.deal-list .deal-row .card-open:hover { text-decoration: none; }
 .deal-list .deal-row .work-card-title { grid-area: name; min-width: 0; }
 .deal-list .deal-row .card-open, .deal-list-next-step {
   min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -373,18 +390,21 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
 }
 .deal-list .deal-row .work-card-meta .owner { margin-inline-start: 0; }
 .deal-list .deal-row .deal-row-next {
-  grid-area: step; display: flex; min-width: 0; align-items: center; gap: var(--space-2);
+  grid-area: step; display: flex; min-width: 0; align-items: center; gap: var(--space-3);
   color: var(--fg-2); font-size: var(--font-size-small);
 }
 .deal-list-next-step { flex: 1; }
 .deal-attention-reason { margin: 0; color: var(--warn-ink); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .deal-row-next > :not(p) { flex: none; white-space: nowrap; }
+.deal-row-due { font-variant-numeric: tabular-nums; font-weight: var(--font-weight-medium); }
 .deal-row-next [data-tone="today"] { color: var(--warn-ink); }
 .deal-row-next [data-tone="late"] { color: var(--danger-ink); }
 .deal-row-due .attention-flag { margin-inline-start: var(--space-1); padding-inline: 0; }
 .deal-attention-label {
   display: inline-flex; align-items: center; min-block-size: 20px; padding-inline: 6px; border-radius: var(--radius-1);
-  background-color: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn-ink);
+  background-color: color-mix(in srgb, var(--warn) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 26%, transparent);
+  color: var(--warn-ink);
   font-weight: var(--font-weight-medium); white-space: nowrap;
 }
 .deal-list .work-card-actions {
@@ -402,18 +422,47 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
 .deal-list .deal-vendor-record {
   display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); text-underline-offset: 3px;
 }
+@media (max-width: 1023px) {
+  .deal-list .deal-list-phase > h3 button:not(:has(> .disclosure-chevron))::after {
+    margin-inline-start: auto; margin-inline-end: 3px;
+  }
+  .deal-list #prospectsLane.deal-list-phase > h3 button { padding: 0 var(--space-3); }
+  .deal-list .deal-row:not(.closed-card) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: none;
+    column-gap: var(--space-2);
+  }
+  .deal-list .deal-row:not(.closed-card) .work-card-title {
+    grid-column: 1 / -1; grid-row: 1; padding-inline-end: 28px;
+  }
+  .deal-list .deal-row:not(.closed-card) .work-card-meta { display: contents; }
+  .deal-list .deal-row:not(.closed-card) .work-card-meta > .owner {
+    grid-column: 2; grid-row: 1; justify-self: end; z-index: 1; pointer-events: none;
+  }
+  .deal-list .deal-row:not(.closed-card) .work-card-meta > .deal-attention-label {
+    grid-column: 2; grid-row: 2; justify-self: end; min-block-size: 18px; line-height: 1.2;
+  }
+  .deal-list .deal-row:not(.closed-card) .deal-row-next { grid-column: 1; grid-row: 2; gap: var(--space-2); }
+  .deal-list .deal-row:not(.closed-card):not(:has(.deal-attention-label)) .deal-row-next { grid-column: 1 / -1; }
+  .deal-list .deal-row:not(.closed-card) .deal-list-facts,
+  .deal-list .deal-row:not(.closed-card) .work-card-actions { grid-row: auto; }
+}
 @media (pointer: fine) and (width < 1024px) {
   .deal-list .attention-flag { min-height: calc(var(--touch) - 2px); }
 }
 @media (min-width: 1024px) {
   .kanban:has(.deal-list) {
-    --deal-list-columns: minmax(0, 1fr) minmax(0, 1.6fr) 8rem;
+    --deal-list-columns: minmax(0, 1fr) minmax(0, 1.55fr) 9.5rem;
   }
   .deal-list-head, .deal-list .deal-row, .deal-list #prospectsLane .work-card--row:not(.deal-row) {
     display: grid; grid-template-columns: var(--deal-list-columns);
-    column-gap: var(--space-2);
+    column-gap: var(--space-4);
   }
-  .deal-list-head { min-block-size: 32px; align-items: center; padding-inline: var(--space-3); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .deal-list-head {
+    min-block-size: 28px; align-items: center; padding-inline: var(--space-3);
+    border-bottom: 1px solid var(--line-1); margin-block-end: 4px;
+    color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: var(--line-height-small);
+  }
   .deal-list .deal-row { grid-template-areas: "name step meta"; }
   .deal-list[data-facts="1"] { --list-fact-count: 1; }
   .deal-list[data-facts="2"] { --list-fact-count: 2; }
