@@ -281,14 +281,9 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       await pane.getByRole("button", { name: "Close signal" }).click();
       await expect(pane).toHaveCount(0);
 
-      if (width < 1024) {
-        await page.getByRole("tab", { name: "All Signals" }).click();
-        await expect(page.locator(".radar-rows > li")).toHaveCount(40);
-        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-        await page.getByRole("tab", { name: "Weekly Edition" }).click();
-        await expect(masthead).toBeVisible();
-        assert.equal(await unclipped(), true, "returning from a scrolled archive starts at the masthead");
-      }
+      await page.getByRole("button", { name: "View all in All Signals" }).click();
+      await expect(page.locator(".radar-rows > li")).toHaveCount(40);
+      assert.equal(await page.evaluate(() => scrollY), 0, "All Signals opens at its filters, not the dispatch's offset");
     });
   }
 });

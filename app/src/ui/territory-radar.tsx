@@ -376,10 +376,6 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     void session.loadFeed(new URLSearchParams(query));
   }, [session, query]);
   useFilterRecovery(params, state.feed.refused, navigate, setMessage);
-  // A phone scrolls the page, so a view would otherwise open at the other view's offset, under the sticky header.
-  useEffect(() => {
-    document.documentElement.scrollTop = 0;
-  }, [view]);
   const close = useCallback(() => {
     const next = new URLSearchParams(latestParams.current);
     next.delete("item");
@@ -406,6 +402,8 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     else address.delete("view");
     setMessage("");
     navigate(corridor ? withFilters(address, { ...DEFAULT_RADAR_FILTERS, corridor }) : address, "push");
+    // A phone scrolls the page itself, so the next view would otherwise open at this one's offset.
+    document.documentElement.scrollTop = 0;
   };
   const setFilters = (next: RadarFilters) => {
     setMessage("");
