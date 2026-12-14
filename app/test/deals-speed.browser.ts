@@ -395,6 +395,44 @@ test("a board read opened before a Plan date save is not kept when it lands afte
   await card(deals.page, joeDeal).waitFor();
 });
 
+test("a board read opened during a Plan date save is not kept when it lands after the save", async (t) => {
+  const deals = await openDeals(t);
+  deals.data.nextDealSaves = true;
+  await deals.visit(`&deal=${dealId}&tab=plan`);
+  const plan = deals.page.getByRole("tabpanel", { name: "Plan" });
+  await plan.locator(".timeline-label").getByRole("button", { name: "Move-in", exact: true }).click();
+  const moveIn = plan.getByRole("region", { name: "Move-in" });
+  await moveIn.getByRole("button", { name: "Set your own date", exact: true }).click();
+  await moveIn.getByLabel("New date", { exact: true }).fill("2027-06-15");
+  await expect.poll(() => savedBoards(deals.page)).toBe(1);
+  const releaseWrite = deals.hold("write");
+  await moveIn.getByRole("button", { name: "Save date", exact: true }).click();
+  await expect.poll(() => savedBoards(deals.page)).toBe(0);
+  const releaseBoard = deals.hold("board");
+  const board = deals.counts.board;
+  const beforeSave = "Example Dental Relocation Before Save";
+  deals.data.name = beforeSave;
+  await deals.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board);
+  deals.data.name = joeDeal;
+  releaseWrite();
+  await expect(moveIn.getByRole("button", { name: "Save date", exact: true })).toHaveCount(0);
+  releaseBoard();
+  await deals.page.locator(".kanban-card .card-open", { hasText: beforeSave }).waitFor({ state: "attached" });
+  assert.equal(await savedBoards(deals.page), 0, "a read that began during the save does not bring the old board back");
+  await deals.leave();
+  deals.painted.clear();
+  const releaseRevisit = deals.hold("board");
+  await deals.visit();
+  await expect.poll(() => deals.counts.board).toBeGreaterThan(board + 1);
+  await deals.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.deepEqual([...deals.painted], [], "the pre-save board does not paint on return");
+  releaseRevisit();
+  await card(deals.page, joeDeal).waitFor();
+});
+
 test("a deal move retires the saved board while the write is open", async (t) => {
   const deals = await openDeals(t);
   await deals.visit();

@@ -31,3 +31,32 @@ export function saveBoardSnapshot(store: TextStore, board: unknown): void {
   if (isBoard(board)) store.write(JSON.stringify(board), { evictOnFailure: true });
   else store.write("");
 }
+
+// A board read is saved only if nothing changed the board while it was open: a write finishing or a notice moves the revision.
+export function createBoardSnapshotGate() {
+  let activeWrites = 0;
+  let revision = 0;
+  const invalidate = (store?: TextStore) => {
+    revision++;
+    store?.write("");
+  };
+  return {
+    invalidate,
+    writeStarted(store?: TextStore) {
+      activeWrites++;
+      store?.write("");
+    },
+    writeFinished() {
+      activeWrites--;
+      revision++;
+    },
+    // The page's first read opened before this gate existed, so any revision at all postdates it.
+    beginRead({ preloaded = false, store }: { preloaded?: boolean; store?: TextStore }) {
+      if (!preloaded) invalidate(store);
+      const opened = preloaded ? 0 : revision;
+      return (target: TextStore | undefined, board: unknown) => {
+        if (target && activeWrites === 0 && revision === opened) saveBoardSnapshot(target, board);
+      };
+    },
+  };
+}

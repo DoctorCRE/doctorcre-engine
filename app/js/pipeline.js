@@ -68,7 +68,7 @@ import { mountVisibilityPoll } from './visibility-poll.mjs';
 import { mountDealsBoardControls } from './ui-deals-board-controls.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
 import { pageScroller, TOUCH_LAYOUT } from './touch-layout.js';
-import { readBoardSnapshot, saveBoardSnapshot } from './ui-deals-snapshot.generated.js';
+import { createBoardSnapshotGate, readBoardSnapshot } from './ui-deals-snapshot.generated.js';
 import { boardPreload } from './ui-deals-board-preload.generated.js';
 
 // Deal-pane code loads when a deal first opens, so the board paints without downloading it.
@@ -205,12 +205,11 @@ let prospects, boardControls;
 let linkedColumn = incomingScope.get('column');
 
 let commandState = {};
-// A write in flight keeps the board unsaved, so leaving mid-save cannot paint the board as it was before the save.
-let boardWrites = 0;
+const boardSnapshotGate = createBoardSnapshotGate();
+const boardSnapshotStore = () => privateSession()?.textDraft('deals-board', 'team');
 const trackBoardWrite = write => async (...args) => {
-  forgetBoardSnapshot();
-  boardWrites++;
-  try { return await write(...args); } finally { boardWrites--; }
+  boardSnapshotGate.writeStarted(boardSnapshotStore());
+  try { return await write(...args); } finally { boardSnapshotGate.writeFinished(); }
 };
 const sendDealWrite = trackBoardWrite(sessionFetch);
 // Deal modules read and save through one request port; a save can change the board, so it counts as a board write.
@@ -5390,21 +5389,6 @@ function mountDock() {
 }
 
 
-const boardSnapshotStore = () => privateSession()?.textDraft('deals-board', 'team');
-// Retiring the saved board also outdates every board read still open.
-let snapshotEpoch = 0;
-const outdatedRead = Symbol('outdatedRead');
-function forgetBoardSnapshot() {
-  snapshotEpoch++;
-  boardSnapshotStore()?.write('');
-}
-// A board read that began before a write or notice may predate it, so it is not kept; the read after it is.
-function keepBoardSnapshot(board) {
-  const store = boardSnapshotStore();
-  if (!store) return;
-  if (boardWrites || board[outdatedRead]) store.write('');
-  else saveBoardSnapshot(store, board);
-}
 // A return visit paints the partner's last board once the session is verified; the fresh read then replaces it.
 async function paintBoardSnapshot() {
   const session = privateSession();
@@ -5442,6 +5426,8 @@ async function boot() {
   // The first board sync takes the read the page started instead of reading again.
   // That read revalidates the saved board, so only later reads retire it.
   let firstBoard = boardPreload?.board() ?? null;
+  // Board sync applies only its newest read, so the newest read decides whether the applied board is saved.
+  let keepBoardRead;
   if (live) void paintBoardSnapshot().catch(error => reportDealFailure('paint the saved board', error));
   mountDock();
   mountBoardControls();
@@ -5455,19 +5441,17 @@ async function boot() {
   $('deploymentBadge').title = identity.detail;
   state.selfActor = state.client.selfActor || null;
   state.boardSync = createBoardSync({
-    readBoard: async () => {
+    readBoard: () => {
       const preloaded = firstBoard;
       firstBoard = null;
-      if (!preloaded) forgetBoardSnapshot();
-      const epoch = snapshotEpoch;
-      const board = await (preloaded ?? state.client.getBoard({ workspace: 'team' }));
-      return epoch === snapshotEpoch ? board : { ...board, [outdatedRead]: true };
+      keepBoardRead = boardSnapshotGate.beginRead({ preloaded: Boolean(preloaded), store: boardSnapshotStore() });
+      return preloaded ?? state.client.getBoard({ workspace: 'team' });
     },
     readChanges: (cursor) => state.client.getChanges(cursor),
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client.changeFeedEnabled !== false,
     applyBoard: (board, meta) => {
       applyBoardSnapshot(board, meta);
-      keepBoardSnapshot(board);
+      keepBoardRead(boardSnapshotStore(), board);
     },
     onStatus: renderStatus,
   });
@@ -5526,7 +5510,7 @@ async function boot() {
   if (live) {
     const unsubscribe = mountLiveRefresh(document, ['pipeline'], notice => {
       // Board sync queues this read behind one still open, so the saved board retires now.
-      forgetBoardSnapshot();
+      boardSnapshotGate.invalidate(boardSnapshotStore());
       void state.boardSync.requestRefresh('live-notice');
       // Step and date notices carry child IDs, including records the open deal has yet to read.
       if (notice?.topic !== 'deal' || notice.id === state.panelDeal) void refreshPanel({ changed: true });
