@@ -3966,6 +3966,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   });
   const jobs = leads.map((lead, i) => makeJob(lead, i));
   let enqueued = false;
+  let held = true;
   let ordinary = false;
   let retryLost = true;
   const retries: unknown[] = [];
@@ -4011,6 +4012,10 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
         leads.map(({ ref }) => ({ lead_id: ref.id, prompt: "Review this lead" })),
       );
       assert.equal(new Set(batch.map(({ idempotency_key }: { idempotency_key: string }) => idempotency_key)).size, 5);
+      if (held) {
+        held = false;
+        return Response.json({ error: "version_conflict", reason: "held_by_partner" }, { status: 409 });
+      }
       enqueued = true;
       return Response.json({ child_jobs: jobs }, { status: 202 });
     }
@@ -4051,6 +4056,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     if (message.location().url === `${origin}${child(guid(32))}/retry` && message.text().includes("503")) return;
+    if (message.location().url === `${origin}${enqueue}` && message.text().includes("409")) return;
     errors.push(message.text());
   });
   await page.addInitScript(() => {
@@ -4087,6 +4093,10 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
     await button.click();
     if (i === 4) await expect(queue.getByRole("button", { name: "Pick a lead" })).toBeDisabled();
   }
+  await queue.getByRole("button", { name: "Queue lead jobs" }).click();
+  await expect(queue.getByRole("alert")).toHaveText(
+    "Another partner is working one of these leads. Remove it and queue the rest.",
+  );
   await queue.getByRole("button", { name: "Queue lead jobs" }).click();
   const rows = queue.getByRole("list", { name: "Job queue" }).getByRole("listitem");
   await expect(rows).toHaveCount(5);
@@ -4565,3 +4575,91 @@ for (const viewport of [
     });
   }
 }
+
+test("reviewed lead jobs go to a campaign preview that names missing contacts separately", async (t) => {
+  const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const sequence = guid(60);
+  const jobs = [0, 1, 2].map((i) => ({
+    id: guid(50 + i),
+    conversation_id: id,
+    parent_turn_id: answeredTurn.id,
+    lead_id: guid(55 + i),
+    queue_position: i + 1,
+    prompt: "Research an opening",
+    state: i === 2 ? "queued" : "ready",
+    retry_of: null,
+    question: null,
+    result: i === 2 ? null : { text: `Opening ${i + 1}`, href: `/api/engine/doc/child-jobs/${guid(50 + i)}` },
+  }));
+  const message = { step_order: 1, delay_days: 0, subject: "Example subject", body: "Example note." };
+  const requests: unknown[] = [];
+  const { page, origin } = await docChatFixture(t, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/engine/doc/conversations")
+      return Response.json({ conversations: [conversation], next_before: null });
+    if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
+    if (path === "/api/engine/doc/link") return Response.json({ status: "mac_off" });
+    if (path === detailPath) return Response.json({ conversation, child_jobs: jobs, turns: [] });
+    if (path === "/api/engine/lead-management/sequences")
+      return Response.json({
+        sequences: [
+          {
+            id: sequence,
+            slug: "example",
+            name: "Example Sequence",
+            play_category: "associate",
+            vertical: null,
+            description: "",
+            active: true,
+            updated_at: created_at,
+            steps: [
+              {
+                id: guid(61),
+                step_order: 1,
+                delay_days: 0,
+                subject_template: "Example subject",
+                body_template: "Example note.",
+                offer_label: "Example offer",
+              },
+            ],
+          },
+        ],
+      });
+    if (path === "/api/engine/lead-management/campaigns/enroll") {
+      requests.push(await request.json());
+      return Response.json({
+        batch_id: guid(62),
+        preview_fingerprint: "a".repeat(64),
+        previews: [{ ...message, recipient_email: "first@example.test", email_status: "verified" }],
+        excluded: [],
+        missing_contact: [{ candidate_id: jobs[1]?.lead_id }],
+      });
+    }
+    if (path === "/api/engine/lead-management/campaigns/approve-batch") {
+      requests.push(await request.json());
+      return Response.json({ approved: 1, sends_queued: 1 });
+    }
+    return Response.json({ ok: true });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await docSocket(page);
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const queue = page.getByRole("region", { name: "Lead jobs" });
+  const rows = queue.getByRole("list", { name: "Job queue" }).getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(2).getByRole("checkbox", { name: "Reviewed" })).toHaveCount(0);
+  await expect(queue.getByRole("region", { name: "Reviewed leads preview" })).toHaveCount(0);
+  await rows.nth(0).getByRole("checkbox", { name: "Reviewed" }).check();
+  await rows.nth(1).getByRole("checkbox", { name: "Reviewed" }).check();
+  const preview = queue.getByRole("region", { name: "Reviewed leads preview" });
+  await preview.getByRole("button", { name: "Preview 2 reviewed leads" }).click();
+  await expect(preview.getByRole("status")).toHaveText("1 message to review");
+  await expect(preview).toContainText("No email on file for job #2.");
+  await expect(preview).not.toContainText("Not added");
+  await preview.getByRole("button", { name: "Approve these messages" }).click();
+  await expect(queue.getByRole("status")).toHaveText("1 enrolled · 1 sends scheduled");
+  assert.deepEqual(requests, [
+    { sequence_id: sequence, child_job_ids: [jobs[0]?.id, jobs[1]?.id], allow_mx_only: false },
+    { batch_id: guid(62), preview_fingerprint: "a".repeat(64), allow_mx_only: false },
+  ]);
+});

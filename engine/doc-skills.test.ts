@@ -2709,8 +2709,9 @@ test("a Doc child claim uses the canonical lead when another lead carries that l
 	assert.equal(child.job.lead_id, canonical);
 	assert.equal(child.lead.source.ref.id, canonical);
 	assert.partialDeepStrictEqual(body, {
-		lead: { email: "canonical@example.test" },
+		outreach_research: { contact: "on_file" },
 	});
+	assert.doesNotMatch(JSON.stringify(body), /canonical@example\.test/);
 });
 
 test("five Doc child jobs keep their queue, question and results bound to the exact leads", async () => {

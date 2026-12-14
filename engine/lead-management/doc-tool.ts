@@ -7,6 +7,10 @@ import {
 	leadVerticalSchema,
 } from "../../shared/lead-management.ts";
 import { LEAD_RESERVOIR_SEARCH_LIMIT } from "../../shared/lead-management-wire.ts";
+import type {
+	OutreachFact,
+	OutreachResearch,
+} from "../../shared/outreach-queue.ts";
 import type { DB } from "../next-database.d.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import {
@@ -81,5 +85,67 @@ export async function searchLeadReservoir(
 			first_seen_at: radarTimestamp(first_seen_at),
 			open_url: `/leads/${candidate.id}`,
 		})),
+	};
+}
+
+type ResearchRow = {
+	name: string;
+	city: string | null;
+	has_npi: boolean;
+	has_email: boolean;
+	signals: {
+		summary: string;
+		signal_date: string | null;
+		source_name: string;
+		source_url: string;
+	}[];
+};
+
+const IDENTIFIER = /(?<!\d)\d{10}(?!\d)/;
+const IDENTIFIER_RUN = /\s*(?<!\d)\d{10}(?!\d)/g;
+
+// Only these practice and territory facts reach outreach research; identifiers and contact values never do.
+export async function readOutreachResearch(
+	db: Transaction<DB>,
+	leadId: string,
+): Promise<OutreachResearch | null> {
+	const {
+		rows: [row],
+	} = await sql<ResearchRow>`
+		select p.name, p.city, p.npi is not null as has_npi,
+			exists (select from party_email e where e.party_id = p.id) as has_email,
+			(select coalesce(jsonb_agg(s), '[]') from (
+				select g.summary, g.signal_date::text as signal_date, r.name as source_name, g.source_url
+				from candidate c join candidate_signal g on g.candidate_id = c.id
+				join lead_radar_source r on r.id = g.source_id
+				where c.promoted_party_id = p.id and g.source_url ~ '^https://'
+				order by g.signal_date desc nulls last, g.id desc limit 5
+			) s) as signals
+		from party p where p.id = ${leadId}
+	`.execute(db);
+	if (!row) return null;
+	const signals = row.signals
+		.filter(({ source_url }) => !IDENTIFIER.test(source_url))
+		.map(({ summary, signal_date, source_name, source_url }): OutreachFact => {
+			const event = summary.replace(IDENTIFIER_RUN, "");
+			return {
+				kind: "signal",
+				text: signal_date ? `${event} (${signal_date})` : event,
+				source: { label: source_name, href: source_url },
+			};
+		});
+	const facts: OutreachFact[] = [
+		{
+			kind: "practice",
+			text: row.city ? `${row.name} · ${row.city}` : row.name,
+			source: { label: "Lead record", href: `/leads?lead=${leadId}` },
+		},
+		...signals,
+	];
+	return {
+		identity: row.has_npi ? "npi" : "missing",
+		contact: row.has_email ? "on_file" : "missing",
+		facts,
+		reason: signals[0] ?? null,
 	};
 }

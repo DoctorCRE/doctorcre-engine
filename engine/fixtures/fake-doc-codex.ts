@@ -865,7 +865,9 @@ if (import.meta.main && command === "--version") {
 			message(
 				JSON.stringify({
 					kind: "ready",
-					text: "The exact lead is ready for review.",
+					text:
+						input.outreach_research?.reason?.source.href ??
+						"The exact lead is ready for review.",
 				}),
 			);
 			emit({ type: "turn.completed" });

@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import {
 	childClaim,
+	childJobInput,
 	childJobPrompt,
 	childOutcome,
 } from "../engine/doc-child-protocol.ts";
@@ -789,14 +790,7 @@ async function runLeadChild(
 		const result = await driver.run(timeout(), {
 			allowTools: false,
 			prompt: childJobPrompt,
-			input: JSON.stringify({
-				job: claim.job,
-				lead: claim.lead,
-				clarification: claim.clarification,
-				preferences: claim.preference_details,
-				standing_guidance: claim.standing_guidance,
-				task_guidance: claim.task_guidance,
-			}),
+			input: childJobInput(claim),
 			...(claim.run_with && {
 				model: claim.run_with.model,
 				effort: claim.run_with.effort,

@@ -30,7 +30,7 @@ Typing or pasting outside a field goes into the composer, and `/` focuses it. In
 
 One column: the chats open as a drawer from the top bar, and the composer sits above the bottom menu. The heading shows the topic first and the shared client or deal name below it, and the drawer shows every chat's whole name. Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
-Each lead job keeps its actions on one row: **Answer**, **View result** or **View details**, then **Open lead** and **Cancel**. Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
+Each lead job keeps its actions on one row: **Answer**, **View result** or **View details**, then **Open lead**, **Cancel** or, once ready, **Reviewed**. Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
 
 ## A new chat
 
@@ -79,6 +79,8 @@ Each proposal is one decision card: the finding, the change and its source, then
 ## Run several lead jobs in one chat
 
 A lead job can wait for input without stopping the main conversation. Show the target and the reason it needs the partner's attention. Retry or cancel operates on the selected work and does not act on an adjacent lead.
+
+Doc researches a lead job from the practice and territory facts the lead permits, with a source for each, and never from its contact details. It suggests one opening and one question tied to the newest sourced reason to reach out, and asks which practice it is when the lead has no NPI. A lead another partner holds in a campaign cannot be queued. The partner marks ready results **Reviewed** and previews only those in a campaign sequence. The preview names jobs with no email on file apart from other exclusions, and approval follows the Campaigns rules.
 
 ## Start Doc from a button
 

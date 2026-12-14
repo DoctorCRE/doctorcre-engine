@@ -374,6 +374,10 @@ export const enrollmentSchema = z.union([
 	z.strictObject({ ...selection, party_ids: z.array(z.uuid()).min(1).max(50) }),
 	z.strictObject({
 		...selection,
+		child_job_ids: z.array(z.uuid()).min(1).max(50),
+	}),
+	z.strictObject({
+		...selection,
 		play: leadPlayCategorySchema,
 		verticals: z.array(leadVerticalSchema).max(10),
 		counties: z.array(z.string().trim().min(1)).max(50),
@@ -385,6 +389,9 @@ export const approveSchema = z.strictObject({
 	allow_mx_only: z.boolean().optional(),
 	preview_fingerprint: sha256Schema.optional(),
 });
+
+type Enrollment = z.infer<typeof enrollmentSchema>;
+type ProspectSelection = Exclude<Enrollment, { child_job_ids: string[] }>;
 
 type Prospect = Pick<
 	CandidateRow,
@@ -550,7 +557,7 @@ const candidateBlock = recipientBlock(
 
 async function loadProspects(
 	tx: Transaction<DB>,
-	input: z.infer<typeof enrollmentSchema>,
+	input: ProspectSelection,
 	checkBlock: boolean,
 ) {
 	const { rows } =
@@ -636,12 +643,69 @@ function partitionProspects(
 	return { eligible, excluded };
 }
 
-function recipientLocks(tx: Transaction<DB>, emails: readonly string[]) {
+// One sorted pass over email and party keys: a lead that changes address keeps the same party key, and a fixed order cannot deadlock.
+function recipientLocks(
+	tx: Transaction<DB>,
+	emails: readonly string[],
+	parties: readonly string[] = [],
+) {
 	return sql`
-		select pg_advisory_xact_lock(hashtextextended('lead outreach email ' || email, 0))
-		from (select distinct email from unnest(${emails}::text[]) e(email) order by email limit 500) recipients
-		limit 500
+		select pg_advisory_xact_lock(hashtextextended(key, 0))
+		from (
+			select distinct key from (
+				select 'lead outreach email ' || email as key from unnest(${emails}::text[]) e(email)
+				union all
+				select 'lead outreach party ' || party from unnest(${parties}::text[]) p(party)
+			) keys order by key limit 1000
+		) locks
+		limit 1000
 	`.execute(tx);
+}
+
+const staleDraft = sql`e.changed_at < now() - interval '24 hours'`;
+
+const enrolledParty = (party: RawBuilder<unknown>) => sql`(e.party_id = ${party}
+	or e.candidate_id in (select id from candidate where promoted_party_id = ${party})
+	or e.recipient_email in (select address::text from party_email where party_id = ${party}))`;
+
+export async function leadsHeldByPartner(
+	tx: Transaction<DB>,
+	owner: string | RawBuilder<string>,
+	leads: readonly string[],
+) {
+	const { rows } = await sql<{ id: string }>`
+		select l.id from unnest(${leads}::uuid[]) l(id)
+		where exists (
+			select from lead_sequence_enrollment e
+			where e.owner_user_id <> ${owner}
+				and (e.status = 'active' or (e.status = 'draft_batch' and not ${staleDraft}))
+				and ${enrolledParty(sql.ref("l.id"))}
+		)
+		limit 50
+	`.execute(tx);
+	return rows.map(({ id }) => id);
+}
+
+// Row security keeps another partner's jobs out, so their ids read as not reviewed.
+async function reviewedLeads(tx: Transaction<DB>, jobs: readonly string[]) {
+	const { rows } = await sql<{ lead_id: string }>`
+		select lead_id from doc_child_job where id = any(${jobs}::uuid[]) and state = 'ready'
+	`.execute(tx);
+	if (rows.length !== new Set(jobs).size)
+		throw new LeadManagementError(409, "not_reviewed");
+	return [...new Set(rows.map(({ lead_id }) => lead_id))];
+}
+
+async function prospectSelection(
+	tx: Transaction<DB>,
+	request: Enrollment,
+): Promise<ProspectSelection> {
+	if (!("child_job_ids" in request)) return request;
+	const { child_job_ids, ...selection } = request;
+	return {
+		...selection,
+		party_ids: await reviewedLeads(tx, child_job_ids),
+	};
 }
 
 async function retireDrafts(
@@ -655,7 +719,7 @@ async function retireDrafts(
 		{
 			status: "stopped_manual",
 			stop_reason: "draft_superseded",
-			match: sql`e.changed_at < now() - interval '24 hours'
+			match: sql`${staleDraft}
 			or (e.owner_user_id = ${owner} and (
 				e.candidate_id = any(${ids}::uuid[]) or e.recipient_email = any(${emails}::text[])
 			))`,
@@ -675,13 +739,14 @@ async function prospectHolds(
 		owner_user_id: string;
 	}>`
 		select i.id, h.first_name, h.owner_user_id
-		from jsonb_to_recordset(${JSON.stringify(prospects.map(({ id, candidate_id, recipient_email }) => ({ id, candidate_id, recipient_email })))}::jsonb)
-			as i(id uuid, candidate_id uuid, recipient_email text)
+		from jsonb_to_recordset(${JSON.stringify(prospects.map(({ id, candidate_id, promoted_party_id, recipient_email }) => ({ id, candidate_id, promoted_party_id, recipient_email })))}::jsonb)
+			as i(id uuid, candidate_id uuid, promoted_party_id uuid, recipient_email text)
 		cross join lateral (
 			select ${partnerFirstName} as first_name, e.owner_user_id
 			from lead_sequence_enrollment e join party p on p.id = e.owner_user_id
 			where e.status in ('draft_batch', 'active')
-				and (e.candidate_id = i.candidate_id or e.recipient_email = i.recipient_email)
+				and (e.candidate_id = i.candidate_id or e.recipient_email = i.recipient_email
+					or (e.owner_user_id <> ${owner} and ${enrolledParty(sql.ref("i.promoted_party_id"))}))
 			order by (e.owner_user_id <> ${owner}) desc, e.id limit 1
 		) h limit 500
 	`.execute(tx);
@@ -691,8 +756,9 @@ async function prospectHolds(
 export async function enrollCampaign(
 	tx: Transaction<DB>,
 	owner: string,
-	input: z.infer<typeof enrollmentSchema>,
+	request: Enrollment,
 ) {
+	const input = await prospectSelection(tx, request);
 	const [available, control, partner] = await Promise.all([
 		sequences(tx, input.sequence_id),
 		outreachControl(tx, owner),
@@ -708,7 +774,17 @@ export async function enrollCampaign(
 			recipient_email ? [recipient_email] : [],
 		),
 	);
-	await recipientLocks(tx, [...emails]);
+	await recipientLocks(
+		tx,
+		[...emails],
+		[
+			...new Set(
+				initial.flatMap(({ promoted_party_id }) =>
+					promoted_party_id ? [promoted_party_id] : [],
+				),
+			),
+		],
+	);
 	await retireDrafts(
 		tx,
 		owner,
@@ -771,7 +847,14 @@ export async function enrollCampaign(
 	}
 	return {
 		batch_id,
-		excluded,
+		...("child_job_ids" in request
+			? {
+					excluded: excluded.filter(({ reason }) => reason !== "email_missing"),
+					missing_contact: excluded.flatMap(({ candidate_id, reason }) =>
+						reason === "email_missing" ? [{ candidate_id }] : [],
+					),
+				}
+			: { excluded }),
 		previews,
 		sender: partner,
 		preview_fingerprint: fingerprint,
