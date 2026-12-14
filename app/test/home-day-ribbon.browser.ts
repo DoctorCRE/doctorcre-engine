@@ -20,29 +20,26 @@ const share = (at: string) => (Date.parse(at) - sevenAm) / (12 * 3_600_000);
 
 /** WCAG contrast between a mark's fill and the first painted background behind it. */
 function contrastBehind(page: Page, selector: string) {
-  return page.evaluate(
-    (selector) => {
-      const channels = (color: string) => (color.match(/[\d.]+/g) ?? []).map(Number);
-      const mark = document.querySelector(selector);
-      if (!mark) throw Error(`Missing ${selector}`);
-      let ground = mark.parentElement;
-      while (ground && (channels(getComputedStyle(ground).backgroundColor)[3] ?? 1) === 0) ground = ground.parentElement;
-      if (!ground) throw Error(`Nothing painted behind ${selector}`);
-      const [r = 0, g = 0, b = 0, a = 1] = channels(getComputedStyle(mark).backgroundColor);
-      const base = channels(getComputedStyle(ground).backgroundColor);
-      const over = [r, g, b].map((value, index) => value * a + (base[index] ?? 0) * (1 - a));
-      const luminance = (rgb: number[]) => {
-        const [lr = 0, lg = 0, lb = 0] = rgb.map((value) => {
-          const c = value / 255;
-          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
-      };
-      const [hi, lo] = [luminance(over), luminance(base)].sort((x, y) => y - x);
-      return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
-    },
-    selector,
-  );
+  return page.evaluate((selector) => {
+    const channels = (color: string) => (color.match(/[\d.]+/g) ?? []).map(Number);
+    const mark = document.querySelector(selector);
+    if (!mark) throw Error(`Missing ${selector}`);
+    let ground = mark.parentElement;
+    while (ground && (channels(getComputedStyle(ground).backgroundColor)[3] ?? 1) === 0) ground = ground.parentElement;
+    if (!ground) throw Error(`Nothing painted behind ${selector}`);
+    const [r = 0, g = 0, b = 0, a = 1] = channels(getComputedStyle(mark).backgroundColor);
+    const base = channels(getComputedStyle(ground).backgroundColor);
+    const over = [r, g, b].map((value, index) => value * a + (base[index] ?? 0) * (1 - a));
+    const luminance = (rgb: number[]) => {
+      const [lr = 0, lg = 0, lb = 0] = rgb.map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+    };
+    const [hi, lo] = [luminance(over), luminance(base)].sort((x, y) => y - x);
+    return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+  }, selector);
 }
 
 for (const theme of ["light", "dark"] as const)
@@ -71,7 +68,7 @@ for (const theme of ["light", "dark"] as const)
     }
 
     const chips = track.locator("li.home-schedule-chip");
-    await assert.doesNotReject(() => chips.nth(3).waitFor());
+    await chips.nth(3).waitFor();
     assert.equal(
       await chips.evaluateAll((nodes) => new Set(nodes.map((node) => node.getBoundingClientRect().top)).size),
       1,
@@ -108,19 +105,31 @@ for (const theme of ["light", "dark"] as const)
     assert.ok(await ribbon.evaluate((node) => node.scrollWidth <= node.clientWidth && node.offsetHeight === 48));
   });
 
-test("Tomorrow's ribbon places meetings on the same scale without a current-time mark", async (t) => {
+test("Tomorrow's ribbon places meetings on the same scale, all-day ones before it, without a current-time mark", async (t) => {
   const tomorrow = meetings.map((meeting) => ({
     ...meeting,
     start: meeting.start.replace("2026-11-25", "2026-11-26"),
     end: meeting.end.replace("2026-11-26", "2026-11-27").replace("2026-11-25", "2026-11-26"),
   }));
+  const conference = {
+    title: "Example dental conference",
+    start: "2026-11-26T06:00:00Z",
+    end: "2026-11-27T06:00:00Z",
+    all_day: true,
+  };
   const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, {
-    meetings: tomorrow,
+    meetings: [...tomorrow, conference],
     agenda: { agenda_day: "tomorrow", agenda_date: "2026-11-26" },
   });
-  const track = page.getByRole("region", { name: "Tomorrow's Schedule" }).locator(".home-schedule-track");
+  const schedule = page.getByRole("region", { name: "Tomorrow's Schedule" });
+  const track = schedule.locator(".home-schedule-track");
   const chips = track.locator("li.home-schedule-chip");
   await chips.nth(3).waitFor();
+  assert.equal(await chips.count(), 4);
+  assert.deepEqual(
+    await schedule.getByRole("list", { name: "All day and tours" }).getByRole("listitem").allTextContents(),
+    ["All dayExample dental conference"],
+  );
   const box = await track.boundingBox();
   const second = await chips.nth(1).boundingBox();
   assert.ok(box && second && Math.abs((second.x - box.x) / box.width - 3.5 / 12) < 0.003, "10:30 AM sits 3.5 hours in");
