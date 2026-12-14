@@ -197,21 +197,21 @@
 .home-focus-host { display: flex; flex: 1 0 auto; flex-direction: column; inline-size: min(100%, 680px); margin-inline: auto; }
 .home-focus-host > .v2-pane { display: flex; flex: 1 0 auto; flex-direction: column; inline-size: 100%; min-block-size: 0; }
 .home-focus-host > .v2-pane > :is(.v2-pane-band, .home-ask-doc-host, .v2-pane-actions) { flex: none; }
-.home-focus-host > .v2-pane > .v2-pane-body { flex: 0 1 auto; padding-block-end: var(--space-4); }
-.home-focus-host > .v2-pane > .home-ask-doc-host { margin-inline: var(--space-5); padding-inline: 0; padding-block: var(--space-4); border-block-start: 1px solid var(--line-1); }
+.home-focus-host > .v2-pane > .v2-pane-body { flex: 0 1 auto; padding-block-end: var(--space-3); }
+.home-focus-host > .v2-pane > .home-ask-doc-host { margin-inline: var(--space-5); padding-inline: 0; padding-block: var(--space-3); border-block-start: 1px solid var(--line-1); }
 .home-focus-host > .v2-pane > .v2-pane-actions {
   position: sticky;
   inset-block-end: 0;
   z-index: 1;
   margin-inline: var(--space-5);
   padding-inline: 0;
-  padding-block: var(--space-4) var(--space-3);
+  padding-block: var(--space-3);
   border-block-start: 1px solid var(--line-1);
   background-color: var(--bg-sheet);
 }
 .home-next-chevron { flex: none; color: var(--fg-3); }
 /* One header strip: semantic dot + kind, record name, and the record link at the trailing edge, with no rule under it. */
-.home-focus-host .v2-pane-band { flex-wrap: nowrap; block-size: auto; min-block-size: 36px; min-inline-size: 0; padding-block: var(--space-4) 0; box-sizing: border-box; border-block-end: 0; }
+.home-focus-host .v2-pane-band { flex-wrap: nowrap; block-size: auto; min-block-size: 36px; min-inline-size: 0; padding-block: var(--space-3) 0; box-sizing: border-box; border-block-end: 0; }
 .home-focus-host .v2-pane-band > :is(a, button) { flex: none; white-space: nowrap; }
 .home-focus-host .v2-pane-band > .v2-pane-eyebrow { flex: none; margin: 0; }
 .home-focus-host .v2-pane-eyebrow .v2-tag { min-block-size: 20px; padding-inline: 0; background-color: transparent; box-shadow: none; }
@@ -243,7 +243,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  margin: var(--space-4) 0 0;
+  margin: var(--space-3) 0 0;
   padding: var(--space-2) var(--space-3);
   border: 0;
   border-radius: var(--radius-2);
@@ -260,8 +260,8 @@
 .home-focus-host > .v2-pane .v2-pane-facts { grid-template-columns: minmax(72px, auto) minmax(0, 1fr); }
 /* The facts sit on one quiet card so the workbench reads as evidence, not loose rows. */
 .home-focus-host .v2-pane-facts {
-  margin-block-start: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  margin-block-start: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-3);
   background-color: var(--bg-raised);
@@ -325,10 +325,11 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-move-doc { display: inline-flex; flex: none; align-items: center; margin-inline-start: auto; }
 .home-move-doc + .home-move-due { margin-inline-start: 0; }
 .home-move-fee { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.home-outreach { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-4); }
+.home-outreach { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin-block-start: var(--space-3); border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-3); }
 .home-outreach h3 { margin: 0; font-size: var(--font-size-body); }
 .home-outreach label { display: grid; gap: var(--space-1); color: var(--fg-2); }
-.home-outreach textarea { resize: vertical; padding-block: var(--space-2); }
+/* The message sizes to its text, so a short check-in leaves room for its send controls. */
+.home-outreach textarea { field-sizing: content; min-block-size: calc(4lh + 2 * var(--space-2)); resize: vertical; padding-block: var(--space-2); }
 .home-outreach-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 7%, var(--bg-sheet)); }
 :root[data-theme="light"] .home-move-list .home-move-row:not([aria-pressed="true"]):is(:hover, [data-preview-state="hover"]) { background-color: color-mix(in srgb, var(--fg-1) 6.2%, var(--bg-sheet)); }
@@ -363,13 +364,13 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 }
 .home-v2 [data-inbox-row] { overflow: clip; }
 
-/* A fixed 48px bar, so the schedule, stakes and watch fill in place as their reads answer. */
+/* A 48px bar, so the schedule, stakes and watch fill in place as their reads answer; a day with timed meetings lists them below it. */
 .home-day-ribbon {
   grid-column: 1 / -1;
   display: flex;
   align-items: stretch;
   box-sizing: border-box;
-  block-size: 48px;
+  min-block-size: 48px;
   min-inline-size: 0;
   border-block-end: 1px solid var(--line-1);
 }
@@ -396,62 +397,141 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 }
 .home-schedule-day strong { color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .home-ribbon-calendar { flex: none; gap: var(--space-1); margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); }
-.home-schedule-chips {
-  position: relative;
+.home-schedule-untimed {
   display: flex;
   flex: 0 1 auto;
   align-items: center;
   gap: 6px;
-  box-sizing: border-box;
-  block-size: 40px;
   min-inline-size: 0;
-  overflow-x: auto;
+  max-inline-size: 32%;
+  overflow: hidden;
   margin: 0;
-  padding: var(--space-1) 0;
+  padding: 0;
   list-style: none;
   white-space: nowrap;
-  scrollbar-width: none;
   color: var(--fg-2);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-/* The rail: a quiet dashed hairline spanning cleanly from the needle through the last chip, with no dangling stubs. */
-.home-schedule-chips::before {
+.home-schedule-untimed > li { min-inline-size: 0; }
+/* The day from 7 AM to 7 PM with the meetings listed under it. */
+.home-schedule-timeline {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 2px;
+  min-inline-size: 160px;
+  margin-inline: var(--space-2);
+}
+/* Hourly ticks on a hairline axis with a bar for each meeting's time above it: it fills the ribbon alone and keeps to its lanes over the list. */
+.home-schedule-track {
+  position: relative;
+  flex: 1 0 auto;
+  min-block-size: calc(20px + var(--lanes) * 9px);
+}
+.home-schedule-hours {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-2);
+  font-size: 11px;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* The axis keeps to the bottom of the track, so extra lanes open above it. */
+.home-schedule-hours::before {
   content: "";
   position: absolute;
-  inset-inline: 4px;
-  inset-block-start: 50%;
-  border-block-start: 1px dashed var(--line-2);
-  pointer-events: none;
+  inset-inline: 0;
+  inset-block-end: 15px;
+  border-block-start: 1px solid var(--line-2);
 }
-.home-schedule-chips:not(:has(.home-schedule-chip))::before { display: none; }
-.home-schedule-chips > li { position: relative; flex: 0 1 auto; min-inline-size: 0; }
+.home-schedule-hours > li {
+  position: absolute;
+  inset-block-end: 13px;
+  inset-inline-start: calc(var(--at) * 100%);
+  inline-size: 1px;
+  block-size: 5px;
+  background-color: var(--fg-3);
+}
+.home-schedule-hours span { position: absolute; inset-block-start: 6px; translate: -50%; }
+.home-schedule-hours > li:first-child span { translate: none; }
+.home-schedule-hours > li:last-child span { translate: -100%; }
+/* A bar covers its meeting's time with a pixel of air before the next; an arrow end marks a meeting that runs past the scale. */
+.home-schedule-bars > a {
+  position: absolute;
+  inset-block-end: calc(19px + var(--lane) * 9px);
+  inset-inline-start: calc(var(--from) * 100%);
+  inline-size: max(2px, calc((var(--to) - var(--from)) * 100% - 1px));
+  block-size: 8px;
+  border-radius: var(--radius-1);
+  background-color: var(--fg-3);
+}
+.home-schedule-bars > a[data-mark="next"] { background-color: var(--accent-mark); }
+.home-schedule-bars > a[data-mark="ended"] { background-color: var(--line-2); }
+.home-schedule-bars > a[data-early] { clip-path: polygon(4px 0, 100% 0, 100% 100%, 4px 100%, 0 50%); }
+.home-schedule-bars > a[data-late] { clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 0 100%); }
+.home-schedule-bars > a[data-early][data-late] { clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%); }
+.home-schedule-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 0 3px;
+  list-style: none;
+  white-space: nowrap;
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
 .home-schedule-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   box-sizing: border-box;
-  block-size: 28px;
+  block-size: 24px;
   max-inline-size: 204px;
   min-inline-size: 0;
   overflow: hidden;
-  padding-inline: var(--space-2);
+  padding-inline: 6px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-2);
   background-color: var(--bg-sheet);
 }
+/* Chips share a row down to 140px each before wrapping, and none grows past its own text; the Next chip asks for all of its text. */
+.home-schedule-chips > .home-schedule-chip { flex: 1 1 0; min-inline-size: min(100%, 140px); max-inline-size: max-content; }
+.home-schedule-chips > .home-schedule-chip[data-next] { flex-basis: auto; }
 .home-schedule-chip time { font-variant-numeric: tabular-nums; }
-.home-schedule-chip-link { display: inline-flex; align-items: center; gap: 5px; min-inline-size: 0; max-inline-size: 100%; overflow: hidden; color: inherit; text-decoration: none; }
+.home-schedule-chip-link { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 5px; min-inline-size: 0; max-inline-size: 100%; overflow: hidden; color: inherit; text-decoration: none; }
 .home-schedule-chip-link > :is(.home-schedule-next, time) { flex: none; }
 .home-schedule-chip-link > span:last-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-schedule-chip-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-1); }
-.home-schedule-chip[data-next] { flex: 0 0 auto; max-inline-size: 360px; border-color: var(--ring); background-color: var(--bg-raised); color: var(--fg-1); }
+.home-schedule-chip[data-next] { border-color: var(--ring); background-color: var(--bg-raised); color: var(--fg-1); }
 .home-schedule-chip[data-ended] { border-color: var(--line-1); color: var(--fg-3); }
 .home-schedule-next { color: var(--accent-ink); font-weight: var(--font-weight-strong); }
-.home-schedule-now { flex: none; inline-size: 8px; block-size: 32px; }
-.home-schedule-now::before, .home-schedule-now::after { content: ""; position: absolute; background-color: var(--accent-mark); }
-.home-schedule-now::before { inset-block: 4px 0; inset-inline-start: 3px; inline-size: 2px; }
-.home-schedule-now::after { inset-block-start: 0; inset-inline-start: 0; inline-size: 8px; block-size: 8px; border-radius: var(--radius-round); }
+.home-schedule-now {
+  position: absolute;
+  z-index: 1;
+  inset-block: 2px 16px;
+  inset-inline-start: calc(var(--at) * 100% - 1px);
+  inline-size: 2px;
+  background-color: var(--accent-mark);
+  pointer-events: none;
+}
+.home-schedule-now::before {
+  content: "";
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-start: -3px;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-round);
+  background-color: inherit;
+}
 .home-stakes {
   display: grid;
   flex: none;
@@ -622,8 +702,6 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 @media (min-width: 1024px) and (max-height: 760px) {
   .home-focus-host .v2-pane-band { min-block-size: 40px; padding-block: var(--space-2) 0; }
   .home-focus-host .v2-pane-body { padding-block: var(--space-2) var(--space-3); }
-  .home-focus-lead > .home-doc-take { margin-block-start: var(--space-3); padding: var(--space-2) var(--space-3); }
-  .home-focus-host .v2-pane-facts { margin-block-start: var(--space-3); padding: var(--space-2) var(--space-3); }
   .home-focus-host > .v2-pane > .home-ask-doc-host { padding-block: var(--space-2) var(--space-3); }
   .home-focus-host > .v2-pane > .v2-pane-actions { padding-block: var(--space-2); }
   .home-memo { padding-block: var(--space-2); }

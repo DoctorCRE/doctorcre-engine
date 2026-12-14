@@ -7,6 +7,8 @@ import {
   meetingRows,
   nextChange,
   nowLine,
+  ribbonBars,
+  ribbonScale,
   scheduleTitle,
 } from "../src/ui/home/today-lines.ts";
 
@@ -103,4 +105,87 @@ test("Tomorrow's rail shows only tomorrow's meetings from a read that carries bo
     [],
   );
   assert.deepEqual(ids(rows), ["b"]);
+});
+
+test("The Day Ribbon scales 7 AM to 7 PM Central and pins earlier and later times to its ends", () => {
+  const share = ribbonScale(today);
+  assert.equal(share(at("07:00")), 0);
+  assert.equal(share(at("10:30")), 3.5 / 12);
+  assert.equal(share(at("13:00")), 0.5);
+  assert.equal(share(at("19:00")), 1);
+  assert.equal(share(at("06:00")), 0);
+  assert.equal(share(at("21:00")), 1);
+  assert.equal(ribbonScale("2026-03-08")(Date.parse("2026-03-08T07:00:00-05:00")), 0, "spring forward opens at 7 AM");
+  assert.equal(ribbonScale("2026-11-01")(Date.parse("2026-11-01T13:00:00-06:00")), 0.5, "fall back still centers 1 PM");
+});
+
+const bars = (items: Meeting[]) => ribbonBars(meetingRows({ items, reviews: [] }, today, 0, []), today);
+const lanes = (items: Meeting[]) => bars(items).map((bar) => bar?.lane);
+const quarter = 0.25 / 12;
+
+test("A timed meeting's bar covers its own time, and an all-day meeting has none", () => {
+  assert.deepEqual(
+    bars([
+      meeting("d", "00:00", "23:59", { all_day: true }),
+      meeting("a", "09:00", "09:30"),
+      meeting("b", "11:00", "12:00"),
+      meeting("c", "18:45", "19:15"),
+    ]),
+    [
+      null,
+      { from: 2 / 12, to: 2.5 / 12, lane: 0, early: false, late: false },
+      { from: 4 / 12, to: 5 / 12, lane: 0, early: false, late: false },
+      { from: 11.75 / 12, to: 1, lane: 0, early: false, late: true },
+    ],
+  );
+});
+
+test("Meetings before 7 AM or after 7 PM keep a quarter-hour mark at that end of the scale", () => {
+  assert.deepEqual(
+    bars([
+      { ...meeting("n", "22:00", "07:30"), start: "2026-11-02T22:00:00-06:00" },
+      meeting("e", "05:30", "06:00"),
+      meeting("w", "06:15", "07:30"),
+      meeting("c", "18:45", "19:15"),
+      meeting("g", "20:00", "21:00"),
+    ]),
+    [
+      { from: 0, to: 0.5 / 12, lane: 0, early: true, late: false },
+      { from: 0, to: quarter, lane: 1, early: true, late: false },
+      { from: 0, to: 0.5 / 12, lane: 2, early: true, late: false },
+      { from: 11.75 / 12, to: 1, lane: 0, early: false, late: true },
+      { from: 11.75 / 12, to: 1, lane: 1, early: false, late: true },
+    ],
+  );
+  const [short] = bars([meeting("s", "18:50", "18:55")]);
+  assert.deepEqual(short, { from: (11 + 50 / 60) / 12, to: 1, lane: 0, early: false, late: false });
+});
+
+test("Bars stack only when they would cover each other", () => {
+  assert.deepEqual(lanes([meeting("a", "09:00", "09:30"), meeting("b", "09:00", "09:30")]), [0, 1]);
+  assert.deepEqual(
+    lanes([
+      meeting("a", "09:00", "09:15"),
+      meeting("b", "09:15", "09:30"),
+      meeting("c", "09:30", "09:45"),
+      meeting("d", "09:45", "10:00"),
+    ]),
+    [0, 0, 0, 0],
+    "back-to-back quarter hours share one lane",
+  );
+  assert.deepEqual(
+    lanes([meeting("a", "09:00", "09:05"), meeting("b", "09:05", "09:10"), meeting("c", "09:15", "09:30")]),
+    [0, 1, 0],
+    "a meeting shorter than a quarter hour still keeps its mark clear",
+  );
+  assert.deepEqual(
+    lanes([
+      meeting("a", "09:00", "11:00"),
+      meeting("b", "09:30", "10:00"),
+      meeting("c", "10:00", "10:30"),
+      meeting("d", "11:00", "11:30"),
+    ]),
+    [0, 1, 1, 0],
+    "a lane frees once its bar ends",
+  );
 });

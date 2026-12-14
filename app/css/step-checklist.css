@@ -1,6 +1,41 @@
-.step-checklist { min-width: 0; margin-block-start: var(--space-2); }
+.step-checklist { display: grid; justify-items: start; min-width: 0; margin-block-start: var(--space-2); }
 .step-checklist > p { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
-.step-checklist > label { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch); overflow-wrap: anywhere; }
-.step-checklist > label:has(input:not([aria-disabled="true"], :disabled)) { cursor: pointer; }
-.step-checklist input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
-.step-checklist input[aria-disabled="true"] { cursor: wait; }
+/* Each item toggles in place: a hollow status ring while open, a filled ring with a check once done. */
+.step-checklist > button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  max-inline-size: calc(100% + var(--space-2));
+  min-block-size: var(--touch);
+  margin-inline-start: calc(-1 * var(--space-2));
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: none;
+  color: var(--fg-1);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.step-checklist > button::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1.5px solid var(--fg-3);
+  border-radius: var(--radius-round);
+}
+.step-checklist > button[aria-pressed="true"]::before {
+  border: 0;
+  background-color: var(--accent);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='white'/%3E%3Cpath d='M4.6 8.3l2.2 2.2 4.6-4.8' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='8' mask='url(%23m)'/%3E%3C/svg%3E");
+}
+.step-checklist > button[aria-pressed="true"] > span { color: var(--fg-2); text-decoration: line-through; }
+.step-checklist > button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.step-checklist > button[aria-disabled="true"] { cursor: wait; }
+@media (hover: hover) {
+  .step-checklist > button:not([aria-disabled="true"]):hover { background-color: var(--fill); }
+}
