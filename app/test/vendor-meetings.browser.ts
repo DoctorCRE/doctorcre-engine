@@ -170,12 +170,12 @@ test("pagination is query-bound when a new search retires the pending page", asy
   const { page, section, requests, setMode, release } = await setup(t);
   setMode("page");
   await section.getByRole("searchbox").fill("Ada");
-  await section.getByRole("button", { name: "Next people" }).waitFor();
+  await section.getByRole("button", { name: "Next page" }).waitFor();
   setMode("hold");
   const nextPage = page.waitForRequest(
     (request) => request.url().endsWith("/mcp") && Boolean(request.postDataJSON()?.params?.arguments?.cursor),
   );
-  await section.getByRole("button", { name: "Next people" }).click();
+  await section.getByRole("button", { name: "Next page" }).click();
   const request = await nextPage;
   assert.equal(request.postDataJSON()?.params?.arguments?.cursor, paginated.research.next_cursor);
   setMode("ready");
@@ -185,8 +185,8 @@ test("pagination is query-bound when a new search retires the pending page", asy
   release();
   setMode("page");
   await section.getByRole("searchbox").fill("Ada");
-  await section.getByRole("button", { name: "Next people" }).click();
-  await section.getByRole("button", { name: "Back to first people" }).waitFor();
+  await section.getByRole("button", { name: "Next page" }).click();
+  await section.getByRole("button", { name: "First page" }).waitFor();
   setMode("ready");
   await section.getByRole("searchbox").fill("new");
   await section.getByText("A verified office is needed", { exact: true }).waitFor();
@@ -330,11 +330,18 @@ test("possible meetings show Central times and a short partial-calendar warning"
   });
   await section.getByRole("searchbox").fill("meeting");
   await section.getByText("Synthetic office visit", { exact: false }).waitFor();
-  assert.deepEqual(await section.locator("h3 + ul time").allTextContents(), [
-    "Nov 10, 2026, 6:50 PM",
-    "Nov 10, 2026, 7:50 PM",
-  ]);
+  assert.deepEqual(await section.locator("h3 + ul time").allTextContents(), ["Nov 10, 2026, 6:50 PM", "7:50 PM"]);
   assert.equal(await section.getByText("Calendar incomplete", { exact: true }).count(), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const order = await section.locator(".vendor-meetings-list > li").evaluateAll((rows) =>
+    rows
+      .filter((row) => row.querySelector('ul[aria-label="Research needed"]') && row.querySelector("h3"))
+      .map((row) => ({
+        warning: row.querySelector('ul[aria-label="Research needed"]')?.getBoundingClientRect().top ?? 0,
+        meetings: row.querySelector("h3")?.getBoundingClientRect().top ?? 0,
+      })),
+  );
+  assert.ok(order.length > 0 && order.every(({ warning, meetings }) => warning < meetings));
   for (const note of ready.research.calendar.notes)
     assert.equal(await section.getByText(note, { exact: true }).count(), 0);
 });
