@@ -4,7 +4,7 @@ import {
 	type LeadRadarIngest,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
-import { runCostarImport } from "./runtime.ts";
+import { runCostarImport, runDailyOutreach } from "./runtime.ts";
 
 test("Studio posts at most 250 captures per request and retries the same batch", async () => {
 	const posted = await importCaptures(501, true);
@@ -32,6 +32,52 @@ test("Studio posts one empty batch when the source has no captures", async () =>
 	const [batch, ...extra] = await importCaptures(0);
 	assert.deepEqual(batch?.items, []);
 	assert.deepEqual(extra, []);
+});
+
+test("the daily run drafts each partner's outreach batch and logs only counts", async () => {
+	const requests: {
+		url: string;
+		job: string | null;
+		partner: string | null;
+	}[] = [];
+	const batches = await runDailyOutreach({
+		env: {
+			ENGINE_ORIGIN: "https://engine.example.test",
+			ENGINE_ACCESS_CLIENT_ID: "example",
+			ENGINE_ACCESS_CLIENT_SECRET: "example",
+			LEAD_OUTREACH_PARTNERS: "joe, dell",
+		},
+		sleep: async () => {},
+		fetcher: async (url, init) => {
+			const headers = new Headers(init?.headers);
+			requests.push({
+				url: String(url),
+				job: headers.get("Engine-Job"),
+				partner: headers.get("Engine-For-User"),
+			});
+			assert.equal(init?.method, "POST");
+			return Response.json({
+				schema_version: "lead-daily-outreach.v1",
+				date: "2026-12-15",
+				state: requests.length === 1 ? "ready" : "paused",
+				preview_fingerprint: null,
+				approved: 0,
+				drafts: [],
+			});
+		},
+	});
+	assert.deepEqual(
+		requests,
+		["joe", "dell"].map((partner) => ({
+			url: "https://engine.example.test/jobs/lead-outreach/daily-batch",
+			job: "lead_outreach",
+			partner,
+		})),
+	);
+	assert.deepEqual(batches, [
+		{ partner: "joe", state: "ready", drafts: 0 },
+		{ partner: "dell", state: "paused", drafts: 0 },
+	]);
 });
 
 const start = Date.parse("2026-12-14T10:00:00Z");

@@ -8,6 +8,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type {
+  LeadCampaignRosters,
   LeadCampaignScorecard,
   LeadCampaigns,
   LeadHubCategoriesV2,
@@ -894,4 +895,116 @@ test("office visit planning keeps the Calendar day and sends only verified hours
     view.document.body.textContent,
     /Example City.*09:00.*11:00.*1 Example Lane.*Bring the lease timing checklist.*Who handles the lease/s,
   );
+});
+
+test("Campaigns leads with each campaign's roster and exact touch and keeps manual enrollment folded", async (t) => {
+  const person = (
+    n: number,
+    name: string,
+    patch: Partial<LeadCampaignRosters["sequences"][number]["people"][number]>,
+  ) => ({
+    enrollment_id: `00000000-0000-4000-8000-00000000050${n}`,
+    profile_id: `00000000-0000-4000-8000-00000000060${n}`,
+    name,
+    partner: "Joe",
+    status: "active" as const,
+    last_sent: null,
+    next_send: null,
+    stopped_at: null,
+    ...patch,
+  });
+  const rosters: LeadCampaignRosters = {
+    schema_version: "lead-campaign-rosters.v1",
+    sequences: [
+      {
+        sequence_id: sequenceId,
+        name: "Example sequence",
+        enrolled: 5,
+        counts: {
+          active: 1,
+          replied: 1,
+          completed: 0,
+          stopped: 1,
+          touches: [
+            { step_order: 1, count: 1 },
+            { step_order: 2, count: 0 },
+            { step_order: 3, count: 0 },
+          ],
+        },
+        people: [
+          person(1, "Avery Example", {
+            last_sent: { step_order: 1, at: "2026-12-14T15:10:00Z" },
+            next_send: { step_order: 2, at: "2026-12-21T15:40:00Z" },
+          }),
+          person(2, "Blair Example", { status: "replied", stopped_at: "2026-12-15T18:00:00Z" }),
+          person(3, "Casey Example", { status: "stopped", stopped_at: "2026-12-16T18:00:00Z" }),
+        ],
+      },
+    ],
+  };
+  const page = (offset: number) => `/campaigns/rosters?sequence_id=${sequenceId}&offset=${offset}`;
+  const later = new Map([
+    [page(3), person(4, "Devon Example", { status: "completed" })],
+    [page(4), person(5, "Emery Example", { status: "completed" })],
+  ]);
+  const view = await hub(t, "mode=live&tab=campaigns", (path) => {
+    if (path === "/campaigns/rosters") return rosters;
+    const next = later.get(path);
+    if (next) return { ...rosters, sequences: rosters.sequences.map((sequence) => ({ ...sequence, people: [next] })) };
+    if (path === "/outreach/control")
+      return {
+        control: {
+          owner_user_id: ownerId,
+          daily_cap: 5,
+          paused: false,
+          allow_mx_only: true,
+          pause_reason: null,
+          updated_at: timestamp,
+        },
+      };
+    if (path === "/outreach/queue") return { queue: [], counts: { sent: 0, replied: 0, bounced: 0, auto_stopped: 0 } };
+    if (path === "/sequences") return { sequences: [] };
+    return new Response(null, { status: 404 });
+  });
+  const roster = view.document.querySelector("section[aria-label='Example sequence']");
+  assert.ok(roster);
+  assert.deepEqual(
+    Array.from(roster.querySelectorAll(".lead-management-metrics div"), (metric) => metric.textContent),
+    ["Active1", "Touch 11", "Touch 20", "Touch 30", "Replied1", "Completed0", "Stopped1"],
+  );
+  assert.equal(roster.querySelector("summary")?.textContent, "Enrolled people (5)");
+  const showMore = async (label: string) => {
+    const more = roster.querySelector("details button");
+    assert.equal(more?.textContent, label);
+    await act(async () => {
+      more?.dispatchEvent(new view.window.MouseEvent("click", { bubbles: true }));
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+  };
+  assert.deepEqual(
+    Array.from(roster.querySelectorAll("li"), (row) => [
+      row.querySelector("a")?.getAttribute("href"),
+      row.querySelector("small")?.textContent,
+    ]),
+    [
+      [
+        "/leads/00000000-0000-4000-8000-000000000601?mode=live",
+        "Touch 1 sent · Dec 14 · Touch 2 scheduled · Dec 21 · Joe",
+      ],
+      ["/leads/00000000-0000-4000-8000-000000000602?mode=live", "Replied · Dec 15 · Joe"],
+      ["/leads/00000000-0000-4000-8000-000000000603?mode=live", "Stopped · Dec 16 · Joe"],
+    ],
+  );
+  await showMore("Show 2 more");
+  await showMore("Show 1 more");
+  assert.deepEqual(
+    Array.from(roster.querySelectorAll("li a"), (link) => link.textContent),
+    ["Avery Example", "Blair Example", "Casey Example", "Devon Example", "Emery Example"],
+  );
+  assert.equal(roster.querySelector("details button"), null);
+  const headings = Array.from(view.document.querySelectorAll("h3, summary"), (node) => node.textContent);
+  assert.ok(headings.indexOf("Who is in each campaign") < headings.indexOf("Enroll a batch by hand"));
+  const manual = view.document.querySelector<HTMLDetailsElement>("details.lead-management-manual");
+  assert.equal(manual?.open, false);
 });

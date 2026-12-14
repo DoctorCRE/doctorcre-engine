@@ -34,6 +34,7 @@ import { CoverMenuItem, HomeActions } from "./actions";
 import { DisclosureChevron } from "./board-snapshot.tsx";
 import { docActivity, docsRead, docsTake, docWork, stakesInPlay, wholeDollars } from "./briefing.ts";
 import { useComingUpDates } from "./coming-up-tile";
+import { DailyOutreachCard } from "./daily-outreach-card.tsx";
 import {
   type AskAction,
   readCoveredDashboard,
@@ -2483,6 +2484,7 @@ function Inbox({
               void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
+              void cache.refetchQueries({ queryKey: ["home-daily-outreach"], exact: true, type: "active" });
             }}
           />
           <AskDocLaunch />
@@ -2677,6 +2679,7 @@ function Inbox({
               </div>
             )}
             <div className="home-board-figures">
+              <DailyOutreachCard enabled={redesigned} />
               <DealBoardSnapshot
                 data={deals.data}
                 unavailable={deals.isError}

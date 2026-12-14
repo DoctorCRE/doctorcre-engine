@@ -243,7 +243,7 @@ export function scheduleStaggeredSends<Touch extends ScheduleTouch>({
 	return scheduled;
 }
 
-type Sequence = LeadCampaigns["sequences"][number];
+export type Sequence = LeadCampaigns["sequences"][number];
 type Control = NonNullable<LeadCampaigns["control"]>;
 
 export async function sequences(tx: Transaction<DB>, id?: string) {
@@ -330,7 +330,7 @@ export async function outreachControl(
 			};
 }
 
-function ownerLock(tx: Transaction<DB>, owner: string) {
+export function ownerLock(tx: Transaction<DB>, owner: string) {
 	return sql`select pg_advisory_xact_lock(hashtextextended(${`lead outreach ${owner}`}, 0))`.execute(
 		tx,
 	);
@@ -392,8 +392,15 @@ export const approveSchema = z.strictObject({
 
 type Enrollment = z.infer<typeof enrollmentSchema>;
 type ProspectSelection = Exclude<Enrollment, { child_job_ids: string[] }>;
+type ProspectAudience =
+	| { candidate_ids: string[] }
+	| { party_ids: string[] }
+	| Pick<
+			Extract<ProspectSelection, { play: unknown }>,
+			"play" | "verticals" | "counties"
+	  >;
 
-type Prospect = Pick<
+export type Prospect = Pick<
 	CandidateRow,
 	| "id"
 	| "name"
@@ -422,7 +429,7 @@ type RecipientCheck = {
 	active: boolean;
 };
 
-async function eligibility(
+export async function eligibility(
 	tx: Transaction<DB>,
 	recipients: string[],
 	batch?: string,
@@ -447,14 +454,18 @@ function ineligible(row: RecipientCheck | undefined, allowMx: boolean) {
 	return row?.status ?? "unverified";
 }
 
-async function partnerName(tx: Transaction<DB>, owner: string) {
+export async function partnerName(tx: Transaction<DB>, owner: string) {
 	const result = await sql<{
 		name: string;
 	}>`select name from party where id = ${owner}`.execute(tx);
 	return result.rows[0]?.name ?? "";
 }
 
-function personalize(sequence: Sequence, person: Recipient, partner: string) {
+export function personalize(
+	sequence: Sequence,
+	person: Recipient,
+	partner: string,
+) {
 	const { practice_name } = classifyCandidate(person, new Date());
 	const names = person.name
 		.trim()
@@ -490,7 +501,7 @@ function personalize(sequence: Sequence, person: Recipient, partner: string) {
 	);
 }
 
-function previewFingerprint(
+export function previewFingerprint(
 	batchId: string,
 	allowMxOnly: boolean,
 	touches: ReturnType<typeof personalize>,
@@ -513,20 +524,20 @@ function reviewedEnrollmentId(
 	sequence: Sequence,
 	row: Recipient,
 ) {
-	const hex = createHash("sha256")
-		.update(
-			JSON.stringify([
-				fingerprint,
-				owner,
-				sender,
-				sequence.id,
-				sequence.updated_at,
-				row.candidate_id,
-				row.promoted_party_id,
-				row.recipient_email,
-			]),
-		)
-		.digest("hex");
+	return hashedUuid([
+		fingerprint,
+		owner,
+		sender,
+		sequence.id,
+		sequence.updated_at,
+		row.candidate_id,
+		row.promoted_party_id,
+		row.recipient_email,
+	]);
+}
+
+export function hashedUuid(parts: readonly (string | null)[]) {
+	const hex = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 	// UUIDv8 with an RFC 9562 variant.
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
@@ -550,14 +561,14 @@ const recipientBlock = (
 		email,
 	});
 
-const candidateBlock = recipientBlock(
+export const candidateBlock = recipientBlock(
 	sql.ref("c.promoted_party_id"),
 	candidateAddress,
 );
 
-async function loadProspects(
+export async function loadProspects(
 	tx: Transaction<DB>,
-	input: ProspectSelection,
+	input: ProspectAudience,
 	checkBlock: boolean,
 ) {
 	const { rows } =
@@ -606,7 +617,7 @@ function exclusionReason(
 	return ineligible(checks.get(row.recipient_email), allowMx);
 }
 
-function partitionProspects(
+export function partitionProspects(
 	prospects: Prospect[],
 	checks: Map<string, RecipientCheck>,
 	allowMx: boolean,
@@ -644,7 +655,7 @@ function partitionProspects(
 }
 
 // One sorted pass over email and party keys: a lead that changes address keeps the same party key, and a fixed order cannot deadlock.
-function recipientLocks(
+export function recipientLocks(
 	tx: Transaction<DB>,
 	emails: readonly string[],
 	parties: readonly string[] = [],
@@ -728,7 +739,7 @@ async function retireDrafts(
 	);
 }
 
-async function prospectHolds(
+export async function prospectHolds(
 	tx: Transaction<DB>,
 	prospects: Prospect[],
 	owner: string,
@@ -873,7 +884,7 @@ type EnrollmentSelection = Omit<EnrollmentTransition, "enrollment_id"> & {
 	match: RawBuilder<unknown>;
 };
 
-async function transitionEnrollments(
+export async function transitionEnrollments(
 	tx: Transaction<DB>,
 	transitions: EnrollmentTransition[] | EnrollmentSelection,
 	allowedFrom: readonly string[],
@@ -935,10 +946,15 @@ async function setOutreachSendStatus(
 	return rows.map(({ id }) => id);
 }
 
+const firstScheduled = (sends: readonly { scheduled_for: string }[]) =>
+	sends.map(({ scheduled_for }) => scheduled_for).sort()[0] ?? null;
+
+// A daily batch spans sequences and is approved against its preview fingerprint alone.
 export async function approveCampaign(
 	tx: Transaction<DB>,
 	owner: string,
 	input: z.infer<typeof approveSchema>,
+	daily = false,
 ) {
 	await ownerLock(tx, owner);
 	const loadBatch = () =>
@@ -972,6 +988,8 @@ export async function approveCampaign(
 	);
 	const { rows } = await loadBatch();
 	const draft = rows.filter((row) => row.enrollment_status === "draft_batch");
+	const now = new Date();
+	const at = sql`${now.toISOString()}::timestamptz`;
 	if (!draft.length) {
 		if (rows.every((row) => row.stop_reason === "draft_superseded"))
 			throw new LeadManagementError(409, "batch_superseded");
@@ -980,7 +998,9 @@ export async function approveCampaign(
 	const [control, partner, available, checks, occupied] = await Promise.all([
 		outreachControl(tx, owner),
 		partnerName(tx, owner),
-		sequences(tx, draft[0]?.sequence_id),
+		sequences(tx).then(
+			(all) => new Map(all.map((sequence) => [sequence.id, sequence])),
+		),
 		eligibility(
 			tx,
 			draft.map(({ recipient_email }) => recipient_email),
@@ -989,15 +1009,21 @@ export async function approveCampaign(
 		sql<{ at: string }>`
 			select coalesce(sent_at, scheduled_for) as at from lead_outreach_send
 			where owner_user_id = ${owner} and status in ('queued', 'dispatched', 'sent', 'bounced')
-				and scheduled_for >= date_trunc('day', now(), 'America/Chicago') - interval '1 day'
-				and coalesce(sent_at, scheduled_for) >= date_trunc('day', now(), 'America/Chicago')
+				and scheduled_for >= date_trunc('day', ${at}, ${CENTRAL}) - interval '1 day'
+				and coalesce(sent_at, scheduled_for) >= date_trunc('day', ${at}, ${CENTRAL})
 			limit 5000
 		`.execute(tx),
 	]);
 	if (!control.daily_cap)
 		throw new LeadManagementError(409, "outreach_cap_zero");
-	const sequence = available[0];
-	if (!sequence?.active || !sequence.steps.length)
+	if (daily && control.paused)
+		throw new LeadManagementError(409, "outreach_paused");
+	if (
+		draft.some(({ sequence_id }) => {
+			const sequence = available.get(sequence_id);
+			return !sequence?.active || !sequence.steps.length;
+		})
+	)
 		throw new LeadManagementError(409, "sequence_unavailable");
 	const allowMxOnly = input.allow_mx_only ?? control.allow_mx_only;
 	const allowed: typeof draft = [];
@@ -1011,24 +1037,31 @@ export async function approveCampaign(
 		if (reason) excluded.push({ enrollment_id: row.enrollment_id, reason });
 		else allowed.push(row);
 	}
-	const reviewed = rows
-		.filter((row) => row.stop_reason !== "draft_superseded")
-		.flatMap((row) =>
-			personalize(sequence, row, partner).map((touch) => ({
-				...touch,
-				enrollment_id: row.enrollment_id,
-			})),
-		);
+	const reviewed = (
+		daily ? draft : rows.filter((row) => row.stop_reason !== "draft_superseded")
+	).flatMap((row) => {
+		const sequence = available.get(row.sequence_id);
+		return sequence
+			? personalize(sequence, row, partner).map((touch) => ({
+					...touch,
+					enrollment_id: row.enrollment_id,
+				}))
+			: [];
+	});
 	const fingerprint = previewFingerprint(input.batch_id, allowMxOnly, reviewed);
+	const sameRecipients = draft.every((row) => {
+		const sequence = available.get(row.sequence_id);
+		return (
+			sequence &&
+			row.recipient_email === row.current_address &&
+			(daily ||
+				row.enrollment_id ===
+					reviewedEnrollmentId(fingerprint, owner, partner, sequence, row))
+		);
+	});
 	if (
 		(input.preview_fingerprint && input.preview_fingerprint !== fingerprint) ||
-		draft.some(
-			(row) =>
-				row.sequence_id !== sequence.id ||
-				row.recipient_email !== row.current_address ||
-				row.enrollment_id !==
-					reviewedEnrollmentId(fingerprint, owner, partner, sequence, row),
-		)
+		!sameRecipients
 	)
 		throw new LeadManagementError(409, "batch_preview_changed");
 	const allowedIds = new Set(allowed.map(({ enrollment_id }) => enrollment_id));
@@ -1037,7 +1070,7 @@ export async function approveCampaign(
 			allowedIds.has(enrollment_id),
 		),
 		dailyCap: control.daily_cap,
-		startAt: new Date(),
+		startAt: now,
 		occupied: occupied.rows.map(({ at }) => radarTimestamp(at)),
 	}).map((send) => ({
 		...send,
@@ -1069,11 +1102,13 @@ export async function approveCampaign(
 		select enrollment_id, step_order, ${owner}, recipient_email, subject, body, scheduled_for, body_sha256
 		from jsonb_to_recordset(${JSON.stringify(queued)}::jsonb) as i(enrollment_id uuid, step_order integer,
 			recipient_email text, subject text, body text, scheduled_for timestamptz, body_sha256 text)
+		on conflict (enrollment_id, step_order) do nothing
 	`.execute(tx);
 	return {
 		batch_id: input.batch_id,
 		approved: activated.length,
 		sends_queued: queued.length,
+		first_scheduled_at: firstScheduled(queued),
 		excluded,
 	};
 }

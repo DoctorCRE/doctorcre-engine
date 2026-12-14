@@ -6,7 +6,11 @@ import { parseCoStar } from "../../shared/costar-csv.ts";
 import { parseFlDohLicenses } from "../../shared/fl-doh-csv.ts";
 import { LEAD_RADAR_INGEST_VERSION } from "../../shared/lead-management.ts";
 import type { LeadRadarItem } from "../../shared/lead-management-wire.ts";
-import { type LeadRadarClient, leadRadarClient } from "./engine-client.ts";
+import {
+	type LeadRadarClient,
+	leadRadarClient,
+	prepareDailyBatch,
+} from "./engine-client.ts";
 import { runEnrichContacts } from "./enrich-contact.ts";
 import {
 	cmsUrl,
@@ -217,6 +221,24 @@ async function collectContacts({
 	});
 }
 
+/** Drafts each partner's batch for Home approval; the log keeps counts, never names. */
+export async function runDailyOutreach({
+	env,
+	fetcher = fetch,
+	sleep = setTimeout,
+}: Runtime) {
+	const partners = (env.LEAD_OUTREACH_PARTNERS ?? "joe")
+		.split(",")
+		.map((slug) => slug.trim())
+		.filter(Boolean);
+	const batches = [];
+	for (const partner of partners) {
+		const batch = await prepareDailyBatch(env, fetcher, sleep, partner);
+		batches.push({ partner, state: batch.state, drafts: batch.drafts.length });
+	}
+	return batches;
+}
+
 const print = (value: unknown) =>
 	process.stdout.write(`${JSON.stringify(value)}\n`);
 
@@ -249,6 +271,7 @@ async function main() {
 			contacts: () => collectContacts({ env }),
 			email_checks: () => runVerifyEmails({ env }),
 			enrolled_email_checks: () => runVerifyEmails({ env, upgrade: true }),
+			daily_outreach: () => runDailyOutreach({ env }),
 		});
 	} else if (command === "import-costar" && file) {
 		print(await runCostarImport({ env, csv: await readFile(file, "utf8") }));

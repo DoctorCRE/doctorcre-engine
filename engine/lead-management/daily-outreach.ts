@@ -1,0 +1,416 @@
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import {
+	type EmailCheckStatus,
+	LEAD_DAILY_OUTREACH_VERSION,
+	type LeadDailyOutreach,
+	type LeadPlayCategory,
+	type LeadVertical,
+	SEQUENCE_AUDIENCES,
+} from "../../shared/lead-management-wire.ts";
+import type { DB } from "../next-database.d.ts";
+import { trimmed } from "../prospect-eligibility.ts";
+import {
+	approveCampaign,
+	candidateBlock,
+	eligibility,
+	hashedUuid,
+	loadProspects,
+	outreachControl,
+	ownerLock,
+	type Prospect,
+	partitionProspects,
+	partnerName,
+	personalize,
+	previewFingerprint,
+	prospectHolds,
+	recipientLocks,
+	type Sequence,
+	sequences,
+	transitionEnrollments,
+} from "./campaigns.ts";
+import { classifyCandidate } from "./classify.ts";
+import { sourceEmail, sourcePractice } from "./hub.ts";
+import { LeadManagementError } from "./ingest.ts";
+
+const CENTRAL = "America/Chicago";
+const DAY = 24 * 60 * 60_000;
+const SKIPPED = "daily_skipped";
+// Drafts of earlier days give their prospects back before a new day draws.
+const EARLIER_DAYS = 7;
+// Room for prospects a block or enrollment landing before the locked recheck sets aside.
+const SHORTLIST_FACTOR = 3;
+// Relocating owners have no campaign of their own; the second-location one speaks to them.
+const BORROWED_PLAYS: Readonly<
+	Partial<Record<string, readonly LeadPlayCategory[]>>
+> = { "practice-owner-expansion": ["relocating"] };
+
+const centralDay = new Intl.DateTimeFormat("en-CA", {
+	timeZone: CENTRAL,
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+});
+const centralWeekday = new Intl.DateTimeFormat("en-US", {
+	timeZone: CENTRAL,
+	weekday: "short",
+});
+
+const centralDate = (at: Date) => centralDay.format(at);
+const weekday = (at: Date) =>
+	!["Sat", "Sun"].includes(centralWeekday.format(at));
+
+const dailyBatchId = (owner: string, date: string) =>
+	hashedUuid(["daily outreach", owner, date]);
+
+function earlierBatchIds(owner: string, date: string) {
+	const day = Date.parse(date);
+	return Array.from({ length: EARLIER_DAYS }, (_, index) =>
+		dailyBatchId(
+			owner,
+			new Date(day - (index + 1) * DAY).toISOString().slice(0, 10),
+		),
+	);
+}
+
+const signals = sql`left join lateral (
+	select count(*)::int as signals from candidate_signal where candidate_id = c.id
+) sig on true`;
+// A paid check and fuller source facts mark the prospects most likely to answer.
+const likelihood = sql<number>`(case ch.status when 'verified' then 3 else 1 end
+	+ case when ${sourcePractice} is not null then 2 else 0 end
+	+ case when c.city is not null then 1 else 0 end
+	+ case when c.vertical <> 'other' then 1 else 0 end
+	+ least(3, sig.signals))`;
+
+type PoolRow = {
+	id: string;
+	play_category: LeadPlayCategory;
+	vertical: LeadVertical;
+};
+
+const plays = (sequence: Sequence) => [
+	sequence.play_category,
+	...(BORROWED_PLAYS[sequence.slug] ?? []),
+];
+
+function fit(sequence: Sequence, row: PoolRow) {
+	if (!plays(sequence).includes(row.play_category)) return null;
+	if (sequence.vertical) return sequence.vertical === row.vertical ? 2 : null;
+	const audience = SEQUENCE_AUDIENCES[sequence.slug];
+	if (!audience) return 0;
+	return audience.includes(row.vertical) ? 1 : null;
+}
+
+function matchSequence(row: PoolRow, available: readonly Sequence[]) {
+	let best: { sequence: Sequence; score: number } | undefined;
+	for (const sequence of available) {
+		const score = fit(sequence, row);
+		if (score !== null && (!best || score > best.score))
+			best = { sequence, score };
+	}
+	return best?.sequence;
+}
+
+/** Ranked rows, best first, taken one sequence at a time so each campaign gets its share. */
+export function balancedPicks<Row extends PoolRow>(
+	ranked: readonly Row[],
+	available: readonly Sequence[],
+) {
+	const matched = ranked.flatMap((row) => {
+		const sequence = matchSequence(row, available);
+		return sequence ? [{ ...row, sequence }] : [];
+	});
+	const queues = [
+		...Map.groupBy(matched, ({ sequence }) => sequence.id).values(),
+	];
+	const longest = Math.max(0, ...queues.map((queue) => queue.length));
+	return Array.from({ length: longest }, (_, round) =>
+		queues.flatMap((queue) => queue[round] ?? []),
+	).flat();
+}
+
+async function rankedPool(
+	tx: Transaction<DB>,
+	playCategories: readonly string[],
+	statuses: readonly EmailCheckStatus[],
+	perGroup: number,
+) {
+	const address = trimmed(sourceEmail);
+	// Blocked and duplicate addresses leave before ranking, so they never fill a group's places.
+	const { rows } = await sql<PoolRow>`
+		select id, play_category, vertical from (
+			select *, row_number() over (partition by play_category, vertical order by score desc, id) as place
+			from (select distinct on (address) * from (select c.id, c.play_category, c.vertical,
+				${address} as address, ${likelihood} as score
+			from candidate c
+			join lateral (select status from candidate_email_check where email = ${address} limit 1) ch on true
+			${signals}
+			where c.status = 'unreviewed' and c.action_channel = 'email'
+				and c.play_category = any(${playCategories}::text[]) and ch.status = any(${statuses}::text[])
+				and c.id not in (select candidate_id from lead_sequence_enrollment
+					where candidate_id is not null and stop_reason is distinct from 'draft_superseded')
+				and ${address} not in (select recipient_email from lead_sequence_enrollment
+					where stop_reason is distinct from 'draft_superseded')
+				and ${candidateBlock} is null) cleared
+			order by address, score desc, id) pool
+		) ranked
+		where place <= ${perGroup}
+		order by score desc, id limit 500
+	`.execute(tx);
+	return rows;
+}
+
+type DraftRow = Prospect & {
+	recipient_email: string;
+	enrollment_id: string;
+	sequence_id: string;
+	enrollment_status: string;
+	approved: boolean;
+	profile_id: string;
+	play_category: LeadPlayCategory;
+	vertical: LeadVertical;
+	email_status: EmailCheckStatus;
+	signals: number;
+};
+
+const playReasons: Record<LeadPlayCategory, string> = {
+	associate: "Associate planning a first office",
+	transition: "Practice transition ahead",
+	startup: "New practice forming",
+	expansion: "Second location in view",
+	relocating: "Relocating to the area",
+	lease_renewal: "Lease renewal window",
+	unclassified: "Practice in the territory",
+};
+
+function reason(row: DraftRow, at: Date) {
+	const { practice_name } = classifyCandidate(row, at);
+	return [
+		playReasons[row.play_category],
+		row.email_status === "verified" ? "verified email" : "mail server checked",
+		practice_name && "practice on file",
+		row.signals > 0 &&
+			`${row.signals} source ${row.signals === 1 ? "signal" : "signals"}`,
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+async function batchRows(tx: Transaction<DB>, owner: string, batch: string) {
+	const { rows } = await sql<DraftRow>`
+		select e.id as enrollment_id, e.sequence_id, e.status as enrollment_status, e.recipient_email,
+			e.approved_at is not null as approved, coalesce(e.party_id, c.promoted_party_id, c.id) as profile_id,
+			c.id, c.id as candidate_id, c.name, c.city, c.source_row, c.estimated_lease_on::text, c.status,
+			c.promoted_party_id, null as block, c.play_category, c.vertical,
+			coalesce(ch.status, 'unverified') as email_status, sig.signals
+		from lead_sequence_enrollment e join candidate c on c.id = e.candidate_id
+		left join candidate_email_check ch on ch.email = e.recipient_email
+		${signals}
+		where e.batch_id = ${batch} and e.owner_user_id = ${owner}
+		order by ${likelihood} desc, c.id limit 50
+	`.execute(tx);
+	return rows;
+}
+
+export async function readDailyOutreach(
+	tx: Transaction<DB>,
+	owner: string,
+	at = new Date(),
+	attempted = false,
+): Promise<LeadDailyOutreach> {
+	const date = centralDate(at);
+	const batch = dailyBatchId(owner, date);
+	const [control, partner, available, rows] = await Promise.all([
+		outreachControl(tx, owner),
+		partnerName(tx, owner),
+		sequences(tx),
+		batchRows(tx, owner, batch),
+	]);
+	const empty = {
+		schema_version: LEAD_DAILY_OUTREACH_VERSION,
+		date,
+		preview_fingerprint: null,
+		approved: rows.filter(({ approved }) => approved).length,
+		drafts: [],
+	} satisfies Omit<LeadDailyOutreach, "state">;
+	if (control.paused || !control.daily_cap)
+		return { ...empty, state: "paused" };
+	const drafts = rows.flatMap((row) => {
+		const sequence = available.find(({ id }) => id === row.sequence_id);
+		return row.enrollment_status === "draft_batch" && sequence
+			? [{ row, sequence, touches: personalize(sequence, row, partner) }]
+			: [];
+	});
+	if (!drafts.length)
+		return {
+			...empty,
+			state:
+				rows.length || attempted || !weekday(at) ? "settled" : "unprepared",
+		};
+	return {
+		...empty,
+		state: "ready",
+		preview_fingerprint: previewFingerprint(
+			batch,
+			control.allow_mx_only,
+			drafts.flatMap(({ touches }) => touches),
+		),
+		drafts: drafts.map(({ row, sequence, touches }) => ({
+			enrollment_id: row.enrollment_id,
+			profile_id: row.profile_id,
+			name: row.name,
+			vertical: row.vertical,
+			city: row.city,
+			sequence_name: sequence.name,
+			reason: reason(row, at),
+			touches: touches.map(({ step_order, delay_days, subject, body }) => ({
+				step_order,
+				delay_days,
+				subject,
+				body,
+			})),
+		})),
+	};
+}
+
+// Sends already on today's calendar use the same daily cap the new batch draws on.
+async function bookedToday(tx: Transaction<DB>, owner: string, at: Date) {
+	const now = sql`${at.toISOString()}::timestamptz`;
+	const { rows } = await sql<{ booked: number }>`
+		select count(*)::int as booked from lead_outreach_send
+		where owner_user_id = ${owner} and status in ('queued', 'dispatched', 'sent', 'bounced')
+			and coalesce(sent_at, scheduled_for) >= date_trunc('day', ${now}, ${CENTRAL})
+			and coalesce(sent_at, scheduled_for) < (((${now} at time zone ${CENTRAL})::date + 1)::timestamp at time zone ${CENTRAL})
+	`.execute(tx);
+	return rows[0]?.booked ?? 0;
+}
+
+async function draftPicks(
+	tx: Transaction<DB>,
+	owner: string,
+	batch: string,
+	cap: number,
+	allowMxOnly: boolean,
+) {
+	const available = (await sequences(tx)).filter(
+		({ active, steps }) => active && steps.length,
+	);
+	const shortlist = balancedPicks(
+		await rankedPool(
+			tx,
+			[...new Set(available.flatMap(plays))],
+			allowMxOnly ? ["verified", "mx_ok"] : ["verified"],
+			cap * SHORTLIST_FACTOR,
+		),
+		available,
+	).slice(0, cap * SHORTLIST_FACTOR);
+	if (!shortlist.length) return;
+	const audience = { candidate_ids: shortlist.map(({ id }) => id) };
+	const initial = await loadProspects(tx, audience, false);
+	const emails = initial.flatMap(({ recipient_email }) =>
+		recipient_email ? [recipient_email] : [],
+	);
+	await recipientLocks(tx, emails);
+	const prospects = new Map(
+		(await loadProspects(tx, audience, true)).map((row) => [row.id, row]),
+	);
+	const ordered = shortlist.flatMap(({ id }) => prospects.get(id) ?? []);
+	const [checks, holds] = await Promise.all([
+		eligibility(tx, emails),
+		prospectHolds(tx, ordered, owner),
+	]);
+	const sequenceOf = new Map(shortlist.map((row) => [row.id, row.sequence]));
+	const picks = partitionProspects(
+		ordered,
+		checks,
+		allowMxOnly,
+		holds,
+		owner,
+	).eligible.slice(0, cap);
+	await sql`
+		insert into lead_sequence_enrollment (sequence_id, candidate_id, owner_user_id, recipient_email, batch_id)
+		select i.sequence_id, i.candidate_id, ${owner}, i.recipient_email, ${batch}
+		from jsonb_to_recordset(${JSON.stringify(
+			picks.map((row) => ({
+				sequence_id: sequenceOf.get(row.id)?.id,
+				candidate_id: row.candidate_id,
+				recipient_email: row.recipient_email,
+			})),
+		)}::jsonb) as i(sequence_id uuid, candidate_id uuid, recipient_email text)
+		on conflict do nothing
+	`.execute(tx);
+}
+
+/** Drafts today's batch once; later calls the same Central day return it unchanged. */
+export async function prepareDailyOutreach(
+	tx: Transaction<DB>,
+	owner: string,
+	at = new Date(),
+) {
+	await ownerLock(tx, owner);
+	const date = centralDate(at);
+	const batch = dailyBatchId(owner, date);
+	const control = await outreachControl(tx, owner);
+	const {
+		rows: [drafted],
+	} = await sql`
+		select from lead_sequence_enrollment where batch_id = ${batch} and owner_user_id = ${owner} limit 1
+	`.execute(tx);
+	if (!drafted && !control.paused && control.daily_cap && weekday(at)) {
+		await transitionEnrollments(
+			tx,
+			{
+				status: "stopped_manual",
+				stop_reason: "draft_superseded",
+				match: sql`e.owner_user_id = ${owner} and e.batch_id = any(${earlierBatchIds(owner, date)}::uuid[])`,
+			},
+			["draft_batch"],
+		);
+		const slots = control.daily_cap - (await bookedToday(tx, owner, at));
+		if (slots > 0)
+			await draftPicks(tx, owner, batch, slots, control.allow_mx_only);
+	}
+	return readDailyOutreach(tx, owner, at, true);
+}
+
+export const dailySkipSchema = z.strictObject({ enrollment_id: z.uuid() });
+
+export async function skipDailyDraft(
+	tx: Transaction<DB>,
+	owner: string,
+	{ enrollment_id }: z.infer<typeof dailySkipSchema>,
+	at = new Date(),
+) {
+	await ownerLock(tx, owner);
+	const skipped = await transitionEnrollments(
+		tx,
+		{
+			status: "stopped_manual",
+			stop_reason: SKIPPED,
+			match: sql`e.id = ${enrollment_id} and e.owner_user_id = ${owner}
+				and e.batch_id = ${dailyBatchId(owner, centralDate(at))}`,
+		},
+		["draft_batch"],
+	);
+	if (!skipped.length) throw new LeadManagementError(404, "not_found");
+	return readDailyOutreach(tx, owner, at);
+}
+
+export const dailyApproveSchema = z.strictObject({
+	preview_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+export function approveDailyOutreach(
+	tx: Transaction<DB>,
+	owner: string,
+	{ preview_fingerprint }: z.infer<typeof dailyApproveSchema>,
+	at = new Date(),
+) {
+	return approveCampaign(
+		tx,
+		owner,
+		{ batch_id: dailyBatchId(owner, centralDate(at)), preview_fingerprint },
+		true,
+	);
+}

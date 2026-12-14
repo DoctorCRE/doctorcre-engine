@@ -7,7 +7,7 @@ Lead Radar sends capture and email-check results to the Engine as the `lead_rada
 Set up the Studio as for [Territory Radar](../territory-radar/README.md). Run `npm ci` in the Engine checkout. Set the Studio time zone to `America/Chicago` and use its private Node environment file with `ENGINE_ORIGIN`, `ENGINE_ACCESS_CLIENT_ID` and `ENGINE_ACCESS_CLIENT_SECRET`.
 
 - The [weekly LaunchAgent](launchd/com.doctorcre.lead-radar-weekly.plist) runs Sunday at 20:30 Central. It captures NPPES providers, checks for new PECOS releases and checks pending reservoir email addresses.
-- The [daily LaunchAgent](launchd/com.doctorcre.lead-radar-daily.plist) runs Monday through Saturday at 07:00 Central. It collects Sunbiz filings, checks practice websites and verifies pending email addresses.
+- The [daily LaunchAgent](launchd/com.doctorcre.lead-radar-daily.plist) runs Monday through Saturday at 07:00 Central. It collects Sunbiz filings, checks practice websites, verifies pending email addresses and, on weekdays, drafts each partner's outreach batch for one-tap approval on Home. `LEAD_OUTREACH_PARTNERS` lists the partner slugs to draft for, separated by commas, and defaults to `joe`.
 
 Add `SUNBIZ_SFTP_USER`, `SUNBIZ_SFTP_PASSWORD` and `SUNBIZ_SFTP_HOST_KEY` to the private environment file. Obtain the account from the [Florida Division of Corporations](https://dos.fl.gov/sunbiz/other-services/data-downloads/) and verify the server's SHA-256 fingerprint through a trusted source before pinning it in `SHA256:…` format. The morning run reads completed filing days, including the date of the last successful morning run.
 

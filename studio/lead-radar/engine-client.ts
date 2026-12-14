@@ -3,6 +3,7 @@ import {
 	emailCheckStatusSchema,
 	type LeadRadarEnrich,
 	type LeadRadarIngest,
+	leadDailyOutreachSchema,
 	leadRadarEnrichSchema,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
@@ -60,16 +61,20 @@ class TransientFailure extends Error {}
 const transient = (status: number) =>
 	status === 408 || status === 429 || status >= 500;
 
-export function leadRadarClient(
-	env: Record<string, string | undefined>,
+type Env = Record<string, string | undefined>;
+type Sleep = (ms: number) => Promise<void>;
+
+function jobRequests(
+	env: Env,
 	fetcher: typeof fetch,
-	sleep: (ms: number) => Promise<void>,
+	sleep: Sleep,
+	job: Record<string, string>,
 ) {
 	const config = access.parse(env);
 	const headers = {
 		"CF-Access-Client-Id": config.ENGINE_ACCESS_CLIENT_ID,
 		"CF-Access-Client-Secret": config.ENGINE_ACCESS_CLIENT_SECRET,
-		"Engine-Job": "lead_radar",
+		...job,
 	};
 
 	async function once(url: URL, init: RequestInit) {
@@ -84,9 +89,9 @@ export function leadRadarClient(
 			: new Error(failure);
 	}
 
-	// Posts are idempotent (run_key, email), so a transient failure resends the same body.
-	async function request(path: string, body?: unknown, retry = true) {
-		const url = new URL(`/jobs/lead-radar/${path}`, config.ENGINE_ORIGIN);
+	// Posts are idempotent (run_key, email, Central day), so a transient failure resends the same body.
+	return async function request(path: string, body?: unknown, retry = true) {
+		const url = new URL(`/jobs/${path}`, config.ENGINE_ORIGIN);
 		const init: RequestInit =
 			body === undefined
 				? { headers, redirect: "manual" }
@@ -105,8 +110,15 @@ export function leadRadarClient(
 			}
 		}
 		return once(url, init);
-	}
+	};
+}
 
+export function leadRadarClient(env: Env, fetcher: typeof fetch, sleep: Sleep) {
+	const radar = jobRequests(env, fetcher, sleep, {
+		"Engine-Job": "lead_radar",
+	});
+	const request = (path: string, body?: unknown, retry = true) =>
+		radar(`lead-radar/${path}`, body, retry);
 	return {
 		lastOkAt: async (sourceId: string) =>
 			sources
@@ -137,3 +149,18 @@ export function leadRadarClient(
 }
 
 export type LeadRadarClient = ReturnType<typeof leadRadarClient>;
+
+export async function prepareDailyBatch(
+	env: Env,
+	fetcher: typeof fetch,
+	sleep: Sleep,
+	partner: string,
+) {
+	const request = jobRequests(env, fetcher, sleep, {
+		"Engine-Job": "lead_outreach",
+		"Engine-For-User": partner,
+	});
+	return leadDailyOutreachSchema.parse(
+		await request("lead-outreach/daily-batch", {}),
+	);
+}
