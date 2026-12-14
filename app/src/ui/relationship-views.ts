@@ -345,8 +345,16 @@ export function renderTeams(
       referrer ? chip(referrer) : null,
       referrer && client ? arrow("referred") : null,
       client ? chip(client) : null,
-      deal.owner && (referrer || client) ? arrow("deal owned by") : null,
-      deal.owner ? el("li", null, ownerName(deal.owner)) : null,
+      deal.owner
+        ? el(
+            "li",
+            { class: "rel-provenance-owner" },
+            referrer || client
+              ? [el("span", { "aria-hidden": "true" }, "· "), el("span", { class: "sr-only" }, "deal owned by ")]
+              : null,
+            `Owner ${ownerName(deal.owner)}`,
+          )
+        : null,
       deal.summary ? el("li", { class: "rel-provenance-phase" }, deal.summary) : null,
     ),
     el(

@@ -943,4 +943,11 @@ test("switching away from Details to Doc and selecting another record keeps pane
   await page.locator("#mapTab").click();
   const pathButton = page.locator(".rel-path-node").first();
   await expect(pathButton).toHaveAttribute("aria-label", /, (Vendor|Client|Lead|Contact|Deal)$/);
+  // Selecting a deal connection in the pane keeps the people-only map's Centered on label synced with the drawn focus card.
+  const drawnCenter = (await page.locator(".rel-lens-focus .rel-card-name").textContent())?.trim() ?? "";
+  const dealConnection = page.locator('#networkDetail [data-open-node^="deal:"]').first();
+  if ((await dealConnection.count()) > 0) {
+    await dealConnection.click();
+    await expect(page.locator("#networkCentreName")).toHaveText(drawnCenter);
+  }
 });

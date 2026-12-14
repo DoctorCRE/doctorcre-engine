@@ -108,8 +108,7 @@ test("Network shows people while Deal Teams groups seats into their sponsor camp
     "Demo Healthcare Lending",
     "→ referred ",
     "Demo Coastal Dental",
-    "→ deal owned by ",
-    "Joe",
+    "· deal owned by Owner Joe",
     "Closed · Won",
   ]);
   const camp = (key: string) => page.locator(`[data-camp="${key}"]`);

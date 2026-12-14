@@ -252,12 +252,30 @@ export function mountRelationshipNetwork({
     const active = detail.open ? shownId() : focus;
     const selectedSeat = [...canvas.querySelectorAll(".rel-seat > .rel-node")].find((node) => node.dataset.node === focus);
     const ties = new Set([...selectedSeat?.parentElement.querySelectorAll(".rel-tie") ?? []].map((tie) => tie.dataset.node));
-    for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus), .rel-table [data-node]")) {
+    for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus)")) {
       const current = Boolean(active) && node.dataset.node === active;
       node.classList.toggle("is-selected", current);
       if (node.matches(".rel-node")) node.classList.toggle("is-near", ties.has(node.dataset.node));
       if (current) node.setAttribute("aria-current", "true");
       else node.removeAttribute("aria-current");
+    }
+    for (const table of document.querySelectorAll(".rel-table")) {
+      const rows = [...table.querySelectorAll("[data-node]")];
+      const exact = opener?.element?.isConnected && table.contains(opener.element) && opener.element.dataset.node === active
+        ? opener.element
+        : null;
+      const chosen = active
+        ? (exact
+          ?? rows.find((row) => row.dataset.node === active && !row.classList.contains("rel-intro"))
+          ?? rows.find((row) => row.dataset.node === active)
+          ?? null)
+        : null;
+      for (const row of rows) {
+        const current = row === chosen;
+        row.classList.toggle("is-selected", current);
+        if (current) row.setAttribute("aria-current", "true");
+        else row.removeAttribute("aria-current");
+      }
     }
     redrawWires();
   };
@@ -407,11 +425,15 @@ export function mountRelationshipNetwork({
   };
   const paintCentreControl = (teams) => {
     const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;
-    const centre = snapshot?.nodes.find((n) => n.id === focus);
-    const fallback = teams || centre ? null : defaultCentre();
+    const mapNodes = !teams && snapshot ? mapNetwork().nodes : [];
+    const drawnId = !teams ? canvas.querySelector(".rel-lens-focus")?.dataset.node : null;
+    const explicit = !teams ? mapNodes.find((n) => n.id === focus) ?? null : null;
+    const drawn = !teams && focus && !explicit && drawnId ? mapNodes.find((n) => n.id === drawnId) ?? null : null;
+    const fallback = teams || explicit ? null : (drawn ?? defaultCentre());
+    const defaultId = !teams ? defaultCentre()?.id ?? null : null;
     $("networkCentre").querySelector(".rel-centre-label").textContent = teams ? "Deal" : "Centered on";
-    $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : (centre ?? fallback)?.name ?? "Most connected";
-    $("networkCentreHint").hidden = teams || Boolean(centre) || !fallback;
+    $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : (explicit ?? fallback)?.name ?? "Most connected";
+    $("networkCentreHint").hidden = teams || Boolean(explicit) || !fallback || fallback.id !== defaultId;
     $("networkCentre").disabled = !snapshot || (teams && !deal);
   };
   const paintChrome = () => {
