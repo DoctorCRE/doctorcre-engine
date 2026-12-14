@@ -162,6 +162,7 @@ test("a signed representation agreement on the deal's files or mail secures repr
 	const message = id(35);
 	const both = id(36);
 	const copied = id(37);
+	const unsigned = id(38);
 	const file = (
 		n: number,
 		deal: string,
@@ -185,21 +186,32 @@ test("a signed representation agreement on the deal's files or mail secures repr
 			${file(43, named, "Example_ERA_signed.pdf", "other", "2025-03-06T03:00:00Z")},
 			${file(44, lookalike, "Example ERA draft.pdf", "other", "2025-03-07T18:00:00Z")},
 			${file(45, lookalike, "Example New Era Dental signed plan.pdf", "other", "2025-03-07T18:00:00Z")},
-			${file(46, lookalike, "Example signed ERA.pdf", "representation_agreement", "2025-03-07T18:00:00Z")};
+			${file(46, lookalike, "Example signed ERA.pdf", "representation_agreement", "2025-03-07T18:00:00Z")},
+			${file(49, lookalike, "Example ERA - Not Signed.pdf", "other", "2025-03-07T18:00:00Z")},
+			${file(50, lookalike, "Example ERA to be signed.docx", "other", "2025-03-07T18:00:00Z")},
+			${file(51, lookalike, "Example ERA signed template.docx", "other", "2025-03-07T18:00:00Z")},
+			${file(52, lookalike, "Example Signed Representative Agreement.pdf", "other", "2025-03-07T18:00:00Z")},
+			${file(53, lookalike, "Example ERA unsigned (signed copy to follow).pdf", "other", "2025-03-07T18:00:00Z")};
 		insert into document (id, name, r2_key, deal_id, kind, version, content_type, sha256, bytes, created_at) values
 			${file(48, both, "Example ERA executed.pdf", "other", "2025-03-20T18:00:00Z")};
 		insert into document (id, name, r2_key, content_type) values
-			('${id(47)}', 'Example Exclusive Representation Agreement (Completed).pdf', 'example/era-47', 'application/pdf');
+			('${id(47)}', 'Example Exclusive Representation Agreement (Completed).pdf', 'example/era-47', 'application/pdf'),
+			('${id(54)}', 'Example ERA to be signed.docx', 'example/era-54', 'application/pdf'),
+			('${id(55)}', 'Example ERA draft - signed by agent only.pdf', 'example/era-55', 'application/pdf');
 		insert into activity (id, kind, happened_at) values ('${message}', 'email', '2025-03-09T16:00:00Z'),
-			('${copied}', 'email', '2025-03-11T16:00:00Z');
+			('${copied}', 'email', '2025-03-11T16:00:00Z'), ('${unsigned}', 'email', '2025-03-12T16:00:00Z');
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${message}', 'example-era', 'client@example.test', 'Example signed', 'Example'),
-				('${copied}', 'example-era-copy', 'client@example.test', 'Example signed', 'Example');
-		insert into activity_about (activity_id, deal_id) values ('${message}', '${mailed}'), ('${copied}', '${both}');
-		insert into email_document (email_activity_id, document_id) values ('${message}', '${id(47)}'), ('${copied}', '${id(48)}');
+				('${copied}', 'example-era-copy', 'client@example.test', 'Example signed', 'Example'),
+				('${unsigned}', 'example-era-unsigned', 'joe@example.test', 'Example for signature', 'Example');
+		insert into activity_about (activity_id, deal_id) values ('${message}', '${mailed}'), ('${copied}', '${both}'),
+			('${unsigned}', '${lookalike}');
+		insert into email_document (email_activity_id, document_id) values ('${message}', '${id(47)}'), ('${copied}', '${id(48)}'),
+			('${unsigned}', '${id(46)}'), ('${unsigned}', '${id(54)}'), ('${unsigned}', '${id(55)}');
 		set local engine.job = 'mail_capture';
 		set local engine.user_id = '${joe}';
-		insert into email_mailbox (activity_id, user_id) values ('${message}', '${joe}'), ('${copied}', '${joe}');
+		insert into email_mailbox (activity_id, user_id) values ('${message}', '${joe}'), ('${copied}', '${joe}'),
+			('${unsigned}', '${joe}');
 		commit;`);
 	const representation = async (viewer: string, deal: string) => {
 		const { result } = await readWithPlans(

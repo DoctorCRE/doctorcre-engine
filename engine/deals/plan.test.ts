@@ -8,6 +8,7 @@ import { checklistOf } from "./checklist.ts";
 import { readNextBoard } from "./next-board.ts";
 import { readNextDealDetail } from "./next-detail.ts";
 import { forecastAttention, forecastChain, planOf } from "./plan.ts";
+import { planForRead } from "./plan-read.ts";
 
 type Facts = Parameters<typeof planOf>[0];
 
@@ -1060,94 +1061,199 @@ test("intake topics fold into one Onboarding call dated by the call, with each t
 	});
 });
 
-test("a call report proving a topic dates an unrecorded Onboarding call, and topics stay open until a call is recorded", () => {
-	const settlement = (day: string) => ({
-		todo_key: "requirements",
-		state: "proved_on_day" as const,
-		source: {
-			source_kind: "call_report",
-			source_id: "example-call",
-			occurred_on: day,
-		},
-		corroborating: [],
+// The v2 purchase intake read the way the Deal page reads it: approved steps, recorded progress and evidence.
+const INTAKE_STEPS = [
+	["prepare_intake", "Prepare for the introduction"],
+	["intro_call", "Lead the introduction call"],
+	["record_intro", "Record the call with consent"],
+	["requirements", "Confirm client requirements"],
+	["representation", "Secure signed representation"],
+	["bank_approval", "Verify funding approval"],
+	["purchase_lease_analysis", "Compare purchase and lease"],
+	["financing_prework", "Prepare purchase financing"],
+] as const;
+type ReadFacts = Parameters<typeof planForRead>[0];
+type Progress = { finished_on?: string; skip_reason?: string };
+const intakeRead = ({
+	progress = {},
+	evidence = [],
+	own_dates = {},
+	today = "2030-05-20",
+}: {
+	progress?: Record<string, Progress>;
+	evidence?: [todo_key: string, occurred_on: string, source_kind?: string][];
+	own_dates?: Record<string, string>;
+	today?: string;
+}) => {
+	const steps = INTAKE_STEPS.map(([todo_key, label], position) => {
+		const { finished_on = null, skip_reason = null } = progress[todo_key] ?? {};
+		return {
+			todo_key,
+			label,
+			phase: "research",
+			position,
+			completion_mode: "evidence" as const,
+			track: "main" as const,
+			notes: null,
+			skipped: skip_reason !== null,
+			skip_reason,
+			finished_on,
+			settled: finished_on !== null,
+			skip_by: skip_reason === null ? null : "joe",
+			checked_by: finished_on === null ? null : "joe",
+			legacy_attestation: false,
+		};
 	});
-	const called = row(
-		planOf(
-			intake({
-				requirements: {
-					status: "complete",
-					finished_on: "2030-04-09",
-					settlement: settlement("2030-04-09"),
-				},
-			}),
-		),
-		"intro_call",
-	);
-	assert.partialDeepStrictEqual(called, {
-		state: "finished",
-		from_on: "2030-04-09",
-		to_on: "2030-04-09",
-	});
-	const twice = row(
-		planOf(
-			intake({
-				requirements: {
-					status: "complete",
-					finished_on: "2030-04-09",
-					settlement: settlement("2030-04-09"),
-				},
-				record_intro: {
-					status: "complete",
-					finished_on: "2030-04-07",
-					settlement: { ...settlement("2030-04-07"), todo_key: "record_intro" },
-				},
-			}),
-		),
-		"intro_call",
-	);
-	assert.partialDeepStrictEqual(twice, { to_on: "2030-04-07" });
-	const skipped = row(
-		planOf(
-			intake({
-				intro_call: { status: "skipped", skip_reason: "Example: met by email" },
-				requirements: {
-					status: "complete",
-					finished_on: "2030-04-09",
-					settlement: settlement("2030-04-09"),
-				},
-			}),
-		),
-		"intro_call",
-	);
-	assert.equal(
-		skipped?.state,
-		"skipped",
-		"a partner's skip outranks a call report",
-	);
-	const other = {
-		...settlement("2030-04-09"),
-		source: {
-			source_kind: "deal_invoice",
-			source_id: "x",
-			occurred_on: "2030-04-09",
+	const facts: ReadFacts = {
+		id: "example-deal",
+		owner: "joe",
+		reason: null,
+		type: null,
+		kind: "purchase",
+		renewal_lease_unrecorded: false,
+		invoiced_on: null,
+		workflow: {
+			id: "example-workflow",
+			selector: "standard",
+			deal_kind: "purchase",
+			forecast_kind: "purchase",
+			state: "current",
+			version: 1,
+			steps,
 		},
+		step_evidence: evidence.map(
+			([todo_key, occurred_on, source_kind = "call_report"], n) => ({
+				todo_key,
+				source_kind,
+				source_id: `example-call-${n}`,
+				occurred_on,
+				detail: "Call with consent and a named purpose",
+			}),
+		),
+		phase: "research",
+		outcome: null,
+		phase_spans: [{ phase: "research", from_on: "2030-05-01", to_on: null }],
+		lengths: Object.fromEntries(INTAKE_STEPS.map(([key]) => [key, 5])),
+		own_dates,
+		steps: [],
+		critical_dates: [],
+		today,
+		attention: null,
 	};
-	const uncalled = row(
-		planOf(
-			intake({
-				requirements: {
-					status: "complete",
-					finished_on: "2030-04-09",
-					settlement: other,
-				},
-			}),
-		),
-		"intro_call",
-	);
-	assert.equal(uncalled?.state, "not_recorded");
+	return planForRead(facts).plan;
+};
+
+test("the earliest call report on any intake topic dates an unrecorded Onboarding call", () => {
+	const reported = intakeRead({
+		evidence: [
+			["requirements", "2030-05-14"],
+			["record_intro", "2030-05-12"],
+		],
+	});
+	assert.partialDeepStrictEqual(row(reported, "intro_call"), {
+		state: "finished",
+		to_on: "2030-05-12",
+	});
 	assert.deepEqual(
-		uncalled?.parts?.map(({ state }) => state),
-		["open", "open", "recorded", "open"],
+		row(reported, "intro_call")?.parts?.map(({ id, state, on }) => [
+			id,
+			state,
+			on,
+		]),
+		[
+			["prepare_intake", "covered", null],
+			["record_intro", "covered", null],
+			["requirements", "recorded", "2030-05-14"],
+			["purchase_lease_analysis", "covered", null],
+		],
+	);
+	assert.partialDeepStrictEqual(
+		row(
+			intakeRead({ evidence: [["record_intro", "2030-05-12"]] }),
+			"intro_call",
+		),
+		{ state: "finished", to_on: "2030-05-12" },
+		"a report on a topic without its own proof still dates the call",
+	);
+	assert.partialDeepStrictEqual(
+		row(
+			intakeRead({
+				progress: { intro_call: { finished_on: "2030-05-15" } },
+				evidence: [["record_intro", "2030-05-12"]],
+			}),
+			"intro_call",
+		),
+		{ state: "finished", to_on: "2030-05-15" },
+		"a partner's own record of the call outranks a report",
+	);
+	assert.partialDeepStrictEqual(
+		row(
+			intakeRead({
+				progress: { intro_call: { skip_reason: "Example: met by email" } },
+				evidence: [["record_intro", "2030-05-12"]],
+			}),
+			"intro_call",
+		),
+		{
+			state: "skipped",
+			parts: [
+				"prepare_intake",
+				"record_intro",
+				"requirements",
+				"purchase_lease_analysis",
+			].map((id) => ({ id, state: "open" })),
+		},
+		"a partner's skip outranks a call report and covers no topic",
+	);
+	const uncalled = intakeRead({
+		evidence: [
+			["record_intro", "2030-05-12", "workflow_email"],
+			["financing_prework", "2030-05-12"],
+		],
+	});
+	assert.equal(row(uncalled, "intro_call")?.state, "current");
+	assert.deepEqual(
+		row(uncalled, "intro_call")?.parts?.map(({ state }) => state),
+		["open", "open", "open", "open"],
+	);
+	assert.notEqual(
+		row(uncalled, "bank_approval")?.state,
+		"finished",
+		"a call report dates only the Onboarding call",
+	);
+});
+
+test("a target saved on a topic the Onboarding call covers neither stalls nor moves the forecast", () => {
+	const checked = { intro_call: { finished_on: "2030-05-10" } };
+	const plain = intakeRead({ progress: checked, today: "2030-05-12" });
+	assert.equal(plain.stale, null);
+	assert.equal(
+		row(plain, "intro_call")?.parts?.find(({ id }) => id === "requirements")
+			?.state,
+		"covered",
+	);
+	assert.partialDeepStrictEqual(row(plain, "representation"), {
+		state: "current",
+		expected_to_on: "2030-05-15",
+	});
+	for (const target_on of ["2030-05-11", "2030-06-15"])
+		assert.deepEqual(
+			intakeRead({
+				progress: checked,
+				own_dates: { requirements: target_on },
+				today: "2030-05-12",
+			}),
+			plain,
+			`a hidden ${target_on} target`,
+		);
+	const working = intakeRead({ today: "2030-05-02" });
+	assert.deepEqual(
+		intakeRead({
+			own_dates: { record_intro: "2030-06-15" },
+			today: "2030-05-02",
+		}),
+		working,
+		"a hidden topic's target cannot move an open call either",
 	);
 });
 
