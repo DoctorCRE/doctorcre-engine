@@ -5515,9 +5515,7 @@ function LeadJobs({
           })}
         </ol>
       )}
-      {reviewedJobs.length > 0 && (
-        <ReviewedPreview key={reviewedJobs.map(({ id }) => id).join()} jobs={reviewedJobs} />
-      )}
+      {reviewedJobs.length > 0 && <ReviewedPreview key={reviewedJobs.map(({ id }) => id).join()} jobs={reviewedJobs} />}
     </section>
   );
 }
