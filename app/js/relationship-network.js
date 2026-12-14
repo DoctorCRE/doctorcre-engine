@@ -265,6 +265,21 @@ export function mountRelationshipNetwork({
     });
   }, { capture: true, passive: true, signal: localEvents.signal });
 
+  const selectedTableRow = (table, active) => {
+    if (!active) return null;
+    const rows = [...table.querySelectorAll("[data-node]")];
+    if (opener?.element?.isConnected && table.contains(opener.element) && opener.element.dataset.node === active) {
+      return opener.element;
+    }
+    if (opener?.suggestion && opener.node === active) {
+      const offer = rows.find((row) => row.dataset.suggestion === opener.suggestion);
+      if (offer) return offer;
+    }
+    return rows.find((row) => row.dataset.node === active && !row.classList.contains("rel-intro"))
+      ?? rows.find((row) => row.dataset.node === active)
+      ?? null;
+  };
+
   const highlight = () => {
     const active = detail.open ? shownId() : focus;
     const selectedSeat = [...canvas.querySelectorAll(".rel-seat > .rel-node")].find((node) => node.dataset.node === focus);
@@ -277,19 +292,8 @@ export function mountRelationshipNetwork({
       else node.removeAttribute("aria-current");
     }
     for (const table of document.querySelectorAll(".rel-table")) {
-      const rows = [...table.querySelectorAll("[data-node]")];
-      const exact = opener?.element?.isConnected && table.contains(opener.element) && opener.element.dataset.node === active
-        ? opener.element
-        : (opener?.suggestion && opener.node === active
-          ? rows.find((row) => row.dataset.suggestion === opener.suggestion) ?? null
-          : null);
-      const chosen = active
-        ? (exact
-          ?? rows.find((row) => row.dataset.node === active && !row.classList.contains("rel-intro"))
-          ?? rows.find((row) => row.dataset.node === active)
-          ?? null)
-        : null;
-      for (const row of rows) {
+      const chosen = selectedTableRow(table, active);
+      for (const row of table.querySelectorAll("[data-node]")) {
         const current = row === chosen;
         row.classList.toggle("is-selected", current);
         if (current) row.setAttribute("aria-current", "true");
@@ -442,17 +446,26 @@ export function mountRelationshipNetwork({
       : empty("No offered introductions"));
     return { referrers: referrals.length, offers: allIntros.length };
   };
+  const mapCentreState = () => {
+    if (!snapshot) return { name: "Most connected", showHint: false };
+    const network = mapNetwork();
+    const explicit = network.nodes.find((n) => n.id === focus) ?? null;
+    if (explicit) return { name: explicit.name, showHint: false };
+    const defaultMapCentre = egoLens(network, null)?.centre ?? null;
+    const drawnId = focus ? canvas.querySelector(".rel-lens-focus")?.dataset.node : null;
+    const drawn = drawnId ? network.nodes.find((n) => n.id === drawnId) ?? null : null;
+    const fallback = drawn ?? defaultMapCentre;
+    return {
+      name: fallback?.name ?? "Most connected",
+      showHint: Boolean(fallback && fallback.id === defaultMapCentre?.id),
+    };
+  };
   const paintCentreControl = (teams) => {
     const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;
-    const mapNodes = !teams && snapshot ? mapNetwork().nodes : [];
-    const defaultMapCentre = !teams && snapshot ? egoLens(mapNetwork(), null)?.centre ?? null : null;
-    const drawnId = !teams ? canvas.querySelector(".rel-lens-focus")?.dataset.node : null;
-    const explicit = !teams ? mapNodes.find((n) => n.id === focus) ?? null : null;
-    const drawn = !teams && focus && !explicit && drawnId ? mapNodes.find((n) => n.id === drawnId) ?? null : null;
-    const fallback = teams || explicit ? null : (drawn ?? defaultMapCentre);
+    const state = teams ? { name: deal?.name ?? "None yet", showHint: false } : mapCentreState();
     $("networkCentre").querySelector(".rel-centre-label").textContent = teams ? "Deal" : "Centered on";
-    $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : (explicit ?? fallback)?.name ?? "Most connected";
-    $("networkCentreHint").hidden = teams || Boolean(explicit) || !fallback || fallback.id !== defaultMapCentre?.id;
+    $("networkCentreName").textContent = state.name;
+    $("networkCentreHint").hidden = !state.showHint;
     $("networkCentre").disabled = !snapshot || (teams && !deal);
   };
   const paintChrome = () => {

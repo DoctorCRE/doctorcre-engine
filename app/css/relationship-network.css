@@ -12,7 +12,7 @@
 .relationships-page :is(.v2-row, .v2-menu-item):focus-visible { outline-offset: -2px; }
 
 .rel-page { display: flex; flex: 1; flex-direction: column; min-block-size: 0; color: var(--fg-1); }
-.rel-page :where(h2, h3, p, ul, dl):not(.v2-pane-title) { margin-block: 0; }
+.rel-page :where(:is(h2, h3, p, ul, dl):not(.v2-pane-title)) { margin-block: 0; }
 .rel-pane-host .v2-pane-title { margin-block: var(--space-1) var(--space-3); }
 :where(.rel-page, .rel-detail) ul { padding: 0; list-style: none; }
 
