@@ -33,6 +33,7 @@ import {
   scenarioInputsFromOffer,
   TERM_FIELD_ROWS,
 } from "./offer-rounds.ts";
+import { modeledFromScenario, NegotiationBrief } from "./offer-rounds-negotiation.tsx";
 
 export { mountDealRfpLoi } from "./deal-rfp-loi";
 
@@ -206,6 +207,7 @@ type CounterofferModelerProps = {
   commissionRatePct?: number | null;
   onSaveDealNote?: (payload: CounterofferNotePayload) => void | Promise<void>;
   onDraftCounterEmail?: (payload: CounterofferEmailPayload) => void | Promise<void>;
+  onInputsChange(inputs: OfferScenarioInputs | null): void;
   onClose(): void;
 };
 
@@ -218,6 +220,7 @@ function CounterofferModeler({
   commissionRatePct,
   onSaveDealNote,
   onDraftCounterEmail,
+  onInputsChange,
   onClose,
 }: CounterofferModelerProps) {
   const idPrefix = useId();
@@ -244,6 +247,7 @@ function CounterofferModeler({
 
   const { inputs, errors } = useMemo(() => parseDraftStrings(draft), [draft]);
   const hasErrors = Object.keys(errors).length > 0;
+  useEffect(() => onInputsChange(hasErrors ? null : inputs), [hasErrors, inputs, onInputsChange]);
   const comparison = useMemo(
     () => compareCounterofferScenario(baseOffer, inputs, defaults),
     [baseOffer, inputs, defaults],
@@ -513,10 +517,9 @@ export function OfferRoundsPanel({
 }: OfferRoundsPanelProps) {
   const labelMap = useMemo(() => toStringMap(propertyLabels), [propertyLabels]);
   const docNameMap = useMemo(() => toStringMap(documentNames), [documentNames]);
-  const groups = useMemo(() => {
-    const parsed = parseDealOfferRounds(offers, dealId);
-    return groupAndCompareOfferRounds(parsed, dealId, labelMap);
-  }, [offers, dealId, labelMap]);
+  const parsed = useMemo(() => parseDealOfferRounds(offers, dealId), [offers, dealId]);
+  const groups = useMemo(() => groupAndCompareOfferRounds(parsed, dealId, labelMap), [parsed, dealId, labelMap]);
+  const [modeledInputs, setModeledInputs] = useState<OfferScenarioInputs | null>(null);
 
   const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null);
   const selectedContext = useMemo(() => {
@@ -706,6 +709,13 @@ export function OfferRoundsPanel({
         </article>
       ))}
 
+      <NegotiationBrief
+        offers={parsed}
+        propertyLabels={labelMap}
+        documentNames={docNameMap}
+        modeled={selectedContext && modeledInputs ? modeledFromScenario(selectedContext.offer, modeledInputs) : null}
+      />
+
       {selectedContext && (
         <CounterofferModeler
           key={selectedContext.offer.id}
@@ -717,6 +727,7 @@ export function OfferRoundsPanel({
           {...(commissionRatePct !== undefined ? { commissionRatePct } : {})}
           {...(onSaveDealNote ? { onSaveDealNote } : {})}
           {...(onDraftCounterEmail ? { onDraftCounterEmail } : {})}
+          onInputsChange={setModeledInputs}
           onClose={() => setSelectedOfferId(null)}
         />
       )}

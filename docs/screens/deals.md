@@ -124,6 +124,8 @@ Use **Prepare package** to preview an RFP or LOI for one counterparty and one pr
 
 From 1024px Documents is one flush surface and the page never scrolls. One bar holds the heading and the update time. Filed files scroll above a slim drop zone. Filed offer rounds sit beside them on a seam and scroll on their own. With nothing filed, the drop zone takes the room. Searchable files, with an open file's quoted lines, fill the same surface and scroll inside it. A file's text opens at screen height, with its pages and its comments side by side, each scrolling. Offer rounds compare side by side, one term per line, with changed terms marked. Try terms opens the working copy in view below the rounds.
 
+The negotiation grid under the rounds shows one property's latest quote, counter, working copy and agreed terms side by side, each citing its exact round and file versions. It lists nonfinancial terms as redlines, open requests, their terms or matches, marks protections, and names the next expiry. Superseded, withdrawn and rejected rounds move to the earlier rounds list. The grid offers three texts. The client summary and the counter draft cover only the chosen property and leave out claims heard. Partner coaching is internal and adds claims and other active properties. Joe or Dell decides; nothing is chosen automatically.
+
 Below 1024px the page scrolls in the same order, every control is a 44px touch target, and a turned phone's deal header scrolls away.
 
 ### Client portal
