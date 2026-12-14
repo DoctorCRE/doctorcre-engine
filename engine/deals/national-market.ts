@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
@@ -87,3 +87,17 @@ export async function linkMarketAgent(
 			new Refusal(400, "invalid_field_value", { fields: ["market_agent_id"] }),
 		);
 }
+
+export const relationshipCoverageCohorts = (
+	marketId: RawBuilder<unknown>,
+	minimum: number,
+) => sql`
+	select cv.vertical
+	from deal d join deal_state ds on ds.deal_id = d.id
+	join deal_party dp on dp.deal_id = d.id and dp.role = 'client'
+	join client_vertical cv on cv.party_id = dp.party_id
+	left join client_brand b on b.location_id = dp.party_id
+		and daterange(b.started_on, b.ended_on) @> ${today}
+	where d.market_id = ${marketId} and ds.cohort = 'open' and not ds.parked
+	group by cv.vertical
+	having count(distinct coalesce(b.brand_id, dp.party_id)) >= ${minimum}`;

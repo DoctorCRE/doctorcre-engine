@@ -3,6 +3,7 @@ import { heldParties } from "../contact-holds.ts";
 import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import type { Snapshot } from "./network.ts";
+import { relationshipOutcomes } from "./next-network-outcomes.ts";
 import { activeDates, warmEvidence } from "./next-network-paths.ts";
 
 // The app rejects names consisting only of characters removed by String.trim().
@@ -153,6 +154,7 @@ export async function readNextNetwork(db: Transaction<DB>) {
 		select jsonb_build_object(
 			'nodes', coalesce((select jsonb_agg(item order by item->>'name', item->>'id') from nodes), '[]'),
 			'edges', coalesce((select jsonb_agg(to_jsonb(e) order by e.id) from edges e), '[]'),
+			'relationship_outcomes', ${relationshipOutcomes},
 			'warm_facts', coalesce((select jsonb_object_agg('party:' || p.id, ${warmEvidence(sql.ref("p.id"), sql.ref("v.disposition"))})
 				from parties p left join party_role v on v.party_id = p.id and v.role = 'vendor'
 				where exists (select from party_link l where l.kind = 'can_introduce'

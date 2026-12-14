@@ -348,6 +348,8 @@ export function mountRelationshipNetwork({
       deals: (network.connectionsByNode.get(centre.id) ?? []).filter(({ other }) => other.kind === "deal" && !other.outcome).length,
       lens, paths: warmPaths(network, centre.id), trail: trail.map((id) => nodes.get(id)).filter(Boolean),
       focus, expanded, nodeMeta, ownerName: partnerName,
+      outcomes: network.relationship_outcomes,
+      outcomesOpen: Boolean(canvas.querySelector(".relationship-outcomes[open]")),
     });
     const connected = new Set(network.edges.flatMap(participants)).size;
     const summary = connected

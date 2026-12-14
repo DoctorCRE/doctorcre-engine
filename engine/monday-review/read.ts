@@ -20,6 +20,7 @@ import {
 } from "../ontology/open-deals.ts";
 import { type FollowUp, prospectQuery, titled } from "../prospects/read.ts";
 import type { DatabaseEnv } from "../reader.ts";
+import { readRelationshipOutcomes } from "../relationships/next-network-outcomes.ts";
 
 export const isMonday = (day: unknown): day is string =>
 	isCalendarDate(day) &&
@@ -258,7 +259,8 @@ export const mondayReviewReads = new Hono<DatabaseEnv>().get(
 			const open_deals = definition
 				? await readOpenDeals(db, { surface: "home" }, definition, day)
 				: { status: "unavailable" };
-			return { ...review, open_deals };
+			const relationship_outcomes = await readRelationshipOutcomes(db);
+			return { ...review, open_deals, relationship_outcomes };
 		});
 	},
 );

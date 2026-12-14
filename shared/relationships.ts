@@ -1,5 +1,6 @@
 import type { StepPurpose } from "./deals.ts";
 import type { Partner } from "./directory.ts";
+import type { RelationshipOutcomes } from "./relationship-outcomes.ts";
 
 export const RELATIONSHIP_NETWORK_CONTRACT = "relationship-network.v1";
 export const RELATIONSHIP_NETWORK_SCHEMA = "carr-relationship-network.v1";
@@ -51,6 +52,7 @@ export type RelationshipNetwork = {
 	edges: RelationshipEdge[];
 	referrals: (ReferralCount & { win_rate: number | null })[];
 	suggestions: IntroductionSuggestion[];
+	relationship_outcomes?: RelationshipOutcomes;
 	can_request_introductions?: boolean;
 	focused_activity?: {
 		id: string;

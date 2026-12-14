@@ -284,3 +284,7 @@ small, .small { font-size: var(--font-size-1); color: var(--fg-muted); }
   background-color: var(--danger);
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
+
+.relationship-outcomes > summary { min-block-size: var(--touch); align-content: center; cursor: pointer; font-weight: var(--font-weight-strong); }
+.relationship-outcomes__body { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+.rel-lens .relationship-outcomes__body { max-block-size: 22dvh; overflow-y: auto; }

@@ -2,12 +2,14 @@ import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, 
 import { createRoot } from "react-dom/client";
 import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "../../js/live-client.js";
 import { pageScroller } from "../../js/touch-layout.js";
+import { dom } from "./dom.ts";
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import { parseReviewFacts, type ReviewFacts, reviewFactLines } from "./monday-review-facts.ts";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
 import { NoteField, ProspectFollowUp, ProspectNote } from "./prospect-saves";
+import { renderRelationshipOutcomes } from "./relationship-views-outcomes.ts";
 import { refreshWhileVisible } from "./visible-refresh";
 
 type Stamp = Pick<ReviewNote, "by" | "at">;
@@ -68,9 +70,9 @@ function reviewStage(row: ReviewItem) {
   return row.phase && stageOrder.has(row.phase) ? row.phase : "other";
 }
 
-function parseReview(result: unknown): ReviewItem[] {
+function parseReview(result: unknown) {
   if (!record(result) || !Array.isArray(result.items)) throw new Error("Invalid review");
-  return result.items.map((row: unknown) => {
+  const items = result.items.map((row: unknown): ReviewItem => {
     if (!record(row)) throw new Error("Invalid review item");
     const deal = text(row.deal_id);
     const id = deal ?? text(row.party_id);
@@ -110,6 +112,7 @@ function parseReview(result: unknown): ReviewItem[] {
       }),
     };
   });
+  return { items, outcomes: result.relationship_outcomes };
 }
 
 function Notes({ notes, data }: { notes: ReviewNote[]; data: ReviewData }) {
@@ -500,6 +503,21 @@ function Item({
   );
 }
 
+function ReviewRelationshipOutcomes({ report }: { report: unknown }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = host.current;
+    if (!container) return;
+    const details = renderRelationshipOutcomes(
+      dom(container.ownerDocument),
+      report,
+      Boolean(container.querySelector("details[open]")),
+    );
+    container.replaceChildren(...(details ? [details] : []));
+  }, [report]);
+  return report == null ? null : <div ref={host} />;
+}
+
 function Review({ data }: { data: ReviewData }) {
   const [url] = useState(() => new URL(location.href));
   const [list, setList] = useState(url.searchParams.get("layout") !== "single");
@@ -510,6 +528,7 @@ function Review({ data }: { data: ReviewData }) {
   const [unreviewed, setUnreviewed] = useState(url.searchParams.has("unreviewed"));
   const [selected, setSelected] = useState(url.searchParams.get("item"));
   const [rows, setRows] = useState<ReviewItem[] | "unavailable" | null>(null);
+  const [outcomes, setOutcomes] = useState<unknown>();
   const mode = url.searchParams.get("mode");
   const [edits, setEdits] = useState<ReviewEdits | null>(null);
   const partnerEdits = useRef<Promise<ReviewEdits | null> | null>(null);
@@ -533,10 +552,11 @@ function Review({ data }: { data: ReviewData }) {
         const editing = canEdit ? await partnerEdits.current : null;
         if (request === sequence.current) {
           setEdits(editing ?? null);
-          setRows(fresh);
+          setRows(fresh.items);
+          setOutcomes(fresh.outcomes);
           setRevision(request);
         }
-        return fresh;
+        return fresh.items;
       } catch {
         if (request === sequence.current) {
           if (initial) setRows("unavailable");
@@ -572,9 +592,11 @@ function Review({ data }: { data: ReviewData }) {
   );
   const item = visible[index];
   const activeKey = item && itemKey(item);
-  const applyRows = useEffectEvent((fresh: ReviewItem[]) => {
+  const applyRows = useEffectEvent((review: unknown) => {
+    const fresh = parseReview(review);
     setSelected((previous) => previous ?? activeKey ?? null);
-    setRows(fresh);
+    setRows(fresh.items);
+    setOutcomes(fresh.outcomes);
   });
   useEffect(() => {
     if (!revision) return;
@@ -583,7 +605,7 @@ function Review({ data }: { data: ReviewData }) {
         const request = sequence.current;
         try {
           const { review } = await data.read(signal);
-          if (!signal.aborted && request === sequence.current) applyRows(parseReview(review));
+          if (!signal.aborted && request === sequence.current) applyRows(review);
         } catch (error) {
           if (!signal.aborted && request === sequence.current) {
             reportAppFailure("Could not refresh Monday review.", error);
@@ -771,6 +793,7 @@ function Review({ data }: { data: ReviewData }) {
               </>
             )}
           </div>
+          <ReviewRelationshipOutcomes report={outcomes} />
         </>
       )}
     </>

@@ -20,6 +20,9 @@ export type Snapshot = {
 	edges: RelationshipEdge[];
 	nodes: RelationshipNode[];
 	referrals: ReferralCount[];
+	relationship_outcomes?: NonNullable<
+		RelationshipNetwork["relationship_outcomes"]
+	>;
 	warm_facts?: Record<string, WarmEvidence>;
 };
 
