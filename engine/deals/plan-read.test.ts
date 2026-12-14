@@ -155,8 +155,13 @@ test("stepsOf batches open step change_id lookups instead of scanning change per
 });
 
 test("a signed representation agreement on the deal's files or mail secures representation on its day", async () => {
-	const [filed, named, mailed, lookalike, both] = [31, 32, 33, 34, 36].map(id);
-	const [message, copied] = [35, 37].map(id);
+	const filed = id(31);
+	const named = id(32);
+	const mailed = id(33);
+	const lookalike = id(34);
+	const message = id(35);
+	const both = id(36);
+	const copied = id(37);
 	const file = (
 		n: number,
 		deal: string,
@@ -203,9 +208,10 @@ test("a signed representation agreement on the deal's files or mail secures repr
 			async (tx) => {
 				const detail = await readNextDealDetail(tx, deal);
 				assert.ok("plan" in detail);
-				return detail.plan.rows.find(
-					(row) => row.kind === "todo" && row.id === "representation",
+				const [row] = detail.plan.rows.flatMap((row) =>
+					row.kind === "todo" && row.id === "representation" ? [row] : [],
 				);
+				return row;
 			},
 			() => false,
 		);
