@@ -32,6 +32,7 @@ const themes = [
 
 const listRoute = /\/api\/engine\/closing-anniversaries$/;
 const nextRoute = /\/api\/engine\/closing-anniversaries\/next$/;
+const careRoute = /\/api\/engine\/closing-anniversaries\/care$/;
 
 async function stubFill(browser: Browser, fill: Fill) {
   const rows: Record<Exclude<Fill, "error">, JsonValue> = {
@@ -41,7 +42,9 @@ async function stubFill(browser: Browser, fill: Fill) {
   };
   await browser.unroute(listRoute);
   await browser.unroute(nextRoute);
+  await browser.unroute(careRoute);
   await browser.route(nextRoute, (route) => route.fulfill({ json: nextAnniversary }));
+  await browser.route(careRoute, (route) => route.fulfill({ json: [] }));
   await browser.route(listRoute, (route) =>
     route.fulfill(fill === "error" ? { status: 503, json: { error: "unavailable" } } : { json: rows[fill] }),
   );

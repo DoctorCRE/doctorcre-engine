@@ -305,3 +305,9 @@ body[data-record-view="page"] .detail-columns { grid-template-columns: repeat(2,
 @media (prefers-reduced-motion: reduce) {
   .activity-row { transition: none; }
 }
+
+/* Client care drafts and record links are finger targets on any touch screen, however wide. */
+@media (pointer: coarse) {
+  .client-care summary { min-block-size: var(--touch); line-height: var(--touch); }
+  .client-care article > p:first-child a { display: inline-flex; align-items: center; min-block-size: var(--touch); min-inline-size: var(--touch); }
+}
