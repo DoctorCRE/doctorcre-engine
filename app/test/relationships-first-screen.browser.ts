@@ -1026,8 +1026,14 @@ test("singular closed deal wording, multi-offer selection continuity, paired det
   const secondOffer = page.locator('#networkIntroductions [data-suggestion="demo-offer-second"]');
   await secondOffer.click();
   await expect(secondOffer).toHaveClass(/is-selected/);
+  await secondOffer.focus();
   await page.locator("#networkRefresh").click();
   await expect(page.locator('#networkIntroductions [data-suggestion="demo-offer-second"]')).toHaveClass(/is-selected/);
+  await page.locator("#listTab").click();
+  await page.locator('#networkNodes [data-node^="deal:"]').first().click();
+  await expect(page.locator("#networkCentreName")).not.toHaveText("Most connected");
+  await page.locator("#mapTab").click();
+  await expect(page.locator("#networkCentreName")).not.toHaveText("Most connected");
   await page.locator("#listTab").click();
   await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
   const paired = page

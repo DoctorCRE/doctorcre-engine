@@ -22,11 +22,10 @@
 .rel-views .v2-tab { flex: none; white-space: nowrap; }
 #teamsTab { display: block; text-align: center; align-content: center; text-transform: lowercase; }
 #teamsTab::first-letter { text-transform: uppercase; }
-.rel-views .v2-tab:focus-visible { outline-offset: -2px; }
-/* A dark press on the chosen view adds subtle depth without sinking into the ground or using inset shadows. */
+body.relationships-page .app-layout .rel-views button.v2-tab:focus-visible { outline-offset: -2px; }
+/* A dark press on the chosen view adds subtle depth on top of primitives' --pressed inset layer without overshooting. */
 :root:not([data-theme="light"]) .rel-views .v2-tab[aria-selected="true"]:active {
-  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 18%);
-  border-color: var(--ring-on-state);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 6%);
 }
 #networkPaneToggle { margin-inline-start: auto; }
 
@@ -91,7 +90,8 @@
 .rel-line { flex: none; inline-size: 24px; block-size: 12px; fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
 .rel-line[data-edge="referred"] { stroke-width: 3; }
 .rel-line[data-edge="can_introduce"] { stroke-dasharray: 4 3; }
-.rel-line .rel-line-head { stroke-dasharray: none; stroke-linejoin: round; }
+.rel-line .rel-line-head { fill: currentColor; stroke: none; }
+.rel-legend .rel-line[data-edge="can_introduce"] .rel-line-head { fill: color-mix(in oklab, var(--fg-2), var(--ok-ink) 55%); }
 
 .rel-lens, .rel-teams {
   display: grid;
@@ -203,10 +203,11 @@ body:has(#teamsTab[aria-selected="true"]) .rel-legend li:has(.rel-line) { displa
   border-color: var(--ring-on-state);
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%);
 }
-.rel-lens-focus:hover:not(:active) {
+.rel-lens-focus:hover:not(:active), .rel-teams .rel-card.is-selected:hover:not(:active) {
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 9%);
 }
-:root[data-theme="light"] .rel-lens-focus:hover:not(:active) {
+:root[data-theme="light"] .rel-lens-focus:hover:not(:active),
+:root[data-theme="light"] .rel-teams .rel-card.is-selected:hover:not(:active) {
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 4%);
 }
 .rel-card.is-near { border-color: var(--ring); }
@@ -231,7 +232,7 @@ body:has(#teamsTab[aria-selected="true"]) .rel-legend li:has(.rel-line) { displa
   background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 15%);
 }
 :root[data-theme="light"] .rel-card:active .rel-card-offer {
-  background-color: var(--bg-raised);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 4%);
   color: var(--fg-1);
 }
 .rel-lens-focus:active {
@@ -305,7 +306,7 @@ body.relationships-page .app-layout button.rel-card:focus-visible {
   gap: var(--space-2);
   min-block-size: 32px;
   padding-block: var(--space-1);
-  padding-inline: var(--space-1);
+  padding-inline: var(--space-1) 0;
   color: var(--fg-2);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
@@ -317,13 +318,13 @@ body.relationships-page .app-layout button.rel-card:focus-visible {
 .rel-path-node { display: inline-grid; grid-template-columns: 12px minmax(0, auto); column-gap: 6px; align-items: center; }
 .rel-path-node > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: start; }
 .rel-path-fork { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; min-inline-size: 0; }
-.rel-path-tag { flex: none; margin-inline-start: auto; background-color: transparent; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.rel-path-tag { flex: none; margin-inline-start: auto; padding-inline: 0; background-color: transparent; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .rel-path-extra { white-space: nowrap; }
 
 .rel-provenance > li { min-inline-size: 0; }
 .rel-provenance-chip { overflow-wrap: anywhere; }
 .rel-provenance > li:has(.rel-provenance-chip) + .rel-provenance-owner { margin-inline-start: var(--space-1); }
-.rel-provenance-owner + .rel-provenance-phase::before { content: "· " / ""; color: var(--fg-3); }
+.rel-provenance-owner + .rel-provenance-phase::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
 .rel-camps { gap: var(--space-5); }
 .rel-camps[data-camps="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .rel-camps[data-camps="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -451,20 +452,19 @@ body.relationships-page .app-layout button.rel-card:focus-visible {
 .relationship-detail .v2-pane-band--controls { justify-content: flex-end; }
 .relationship-detail .v2-pane-band--controls > :first-child { margin-inline: 0; }
 .rel-pane-host .v2-pane-body { padding-block: var(--space-3); }
-.rel-detail { display: grid; gap: var(--space-3); overflow-wrap: anywhere; }
+.rel-detail { display: grid; gap: var(--space-4); overflow-wrap: anywhere; }
 .rel-detail-lead { display: grid; gap: var(--space-3); justify-items: start; }
 .rel-detail-lead > .v2-pane-facts { justify-self: stretch; font-variant-numeric: tabular-nums; }
 .rel-detail-section { display: grid; gap: var(--space-2); }
 .rel-detail-section > h3 { display: flex; align-items: center; gap: var(--space-1); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
 .rel-detail-section > .v2-btn { justify-self: start; }
-.rel-connections { display: grid; gap: var(--space-1); margin-inline: calc(0px - var(--space-3)); }
+.rel-connections { display: grid; gap: var(--space-1); margin-inline: 0; }
 .rel-connection { display: grid; gap: 2px; }
 .rel-connection + .rel-connection { border-block-start: 1px solid var(--line-1); padding-block-start: var(--space-1); }
-.rel-connection > :not(.v2-row) { margin-inline: var(--space-3); }
 .rel-connections .v2-row { min-block-size: 0; padding-block: var(--space-1); text-align: start; }
-.rel-connection-btn.v2-row { display: grid; gap: 2px; }
+.rel-connection-btn.v2-row { display: grid; gap: 2px; padding-inline: var(--space-2); margin-inline: calc(0px - var(--space-2)); }
 .rel-connection-excerpt { display: block; color: var(--fg-2); font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: pre-wrap; }
-.rel-connections .v2-row-meta { white-space: normal; }
+.rel-connections .v2-row-meta { margin-block-start: 0; white-space: normal; }
 .rel-offer-row .v2-row-meta { display: block; }
 .rel-offers { margin-inline: 0; }
 .rel-offer-row.v2-row {
@@ -590,9 +590,9 @@ body.relationships-page > dialog.introduction-review {
     min-block-size: var(--touch);
   }
   .rel-table { padding-inline: var(--space-1); }
-  .rel-row.v2-row:not(.rel-intro) { position: relative; display: flex; flex-wrap: wrap; gap: 2px 6px; padding-inline-start: calc(var(--space-3) + 18px); padding-inline-end: calc(var(--space-3) + 12px); }
+  .rel-row.v2-row:not(.rel-intro) { position: relative; display: flex; flex-wrap: wrap; gap: 2px 4px; padding-inline-start: calc(var(--space-3) + 18px); padding-inline-end: calc(var(--space-3) + 12px); }
   .rel-row:not(.rel-intro) .v2-row-title { flex: 1 0 100%; margin-inline-start: -18px; }
-  .rel-row:not(.rel-intro) .rel-row-cell:not(:empty) ~ .rel-row-cell:not(:empty)::before { content: "·" / ""; margin-inline-end: 6px; color: var(--fg-3); }
+  .rel-row:not(.rel-intro) .rel-row-cell:not(:empty) ~ .rel-row-cell:not(:empty)::before { content: "·" / ""; margin-inline-end: 4px; color: var(--fg-3); }
   .rel-intro.v2-row {
     position: relative;
     display: grid;

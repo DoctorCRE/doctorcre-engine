@@ -46,15 +46,22 @@ const CENTRE_CHOICES = 50;
 const relationshipDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 const RECORD_PAGES = { deal: ["deals", "deal", "Open deal"], client: ["clients", "record", "Open client"], vendor: ["vendors", "record", "Open vendor"] };
 
-const focusKey = node => node.dataset.node ?? node.dataset.cardKey;
+const focusKey = (node, list) => {
+  if (node.dataset.suggestion) return `suggestion:${node.dataset.suggestion}`;
+  const base = node.dataset.node ?? node.dataset.cardKey;
+  if (!base || !list) return base;
+  const seen = list.slice(0, list.indexOf(node)).filter((other) => (other.dataset.node ?? other.dataset.cardKey) === base).length;
+  return seen ? `${base}#${seen}` : base;
+};
 
 /** Returns a function that puts focus back on the same item, or its nearest neighbour, after a repaint. */
 function preserveRelationshipFocus(element, surface = element?.closest("[data-relationship-surface]")) {
   const items = () => [...surface?.querySelectorAll("[data-node],[data-card-key]") ?? []];
-  const anchor = { key: element && focusKey(element), index: items().indexOf(element) };
+  const before = items();
+  const anchor = { key: element && focusKey(element, before), index: before.indexOf(element) };
   return () => {
     if (!surface || element?.isConnected) return;
-    const remaining = items(), target = remaining[closestFocus(anchor, remaining.map(focusKey))];
+    const remaining = items(), target = remaining[closestFocus(anchor, remaining.map((node) => focusKey(node, remaining)))];
     (target ?? surface.querySelector("h2"))?.focus({ preventScroll: true });
   };
 }
@@ -153,9 +160,10 @@ export function mountRelationshipNetwork({
   const canvas = $("networkCanvas");
   const localEvents = new window.AbortController();
   const empty = message => el("p", { class: "rel-empty" }, message);
-  // An introduction runs one way, so its legend line ends in the same arrowhead its wires draw.
-  document.querySelector('.rel-legend .rel-line[data-edge="can_introduce"]')
-    ?.append(svg("path", { class: "rel-line-head", d: "M18 2.5L23 6L18 9.5" }));
+  // An introduction runs one way, so its legend line ends in the same filled arrowhead its wires draw.
+  const introLegend = document.querySelector('.rel-legend .rel-line[data-edge="can_introduce"]');
+  introLegend?.querySelector("path")?.setAttribute("d", "M1 6H17");
+  introLegend?.append(svg("path", { class: "rel-line-head", d: "M23 6L16 2.5L16 9.5Z" }));
   const intro = mountIntroductionRequest({ document, client, validNetwork, onConfirmed: () => auto.refresh(), recoveryHost: $("networkNotice").parentElement });
   const detail = mountRelationshipPane({
     host: paneHost,
@@ -437,14 +445,14 @@ export function mountRelationshipNetwork({
   const paintCentreControl = (teams) => {
     const deal = teams && snapshot ? chosenDeal(teamDeals(filterNetwork(snapshot, currentFilters))) : null;
     const mapNodes = !teams && snapshot ? mapNetwork().nodes : [];
+    const defaultMapCentre = !teams && snapshot ? egoLens(mapNetwork(), null)?.centre ?? null : null;
     const drawnId = !teams ? canvas.querySelector(".rel-lens-focus")?.dataset.node : null;
     const explicit = !teams ? mapNodes.find((n) => n.id === focus) ?? null : null;
     const drawn = !teams && focus && !explicit && drawnId ? mapNodes.find((n) => n.id === drawnId) ?? null : null;
-    const fallback = teams || explicit ? null : (drawn ?? defaultCentre());
-    const defaultId = !teams ? defaultCentre()?.id ?? null : null;
+    const fallback = teams || explicit ? null : (drawn ?? defaultMapCentre);
     $("networkCentre").querySelector(".rel-centre-label").textContent = teams ? "Deal" : "Centered on";
     $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : (explicit ?? fallback)?.name ?? "Most connected";
-    $("networkCentreHint").hidden = teams || Boolean(explicit) || !fallback || fallback.id !== defaultId;
+    $("networkCentreHint").hidden = teams || Boolean(explicit) || !fallback || fallback.id !== defaultMapCentre?.id;
     $("networkCentre").disabled = !snapshot || (teams && !deal);
   };
   const paintChrome = () => {
