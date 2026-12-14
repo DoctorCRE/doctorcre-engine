@@ -62,62 +62,79 @@ function observeVersion(page: Page, version: string | null) {
   }, probePath(version));
 }
 
-const noticeButton = (page: Page, name: string) => page.locator(".app-new-version").getByRole("button", { name });
+// Reports whether hiding the tab started a reload: a reload runs beforeunload before this evaluation returns.
+function hide(page: Page) {
+  return page.evaluate(() => {
+    let reloading = false;
+    addEventListener("beforeunload", () => (reloading = true), { once: true });
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    return reloading;
+  });
+}
 
-test("a new release waits for the partner's Reload, and a stale edge cannot bring the notice back", async (t) => {
+function show(page: Page) {
+  return page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+async function hideAndReload(page: Page) {
+  const loaded = page.waitForEvent("load");
+  assert.equal(await hide(page), true);
+  await loaded;
+  await page.locator("#searchInput").waitFor();
+}
+
+test("a new release loads silently once the tab is hidden, and a stale edge cannot reload it again", async (t) => {
   const { page, navigations } = await open(t);
   await observeVersion(page, "release-one");
   await observeVersion(page, null);
-  assert.equal(await banner(page).count(), 0);
-
   await observeVersion(page, "release-two");
-  await banner(page).waitFor();
+  assert.equal(await banner(page).count(), 0);
+  await show(page);
   assert.equal(navigations(), 1);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
-  await Promise.all([page.waitForEvent("load"), noticeButton(page, "Reload").click()]);
-  await page.locator("#searchInput").waitFor();
+  await hideAndReload(page);
   assert.equal(navigations(), 2);
   await observeVersion(page, "release-two");
+  assert.equal(await hide(page), false);
   assert.equal(await banner(page).count(), 0);
 
+  await show(page);
   await observeVersion(page, "release-three");
-  await banner(page).waitFor();
   assert.equal(navigations(), 2);
+  await hideAndReload(page);
+  assert.equal(navigations(), 3);
 });
 
-test("typing, dialogs and clicks carry on under the notice without a reload", async (t) => {
+test("typed search text and an open dialog keep the page until they are done", async (t) => {
   const { page, navigations } = await open(t);
   const search = page.locator("#searchInput");
-  await search.fill("Example");
+  await search.fill("Example draft");
+  await search.blur();
   await observeVersion(page, "release-two");
-  await banner(page).waitFor();
-  await search.press("End");
-  await page.keyboard.type(" draft");
+  assert.equal(await hide(page), false);
   assert.equal(await search.inputValue(), "Example draft");
+
+  await show(page);
+  await search.fill("");
   await search.blur();
   await page.keyboard.press("?");
   await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
-  await page.keyboard.press("Escape");
-  await page.locator("main").click({ position: { x: 5, y: 5 } });
-  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await hide(page), false);
   assert.equal(navigations(), 1);
-  assert.equal(await search.inputValue(), "Example draft");
-});
 
-test("closing the notice keeps the page and quiets that release", async (t) => {
-  const { page, navigations } = await open(t);
-  await observeVersion(page, "release-two");
-  await noticeButton(page, "Close new version notice").click();
-  assert.equal(await banner(page).count(), 0);
-  await observeVersion(page, "release-two");
-  assert.equal(await banner(page).count(), 0);
-  assert.equal(navigations(), 1);
+  await show(page);
+  await page.keyboard.press("Escape");
+  await hideAndReload(page);
+  assert.equal(navigations(), 2);
 });
 
 test("waits for a known navigation release before comparing resource releases", async (t) => {
   const { page, navigations } = await open(t, null);
   await observeVersion(page, "release-two");
-  assert.equal(await banner(page).count(), 0);
+  assert.equal(await hide(page), false);
   assert.equal(navigations(), 1);
 });

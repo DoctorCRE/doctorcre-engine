@@ -1,10 +1,12 @@
 import { reportAppFailure } from "./failure-report.ts";
 
-// Answered per release per tab, so a stale edge that still serves the old navigation cannot bring the notice back.
-const ANSWERED_KEY = "doctorcre.app-release-answered:";
+// Attempted per release per tab, so a stale edge that still serves the old navigation cannot reload the tab again.
+const ATTEMPTED_KEY = "doctorcre.app-release-refresh:";
+const TEXT_INPUT_TYPES = new Set(["text", "search", "email", "tel", "url", "number", "password"]);
+const EDITABLE_TEXT = '[contenteditable]:not([contenteditable="false"])';
 
-/** Offers a newer release without reloading; only the partner's click reloads the page. */
-export function mountNewVersionNotice(root: Document, reload = () => root.defaultView?.location.reload()): void {
+/** Reloads into a newer release only while the tab is hidden and nothing the partner started would be lost. */
+export function mountReleaseRefresh(root: Document, reload = () => root.defaultView?.location.reload()): void {
   const win = root.defaultView;
   if (!win) return;
 
@@ -16,46 +18,54 @@ export function mountNewVersionNotice(root: Document, reload = () => root.defaul
   const loaded = versionOf(win.performance.getEntriesByType("navigation")[0]);
   if (!loaded) return;
 
-  let answers: Storage;
-  try {
-    answers = win.sessionStorage;
-  } catch (error) {
-    reportAppFailure("Could not access the app release notice memory.", error);
-    return;
-  }
+  const isTextEntry = (node: unknown): node is HTMLElement =>
+    (node instanceof win.HTMLInputElement && TEXT_INPUT_TYPES.has(node.type)) ||
+    node instanceof win.HTMLTextAreaElement ||
+    (node instanceof win.HTMLElement && node.matches(EDITABLE_TEXT));
+  const isDraft = (field: HTMLElement) =>
+    field instanceof win.HTMLInputElement || field instanceof win.HTMLTextAreaElement
+      ? field.value !== field.defaultValue
+      : Boolean(field.textContent?.trim());
 
-  const notice = root.createElement("p");
-  notice.className = "app-new-version v2-toast";
-  notice.setAttribute("role", "status");
-  const reloadButton = root.createElement("button");
-  reloadButton.type = "button";
-  reloadButton.textContent = "Reload";
-  const closeButton = root.createElement("button");
-  closeButton.type = "button";
-  closeButton.textContent = "×";
-  closeButton.setAttribute("aria-label", "Close new version notice");
-  notice.append("A new version is ready · ", reloadButton, closeButton);
-
-  const answer = () => {
-    try {
-      answers.setItem(ANSWERED_KEY + notice.dataset.version, "1");
-    } catch (error) {
-      reportAppFailure("Could not remember the app release notice answer.", error);
+  // Only the partner's typing counts, so values a page fills in itself never hold a release back.
+  const typed = new Set<HTMLElement>();
+  root.addEventListener(
+    "input",
+    (event) => {
+      if (isTextEntry(event.target)) typed.add(event.target);
+    },
+    true,
+  );
+  const partnerBusy = () => {
+    if (root.querySelector("dialog[open]") || isTextEntry(root.activeElement)) return true;
+    for (const field of typed) {
+      if (!field.isConnected) typed.delete(field);
+      else if (isDraft(field)) return true;
     }
-    notice.remove();
+    return false;
   };
-  reloadButton.addEventListener("click", () => {
-    answer();
+
+  let pending: string | undefined;
+  const refreshWhileHidden = () => {
+    if (!pending || root.visibilityState !== "hidden" || partnerBusy()) return;
+    try {
+      const attempts = win.sessionStorage;
+      if (attempts.getItem(ATTEMPTED_KEY + pending) !== null) return;
+      attempts.setItem(ATTEMPTED_KEY + pending, "1");
+    } catch (error) {
+      reportAppFailure("Could not remember the app release refresh.", error);
+      return;
+    }
     reload();
-  });
-  closeButton.addEventListener("click", answer);
+  };
 
   new win.PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
       const version = versionOf(entry);
-      if (!version || version === loaded || answers.getItem(ANSWERED_KEY + version) !== null) continue;
-      notice.dataset.version = version;
-      if (!notice.isConnected) root.body.append(notice);
+      if (version && version !== loaded) pending = version;
     }
+    refreshWhileHidden();
   }).observe({ type: "resource", buffered: true });
+  // eslint-disable-next-line no-restricted-syntax -- Reads nothing; a single listener reloads once per release.
+  root.addEventListener("visibilitychange", refreshWhileHidden);
 }
