@@ -839,6 +839,44 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(self.resume())
         self.assertEqual([p for _, p, _ in self.door.calls].count("/jobs/proposals"), 1)
 
+    def interrupt_with_a_sourceless_result(self):
+        self.mail["subject"] = TODO_ROW["evidence"]
+        self.page["open_deals"][0]["workflow_todos"] = [{"workflow_id": STEP, "version": 3, "todo_key": "market_survey"}]
+        self.assertFalse(route(CONFIG, self.state, self.save, self.door,
+                               lambda *_: {"response": HUMAN, "proposals": [STEP_ROW, REPLY_ROW],
+                                           "todo_results": [TODO_ROW]}, NOW))
+        draft = self.door.calls[-1]
+        self.state = json.loads(json.dumps(self.saved[-1]))
+        remaining = self.state["studio_pending"][DRAFT]["remaining"]
+        self.assertEqual([path for path, _ in remaining], ["/jobs/reply-drafts", RESULT_PATH])
+        for field in ("activity_id", "evidence", "workflow_id", "version"):
+            del remaining[1][1][field]
+        return draft
+
+    def test_a_sourceless_saved_result_is_refreshed_beside_the_original_pending_draft(self):
+        draft = self.interrupt_with_a_sourceless_result()
+        self.door.routes.update({"/jobs/reply-drafts": {},
+                                 RESULT_PATH: lambda body: Reply(200, {}) if "evidence" in body else Reply(400, {})})
+        classified = []
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door,
+                              lambda *_: classified.append(1) or {"proposals": [], "todo_results": [TODO_ROW]}, NOW))
+        self.assertEqual(len(classified), 1)
+        self.assertEqual([call for call in self.door.calls if call[1] == "/jobs/reply-drafts"], [draft, draft])
+        [(_, _, sent)] = [call for call in self.door.calls if call[1] == RESULT_PATH]
+        self.assertEqual((sent["activity_id"], sent["evidence"]), (DRAFT, TODO_ROW["evidence"]))
+        self.assertEqual(self.state["studio_pending"], {})
+        self.assertIn(DRAFT, self.state["routed"])
+
+    def test_a_changed_message_retires_a_plan_with_a_sourceless_result_without_posting(self):
+        self.interrupt_with_a_sourceless_result()
+        sent = len(self.door.calls)
+        self.mail["body"] = "This request has been withdrawn."
+        self.door.routes.update({"/jobs/reply-drafts": {}, RESULT_PATH: {}})
+        self.assertTrue(route(CONFIG, self.state, self.save, self.door, self.fail, NOW))
+        self.assertEqual([call for call in self.door.calls[sent:] if call[0] == "POST"], [])
+        self.assertEqual(self.state["routing_review"][DRAFT], "stale_target")
+        self.assertEqual(self.state["studio_pending"], {})
+
     def test_lost_filing_receipt_then_a_second_outage_keeps_the_confirmed_target(self):
         self.mail.update(about=[], subject=TODO_ROW["evidence"])
         self.page["open_deals"][0]["workflow_todos"] = [{"workflow_id": STEP, "version": 3, "todo_key": "market_survey"}]

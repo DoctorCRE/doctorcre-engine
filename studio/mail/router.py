@@ -392,10 +392,19 @@ def is_result(endpoint):
     return endpoint.startswith("/jobs/deals/") and endpoint.endswith("/result") and "/workflow/todos/" in endpoint
 
 
-def old_plan(plan):
-    """A pending result saved before its source fields existed would be refused, so classify the mail again."""
-    return isinstance(plan, dict) and any(is_result(endpoint) and "evidence" not in request
-                                          for endpoint, request in plan.get("remaining", []))
+def sourceless(endpoint, request):
+    """A pending result saved before its source fields existed would be refused."""
+    return is_result(endpoint) and "evidence" not in request
+
+
+def refreshed(remaining, fresh):
+    # Only the sourceless results change. Every other saved write keeps its place and key.
+    results = {endpoint: request for endpoint, request in fresh if is_result(endpoint)}
+    for endpoint, request in remaining:
+        if not sourceless(endpoint, request):
+            yield endpoint, request
+        elif endpoint in results:
+            yield endpoint, results[endpoint]
 
 
 class VersionMismatch(JobError):
@@ -850,6 +859,13 @@ def step_bindings(steps):
             for s in steps}
 
 
+def classified_writes(config, mail, deals, open_steps, model, now, inherited, recheck):
+    today = now.astimezone(config.timezone).date()
+    output = model(mail, list(deals.values()), relevant_steps(mail, deals, open_steps), today)
+    return list(proposed_writes(config, mail, deals, output, open_steps=open_steps, inherited=inherited,
+                                recheck=recheck))
+
+
 def pending_plan(config, mail, deals, filing, writes, now, bindings, thread_refused):
     target = mail["deal_id"]
     for endpoint, request in writes:
@@ -985,8 +1001,6 @@ def route(config, state, save, door, model, now, clock=monotonic):
                             review[ident] = "filing_unconfirmed"
                         deal = target if inherited else None
                 context = {**mail, "deal_id": deal, "deal": deals.get(deal), "several_deals": len(linked) > 1}
-                if old_plan(plans.get(ident)):
-                    del plans[ident]
                 recovering = ident in plans
                 if recovering:
                     plan = plans[ident]
@@ -998,11 +1012,14 @@ def route(config, state, save, door, model, now, clock=monotonic):
                         plan["remaining"].clear()
                     else:
                         plan["filed"] = deal
+                        if any(sourceless(*write) for write in plan["remaining"]):
+                            fresh = classified_writes(config, context, deals, open_steps, model, now,
+                                                      inherited, ident in recheck)
+                            plan["remaining"] = list(refreshed(plan["remaining"], fresh))
+                            save()
                 else:
-                    today = now.astimezone(config.timezone).date()
-                    output = model(context, list(deals.values()), relevant_steps(context, deals, open_steps), today)
-                    writes = list(proposed_writes(config, context, deals, output, open_steps=open_steps,
-                                                  inherited=inherited, recheck=ident in recheck))
+                    writes = classified_writes(config, context, deals, open_steps, model, now, inherited,
+                                               ident in recheck)
                     plans[ident] = pending_plan(config, context, deals, filing, writes, now, bindings,
                                                 thread_refused)
                     save()
