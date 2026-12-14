@@ -254,11 +254,10 @@ const rosters: LeadCampaignRosters = {
     },
   ],
 };
-const campaignReads = new Map<string, unknown>([
-  ["/campaigns/rosters", rosters],
-  [
-    "/outreach/control",
-    {
+const campaignReads = new Map(
+  Object.entries({
+    "/campaigns/rosters": rosters,
+    "/outreach/control": {
       control: {
         owner_user_id: "00000000-0000-4000-8000-000000000721",
         daily_cap: 5,
@@ -268,11 +267,11 @@ const campaignReads = new Map<string, unknown>([
         updated_at: timestamp,
       },
     },
-  ],
-  ["/outreach/queue", { queue: [], counts: { sent: 1, replied: 1, bounced: 0, auto_stopped: 0 } }],
-  ["/sequences", { sequences: [] }],
-  ["/sources", { sources: [], runs: [], email_checks: {}, verifier: null }],
-]);
+    "/outreach/queue": { queue: [], counts: { sent: 1, replied: 1, bounced: 0, auto_stopped: 0 } },
+    "/sequences": { sequences: [] },
+    "/sources": { sources: [], runs: [], email_checks: {}, verifier: null },
+  }),
+);
 
 test("Leads Campaigns opens on rosters with each person's touch and folds manual enrollment", {
   tags: ["regression"],
