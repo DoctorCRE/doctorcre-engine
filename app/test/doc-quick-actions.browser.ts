@@ -152,8 +152,8 @@ async function fixture(
   return { page, composer, asks, workflowReads };
 }
 
-async function pickDeal(page: Page, name: string) {
-  await page.getByRole("button", { name: "Choose a deal" }).click();
+async function pickDeal(page: Page, name: string, opener = "Choose a deal") {
+  await page.getByRole("button", { name: opener }).click();
   await page.getByRole("searchbox", { name: "Find a deal" }).fill("Example");
   await page.getByRole("button", { name: new RegExp(name) }).click();
 }
@@ -183,9 +183,60 @@ for (const deals of [["Example Cedar Deal"], ["Example Birch Deal", "Example Ced
   });
 }
 
-test("A skill chat links deal follow-up to a new signed-in chat for the same deal", async (t) => {
-  const followUpChat = `/doc-chats?deal=${dealId}&workflow=deal_follow_up`;
-  const { page, composer, asks, workflowReads } = await fixture(t, `&chat=${chat}`, {
+for (const skill of ["catch_me_up", "clause_comments"]) {
+  test(`A ${skill} chat links deal follow-up to a new signed-in chat for the same deal`, async (t) => {
+    const followUpChat = `/doc-chats?deal=${dealId}&workflow=deal_follow_up`;
+    const { page, composer, asks, workflowReads } = await fixture(t, `&chat=${chat}`, {
+      first: {
+        id: chat,
+        position: 1,
+        created_at: "2026-01-01T00:00:00Z",
+        question: "Catch me up on the example deal.",
+        idempotency_key: chat,
+        context: { kind: "deal", id: dealId, skill, ...(skill === "clause_comments" && { comments: [] }) },
+        draft_review: null,
+        waiting_reason: null,
+        confirmation: null,
+        state: "answered",
+        answer: { kind: "answer", text: "Example summary.", sources: [], proposal: null, follow_ups: [] },
+      },
+      menu: (query) => ({
+        workflows: [
+          query.get("skill") === skill
+            ? {
+                ...followUp,
+                launches: [],
+                handoffs: [
+                  {
+                    launch: { kind: "deal", workflow: "deal_follow_up" },
+                    reason: "Start this in a new chat for the same deal.",
+                    href: followUpChat,
+                  },
+                ],
+              }
+            : followUp,
+        ],
+      }),
+    });
+    await composer.pressSequentially("/standard");
+    await page.getByRole("option", { name: "Review Standard lease workflow" }).click();
+    assert.equal(workflowReads()[0]?.search, `?record_kind=deal&record_id=${dealId}&skill=${skill}`);
+    const link = page
+      .getByRole("complementary", { name: "Approved guidance" })
+      .getByRole("link", { name: "Start this in a new chat for the same deal." });
+    await expect(link).toHaveAttribute("href", followUpChat);
+    await page.goto(new URL(`${followUpChat}&mode=live`, page.url()).href);
+    await expect(page.getByRole("link", { name: "Linked deal: Example Birch Deal" })).toBeVisible();
+    await composer.fill("What is the next follow-up?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => asks.length).toBe(1);
+    assert.partialDeepStrictEqual(asks, [{ context: { kind: "deal", id: dealId, workflow: "deal_follow_up" } }]);
+  });
+}
+
+test("Removing a picked deal closes its open guidance and its follow-up link", async (t) => {
+  const followUpChat = (deal: string | null) => `/doc-chats?deal=${deal}&workflow=deal_follow_up`;
+  const { page, composer } = await fixture(t, `&chat=${chat}`, {
     first: {
       id: chat,
       position: 1,
@@ -201,35 +252,36 @@ test("A skill chat links deal follow-up to a new signed-in chat for the same dea
     },
     menu: (query) => ({
       workflows: [
-        query.get("skill") === "catch_me_up"
-          ? {
-              ...followUp,
-              launches: [],
-              handoffs: [
-                {
-                  launch: { kind: "deal", workflow: "deal_follow_up" },
-                  reason: "Start this in a new chat for the same deal.",
-                  href: followUpChat,
-                },
-              ],
-            }
-          : followUp,
+        {
+          ...followUp,
+          launches: [],
+          handoffs: [
+            {
+              launch: { kind: "deal", workflow: "deal_follow_up" },
+              reason: "Start this in a new chat for the same deal.",
+              href: followUpChat(query.get("record_id")),
+            },
+          ],
+        },
       ],
     }),
   });
+  await pickDeal(page, "Example Cedar Deal", "Point Doc at a record");
   await composer.pressSequentially("/standard");
   await page.getByRole("option", { name: "Review Standard lease workflow" }).click();
-  assert.equal(workflowReads()[0]?.search, `?record_kind=deal&record_id=${dealId}&skill=catch_me_up`);
-  const link = page
-    .getByRole("complementary", { name: "Approved guidance" })
-    .getByRole("link", { name: "Start this in a new chat for the same deal." });
-  await expect(link).toHaveAttribute("href", followUpChat);
-  await page.goto(new URL(`${followUpChat}&mode=live`, page.url()).href);
-  await expect(page.getByRole("link", { name: "Linked deal: Example Birch Deal" })).toBeVisible();
-  await composer.fill("What is the next follow-up?");
-  await page.getByRole("button", { name: "Send" }).click();
-  await expect.poll(() => asks.length).toBe(1);
-  assert.partialDeepStrictEqual(asks, [{ context: { kind: "deal", id: dealId, workflow: "deal_follow_up" } }]);
+  const review = page.getByRole("complementary", { name: "Approved guidance" });
+  await expect(review.getByRole("link", { name: "Start this in a new chat for the same deal." })).toHaveAttribute(
+    "href",
+    followUpChat(otherDealId),
+  );
+  await page.getByRole("button", { name: "Remove Example Cedar Deal" }).click();
+  await expect(review).toHaveCount(0);
+  await composer.fill("/standard");
+  await page.getByRole("option", { name: "Review Standard lease workflow" }).click();
+  await expect(review.getByRole("link", { name: "Start this in a new chat for the same deal." })).toHaveAttribute(
+    "href",
+    followUpChat(dealId),
+  );
 });
 
 test("Quick actions follow the active deal and offer only the Engine's launches", async (t) => {

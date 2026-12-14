@@ -7365,7 +7365,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
               </div>
             )}
             {linked && <WorkflowRecordBadge record={linked} label={linkedLabel} />}
-            {choice && "review" in choice && (
+            {choice && "review" in choice && quickActions.selectionOffered && (
               <GuidanceReview choice={choice} onClose={() => setQuickAction(undefined)} />
             )}
             {templateDealId && (

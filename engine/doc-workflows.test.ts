@@ -360,6 +360,11 @@ describe("Doc workflows", () => {
 			],
 		});
 		assert.deepEqual(skillChat[ownPlaybook], lease[ownPlaybook]);
+		const clauseChat = await launches(
+			`record_kind=deal&record_id=${leaseDeal}&skill=clause_comments`,
+		);
+		assert.deepEqual(clauseChat[workflow], skillChat[workflow]);
+		assert.deepEqual(clauseChat[ownPlaybook], lease[ownPlaybook]);
 	});
 
 	test("keeps guidance readable but offers nothing for a missing or unreadable record", async () => {

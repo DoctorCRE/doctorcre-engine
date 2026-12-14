@@ -280,6 +280,11 @@ const skillTitles = {
 	vendor_outreach: "Draft email",
 } satisfies Record<DocSkillContext["skill"], string>;
 
+// A prepared clause-comments email starts a chat on its own skill, outside the skill sessions.
+const clauseCommentsSkill = storedClauseDraftContext.shape.skill.value;
+const isChatSkill = (name: string) =>
+	name === clauseCommentsSkill || Object.hasOwn(skillTitles, name);
+
 const workflowQuery = z
 	.strictObject({
 		q: z
@@ -295,9 +300,7 @@ const workflowQuery = z
 			.tuple([z.enum(["deal", "lead", "vendor", "email"])])
 			.optional(),
 		record_id: z.tuple([contextId]).optional(),
-		skill: z
-			.tuple([z.string().refine((name) => Object.hasOwn(skillTitles, name))])
-			.optional(),
+		skill: z.tuple([z.string().refine(isChatSkill)]).optional(),
 	})
 	.refine(({ record_kind, record_id }) => !record_kind === !record_id)
 	.refine(({ record_id, skill }) => record_id || !skill);

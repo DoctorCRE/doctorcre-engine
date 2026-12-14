@@ -194,6 +194,18 @@ function workflowsPath(record: DocLaunchRecord | undefined, skill: string | unde
   return `/workflows?${query}`;
 }
 
+// Guidance carries links for the record it was opened on. An action stays only while the Engine still offers it.
+function stillOffered(
+  selected: QuickChoice | undefined,
+  workflows: DocWorkflow[] | null | undefined,
+  recordChanged: boolean,
+) {
+  if (!selected) return undefined;
+  if (!("launch" in selected)) return !recordChanged;
+  if (workflows === undefined) return undefined;
+  return !!workflows && options(workflows, "").some(({ key }) => key === selected.key);
+}
+
 export function useDocQuickActions({
   enabled,
   record,
@@ -222,11 +234,8 @@ export function useDocQuickActions({
   const open = enabled && !!trigger;
   const choices = open ? options(workflows ?? [], trigger.query) : [];
   const selectedAction = selected && "launch" in selected ? selected.key : undefined;
-  // A chosen action stays only while the Engine still offers it for the chat's current record.
-  const offered =
-    selectedAction && workflows !== undefined
-      ? !!workflows && options(workflows, "").some(({ key }) => key === selectedAction)
-      : undefined;
+  const [guidancePath, setGuidancePath] = useState<string>();
+  const offered = stillOffered(selected, workflows, guidancePath !== path);
   const index = Math.min(active, choices.length - 1);
   const close = () => setTrigger(undefined);
 
@@ -272,6 +281,7 @@ export function useDocQuickActions({
   function select(choice: QuickChoice) {
     if (!trigger) return;
     close();
+    setGuidancePath(path);
     onPick(choice, trigger);
   }
 
@@ -308,7 +318,7 @@ export function useDocQuickActions({
     },
     update,
     keyDown,
-    selectionOffered: !selectedAction || offered === true,
+    selectionOffered: !selected || offered === true,
     menu: open && (
       <div className="doc-chat__quick-actions">
         <div ref={list} id={listId} role="listbox" aria-label="Quick actions">
