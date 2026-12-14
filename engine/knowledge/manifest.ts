@@ -97,7 +97,7 @@ const classLines = {
 	rule: "Rule: binding once a partner approves this exact version.",
 } as const;
 
-export function distilledNotes(distilled: KnowledgeDistilledUnit) {
+function distilledNotes(distilled: KnowledgeDistilledUnit) {
 	const procedure = distilled.unit === "procedure";
 	return [
 		`${classLines[distilled.lesson_class]} From a ${distilled.unit}.`,
