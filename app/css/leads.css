@@ -62,7 +62,7 @@
  * inset and padding on both sides; each step is that many 176px lanes and their gaps. */
 @property --lead-lane { syntax: "<length>"; inherits: true; initial-value: 176px; }
 .leads-workspace { container: leads-workspace / inline-size; }
-#leadBoard { --lanes: 5; --lead-lane: calc((100cqi - 48px - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); }
+#leadBoard { --lanes: 5; --lead-lane: calc((100cqi - 40px - (var(--lanes) - 1) * var(--space-2)) / var(--lanes)); }
 @container leads-workspace (width < 976px) { #leadBoard { --lanes: 4; } }
 @container leads-workspace (width < 788px) { #leadBoard { --lanes: 3; } }
 @container leads-workspace (width < 600px) { #leadBoard { --lanes: 2; } }
@@ -76,22 +76,22 @@
   container-type: inline-size scroll-state;
   display: flex;
   flex: 1;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-block-size: 0;
   margin: var(--space-2) var(--space-3);
-  padding: var(--space-3) var(--space-3) 0;
+  padding: var(--space-3) var(--space-2) 0;
   border-radius: var(--radius-2);
   background-color: var(--bg-app);
   overflow: auto hidden;
   scrollbar-width: none;
   scroll-snap-type: x mandatory;
-  scroll-padding-inline: var(--space-3);
+  scroll-padding-inline: var(--space-2);
 }
 /* The cue is a strip of the well at its trailing edge, so a partly shown lane ends cleanly under it. */
 #leadBoard .stage-columns::after {
-  content: "›" / ""; position: sticky; inset-inline-end: calc(-1 * var(--space-3)); z-index: 2; display: none; flex: none;
+  content: "›" / ""; position: sticky; inset-inline-end: calc(-1 * var(--space-2)); z-index: 2; display: none; flex: none;
   align-self: stretch; place-items: center; inline-size: var(--space-6);
-  margin-inline-start: calc(-1 * (var(--space-6) + var(--space-3)));
+  margin-inline-start: calc(-1 * (var(--space-6) + var(--space-2)));
   background-color: var(--bg-app); box-shadow: inset 1px 0 0 var(--line-1); color: var(--fg-2); font-size: var(--font-size-title);
 }
 @container scroll-state(scrollable: inline-end) {
@@ -100,9 +100,9 @@
 .stage-column.v2-lane { display: flex; flex: 0 0 max(176px, var(--lead-lane)); scroll-snap-align: start; flex-direction: column; min-inline-size: 176px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .stage-column.v2-lane { container-type: scroll-state; }
 .stage-column.v2-lane::after {
-  content: ""; position: sticky; inset-block-end: calc(-1 * var(--space-3)); z-index: 2;
+  content: ""; position: sticky; inset-block-end: 0; z-index: 2;
   display: none; flex: none; block-size: 0; margin-block-start: auto;
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--ring);
 }
 @container scroll-state(scrollable: block-end) {
   .stage-column.v2-lane::after { display: block; }
@@ -132,7 +132,7 @@
 .lead-card .lead-open:focus-visible { outline: none; }
 .lead-card:has(.lead-open:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
 .lead-card :is([data-claim], .directory-select, .lead-unclaimed) { position: relative; z-index: 1; }
-.lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+.lead-card [data-claim] { min-block-size: var(--touch); padding-inline: 6px; box-shadow: inset 0 0 0 1px var(--line-1); font-size: var(--font-size-small); }
 .lead-card [data-claim]:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -2px; }
@@ -144,9 +144,10 @@
 .lead-card > .lead-source[id] { display: flex; align-items: baseline; min-inline-size: 0; }
 .lead-card > .lead-source[id] > .lead-specialty { flex: 0 9999 auto; min-inline-size: 2em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lead-card > .lead-source[id] > .lead-place { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.lead-card > .lead-source[id] > .lead-specialty + .lead-place::before { margin-inline: var(--space-1); }
+.lead-card > .lead-source[id] > .lead-specialty + .lead-place::before { margin-inline: 2px var(--space-1); }
 :is(.lead-card, .lead-row .lead-open):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
 .lead-card.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--card-pressed); }
+:root:not([data-theme="light"]) .lead-card.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { background-color: var(--bg-overlay); }
 .lead-card:active, .lead-row .lead-open:active { translate: 0 1px; }
 .lead-card.v2-card {
   display: grid;
@@ -154,6 +155,10 @@
   grid-template: "tags tags" auto "title title" auto "source owner" auto "note note" auto / minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--space-1);
+}
+@media (min-width: 761px) and (min-height: 701px) {
+  /* Standard/wide desktop shares one 36px footer track (8px gap + 28px Claim) so claimed & unclaimed card bottoms line up across lanes. */
+  .lead-card.v2-card { grid-template-rows: auto auto minmax(calc(var(--touch) + var(--space-2)), auto) auto; }
 }
 .lead-card > .v2-card-title { grid-area: title; }
 .lead-card > .lead-tags { grid-area: tags; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-inline-size: 0; margin-block-end: var(--space-1); }
@@ -194,6 +199,9 @@
 #marketCounts .v2-btn { flex: none; max-inline-size: 100%; font-size: var(--font-size-small); }
 #marketCounts .v2-btn:not([aria-pressed="true"], :hover, :active) { box-shadow: inset 0 0 0 1px var(--line-1); }
 #marketCounts .v2-btn:not([aria-pressed="true"]):hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+#moreMarkets { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-2); font-size: var(--font-size-small); }
+#moreMarkets:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
+#showTerritory { padding-inline-end: 0; }
 #marketCounts .v2-btn > span:first-child { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #marketCounts .empty { color: var(--fg-3); font-size: var(--font-size-small); }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
@@ -341,7 +349,7 @@
 .lead-timing li + li { margin-block-start: var(--space-4); }
 .party-step-fields { display: grid; min-inline-size: 0; gap: var(--space-2); margin: var(--space-2) 0; padding: 0; border: 0; }
 .party-step-fields > label { display: grid; gap: var(--space-1); }
-[data-party-step] summary { display: inline-flex; align-items: center; min-block-size: var(--touch); padding-inline: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-1); font-weight: var(--font-weight-medium); list-style: none; cursor: pointer; }
+[data-party-step] summary { display: inline-flex; align-items: center; inline-size: max-content; justify-self: start; min-block-size: var(--touch); padding-inline: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-1); font-weight: var(--font-weight-medium); list-style: none; cursor: pointer; }
 [data-party-step] summary::-webkit-details-marker { display: none; }
 [data-party-step] summary:hover { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
 [data-step-summary] { overflow-wrap: anywhere; }
@@ -385,7 +393,8 @@
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
   .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
-  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: stretch; display: flex; inline-size: 100%; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .leads-body #appToolsSlot #ownerScope .v2-segment { flex: 1 1 auto; justify-content: center; }
   .leads-search { grid-area: 2 / 1; min-inline-size: 0; }
   #leadFilter { grid-area: 2 / 2; }
   #showInquiries { grid-area: 2 / 3; }
