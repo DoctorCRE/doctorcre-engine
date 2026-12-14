@@ -21,8 +21,15 @@ const newBid = randomUUID();
 const otherBid = randomUUID();
 const commission = randomUUID();
 
-const file = (id: string, name: string, version = 1, supersedes = "null") =>
-	`('${id}', '${deal}', 'other', '${name}', 'deal_documents', 'example-${id}', 'application/pdf', '${id.replaceAll("-", "").padEnd(64, "0")}', 12, ${version}, ${supersedes})`;
+// Distinct filing times keep the newest-first order independent of random ids.
+const file = (
+	id: string,
+	name: string,
+	filed: string,
+	version = 1,
+	supersedes = "null",
+) =>
+	`('${id}', '${deal}', 'other', '${name}', 'deal_documents', 'example-${id}', 'application/pdf', '${id.replaceAll("-", "").padEnd(64, "0")}', 12, ${version}, ${supersedes}, '${filed}')`;
 
 before(async () => {
 	await setup();
@@ -47,13 +54,13 @@ before(async () => {
 		insert into deal_party (deal_id, party_id, role) values
 			('${deal}', '${tenant}', 'client'), ('${deal}', '${landlord}', 'landlord'), ('${deal}', '${builder}', 'contractor');
 		insert into document_kind (slug, label) values ('other', 'Other'), ('lease', 'Lease') on conflict do nothing;
-		insert into document (id, deal_id, kind, name, r2_bucket, r2_key, content_type, sha256, bytes, version, supersedes_id) values
-			${file(leaseFile, "Example lease.pdf")},
-			${file(oldBid, "Example Builders bid.pdf")},
-			${file(otherBid, "Other quote.pdf")},
-			${file(commission, "Commission invoice.pdf")};
-		insert into document (id, deal_id, kind, name, r2_bucket, r2_key, content_type, sha256, bytes, version, supersedes_id) values
-			${file(newBid, "Example Builders bid.pdf", 2, `'${oldBid}'`)};
+		insert into document (id, deal_id, kind, name, r2_bucket, r2_key, content_type, sha256, bytes, version, supersedes_id, created_at) values
+			${file(leaseFile, "Example lease.pdf", "2026-11-01T15:00Z")},
+			${file(oldBid, "Example Builders bid.pdf", "2026-11-02T15:00Z")},
+			${file(otherBid, "Other quote.pdf", "2026-11-03T15:00Z")},
+			${file(commission, "Commission invoice.pdf", "2026-11-04T15:00Z")};
+		insert into document (id, deal_id, kind, name, r2_bucket, r2_key, content_type, sha256, bytes, version, supersedes_id, created_at) values
+			${file(newBid, "Example Builders bid.pdf", "2026-11-05T15:00Z", 2, `'${oldBid}'`)};
 		insert into document_extraction (document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages) values
 			('${oldBid}', '${deal}', now(), 'example', '1', '1', 'produced', array['Electrical $99,000']),
 			('${newBid}', '${deal}', now(), 'example', '1', '1', 'produced', array['Electrical $30,000', 'Plumbing $12,500']),
