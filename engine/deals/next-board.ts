@@ -435,6 +435,9 @@ export const selectNextDeals = (
 			),
 		]);
 
+// A passed critical date has simply passed, so the next one is today or later.
+const centralToday = sql<string>`(now() at time zone 'America/Chicago')::date`;
+
 export const selectNextDealsWithFacts = (
 	db: Transaction<DB>,
 	batched = false,
@@ -453,6 +456,7 @@ export const selectNextDealsWithFacts = (
 					])
 					.whereRef("cd.deal_id", "=", "d.id")
 					.where("cd.status", "=", "open")
+					.where("cd.due_on", ">=", centralToday)
 					.orderBy("cd.due_on")
 					.orderBy("cd.id")
 					.limit(1),
@@ -487,7 +491,9 @@ const boardDealFacts = sql<{ deal_id: string }>`(
 	left join (
 		select distinct on (cd.deal_id) cd.deal_id,
 			json_build_object('id', cd.id, 'kind', cd.kind, 'due_on', ${asText(sql`cd.due_on`)}) as next_critical_date
-		from critical_date cd where cd.status = 'open' order by cd.deal_id, cd.due_on, cd.id
+		from critical_date cd
+		where cd.status = 'open' and cd.due_on >= ${centralToday}
+		order by cd.deal_id, cd.due_on, cd.id
 	) critical on critical.deal_id = d.id)`;
 
 export function nextBoardQuery(

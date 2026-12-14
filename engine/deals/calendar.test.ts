@@ -325,17 +325,14 @@ test("Calendar keeps confirmed obligations after a win and client tasks on the p
 	);
 	assert.ok("critical_dates" in dates && "items" in list);
 	await t.test(
-		"both reads include overdue and upcoming dates without a lease version",
+		"Calendar places a passed won-deal date on its day, and the list leaves it out of Late",
 		() => {
 			assert.deepEqual(rowIds(dates.critical_dates), [pastDate, closedDate]);
 			assert.deepEqual(
 				list.items
 					.filter((row) => row.source_kind === "critical_date")
 					.map((row) => [row.id, row.group_label]),
-				[
-					[pastDate, "Late"],
-					[closedDate, "Later"],
-				],
+				[[closedDate, "Later"]],
 			);
 		},
 	);

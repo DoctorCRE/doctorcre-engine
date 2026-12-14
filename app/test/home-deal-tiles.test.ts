@@ -19,7 +19,7 @@ const date = (id: string, due_on: string, deal_name = "Example Dental") => ({
 });
 const read = (rows: unknown[]) => ({ schema_version: "calendar-critical-dates.v1", critical_dates: rows });
 
-test("Coming up holds overdue dates and today through 14 days later, most overdue first", () => {
+test("Coming up holds today through 14 days later and leaves passed dates out", () => {
   const dates = parseCriticalDates(
     read([
       date("late", "2026-12-10"),
@@ -33,7 +33,7 @@ test("Coming up holds overdue dates and today through 14 days later, most overdu
   );
   assert.deepEqual(
     comingUp(dates, TODAY).map(({ id }) => id),
-    ["long-past", "past", "today", "tomorrow-a", "tomorrow-b", "last"],
+    ["today", "tomorrow-a", "tomorrow-b", "last"],
   );
 });
 

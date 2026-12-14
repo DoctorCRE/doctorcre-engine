@@ -949,12 +949,12 @@ test("a scheduled meeting stays planned after its date passes", () => {
 	assert.equal(ahead?.narrative, "Meeting planned for Dec 12: Site walk.");
 });
 
-test("a critical date already past reads as was due", () => {
+test("a critical date on today reads as due today", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
-		next_critical_date: { kind: "due_diligence", due_on: "2026-03-01" },
+		next_critical_date: { kind: "due_diligence", due_on: quiet.today },
 	});
-	assert.equal(brief?.headline, "Due diligence was due Mar 1");
+	assert.match(brief?.headline ?? "", /^Due diligence due /);
 });
 
 test("a date from another year carries its year", () => {

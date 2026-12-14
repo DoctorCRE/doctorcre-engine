@@ -755,14 +755,14 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			target_move_in_on: "2025-06-01",
 			estimated_fee: 1234.56,
 		},
-		stand_summary: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025.`,
+		stand_summary: `Next: Review proposal ${id(923)}.`,
 		deal_summary: {
 			headline: "Open offer from Example Contact",
-			narrative: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025.`,
+			narrative: `Next: Review proposal ${id(923)}.`,
 			last_note: null,
-			context_line: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025`,
+			context_line: `Next: Review proposal ${id(923)}`,
 			waiting_on: null,
-			open_issues: ["Date due within 7d", "Due diligence was due Feb 1, 2025"],
+			open_issues: [],
 			source: "synthesized",
 		},
 	});
@@ -1109,11 +1109,11 @@ test("a proposed critical date stays off the deal checklist", async () => {
 	);
 });
 
-test("the deal summary identifies the next option notice deadline", async () => {
+test("the deal summary skips a passed option notice for the next upcoming date", async () => {
 	const response = await get(`/deals/${id(33)}`, "next");
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
-		deal_summary: { headline: "Closed · Option notice was due Jan 3, 2000" },
+		deal_summary: { headline: "Closed · Phase effective date due Jan 1, 2999" },
 	});
 });
 

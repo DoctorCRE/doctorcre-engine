@@ -16,7 +16,7 @@ const urgentCriticalDate = (
 ) => sql`
 	(select min(cd.due_on) from critical_date cd
 	where cd.deal_id = ${dealId} and cd.status in ('proposed', 'open')
-		and cd.due_on <= ${day} + 7)
+		and cd.due_on between ${day} and ${day} + 7)
 `;
 
 export const boardCardAttention = (
@@ -25,7 +25,6 @@ export const boardCardAttention = (
 	case when not board.parked then coalesce(
 		(select jsonb_build_object(
 			'label', case
-				when critical.due < ${today} then 'Date overdue'
 				when critical.due = ${today} then 'Date today'
 				else concat('Date in ', critical.due - ${today}, 'd')
 			end,

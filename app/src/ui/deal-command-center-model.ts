@@ -188,7 +188,7 @@ type CriticalDateView = {
   label: string;
   when: string;
   relative: string;
-  urgency: "overdue" | "soon" | null;
+  urgency: "soon" | null;
 };
 type VitalView = { label: string; value: string };
 type PropertyCard = {
@@ -266,7 +266,7 @@ const plural = (count: number, word: string, many = `${word}s`) => `${count} ${c
 export function relativeDays(days: number): string {
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
-  if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} overdue`;
+  if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} ago`;
   if (days <= 60) return `In ${days} days`;
   return `In ${Math.round(days / 30.44)} months`;
 }
@@ -529,7 +529,7 @@ function criticalDates(plan: Plan | null, today: string): CriticalDateView[] {
             : row.label,
         when: dayText(row.on, today),
         relative: relativeDays(days),
-        urgency: days < 0 ? "overdue" : days <= SOON_DAYS ? "soon" : null,
+        urgency: days >= 0 && days <= SOON_DAYS ? "soon" : null,
       };
     });
 }

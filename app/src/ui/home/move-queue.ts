@@ -170,21 +170,25 @@ export function queueMoves(
       due: groupDue(group, dueText(item.due_on, today, late)),
     };
   });
-  const dateMoves = dates.map((date): HomeMove => {
-    const late = lateDays(date.day, today);
-    return {
-      kind: "date",
-      date,
-      id: `date:${date.id}`,
-      title: date.kind,
-      record: date.dealName,
-      category: "Deal · Dates",
-      status: late ? "danger" : "warn",
-      filter: "tasks",
-      group: late ? "Overdue" : date.day === today ? "Today" : "This week",
-      due: dueText(date.day, today, late),
-    };
-  });
+  // A critical date is a calendar date, not a task: once it passes there is nothing to do.
+  const dateMoves = dates.flatMap((date): HomeMove[] =>
+    date.day < today
+      ? []
+      : [
+          {
+            kind: "date",
+            date,
+            id: `date:${date.id}`,
+            title: date.kind,
+            record: date.dealName,
+            category: "Deal · Dates",
+            status: "warn",
+            filter: "tasks",
+            group: date.day === today ? "Today" : "This week",
+            due: dueText(date.day, today, 0),
+          },
+        ],
+  );
   const meetingMoves = meetings.map(
     (meeting): HomeMove => ({
       kind: "meeting",
@@ -326,10 +330,8 @@ export type LeadMove = {
     | { kind: "queue" };
 };
 
-function moveDaysLate(move: QueueMove, today: string) {
-  if (move.group !== "Overdue") return 0;
-  if (move.kind === "date") return lateDays(move.date.day, today);
-  return move.kind === "item" ? (move.item.days_late ?? 0) : 0;
+function moveDaysLate(move: QueueMove) {
+  return move.group === "Overdue" && move.kind === "item" ? (move.item.days_late ?? 0) : 0;
 }
 
 function leadCandidate(move: QueueMove, today: string) {
@@ -338,7 +340,7 @@ function leadCandidate(move: QueueMove, today: string) {
   return {
     move,
     group: moveGroups.indexOf(move.group),
-    days: moveDaysLate(move, today),
+    days: moveDaysLate(move),
     // Confirmed dates only carry a day, so a prep with a start time takes precedence.
     timeRank: prep ? 0 : date ? 1 : 2,
     start: prep ? Date.parse(prep) : 0,

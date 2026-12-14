@@ -415,9 +415,10 @@ test("the current occurrence shows confirmed deadlines, private recorded outcome
 			insert into activity_about (activity_id, deal_id) values ('${id(71)}', '${deal}');
 			insert into critical_date (id, deal_id, kind, due_on, source) values
 				('${id(72)}', '${deal}', 'loi_expiry', '2026-01-15', 'Example contract'),
-				('${id(73)}', '${deal}', 'rent_start', '2026-01-14', 'Unconfirmed source');
-			update critical_date set status = 'open' where id = '${id(72)}';
-			update critical_date set confirmed_at = '2026-01-12T17:30Z' where id = '${id(72)}';
+				('${id(73)}', '${deal}', 'rent_start', '2026-01-14', 'Unconfirmed source'),
+				('${id(74)}', '${deal}', 'lease_commencement', '2026-01-12', 'Example contract');
+			update critical_date set status = 'open' where id in ('${id(72)}', '${id(74)}');
+			update critical_date set confirmed_at = '2026-01-12T17:30Z' where id in ('${id(72)}', '${id(74)}');
 			commit;`);
 		const [prep] = (await inbox(joe, afternoon)).body.meeting_preps ?? [];
 		assert.ok(prep);

@@ -998,7 +998,8 @@ test("A typed step says who owes it and never claims an unstated due date", asyn
 test("Home waits for delayed critical dates before opening the lead and keeps an open move across refreshes", async (t) => {
   const heldDates = Promise.withResolvers<void>();
   t.after(() => heldDates.resolve());
-  const overdueDate = criticalDate(9, "2026-11-23");
+  const todayDate = { ...criticalDate(9, today), kind: "Rent start" };
+  const passedDate = { ...criticalDate(10, "2026-11-23"), kind: "Lease commencement" };
   const todayTask = card(55, "Send the sample renewal terms", { due_on: today });
   let includeReview = false;
   const page = await openHome(
@@ -1014,7 +1015,7 @@ test("Home waits for delayed critical dates before opening the lead and keeps an
         await page.route("**/api/engine/calendar/critical-dates", async (route) => {
           await heldDates.promise;
           await route.fulfill({
-            json: { schema_version: "calendar-critical-dates.v1", critical_dates: [overdueDate] },
+            json: { schema_version: "calendar-critical-dates.v1", critical_dates: [passedDate, todayDate] },
           });
         });
         await page.route("**/api/engine/home/today", (route) =>
@@ -1051,12 +1052,14 @@ test("Home waits for delayed critical dates before opening the lead and keeps an
   // Ready fires on the dashboard read while the workbench waits for critical dates so the lead never jumps.
   await expect(pane).toHaveCount(0);
   heldDates.resolve();
-  await expect(pane.getByRole("heading", { name: overdueDate.kind, exact: true })).toBeVisible();
+  await expect(pane.getByRole("heading", { name: todayDate.kind, exact: true })).toBeVisible();
+  await expect(queue.getByRole("button", { name: /Lease commencement/ })).toHaveCount(0);
+  await expect(queue).not.toContainText("late");
   const ask = pane.getByRole("textbox", { name: "Ask Doc" });
   await ask.fill("Check deadline extension");
   includeReview = true;
   await page.getByRole("button", { name: "Refresh Home", exact: true }).click();
   await expect(queue.getByRole("button", { name: /Review Late arriving tour review/ })).toBeVisible();
-  await expect(pane.getByRole("heading", { name: overdueDate.kind, exact: true })).toBeVisible();
+  await expect(pane.getByRole("heading", { name: todayDate.kind, exact: true })).toBeVisible();
   await expect(ask).toHaveValue("Check deadline extension");
 });

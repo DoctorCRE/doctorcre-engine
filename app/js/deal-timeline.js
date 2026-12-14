@@ -50,13 +50,13 @@ export function countdown(date, now = Date.now()) {
   const days = Math.round((Date.parse(date.day)-Date.parse(today(now)))/DAY);
   if (!days) return {state:'today',text:date.deadline ? 'Due today' : 'Today'};
   if (days > 0) return {state:days <= 7 && date.deadline ? 'soon':'upcoming',text:`in ${spanText(days)}`};
-  return {state:date.deadline ? 'overdue':'past',text:`${spanText(-days)} ${date.deadline ? 'late' : 'ago'}`};
+  return {state:'past',text:`${spanText(-days)} ago`};
 }
 const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 const spanText = days => days > 60 ? plural(Math.round(days / 30.4), 'month') : plural(days, 'day');
 function dateReview(date) {
   if (date.review_reason === 'conflict') return 'Review the confirmed date before accepting this proposal.';
-  if (date.review_reason === 'overdue') return 'Review this overdue proposal before confirming.';
+  if (date.review_reason === 'overdue') return 'This proposed date has passed. Review it before confirming.';
   if (date.review_reason === 'superseded') return date.status === 'proposed'
     ? 'Review the newer terms. This proposal no longer applies.'
     : 'Review the changed terms. This confirmed date stays active until resolved.';
@@ -111,13 +111,14 @@ const isSavedDate = row => /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(ro
 const SETTLED = new Set(['cleared', 'done', 'dropped', 'passed']);
 const unsettled = d => !SETTLED.has(d.status);
 const DATE_STATES = new Map([['proposed','Proposed'], ['open','Confirmed'], ['cleared','Done'], ['done','Done'], ['dropped','Dropped'], ['passed','Passed']]);
-const DATE_RESOLUTIONS = new Map([['done', 'Mark done'], ['dropped', 'Drop'], ['passed', 'Mark passed']]);
+// A confirmed date passes on its own; Drop is only for one recorded in error.
+const DATE_RESOLUTIONS = new Map([['dropped', 'Drop']]);
+const dateStatus = (d, count) => d.status === 'open' && count.state === 'past' ? 'Passed' : DATE_STATES.get(d.status);
 const dateAsk = resolution => `<button type="button" class="btn" data-date-ask="${resolution}">${DATE_RESOLUTIONS.get(resolution)}</button>`;
 const dateFormId = id => `critical-date-form-${id}`;
 function dateDecisionsHtml(date) {
-  const open = date.status === 'open';
   const proposed = date.status === 'proposed';
-  return open || proposed ? `
+  return date.status === 'open' || proposed ? `
     <form id="${esc(dateFormId(date.id))}" data-date-decision="${esc(date.id)}"${proposed ? ' data-proposal="true"' : ''}>
       <div class="date-reason" hidden>
         <label>Reason <input name="reason" required maxlength="1000" data-detail-focus="date-reason:${esc(date.id)}"></label>
@@ -125,9 +126,8 @@ function dateDecisionsHtml(date) {
         <button type="button" class="btn btn-quiet" data-date-ask="">Cancel</button>
       </div>
       <div class="date-actions">
-        ${open ? dateAsk('done') : canConfirm(date) ? '<button type="submit" class="btn" value="confirm" formnovalidate>Confirm</button>' : ''}
+        ${proposed && canConfirm(date) ? '<button type="submit" class="btn" value="confirm" formnovalidate>Confirm</button>' : ''}
         ${dateAsk('dropped')}
-        ${open ? dateAsk('passed') : ''}
       </div>
     </form>` : '';
 }
@@ -172,7 +172,7 @@ function datedTile(d, now, dateDecisions) {
   const until = `<strong data-countdown="${esc(d.day)}" data-deadline="${Boolean(d.deadline)}" data-date-status="${esc(d.status || '')}">${esc(count.text)}</strong>`;
   const confirm = proposed && canConfirm(d) ? `<button type="submit" class="btn date-confirm" form="${esc(dateFormId(d.id))}" value="confirm" formnovalidate>Confirm</button>` : '';
   return dateTile(d, { state: count.state, html: `<p>${day}<span>${until}${confirm}</span></p>` },
-    { proposed, panel: datePanel(d, decided && DATE_STATES.get(d.status), decided) });
+    { proposed, panel: datePanel(d, decided && dateStatus(d, count), decided) });
 }
 function undatedTile(d) {
   const text = d.dateState === 'missing' ? 'Date not recorded' : 'Date unavailable';
@@ -478,9 +478,8 @@ export function mountActivityAttribution(root, { engineSignIn = false, read = cr
 const dateAskNode = (el, resolution) => el("button", { "type": "button", "class": "btn", "data-date-ask": resolution }, DATE_RESOLUTIONS.get(resolution));
 
 function dateDecisionNodes(el, date) {
-  const open = date.status === 'open';
   const proposed = date.status === 'proposed';
-  return open || proposed ? el("form", { "id": dateFormId(date.id), "data-date-decision": date.id, "data-proposal": proposed ? "true" : null },
+  return date.status === 'open' || proposed ? el("form", { "id": dateFormId(date.id), "data-date-decision": date.id, "data-proposal": proposed ? "true" : null },
     el("div", { "class": "date-reason", "hidden": "" },
       el("label", null,
         "Reason ",
@@ -491,11 +490,9 @@ function dateDecisionNodes(el, date) {
     ),
     el("div", { "class": "date-actions" },
       "\n        ",
-      open ? dateAskNode(el, 'done') : canConfirm(date) ? el("button", { "type": "submit", "class": "btn", "value": "confirm", "formnovalidate": "" }, "Confirm") : '',
+      proposed && canConfirm(date) ? el("button", { "type": "submit", "class": "btn", "value": "confirm", "formnovalidate": "" }, "Confirm") : '',
       "\n        ",
       dateAskNode(el, 'dropped'),
-      "\n        ",
-      open ? dateAskNode(el, 'passed') : '',
       "\n      ",
     ),
   ) : '';
@@ -529,7 +526,7 @@ function datedTileNode(el, d, now, dateDecisions) {
     "Confirm",
   ) : '';
   return dateTileNode(el, d, { state: count.state, content: el("p", null, day, el("span", null, until, confirm)) },
-    { proposed, panel: datePanelNodes(el, d, decided && DATE_STATES.get(d.status), decided) });
+    { proposed, panel: datePanelNodes(el, d, decided && dateStatus(d, count), decided) });
 }
 
 function undatedTileNode(el, d) {
