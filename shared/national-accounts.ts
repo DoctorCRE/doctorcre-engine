@@ -83,10 +83,9 @@ export function brandUpdate({ on, name, locations }: BrandUpdateSource) {
 			"\n",
 		),
 	);
-	return [
-		`${name} location update\n${membershipCutoff(on)}`,
-		...sections,
-	].join("\n\n");
+	return [`${name} location update\n${membershipCutoff(on)}`, ...sections].join(
+		"\n\n",
+	);
 }
 
 /** Plain words for one duplicate territory flag. */
