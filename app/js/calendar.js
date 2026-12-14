@@ -116,8 +116,8 @@ function entryChip(entry) {
   );
 }
 
-/** A month day shows at most three chips; a week day shows as many as its room holds. */
-const chipLimit = () => view.state.view === "month" ? Math.min(MONTH_CHIPS, view.room) : view.room;
+/** A month day shows at most three chips; a week day starts whole and folds any chip that exceeds its column. */
+const chipLimit = () => view.state.view === "month" ? Math.min(MONTH_CHIPS, view.room) : Infinity;
 
 function chipsFor(rows) {
   const shown = PHONE.matches ? rows : rows.slice(0, chipLimit());
@@ -199,7 +199,12 @@ function dayEntryMetaNodes(entry) {
   if (!lead && !entry.location) return null;
   if (!entry.location) return el("span", null, lead);
   if (!lead) return el("span", null, el("span", { "class": "cal-meta-loc" }, entry.location));
-  return el("span", null, `${lead} · `, el("span", { "class": "cal-meta-loc" }, entry.location));
+  const ownLine = entry.location.length > 10 || /\s/.test(entry.location);
+  return el("span", null,
+    lead,
+    ownLine ? el("span", { "class": "cal-meta-sep" }, " · ") : " · ",
+    el("span", { "class": ownLine ? "cal-meta-loc cal-meta-loc--block" : "cal-meta-loc" }, entry.location),
+  );
 }
 
 /** The pane and the sheet read one shape: the day's events in full, each linking its record. */
@@ -225,7 +230,8 @@ function comingUp(rows) {
     el("ol", null, rows.map(({ day, entry }) => el("li", null,
       el("button", { "class": "v2-row cal-day-next-row", "type": "button", "data-select-day": day },
         el("span", { "class": "cal-day-next-when" }, [shortDay(day, view.today), entry.type === "meeting" ? clock(entry) : ""].filter(Boolean).join("\n")),
-        el("span", { "class": "cal-day-next-main" }, kindGlyph(entry), el("span", { "class": "cal-day-next-title" }, entry.label)),
+        kindGlyph(entry),
+        el("span", { "class": "cal-day-next-title" }, entry.label),
       ),
     ))),
   );
@@ -493,6 +499,15 @@ function focusAddress(node) {
   return scope && keys.length ? `#${scope.id} ${node.localName}${keys.join("")}` : null;
 }
 
+function paintBoard(layout, list, failed) {
+  if (list) { paintList(layout); return; }
+  if (failed) { $("calGrid").replaceChildren(); return; }
+  paintGrid(layout);
+  // Month chips share one height; Week cards wrap by title, so each Week column folds only what overflows it.
+  if (view.state.view === "month" && measureRoom()) paintGrid(layout);
+  else if (view.state.view === "week") fitWeekCells();
+}
+
 function render() {
   const state = view.state;
   const focused = focusAddress(document.activeElement);
@@ -516,13 +531,7 @@ function render() {
   grid.hidden = list || failed;
   $("calStrip").hidden = !list;
   $("calAgenda").hidden = !list || failed;
-  if (list) paintList(layout);
-  else if (failed) grid.replaceChildren();
-  else {
-    paintGrid(layout);
-    // The room depends on the rows just painted: a week holds more than a month, a six-week month less than five.
-    if (measureRoom()) paintGrid(layout);
-  }
+  paintBoard(layout, list, failed);
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
   if (view.sheet?.dialog.open) {
@@ -632,7 +641,14 @@ function toggleFilter() {
 }
 
 const refit = () => {
-  if (!view.state || view.state.view === "list") return;
+  if (!view.state || view.state.view === "list" || $("calGrid").hidden) return;
+  if (view.state.view === "week") {
+    const focused = focusAddress(document.activeElement);
+    paintGrid(calendarLayout(view.state));
+    fitWeekCells();
+    if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
+    return;
+  }
   if (measureRoom()) render();
 };
 
@@ -720,7 +736,22 @@ function wire() {
   });
 }
 
-/** Whole chips a day holds under its date: at most three in a month, as many as fit in a week. */
+/** Folds any wrapped Week card that extends past its column bottom into the day's "+N more" count. */
+function fitWeekCells() {
+  if (PHONE.matches) return;
+  for (const button of $("calGrid").querySelectorAll(".cal-day-open")) {
+    const chips = [...button.querySelectorAll(".cal-chip")];
+    if (!chips.length) continue;
+    const limit = button.getBoundingClientRect().bottom - parseFloat(getComputedStyle(button).paddingBottom);
+    const keep = chips.filter(chip => chip.getBoundingClientRect().bottom <= limit + 0.5).length;
+    const hidden = chips.length - keep;
+    if (!hidden) continue;
+    for (const chip of chips.slice(keep)) chip.remove();
+    button.querySelector(".cal-day-head")?.append(el("span", { "class": "cal-more" }, String(hidden), el("span", { "class": "cal-more-word" }, " more")));
+  }
+}
+
+/** Whole chips a day holds under its date: at most three in a month. */
 function measureRoom() {
   const cell = $("calGrid").querySelector(".cal-day-open");
   if (!cell || PHONE.matches) return false;

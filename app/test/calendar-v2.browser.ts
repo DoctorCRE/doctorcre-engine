@@ -900,6 +900,33 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     assert.equal(wrap, "normal", "Coming up titles wrap instead of single-line truncating");
   });
 
+  await t.test("compact Week folds overflowing wrapped cards into +N more with zero clipping", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, reducedMotion: "reduce" });
+    t.after(() => closeCalendar(page));
+    const dense = Array.from({ length: 8 }, (_, index) => ({
+      key: `dense-${index}`,
+      start: `2026-12-08T${String(14 + index).padStart(2, "0")}:00:00Z`,
+      title: `Example long wrapped commercial site walkthrough meeting ${index + 1}`,
+      location: "1400 Example Parkway",
+    }));
+    await openCalendar(page, server, "/calendar?view=week&d=2026-12-08", {
+      criticalDates: { ...dates, critical_dates: [] },
+      meetingPayload: {
+        ...meetings,
+        meetings: [{ ...meetings.meetings[0], items: dense }],
+        tours: { state: "empty", items: [] },
+      },
+      now: "2026-12-08T18:00:00Z",
+    });
+    await expect
+      .poll(async () => {
+        const reading = await cellReading(page, "2026-12-08");
+        return { total: reading.chips + reading.more, clipped: reading.clipped, folded: reading.more > 0 };
+      })
+      .toEqual({ total: 8, clipped: 0, folded: true });
+    assert.deepEqual(await pageFits(page), { width: true, height: true });
+  });
+
   for (const width of [375, 390, 414]) {
     await t.test(`the phone band has no horizontal overflow at ${width}px`, async (t) => {
       const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
