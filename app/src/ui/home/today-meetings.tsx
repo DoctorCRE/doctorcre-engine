@@ -1,10 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { OpenArrow } from "./board-snapshot.tsx";
+import type { stakesInPlay } from "./briefing.ts";
 import type { MeetingRead } from "./meetings";
 import { ended, type MeetingRow, meetingRows, nextChange, nowLine, scheduleTitle } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
+const dollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 0,
+});
 const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
 export type TodayTour = { key: string; label: string; records: { name: string; url: string | null }[] };
 type CalendarRead = { status: string; entries: ({ type: string } & TodayTour)[] };
@@ -57,7 +63,7 @@ export function useMeetingRows(data: MeetingRead | undefined, today: string): Me
   return view.rows;
 }
 
-function useScheduleClock(rows: readonly MeetingRow[]) {
+export function useScheduleClock(rows: readonly MeetingRow[]) {
   const [, redrawClock] = useState(0);
   const now = Date.now();
   const redraw = Math.min(nextChange(rows, now), now + 60_000 - (now % 60_000));
@@ -117,6 +123,7 @@ export function DayRibbon({
   pending,
   failed,
   toursError,
+  stakes,
   children,
 }: {
   rows: readonly MeetingRow[];
@@ -126,6 +133,7 @@ export function DayRibbon({
   pending: boolean;
   failed: boolean;
   toursError: boolean;
+  stakes: ReturnType<typeof stakesInPlay>;
   children: ReactNode;
 }) {
   const now = useScheduleClock(rows);
@@ -134,7 +142,11 @@ export function DayRibbon({
   return (
     <section className="home-day-ribbon" aria-label="Day Ribbon">
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)}>
-        <a className="v2-btn v2-btn--quiet home-ribbon-calendar" href={calendar} aria-label="Open Calendar">
+        <a
+          className="v2-btn v2-btn--quiet home-ribbon-calendar"
+          href={calendar}
+          aria-label={tomorrow ? "Open Calendar for tomorrow" : "Open Calendar for today's schedule"}
+        >
           {tomorrow ? "Tomorrow" : "Schedule"}
           <OpenArrow />
         </a>
@@ -185,6 +197,15 @@ export function DayRibbon({
         unavailable={failed}
         pending={pending}
       />
+      {stakes && (
+        <div className="home-stakes">
+          <strong>Stakes in play</strong>
+          <span>
+            {dollars.format(stakes.estimatedFee)} in {stakes.dealCount} {stakes.dealCount === 1 ? "deal" : "deals"},{" "}
+            {stakes.overdueCount ? `${stakes.overdueCount} overdue` : "none overdue"}
+          </span>
+        </div>
+      )}
       {children}
     </section>
   );

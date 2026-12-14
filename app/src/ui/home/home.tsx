@@ -29,6 +29,7 @@ import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
 import { DisclosureChevron } from "./board-snapshot.tsx";
+import { docsRead, stakesInPlay } from "./briefing.ts";
 import { useComingUpDates } from "./coming-up-tile";
 import {
   type AskAction,
@@ -84,6 +85,7 @@ import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { MoveFocus, watchScope } from "./move-focus.tsx";
 import {
   type HomeMove,
+  leadMove,
   type MoveFilter,
   moveGroups,
   moveMatches,
@@ -115,7 +117,8 @@ import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
 import { TerritoryRadarHomeCard } from "./territory-radar-card.tsx";
-import { DayRibbon, homeToursQueryKey, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
+import type { MeetingRow } from "./today-lines.ts";
+import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useTodayTours } from "./today-meetings.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean };
@@ -136,6 +139,8 @@ const liveTileKeys = [
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
 const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
+const snapshotQuiet = (snapshot: InboxSnapshot | undefined) =>
+  snapshot && "quiet_follow_ups" in snapshot ? snapshot.quiet_follow_ups : EMPTY_QUIET;
 const EMPTY_WARM_REPLIES: readonly HomeWarmReply[] = [];
 const snapshotWarmReplies = (snapshot: InboxSnapshot | undefined) =>
   snapshot && "warm_replies" in snapshot ? snapshot.warm_replies : EMPTY_WARM_REPLIES;
@@ -706,6 +711,26 @@ function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   return true;
 }
 
+function DocsRead({
+  moves,
+  today,
+  meetings,
+}: {
+  moves: readonly QueueMove[] | undefined;
+  today: string;
+  meetings: readonly MeetingRow[];
+}) {
+  const now = useScheduleClock(meetings);
+  const read = docsRead(moves, today, now, meetings);
+  if (!read) return null;
+  return (
+    <div className="home-docs-read">
+      <strong>Doc's read</strong>
+      <p>{read}</p>
+    </div>
+  );
+}
+
 function HomeViewSwitch({
   view,
   locked,
@@ -849,7 +874,7 @@ function Inbox({
     setNotice(message);
   }, []);
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
-  const quietFollowUps = (query.data && "quiet_follow_ups" in query.data && query.data.quiet_follow_ups) || EMPTY_QUIET;
+  const quietFollowUps = snapshotQuiet(query.data);
   const meetingPreps = snapshotPreps(query.data);
   const incomplete = query.data && "grouped" in query.data ? query.data.incomplete : undefined;
   const queueKnown =
@@ -861,7 +886,7 @@ function Inbox({
     !meetings.data.incomplete &&
     comingUpDates.loaded &&
     !comingUpDates.isError;
-  const scheduleModalRows = useMeetingRows(meetings.data, scheduleDay);
+  const scheduleRows = useMeetingRows(meetings.isError ? undefined : meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
     const refreshes = new Map<string, "reading" | "queued">();
@@ -919,7 +944,7 @@ function Inbox({
     );
   }
   const [reviewing, setReviewing] = useState<InboxItem | null>(null);
-  // After a save from the open item: a card with decisions left stays open, else the row after it in its tile opens.
+  // A review with decisions left can stay open. A finished move gives way to the next lead.
   function moveOn(saved: InboxItem) {
     if (!home) {
       setReviewing(null);
@@ -932,7 +957,7 @@ function Inbox({
         rows,
         comingUpDates.rows,
         meetingOutcomes,
-        quietFollowUps,
+        snapshotQuiet(snapshot),
         meetingDay,
         partner,
         snapshotPreps(snapshot),
@@ -941,19 +966,15 @@ function Inbox({
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
       );
-      const at = visibleMoves.findIndex((move) => move.id === cardKey(saved));
-      const next =
-        kept ??
-        [...visibleMoves.slice(at + 1), ...visibleMoves.slice(0, Math.max(at, 0)).reverse()]
-          .map(({ id }) => live.find((move) => move.id === id && id !== cardKey(saved)))
-          .find(Boolean) ??
-        live.find((move) => move.id !== cardKey(saved));
-      setMoveId(next?.id ?? null);
+      const next = kept ?? leadMove(live, meetingDay)?.move;
+      setMoveId(kept?.id ?? null);
       setReviewing(next?.kind === "item" ? next.item : null);
       if (!next) {
         setSheetOpen(false);
         focusRow();
-      } else if (!phone && !kept) focusRow([next.kind === "item" ? next.item.item_id : next.id]);
+      } else if (!phone && !kept) {
+        focusRow([next.kind === "item" ? next.item.item_id : next.id]);
+      }
       return kept?.kind === "item" ? kept.item : null;
     }
     const live = rows[tileOf(saved)];
@@ -1006,6 +1027,7 @@ function Inbox({
   function beginSave(save: Save) {
     const alone = !inFlight.current.size;
     inFlight.current.add(save);
+    if (redesigned && chosenMove) setMoveId(chosenMove.id);
     setSaving(new Set(inFlight.current));
     // A read running during another save is that save's own follow-up; cancelling it would strand its result.
     return alone ? cache.cancelQueries({ queryKey }) : Promise.resolve();
@@ -1305,7 +1327,7 @@ function Inbox({
           confirmSave(savedMessage(savedLabel(operation.request), operation.before));
           setPending(null);
         } else showNotice(coverFailure(operation.request.covers, results), true);
-        focusRow(neighbours);
+        if (!redesigned || saved !== results.length) focusRow(neighbours);
         return;
       }
       const successes = results.filter((result) => result.ok);
@@ -1364,7 +1386,8 @@ function Inbox({
         );
         if (!operation.undoing) setUndo([]);
         setPending(null);
-        focusRow(operation.undoing ? operation.before.map((item) => item.item_id) : neighbours);
+        if (operation.undoing) focusRow(operation.before.map((item) => item.item_id));
+        else if (!redesigned) focusRow(neighbours);
         return;
       }
       if ((successes.length || changed.length) && !operation.undoing) {
@@ -1505,7 +1528,15 @@ function Inbox({
   const visibleMoves = moves.filter((move) => moveMatches(move, activeFilter));
   const emptyText =
     activeFilter === "email" ? "No open email moves" : activeFilter === "tasks" ? "No open tasks" : "No open moves";
-  const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
+  const selectedMove = visibleMoves.find(({ id }) => id === moveId);
+  const chosenMove = selectedMove ?? leadMove(visibleMoves, meetingDay)?.move;
+  if (redesigned && moveId && !selectedMove) setMoveId(null);
+  const briefingMoves =
+    query.data && !query.isError
+      ? moves.filter(
+          (move) => !(meetings.isError && move.kind === "meeting") && !(comingUpDates.isError && move.kind === "date"),
+        )
+      : undefined;
   const queue = redesigned
     ? visibleMoves.flatMap((move) => (move.kind === "item" ? [move.item] : []))
     : reviewing
@@ -2024,7 +2055,13 @@ function Inbox({
         )}
       </ReviewCard>
     );
-    if (renderReviewOnly) return reviewElement;
+    if (renderReviewOnly)
+      return (
+        <>
+          {reviewClient && <h3 className="sr-only">Evidence and decisions</h3>}
+          {reviewElement}
+        </>
+      );
     return (
       <article
         key={cardKey(item)}
@@ -2354,7 +2391,7 @@ function Inbox({
       <MoveFocus
         key={move.id}
         move={move}
-        selected={moveId === move.id}
+        selected
         phone={phone}
         locked={openingLocked}
         close={closeSheet}
@@ -2539,13 +2576,14 @@ function Inbox({
       {redesigned && (
         <div className="home-workspace" data-view={view}>
           <DayRibbon
-            rows={scheduleModalRows}
+            rows={scheduleRows}
             today={scheduleDay}
             tomorrow={scheduleTomorrow}
-            tours={todayTours.data ?? []}
+            tours={todayTours.isError ? [] : (todayTours.data ?? [])}
             pending={meetings.isPending || todayTours.isPending}
             failed={meetings.isError}
             toursError={todayTours.isError}
+            stakes={stakesInPlay(briefingMoves)}
           >
             {docLinkRequest && (
               <section className="home-ribbon-watch" aria-label="Doc watch">
@@ -2554,7 +2592,10 @@ function Inbox({
             )}
           </DayRibbon>
           <section className={memo ? "home-memo" : "home-queue"} aria-label={memo ? "Memo" : "Your Moves"}>
-            {!memo && (
+            <DocsRead moves={briefingMoves} today={meetingDay} meetings={scheduleRows} />
+            {memo ? (
+              <h2 className="sr-only">Memo</h2>
+            ) : (
               <header className="home-band">
                 <h2 tabIndex={-1}>Your Moves</h2>
                 <fieldset className="v2-segmented" aria-label="Filter Your Moves">
@@ -2628,7 +2669,7 @@ function Inbox({
                   {label} unavailable.
                 </p>
               ))}
-              {!visibleMoves.length && queueKnown && <p className="home-read-message">{emptyText}</p>}
+              {!chosenMove && queueKnown && <p className="home-read-message">{emptyText}</p>}
             </div>
             <div className="home-board-figures">
               <DealBoardSnapshot
