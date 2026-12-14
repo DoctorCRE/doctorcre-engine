@@ -732,7 +732,11 @@ test("an unpriced or excluding note outranks an including description, which sti
 		assert.deepEqual(qualified.answers.Plumbing, { state }, line);
 		assert.deepEqual(qualified.open_trades, ["Plumbing"], line);
 		assert.equal(qualified.total_cents, 925_000, line);
-		assert.equal(qualified.overage.complete, false, line);
+		assert.deepEqual(
+			qualified.overage,
+			{ state: "within", remaining_cents: 75_000, complete: false },
+			line,
+		);
 		assert.match(
 			buildout.drafts.find(({ kind }) => kind === "missing_bid")?.body ?? "",
 			/Plumbing/,
