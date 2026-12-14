@@ -1036,11 +1036,15 @@ test("the board says when spend is unread instead of reporting $0", () =>
 		);
 
 		const {
-			rows: [{ month }],
+			rows: [current],
 		} = await db.query<{ month: string }>(
 			"select to_char(now() at time zone 'America/Chicago', 'YYYY-MM') as month",
 		);
-		const scorecard = await call(`/scorecard?month=${month}`, undefined, env);
+		const scorecard = await call(
+			`/scorecard?month=${current?.month}`,
+			undefined,
+			env,
+		);
 		const results = z
 			.object({
 				paid: z.object({ spend_complete: z.boolean() }),
