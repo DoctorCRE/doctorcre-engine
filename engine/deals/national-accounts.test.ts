@@ -37,6 +37,7 @@ before(async () => {
 			values ('${BRAND}', '${JOE}', '2020-01-01'),
 				('${SAME_OWNER_BRAND}', '${JOE}', '2020-01-01');
 		commit;`);
+	await rollupFixture();
 });
 after(cleanup);
 
@@ -260,7 +261,7 @@ const REPLACED_FILE = randomUUID();
 const earlierFile = "Example Earlier Lease.pdf";
 const privateFile = "Example Private Plan.pdf";
 
-before(async function rollupFixture() {
+async function rollupFixture() {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into how_found values ('referral', 'Referral') on conflict do nothing;
 		insert into party (id, kind, name, how_found) values
@@ -318,7 +319,7 @@ before(async function rollupFixture() {
 		select decide_knowledge_revision(id, 1, 'draft', 'proposed'),
 			decide_knowledge_revision(id, 1, 'proposed', 'approved', '2020-01-01', '2020-01-01')
 		from workflow; commit;`);
-});
+}
 
 type Rollup = NationalAccountRollup;
 
