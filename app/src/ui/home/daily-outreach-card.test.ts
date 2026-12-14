@@ -30,6 +30,7 @@ const output = compiled.outputFiles[0];
 assert.ok(output);
 const moduleBag: { exports: unknown } = { exports: {} };
 new Function("require", "module", "exports", output.text)(createRequire(import.meta.url), moduleBag, moduleBag.exports);
+// Built directly from app/src/ui/home/daily-outreach-card.tsx in this checkout.
 const { DailyOutreachCard } = moduleBag.exports as CardModule;
 
 // eslint-disable-next-line no-restricted-syntax -- Query runs each notice once on a microtask instead of a timer, so answers settle before assertions.
