@@ -2,7 +2,7 @@ import { sql, type Transaction } from "kysely";
 import {
 	canDraftFromRadar,
 	type MarketingPlan,
-} from "../../shared/marketing-plan.ts";
+} from "../../shared/marketing-plan-wire.ts";
 import type { DB } from "../next-database.d.ts";
 import { postTextLinks, scanPostIdentifiers } from "./identifier-scan.ts";
 

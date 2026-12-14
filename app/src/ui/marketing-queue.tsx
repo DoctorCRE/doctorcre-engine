@@ -216,7 +216,6 @@ export function Queue({
   return (
     <div className="marketing-queue">
       <div className="marketing-week-scroll">
-        {mine && <WeeklyContentPlan week={week} />}
         {mode === "calendar" ? (
           <Calendar
             week={week}
@@ -264,6 +263,7 @@ export function Queue({
             ))}
           </nav>
         )}
+        {mine && <WeeklyContentPlan week={week} />}
       </div>
       {docked ? (
         review ? (

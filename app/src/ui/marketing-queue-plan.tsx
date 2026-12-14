@@ -1,7 +1,34 @@
 import { useEffect, useState } from "react";
-import { type MarketingPlan, marketingPlan } from "../../../shared/marketing-plan.ts";
+import { z } from "zod";
+import {
+  MARKETING_DRAFT_FORMATS,
+  MARKETING_DRAFT_VOICES,
+  MARKETING_RECIPIENT_SCOPES,
+  type MarketingPlan,
+} from "../../../shared/marketing-plan-wire.ts";
 import { fetchRead } from "../../js/live-client.js";
 import { openDoc } from "./doc-companion.ts";
+
+const marketingPlan = z.object({
+  week_start: z.string(),
+  company_voice_available: z.boolean(),
+  deferred_client_stories: z.int().nonnegative(),
+  drafts: z.array(
+    z.object({
+      audience: z.string(),
+      angle: z.string(),
+      format: z.enum(MARKETING_DRAFT_FORMATS),
+      voice: z.enum(MARKETING_DRAFT_VOICES),
+      approval_mode: z.literal("explicit_required"),
+      recipient_scope: z.enum(MARKETING_RECIPIENT_SCOPES),
+      social_account_id: z.uuid().nullable(),
+      claim: z.string(),
+      offer: z.object({ label: z.string(), copy: z.string() }),
+      body: z.string(),
+      sources: z.array(z.object({ title: z.string(), url: z.url({ protocol: /^https?$/ }) })),
+    }),
+  ),
+}) satisfies z.ZodType<MarketingPlan>;
 
 const formatNames = {
   post: "Social post",
@@ -63,7 +90,7 @@ function DraftPlan({ week }: { week: string }) {
     fetchRead(`/api/engine/marketing/queue/plan?${query}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Weekly plan unavailable");
-        return marketingPlan.parse(await response.json());
+        return marketingPlan.parse(await response.json(), { jitless: true });
       })
       .then((plan) => {
         if (controller.signal.aborted) return;
@@ -115,7 +142,7 @@ function DraftPlan({ week }: { week: string }) {
 export function WeeklyContentPlan({ week }: { week: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <details className="marketing-state" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details className="marketing-plan" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Weekly content plan</summary>
       {open && <DraftPlan key={week} week={week} />}
     </details>

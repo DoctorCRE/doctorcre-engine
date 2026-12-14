@@ -12,7 +12,8 @@
 .marketing-muted, .marketing-owner { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .marketing-owner { display: block; font-weight: var(--font-weight-regular); }
 .marketing-feedback { flex-basis: 100%; color: var(--fg-1); font-weight: var(--font-weight-medium); }
-.marketing-state { padding: var(--space-4) var(--space-5); color: var(--fg-2); }
+.marketing-state, .marketing-plan { padding: var(--space-4) var(--space-5); color: var(--fg-2); }
+.marketing-plan > summary, .marketing-plan > label > select { min-block-size: var(--touch); }
 .marketing-actions, .marketing-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 /* A long rest label wraps inside a narrow card instead of widening it. */
 .marketing-badges > .v2-tag { max-inline-size: 100%; white-space: normal; }

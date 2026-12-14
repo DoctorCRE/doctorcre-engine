@@ -1,8 +1,12 @@
 import { z } from "zod";
+import {
+	MARKETING_DRAFT_FORMATS,
+	MARKETING_DRAFT_VOICES,
+	MARKETING_RECIPIENT_SCOPES,
+	type MarketingPlan,
+} from "./marketing-plan-wire.ts";
 
-export function canDraftFromRadar(confidence: string, stage: string) {
-	return confidence !== "rumor" && stage !== "rumored" && stage !== "withdrawn";
-}
+export { canDraftFromRadar } from "./marketing-plan-wire.ts";
 
 export const marketingPlan = z.object({
 	week_start: z.string(),
@@ -12,10 +16,10 @@ export const marketingPlan = z.object({
 		z.object({
 			audience: z.string(),
 			angle: z.string(),
-			format: z.enum(["post", "speaking_outreach", "reader_brief"]),
-			voice: z.enum(["Joe", "Dell", "Company"]),
+			format: z.enum(MARKETING_DRAFT_FORMATS),
+			voice: z.enum(MARKETING_DRAFT_VOICES),
 			approval_mode: z.literal("explicit_required"),
-			recipient_scope: z.enum(["public", "event_organizer", "opted_in"]),
+			recipient_scope: z.enum(MARKETING_RECIPIENT_SCOPES),
 			social_account_id: z.uuid().nullable(),
 			claim: z.string(),
 			offer: z.object({ label: z.string(), copy: z.string() }),
@@ -25,6 +29,4 @@ export const marketingPlan = z.object({
 			),
 		}),
 	),
-});
-
-export type MarketingPlan = z.infer<typeof marketingPlan>;
+}) satisfies z.ZodType<MarketingPlan>;
