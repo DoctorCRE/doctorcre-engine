@@ -205,6 +205,8 @@ const UNDATED_MIN_WIDTH = 60;
 const UNDATED_TAIL_DAYS = 4;
 const DEFAULT_ROW_HEIGHT = 34;
 const DIAMOND_HALF = 8.5;
+// A date mark starts this far before its diamond's centre (.timeline-date-mark in timeline.css).
+const MARK_LEAD = 9;
 const BESIDE_CUTOUT_OFFSET = 13;
 const DIAMOND_LABEL_OFFSET = 14;
 const GROUP_LABEL_OFFSET = 9;
@@ -271,11 +273,37 @@ function foldedDateOverlapsSigning(label: HTMLElement, bounds: DOMRect, cue: num
   });
 }
 
+// The diamonds whose names would run past the chart's right edge but fit on their left.
+function flippedDiamonds(node: HTMLElement, edge: number, cue: number) {
+  const flipped = new Set<string>();
+  for (const mark of node.querySelectorAll<HTMLElement>("[data-row] .timeline-date-mark")) {
+    const diamond = mark.querySelector(".timeline-diamond")?.getBoundingClientRect();
+    const id = mark.closest<HTMLElement>("[data-row]")?.dataset.row;
+    if (!diamond || !id) continue;
+    const center = diamond.left + diamond.width / 2;
+    const fitsRight = center - MARK_LEAD + mark.offsetWidth <= cue - 2;
+    if (!fitsRight && center + MARK_LEAD - mark.offsetWidth >= edge) flipped.add(id);
+  }
+  return flipped;
+}
+
+const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  a.size === b.size && [...a].every((id) => b.has(id));
+
+// A flipped diamond's label sits mirrored about its centre, and so does its arrow cutout.
+function placeCutouts(cutouts: readonly Cutout[], boxes: ReadonlyMap<string, RowBox>, flipped: ReadonlySet<string>) {
+  return cutouts.map((cutout) => {
+    const box = flipped.has(cutout.id) ? boxes.get(cutout.id) : undefined;
+    return box?.kind === "date" ? { ...cutout, x: 2 * box.spec.center - cutout.x - cutout.width } : cutout;
+  });
+}
+
 // Hide labels whose text would be cut off by the sticky list column.
 function useCoveredLabels(
   scroller: RefObject<HTMLElement | null>,
   corner: RefObject<HTMLElement | null>,
   board: boolean | undefined,
+  [flipped, setFlipped]: readonly [ReadonlySet<string>, (next: ReadonlySet<string>) => void],
 ) {
   const cover = useCallback(() => {
     const node = scroller.current;
@@ -283,6 +311,8 @@ function useCoveredLabels(
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
     const right = node.getBoundingClientRect().left + node.clientWidth;
     const cue = right - scrollCueWidth(node);
+    const flips = flippedDiamonds(node, edge, cue);
+    if (!sameIds(flipped, flips)) setFlipped(flips);
     for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
       const foldedDate = label.classList.contains("timeline-group-date-label");
       if (board && foldedDate) continue;
@@ -306,7 +336,7 @@ function useCoveredLabels(
         label.dataset.covered = "";
       else delete label.dataset.covered;
     }
-  }, [scroller, corner, board]);
+  }, [scroller, corner, board, flipped, setFlipped]);
 
   useLayoutEffect(cover);
 
@@ -831,9 +861,10 @@ interface MarkProps {
   onEnter: () => void;
   onLeave: () => void;
   onOpen?: (() => void) | undefined;
+  flipped?: boolean;
 }
 
-function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
+function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen, flipped }: MarkProps) {
   if (!box) return null;
   const events = {
     "data-hovered": hovered ? "" : undefined,
@@ -850,7 +881,13 @@ function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
   if (box.kind === "date") {
     const { row, meta, spec } = box;
     return (
-      <button type="button" className="timeline-date-mark" {...events} style={{ left: spec.center }}>
+      <button
+        type="button"
+        className="timeline-date-mark"
+        data-flip={flipped ? "" : undefined}
+        {...events}
+        style={{ left: spec.center }}
+      >
         <i
           className="timeline-diamond"
           data-mark={`date-${row.state}`}
@@ -1350,6 +1387,7 @@ export function Timeline({
   }));
   const [folds, setFolds] = phaseFolds;
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
   const rootRef = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLElement>(null);
   const corner = useRef<HTMLDivElement>(null);
@@ -1428,7 +1466,7 @@ export function Timeline({
   }, [view, now, start, opening, foldedPhone]);
 
   useSigningSides(scroller, corner, board);
-  useCoveredLabels(scroller, corner, board);
+  useCoveredLabels(scroller, corner, board, [flipped, setFlipped]);
 
   useRevealEffect({ reveal, handledReveal, scroller, corner, groups, folds, setFolds, setView, start, px, zoom, to });
 
@@ -1449,7 +1487,10 @@ export function Timeline({
     boxes,
     cutouts,
     bodyHeight,
-  } = layoutTimeline(groups, folds, rowHeight, start, now, px, measure, dayOf(to));
+  } = useMemo(
+    () => layoutTimeline(groups, folds, rowHeight, start, now, px, measure, dayOf(to)),
+    [groups, folds, rowHeight, start, now, px, measure, to],
+  );
   const preview = changeDate?.preview;
   const previewBox = preview && boxes.get(preview.id);
   const original = preview && changeDate?.source(preview.id);
@@ -1551,7 +1592,7 @@ export function Timeline({
             <Arrows
               links={links}
               boxes={boxes}
-              cutouts={cutouts}
+              cutouts={placeCutouts(cutouts, boxes, flipped)}
               hoveredId={activeHovered}
               width={width}
               height={bodyHeight}
@@ -1710,6 +1751,7 @@ export function Timeline({
                               onOpen={onOpen && (() => onOpen(row.id))}
                               onEnter={() => setHoveredId(row.id)}
                               onLeave={() => clearHover(row.id)}
+                              flipped={flipped.has(row.id)}
                             />
                             {changeDate && zoom !== "month" && box?.kind === "bar" && changeDate.canMove(row) && (
                               <DateGrip box={box} change={changeDate} today={today} px={px} />

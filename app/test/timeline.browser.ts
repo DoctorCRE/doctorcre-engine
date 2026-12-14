@@ -1157,6 +1157,37 @@ test("a diamond mark and its label form one continuous hover target with no dead
   assert.equal(await mark.evaluate((n) => getComputedStyle(n).outlineStyle), "none", "focus ring stays on the diamond");
 });
 
+test("a diamond name near the chart's right edge reads whole to the left of its diamond", async (t) => {
+  const { page, scroller } = await open(t);
+  const mark = page.locator('[data-row="loi-expiry"] .timeline-date-mark');
+  const placement = () =>
+    scroller.evaluate(async (node) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const row = node.querySelector('[data-row="loi-expiry"]');
+      const diamond = row?.querySelector(".timeline-diamond")?.getBoundingClientRect();
+      const label = row?.querySelector(".timeline-diamond-label")?.getBoundingClientRect();
+      const cutout = node.querySelector('mask rect[data-cutout="loi-expiry"]');
+      const svg = node.querySelector(".timeline-links")?.getBoundingClientRect();
+      if (!diamond || !label || !cutout || !svg) throw Error("no LOI expiry mark");
+      const x = Number(cutout.getAttribute("x")) + svg.left;
+      return {
+        left: label.right <= diamond.left,
+        whole: label.right <= node.getBoundingClientRect().left + node.clientWidth,
+        masked: x <= label.left && x + Number(cutout.getAttribute("width")) >= label.right - 1,
+      };
+    });
+  assert.equal(await mark.getAttribute("data-flip"), null);
+  // Narrow the window until the chart's right edge sits 40px past the diamond.
+  const past = await scroller.evaluate((node) => {
+    const diamond = node.querySelector('[data-row="loi-expiry"] .timeline-diamond')?.getBoundingClientRect();
+    if (!diamond) throw Error("no LOI expiry diamond");
+    return node.getBoundingClientRect().left + node.clientWidth - diamond.right - 40;
+  });
+  await page.setViewportSize({ width: Math.round(1440 - past), height: 900 });
+  await expect.poll(() => mark.getAttribute("data-flip")).toBe("");
+  assert.deepEqual(await placement(), { left: true, whole: true, masked: true });
+});
+
 test("row metadata is computed once per visible row during layout and RowBox pairs each row kind with its spec", async (t) => {
   const { page } = await open(t);
   const result = await page.evaluate(async (baseChart) => {
