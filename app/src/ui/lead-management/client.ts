@@ -467,6 +467,15 @@ export type EnrollmentSelection =
   | { child_job_ids: string[] }
   | { play: LeadPlayCategory; verticals: LeadVertical[]; counties: string[] };
 
+const refusalMessages = new Map([
+  ["held_by_partner", "Another partner is already working this lead. Refresh the preview."],
+  ["not_reviewed", "Only ready lead jobs you reviewed can go to preview. Refresh the jobs."],
+  ["batch_superseded", "A newer draft replaced this batch. Preview the batch again."],
+  ["batch_preview_changed", "This batch changed. Preview the batch again from selection."],
+  ["invalid_csv", "This file could not be read. Choose a Florida licensure CSV or TSV file."],
+]);
+const dailyBatchChanged = "Today’s outreach changed. Review the refreshed drafts and approve again.";
+
 export function createLeadClient(request: SessionRequest = sessionRequest) {
   async function send(path: string, init: RequestInit) {
     const response = await request(api + path, {
@@ -479,24 +488,9 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     if (path === "/imports/fl-doh" && response.status === 413) throw new Error(floridaFileTooLarge);
     if (response.status === 409 || (path === "/imports/fl-doh" && response.status === 400)) {
       const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
-      if (refusal.success) {
-        switch (refusal.data.error) {
-          case "held_by_partner":
-            throw new Error("Another partner is already working this lead. Refresh the preview.");
-          case "not_reviewed":
-            throw new Error("Only ready lead jobs you reviewed can go to preview. Refresh the jobs.");
-          case "batch_superseded":
-            throw new Error("A newer draft replaced this batch. Preview the batch again.");
-          case "batch_preview_changed":
-            throw new Error(
-              path.startsWith("/outreach/daily-batch")
-                ? "Today’s outreach changed. Review the refreshed drafts and approve again."
-                : "This batch changed. Preview the batch again from selection.",
-            );
-          case "invalid_csv":
-            throw new Error("This file could not be read. Choose a Florida licensure CSV or TSV file.");
-        }
-      }
+      const daily = path.startsWith("/outreach/daily-batch") && refusal.data?.error === "batch_preview_changed";
+      const message = daily ? dailyBatchChanged : refusalMessages.get(refusal.data?.error ?? "");
+      if (message) throw new Error(message);
     }
     if (response.status === 409) throw new Error("This record changed. Refresh and try again.");
     if (response.status === 400 || response.status === 422)

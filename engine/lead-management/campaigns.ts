@@ -1097,6 +1097,7 @@ export async function approveCampaign(
 		select enrollment_id, step_order, ${owner}, recipient_email, subject, body, scheduled_for, body_sha256
 		from jsonb_to_recordset(${JSON.stringify(queued)}::jsonb) as i(enrollment_id uuid, step_order integer,
 			recipient_email text, subject text, body text, scheduled_for timestamptz, body_sha256 text)
+		on conflict (enrollment_id, step_order) do nothing
 	`.execute(tx);
 	return {
 		batch_id: input.batch_id,

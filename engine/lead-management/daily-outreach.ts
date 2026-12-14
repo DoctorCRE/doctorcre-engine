@@ -312,6 +312,7 @@ async function draftPicks(
 				recipient_email: row.recipient_email,
 			})),
 		)}::jsonb) as i(sequence_id uuid, candidate_id uuid, recipient_email text)
+		on conflict do nothing
 	`.execute(tx);
 }
 
