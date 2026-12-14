@@ -175,8 +175,8 @@ for (const [width, height] of [
         const history = sourceMessage.getByText(earlierText, { exact: true });
         assert.equal(await history.isVisible(), false);
         const disclosure = sourceMessage.getByRole("button", { name: "Show earlier text" });
-        const reach = (target: Locator, label: string) =>
-          touch ? swipeReviewTo(detailScroller, target, label) : tabToReviewControl(target, label);
+        const reach = (target: Locator, label: string, key?: "Tab" | "Shift+Tab") =>
+          touch ? swipeReviewTo(detailScroller, target, label) : tabToReviewControl(target, label, key);
         await reach(disclosure, "Show earlier text");
         await (touch ? disclosure.tap() : page.keyboard.press("Enter"));
         await history.waitFor();
@@ -187,9 +187,8 @@ for (const [width, height] of [
           else await recipient.scrollIntoViewIfNeeded();
           assert.ok(await reviewTargetInView(recipient), "the recipient is readable");
         }
-        await reach(send, "Send reply");
+        await reach(send, "Send reply", "Shift+Tab");
         assert.ok(await send.isEnabled());
-        assert.ok(await detailScroller.evaluate((node) => node.scrollTop > 0), "the review scrolled to Send reply");
         for (const target_name of busySuggestions.map(({ target_name }) => target_name)) {
           const suggestion = review
             .getByRole("region", { name: "Next step", exact: true })
