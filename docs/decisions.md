@@ -96,6 +96,18 @@
 
 **Workflow gates advise the partner.** Show missing proof and ask for a reason at the phase decision. A partner can proceed with open proof. Shared workflow guidance and actual deal progress remain distinct. [Deal workflow playbook](screens/deals.md#deal-workflow-playbook)
 
+## Home Desk and Memo
+
+**Lead selection keeps the queue order.** A higher-priority move can open farther down the list, so partners can keep scanning moves in the same order.
+
+**Compose Doc's read on the device.** Both views summarize the loaded moves and meetings directly from the existing Home reads.
+
+**Use one phone detail sheet.** Desk and Memo both open the same sheet to keep the move actions within reach.
+
+**Keep both Desk work areas when Doc docks.** The workbench gives up its outer space first. At narrow desktop widths the queue has a 300 px floor and the card reflows.
+
+**Keep Territory Radar with the boards.** Position the card below the Deal and Lead boards at the foot of the Desk column or Memo. [Home design decisions Q1–Q5](home-desk-memo/questions.md)
+
 ## Sign-in, live and Doc
 
 **One partner per browser context.** Keep the sign-in on the App origin and let the Engine check eligibility. Use separate browser profiles or a private window for separate partner sessions. [Sign-in](sign-in.md)
