@@ -86,9 +86,13 @@ export const sourcePractice = sql`coalesce(
 	case when ${sourceField(["occupancy"])} is not null then ${sourceField(["name"])} end
 )`;
 export const reservoirEmailStatus = sql`coalesce(ch.status, 'unverified')`;
+// The limit keeps this a lookup per candidate. As a plain join the planner,
+// expecting few cleared candidates, rereads every source address per check.
 export const reservoirRows = sql`
 	from candidate c
-	left join candidate_email_check ch on ch.email = ${trimmed(sourceEmail)}
+	left join lateral (
+		select status from candidate_email_check where email = ${trimmed(sourceEmail)} limit 1
+	) ch on true
 `;
 const activeSequence = sql`exists (
 	select from lead_sequence_enrollment e where e.candidate_id = c.id and e.status = 'active'

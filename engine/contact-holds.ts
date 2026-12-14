@@ -1,9 +1,12 @@
 import { type RawBuilder, sql } from "kysely";
 
-export const refusedPhone = (phone: RawBuilder<unknown>) => sql`exists (
-	select from marketing_inquiry inquiry join marketing_inquiry_response r on r.inquiry_id = inquiry.id
-	where inquiry.phone = ${phone} and r.action = 'opt_out'
-)`;
+// An uncorrelated IN list is hashed once per query, not rescanned per row.
+export function refusedPhone(phone: RawBuilder<unknown>) {
+	return sql`coalesce(${phone} in (
+		select inquiry.phone from marketing_inquiry inquiry join marketing_inquiry_response r on r.inquiry_id = inquiry.id
+		where r.action = 'opt_out'
+	), false)`;
+}
 
 // Keep an address stop even before promotion. Only a known or unambiguous
 // owner can carry it to other addresses. A shared inbox is not an identity.
