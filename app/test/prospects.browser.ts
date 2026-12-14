@@ -879,6 +879,7 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(await dealNote.count(), 1);
       assert.equal(conversionAttempts, 3);
       assert.equal(convertedNotes.length, 1);
+      await activity.getByRole("button", { name: "Close", exact: true }).click();
       await page.getByRole("button", { name: "Back to deals" }).click();
       await settles(async () => assert.equal(await lane.locator("#prospectRecords").getByRole("article").count(), 1));
       assert.equal(await birchName.count(), 0);

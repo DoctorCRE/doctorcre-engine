@@ -62,9 +62,9 @@ for (const width of [1440, 390])
     await page.locator(".updates-history > summary").click();
     await assertLinked(page.locator('.deal-note[data-id="demo-linked"]'));
     await page.getByRole("button", { name: "All activity", exact: true }).click();
-    await assertLinked(page.locator(".workspace-events li", { hasText: "Called Demo Dental" }));
-    await page.getByRole("button", { name: "All activity" }).click();
-    const notes = page.getByRole("region", { name: "Deal notes" });
+    const activity = page.getByRole("dialog", { name: "Activity" });
+    await assertLinked(activity.locator(".workspace-events li", { hasText: "Called Demo Dental" }));
+    const notes = activity.getByRole("region", { name: "Deal notes" });
     await assertLinked(notes);
     await notes.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${evidence}deal-note-${width}.png`, animations: "disabled" });

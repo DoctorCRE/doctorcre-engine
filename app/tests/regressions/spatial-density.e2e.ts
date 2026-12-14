@@ -152,7 +152,6 @@ const budgets: Budget[] = [
     "#workspace-plan :is(.timeline-row:has(.timeline-name):not(.timeline-group), .deal-plan-item)",
   ),
   dealTab("Activity", "activity", "#workspace-activity :is(.activity-row:not([hidden]), .workspace-events > li)", 30),
-  dealTab("Client tours", "client-portal", "#workspace-tours :is(.tour-plan, .past-tour)"),
   dealTab("Documents", "documents", "#workspace-documents :is(.deal-document-list li, [data-document-id])"),
   dealTab("Client portal", "client-portal", "#workspace-client-portal .deal-client-portal-preview"),
   {
@@ -369,6 +368,34 @@ for (const budget of budgets) {
     if (budget.data !== undefined) expect(data.dataShare, report).toBeGreaterThanOrEqual(budget.data);
   });
 }
+
+test("B3 populated deal Client tours meets its density budget", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await stubDealRoom(app, browser);
+  await app.open(`/deals?deal=${populatedDealId}&tab=client-portal&mode=live`);
+  const section = '#workspace-client-portal section[aria-label="Client tours"]';
+  const records = `${section} #workspace-tours :is(.tour-plan, .past-tour)`;
+  await expect(browser.locator(records).first()).toBeVisible();
+  await settled(browser);
+  const layout = await measure(browser, records);
+  const first = layout.firstRecord ?? Number.POSITIVE_INFINITY;
+  const sectionTop = await browser.evaluate(
+    (selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? 0,
+    section,
+  );
+  expect(layout.overflow).toBe(0);
+  // The Client tours section adds its own heading above the planner's toolbar.
+  expect(first - sectionTop).toBeLessThanOrEqual(2 * headingRow + 16);
+  if (await isPhone(browser)) {
+    expect(first + 2 * headingRow).toBeLessThanOrEqual(layout.fold.height);
+  } else {
+    expect(first).toBeLessThanOrEqual(dealTop + headingRow);
+    expect(layout.pageHeight).toBeLessThanOrEqual(layout.fold.height);
+  }
+});
 
 // The owner's rule for Home (2026-12-04): on a computer it never scrolls, however much it holds;
 // its columns meet flush, keep their frames and scroll their own rows.
@@ -1561,9 +1588,9 @@ test("B3 Deal Activity reads top to bottom on a phone and a small touch screen",
     expect(phone.chipRows, report).toBe(1);
     expect(phone.clipped, report).toEqual([]);
     expect(phone.small, report).toEqual([]);
-    // The last row clears a docked note box and the bottom menu.
+    // The last row scrolls clear of the dialog's bottom edge.
     expect(phone.lastCovered, report).toBe(false);
-    // The oldest call sits far down the list, so opening it moves the page.
+    // The oldest call sits far down the list, so opening it moves the scroll position.
     await browser.locator('#workspace-activity [data-activity-filter="calls"]').click();
     const row = browser.locator('#workspace-activity [data-activity-kind="calls"] .activity-open').last();
     await row.click();
@@ -1690,6 +1717,7 @@ function activityFit(browser: Browser) {
   return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
     const root = document.getElementById("workspace-activity");
+    const dialogBody = root?.closest(".dialog-body");
     const surface = root?.getBoundingClientRect();
     const rect = (node: Element | null | undefined) => {
       const box = node?.getBoundingClientRect();
@@ -1700,10 +1728,10 @@ function activityFit(browser: Browser) {
     );
     const list = root?.querySelector(".activity-list");
     const pane = root?.querySelector(".activity-pane");
-    const box = slot?.getBoundingClientRect();
-    const style = slot && getComputedStyle(slot);
+    const box = dialogBody?.getBoundingClientRect();
+    const style = dialogBody && getComputedStyle(dialogBody);
     const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
-    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    const right = box && style ? box.right - Number.parseFloat(style.paddingRight) : 0;
     const scrolls = (node: Element | null | undefined) => (node ? node.scrollHeight > node.clientHeight : false);
     return {
       page: document.documentElement.scrollHeight - innerHeight,
@@ -1760,34 +1788,23 @@ function activityPhone(browser: Browser) {
     const root = document.getElementById("workspace-activity");
     const visible = (node: Element) => node.checkVisibility();
     const chips = [...(root?.querySelectorAll(".chip-bar > .chip") ?? [])];
-    // The lowest edge of the pinned top bar and deal header, read before anything scrolls.
-    const floor = Math.max(
-      0,
-      ...[document.getElementById("appTopbar"), document.querySelector("#recordPanel > .workspace-header")]
-        .filter((bar) => bar && ["sticky", "fixed"].includes(getComputedStyle(bar).position))
-        .map((bar) => bar?.getBoundingClientRect().bottom ?? 0),
-    );
+    const frame = root?.closest(".dialog-body")?.getBoundingClientRect();
+    const floor = frame?.top ?? 0;
+    const ceiling = Math.min(frame?.bottom ?? innerHeight, innerHeight);
     const pane = root?.querySelector(".activity-pane")?.getBoundingClientRect();
     const focused = document.activeElement?.getBoundingClientRect();
     const rows = [...(root?.querySelectorAll(".activity-row:not([hidden])") ?? [])];
     const last = rows.at(-1);
     last?.scrollIntoView({ block: "end" });
     const lastBox = last?.getBoundingClientRect();
-    const covers = [
-      root?.querySelector(".activity-note"),
-      document.querySelector(".app-layout-bottom, nav[aria-label]"),
-    ]
-      .filter((node): node is Element => node instanceof Element && getComputedStyle(node).position === "fixed")
-      .map((node) => node.getBoundingClientRect().top);
     const coarse = matchMedia("(pointer: coarse)").matches;
     return {
       sideways: document.documentElement.scrollWidth - innerWidth,
       chipRows: new Set(chips.map((node) => Math.round(node.getBoundingClientRect().top))).size,
       listShown: Boolean(root?.querySelector(".activity-list")?.checkVisibility()),
-      // An opened item starts below the pinned bars, and the row Back returns to shows below them.
-      paneBelowHeader: Boolean(pane && pane.top >= floor - 1 && pane.top < innerHeight),
-      focusedInView: Boolean(focused && focused.top >= floor - 1 && focused.bottom <= innerHeight + 1),
-      lastCovered: Boolean(lastBox && covers.some((top) => lastBox.bottom > top + 1)),
+      paneBelowHeader: Boolean(pane && pane.top >= floor - 1 && pane.top < ceiling),
+      focusedInView: Boolean(focused && focused.top >= floor - 1 && focused.bottom <= ceiling + 1),
+      lastCovered: Boolean(lastBox && lastBox.bottom > ceiling + 1),
       clipped: [...(root?.querySelectorAll(".chip, button, h2, .activity-pane h3, time") ?? [])]
         // Text kept only for screen readers is a 1px box, not a clipped label.
         .filter((node) => visible(node) && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)

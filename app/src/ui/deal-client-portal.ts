@@ -97,16 +97,16 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
       { class: "deal-client-portal-pane", ...managed },
       el(
         "section",
-        { "aria-label": "Document requests" },
-        el("h2", null, "Document requests"),
-        el("partner-portal-requests", subject),
-      ),
-      el(
-        "section",
         { "aria-label": "Client tours" },
         el("h2", null, "Client tours"),
         slot("workspace-tours"),
         el("partner-portal-tours", subject),
+      ),
+      el(
+        "section",
+        { "aria-label": "Document requests" },
+        el("h2", null, "Document requests"),
+        el("partner-portal-requests", subject),
       ),
       el("deal-client-portal-messages", subject),
       slot("deal-client-copy"),

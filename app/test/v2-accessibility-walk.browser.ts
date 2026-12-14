@@ -48,9 +48,9 @@ for (const scenario of [
         body = `<p id="oldToursMoved" ${tours ? "" : "hidden"}>Tour planning moved to Deals.</p>
           <div class="kanban-card"><button class="card-open" onclick="document.querySelector('#detailUpdateForm').hidden=false">Open Deal</button></div>
           <form id="detailUpdateForm" hidden><button>Update</button>
-            <button type="button" role="tab" onclick="document.querySelector('#tour').hidden=false">Tours</button>
+            <button type="button" role="tab" onclick="document.querySelector('#tour').hidden=false">Client portal</button>
           </form>
-          <section id="tour" role="tabpanel" aria-label="Tours" hidden>
+          <section id="tour" role="tabpanel" aria-label="Client portal" hidden>
             ${
               scenario === "unavailable planner"
                 ? "Tours unavailable"

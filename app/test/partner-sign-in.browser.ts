@@ -1442,7 +1442,7 @@ test("the engine deal page makes no legacy requests", async (t) => {
   await room.getByRole("tab", { name: "Client portal", exact: true }).click();
   await room
     .getByRole("tabpanel", { name: "Client portal" })
-    .getByText("Not available yet", { exact: true })
+    .getByText("Tour planning is unavailable.", { exact: true })
     .waitFor({ timeout: 4000 });
   assert.equal(
     server.requests.some(({ path }) => path === attributionPath || path === noteAttributionPath),
@@ -3516,7 +3516,7 @@ test("old Tours bookmarks open Deals with local recovery and no old Tours reques
     if (path.startsWith("/api/tours/")) oldRequests.push(path);
   });
   await page.goto(server.origin + "/tours/day.html?mode=live");
-  const note = page.getByText("Tour planning moved to Deals. Open a deal and choose Tours.", { exact: true });
+  const note = page.getByText("Tour planning moved to Deals. Open a deal and choose Client portal.", { exact: true });
   await note.waitFor({ timeout: 5000 });
   await page.getByRole("button", { name: "Recover saved tour drafts", exact: true }).click();
   const exportDraft = page.getByRole("link", { name: "Download saved route draft", exact: true });

@@ -419,6 +419,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
     scroll-padding-block: calc(var(--portal-bar) + var(--space-2)) var(--space-4);
   }
   #workspace-client-portal .deal-client-portal-pane::-webkit-scrollbar { display: none; }
+  #workspace-client-portal .deal-client-portal-pane:has(#workspace-tours) { container-type: size scroll-state; }
   #workspace-client-portal .deal-client-portal-pane > *, #workspace-client-portal .deal-client-portal-pane deal-client-portal-sharing > * { flex: none; }
   #workspace-client-portal .deal-client-portal-pane:first-of-type > :is(section, p),
   #workspace-client-portal .deal-client-portal-pane:first-of-type > * > :is(section, p),

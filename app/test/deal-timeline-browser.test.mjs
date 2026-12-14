@@ -321,12 +321,13 @@ test('a missing Plan refresh clears Move-in Undo when Plan returns',async t=>{
  const {page,undo,reset}=await saveMoveInDate(t);
  const refresh=page.locator('[data-refresh-detail][aria-label="Refresh deal"]');
  const planTab=page.locator('#tab-plan');
+ const plan=page.getByRole('tabpanel',{name:'Plan'});
  await page.evaluate(()=>window.timelineProbe.hidePlan=true);
  await refresh.dispatchEvent('click');
- await page.getByRole('tab',{name:'Overview',selected:true}).waitFor();
- await planTab.waitFor({state:'hidden'});
+ await plan.getByText('No plan has been recorded.',{exact:true}).waitFor();
 
  await page.evaluate(()=>window.timelineProbe.hidePlan=false);
+ await page.getByRole('tab',{name:'Overview',exact:true}).click();
  await refresh.click();
  await planTab.click();
  await reset.waitFor();

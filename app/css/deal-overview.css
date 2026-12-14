@@ -164,9 +164,6 @@ dialog.deal-call-review-dialog[open] { display: flex; flex-direction: column; }
 .dcc button.dcc-court > span:not(.dcc-court-copy) { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
 .dcc button.dcc-court:hover { background: var(--bg-raised); }
 .dcc span.dcc-court { background: none; box-shadow: none; padding-inline: 0; }
-dialog:has(#workspace-activity) { inline-size: min(1100px, calc(100vw - 24px)); max-inline-size: calc(100vw - 24px); }
-#workspace-activity > .deal-activity > .activity-side > .activity-list,
-#workspace-activity > .deal-activity > .activity-pane { max-block-size: 55dvh; }
 .deal-property-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-2); }
 .deal-property-facts dt { color: var(--fg-3); }
 .deal-property-facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -179,12 +176,12 @@ dialog:has(#workspace-activity) { inline-size: min(1100px, calc(100vw - 24px)); 
   .dcc .dcc-contact .dcc-way { inline-size: 44px; block-size: 44px; }
 }
 
-dialog.deal-overview-dialog:has(.deal-property-facts, .deal-unanswered-source, #workspace-activity) > article {
+dialog.deal-overview-dialog:has(.deal-property-facts, .deal-unanswered-source) > article {
   display: flex;
   flex-direction: column;
   max-block-size: calc(100dvh - 24px);
 }
-dialog.deal-overview-dialog:has(.deal-property-facts, .deal-unanswered-source, #workspace-activity) .dialog-body {
+dialog.deal-overview-dialog:has(.deal-property-facts, .deal-unanswered-source) .dialog-body {
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;

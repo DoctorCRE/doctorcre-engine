@@ -78,8 +78,10 @@ for (const width of [390, 1440]) {
     await expect(page.getByRole("dialog")).toContainText(next);
     await page.keyboard.press("Escape");
     await room.getByRole("button", { name: "All activity", exact: true }).click();
-    await expect(room.getByText(next, { exact: false })).not.toBeVisible();
-    await expect(room.locator(`time[datetime="${keyDate}"]:visible`)).toHaveCount(0);
+    const activity = room.getByRole("dialog", { name: "Activity" });
+    await expect(activity).toBeVisible();
+    await expect(activity.getByText(next, { exact: false })).not.toBeVisible();
+    await expect(activity.locator(`time[datetime="${keyDate}"]:visible`)).toHaveCount(0);
   });
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -188,7 +189,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
         .filter({ has: page.getByRole("button", { name: plainDeal.name, exact: true }) });
       const next = plain.getByText(plainStep.description, { exact: true });
       assert.equal(await next.getAttribute("title"), plainStep.description);
-      assert.equal(await next.evaluate((el) => getComputedStyle(el).textOverflow), "ellipsis");
+      await expect(next).toHaveCSS("text-overflow", "ellipsis");
       assert.equal(await plain.getByText("Due Nov 17", { exact: true }).getAttribute("data-tone"), "late");
       assert.equal(await plain.getByText("Needs attention", { exact: true }).isVisible(), true);
       assert.equal(await plain.locator(".owner [aria-hidden]").textContent(), "J");

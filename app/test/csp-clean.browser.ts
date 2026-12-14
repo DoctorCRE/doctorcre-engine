@@ -122,6 +122,7 @@ test("Charts and Deals run under the Worker CSP", async (t) => {
           const panel = page.getByRole("dialog", { name: "Activity" });
           await panel.getByRole("button", { name: "Calls and meetings", exact: true }).click();
           await panel.getByRole("button", { name: new RegExp(activity) }).waitFor();
+          await panel.getByRole("button", { name: "Close", exact: true }).click();
           await page.getByRole("tab", { name: "Client portal", exact: true }).click();
           const website = page.getByRole("tabpanel", { name: "Client portal" });
           await website.getByRole("heading", { name: "Review imported website" }).waitFor();

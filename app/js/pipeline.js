@@ -3380,8 +3380,7 @@ function openOverviewProperty(id) {
     writeWorkspaceHistory(workspaceHistory, current);
   }, { once: true });
   if (property?.last_tour_id && dealToursFromEngine()) void loadOverviewTourFeedback(dialog, detail.deal.id, property);
-  else if (!property && !isEngineDealDetail(detail)) void loadLegacyProperty(dialog, id);
-
+  else if (!property && !privateSession()?.engineSignIn) void loadLegacyProperty(dialog, id);
 }
 
 async function loadOverviewTourFeedback(dialog, deal, property) {

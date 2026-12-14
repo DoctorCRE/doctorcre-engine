@@ -61,8 +61,8 @@ export async function walkV2Accessibility(page: Page, origin: string, capture: (
     if (name === "Tours bookmark") {
       await page.goto(new URL("/deals", origin).href);
       await page.locator(".kanban-card .card-open:visible").first().click();
-      await page.getByRole("tab", { name: "Tours", exact: true }).click();
-      const planner = page.getByRole("tabpanel", { name: "Tours", exact: true });
+      await page.getByRole("tab", { name: "Client portal", exact: true }).click();
+      const planner = page.getByRole("tabpanel", { name: "Client portal", exact: true });
       await planner.getByRole("button", { name: "Plan tour", exact: true }).click();
       await planner.getByLabel("Tour date").waitFor();
       await inspect("Tour planner");

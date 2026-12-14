@@ -435,8 +435,9 @@ for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the
     await page.getByRole('button', { name, exact: true }).click();
     if (outcome === 'Won') {
       await page.getByRole('button', { name: 'All activity' }).click();
-      await page.getByRole('dialog', { name: 'Activity' }).getByRole('region', { name: 'Deal notes' }).getByText('Example opening note', { exact: true }).waitFor();
-      await page.getByRole('tab', { name: 'Overview' }).click();
+      const activity = page.getByRole('dialog', { name: 'Activity' });
+      await activity.getByRole('region', { name: 'Deal notes' }).getByText('Example opening note', { exact: true }).waitFor();
+      await activity.getByRole('button', { name: 'Close', exact: true }).click();
     }
     const path = page.getByRole('region', { name: 'Deal path' });
     await path.waitFor();
@@ -2008,9 +2009,10 @@ for (const width of [1440, 390]) {
   test(`Old tab links open the tab that took over at ${width}px`, async t => {
     const fixture = await startDealFixture(t);
     const { page, deal } = await clientWebsitePage(fixture, { width });
-    for (const [old, name] of [['client-view', 'Client portal'], ['timeline', 'Activity'], ['correspondence', 'Activity'], ['market-terms', 'Overview']]) {
+    for (const [old, name] of [['client-view', 'Client portal'], ['tours', 'Client portal'], ['timeline', 'Activity'], ['correspondence', 'Activity'], ['market-terms', 'Overview']]) {
       await page.goto(`${fixture.origin}/deals?deal=${deal}&tab=${old}&mode=live`);
-      await page.getByRole('tab', { name, exact: true }).and(page.locator('[aria-selected="true"]')).waitFor();
+      if (name === 'Activity') await page.getByRole('dialog', { name }).waitFor();
+      else await page.getByRole('tab', { name, exact: true, selected: true }).waitFor();
     }
   });
 }

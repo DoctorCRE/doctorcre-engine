@@ -883,7 +883,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   await overview.and(page.locator(":placeholder-shown")).waitFor();
   await page.getByRole("dialog", { name: "Log update" }).getByRole("button", { name: "Close", exact: true }).click();
 
-  await page.getByRole("button", { name: "All activity" }).click();
+  await page.getByRole("button", { name: "All activity" }).press("Enter");
   const activity = page.getByRole("dialog", { name: "Activity" });
   await activity.getByRole("button", { name: "Notes", exact: true }).click();
   const note = activity.getByRole("textbox", { name: "Note", exact: true });

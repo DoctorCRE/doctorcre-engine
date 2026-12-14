@@ -232,6 +232,10 @@ for (const width of [390, 1440]) {
           "Note couldn’t be confirmed. Retry to check the save.",
         );
         if (kind === "deal") {
+          await page
+            .getByRole("dialog", { name: "Activity" })
+            .getByRole("button", { name: "Close", exact: true })
+            .click();
           await page.locator("#panelClose").click();
           await page.getByRole("button", { name: "Example Deal", exact: true }).click();
           await page.getByRole("button", { name: "All activity" }).click();
