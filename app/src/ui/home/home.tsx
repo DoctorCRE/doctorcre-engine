@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type FormEvent,
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -585,9 +586,29 @@ function recordFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, header
     return [{ label: "Deal", value: move.record === headerRecord ? null : move.record }];
   const deal = item?.display_deal?.name;
   return [
-    { label: "Record", value: move.record },
+    { label: "Record", value: move.record === headerRecord ? null : move.record },
     { label: "Deal", value: deal === headerRecord ? null : deal },
   ];
+}
+
+function renderMoveTitle(title: string) {
+  if (!title.includes(" · ")) return title;
+  const parts = title.split(" · ");
+  let cursor = 0;
+  return parts.map((part, index) => {
+    const start = cursor;
+    cursor += part.length + 3;
+    if (index === parts.length - 1) return <Fragment key={`${start}:${part}`}>{part}</Fragment>;
+    const split = part.lastIndexOf(" ");
+    const head = split >= 0 ? part.slice(0, split + 1) : "";
+    const tail = split >= 0 ? part.slice(split + 1) : part;
+    return (
+      <Fragment key={`${start}:${part}`}>
+        {head}
+        <span className="home-middot">{tail} ·</span>{" "}
+      </Fragment>
+    );
+  });
 }
 
 function moveDealId(move: HomeMove) {
@@ -650,6 +671,7 @@ function WarmReplyFocus({
       <div className="v2-pane-body">
         <div className="v2-pane-eyebrow">
           <span className="v2-tag" data-status={move.status}>
+            {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
             {move.category}
           </span>
         </div>
@@ -2372,6 +2394,7 @@ function Inbox({
         >
           <span className="v2-row-meta">
             <span className="v2-tag" data-status={move.status}>
+              {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
               {move.category}
             </span>
             {move.kind === "item" && move.filter === "tasks" && move.item.source_state === "failed" && (
@@ -2380,7 +2403,7 @@ function Inbox({
             {move.record && <span className="home-move-record">{move.record}</span>}
             {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
-          <span className="v2-row-title">{move.title}</span>
+          <span className="v2-row-title">{renderMoveTitle(move.title)}</span>
           <DisclosureChevron className="home-move-chevron" />
         </button>
         {memo && open && <div ref={attachMoveDetail} />}
