@@ -402,8 +402,6 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     else address.delete("view");
     setMessage("");
     navigate(corridor ? withFilters(address, { ...DEFAULT_RADAR_FILTERS, corridor }) : address, "push");
-    // A phone scrolls the page itself, so the next view would otherwise open at this one's offset.
-    document.documentElement.scrollTop = 0;
   };
   const setFilters = (next: RadarFilters) => {
     setMessage("");
