@@ -62,10 +62,14 @@ async function claimChild(credential: string) {
 	return { body, claim: childClaim.parse(body) };
 }
 
-const finish = (credential: string, claim_id: string, outcome: object) =>
-	complete(credential, { claim_id, kind: "lead_child", outcome }).then(
-		({ status }) => assert.equal(status, 204),
-	);
+async function finish(credential: string, claim_id: string, outcome: object) {
+	const response = await complete(credential, {
+		claim_id,
+		kind: "lead_child",
+		outcome,
+	});
+	assert.equal(response.status, 204);
+}
 
 async function researchedLead(name: string, npi: string, email?: string) {
 	const lead = (await exampleLead(name)).ref.id;
@@ -203,6 +207,7 @@ test("researched outreach children run independently, hold their prospect and pr
 		reviewed.previews.map(({ recipient_email }) => recipient_email),
 		["suite@example.test"],
 	);
+	assert.ok("missing_contact" in reviewed);
 	assert.deepEqual(reviewed.missing_contact, [{ candidate_id: noEmail }]);
 	assert.deepEqual(reviewed.excluded, []);
 
