@@ -82,6 +82,7 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 .app-release[open] { flex-basis: 100%; }
 .app-release > summary { display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: var(--touch); cursor: pointer; }
 @media (pointer: fine) { .app-release > summary { min-block-size: 22px; } }
+@media (pointer: coarse) { .app-release > summary { margin-block: -10px; } }
 .app-release > summary::before { content: "›" / ""; inline-size: 1ch; color: var(--fg-3); font-size: var(--font-size-body); line-height: 1; transition: rotate var(--duration-hover) var(--ease-out); }
 .app-release[open] > summary::before { rotate: 90deg; }
 .app-release > summary:hover { color: var(--fg-1); }
@@ -181,9 +182,9 @@ label.setting-row { cursor: pointer; }
   background-color: var(--bg-raised);
   transition: transform var(--duration-hover) var(--ease-out);
 }
-.setting-switch:enabled:hover::before { background-color: var(--fg-2); }
+.setting-switch:enabled:hover::before { background-color: color-mix(in srgb, var(--ring) 76%, var(--fg-1)); }
 .setting-switch:checked::before { background-color: var(--switch-on); }
-.setting-switch:enabled:checked:hover::before { background-color: var(--fg-2); }
+.setting-switch:enabled:checked:hover::before { background-color: color-mix(in srgb, var(--switch-on) 84%, var(--bg-sheet)); }
 .setting-switch:checked::after { transform: translateX(calc(var(--switch-width) - var(--switch-height))); }
 /* The ring follows the drawn track, not the wider tap target around it. */
 .setting-switch:focus-visible { outline: none; }
@@ -193,7 +194,7 @@ label.setting-row { cursor: pointer; }
 .setting-switch:disabled::after { background-color: var(--fg-4); }
 
 .quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
-.quiet-range input { inline-size: 9.5rem; font-size: var(--font-size-body); }
+.settings .quiet-range input { inline-size: 9.5rem; font-size: var(--font-size-body); }
 
 /* One column the pane's width: a sized field such as the sweep times never widens the form. */
 .pref-form { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -261,7 +262,7 @@ label.setting-row { cursor: pointer; }
   #prefForm .pref-buttons .v2-btn { flex: 1 1 auto; justify-content: center; }
   /* Quiet hours take the full line on a phone: Start and End share it evenly around "to". */
   .quiet-range { display: flex; flex: 1 1 100%; min-inline-size: 0; }
-  .quiet-range input { flex: 1 1 0; inline-size: 0; min-inline-size: 0; }
+  .settings .quiet-range input { flex: 1 1 0; inline-size: 0; min-inline-size: 0; }
   /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
   #appActionsSlot:has(> .settings-nav) {
     flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));

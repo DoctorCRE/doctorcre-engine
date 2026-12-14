@@ -215,6 +215,15 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
       assert.equal(await page.locator("#quietHoursHint").textContent(), "Hold alerts, e.g. 10:00 PM–7:00 AM");
       assert.equal(await page.getByLabel("Quiet hours start").getAttribute("placeholder"), "Start");
       assert.equal(await page.getByLabel("Quiet hours end").getAttribute("placeholder"), "End");
+      const fontSizes = await page.evaluate(() => {
+        const select = document.getElementById("openingPage");
+        const quietStart = document.getElementById("quietStart");
+        return {
+          select: select ? getComputedStyle(select).fontSize : "",
+          quietStart: quietStart ? getComputedStyle(quietStart).fontSize : "",
+        };
+      });
+      assert.equal(fontSizes.quietStart, fontSizes.select, "Quiet hours inputs match body control font size");
       const lines = (id: string) =>
         page
           .locator(id)
