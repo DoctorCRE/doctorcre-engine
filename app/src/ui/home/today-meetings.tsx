@@ -20,7 +20,8 @@ const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
 export type TodayTour = { key: string; label: string; records: { name: string; url: string | null }[] };
 type CalendarRead = { status: string; entries: ({ type: string } & TodayTour)[] };
-type RibbonPlace = CSSProperties & ({ "--at": number } | Record<`--${keyof RibbonSlot}`, number>);
+type RibbonPlace = CSSProperties &
+  ({ "--at": number } | { "--lanes": number } | Record<`--${Exclude<keyof RibbonSlot, "lanes">}`, number>);
 
 // An hourly tick from 7 AM through 7 PM, labelled every other hour so the labels never crowd.
 const hourMarks = Array.from({ length: 13 }, (_, index) => {
@@ -28,13 +29,16 @@ const hourMarks = Array.from({ length: 13 }, (_, index) => {
   return { at: index / 12, label: index % 2 ? null : `${hour % 12 || 12}${hour < 12 ? "a" : "p"}` };
 });
 const place = (at: number): RibbonPlace => ({ "--at": at });
-const slotPlace = ({ from, to, left, until, lane, lanes }: RibbonSlot): RibbonPlace => ({
+const slotPlace = ({ from, to, left, until, lane }: RibbonSlot): RibbonPlace => ({
   "--from": from,
   "--to": to,
   "--left": left,
   "--until": until,
   "--lane": lane,
-  "--lanes": lanes,
+});
+// The ribbon grows a lane for each extra lane its most crowded run of chips needs.
+const lanePlace = (slots: readonly (RibbonSlot | null)[]): RibbonPlace => ({
+  "--lanes": Math.max(1, ...slots.map((slot) => slot?.lanes ?? 1)),
 });
 
 /** Today's planned tours from the same read Calendar uses, so both show the same tours. */
@@ -181,7 +185,7 @@ export function DayRibbon({
   const marker = nowLine(rows, now);
   const calendar = `/calendar?view=day&d=${today}`;
   const upcoming = tomorrow ? undefined : rows[marker]?.meeting;
-  const slots = ribbonSlots(rows, today);
+  const slots = ribbonSlots(rows, today, marker);
   const empty = !rows.length && !tours.length && !failed && !toursError;
   const notices = [
     ...(failed ? ["Meetings unavailable."] : []),
@@ -190,7 +194,7 @@ export function DayRibbon({
   ];
   const allDay = rows.filter((_, index) => !slots[index]);
   return (
-    <section className="home-day-ribbon" aria-label="Day Ribbon">
+    <section className="home-day-ribbon" aria-label="Day Ribbon" style={lanePlace(slots)}>
       <section className="home-schedule" aria-label={scheduleTitle(tomorrow)}>
         <p className="home-schedule-day">
           <strong>{tomorrow ? "Tomorrow" : "Today"}</strong>

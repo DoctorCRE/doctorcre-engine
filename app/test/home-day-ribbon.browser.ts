@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import axe from "axe-core";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { card, dashboard, group, openHome, prepareHomeColumnsArtifact } from "./home-columns-fixture.ts";
 import { stepItemProgressFixture } from "./step-item-progress-fixture.ts";
 
@@ -140,6 +140,33 @@ test("Tomorrow's ribbon places meetings on the same scale, all-day ones before i
   assert.equal(await track.locator(".home-schedule-now").count(), 0);
 });
 
+type Rect = { left: number; right: number; top: number; bottom: number };
+/** Each chip's painted boxes, and whether the pointer at its time lands on it. */
+function paintedChips(chips: Locator) {
+  return chips.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = (element: Element | null): Rect => {
+        const { left, right, top, bottom } = (element ?? node).getBoundingClientRect();
+        return { left, right, top, bottom };
+      };
+      const time = rect(node.querySelector("time"));
+      const x = (time.left + time.right) / 2;
+      const y = (time.top + time.bottom) / 2;
+      return {
+        title: node.querySelector("a")?.getAttribute("title") ?? "",
+        chip: rect(node),
+        link: rect(node.querySelector("a")),
+        time,
+        name: rect(node.querySelector("a > span:last-child")),
+        border: Number.parseFloat(getComputedStyle(node).borderTopWidth),
+        hit: document.elementFromPoint(x, y)?.closest("li") === node,
+        size: Number.parseFloat(getComputedStyle(node).fontSize),
+      };
+    }),
+  );
+}
+const apart = (a: Rect, b: Rect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+
 // A crowded day in Central time: two starts before 7 AM, two at 9 AM, 10:30 then 11, and 6:45 PM then a short 8 PM label.
 const crowded = [
   { title: "Example early lender call", start: "2026-11-25T11:30:00Z", end: "2026-11-25T12:00:00Z" },
@@ -163,34 +190,10 @@ for (const theme of ["light", "dark"] as const)
     const axis = await track.locator(".home-schedule-hours > li").first().boundingBox();
     assert.ok(axis, "the axis is drawn");
 
-    const painted = await chips.evaluateAll((nodes) =>
-      nodes.map((node) => {
-        const rect = (element: Element | null) => {
-          const { left, right, top, bottom } = (element ?? node).getBoundingClientRect();
-          return { left, right, top, bottom };
-        };
-        const time = rect(node.querySelector("time"));
-        const x = (time.left + time.right) / 2;
-        const y = (time.top + time.bottom) / 2;
-        return {
-          title: node.querySelector("a")?.getAttribute("title") ?? "",
-          chip: rect(node),
-          link: rect(node.querySelector("a")),
-          time,
-          hit: document.elementFromPoint(x, y)?.closest("li") === node,
-          size: Number.parseFloat(getComputedStyle(node).fontSize),
-        };
-      }),
-    );
+    const painted = await paintedChips(chips);
     for (const [index, chip] of painted.entries()) {
       for (const other of painted.slice(index + 1))
-        assert.ok(
-          chip.chip.right <= other.chip.left ||
-            other.chip.right <= chip.chip.left ||
-            chip.chip.bottom <= other.chip.top ||
-            other.chip.bottom <= chip.chip.top,
-          `${chip.title} and ${other.title} never cover each other`,
-        );
+        assert.ok(apart(chip.chip, other.chip), `${chip.title} and ${other.title} never cover each other`);
       assert.ok(chip.hit, `${chip.title} answers the pointer at its time`);
       assert.ok(
         chip.time.right <= chip.link.right + 0.5 && chip.time.right <= box.x + box.width,
@@ -233,6 +236,86 @@ for (const theme of ["light", "dark"] as const)
       `a focused late chip keeps its time on the track: ${JSON.stringify(focused)}`,
     );
   });
+
+for (const [now, next] of [
+  ["2026-11-25T14:40:00Z", "9:00 AM"],
+  ["2026-11-25T23:30:00Z", "6:45 PM"],
+] as const)
+  test(`At 1024 px the Next chip at ${next} shows its whole time and some of its title`, async (t) => {
+    const page = await openHome(t, 1024, 900, [], [], dashboard, undefined, { meetings: crowded, now });
+    const track = page.getByRole("region", { name: "Day Ribbon" }).locator(".home-schedule-track");
+    const chips = track.locator("li.home-schedule-chip");
+    await chips.nth(crowded.length - 1).waitFor();
+    const box = await track.boundingBox();
+    assert.ok(box, "the track is drawn");
+    const painted = await paintedChips(chips);
+    const [chip] = await paintedChips(track.locator("li.home-schedule-chip[data-next]"));
+    assert.ok(chip?.title.startsWith(next), `${next} is Next: ${chip?.title}`);
+    assert.ok(chip);
+    assert.ok(
+      chip.time.right <= chip.link.right + 0.5,
+      `${next} keeps its time inside the chip: ${JSON.stringify(chip)}`,
+    );
+    assert.ok(chip.name.right - chip.name.left >= 12, `${next} shows some of its title: ${JSON.stringify(chip.name)}`);
+    assert.ok(chip.hit, `${next} answers the pointer at its time`);
+    assert.ok(
+      chip.chip.left >= box.x - 0.5 && chip.chip.right <= box.x + box.width + 0.5,
+      `${next} stays on the track`,
+    );
+    for (const other of painted)
+      if (other.title !== chip.title) assert.ok(apart(chip.chip, other.chip), `${next} never covers ${other.title}`);
+  });
+
+test("Four back-to-back 15-minute meetings each keep a full, reachable line", async (t) => {
+  const quarters = [0, 15, 30, 45].map((minute) => ({
+    title: `Example check-in ${minute}`,
+    start: new Date(Date.parse("2026-11-25T15:00:00Z") + minute * 60_000).toISOString(),
+    end: new Date(Date.parse("2026-11-25T15:15:00Z") + minute * 60_000).toISOString(),
+  }));
+  const page = await openHome(t, 1440, 900, [], [], dashboard, undefined, { meetings: quarters });
+  const track = page.getByRole("region", { name: "Day Ribbon" }).locator(".home-schedule-track");
+  const chips = track.locator("li.home-schedule-chip");
+  await chips.nth(3).waitFor();
+  const axis = await track.locator(".home-schedule-hours > li").first().boundingBox();
+  assert.ok(axis, "the axis is drawn");
+  const painted = await paintedChips(chips);
+  for (const [index, chip] of painted.entries()) {
+    for (const other of painted.slice(index + 1))
+      assert.ok(apart(chip.chip, other.chip), `${chip.title} and ${other.title} never cover each other`);
+    assert.ok(
+      chip.time.top >= chip.chip.top + chip.border - 0.5 && chip.time.bottom <= chip.chip.bottom - chip.border + 0.5,
+      `${chip.title} paints its whole line: ${JSON.stringify(chip)}`,
+    );
+    assert.ok(chip.hit, `${chip.title} answers the pointer at its time`);
+    assert.ok(chip.chip.bottom <= axis.y + 0.5, `${chip.title} stays above the axis`);
+  }
+});
+
+test("Focusing a long late title at 1366 px keeps the chip and its time on the track", async (t) => {
+  const title =
+    "Confirm the updated site plan and review the next steps for the office relocation with the leasing team and project leads before the walkthrough";
+  const late = crowded.map((meeting, index) => (index === 6 ? { ...meeting, title } : meeting));
+  const page = await openHome(t, 1366, 900, [], [], dashboard, undefined, {
+    meetings: late,
+    now: "2026-11-25T23:30:00Z",
+  });
+  const track = page.getByRole("region", { name: "Day Ribbon" }).locator(".home-schedule-track");
+  const chip = track.locator("li.home-schedule-chip[data-next]");
+  await chip.waitFor();
+  const box = await track.boundingBox();
+  assert.ok(box, "the track is drawn");
+  await chip.locator("a").focus();
+  const [focused] = await paintedChips(chip);
+  assert.ok(focused?.title.endsWith(title), `6:45 PM is Next: ${focused?.title}`);
+  assert.ok(focused);
+  assert.ok(
+    focused.chip.left >= box.x - 0.5 &&
+      focused.chip.right <= box.x + box.width + 0.5 &&
+      focused.time.left >= box.x &&
+      focused.time.right <= focused.link.right + 0.5,
+    `the focused chip and its time stay on the track: ${JSON.stringify(focused)}`,
+  );
+});
 
 test("A late meeting with a short label still covers its start on a wide screen", async (t) => {
   const short = [{ title: "Gym", start: "2026-11-25T23:40:00Z", end: "2026-11-25T23:50:00Z" }];

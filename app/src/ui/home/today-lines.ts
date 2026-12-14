@@ -82,8 +82,9 @@ export function startsIn(start: string, now: number) {
 
 const hour = 3_600_000;
 const ribbonHours = 12;
-// The room a chip keeps clear for "Next" and its start time on a desktop ribbon.
+// The room a chip keeps clear for its start time on a desktop ribbon, and the Next chip for its cue as well.
 const labelRoom = 1.5 * hour;
+const nextRoom = 3 * hour;
 
 const ribbonOpens = (day: string) => Date.parse(centralInstant(`${day}T07:00`));
 
@@ -99,8 +100,9 @@ type Chip = { row: number; start: number; end: number; left: number; reach: numb
  * Each row's place on the Day Ribbon, null for an all-day meeting, which has no time to hold. A chip
  * covers its meeting and the room its label needs; a chip too late for that room ends at 7 PM instead.
  * Chips that would cover each other take the lowest free lane, and each run of them shares its lane count.
+ * The row at `next` is the Next chip.
  */
-export function ribbonSlots(rows: readonly MeetingRow[], day: string): (RibbonSlot | null)[] {
+export function ribbonSlots(rows: readonly MeetingRow[], day: string, next: number): (RibbonSlot | null)[] {
   const opens = ribbonOpens(day);
   const closes = opens + ribbonHours * hour;
   const pin = (at: number) => Math.min(closes, Math.max(opens, at));
@@ -125,8 +127,9 @@ export function ribbonSlots(rows: readonly MeetingRow[], day: string): (RibbonSl
     if (meeting.all_day === true) continue;
     const start = pin(Date.parse(meeting.start));
     const end = pin(Date.parse(meeting.end));
-    const left = Math.min(start, closes - labelRoom);
-    const chip = { row, start, end, left, reach: Math.max(end, left + labelRoom) };
+    const room = row === next ? nextRoom : labelRoom;
+    const left = Math.min(start, closes - room);
+    const chip = { row, start, end, left, reach: Math.max(end, left + room) };
     if (reaches.every((reach) => reach <= left)) {
       settle(left);
       run = [];

@@ -119,7 +119,8 @@ test("The Day Ribbon scales 7 AM to 7 PM Central and pins earlier and later time
   assert.equal(ribbonScale("2026-11-01")(Date.parse("2026-11-01T13:00:00-06:00")), 0.5, "fall back still centers 1 PM");
 });
 
-const slots = (items: Meeting[]) => ribbonSlots(meetingRows({ items, reviews: [] }, today, 0, []), today);
+const slots = (items: Meeting[], next = -1) =>
+  ribbonSlots(meetingRows({ items, reviews: [] }, today, 0, []), today, next);
 const lanes = (items: Meeting[]) => slots(items).map((slot) => slot && [slot.lane, slot.lanes]);
 // A chip keeps an hour and a half clear for its label; 5:30 PM is the last start that fits before 7 PM.
 const lastLabel = 1 - 1.5 / 12;
@@ -224,4 +225,12 @@ test("A late meeting keeps its exact start while its chip ends at 7 PM", () => {
   assert.deepEqual(after, { from: 1, to: 1, left: lastLabel, until: 1, lane: 1, lanes: 2 });
   const [spaced] = slots([meeting("a", "17:30", "18:00")]);
   assert.equal(spaced?.left, spaced?.from, "5:30 PM still starts its own chip");
+});
+
+test("The Next chip keeps three hours clear for its cue and start time", () => {
+  const [nine, half] = slots([meeting("a", "09:00", "09:30"), meeting("b", "10:30", "11:00")], 0);
+  assert.deepEqual(nine, { from: 2 / 12, to: 2.5 / 12, left: 2 / 12, until: 1, lane: 0, lanes: 2 });
+  assert.equal(half?.lane, 1, "10:30 AM moves off the Next chip's lane");
+  const [late] = slots([meeting("a", "18:45", "19:15")], 0);
+  assert.equal(late?.left, 9 / 12, "a late Next chip starts three hours before 7 PM");
 });

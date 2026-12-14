@@ -364,13 +364,13 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 }
 .home-v2 [data-inbox-row] { overflow: clip; }
 
-/* A fixed 48px bar, so the schedule, stakes and watch fill in place as their reads answer. */
+/* A 48px bar, so the schedule, stakes and watch fill in place as their reads answer; each extra meeting lane adds one chip row. */
 .home-day-ribbon {
   grid-column: 1 / -1;
   display: flex;
   align-items: stretch;
   box-sizing: border-box;
-  block-size: 48px;
+  block-size: calc(48px + (var(--lanes, 1) - 1) * 26px);
   min-inline-size: 0;
   border-block-end: 1px solid var(--line-1);
 }
@@ -436,16 +436,17 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   line-height: 12px;
   font-variant-numeric: tabular-nums;
 }
+/* The axis keeps to the bottom of the track, so extra lanes open above it. */
 .home-schedule-hours::before {
   content: "";
   position: absolute;
   inset-inline: 0;
-  inset-block-start: 31px;
+  inset-block-end: 15px;
   border-block-start: 1px solid var(--line-2);
 }
 .home-schedule-hours > li {
   position: absolute;
-  inset-block-start: 29px;
+  inset-block-end: 13px;
   inset-inline-start: calc(var(--at) * 100%);
   inline-size: 1px;
   block-size: 5px;
@@ -489,13 +490,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   min-inline-size: max(calc((var(--to) - var(--left)) * 100%), 8px);
   max-inline-size: calc((var(--until) - var(--left)) * 100% - 2px);
 }
-/* Chips that would cover each other split the band above the axis into lanes. */
-.home-schedule-chips > .home-schedule-chip[data-stacked] {
-  inset-block-start: calc(var(--lane) * 30px / var(--lanes) - 4px);
-  block-size: calc(30px / var(--lanes) - 1px);
-  font-size: 11px;
-  line-height: 12px;
-}
+/* Chips that would cover each other stack in lanes of full height above the axis. */
+.home-schedule-chips > .home-schedule-chip[data-stacked] { inset-block-start: calc(var(--lane) * 26px); }
 /* Too late for its label to run right, a chip fills its label room up to 7 PM; a notch marks its exact start. */
 .home-schedule-chips > .home-schedule-chip[data-late] {
   inset-inline: auto 0;
@@ -511,6 +507,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   background-color: currentColor;
 }
 .home-schedule-chips > .home-schedule-chip:is(:hover, :focus-within) { z-index: 2; max-inline-size: none; }
+/* A late chip grows leftward, so it stops at the track's start. */
+.home-schedule-chips > .home-schedule-chip[data-late]:is(:hover, :focus-within) { max-inline-size: 100%; }
 .home-schedule-chip time { font-variant-numeric: tabular-nums; }
 .home-schedule-chip-link { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 5px; min-inline-size: 0; max-inline-size: 100%; overflow: hidden; color: inherit; text-decoration: none; }
 .home-schedule-chip-link > :is(.home-schedule-next, time) { flex: none; }
