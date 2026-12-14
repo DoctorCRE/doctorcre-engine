@@ -347,7 +347,7 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
   box-shadow: inset 0 -1px 0 var(--line-1);
 }
 :root:not([data-theme="light"]) .deal-list-phase > h3 {
-  background-color: color-mix(in srgb, var(--bg-raised) 62%, var(--bg-sheet));
+  background-color: var(--bg-raised);
 }
 .deal-list .deal-list-phase > h3 button {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px;
@@ -369,8 +369,8 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
   border: solid var(--fg-3); border-width: 0 1.25px 1.25px 0; transform: rotate(-45deg);
   transition: transform var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-.deal-list-phase > h3 button:is(:hover, :focus-visible)::after { border-color: var(--fg-1); }
-.deal-list-phase > h3 button[aria-expanded="true"]::after { transform: rotate(45deg); margin-block-start: -2px; }
+.deal-list-phase > h3 button:is(:hover, :active, :focus-visible)::after { border-color: var(--fg-1); }
+.deal-list-phase > h3 button[aria-expanded="true"]::after { transform: translateY(-1.5px) rotate(45deg); }
 @media (prefers-reduced-motion: reduce) {
   .deal-list .deal-list-phase > h3 button,
   .deal-list-phase > h3 button::after,
@@ -393,16 +393,16 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
   content: ""; position: absolute; inset: 0 var(--space-5) auto; block-size: 1px;
   background-color: var(--line-1); pointer-events: none;
 }
-.deal-list .deal-row:is(:hover, :focus-visible, :has(.card-open:focus-visible))::before,
-.deal-list .deal-row:is(:hover, :focus-visible, :has(.card-open:focus-visible)) + .deal-row::before { background-color: transparent; }
+.deal-list .deal-row:is(:hover, :active, :focus-visible, :has(.card-open:focus-visible))::before,
+.deal-list .deal-row:is(:hover, :active, :focus-visible, :has(.card-open:focus-visible)) + .deal-row::before { background-color: transparent; }
 .deal-list .deal-row:has(.card-open:focus-visible) { background-color: var(--hover); }
-.deal-list .deal-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.deal-list .deal-row:is(:focus-visible, :has(.card-open:focus-visible)) { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-list .deal-row .card-open {
   font-weight: var(--font-weight-medium); border-radius: var(--radius-1);
   padding-inline: var(--space-2); margin-inline: calc(-1 * var(--space-2)); width: calc(100% + var(--space-4));
 }
 .deal-list .deal-row .card-open:hover { text-decoration: none; }
-.deal-list .deal-row .card-open:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-1); }
+.deal-list .deal-row .card-open:focus-visible { outline: none; }
 .deal-list .deal-row .work-card-title { grid-area: name; min-width: 0; }
 .deal-list .deal-row .card-open, .deal-list-next-step {
   min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -477,9 +477,9 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
   .deal-list .deal-row:not(.closed-card) .work-card-actions { grid-row: auto; }
 }
 @media (pointer: coarse) and (max-width: 1023px) {
-  .deal-list .deal-row:not(.closed-card) { padding-block: 0 7px; }
-  .deal-list .deal-row:not(.closed-card) .card-open { display: flex; align-items: flex-end; padding-block-end: 4px; }
-  .deal-list .deal-row:not(.closed-card) .work-card-meta > .owner { align-self: end; margin-block-end: 3px; }
+  .deal-list .deal-row:not(.closed-card) { padding-block: 0 12px; }
+  .deal-list .deal-row:not(.closed-card) .card-open { display: flex; align-items: flex-end; padding-block-end: 8px; }
+  .deal-list .deal-row:not(.closed-card) .work-card-meta > .owner { align-self: end; margin-block-end: 8px; }
   .deal-list .deal-row:not(.closed-card) .work-card-meta > .deal-attention-label { min-block-size: 20px; line-height: var(--line-height-small); }
 }
 @media (pointer: fine) and (width < 1024px) {
