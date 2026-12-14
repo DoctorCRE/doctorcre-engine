@@ -36,7 +36,11 @@ const buildout: DealBuildout = {
       contractor: "Example Builders",
       readable: true,
       total_cents: 4_250_000,
-      answers: { Electrical: { state: "priced", cents: 3_000_000 }, HVAC: { state: "open" }, Plumbing: { state: "priced", cents: 1_250_000 } },
+      answers: {
+        Electrical: { state: "priced", cents: 3_000_000 },
+        HVAC: { state: "open" },
+        Plumbing: { state: "priced", cents: 1_250_000 },
+      },
       open_trades: ["HVAC"],
       exclusions: [],
       overage: { state: "within", remaining_cents: 5_750_000, complete: false },
@@ -46,7 +50,11 @@ const buildout: DealBuildout = {
       contractor: null,
       readable: true,
       total_cents: 5_000_000,
-      answers: { Electrical: { state: "priced", cents: 2_800_000 }, HVAC: { state: "priced", cents: 2_200_000 }, Plumbing: { state: "excluded" } },
+      answers: {
+        Electrical: { state: "priced", cents: 2_800_000 },
+        HVAC: { state: "priced", cents: 2_200_000 },
+        Plumbing: { state: "excluded" },
+      },
       open_trades: ["Plumbing"],
       exclusions: ["Plumbing - excluded"],
       overage: { state: "within", remaining_cents: 5_000_000, complete: false },
@@ -139,7 +147,8 @@ test("Build-out and TI reads on open, keeps open trades visible and fits 320, 39
         },
         { plan, buildout },
       );
-      const calls = async (): Promise<string[]> => JSON.parse((await page.locator("body").getAttribute("data-calls")) ?? "[]");
+      const calls = async (): Promise<string[]> =>
+        JSON.parse((await page.locator("body").getAttribute("data-calls")) ?? "[]");
       assert.deepEqual(await calls(), [], "nothing is read until the section opens");
 
       const section = page.locator(".deal-plan-buildout");
@@ -147,7 +156,7 @@ test("Build-out and TI reads on open, keeps open trades visible and fits 320, 39
       await page.getByText("Scope by trade").waitFor();
       assert.deepEqual(await calls(), ["GET /api/engine/buildout/example-lease"]);
 
-      const text = await section.innerText();
+      const text = (await section.textContent()) ?? "";
       assert.doesNotMatch(text, /\$0\.00/, "no open trade or unread change order shows as $0");
       assert.match(text, /HVAC · Who does it is not in the lease/);
       assert.match(text, /Example_Builders_tenant_improvement_bid_revised_final_version\.pdf: Not priced/);
@@ -159,7 +168,9 @@ test("Build-out and TI reads on open, keeps open trades visible and fits 320, 39
       assert.match(text, /Occupancy · Planned move-in Jun 1, 2027/);
       assert.match(text, /Delivery · Not evidenced yet/);
       assert.equal(
-        await section.locator(".deal-plan-buildout-answer > strong", { hasText: /: (Not priced|Excluded, not priced)$/ }).count(),
+        await section
+          .locator(".deal-plan-buildout-answer > strong", { hasText: /: (Not priced|Excluded, not priced)$/ })
+          .count(),
         2,
         "both open answers stand out",
       );
@@ -176,7 +187,7 @@ test("Build-out and TI reads on open, keeps open trades visible and fits 320, 39
         await target.scrollIntoViewIfNeeded();
         const box = await target.boundingBox();
         assert.ok(box, "the control is laid out");
-        assert.ok(box.height >= 44, `${await target.innerText()} is ${box.height}px tall at ${width}px`);
+        assert.ok(box.height >= 44, `${await target.textContent()} is ${box.height}px tall at ${width}px`);
       }
       const overflow = await page.evaluate(() => {
         const band = document.querySelector<HTMLElement>(".deal-plan-buildout");
