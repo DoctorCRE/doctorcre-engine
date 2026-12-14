@@ -11,6 +11,7 @@ import {
 	type RadarIngestItem,
 	type RadarSnapshot,
 	type RadarSnapshotRead,
+	radarEditionInputSchema,
 	radarEditionSchema,
 } from "../../shared/territory-radar.ts";
 import { nextTransaction } from "../next-connection.ts";
@@ -292,6 +293,10 @@ test("the editor posts a grounded edition each partner reads with live sources a
 		editionInput(tx, sunday),
 	);
 	assert.equal(input?.week_of, "2027-01-04");
+	assert.deepEqual(
+		radarEditionInputSchema.parse(JSON.parse(JSON.stringify(input))),
+		JSON.parse(JSON.stringify(input)),
+	);
 	const ids = Object.fromEntries(
 		(input?.items ?? []).map(({ id, title }) => [title.split(" ")[0], id]),
 	);

@@ -178,9 +178,9 @@ The [Territory Radar database viewpoint](../database/tables/viewpoint-territory-
 
 ## Access
 
-| Door                           | Who                                                                    | Reads                      | Writes                     |
-| ------------------------------ | ---------------------------------------------------------------------- | -------------------------- | -------------------------- |
+| Door                           | Who                                                                    | Reads                                  | Writes                                     |
+| ------------------------------ | ---------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------ |
 | `/jobs/territory-radar/*`      | Studio collector (Access service token, `Engine-Job: territory_radar`) | sources, recent items, edition signals | runs, items, source health, weekly edition |
-| `/api/engine/territory-radar*` | Signed-in partner                                                      | feed, snapshot, own states | own states                 |
-| Scheduled Monday branch        | Engine (`engine.job = 'territory_radar_mail'`)                         | items, partner emails      | snapshot, deliveries       |
-| `engine_reader`                | Marketing Signal Radar and reports                                     | all six tables             | none                       |
+| `/api/engine/territory-radar*` | Signed-in partner                                                      | feed, snapshot, own states             | own states                                 |
+| Scheduled Monday branch        | Engine (`engine.job = 'territory_radar_mail'`)                         | items, partner emails                  | snapshot, deliveries                       |
+| `engine_reader`                | Marketing Signal Radar and reports                                     | all six tables                         | none                                       |
