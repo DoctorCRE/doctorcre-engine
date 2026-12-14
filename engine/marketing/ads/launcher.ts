@@ -3,6 +3,7 @@ import { failureKind } from "../../failure.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
 import type { WriterEnv } from "../../save.ts";
+import { overCeiling, spendFigures } from "./guard.ts";
 import {
 	type ApprovedVersion,
 	adBody,
@@ -14,6 +15,7 @@ import {
 	type MetaAdsAccess,
 	type MetaOutcome,
 	matchesApproval,
+	matchesCreative,
 	readBack,
 	readInstagramAccount,
 	type SpecialAdCategory,
@@ -55,7 +57,7 @@ export type LaunchAction =
 	| "live";
 
 const unconfirmedAfterMs = 60 * 60_000;
-// A step makes at most three Graph calls of 20 seconds each.
+// A step makes at most three Graph calls of 20 seconds each, besides the extra pages of a name lookup.
 const stepBudgetMs = 60_000;
 const pageSize = 20;
 
@@ -277,8 +279,10 @@ async function createAdCreative(
 	);
 }
 
+// A creative found by name may be another one with that name, so its content is checked too.
 async function verifyAd(
 	ad: LaunchAd,
+	env: PaidAdsBindings,
 	access: MetaAdsAccess,
 ): Promise<StepResult> {
 	const campaign_id = handoff(ad, "campaign");
@@ -288,15 +292,33 @@ async function verifyAd(
 		ad_id: handoff(ad, "ad"),
 	});
 	if (read.outcome !== "ok") return unfinished(read);
-	return matchesApproval({ approved: ad.version, read: read.value }).length
+	const { page_id } = ad;
+	if (!page_id) throw new Error("Facebook Page ID unavailable");
+	const expected = {
+		id: handoff(ad, "creative"),
+		page_id,
+		message: ad.message,
+		link: trackedLink(env, ad.code),
+		image_hash: ad.done.image ?? null,
+	};
+	return matchesApproval({ approved: ad.version, read: read.value }).length ||
+		!matchesCreative({ expected, read: read.value.creative })
 		? { kind: "fail", reason: "meta_mismatch" }
 		: { kind: "done", step: "verified", external_id: campaign_id };
 }
 
+// Approval left room under the ceiling, but a stopped ad's late readings can use it up before launch.
 async function activateAd(
+	connection: string,
 	ad: LaunchAd,
 	access: MetaAdsAccess,
+	at: Date,
 ): Promise<StepResult> {
+	const [figures] = await nextTransaction(connection, "job", (tx) =>
+		spendFigures(tx, at, [ad.id]),
+	);
+	if (!figures || overCeiling(figures))
+		return { kind: "fail", reason: "monthly_ceiling" };
 	const campaign_id = handoff(ad, "campaign");
 	// The campaign goes last, so nothing delivers until every child is active.
 	for (const object_id of [
@@ -313,8 +335,17 @@ async function activateAd(
 async function runStep(
 	action: StepAction,
 	ad: LaunchAd,
-	env: PaidAdsBindings,
-	access: MetaAdsAccess,
+	{
+		connection,
+		env,
+		access,
+		at,
+	}: {
+		connection: string;
+		env: PaidAdsBindings;
+		access: MetaAdsAccess;
+		at: Date;
+	},
 ): Promise<StepResult> {
 	switch (action) {
 		case "create:campaign":
@@ -355,9 +386,9 @@ async function runStep(
 				}),
 			);
 		case "verify":
-			return verifyAd(ad, access);
+			return verifyAd(ad, env, access);
 		case "activate":
-			return activateAd(ad, access);
+			return activateAd(connection, ad, access, at);
 	}
 }
 
@@ -474,7 +505,7 @@ async function advanceLaunch(
 		return false;
 	}
 	if (Date.now() > deadline) return false;
-	const result = await runStep(action, ad, env, access);
+	const result = await runStep(action, ad, { connection, env, access, at });
 	if (result.kind === "retry") return false;
 	if (result.kind === "fail") {
 		await finish(connection, access, ad, {

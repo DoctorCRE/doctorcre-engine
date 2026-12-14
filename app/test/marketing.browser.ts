@@ -463,6 +463,7 @@ const paidResults = {
   page_views: 135,
   qualified_conversations: 2,
   cost_per_qualified_conversation_cents: 7500,
+  spend_complete: true,
 };
 
 type Engine = {
@@ -555,7 +556,15 @@ function freshEngine(): Engine {
     paidScorecard: {
       month: "2026-12",
       ceiling_cents: null,
-      paid: { spend_cents: 0, impressions: 0, link_clicks: 0, human_clicks: 0, leads: 0, cost_per_lead_cents: null },
+      paid: {
+        spend_cents: 0,
+        impressions: 0,
+        link_clicks: 0,
+        human_clicks: 0,
+        leads: 0,
+        cost_per_lead_cents: null,
+        spend_complete: true,
+      },
       organic: { human_clicks: 210, leads: 3 },
       ads: [],
     },
@@ -670,6 +679,8 @@ async function answer(engine: Engine, route: Route) {
   const request = route.request();
   const url = new URL(request.url());
   if (request.method() === "GET") {
+    // A held read answers with what the Engine had when it arrived.
+    const scorecard = engine.paidScorecard;
     await engine.gate(url.pathname);
     if (url.pathname === adsPath) {
       engine.paidReads.push(url.pathname);
@@ -678,7 +689,7 @@ async function answer(engine: Engine, route: Route) {
     }
     if (url.pathname === `${adsPath}/scorecard`) {
       engine.paidReads.push(url.pathname + url.search);
-      return route.fulfill({ json: engine.paidScorecard });
+      return route.fulfill({ json: scorecard });
     }
     if (url.pathname === pdfPath) return route.fulfill({ contentType: "application/pdf", body: previewPdf });
     if (url.pathname.startsWith("/api/engine/marketing/media/"))
@@ -3609,6 +3620,94 @@ for (const [width, layout] of [
     adWrite(engine, 0, `${adsPath}/${unread.id}/control`, { action: "pause" });
     assert.equal(engine.writes.length, 1);
   });
+
+test("Paid ads shows spend with no reading behind it as Unavailable, never $0.00 or at least $0.00", async (t) => {
+  const engine = freshEngine();
+  const due = sampleAd(303, "Example starting ad", "live");
+  due.spend = {
+    today_cents: 0,
+    total_cents: 0,
+    measure: { state: "first_read_due", activated_at: "2026-12-02T14:50:00Z" },
+  };
+  engine.paidAds.ads = [due];
+  engine.paidAds.month.spent_cents = 0;
+  const unread = { spend_cents: 0, leads: 1, cost_per_lead_cents: 0, cost_per_qualified_conversation_cents: 0 };
+  engine.paidScorecard.ceiling_cents = 100000;
+  engine.paidScorecard.paid = { ...paidResults, ...unread, spend_complete: false };
+  engine.paidScorecard.ads = [
+    { ...paidResults, ...unread, spend_complete: false, ad_id: due.id, name: due.name, status: "live" },
+  ];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads");
+  const summary = page.getByRole("region", { name: "Monthly ad spending" });
+  await summary.getByText("Unavailable of $1,000.00", { exact: true }).waitFor();
+  const kpis = Object.fromEntries(
+    await summary
+      .locator("dl.marketing-ad-kpis > div")
+      .evaluateAll((rows) =>
+        rows.map((row) => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]),
+      ),
+  );
+  assert.deepEqual(
+    [kpis.Spend, kpis["Cost per lead"], kpis["Cost per person (estimate)"]],
+    ["Unavailable", "Unavailable", "Unavailable"],
+  );
+  for (const misleading of [/\$0\.00 of/, /at least \$0\.00/])
+    assert.equal(await page.getByText(misleading).count(), 0);
+  const row = adRow(page, due.name);
+  await row.getByText("Not read yet", { exact: true }).waitFor();
+  assert.equal(await row.getByText("Unavailable", { exact: true }).count(), 1, "its cost per lead is unknown too");
+});
+
+test("applying another ad's recommended Pause keeps an unsaved New ad draft open", async (t) => {
+  const engine = freshEngine();
+  const unread = sampleAd(304, "Example unread ad", "live");
+  unread.spend = { ...unread.spend, measure: { state: "unavailable", since: "2026-12-02T13:30:00Z" } };
+  engine.paidAds.ads = [unread];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads");
+  await button(page, "New ad").click();
+  const form = page.getByRole("form", { name: "New ad" });
+  await form.getByLabel("Ad name").fill("Example unsaved draft");
+  const review = page.getByRole("region", { name: "Drafted for partner review" });
+  await button(review, `Pause ${unread.name}`).click();
+  await page.getByText("Pause requested.", { exact: true }).waitFor();
+  adWrite(engine, 0, `${adsPath}/${unread.id}/control`, { action: "pause" });
+  assert.equal(await form.getByLabel("Ad name").inputValue(), "Example unsaved draft");
+});
+
+test("a held month read that answers after a newer one never replaces the newer spend", async (t) => {
+  const engine = freshEngine();
+  const running = sampleAd(305, "Example running ad", "live");
+  engine.paidAds.ads = [running];
+  engine.paidScorecard = {
+    ...engine.paidScorecard,
+    paid: { ...paidResults, spend_cents: 0, leads: 0, cost_per_lead_cents: null },
+  };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  engine.gate = (pathname) => {
+    if (pathname !== `${adsPath}/scorecard` || !first) return Promise.resolve();
+    first = false;
+    return held;
+  };
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads");
+  const card = await inspect(page, running.name);
+  engine.paidScorecard = {
+    ...engine.paidScorecard,
+    paid: { ...paidResults, spend_cents: 13300, leads: 0, cost_per_lead_cents: null },
+  };
+  await button(card, "Pause").click();
+  const kpis = page.getByLabel("Delivery totals", { exact: true });
+  await kpis.getByText("$133.00", { exact: true }).waitFor();
+  const late = page.waitForResponse((response) => new URL(response.url()).pathname === `${adsPath}/scorecard`);
+  release();
+  await late;
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await kpis.getByText("$133.00", { exact: true }).count(), 1);
+  assert.equal(await kpis.getByText("$0.00", { exact: true }).count(), 0);
+});
 
 for (const theme of ["light", "dark"] as const)
   test(`Paid ads fits 390px in ${theme} with at least 4.5:1 text contrast`, async (t) => {

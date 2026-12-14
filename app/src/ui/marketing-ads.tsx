@@ -29,6 +29,7 @@ import {
   recentMonths,
   savedAdId,
   spendGap,
+  spendText,
   stageEstimateNote,
   stageReadingFacts,
   summarizePaidDashboard,
@@ -58,7 +59,8 @@ const placeKinds = ["city", "region", "zip"] as const;
 type Place = AdVersion["audience"]["places"][number];
 type Interest = AdVersion["audience"]["interests"][number];
 type VersionInput = Omit<AdVersion, "meta_daily_budget_cents">;
-type Submission = (path: string, body: object, message: string) => Promise<Saved | undefined>;
+/** A save closes the open form unless `close` is false, as for an action taken outside that form. */
+type Submission = (path: string, body: object, message: string, close?: boolean) => Promise<Saved | undefined>;
 type PlaceRow = {
   row: string;
   kind: Place["kind"];
@@ -489,8 +491,18 @@ function ApprovalLines({ lines }: { lines: string[] }) {
   );
 }
 
-function Meter({ title, spent, cap }: { title: string; spent: number; cap: number }) {
-  const { label, percent } = capMeter({ spent_cents: spent, cap_cents: cap });
+function Meter({
+  title,
+  spent,
+  cap,
+  partial = false,
+}: {
+  title: string;
+  spent: number;
+  cap: number;
+  partial?: boolean;
+}) {
+  const { label, percent } = capMeter({ spent_cents: spent, cap_cents: cap, partial });
   return (
     <div className="marketing-ad-meter">
       <span>{title}</span>
@@ -523,16 +535,19 @@ async function readResults(month: string) {
   return parsed.data;
 }
 
-/** The chosen month's Meta results. A reload keeps the last answer on screen, and a late answer for another month is dropped. */
+/** The chosen month's Meta results. A reload keeps the last answer on screen, and only the newest read may settle. */
 function useMonthResults(month: string | null): [Read<PaidScorecard>, () => void] {
   const [state, setState] = useState<{ month: string; read: Read<PaidScorecard> } | null>(null);
+  const latest = useRef(0);
   const load = useCallback(() => {
     if (!month) return;
+    const request = ++latest.current;
     setState((current) =>
       current?.month === month && current.read.state === "ready" ? current : { month, read: { state: "loading" } },
     );
-    const settle = (read: Read<PaidScorecard>) =>
-      setState((current) => (current?.month === month ? { month, read } : current));
+    const settle = (read: Read<PaidScorecard>) => {
+      if (request === latest.current) setState({ month, read });
+    };
     readResults(month).then(
       (data) => settle({ state: "ready", data }),
       () => settle({ state: "failed" }),
@@ -586,8 +601,8 @@ function AdInspector({
   const lines = approvalLines({ version: ad.version, now });
   const gap = spendGap(ad.spend.measure);
   const cancel = () => setInteraction(null);
-  const control = (action: "pause" | "resume" | "stop", message: string) =>
-    void submit(`${path}/control`, { action }, message);
+  const control = (action: "pause" | "resume" | "stop", message: string, close = true) =>
+    void submit(`${path}/control`, { action }, message, close);
   return (
     <article className="marketing-ad-inspector" id={`ad-${ad.id}`} aria-label={ad.name}>
       <div className="marketing-account-head">
@@ -605,12 +620,14 @@ function AdInspector({
             </dd>
             <dt>Version</dt>
             <dd>{ad.latest_version}</dd>
-            {stageReadingFacts(results ?? null).map(({ label, value }) => (
-              <Fragment key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </Fragment>
-            ))}
+            {stageReadingFacts(results ?? null, gap !== null || results?.spend_complete === false).map(
+              ({ label, value }) => (
+                <Fragment key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </Fragment>
+              ),
+            )}
           </dl>
           <p className="marketing-muted">{stageEstimateNote}</p>
           {results?.diagnosis && <p>{results.diagnosis.action}</p>}
@@ -663,7 +680,7 @@ function AdInspector({
               className="v2-btn v2-btn--secondary"
               type="button"
               disabled={busy}
-              onClick={() => control("pause", "Pause requested.")}
+              onClick={() => control("pause", "Pause requested.", false)}
             >
               Pause
             </button>
@@ -673,7 +690,7 @@ function AdInspector({
               className="v2-btn v2-btn--secondary"
               type="button"
               disabled={busy}
-              onClick={() => control("resume", "Ad resumed.")}
+              onClick={() => control("resume", "Ad resumed.", false)}
             >
               Resume
             </button>
@@ -768,10 +785,12 @@ function Recommendations({
 function MonthCeiling({
   month,
   current,
+  partial,
   results,
 }: {
   month: string;
   current: PaidAds["month"];
+  partial: boolean;
   results: Read<PaidScorecard>;
 }) {
   const label = monthName.format(monthDate(month));
@@ -780,7 +799,7 @@ function MonthCeiling({
       <p>No ceiling set for {label}. Ads cannot be approved.</p>
     ) : (
       <div className="marketing-ad-ceiling">
-        <Meter title="Spent" spent={current.spent_cents} cap={current.ceiling_cents} />
+        <Meter title="Spent" spent={current.spent_cents} cap={current.ceiling_cents} partial={partial} />
         <Meter title="Committed" spent={current.committed_cents} cap={current.ceiling_cents} />
       </div>
     );
@@ -790,7 +809,7 @@ function MonthCeiling({
     <p>No ceiling was set for {label}.</p>
   ) : (
     <div className="marketing-ad-ceiling">
-      <Meter title="Spent" spent={paid.spend_cents} cap={ceiling_cents} />
+      <Meter title="Spent" spent={paid.spend_cents} cap={ceiling_cents} partial={!paid.spend_complete} />
     </div>
   );
 }
@@ -835,7 +854,7 @@ export function PaidAdsTab({
     );
   const { can_approve, ads } = read.data;
   const posts = read.data.promotable_posts.filter(({ format }) => format === "text" || format === "photo");
-  const submit: Submission = async (path, body, message) => {
+  const submit: Submission = async (path, body, message, close = true) => {
     if (saving.current) return;
     saving.current = true;
     setBusy(true);
@@ -850,7 +869,7 @@ export function PaidAdsTab({
         result.error === "ad_not_draft" ||
         result.error === "meta_unconfirmed"
       ) {
-        cancel();
+        if (close) cancel();
         reloadResults();
         await reload();
       }
@@ -882,13 +901,18 @@ export function PaidAdsTab({
     <div className="marketing-ads marketing-scroll">
       <section className="marketing-ad-summary" aria-label="Monthly ad spending">
         <h2>{monthYear.format(monthDate(month))} ad spending</h2>
-        <MonthCeiling month={month} current={read.data.month} results={results} />
+        <MonthCeiling month={month} current={read.data.month} partial={partialSpend} results={results} />
         <AttentionList blocked={blocked} />
         <Recommendations
           recommendations={recommendations}
           busy={busy}
           pause={(ad) =>
-            void submit(`${adsPath}/${encodeURIComponent(ad.id)}/control`, { action: "pause" }, "Pause requested.")
+            void submit(
+              `${adsPath}/${encodeURIComponent(ad.id)}/control`,
+              { action: "pause" },
+              "Pause requested.",
+              false,
+            )
           }
         />
         <div className="marketing-ad-results">
@@ -1005,6 +1029,7 @@ export function PaidAdsTab({
               const open = ad.id === inspected;
               const result = ready?.ads.find(({ ad_id }) => ad_id === ad.id);
               const gap = current ? spendGap(ad.spend.measure) : null;
+              const partial = gap !== null || result?.spend_complete === false;
               return (
                 <Fragment key={ad.id}>
                   <tr onClick={() => inspect(ad.id)}>
@@ -1022,7 +1047,9 @@ export function PaidAdsTab({
                       {dollars(ad.version.daily_cap_cents)}/day
                       <span className="marketing-muted">{dollars(ad.version.lifetime_cap_cents)} total</span>
                     </td>
-                    <td data-label="Spend">{gap ? gap.short : result ? dollars(result.spend_cents) : "—"}</td>
+                    <td data-label="Spend">
+                      {gap ? gap.short : result ? spendText(result.spend_cents, partial) : "—"}
+                    </td>
                     <td data-label="Impressions">{result ? countText(result.impressions) : "—"}</td>
                     <td data-label="Clicks · CTR">
                       {result ? countText(result.link_clicks) : "—"}
@@ -1033,7 +1060,7 @@ export function PaidAdsTab({
                     <td data-label="Leads · CPL">
                       {result ? countText(result.leads) : "—"}
                       <span className="marketing-muted">
-                        {result ? costPer(result.spend_cents, result.leads) : "—"}
+                        {result ? costPer(result.spend_cents, result.leads, partial) : "—"}
                       </span>
                     </td>
                     <td>

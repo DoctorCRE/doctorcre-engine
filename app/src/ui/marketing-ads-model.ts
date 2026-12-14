@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { SpendMeasure } from "../../../shared/marketing-ads.ts";
+import { type SpendMeasure, spendKnown } from "../../../shared/marketing-ads.ts";
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 
 // Zod probes dynamic code support when constructing object schemas.
@@ -91,6 +91,8 @@ const results = z.object({
   leads: z.int(),
   cost_per_lead_cents: money.nullable(),
   ...stageReadings,
+  /** False while an ad that ran in the month has spend the Engine has not read, so spend and costs are lower bounds. */
+  spend_complete: z.boolean(),
 });
 const inquiryCounts = z.object({
   new_lead: z.int().nonnegative(),
@@ -241,11 +243,23 @@ export function reasonWords(reason: string | null) {
   return reasons.get(reason) ?? reason.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
 }
 
-export function capMeter({ spent_cents, cap_cents }: { spent_cents: number; cap_cents: number }) {
+/** Spend missing some readings is a lower bound, and with nothing read to back it, it is unknown. */
+export const spendText = (cents: number, partial = false) =>
+  !partial ? dollars(cents) : cents > 0 ? `at least ${dollars(cents)}` : "Unavailable";
+
+export function capMeter({
+  spent_cents,
+  cap_cents,
+  partial = false,
+}: {
+  spent_cents: number;
+  cap_cents: number;
+  partial?: boolean;
+}) {
   return {
     percent:
       cap_cents > 0 ? Math.min(100, Number((BigInt(spent_cents) * 100n) / BigInt(cap_cents))) : spent_cents ? 100 : 0,
-    label: `${dollars(spent_cents)} of ${dollars(cap_cents)}`,
+    label: `${spendText(spent_cents, partial)} of ${dollars(cap_cents)}`,
   };
 }
 
@@ -277,16 +291,18 @@ export const countText = (value: number) => count.format(value);
 export const clickRate = (clicks: number, impressions: number) =>
   impressions > 0 ? `${((clicks * 100) / impressions).toFixed(2)}%` : "—";
 
-export const costPer = (spentCents: number, results: number) =>
-  results > 0 ? dollars(Math.round(spentCents / results)) : "—";
+export const costPer = (spentCents: number, results: number, partial = false) =>
+  results > 0 ? spendText(Math.round(spentCents / results), partial) : "—";
 
 type StageReadings = Pick<PaidScorecard["paid"], keyof typeof stageReadings>;
-type Results = Pick<PaidScorecard["paid"], "spend_cents" | "impressions" | "link_clicks" | "leads"> & StageReadings;
+type Results = Pick<PaidScorecard["paid"], "spend_cents" | "impressions" | "link_clicks" | "leads"> &
+  Partial<Pick<PaidScorecard["paid"], "spend_complete">> &
+  StageReadings;
 
 export const stageEstimateNote =
   "Stage estimates include existing clients and leads past New. A PDF request can count even if nobody spoke.";
 
-export function stageReadingFacts(results: StageReadings | null) {
+export function stageReadingFacts(results: StageReadings | null, partial = false) {
   const { page_views, qualified_conversations, cost_per_qualified_conversation_cents } = results ?? {};
   return [
     { label: "Page views", value: page_views === undefined ? "—" : countText(page_views) },
@@ -296,21 +312,23 @@ export function stageReadingFacts(results: StageReadings | null) {
     },
     {
       label: "Cost per person (estimate)",
-      value: cost_per_qualified_conversation_cents == null ? "—" : dollars(cost_per_qualified_conversation_cents),
+      value:
+        cost_per_qualified_conversation_cents == null ? "—" : spendText(cost_per_qualified_conversation_cents, partial),
     },
   ];
 }
 
 /** The month's funnel in the order Meta reads it; every value is "—" until the results arrive. */
 export function summarizePaidDashboard(paid: Results | null, partial = false) {
+  const lower = partial || paid?.spend_complete === false;
   return [
-    { label: "Spend", value: paid ? `${partial ? "at least " : ""}${dollars(paid.spend_cents)}` : "—" },
+    { label: "Spend", value: paid ? spendText(paid.spend_cents, lower) : "—" },
     { label: "Impressions", value: paid ? countText(paid.impressions) : "—" },
     { label: "Link clicks", value: paid ? countText(paid.link_clicks) : "—" },
     { label: "CTR", value: paid ? clickRate(paid.link_clicks, paid.impressions) : "—" },
     { label: "Leads", value: paid ? countText(paid.leads) : "—" },
-    { label: "Cost per lead", value: paid ? costPer(paid.spend_cents, paid.leads) : "—" },
-    ...stageReadingFacts(paid),
+    { label: "Cost per lead", value: paid ? costPer(paid.spend_cents, paid.leads, lower) : "—" },
+    ...stageReadingFacts(paid, lower),
   ];
 }
 
@@ -379,7 +397,7 @@ function monthAttention({ month, ads }: Pick<PaidAds, "month" | "ads">): Attenti
       ? {
           key: "month-spend",
           subject: `${name} spend`,
-          words: `${missing} running ${missing === 1 ? "ad has" : "ads have"} no recent spend reading, so the month has spent at least ${dollars(spent)}. Caps and the ceiling still apply.`,
+          words: `${missing} running ${missing === 1 ? "ad has" : "ads have"} no recent spend reading, so ${spent > 0 ? `the month has spent at least ${dollars(spent)}` : "the month's spend is unavailable"}. Caps and the ceiling still apply.`,
         }
       : null,
   ].filter((item) => item !== null);
@@ -435,5 +453,6 @@ export function paidAdsAttention(data: Pick<PaidAds, "month" | "ads_connection" 
     ...data.ads.map((ad) => adAttention(ad, connected, now)).filter((item) => item !== null),
   ];
   const recommendations = data.ads.map(recommendation).filter((item) => item !== null);
-  return { blocked, recommendations, partialSpend: data.ads.some(unread) };
+  // A first reading still due, or a stopped ad's final one, leaves the month's spend a lower bound too.
+  return { blocked, recommendations, partialSpend: data.ads.some(({ spend }) => !spendKnown(spend.measure)) };
 }

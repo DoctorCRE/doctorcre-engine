@@ -18,6 +18,7 @@ import {
   reasonWords,
   recentMonths,
   spendGap,
+  spendText,
   summarizePaidDashboard,
 } from "../src/ui/marketing-ads-model.ts";
 
@@ -235,6 +236,36 @@ test("unread spend reads as missing, never as $0", () => {
   });
 });
 
+test("spend without readings behind it is unavailable, never $0 or at least $0, through totals, meters and costs", () => {
+  assert.equal(spendText(4210), "$42.10");
+  assert.equal(spendText(0), "$0.00");
+  assert.equal(spendText(4210, true), "at least $42.10");
+  assert.equal(spendText(0, true), "Unavailable");
+  assert.equal(capMeter({ spent_cents: 0, cap_cents: 100000, partial: true }).label, "Unavailable of $1,000.00");
+  assert.equal(capMeter({ spent_cents: 4210, cap_cents: 100000, partial: true }).label, "at least $42.10 of $1,000.00");
+  assert.equal(costPer(0, 1, true), "Unavailable");
+  assert.equal(costPer(4210, 2, true), "at least $21.05");
+  const unreadMonth = {
+    spend_cents: 0,
+    impressions: 0,
+    link_clicks: 0,
+    leads: 1,
+    cost_per_qualified_conversation_cents: 0,
+  };
+  const values = (paid: Parameters<typeof summarizePaidDashboard>[0], partial?: boolean) =>
+    Object.fromEntries(summarizePaidDashboard(paid, partial).map(({ label, value }) => [label, value]));
+  for (const shown of [values(unreadMonth, true), values({ ...unreadMonth, spend_complete: false })])
+    assert.deepEqual(
+      [shown.Spend, shown["Cost per lead"], shown["Cost per person (estimate)"]],
+      ["Unavailable", "Unavailable", "Unavailable"],
+    );
+  assert.deepEqual(
+    [values({ ...unreadMonth, spend_complete: true }).Spend, values(unreadMonth)["Cost per lead"]],
+    ["$0.00", "$0.00"],
+    "a month whose readings are complete shows a measured $0",
+  );
+});
+
 test("attention names the blocked account, month and ad version with the reason", () => {
   const unread = listedAd(1, "live", {
     total_cents: 4000,
@@ -268,11 +299,19 @@ test("attention names the blocked account, month and ad version with the reason"
       .blocked,
     [{ key: "month-ceiling", subject: "January ceiling", words: "Reached. Every running ad stops automatically." }],
   );
-  assert.deepEqual(paidAdsAttention({ month: january, ads_connection: "ready", ads: [due] }, now), {
-    blocked: [],
-    recommendations: [],
-    partialSpend: false,
-  });
+  assert.deepEqual(
+    paidAdsAttention({ month: january, ads_connection: "ready", ads: [due] }, now),
+    { blocked: [], recommendations: [], partialSpend: true },
+    "a first reading still due leaves the month's spend a lower bound",
+  );
+  const stoppedUnread = listedAd(6, "stopped", { measure: { state: "unavailable", since: "2027-01-08T13:30:00Z" } });
+  assert.equal(paidAdsAttention({ ...data, ads: [stoppedUnread] }, now).partialSpend, true);
+  assert.deepEqual(
+    paidAdsAttention({ ...data, month: { ...january, spent_cents: 0 }, ads: [unread] }, now).blocked.find(
+      ({ key }) => key === "month-spend",
+    )?.words,
+    "1 running ad has no recent spend reading, so the month's spend is unavailable. Caps and the ceiling still apply.",
+  );
   assert.equal(paidAdsAttention(data, now).partialSpend, true);
 });
 

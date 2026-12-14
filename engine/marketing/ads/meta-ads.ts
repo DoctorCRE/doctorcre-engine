@@ -5,6 +5,9 @@ const requestTimeoutMs = 20_000;
 const transientCodes = new Set([1, 2, 4, 17, 32, 341, 613, 80004]);
 const amountPattern = /^(0|[1-9][0-9]{0,12})(\.[0-9]{1,2})?$/;
 const countPattern = /^(0|[1-9][0-9]{0,15})$/;
+// Meta does not filter every edge by name, so a lookup reads at most this many objects before giving up.
+const lookupPageSize = 200;
+const lookupPages = 5;
 
 export type SpecialAdCategory = "none" | "housing";
 type Placement = "facebook" | "instagram";
@@ -205,6 +208,37 @@ export function adBody({
 	};
 }
 
+/** The approved places as Meta's targeting names them, so a readback compares by key. */
+function placeKeys(places: readonly Place[]) {
+	return places
+		.map((place) =>
+			place.kind === "city"
+				? `city:${place.key}:${place.radius_miles} mile`
+				: `${place.kind}:${place.key}`,
+		)
+		.toSorted();
+}
+
+/** Each interest group as its sorted ids; Meta reads a group as either-or and groups as all-of. */
+function interestGroups(interests: readonly Interest[]) {
+	return interests.length
+		? [
+				interests
+					.map(({ id }) => id)
+					.toSorted()
+					.join(","),
+			]
+		: [];
+}
+
+export type ReadCreative = {
+	id: string;
+	page_id: string;
+	message: string | null;
+	link: string;
+	image_hash: string | null;
+};
+
 export type MetaReadback = {
 	spend_cap: string | null;
 	objective: string;
@@ -216,6 +250,9 @@ export type MetaReadback = {
 	age_max: number;
 	publisher_platforms: readonly string[];
 	advantage_audience: number | null;
+	places: readonly string[];
+	interests: readonly string[];
+	creative: ReadCreative | null;
 	statuses: readonly string[];
 };
 
@@ -230,6 +267,8 @@ type ReadbackField =
 	| "age_max"
 	| "publisher_platforms"
 	| "advantage_audience"
+	| "places"
+	| "interests"
 	| "status";
 
 function sameInstant(read: string | null, approved: string) {
@@ -270,9 +309,32 @@ export function matchesApproval({
 			),
 		],
 		["advantage_audience", read.advantage_audience === 0],
+		["places", sameList(read.places, placeKeys(approved.audience.places))],
+		[
+			"interests",
+			sameList(read.interests, interestGroups(approved.audience.interests)),
+		],
 		["status", read.statuses.every((status) => status === "PAUSED")],
 	];
 	return checks.flatMap(([field, matches]) => (matches ? [] : [field]));
+}
+
+/** The ad must carry the creative the launcher recorded, built from the approved post, Page and link. */
+export function matchesCreative({
+	expected,
+	read,
+}: {
+	expected: ReadCreative;
+	read: ReadCreative | null;
+}) {
+	return (
+		read !== null &&
+		read.id === expected.id &&
+		read.page_id === expected.page_id &&
+		read.message === expected.message &&
+		read.link === expected.link &&
+		read.image_hash === expected.image_hash
+	);
 }
 
 export type MetaOutcome =
@@ -332,6 +394,12 @@ const graphError = z.object({ error: z.object({ code: z.int() }) });
 const createdObject = z.object({ id: metaId });
 const namedObjects = z.object({
 	data: z.array(z.object({ id: metaId, name: z.string() })),
+	paging: z
+		.object({
+			next: z.string().optional(),
+			cursors: z.object({ after: z.string() }).optional(),
+		})
+		.optional(),
 });
 const uploadedImages = z.object({
 	images: z.record(
@@ -358,9 +426,41 @@ const adSetRead = z.object({
 		targeting_automation: z
 			.object({ advantage_audience: z.int().optional() })
 			.optional(),
+		geo_locations: z.record(z.string(), z.unknown()).default({}),
+		flexible_spec: z.array(z.record(z.string(), z.unknown())).default([]),
 	}),
 });
-const adRead = z.object({ status: z.string() });
+const geoPlaces = z.array(
+	z.object({
+		key: z.string(),
+		radius: z.number().optional(),
+		distance_unit: z.string().optional(),
+	}),
+);
+const geoKinds = new Map([
+	["cities", "city"],
+	["regions", "region"],
+	["zips", "zip"],
+]);
+const interestIds = z.array(z.object({ id: z.string() }));
+const adRead = z.object({
+	status: z.string(),
+	creative: z
+		.object({
+			id: metaId,
+			object_story_spec: z
+				.object({
+					page_id: z.string(),
+					link_data: z.object({
+						link: z.string(),
+						message: z.string().optional(),
+						image_hash: z.string().optional(),
+					}),
+				})
+				.optional(),
+		})
+		.optional(),
+});
 const pageRead = z.object({
 	instagram_business_account: z.object({ id: metaId }).optional(),
 });
@@ -428,6 +528,7 @@ export type NameMatch =
 	| { kind: "one"; id: string }
 	| { kind: "several" };
 
+// Absence is only known once every page is read, so an unread page answers retry, never none.
 export async function findByName(
 	access: MetaAdsAccess,
 	{
@@ -435,27 +536,38 @@ export async function findByName(
 		name,
 	}: { edge: "campaigns" | "adsets" | "adcreatives" | "ads"; name: string },
 ): Promise<MetaCall<NameMatch>> {
-	const query = new URLSearchParams({
-		fields: "id,name",
-		filtering: JSON.stringify([
-			{ field: "name", operator: "EQUAL", value: name },
-		]),
-		limit: "2",
-	});
-	const found = await graphCall(
-		access,
-		`${accountUrl(access, edge)}?${query}`,
-		{ method: "GET" },
-		namedObjects,
-	);
-	if (found.outcome !== "ok") return found;
-	const [first, second] = found.value.data.filter((item) => item.name === name);
-	const value: NameMatch = second
-		? { kind: "several" }
-		: first
-			? { kind: "one", id: first.id }
-			: { kind: "none" };
-	return { outcome: "ok", value };
+	const ids: string[] = [];
+	let after: string | undefined;
+	for (let page = 0; page < lookupPages; page++) {
+		const query = new URLSearchParams({
+			fields: "id,name",
+			filtering: JSON.stringify([
+				{ field: "name", operator: "EQUAL", value: name },
+			]),
+			limit: String(lookupPageSize),
+			...(after ? { after } : {}),
+		});
+		const found = await graphCall(
+			access,
+			`${accountUrl(access, edge)}?${query}`,
+			{ method: "GET" },
+			namedObjects,
+		);
+		if (found.outcome !== "ok") return found;
+		const { data, paging } = found.value;
+		ids.push(...data.flatMap((item) => (item.name === name ? [item.id] : [])));
+		if (ids.length > 1) return { outcome: "ok", value: { kind: "several" } };
+		if (!paging?.next) {
+			const [id] = ids;
+			return {
+				outcome: "ok",
+				value: id ? { kind: "one", id } : { kind: "none" },
+			};
+		}
+		after = paging.cursors?.after;
+		if (!after) return { outcome: "retry" };
+	}
+	return { outcome: "retry" };
 }
 
 export async function createObject(
@@ -493,6 +605,35 @@ export async function uploadImage(
 		: { outcome: "retry" };
 }
 
+// A kind of place or audience the drawing never sends reads as unknown, so it cannot match.
+function readPlaces(geo: Record<string, unknown>) {
+	return Object.entries(geo)
+		.flatMap(([kind, value]) => {
+			if (kind === "location_types") return [];
+			const places = geoPlaces.safeParse(value);
+			const name = geoKinds.get(kind);
+			if (!places.success || !name) return [`${kind}:unknown`];
+			return places.data.map(({ key, radius, distance_unit }) =>
+				name === "city"
+					? `city:${key}:${radius} ${distance_unit}`
+					: `${name}:${key}`,
+			);
+		})
+		.toSorted();
+}
+
+function readInterestGroup(group: Record<string, unknown>) {
+	return Object.entries(group)
+		.flatMap(([kind, value]) => {
+			const interests = interestIds.safeParse(value);
+			return kind === "interests" && interests.success
+				? interests.data.map(({ id }) => id)
+				: [`${kind}:unknown`];
+		})
+		.toSorted()
+		.join(",");
+}
+
 export async function readBack(
 	access: MetaAdsAccess,
 	{
@@ -524,12 +665,14 @@ export async function readBack(
 	if (adSet.outcome !== "ok") return adSet;
 	const ad = await graphCall(
 		access,
-		objectUrl(ad_id, "name,status,creative{id}"),
+		objectUrl(ad_id, "name,status,creative{id,object_story_spec}"),
 		get,
 		adRead,
 	);
 	if (ad.outcome !== "ok") return ad;
 	const { targeting } = adSet.value;
+	const creative = ad.value.creative;
+	const story = creative?.object_story_spec;
 	return {
 		outcome: "ok",
 		value: {
@@ -544,6 +687,18 @@ export async function readBack(
 			publisher_platforms: targeting.publisher_platforms,
 			advantage_audience:
 				targeting.targeting_automation?.advantage_audience ?? null,
+			places: readPlaces(targeting.geo_locations),
+			interests: targeting.flexible_spec.map(readInterestGroup),
+			creative:
+				creative && story
+					? {
+							id: creative.id,
+							page_id: story.page_id,
+							message: story.link_data.message ?? null,
+							link: story.link_data.link,
+							image_hash: story.link_data.image_hash ?? null,
+						}
+					: null,
 			statuses: [campaign.value.status, adSet.value.status, ad.value.status],
 		},
 	};

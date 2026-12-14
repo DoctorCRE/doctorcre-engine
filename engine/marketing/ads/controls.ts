@@ -11,6 +11,7 @@ import { DATABASE_UNAVAILABLE } from "../../reader.ts";
 import { SaveRefusal } from "../../save.ts";
 import { isUuid } from "../../uuid.ts";
 import {
+	overCeiling,
 	type PendingControl,
 	type SpendFigures,
 	sendControls,
@@ -229,17 +230,16 @@ function resumeRefusals(figures: SpendFigures, now: Date) {
 		figures.spend_today_cents >= figures.daily_cap_cents && "daily_cap_reached",
 		figures.spend_total_cents >= figures.lifetime_cap_cents &&
 			"lifetime_cap_reached",
-		(figures.month_ceiling_cents === null ||
-			figures.month_spend_cents >= figures.month_ceiling_cents) &&
-			"over_monthly_ceiling",
+		overCeiling(figures) && "over_monthly_ceiling",
 		now.getTime() >= Date.parse(figures.ends_at) && "flight_ended",
 		!spendKnown(figures.measure) && "spend_unavailable",
 	].filter((code) => code !== false);
 }
 
-const resumeState = (connection: string, control_id: string) =>
-	nextTransaction(connection, "job", (tx) =>
-		tx
+// A replayed key skips the save, so the rules are checked again before every ACTIVE.
+const resumeState = (connection: string, ad_id: string, control_id: string) =>
+	nextTransaction(connection, "job", async (tx) => {
+		const state = await tx
 			.selectFrom("ad_control as c")
 			.leftJoin("ad_handoff as campaign", (join) =>
 				join
@@ -252,8 +252,13 @@ const resumeState = (connection: string, control_id: string) =>
 				"campaign.external_id as campaign_id",
 			])
 			.where("c.id", "=", control_id)
-			.executeTakeFirstOrThrow(),
-	);
+			.executeTakeFirstOrThrow();
+		if (state.outcome !== "pending") return { ...state, codes: [] };
+		const now = new Date();
+		const [figures] = await spendFigures(tx, now, [ad_id]);
+		if (!figures) throw new Error("Ad spend figures are missing");
+		return { ...state, codes: resumeRefusals(figures, now) };
+	});
 
 async function undoResume(
 	connection: string,
@@ -292,13 +297,16 @@ async function resumeAtMeta(
 	connection: string,
 	access: MetaAdsAccess,
 	{ ad_id, control_id }: { ad_id: string; control_id: string },
-) {
-	const state = await resumeState(connection, control_id);
-	if (state.outcome !== "pending") return state.outcome === "applied";
+): Promise<{ live: boolean; codes: string[] }> {
+	const state = await resumeState(connection, ad_id, control_id);
+	const { codes } = state;
+	if (state.outcome !== "pending")
+		return { live: state.outcome === "applied", codes };
 	const campaign = state.campaign_id;
-	const activated = campaign
-		? await setStatus(access, { object_id: campaign, status: "ACTIVE" })
-		: undefined;
+	const activated =
+		campaign && !codes.length
+			? await setStatus(access, { object_id: campaign, status: "ACTIVE" })
+			: undefined;
 	if (activated?.outcome === "ok") {
 		const live = await nextTransaction(connection, "save", async (tx) => {
 			const applied = await settleControl(tx, "applied")
@@ -321,14 +329,14 @@ async function resumeAtMeta(
 				.execute();
 			return true;
 		});
-		if (live) return true;
+		if (live) return { live, codes };
 		if (campaign)
 			await undoResume(connection, access, {
 				ad_id,
 				campaign,
 				requested_by_user_id: state.requested_by_user_id,
 			});
-		return false;
+		return { live, codes };
 	}
 	const outcome = await nextTransaction(connection, "save", async (tx) => {
 		const refused = await settleControl(tx, "refused")
@@ -343,7 +351,7 @@ async function resumeAtMeta(
 				.executeTakeFirstOrThrow()
 		).outcome;
 	});
-	if (outcome === "applied") return true;
+	if (outcome === "applied") return { live: true, codes: [] };
 	if (
 		outcome === "refused" &&
 		campaign &&
@@ -356,7 +364,7 @@ async function resumeAtMeta(
 			requested_by_user_id: state.requested_by_user_id,
 		});
 	}
-	return false;
+	return { live: false, codes };
 }
 
 async function resume(
@@ -398,12 +406,14 @@ async function resume(
 	);
 	if (saved instanceof Response) return saved;
 	if (!access) return c.json({ error: "meta_ads_unavailable" }, 503);
-	const live = await resumeAtMeta(admitted.connectionString, access, {
-		ad_id,
-		control_id: z.uuid().parse(saved.control_id),
-	});
-	return live
-		? c.json({ ad_id, status: "live" }, 200)
+	const { live, codes } = await resumeAtMeta(
+		admitted.connectionString,
+		access,
+		{ ad_id, control_id: z.uuid().parse(saved.control_id) },
+	);
+	if (live) return c.json({ ad_id, status: "live" }, 200);
+	return codes.length
+		? c.json(refusalBody({ error: "ad_rules", status: 422, codes }), 422)
 		: c.json({ error: "meta_unconfirmed" }, 502);
 }
 
