@@ -357,6 +357,35 @@ function mountAccount(root, host, pathname, ready) {
   }
 }
 
+// Nav pages are no-store, so a hover or focus warms the page's own module instead; that file is new after every release.
+const PAGE_MODULES = new Map([
+  ['/', '/js/ui-inbox.generated.js'], ['/deals', '/js/pipeline.js'], ['/calendar', '/js/calendar.js'],
+  ['/clients', '/js/workspace-business.js'], ['/leads', '/js/ui-lead-management.generated.js'], ['/vendors', '/js/workspace-business.js'],
+]);
+// Chrome keeps a prefetched file for five minutes, so a module is fetched again only after that.
+const PREFETCH_REUSE_MS = 5 * 60_000;
+function mountNavPrefetch(win) {
+  const hints = new Map();
+  const prefetch = event => {
+    const link = event.target instanceof win.Element ? event.target.closest('a[data-app-nav-item][href]') : null;
+    if (!link || win.navigator.connection?.saveData) return;
+    const { origin, pathname } = new URL(link.href, win.location.href);
+    const module = PAGE_MODULES.get(pathname);
+    if (!module || origin !== win.location.origin || module === PAGE_MODULES.get(win.location.pathname)) return;
+    const previous = hints.get(module);
+    if (previous && Date.now() - previous.at < PREFETCH_REUSE_MS) return;
+    previous?.hint.remove();
+    const hint = win.document.createElement('link');
+    hint.rel = 'prefetch';
+    hint.crossOrigin = 'anonymous';
+    hint.href = module;
+    win.document.head.append(hint);
+    hints.set(module, { hint, at: Date.now() });
+  };
+  win.document.addEventListener('pointerover', prefetch);
+  win.document.addEventListener('focusin', prefetch);
+}
+
 let playbookMounted = false;
 // Knowledge holds Revisions and the Workflow playbook; the playbook reads only once its tab opens.
 function showKnowledgeTab(name) {
@@ -381,6 +410,7 @@ function showKnowledgeTab(name) {
 if (typeof document !== "undefined") {
   mountAppShell();
   mountScrollMotion();
+  mountNavPrefetch(window);
   const knowledgeHost = document.getElementById('knowledgeReview');
   if (knowledgeHost) {
     const boot = resolveDealroomBoot(location);

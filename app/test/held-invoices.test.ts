@@ -216,6 +216,22 @@ async function runScenario(scenario: Scenario) {
     // Run the page's actual ES module graph in the DOM realm, including its session and live client.
     const context = dom.getInternalVMContext();
     const modules = new Map<string, Promise<SourceTextModule>>();
+    // Node's vm cannot link two module graphs that share a module at once, as a browser can, so the page's
+    // parallel dynamic imports are linked one at a time here.
+    let dynamicImports = Promise.resolve();
+    const importDynamically = (specifier: string, referencing: Module) => {
+      const imported = dynamicImports.then(async () => {
+        const module = await link(specifier, referencing);
+        if (module.status === "unlinked") await module.link(link);
+        if (module.status === "linked") await module.evaluate();
+        return module;
+      });
+      dynamicImports = imported.then(
+        () => undefined,
+        () => undefined,
+      );
+      return imported;
+    };
     const load = (url: URL): Promise<SourceTextModule> => {
       const existing = modules.get(url.href);
       if (existing) return existing;
@@ -228,12 +244,7 @@ async function runScenario(scenario: Scenario) {
             initializeImportMeta: (meta) => {
               meta.url = url.href;
             },
-            importModuleDynamically: async (specifier, referencing) => {
-              const module = await link(specifier, referencing);
-              if (module.status === "unlinked") await module.link(link);
-              if (module.status === "linked") await module.evaluate();
-              return module;
-            },
+            importModuleDynamically: importDynamically,
           }),
       );
       modules.set(url.href, pending);
