@@ -1,5 +1,6 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { z } from "zod";
+import { FILE_TERM_FIELDS, type TermChoices } from "../../../shared/offer-reconciliation.ts";
 
 // Zod probes dynamic code support when compiling object schemas unless jitless is set.
 z.config({ jitless: true });
@@ -11,6 +12,18 @@ const labels = {
   dismiss: "Keep existing records",
 };
 const reviewAction = z.enum(["round", "replace", "separate", "dismiss"]);
+const termField = z.enum(FILE_TERM_FIELDS);
+const fileSource = z.object({
+  field: termField,
+  label: z.string(),
+  email: z.string().nullable(),
+  file: z.string(),
+  document_name: z.string(),
+  version: z.number().int().positive(),
+  page: z.number().int().positive(),
+  quote: z.string(),
+  disputed: z.boolean(),
+});
 const change = z.object({
   id: z.string().uuid(),
   version: z.string().regex(/^[a-f0-9]{64}$/),
@@ -21,6 +34,9 @@ const change = z.object({
   reported_acceptance: z.boolean(),
   actions: z.array(reviewAction),
   differences: z.array(z.object({ label: z.string(), before: z.string(), after: z.string() })),
+  sources: z.array(fileSource).optional(),
+  disputed: z.array(termField).optional(),
+  file_round: z.number().int().positive().nullable().optional(),
 });
 const inbox = z.object({ changes: z.array(change) });
 const received = new Intl.DateTimeFormat("en-US", {
@@ -29,6 +45,10 @@ const received = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
 });
 type Item = z.infer<typeof change>;
+type FileSource = z.infer<typeof fileSource>;
+type TermSource = NonNullable<TermChoices[FileSource["field"]]>;
+// Two emails can carry the same report, so a choice belongs to one change at one version.
+const choiceKey = (item: Item) => `${item.id}:${item.version}`;
 export type MailReviewPort = {
   request(path: string, init?: RequestInit): Promise<Response>;
   refresh(deal: string): void;
@@ -71,6 +91,7 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
   });
   const dialog = useRef<HTMLDialogElement>(null);
   const keys = useRef(new Map<string, string>());
+  const [choices, setChoices] = useState<Record<string, TermChoices>>({});
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -92,14 +113,15 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
 
   async function decide(item: Item, action: z.infer<typeof reviewAction>) {
     dispatch({ type: "saving" });
-    const intent = `${item.id}:${item.version}:${action}`;
+    const use = action === "round" && item.disputed?.length ? choices[choiceKey(item)] : undefined;
+    const intent = `${item.id}:${item.version}:${action}:${JSON.stringify(use ?? {})}`;
     const key = keys.current.get(intent) ?? crypto.randomUUID();
     keys.current.set(intent, key);
     try {
       const response = await port.request(`${path}/${item.id}/decision`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, version: item.version, idempotency_key: key }),
+        body: JSON.stringify({ action, version: item.version, idempotency_key: key, ...(use ? { use } : {}) }),
       });
       if (!response.ok) {
         dispatch({
@@ -158,26 +180,35 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
               {item.reported_acceptance && (
                 <p>Acceptance reported by email. Verify that the parties already agreed before recording it.</p>
               )}
+              {item.file_round && (
+                <p>
+                  This file is already filed as Round {item.file_round}. Reading it again cannot add a round or an
+                  acceptance.
+                </p>
+              )}
+              {item.sources?.length ? (
+                <FileSources
+                  sources={item.sources}
+                  chosen={choices[choiceKey(item)] ?? {}}
+                  canChoose={canSave && item.actions.includes("round")}
+                  onChoose={(field, source) =>
+                    setChoices((all) => ({ ...all, [choiceKey(item)]: { ...all[choiceKey(item)], [field]: source } }))
+                  }
+                />
+              ) : null}
               {item.differences.length ? (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Field</th>
-                      <th>Filed</th>
-                      <th>From email</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {item.differences.map((field) => (
-                      <tr key={field.label}>
-                        <th scope="row">{field.label}</th>
-                        <td>{field.before}</td>
-                        <td>{field.after}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
+                <dl>
+                  {item.differences.map((field) => (
+                    <div key={field.label}>
+                      <dt>{field.label}</dt>
+                      <dd>Filed: {field.before}</dd>
+                      <dd>
+                        {item.sources?.length ? "Proposed" : "From email"}: {field.after}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : item.disputed?.length ? null : (
                 <p>The current record matches this report.</p>
               )}
               {canSave && (
@@ -187,7 +218,11 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
                       key={value}
                       type="button"
                       className="btn btn-quiet"
-                      disabled={status !== "ready"}
+                      disabled={
+                        status !== "ready" ||
+                        (value === "round" &&
+                          Boolean(item.disputed?.some((field) => !choices[choiceKey(item)]?.[field])))
+                      }
                       onClick={() => void decide(item, value)}
                     >
                       {value === "round" && item.reported_acceptance ? "Record verified acceptance" : labels[value]}
@@ -200,5 +235,62 @@ export function MailChanges({ deal, port, canSave }: { deal: string; port: MailR
         </div>
       </dialog>
     </div>
+  );
+}
+
+function FileSources({
+  sources,
+  chosen,
+  canChoose,
+  onChoose,
+}: {
+  sources: FileSource[];
+  chosen: TermChoices;
+  canChoose: boolean;
+  onChoose(field: FileSource["field"], source: TermSource): void;
+}) {
+  const disputed = sources.filter((source) => source.disputed);
+  const heading = useId();
+  return (
+    <section aria-labelledby={heading}>
+      {disputed.length > 0 && (
+        <p role="note">
+          <strong>The email and the attached file disagree.</strong> Both stay on record. Nothing is filed until you
+          choose which source to use for {disputed.map((source) => source.label).join(", ")}.
+        </p>
+      )}
+      <h4 id={heading}>Terms read from the attached file</h4>
+      <dl>
+        {sources.map((source) => (
+          <div key={source.field} data-disputed={source.disputed}>
+            <dt>{source.label}</dt>
+            <dd>Email says {source.email ?? "nothing"}</dd>
+            <dd>
+              File says <strong>{source.file}</strong> in {source.document_name}, version {source.version}, page{" "}
+              {source.page}: <q>{source.quote}</q>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {canChoose &&
+        disputed.map((source) => (
+          <fieldset key={source.field}>
+            <legend>{source.label}: which source should be filed?</legend>
+            <div className="dcc-actions">
+              {(["email", "file"] as const).map((from) => (
+                <button
+                  key={from}
+                  type="button"
+                  className="btn btn-quiet"
+                  aria-pressed={chosen[source.field] === from}
+                  onClick={() => onChoose(source.field, from)}
+                >
+                  Use {from} · {from === "email" ? source.email : source.file}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        ))}
+    </section>
   );
 }
