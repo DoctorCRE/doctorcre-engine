@@ -116,7 +116,7 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-empty { padding-inline: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); }
 .marketing-tile { display: grid; gap: var(--space-1); }
 .marketing :is(.marketing-row, .marketing-tile):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
-:root:not([data-theme="light"]) .marketing-tile.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { background-color: var(--bg-overlay); box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--hover); }
+:root:not([data-theme="light"]) .marketing-tile.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { background-color: var(--bg-overlay); box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
 .marketing :is(.marketing-row, .marketing-tile):is(:active, [data-preview-state="active"]) { translate: 0 1px; }
 .marketing-tile.v2-card { padding: var(--space-2); }
 .marketing-tile .v2-card-meta { margin: 0; }
