@@ -1701,21 +1701,42 @@ test("a failed successor insert rolls back completion and its Activity line", as
 	}
 });
 
+// The repeat migration predates the mail task purpose, so it replays on the shape it was written for.
+const WITHOUT_MAIL_TASK_PURPOSE = `
+	do $$
+	declare
+		step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'), ',[[:space:]]+(s[.])?purpose', '');
+		date_view text := pg_get_viewdef('next_partner.deal_next_date');
+	begin
+		drop view next_partner.deal_next_date, next_partner.next_step;
+		execute 'create view next_partner.next_step as ' || step_view;
+		execute 'create view next_partner.deal_next_date as ' || date_view;
+	end $$;
+	grant select on next_partner.next_step, next_partner.deal_next_date to engine_reader;
+	alter table next_step drop column purpose;
+	alter table proposal drop column mail_event;
+`;
+
 test("the PG18 repeat migration reapplies twice on populated schema without changing its catalog or rows", async () => {
 	const migration = await readSchema("add-next-step-repeat.sql");
+	const later = [
+		await readSchema("add-deal-step-completion-outcome.sql"),
+		await readSchema("add-mail-task-purpose.sql"),
+	];
 	const catalog = async () =>
 		(
 			await db.query(`
 		select column_name, data_type, is_nullable, column_default
-			from information_schema.columns where table_schema in ('next', 'next_partner') and table_name = 'next_step'
-			order by table_schema, ordinal_position
+			from information_schema.columns where table_schema in ('next', 'next_partner')
+				and table_name in ('next_step', 'proposal')
+			order by table_schema, table_name, ordinal_position
 	`)
 		).rows;
 	const rules = async () =>
 		(
 			await db.query(`
 		select conname, pg_get_constraintdef(oid) as definition from pg_constraint
-			where conrelid = 'next.next_step'::regclass order by conname
+			where conrelid in ('next.next_step'::regclass, 'next.proposal'::regclass) order by conname
 	`)
 		).rows;
 	const snapshot = async () => ({
@@ -1724,10 +1745,17 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 		nextStep: (await db.query("select * from next_step where id = $1", [step]))
 			.rows,
 		sequence: (await db.query("select max(id) as id from change")).rows,
+		definitions: (
+			await db.query(`select pg_get_viewdef('next_partner.next_step') as view,
+				pg_get_functiondef('decide_proposal()'::regprocedure) as decision,
+				pg_get_functiondef('complete_next_step(uuid,timestamptz,text)'::regprocedure) as delegate,
+				pg_get_functiondef('complete_next_step(uuid,timestamptz,text,text)'::regprocedure) as completion,
+				pg_get_functiondef('settle_next_step_by_email(uuid,uuid,text,text,text)'::regprocedure) as settlement`)
+		).rows,
 		grants: (
 			await db.query(`select grantee, column_name, privilege_type from information_schema.column_privileges
-			where table_schema in ('next', 'next_partner') and table_name = 'next_step'
-			order by table_schema, grantee, column_name, privilege_type`)
+			where table_schema in ('next', 'next_partner') and table_name in ('next_step', 'proposal')
+			order by table_schema, table_name, grantee, column_name, privilege_type`)
 		).rows,
 	});
 	const step = await newStep({
@@ -1735,13 +1763,15 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 		repeat_cadence: "every_week",
 	});
 	const before = await snapshot();
-	for (let i = 0; i < 2; i++) {
-		await db.query(migration).catch(async (error: unknown) => {
+	const apply = (sql: string) =>
+		db.query(sql).catch(async (error: unknown) => {
 			await db.query("rollback");
 			throw error;
 		});
-		assert.deepEqual(await snapshot(), before);
-	}
+	await db.query(WITHOUT_MAIL_TASK_PURPOSE);
+	for (const file of [migration, migration, ...later, ...later])
+		await apply(file);
+	assert.deepEqual(await snapshot(), before);
 });
 
 async function readDealStep(caller: Caller, deal: string, step: unknown) {

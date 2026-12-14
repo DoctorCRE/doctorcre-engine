@@ -287,7 +287,7 @@ before(async () => {
 		do $$
 		declare
 			step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'),
-				',[[:space:]]+(s[.])?repeat_cadence,[[:space:]]+(s[.])?repeat_predecessor_id', '');
+				',[[:space:]]+(s[.])?repeat_cadence,[[:space:]]+(s[.])?repeat_predecessor_id,[[:space:]]+(s[.])?purpose', '');
 			deal_date_view text := pg_get_viewdef('next_partner.deal_next_date');
 		begin
 			drop view next_partner.deal_next_date, next_partner.next_step;
@@ -295,6 +295,8 @@ before(async () => {
 			execute 'create view next_partner.deal_next_date as ' || deal_date_view;
 		end $$;
 		grant select on next_partner.next_step, next_partner.deal_next_date to engine_reader;
+		alter table next.next_step drop column purpose;
+		alter table next.proposal drop column mail_event;
 		drop view next_partner.next_step_items;
 		drop trigger set_next_step_items on next.next_step;
 		alter table next.next_step drop column step_items;
