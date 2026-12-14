@@ -19,6 +19,7 @@ import {
 	offerLinkTarget,
 	prepareAdLink,
 } from "../links.ts";
+import { readMarketingAttribution } from "./attribution.ts";
 import { coveredDay, deliveryEnd, monthCommitment } from "./commitment.ts";
 import { costPerLead, metaDailyBudget } from "./money.ts";
 import {
@@ -770,7 +771,6 @@ const scorecardRows = (firstDay: string) => sql<{
 		format: string;
 		hours_running: number | null;
 		submits: number;
-		qualified_submits: number;
 	})[];
 }>`
 		with days as (
@@ -810,10 +810,10 @@ const scorecardRows = (firstDay: string) => sql<{
 		), leads as (
 			select ad_id, count(*) as leads from attributed_leads group by ad_id
 		), qualified_sources as (
-			select source.ad_id, source.party_id, source.submitted
+			select source.ad_id, source.party_id
 			from (
-				select ad_id, party_id, false as submitted from attributed_leads
-				union all select ad_id, party_id, true from month_inquiries
+				select ad_id, party_id from attributed_leads
+				union all select ad_id, party_id from month_inquiries
 			) source
 			where exists (
 				select from party_role pr where pr.party_id = source.party_id
@@ -821,8 +821,7 @@ const scorecardRows = (firstDay: string) => sql<{
 			)
 		), qualified as (
 			select ad_id, ad_id is not null as paid, grouping(ad_id) as by_channel,
-				count(distinct party_id) as qualified_conversations,
-				count(distinct party_id) filter (where submitted) as qualified_submits
+				count(distinct party_id) as qualified_conversations
 			from qualified_sources
 			group by grouping sets ((ad_id), ((ad_id is not null)))
 		), submits as (
@@ -851,7 +850,7 @@ const scorecardRows = (firstDay: string) => sql<{
 				coalesce(s.link_clicks, 0) as link_clicks, coalesce(c.human_clicks, 0) as human_clicks,
 				coalesce(v.page_views, 0) as page_views, coalesce(l.leads, 0) as leads,
 				coalesce(q.qualified_conversations, 0) as qualified_conversations,
-				coalesce(i.submits, 0) as submits, coalesce(q.qualified_submits, 0) as qualified_submits,
+				coalesce(i.submits, 0) as submits,
 				p.format,
 				case when link.offer is not null and h.recorded_at is not null then
 					greatest(0, extract(epoch from (least(now(), b.ends_at, a.final_at, av.ends_at)
@@ -930,6 +929,15 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 		rows: [scorecard],
 	} = await scorecardRows(firstDay).execute(db);
 	if (!scorecard) throw new Error("Paid ads scorecard is missing");
+	const attribution = await readMarketingAttribution(db, firstDay);
+	const qualifiedByAd = new Map<string, number>();
+	for (const { ad_id, qualified_conversations } of attribution.sources) {
+		if (ad_id)
+			qualifiedByAd.set(
+				ad_id,
+				(qualifiedByAd.get(ad_id) ?? 0) + qualified_conversations,
+			);
+	}
 	const unread = unreadInMonth(scorecard.coverage);
 	return {
 		month,
@@ -942,30 +950,29 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 			cost_per_qualified_conversation_cents: null,
 		},
 		heard_about: scorecard.heard_about,
-		ads: scorecard.ads.map(
-			({ format, hours_running, submits, qualified_submits, ...ad }) => ({
-				...withCosts(ad),
-				spend_complete: !unread.has(ad.ad_id),
-				diagnosis:
-					hours_running === null
-						? null
-						: diagnosePaidFunnel({
-								format,
-								hours_running,
-								impressions: ad.impressions,
-								cold_freq_7d: null,
-								cold_freq_30d: null,
-								warm_freq_7d: null,
-								warm_freq_30d: null,
-								plays_3s: null,
-								thruplays_15s: null,
-								outbound_clicks: ad.human_clicks,
-								landing_page_views: ad.page_views,
-								submits,
-								qualified_calls: qualified_submits,
-							}),
-			}),
-		),
+		attribution,
+		ads: scorecard.ads.map(({ format, hours_running, submits, ...ad }) => ({
+			...withCosts(ad),
+			spend_complete: !unread.has(ad.ad_id),
+			diagnosis:
+				hours_running === null
+					? null
+					: diagnosePaidFunnel({
+							format,
+							hours_running,
+							impressions: ad.impressions,
+							cold_freq_7d: null,
+							cold_freq_30d: null,
+							warm_freq_7d: null,
+							warm_freq_30d: null,
+							plays_3s: null,
+							thruplays_15s: null,
+							outbound_clicks: ad.human_clicks,
+							landing_page_views: ad.page_views,
+							submits,
+							qualified_calls: qualifiedByAd.get(ad.ad_id) ?? 0,
+						}),
+		})),
 	};
 }
 

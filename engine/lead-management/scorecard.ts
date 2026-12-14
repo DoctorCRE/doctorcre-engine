@@ -4,6 +4,7 @@ import {
 	LEAD_CAMPAIGN_SCORECARD_VERSION,
 	type LeadCampaignScorecardCounts,
 } from "../../shared/lead-management-wire.ts";
+import { readMarketingAttribution } from "../marketing/ads/attribution.ts";
 import type { DB } from "../next-database.d.ts";
 
 const counts = sql`
@@ -30,7 +31,7 @@ const emptyCounts: LeadCampaignScorecardCounts = {
 
 type ScorecardData = Omit<
 	LeadCampaignScorecard,
-	"schema_version" | "generated_at"
+	"schema_version" | "generated_at" | "attribution"
 >;
 
 export async function campaignScorecard(
@@ -121,4 +122,9 @@ export async function campaignScorecard(
 		generated_at: new Date().toISOString(),
 		...data,
 	};
+}
+
+export async function campaignScorecardWithAttribution(tx: Transaction<DB>) {
+	const scorecard = await campaignScorecard(tx);
+	return { ...scorecard, attribution: await readMarketingAttribution(tx) };
 }

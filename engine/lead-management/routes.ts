@@ -53,7 +53,10 @@ import {
 	radarSources,
 } from "./ingest.ts";
 import { leadProfile } from "./profile.ts";
-import { campaignScorecard } from "./scorecard.ts";
+import {
+	campaignScorecard,
+	campaignScorecardWithAttribution,
+} from "./scorecard.ts";
 import { leadSops } from "./sops.ts";
 
 type LeadContext = Context<WriterEnv>;
@@ -354,9 +357,15 @@ leadManagement.post(
 	"/lead-management/sequences",
 	withBody(sequenceEditSchema, (tx, _owner, input) => editSequence(tx, input)),
 );
-leadManagement.get("/lead-management/campaigns/scorecard", (c) =>
-	read(c, campaignScorecard),
-);
+leadManagement.get("/lead-management/campaigns/scorecard", (c) => {
+	const attribution = z
+		.literal("attribution")
+		.safeParse(c.req.query("include"));
+	return read(
+		c,
+		attribution.success ? campaignScorecardWithAttribution : campaignScorecard,
+	);
+});
 leadManagement.post(
 	"/lead-management/campaigns/enroll",
 	withBody(enrollmentSchema, enrollCampaign),

@@ -28,6 +28,7 @@ import {
   SOP_IDS,
   WALK_IN_OUTCOMES,
 } from "../../../../shared/lead-management-wire.ts";
+import { marketingAttributionSchema } from "../../../../shared/marketing-attribution.ts";
 import { setDocFocus } from "../doc-companion.ts";
 
 export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
@@ -321,6 +322,7 @@ const campaignScorecard: z.ZodType<LeadCampaignScorecard> = z.strictObject({
   by_play: z.array(z.strictObject({ play_category: leadPlayCategorySchema, ...scorecardCounts })),
   by_vertical: z.array(z.strictObject({ vertical: leadVerticalSchema, ...scorecardCounts })),
   by_county: z.array(z.strictObject({ county: text, ...scorecardCounts })),
+  attribution: marketingAttributionSchema.optional(),
   generated_at: timestamp,
 });
 
@@ -439,7 +441,7 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
       ),
     sops: (signal: AbortSignal) => read("/sops", leadSopsSchema, signal),
     sources: (signal: AbortSignal) => read("/sources", sourceHealth, signal),
-    scorecard: (signal: AbortSignal) => read("/campaigns/scorecard", campaignScorecard, signal),
+    scorecard: (signal: AbortSignal) => read("/campaigns/scorecard?include=attribution", campaignScorecard, signal),
     sequences: (signal: AbortSignal) => read("/sequences", sequenceList, signal),
     outreachControl: (signal: AbortSignal) => read("/outreach/control", outreachControl, signal),
     outreachQueue: (signal: AbortSignal) => read("/outreach/queue", outreachQueue, signal),

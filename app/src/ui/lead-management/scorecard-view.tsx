@@ -1,4 +1,5 @@
 import type { LeadCampaignScorecard, LeadCampaignScorecardCounts } from "../../../../shared/lead-management-wire.ts";
+import { MarketingAttributionResults } from "../marketing-scorecard-attribution.tsx";
 import { playLabels, verticalLabels } from "./client.ts";
 
 type Metric = { key: keyof LeadCampaignScorecardCounts; label: string };
@@ -75,9 +76,13 @@ const zeroCounts: LeadCampaignScorecardCounts = {
 export function ScorecardView({ scorecard }: { scorecard: LeadCampaignScorecard }) {
   return (
     <section className="lead-management-stack" aria-label="Scorecard results">
-      <p className="lead-management-muted">
-        All time · Both partners. Replies include opt-outs. Interest is unverified.
-      </p>
+      <p className="lead-management-muted">All time · Both partners. Outreach replies include opt-outs.</p>
+      {scorecard.attribution && (
+        <section className="lead-management-card" aria-label="Verified marketing results">
+          <h4>Verified marketing results</h4>
+          <MarketingAttributionResults attribution={scorecard.attribution} />
+        </section>
+      )}
       {scorecard.sequences.length === 0 && <p>No sequence results yet.</p>}
       {scorecard.sequences.map((sequence) => (
         <ResultsTable

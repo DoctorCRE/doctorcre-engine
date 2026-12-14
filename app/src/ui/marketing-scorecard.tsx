@@ -13,6 +13,7 @@ import {
 import { addDays, weekRange } from "./marketing-calendar-model.ts";
 import { centralDay, percent } from "./marketing-display.tsx";
 import { BadgeView } from "./marketing-review.tsx";
+import { MarketingAttributionResults } from "./marketing-scorecard-attribution.tsx";
 import { channelBlocks } from "./marketing-scorecard-model.ts";
 import type { PartnerView } from "./marketing-view.ts";
 
@@ -390,6 +391,13 @@ export function Scorecard({
         </dl>
       </section>
       <ChannelRankings rankings={brain.data.channel_rankings} view={view} accountIds={accountIds} />
+      {paid.state === "ready" && paid.data.attribution && (
+        <section className="marketing-scroll" aria-label="Verified marketing results">
+          <h2>Verified marketing results</h2>
+          <p className="marketing-muted">This month · Both partners</p>
+          <MarketingAttributionResults attribution={paid.data.attribution} />
+        </section>
+      )}
       <HeardAbout read={paid} />
       <section className="marketing-scroll marketing-score-averages" aria-label="Averages">
         <h2>Top ideas and templates</h2>

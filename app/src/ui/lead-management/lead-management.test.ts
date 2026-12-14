@@ -432,7 +432,7 @@ test("campaign outreach stays a draft until approval and can be paused", async (
         email_checks: {},
         verifier: { provider: "millionverifier", paid: true, last_checked_at: timestamp },
       };
-    if (path === "/campaigns/scorecard")
+    if (path === "/campaigns/scorecard?include=attribution")
       return {
         schema_version: "lead-campaign-scorecard.v1",
         generated_at: timestamp,

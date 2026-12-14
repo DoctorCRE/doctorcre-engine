@@ -21,6 +21,7 @@ import {
 	SOP_IDS,
 	WALK_IN_OUTCOMES,
 } from "./lead-management-wire.ts";
+import { marketingAttributionSchema } from "./marketing-attribution.ts";
 
 export {
 	type ActionChannel,
@@ -353,6 +354,7 @@ export const leadCampaignScorecardSchema = z.strictObject({
 		z.strictObject({ vertical: leadVerticalSchema, ...scorecardCounts }),
 	),
 	by_county: z.array(z.strictObject({ county: text, ...scorecardCounts })),
+	attribution: marketingAttributionSchema.optional(),
 	generated_at: timestamp,
 });
 

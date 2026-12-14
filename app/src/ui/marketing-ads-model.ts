@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type SpendMeasure, spendKnown } from "../../../shared/marketing-ads.ts";
+import { marketingAttributionSchema } from "../../../shared/marketing-attribution.ts";
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 
 // Zod probes dynamic code support when constructing object schemas.
@@ -101,6 +102,7 @@ const inquiryCounts = z.object({
 });
 export const paidScorecardSchema = z.object({
   month,
+  attribution: marketingAttributionSchema.optional(),
   ceiling_cents: ceiling,
   hub_views: z.int().nonnegative().optional(),
   paid: results.extend({ inquiries: inquiryCounts.optional() }),
