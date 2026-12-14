@@ -64,6 +64,40 @@ const answer =
   (route) =>
     route.fulfill({ json: { deals: list } });
 
+async function finishDirectoryPagination(page: Page) {
+  const rows = page.locator("#recordList .record-row");
+  const sentinel = page.locator("#scrollSentinel");
+  await rows.first().waitFor({ state: "attached" });
+  // Scrolling the card can page the directory. Its loading notice moves the entire pane.
+  const nextPage = () =>
+    sentinel.evaluate((node) => {
+      if (node.hasAttribute("hidden")) return null;
+      const count = document.querySelectorAll("#recordList .record-row").length;
+      node.scrollIntoView({ block: "end", behavior: "instant" });
+      return count;
+    });
+  for (let count = await nextPage(); count !== null; count = await nextPage()) {
+    await rows.nth(count).waitFor({ state: "attached" });
+  }
+  await page.locator("#listRegion").evaluate((list) => {
+    list.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
+}
+
+async function waitForClientCard(page: Page) {
+  const panel = page.locator("#recordPanel");
+  await panel.locator("#recordActivity").waitFor();
+  // The next-step read can move the deals below it as it finishes.
+  await panel.getByText("Loading step…", { exact: true }).waitFor({ state: "hidden" });
+  return panel;
+}
+
+async function reopenClientCard(page: Page) {
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await waitForClientCard(page);
+}
+
 async function openCard(
   t: TestContext,
   deals: Answer,
@@ -136,8 +170,8 @@ async function openCard(
     );
   }
   await page.goto(`${server.url}/clients?all=true&record=${recordId}&mode=live`);
-  const panel = page.locator("#recordPanel");
-  await panel.locator("#recordActivity").waitFor();
+  await finishDirectoryPagination(page);
+  const panel = await waitForClientCard(page);
   return { page, panel };
 }
 
@@ -382,13 +416,6 @@ async function openParties(t: TestContext, engine = partyEngine(), size = {}) {
   return { page, panel, deal, box, shows, sent: engine.sent };
 }
 
-async function activateDealControl(control: Locator) {
-  // A record refresh can detach the deals between mouse-down and mouse-up.
-  // Check actionability first, then activate the control in one browser task.
-  await control.click({ trial: true });
-  await control.evaluate((button: HTMLElement) => button.click());
-}
-
 test("Mark chosen puts an introduced vendor on the deal in the role picked, and the box turns chosen", async (t) => {
   const { page, box, shows, sent } = await openParties(t);
   await box("Example Salt Lending").click();
@@ -595,7 +622,7 @@ test("a refused save reads plainly and keeps the menu open", async (t) => {
   await page.screenshot({ path: `${shots}/menu-refused-1440-dark.png` });
   await page.locator("#recordClose").click();
   await panel.waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await box("Example Pelican Bank").click();
   await alert.getByText("That vendor isn't on this deal anymore.").waitFor();
 });
@@ -707,7 +734,7 @@ async function openSource(t: TestContext, engine = partyEngine()) {
   const article = panel.locator(".client-deal", { hasText: "Example first office" });
   const vendor = article.getByRole("button", { name: /Example Halloran Title/ });
   const menu = page.getByRole("dialog", { name: "Example Halloran Title on Example first office" });
-  await activateDealControl(vendor);
+  await vendor.click();
   await menu.getByRole("button", { name: "Set", exact: true }).click();
   return { page, panel, article, vendor, menu, sent };
 }
@@ -892,7 +919,7 @@ test("a vendor link stays locked when its client card remounts during Set", asyn
   await started.promise;
   await page.locator("#recordClose").click();
   await panel.waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await vendor.click();
   assert.equal(await menu.getByRole("button", { name: "Set", exact: true }).count(), 0);
   commit.resolve();
@@ -1032,7 +1059,7 @@ test("Check again for an unconfirmed Undo survives closing and reopening the cli
   await page.locator("#recordClose").click();
   await article.waitFor({ state: "detached" });
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await article.waitFor();
   await check.waitFor({ timeout: 3000 });
   await check.click();
@@ -1061,7 +1088,7 @@ test("a checked Undo never becomes available after a later removal elsewhere", a
   assert.ok(changed);
   changed.vendors = changed.vendors.filter((row) => row.party_id !== titleVendor);
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await article.waitFor();
   assert.equal(await vendor.count(), 0);
   assert.equal(await notice.getByRole("button", { name: "Undo", exact: true }).count(), 0);
@@ -1072,7 +1099,7 @@ test("a persisted Add refusal describes the source on the latest read", async (t
   const engine = partyEngine("database_refused_the_statement", 1);
   const { page, panel, deal } = await openParties(t, engine);
   const form = await addVendor(page, deal, "Dell");
-  await activateDealControl(form.getByRole("button", { name: "Add", exact: true }));
+  await form.getByRole("button", { name: "Add", exact: true }).click();
   await form
     .getByRole("alert")
     .getByText(/introduced by Dell/)
@@ -1083,7 +1110,7 @@ test("a persisted Add refusal describes the source on the latest read", async (t
   assert.ok(source);
   source.introduced_by = "joe";
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await panel.getByRole("button", { name: /^Example Harbor Bank/ }).click();
   const menu = page.getByRole("dialog", { name: /Example Harbor Bank on/ });
   await menu.getByText(/Introduced .* by Joe/).waitFor();
@@ -1123,7 +1150,7 @@ test("a fresh read clears the Set conflict once the other source is removed", as
   deal.introductions = [];
   held.release();
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await vendor.click();
   await menu.getByText("Brought in by: not recorded", { exact: true }).waitFor();
   await menu.getByRole("button", { name: "Set", exact: true }).waitFor();
@@ -1151,7 +1178,7 @@ test("a refused Not recorded Add is visible on the reopened deal without reopeni
   release.resolve();
   await refused;
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
-  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
+  await reopenClientCard(page);
   await deal.waitFor();
   const notice = deal.getByRole("alert").filter({ hasText: /The database turned this down/ });
   await notice.waitFor({ timeout: 3000 });
