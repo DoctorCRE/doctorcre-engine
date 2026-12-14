@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import type { VendorRelationships } from "../../shared/relationships.ts";
+import type { VendorWarmPaths } from "../../shared/warm-paths.ts";
 import { doorTest } from "../test-door.ts";
 import type { ClientDeal } from "./deals.ts";
 
@@ -207,9 +208,10 @@ test("a client-made introduction is visible on a linked deal and leaves vendor r
 	const joe = { user: "joe" };
 	const relationships = () =>
 		request(joe, `vendors/${attorney}/relationships`, { method: "GET" }).then(
-			(r) => r.json(),
+			(r) => r.json<VendorRelationships & { warm_paths: VendorWarmPaths }>(),
 		);
-	const before = await relationships();
+	const { warm_paths: beforePaths, ...before } = await relationships();
+	assert.equal(beforePaths.status, "selected");
 	const added = await request(joe, "introductions", {
 		method: "POST",
 		body: JSON.stringify({
@@ -261,7 +263,9 @@ test("a client-made introduction is visible on a linked deal and leaves vendor r
 		knows: [],
 		can_introduce: [],
 	});
-	assert.deepEqual<VendorRelationships>(await relationships(), {
+	const { warm_paths: afterPaths, ...after } = await relationships();
+	assert.deepEqual(afterPaths, beforePaths);
+	assert.deepEqual<VendorRelationships>(after, {
 		...before,
 		client_brought_in: [
 			{

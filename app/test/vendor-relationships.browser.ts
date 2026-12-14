@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page, Route } from "playwright";
+import type { VendorWarmPaths, WarmDraft } from "../../shared/warm-paths.ts";
 import type { VendorRelationships } from "../src/ui/vendor-relationships.tsx";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
@@ -62,12 +63,16 @@ const answer =
   (route) =>
     route.fulfill({ json: body });
 
-async function openCard(t: TestContext, read: Answer, { width = 1440, height = 900, scheme = "dark" } = {}) {
+async function openCard(
+  t: TestContext,
+  read: Answer,
+  { width = 1440, height = 900, scheme = "dark", touch = false } = {},
+) {
   const server = await startFixtureServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: touch });
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
   }, scheme);
@@ -296,3 +301,108 @@ for (const width of [390, 1440]) {
     });
   }
 }
+
+const draft = (kind: WarmDraft["kind"]) => ({
+  kind,
+  text: `Hi Example Connector, this is the ${kind} draft.\n\nThanks,\nJoe`,
+});
+const warm: VendorRelationships = {
+  ...relationships,
+  warm_paths: {
+    status: "proposed",
+    routes: [
+      {
+        id: "offer1",
+        via: [{ party_id: "offer1", name: "Example Connector" }],
+        reason: "Example Connector offered an introduction.",
+        drafts: [draft("permission"), draft("intro")],
+      },
+    ],
+    credits: [],
+    drafts: [],
+  },
+};
+
+for (const width of [320, 390, 1440]) {
+  test(`warm path drafts copy locally with usable controls at ${width}px`, async (t) => {
+    const { page, panel, section, reads } = await openCard(t, answer(warm), { width, touch: true });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        value: async (text: string) => document.body.setAttribute("data-test-clipboard", text),
+      });
+    });
+    const paths = section.getByRole("region", { name: "Warm paths" });
+    await paths.waitFor({ timeout: 5_000 });
+    assert.match((await paths.textContent()) ?? "", /Proposed.*offered an introduction/);
+    const count = await section.locator(".vendor-diagram-counts").textContent();
+    for (const [label, kind] of [
+      ["Permission request", "permission"],
+      ["Warm introduction", "intro"],
+    ] as const) {
+      await paths.getByRole("button", { name: label, exact: true }).click();
+      assert.equal(await paths.getByRole("status").textContent(), "");
+      await paths.getByRole("button", { name: "Copy draft" }).click();
+      assert.equal(await paths.getByRole("status").textContent(), "Copied");
+      assert.equal(await page.locator("body").getAttribute("data-test-clipboard"), draft(kind).text);
+    }
+    assert.equal(await section.locator(".vendor-diagram-counts").textContent(), count);
+    assert.equal(reads(), 1);
+    assert.equal(await paths.locator("[style]").count(), 0);
+    assert.equal(await panel.evaluate((node) => node.scrollWidth > node.clientWidth), false);
+    const sizes = await paths.getByRole("button").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { width, height } = node.getBoundingClientRect();
+        return { width, height };
+      }),
+    );
+    assert.ok(
+      sizes.every(({ width, height }) => width >= 44 && height >= 44),
+      JSON.stringify(sizes),
+    );
+    await paths.getByRole("button", { name: "Refresh paths" }).click();
+    await paths.waitFor();
+    assert.equal(reads(), 2);
+    assert.equal(await paths.getByRole("button", { name: "Copy draft" }).count(), 0);
+  });
+}
+
+test("recorded follow-through shows its status and replaces repeat-introduction drafts", async (t) => {
+  let status: VendorWarmPaths["status"] = "introduced";
+  const { page, section } = await openCard(t, (route) =>
+    answer({
+      ...warm,
+      warm_paths: {
+        status,
+        routes: [],
+        drafts: status === "directory_only" ? [] : [draft("thank_you"), draft("follow_up")],
+        credits: status === "worked" ? [{ maker: "Joe", outcomes: 1 }] : [],
+      },
+    })(route),
+  );
+  const paths = section.getByRole("region", { name: "Warm paths" });
+  await paths.waitFor({ timeout: 5_000 });
+  assert.match((await paths.textContent()) ?? "", /Introduced/);
+  assert.equal(await paths.getByRole("button", { name: "Warm introduction" }).count(), 0);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      value: async (text: string) => document.body.setAttribute("data-test-clipboard", text),
+    });
+  });
+  for (const [label, kind] of [
+    ["Thank-you", "thank_you"],
+    ["Follow-up", "follow_up"],
+  ] as const) {
+    await paths.getByRole("button", { name: label, exact: true }).click();
+    await paths.getByRole("button", { name: "Copy draft" }).click();
+    assert.equal(await page.locator("body").getAttribute("data-test-clipboard"), draft(kind).text);
+  }
+  for (const [next, label] of [
+    ["selected", "Selected"],
+    ["worked", "Worked"],
+    ["directory_only", "Directory only"],
+  ] as const) {
+    status = next;
+    await paths.getByRole("button", { name: "Refresh paths" }).click();
+    await paths.getByText(new RegExp(label)).first().waitFor();
+  }
+});

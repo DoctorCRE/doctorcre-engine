@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import type { VendorRelationships } from "../../shared/relationships.ts";
+import type { VendorWarmPaths } from "../../shared/warm-paths.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request } = doorTest();
@@ -151,13 +152,22 @@ const read = (vendor: string) =>
 	request({ user: "joe" }, `vendors/${vendor}/relationships`, {
 		method: "GET",
 	});
+const history = async (response: Response) => {
+	const {
+		warm_paths,
+		...groups
+	}: VendorRelationships & { warm_paths: VendorWarmPaths } =
+		await response.json();
+	assert.ok(warm_paths.status);
+	return groups;
+};
 const party = (party_id: string, name: string) => ({ party_id, name });
 const deal = (id: string, name: string, open: boolean) => ({ id, name, open });
 
 test("a vendor's relationships: who it sent us, who we sent it, where it was chosen, and who it knows", async () => {
 	const response = await read(lender);
 	assert.equal(response.status, 200, await response.clone().text());
-	assert.deepEqual(await response.json(), {
+	assert.deepEqual(await history(response), {
 		relationship_partner: "dell",
 		sent_us: [
 			{
@@ -223,7 +233,7 @@ test("a vendor's relationships: who it sent us, who we sent it, where it was cho
 test("client attribution follows the exact lease and preserves the team introduction and counts", async () => {
 	const response = await read(attributedVendor);
 	assert.equal(response.status, 200, await response.clone().text());
-	assert.deepEqual(await response.json(), {
+	assert.deepEqual(await history(response), {
 		relationship_partner: null,
 		sent_us: [],
 		we_sent_them: [
@@ -264,7 +274,7 @@ test("client attribution follows the exact lease and preserves the team introduc
 test("a vendor with no confirmed source keeps the unattributed deal", async () => {
 	const response = await read(unattributedVendor);
 	assert.equal(response.status, 200, await response.clone().text());
-	assert.deepEqual(await response.json(), {
+	assert.deepEqual(await history(response), {
 		relationship_partner: null,
 		sent_us: [],
 		we_sent_them: [],
@@ -281,31 +291,23 @@ test("a vendor with no confirmed source keeps the unattributed deal", async () =
 	});
 });
 
-test("confirmed attribution filters only client introductions and preserves existing groups and worked deals", async () => {
+test("unconfirmed findings never count as recorded introductions, even when visible", async () => {
 	const response = await read(legacyVendor);
 	assert.equal(response.status, 200, await response.clone().text());
-	assert.deepEqual(await response.json(), {
+	assert.deepEqual(await history(response), {
 		relationship_partner: null,
-		sent_us: [
-			{
-				introduction_id: intro.legacyVendor,
-				client: party(chosen, "Example Cedar Vision"),
-				deal: deal(teamLease, "Example Team Lease", true),
-				introduced_on: "2026-01-06",
-			},
-		],
-		we_sent_them: [
-			{
-				introduction_id: intro.legacyTeam,
-				client: party(sentDeal, "Example Alder Dental"),
-				deal: deal(clientLease, "Example Client Lease", true),
-				introduced_on: "2026-01-06",
-				introduced_by: "joe",
-				chosen: true,
-			},
-		],
+		sent_us: [],
+		we_sent_them: [],
 		client_brought_in: [],
 		worked_with: [
+			{
+				...deal(clientLease, "Example Client Lease", true),
+				client: party(sentDeal, "Example Alder Dental"),
+			},
+			{
+				...deal(teamLease, "Example Team Lease", true),
+				client: party(chosen, "Example Cedar Vision"),
+			},
 			{
 				...deal(noSourceLease, "Example Unattributed Lease", true),
 				client: party(sentDeal, "Example Alder Dental"),
@@ -313,7 +315,7 @@ test("confirmed attribution filters only client introductions and preserves exis
 		],
 		knows: [],
 		can_introduce: [],
-		counts: { sent_us: 1, we_sent_them: 1, chosen: 1, knows: 0 },
+		counts: { sent_us: 0, we_sent_them: 0, chosen: 0, knows: 0 },
 	});
 });
 
