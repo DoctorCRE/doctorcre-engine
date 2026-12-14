@@ -466,20 +466,23 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 /* ------------------------------------------------------------ account deal views */
 /* Open deals and Closed deals are one segmented control, the same track the Deals board uses. */
 #accountDealViews { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
-#accountDealViews .chip {
+#accountDealViews button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   min-height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-1); background: transparent; box-shadow: none;
   color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium);
+  cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out);
 }
-@media (hover: hover) { #accountDealViews .chip:hover:not([aria-pressed="true"]) { background-color: var(--hover); color: var(--fg-1); } }
-#accountDealViews .chip:active { background-color: var(--pressed); }
-#accountDealViews .chip[aria-pressed="true"] { background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
-#accountDealViews .chip:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) { #accountDealViews button { min-width: var(--touch); min-height: var(--touch); } }
+@media (hover: hover) { #accountDealViews button:hover:not([aria-pressed="true"]) { background-color: var(--hover); color: var(--fg-1); } }
+#accountDealViews button:active { background-color: var(--pressed); }
+#accountDealViews button[aria-pressed="true"] { background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
+#accountDealViews button:focus-visible { outline-offset: -2px; }
 /* A phone's tab row is a 44px band, so the views drop the track and read as tabs beside the Deals pages. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   #accountDealViews { gap: 0; padding: 0; background: none; }
-  #accountDealViews .chip { min-height: var(--touch); border-radius: var(--radius-2); }
+  #accountDealViews button { min-height: var(--touch); border-radius: var(--radius-2); }
   /* The page tab keeps the ringed tab; the account's view is a quiet fill so the row reads as two groups. */
-  #accountDealViews .chip[aria-pressed="true"] { background-color: var(--fill); box-shadow: none; color: var(--fg-1); font-weight: var(--font-weight-strong); }
+  #accountDealViews button[aria-pressed="true"] { background-color: var(--fill); box-shadow: none; color: var(--fg-1); font-weight: var(--font-weight-strong); }
   /* The 44px target stays, drawn as a hairline button beside the 20px attention badge. */
   .account-deal-card .agent-button { border-color: var(--line-2); background-color: transparent; }
 }
@@ -503,7 +506,7 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   /* The Deals pages and the account's views are one row of 44px tabs with their labels on one line. */
-  #appTabsSlot > nav.page-views > a, #appTabsSlot #accountDealViews .chip {
+  #appTabsSlot > nav.page-views > a, #appTabsSlot #accountDealViews button {
     display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); padding-inline: var(--space-2);
     font-size: var(--font-size-small); line-height: 1;
   }
