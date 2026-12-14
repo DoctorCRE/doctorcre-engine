@@ -17,11 +17,11 @@ export function stakesInPlay(moves: readonly QueueMove[] | undefined): Stakes | 
     if (move.group === "Overdue") overdueCount++;
     if (move.group !== "Today") continue;
     const stake = moveDealFee(move);
-    if (stake && !deals.has(stake.dealId)) deals.set(stake.dealId, stake.estimatedFee);
+    if (stake && !deals.has(stake.dealId)) deals.set(stake.dealId, Math.round(Number(stake.estimatedFee) * 100));
   }
-  let estimatedFee = 0;
-  for (const fee of deals.values()) estimatedFee += fee;
-  return { estimatedFee, dealCount: deals.size, overdueCount };
+  let totalCents = 0;
+  for (const feeCents of deals.values()) totalCents += feeCents;
+  return { estimatedFee: totalCents / 100, dealCount: deals.size, overdueCount };
 }
 
 function leadReason({ move, reason }: LeadMove): string {

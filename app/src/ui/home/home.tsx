@@ -1576,6 +1576,13 @@ function Inbox({
       ? undoChange(entry)
       : showNotice("This card changed after the save. Undo is unavailable; nothing was changed.", true);
   const placed = shelves(items, item_id);
+  const SHELF_LABELS = {
+    working: "Dr. CRE is working",
+    held: "Held",
+    done: "Done",
+    snoozed: "Snoozed",
+    settled: "Settled",
+  } as const;
   const visibleShelves = (["working", "held", "done", "snoozed", "settled"] as const).filter(
     (shelf) => shelf !== "settled" || !query.data?.engine_marks,
   );
@@ -2549,17 +2556,7 @@ function Inbox({
               {visibleShelves.map((shelf) => (
                 <details className="inbox-shelf" key={shelf} open={placed.current?.section === shelf || undefined}>
                   <summary>
-                    <span>
-                      {shelf === "working"
-                        ? "Dr. CRE is working"
-                        : shelf === "held"
-                          ? "Held"
-                          : shelf === "done"
-                            ? "Done"
-                            : shelf === "snoozed"
-                              ? "Snoozed"
-                              : "Settled"}
-                    </span>
+                    <span>{SHELF_LABELS[shelf]}</span>
                     <span>{placed[shelf].length}</span>
                   </summary>
                   {placed[shelf].length ? (
