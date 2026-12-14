@@ -107,9 +107,8 @@ interface RollupProps {
 }
 
 function Rollup({ rollup, current, on, choose }: RollupProps) {
-  // Each copy outcome belongs to the answer it copied; a newer day or board being read drops it.
+  // Each copy outcome belongs to the answer it copied and shows only while that answer is current.
   const [copy, setCopy] = useState<{ of: NationalAccountRollup; status: Copy }>();
-  if (copy && !current) setCopy(undefined);
   const status = current && copy?.of === rollup ? copy.status : "idle";
   const draft = brandUpdate(rollup);
   async function copyDraft() {
