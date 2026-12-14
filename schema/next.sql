@@ -13754,6 +13754,7 @@ grant update (story_key, last_run_id, corridor, market_id, jurisdiction, categor
 	previous_stage, stage_changed_at, signal_tier, confidence, relevance, title, summary,
 	location_text, source_url, source_name, published_at, updated_at) on territory_radar_item to engine;
 grant update (status, attempts, claimed_at, sent_at, failure_kind) on territory_radar_delivery to engine;
+grant update (payload) on territory_radar_snapshot to engine;
 grant update (state, updated_at) on territory_radar_partner_state to engine;
 grant delete on territory_radar_partner_state to engine;
 

@@ -97,6 +97,10 @@ export const RADAR_INGEST_VERSION = "territory-radar-ingest.v1";
 export const RADAR_RECEIPT_VERSION = "territory-radar-receipt.v1";
 export const RADAR_FEED_VERSION = "territory-radar-feed.v1";
 export const RADAR_SNAPSHOT_VERSION = "territory-radar-snapshot.v1";
+export const RADAR_EDITION_VERSION = "territory-radar-edition.v1";
+export const RADAR_EDITION_INPUT_VERSION = "territory-radar-edition-input.v1";
+export const RADAR_EDITION_MASTHEAD = "Gulf Coast Development Dispatch";
+export const RADAR_EDITION_BRIEFS = 6;
 
 export const RADAR_TOP_PICKS = 5;
 export const RADAR_CORRIDOR_LIMIT = 8;
@@ -234,4 +238,57 @@ export type RadarSnapshot = {
 	corridors: (RadarCorridorDisplay & { items: RadarCard[]; more: number })[];
 	rumor_watch: RadarCard[];
 	counts: { stories: number; items: number; stage_changes: number };
+};
+
+export type RadarEditionStory = {
+	headline: string;
+	kicker: string;
+	corridor: RadarCorridor;
+	category: RadarCategory;
+	writeup: string;
+	why_it_matters: string;
+};
+export type RadarEditionDispatch = {
+	corridor: RadarCorridor;
+	headline: string;
+	writeup: string;
+};
+export type RadarEditionRumor = {
+	headline: string;
+	corridor: RadarCorridor;
+	writeup: string;
+};
+
+/** Stored stories cite signal ids; a partner's read carries the cited cards they have not dismissed. */
+export type RadarEdition<Cited = { item_ids: string[] }> = {
+	masthead: string;
+	editors_note: string;
+	lead_story: (RadarEditionStory & Cited) | null;
+	briefs: (RadarEditionStory & Cited)[];
+	corridor_dispatches: (RadarEditionDispatch & Cited)[];
+	rumor_mill: (RadarEditionRumor & Cited)[];
+	composed_by: "editorial" | "fallback";
+	composed_at: string;
+};
+export type RadarEditionRead = RadarEdition<{ sources: RadarCard[] }>;
+export type RadarSnapshotRead = RadarSnapshot & { edition: RadarEditionRead };
+
+export type RadarEditionInput = {
+	schema_version: typeof RADAR_EDITION_INPUT_VERSION;
+	week_of: string;
+	items: Pick<
+		RadarItem,
+		| "id"
+		| "story_key"
+		| "corridor"
+		| "category"
+		| "stage"
+		| "previous_stage"
+		| "confidence"
+		| "relevance"
+		| "title"
+		| "summary"
+		| "source_name"
+		| "published_at"
+	>[];
 };

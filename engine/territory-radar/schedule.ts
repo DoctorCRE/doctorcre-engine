@@ -1,4 +1,5 @@
 import {
+	RADAR_COLLECTOR_STALE_HOURS,
 	RADAR_SEND_FROM,
 	RADAR_SEND_UNTIL,
 } from "../../shared/territory-radar.ts";
@@ -50,4 +51,22 @@ export function radarSnapshotWindow(weekOf: string) {
 		from: mondayCutoff(previous.toISOString().slice(0, 10)),
 		to: mondayCutoff(weekOf),
 	};
+}
+
+/**
+ * The week whose snapshot a Sunday harvest feeds: the next Monday cutoff, open for an edition
+ * only within the hours a harvest still counts as that week's, so a midweek run never freezes it early.
+ */
+export function radarOpenEditionWeek({ at }: { at: Date }) {
+	const current = radarWeekOf({ at });
+	const next = new Date(`${current}T00:00:00Z`);
+	next.setUTCDate(next.getUTCDate() + 7);
+	const weekOf =
+		Date.parse(radarSnapshotWindow(current).to) > at.getTime()
+			? current
+			: next.toISOString().slice(0, 10);
+	const cutoff = Date.parse(radarSnapshotWindow(weekOf).to);
+	return at.getTime() >= cutoff - RADAR_COLLECTOR_STALE_HOURS * 3_600_000
+		? weekOf
+		: null;
 }

@@ -4,10 +4,16 @@ import {
 	RADAR_CATEGORY_LABELS,
 	RADAR_CONFIDENCE_LABELS,
 	RADAR_CORRIDORS,
+	RADAR_EDITION_BRIEFS,
+	RADAR_EDITION_INPUT_VERSION,
+	RADAR_EDITION_VERSION,
 	RADAR_INGEST_VERSION,
 	type RADAR_RECENT_VERSION,
+	RADAR_RUMOR_LIMIT,
 	RADAR_SOURCES_VERSION,
 	RADAR_STAGE_LABELS,
+	type RadarEdition,
+	type RadarEditionInput,
 	type RadarSignalTier,
 } from "./territory-radar-wire.ts";
 
@@ -163,3 +169,109 @@ export type RadarRecent = {
 		"fingerprint" | "story_key" | "corridor" | "title" | "stage"
 	>[];
 };
+
+// DoctorCRE is not presented as a brokerage in anything the edition prints.
+const prose = (max: number) =>
+	z
+		.string()
+		.trim()
+		.min(1)
+		.max(max)
+		.refine((text) => !/\bbrokerages?\b/i.test(text));
+const cited = { item_ids: z.array(z.string().max(64)).min(1).max(12) };
+const editionStory = z.strictObject({
+	headline: prose(140),
+	kicker: prose(120),
+	corridor: corridorSchema,
+	category: labeledValue(RADAR_CATEGORY_LABELS),
+	writeup: prose(1200),
+	why_it_matters: prose(400),
+	...cited,
+});
+
+export const radarEditionSchema = z.strictObject({
+	masthead: prose(80),
+	editors_note: prose(600),
+	lead_story: editionStory.nullable(),
+	briefs: z.array(editionStory).max(RADAR_EDITION_BRIEFS),
+	corridor_dispatches: z
+		.array(
+			z.strictObject({
+				corridor: corridorSchema,
+				headline: prose(140),
+				writeup: prose(1200),
+				...cited,
+			}),
+		)
+		.max(RADAR_CORRIDORS.length),
+	rumor_mill: z
+		.array(
+			z.strictObject({
+				headline: prose(140),
+				corridor: corridorSchema,
+				writeup: prose(600),
+				...cited,
+			}),
+		)
+		.max(RADAR_RUMOR_LIMIT),
+	composed_by: z.enum(["editorial", "fallback"]),
+	composed_at: timestamp,
+}) satisfies z.ZodType<RadarEdition>;
+
+export const radarEditionPostSchema = z.strictObject({
+	schema_version: z.literal(RADAR_EDITION_VERSION),
+	week_of: z.iso.date(),
+	edition: radarEditionSchema,
+});
+
+export const radarEditionInputSchema = z.strictObject({
+	schema_version: z.literal(RADAR_EDITION_INPUT_VERSION),
+	week_of: z.iso.date(),
+	items: z.array(
+		radarIngestItemSchema
+			.pick({
+				story_key: true,
+				corridor: true,
+				category: true,
+				stage: true,
+				confidence: true,
+				relevance: true,
+				title: true,
+				summary: true,
+				source_name: true,
+				published_at: true,
+			})
+			.extend({ id: z.uuid(), previous_stage: stageSchema.nullable() }),
+	),
+}) satisfies z.ZodType<RadarEditionInput>;
+
+/** Keeps only citations of the week's signals; null when every story the edition wrote cited none of them. */
+export function groundEdition(
+	edition: RadarEdition,
+	known: ReadonlySet<string>,
+): { edition: RadarEdition; dropped: number } | null {
+	let dropped = 0;
+	const ground = <Story extends { item_ids: string[] }>(stories: Story[]) =>
+		stories.flatMap((story) => {
+			const cited = [...new Set(story.item_ids)];
+			const item_ids = cited.filter((id) => known.has(id));
+			dropped += cited.length - item_ids.length;
+			return item_ids.length ? [{ ...story, item_ids }] : [];
+		});
+	const grounded = {
+		...edition,
+		lead_story:
+			ground(edition.lead_story ? [edition.lead_story] : [])[0] ?? null,
+		briefs: ground(edition.briefs),
+		corridor_dispatches: ground(edition.corridor_dispatches),
+		rumor_mill: ground(edition.rumor_mill),
+	};
+	const stories = (entry: RadarEdition) =>
+		Number(entry.lead_story !== null) +
+		entry.briefs.length +
+		entry.corridor_dispatches.length +
+		entry.rumor_mill.length;
+	return stories(edition) > 0 && stories(grounded) === 0
+		? null
+		: { edition: grounded, dropped };
+}

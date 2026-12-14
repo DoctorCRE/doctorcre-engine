@@ -5,14 +5,16 @@ import {
 	RADAR_RECENT_VERSION,
 	RADAR_SOURCES_VERSION,
 	type RadarRecent,
+	radarEditionPostSchema,
 	radarIngestBatchSchema,
 	radarSourcesSchema,
 } from "../../shared/territory-radar.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
-import { runNextSave } from "../next-save.ts";
+import { runNextSave, stampNextSave } from "../next-save.ts";
 import { SaveRefusal, type WriterEnv } from "../save.ts";
 import { RadarIngestRefusal, saveRadarBatch } from "./ingest.ts";
+import { editionInput, saveEdition } from "./snapshot.ts";
 
 export const territoryRadarJobs = new Hono<WriterEnv>();
 const job = "territory_radar";
@@ -104,4 +106,29 @@ territoryRadarJobs.post("/territory-radar/ingest", async (c) => {
 			return c.json({ error: "run_conflict" }, 409);
 		throw error;
 	}
+});
+
+territoryRadarJobs.get("/territory-radar/edition", async (c) => {
+	const connection = c.env.DATABASE_WRITER?.connectionString;
+	if (!connection) return c.json({ error: "database_unavailable" }, 503);
+	const input = await nextTransaction(connection, "job", (tx) =>
+		editionInput(tx, new Date()),
+	);
+	return input ? c.json(input) : c.json({ error: "not_found" }, 404);
+});
+
+territoryRadarJobs.post("/territory-radar/edition", async (c) => {
+	const body = radarEditionPostSchema.safeParse(
+		await c.req.json().catch(() => undefined),
+	);
+	if (!body.success) return c.json({ error: "invalid_edition" }, 400);
+	const writer = c.env.DATABASE_WRITER?.connectionString;
+	if (!writer) return c.json({ error: "database_unavailable" }, 503);
+	const result = await nextTransaction(writer, "save", async (tx) => {
+		await stampNextSave(tx, { job });
+		return saveEdition(tx, body.data, new Date());
+	});
+	if ("error" in result)
+		return c.json(result, result.error === "edition_closed" ? 409 : 422);
+	return c.json(result);
 });
