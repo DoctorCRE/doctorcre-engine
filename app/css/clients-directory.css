@@ -233,8 +233,8 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table td:last-child:not([data-soon], [data-near]) { color: var(--fg-3); }
 .anniversary-table td[data-near] { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 .anniversary-when { display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-round); }
-.anniversary-table td[data-soon="today"] .anniversary-when { padding: 2px var(--space-2); background-color: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-ink); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-strong); }
-.anniversary-table td[data-soon="tomorrow"] .anniversary-when { padding: 2px var(--space-2); background-color: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok-ink); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-strong); }
+.anniversary-table td[data-soon="today"] .anniversary-when { padding: 2px var(--space-2); background-color: color-mix(in srgb, var(--accent) 14%, var(--bg-sheet)); color: var(--accent-ink); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-strong); }
+.anniversary-table td[data-soon="tomorrow"] .anniversary-when { padding: 2px var(--space-2); background-color: color-mix(in srgb, var(--ok) 14%, var(--bg-sheet)); color: var(--ok-ink); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-strong); }
 .anniversary-years { color: var(--fg-3); font-size: var(--font-size-small); }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .anniversary-scroll { padding-inline: var(--space-1); }
@@ -256,6 +256,8 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table td a:is(:hover, :focus-visible) { color: var(--fg-1); text-decoration-line: underline; }
 .anniversary-table tbody tr:hover td { background-color: var(--hover); }
 .anniversary-table tbody tr:active td { background-color: var(--pressed); }
+/* Hold AA contrast on muted dates/year counts while a row's pressed wash sits underneath. */
+.anniversary-table tbody tr:active :is(td:last-child:not([data-soon], [data-near]), .anniversary-years) { color: var(--fg-2); }
 @media (pointer: coarse) {
   .anniversary-table th:nth-child(3) { inline-size: 15.25rem; }
   .anniversary-table th:nth-child(4) { inline-size: 7rem; }
