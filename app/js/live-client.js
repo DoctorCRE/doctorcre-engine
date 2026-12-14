@@ -536,6 +536,10 @@ export function createLiveClient(opts = {}) {
       }));
     },
     async getStaleKnowledge() { return engineRead('/api/engine/knowledge/stale'); },
+    async rehearseKnowledgeManifest(manifest) { return engineSave('/api/engine/knowledge/manifest/rehearsal', manifest); },
+    async importKnowledgeManifest(manifest) {
+      return knowledgeWrite('/api/engine/knowledge/manifest/drafts', { manifest }, data => data?.committed === true);
+    },
     async getTownConfirmation(id) {
       return engineRead(`/api/engine/home/cards/town_confirmation:${encodeURIComponent(id)}`);
     },

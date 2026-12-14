@@ -22,6 +22,7 @@ import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { openDoc, setDocFocus } from "./doc-companion.ts";
 import { Coverage } from "./knowledge-coverage.tsx";
 import { PracticeDiagnostics } from "./knowledge-diagnostics.tsx";
+import { SourceChanges } from "./knowledge-manifest.tsx";
 import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
 import { PlaybookResourceItem } from "./playbook-resource.tsx";
 import { type IconName, icon } from "./primitives/icons.ts";
@@ -219,6 +220,8 @@ type Client = {
   getKnowledgeCoverage: () => Promise<unknown>;
   getPracticeDiagnostics?: (signal: AbortSignal) => Promise<unknown>;
   getStaleKnowledge: () => Promise<unknown>;
+  rehearseKnowledgeManifest?: (manifest: unknown) => Promise<unknown>;
+  importKnowledgeManifest?: (manifest: unknown) => Promise<unknown>;
   getTownConfirmation: (id: string) => Promise<TownReviewCard>;
   decideKnowledge: (itemId: string, version: number, args: object) => Promise<unknown>;
   saveKnowledgeDraft: (itemId: string, args: object) => Promise<RevisionKey>;
@@ -986,9 +989,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const [confirmation, setConfirmation] = useState(params.get("confirmation"));
   const [catalog, setCatalog] = useState<Revision[]>([]);
   const [filters, setFilters] = useState<Record<string, string>>({});
-  const [scope, setScope] = useState<"all" | "review" | "coverage">("all");
+  const [scope, setScope] = useState<"all" | "review" | "coverage" | "sources">("all");
   const stale = scope === "review";
-  const coverage = scope === "coverage";
+  const coverage = scope === "coverage" || scope === "sources";
   const [filtering, setFiltering] = useState(false);
   const [query, setQuery] = useState("");
   const [paneShown, setPaneShown] = useState(true);
@@ -1291,9 +1294,24 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
         <button className="v2-segment" type="button" aria-pressed={stale} onClick={() => chooseView("review")}>
           Needs review
         </button>
-        <button className="v2-segment" type="button" aria-pressed={coverage} onClick={() => chooseView("coverage")}>
+        <button
+          className="v2-segment"
+          type="button"
+          aria-pressed={scope === "coverage"}
+          onClick={() => chooseView("coverage")}
+        >
           Coverage
         </button>
+        {client.rehearseKnowledgeManifest && client.importKnowledgeManifest && (
+          <button
+            className="v2-segment"
+            type="button"
+            aria-pressed={scope === "sources"}
+            onClick={() => chooseView("sources")}
+          >
+            Source changes
+          </button>
+        )}
       </fieldset>
       {scope === "all" && (
         <button
@@ -1336,8 +1354,19 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
       <div className="knowledge-review">
         {scopeBar}
         <div className="knowledge-rows">
-          {client.getPracticeDiagnostics && <PracticeDiagnostics read={client.getPracticeDiagnostics} />}
-          <Coverage client={client} />
+          {scope === "sources" && client.rehearseKnowledgeManifest && client.importKnowledgeManifest ? (
+            <SourceChanges
+              client={{
+                rehearseKnowledgeManifest: client.rehearseKnowledgeManifest,
+                importKnowledgeManifest: client.importKnowledgeManifest,
+              }}
+            />
+          ) : (
+            <>
+              {client.getPracticeDiagnostics && <PracticeDiagnostics read={client.getPracticeDiagnostics} />}
+              <Coverage client={client} />
+            </>
+          )}
         </div>
       </div>
     );
