@@ -3,17 +3,25 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import type { Locator, Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 
 type MountDealOfferRounds = (
   element: Element,
-  options: { dealId: string; offers: readonly unknown[]; propertyLabels: Record<string, string> },
+  options: {
+    dealId: string;
+    offers: readonly unknown[];
+    propertyLabels: Record<string, string>;
+    documentNames: Record<string, string>;
+  },
 ) => { dispose(): void };
 
 const dealId = "11111111-1111-4111-8111-111111111111";
 const propA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const propB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const comparisonFile = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const privateText = /Site B|Example Owner|22\.75|comparison\.pdf|200 Example Avenue|dental/;
 const offer = (round: number, fields: Record<string, unknown>) => ({
   id: `00000000-0000-4000-8000-${String(round).padStart(12, "0")}`,
   deal_id: dealId,
@@ -36,12 +44,43 @@ const offers = [
     from_role: "client",
     status: "countered",
     rent_per_sf_yr: 26,
-    other_terms: "No relocation; Exclusive use for dental",
+    other_terms:
+      "No relocation, match Site B Example Owner at $22.75; Exclusive use for dental; Match Site B, Example Owner at $22.75",
+    documents: [{ document_id: comparisonFile, version: 1 }],
   }),
-  offer(3, { rent_per_sf_yr: 28.5, other_terms: "Landlord may relocate tenant with notice" }),
+  offer(3, {
+    rent_per_sf_yr: 28.5,
+    other_terms: "Landlord may relocate tenant with notice",
+    documents: [{ document_id: comparisonFile, version: 2 }],
+  }),
   offer(4, { property_id: propB, from_role: "landlord", rent_per_sf_yr: 22.75 }),
+  offer(5, {
+    property_id: propB,
+    from_party_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    from_role: "client_contact",
+    rent_per_sf_yr: 21.5,
+  }),
 ];
 const root = fileURLToPath(new URL("../", import.meta.url));
+
+// Records every DOM state that showed the 33.33 rent, so a value present for one frame still counts.
+const watchFor33 = (grid: Locator) =>
+  grid.evaluate((element) => {
+    const seen: string[] = [];
+    Object.assign(window, { negotiationSeen: seen });
+    const text = (node: Node) => node.textContent ?? "";
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const value of [
+          record.oldValue ?? "",
+          text(record.target),
+          ...[...record.addedNodes].map(text),
+          ...[...record.removedNodes].map(text),
+        ])
+          if (value.includes("33.33")) seen.push(value);
+    }).observe(element, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+  });
+const seen33 = (page: Page) => page.evaluate(() => (window as unknown as { negotiationSeen: string[] }).negotiationSeen);
 
 test("Negotiation grid separates outputs on desktop and phone", async (t) => {
   const artifact = await temporaryDirectory("negotiation-grid-", t);
@@ -56,6 +95,7 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
         viewport: { width: phone ? 390 : 1440, height: 900 },
         hasTouch: phone,
         isMobile: phone,
+        permissions: ["clipboard-read", "clipboard-write"],
       });
       t.after(() => page.close());
       const errors: string[] = [];
@@ -68,15 +108,20 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
       );
       await page.goto(`${server.url}/negotiation-harness`);
       await page.evaluate(
-        async ({ dealId, offers, labels }) => {
+        async ({ dealId, offers, labels, documentNames }) => {
           const { mountDealOfferRounds }: { mountDealOfferRounds: MountDealOfferRounds } = await import(
             String("/js/ui-deal-documents.generated.js")
           );
           const main = document.querySelector("main");
           if (!main) throw Error("Missing mount");
-          mountDealOfferRounds(main, { dealId, offers, propertyLabels: labels });
+          mountDealOfferRounds(main, { dealId, offers, propertyLabels: labels, documentNames });
         },
-        { dealId, offers, labels: { [propA]: "100 Example Road", [propB]: "200 Example Avenue" } },
+        {
+          dealId,
+          offers,
+          labels: { [propA]: "100 Example Road", [propB]: "200 Example Avenue" },
+          documentNames: { [comparisonFile]: "Site B comparison.pdf" },
+        },
       );
       const grid = page.getByRole("region", { name: "Negotiation grid", exact: true });
       await grid.waitFor();
@@ -98,23 +143,59 @@ test("Negotiation grid separates outputs on desktop and phone", async (t) => {
         /Round 1 .*Superseded by Round 3/,
       );
 
+      assert.match((await table.locator("thead").textContent()) ?? "", /Site B comparison\.pdf v2/);
+
       const brief = grid.locator("[data-brief]");
-      assert.doesNotMatch((await brief.textContent()) ?? "", /200 Example Avenue|22\.75/);
+      const status = brief.getByRole("status");
+      const copied = async (label: string) => {
+        await brief.getByRole("button", { name: `Copy ${label}` }).click();
+        await status.filter({ hasText: "copied" }).waitFor();
+        return page.evaluate(() => navigator.clipboard.readText());
+      };
+      const summary = await copied("client summary");
+      assert.match(summary, /Negotiation summary: 100 Example Road/);
+      assert.doesNotMatch(summary, privateText);
       await grid.getByRole("button", { name: "Counter draft", exact: true }).click();
       assert.equal(await brief.getAttribute("data-brief"), "counter");
-      assert.doesNotMatch((await brief.textContent()) ?? "", /200 Example Avenue|22\.75/);
+      const counterDraft = await copied("counter draft");
+      assert.match(counterDraft, /Base rent: \$26\.00\/SF\/yr/);
+      assert.match(counterDraft, /Relocation/);
+      assert.doesNotMatch(counterDraft, privateText);
       await grid.getByRole("button", { name: "Partner coaching", exact: true }).click();
+      assert.equal(await status.count(), 0);
       assert.match((await brief.textContent()) ?? "", /200 Example Avenue.*\$22\.75\/SF\/yr/s);
 
-      await page.getByRole("button", { name: "Try terms from Round 3" }).click();
-      await page.getByLabel("Base rent ($/SF/yr)").fill("27.25");
-      await table.locator('[data-term="rent_per_sf_yr"]', { hasText: "$27.25/SF/yr" }).waitFor();
-      assert.equal(await table.locator('thead [data-position="modeled"]').count(), 1);
-      await page.getByRole("button", { name: "Close modeler" }).click();
+      await grid.getByRole("button", { name: "Counter draft", exact: true }).click();
+      await page.getByRole("button", { name: "Try terms from Round 1" }).click();
+      await page.getByLabel("Base rent ($/SF/yr)").waitFor();
       assert.equal(await table.locator('thead [data-position="modeled"]').count(), 0);
+      assert.doesNotMatch((await brief.textContent()) ?? "", /\$30\.00/);
 
+      await page.getByRole("button", { name: "Try terms from Round 3" }).click();
+      await page.getByLabel("Base rent ($/SF/yr)").fill("33.33");
+      await table.locator('[data-term="rent_per_sf_yr"]', { hasText: "$33.33/SF/yr" }).waitFor();
+      assert.equal(await table.locator('thead [data-position="modeled"]').count(), 1);
+      await copied("counter draft");
       await grid.getByRole("button", { name: "200 Example Avenue" }).click();
       await grid.locator(`[data-negotiation-property="${propB}"]`).waitFor();
+      await brief.filter({ hasText: "Base rent: $21.50/SF/yr" }).waitFor();
+      assert.equal(await status.count(), 0);
+      await watchFor33(grid);
+      await page.getByRole("button", { name: "Try terms from Round 4" }).click();
+      await brief.filter({ hasText: "Base rent: $22.75/SF/yr" }).waitFor();
+      assert.deepEqual(await seen33(page), []);
+      await page.getByRole("button", { name: "Close modeler" }).click();
+      assert.equal(await grid.locator('thead [data-position="modeled"]').count(), 0);
+
+      await grid.getByRole("button", { name: "100 Example Road" }).click();
+      await page.getByRole("button", { name: "Try terms from Round 3" }).click();
+      await page.getByLabel("Base rent ($/SF/yr)").fill("33.33");
+      await table.locator('[data-term="rent_per_sf_yr"]', { hasText: "$33.33/SF/yr" }).waitFor();
+      await page.getByRole("button", { name: "Close modeler" }).click();
+      await watchFor33(grid);
+      await page.getByRole("button", { name: "Try terms from Round 3" }).click();
+      await brief.filter({ hasText: "Base rent: $28.50/SF/yr" }).waitFor();
+      assert.deepEqual(await seen33(page), []);
 
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       if (phone) {
