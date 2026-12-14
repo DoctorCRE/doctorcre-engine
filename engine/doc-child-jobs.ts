@@ -14,7 +14,7 @@ import type {
 } from "./doc-child-protocol.ts";
 import type { DocChoice, DocChoices } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
-import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
+import { readDocRecordPick } from "./doc-reads.ts";
 import { saveDocSkillUpdate } from "./doc-skill-updates.ts";
 import { claimGuidance } from "./doc-task-guidance.ts";
 import { leadsHeldByPartner } from "./lead-management/campaigns.ts";
@@ -360,11 +360,6 @@ export async function claimChildJob(
 		.orderBy("queue_position")
 		.execute();
 	if (!queued.length) return null;
-	const partner = await tx
-		.selectFrom("app_user")
-		.select("slug")
-		.where("id", "=", owner)
-		.executeTakeFirstOrThrow();
 	for (const job of queued) {
 		const read = await nextTransaction(reader, "read", async (db) => {
 			await setNextReadViewer(db, owner);
@@ -372,11 +367,8 @@ export async function claimChildJob(
 				kind: "lead",
 				id: job.lead_id,
 			});
-			const facts =
-				source &&
-				(await readDocRecord(db, source, partner.slug, "lead_outreach"));
-			const research = facts && (await readOutreachResearch(db, job.lead_id));
-			return research ? { lead: { source, ...facts }, research } : null;
+			const research = source && (await readOutreachResearch(db, job.lead_id));
+			return research ? { lead: { source }, research } : null;
 		});
 		const claim_id = crypto.randomUUID();
 		const update = changeJob(tx, owner, job.id);

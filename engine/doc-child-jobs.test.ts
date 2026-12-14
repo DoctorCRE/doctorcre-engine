@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { before, test } from "node:test";
 import { z } from "zod";
 import { enrollCampaign } from "./lead-management/campaigns.ts";
 import { LeadManagementError } from "./lead-management/ingest.ts";
@@ -125,12 +125,15 @@ function preview(user: "joe" | "dell", child_job_ids: string[]) {
 	});
 }
 
-test("researched outreach children run independently, hold their prospect and preview only reviewed leads", async () => {
-	await db.query(`begin; set local engine.job = 'lead_radar';
+before(() =>
+	db.query(`begin; set local engine.job = 'lead_radar';
 		insert into lead_sequence (id, slug, name, play_category) values ('${sequence}', 'example-researched', 'Example Sequence', 'associate');
 		insert into lead_sequence_step (sequence_id, step_order, delay_days, subject_template, body_template, offer_label)
 		values ('${sequence}', 1, 0, 'Example subject', 'Hi {{first_name}}. Example note.', 'Example offer');
-		commit;`);
+		commit;`),
+);
+
+test("researched outreach children run independently, hold their prospect and preview only reviewed leads", async () => {
 	const unidentified = (await exampleLead("Example Unnamed Practice")).ref.id;
 	const researched = await researchedLead(
 		"Example Suite Dental",
@@ -163,13 +166,13 @@ test("researched outreach children run independently, hold their prospect and pr
 	});
 	assert.deepEqual(
 		next.claim.outreach_research.facts.map(({ kind }) => kind),
-		["practice", "registry", "signal", "signal"],
+		["practice", "signal", "signal"],
 	);
 	assert.equal(next.claim.outreach_research.identity, "npi");
 	assert.equal(next.claim.outreach_research.contact, "on_file");
 	assert.doesNotMatch(
-		JSON.stringify(next.claim.outreach_research),
-		/suite@example\.test|unsourced/,
+		JSON.stringify(next.body),
+		/1234567893|suite@example\.test|unsourced/,
 	);
 	await finish(credential, next.claim.claim_id, {
 		kind: "ready",
@@ -234,4 +237,77 @@ test("researched outreach children run independently, hold their prospect and pr
 	);
 	const free = await queue([noEmail], "dell");
 	await request(free.path, 202, { jobs: free.jobs }, "dell");
+});
+
+test("a partner's reviewed lead stays held after its primary email changes", async () => {
+	const lead = await researchedLead(
+		"Example Moved Dental",
+		"1234567877",
+		"moved@example.test",
+	);
+	const reviewed: Record<"joe" | "dell", string> = { joe: "", dell: "" };
+	for (const [user, partner] of [
+		["joe", owner],
+		["dell", other],
+	] as const) {
+		const { path, jobs } = await queue([lead], user);
+		await request(path, 202, { jobs }, user);
+		const credential = await issue(partner);
+		assert.equal(
+			(await poll(credential, "ready", "lead_children")).status,
+			200,
+		);
+		const { claim } = await claimChild(credential);
+		await finish(credential, claim.claim_id, {
+			kind: "ready",
+			text: "Opening, question and source",
+		});
+		reviewed[user] = claim.job.id;
+	}
+	assert.equal((await preview("joe", [reviewed.joe])).previews.length, 1);
+	await db.query(`begin; set local engine.job = 'lead_radar';
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('moved-new@example.test', 'verified', 'example', now());
+		set local engine.job = 'old_system';
+		update party_email set is_primary = false where party_id = '${lead}';
+		insert into party_email (party_id, address, label, is_primary) values ('${lead}', 'moved-new@example.test', 'work', true);
+		commit;`);
+
+	const dell = await preview("dell", [reviewed.dell]);
+	assert.deepEqual(dell.previews, []);
+	assert.partialDeepStrictEqual(dell.excluded, [
+		{ candidate_id: lead, reason: "held_by_partner" },
+	]);
+	const { rows } = await db.query(
+		`select owner_user_id from lead_sequence_enrollment where party_id = $1 and status = 'draft_batch'`,
+		[lead],
+	);
+	assert.deepEqual(rows, [{ owner_user_id: owner }]);
+	assert.deepEqual(
+		(await preview("joe", [reviewed.joe])).previews.map(
+			({ recipient_email }) => recipient_email,
+		),
+		["moved-new@example.test"],
+	);
+});
+
+test("a child whose lead became a client fails instead of being researched", async () => {
+	const lead = (await exampleLead("Example Converted Dental")).ref.id;
+	const { path, jobs } = await queue([lead]);
+	const [queued] = z
+		.object({ child_jobs: z.array(childView) })
+		.parse(await request(path, 202, { jobs })).child_jobs;
+	assert.ok(queued);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party_role (party_id, role) values ('${lead}', 'client');
+		insert into client (party_id, owner_user_id) values ('${lead}', '${owner}');
+		commit;`);
+	const credential = await issue(owner);
+	assert.equal((await poll(credential, "ready", "lead_children")).status, 200);
+	assert.equal((await poll(credential, "ready", "lead_children")).status, 204);
+	const { rows } = await db.query(
+		"select state from doc_child_job where id = $1",
+		[queued.id],
+	);
+	assert.deepEqual(rows, [{ state: "failed" }]);
 });

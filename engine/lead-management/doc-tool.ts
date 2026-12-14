@@ -91,7 +91,7 @@ export async function searchLeadReservoir(
 type ResearchRow = {
 	name: string;
 	city: string | null;
-	npi: string | null;
+	has_npi: boolean;
 	has_email: boolean;
 	signals: {
 		summary: string;
@@ -101,7 +101,7 @@ type ResearchRow = {
 	}[];
 };
 
-// Only these practice and territory facts reach outreach research; contact values never do.
+// Only these practice and territory facts reach outreach research; identifiers and contact values never do.
 export async function readOutreachResearch(
 	db: Transaction<DB>,
 	leadId: string,
@@ -109,7 +109,7 @@ export async function readOutreachResearch(
 	const {
 		rows: [row],
 	} = await sql<ResearchRow>`
-		select p.name, p.city, p.npi::text as npi,
+		select p.name, p.city, p.npi is not null as has_npi,
 			exists (select from party_email e where e.party_id = p.id) as has_email,
 			(select coalesce(jsonb_agg(s), '[]') from (
 				select g.summary, g.signal_date::text as signal_date, r.name as source_name, g.source_url
@@ -134,22 +134,10 @@ export async function readOutreachResearch(
 			text: row.city ? `${row.name} · ${row.city}` : row.name,
 			source: { label: "Lead record", href: `/leads?lead=${leadId}` },
 		},
-		...(row.npi
-			? [
-					{
-						kind: "registry" as const,
-						text: `NPI ${row.npi}`,
-						source: {
-							label: "NPPES registry",
-							href: `https://npiregistry.cms.hhs.gov/provider-view/${row.npi}`,
-						},
-					},
-				]
-			: []),
 		...signals,
 	];
 	return {
-		identity: row.npi ? "npi" : "missing",
+		identity: row.has_npi ? "npi" : "missing",
 		contact: row.has_email ? "on_file" : "missing",
 		facts,
 		reason: signals[0] ?? null,

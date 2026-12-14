@@ -653,6 +653,10 @@ function recipientLocks(tx: Transaction<DB>, emails: readonly string[]) {
 
 const staleDraft = sql`e.changed_at < now() - interval '24 hours'`;
 
+const enrolledParty = (party: RawBuilder<unknown>) => sql`(e.party_id = ${party}
+	or e.candidate_id in (select id from candidate where promoted_party_id = ${party})
+	or e.recipient_email in (select address::text from party_email where party_id = ${party}))`;
+
 export async function leadsHeldByPartner(
 	tx: Transaction<DB>,
 	owner: string | RawBuilder<string>,
@@ -664,9 +668,7 @@ export async function leadsHeldByPartner(
 			select from lead_sequence_enrollment e
 			where e.owner_user_id <> ${owner}
 				and (e.status = 'active' or (e.status = 'draft_batch' and not ${staleDraft}))
-				and (e.party_id = l.id
-					or e.candidate_id in (select id from candidate where promoted_party_id = l.id)
-					or e.recipient_email in (select address::text from party_email where party_id = l.id))
+				and ${enrolledParty(sql.ref("l.id"))}
 		)
 		limit 50
 	`.execute(tx);
@@ -726,13 +728,14 @@ async function prospectHolds(
 		owner_user_id: string;
 	}>`
 		select i.id, h.first_name, h.owner_user_id
-		from jsonb_to_recordset(${JSON.stringify(prospects.map(({ id, candidate_id, recipient_email }) => ({ id, candidate_id, recipient_email })))}::jsonb)
-			as i(id uuid, candidate_id uuid, recipient_email text)
+		from jsonb_to_recordset(${JSON.stringify(prospects.map(({ id, candidate_id, promoted_party_id, recipient_email }) => ({ id, candidate_id, promoted_party_id, recipient_email })))}::jsonb)
+			as i(id uuid, candidate_id uuid, promoted_party_id uuid, recipient_email text)
 		cross join lateral (
 			select ${partnerFirstName} as first_name, e.owner_user_id
 			from lead_sequence_enrollment e join party p on p.id = e.owner_user_id
 			where e.status in ('draft_batch', 'active')
-				and (e.candidate_id = i.candidate_id or e.recipient_email = i.recipient_email)
+				and (e.candidate_id = i.candidate_id or e.recipient_email = i.recipient_email
+					or (e.owner_user_id <> ${owner} and ${enrolledParty(sql.ref("i.promoted_party_id"))}))
 			order by (e.owner_user_id <> ${owner}) desc, e.id limit 1
 		) h limit 500
 	`.execute(tx);
