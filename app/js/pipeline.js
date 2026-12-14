@@ -3559,6 +3559,9 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       controlsAvailable && !parked ? parkFormHtml(nextParking, { trigger: false }) : '',
     ),
   );
+  const packageRoot = el("div", { id: "dealRfpLoi" });
+  // Put packages after the Documents grid's explicit rows on desktop.
+  packageRoot.style.gridRow = '-1';
   return [fromEngine ? commandOverview() : el("section", { "id": "workspace-overview", "role": "tabpanel", "aria-labelledby": "tab-overview" },
     datesHtml,
     el("p", { "id": "detailReadStatus", "role": "status" }),
@@ -3589,7 +3592,13 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       ),
     ),
   ), el("section", { "id": "workspace-documents", "role": "tabpanel", "aria-labelledby": "tab-documents", "hidden": "" },
-    fromEngine ? [el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents"), documentViewToggle(document, 'deal-documents'), el("div", { id: "dealRfpLoi" })), el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)), detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '', el("div", { "id": "dealOfferRounds" })] : '',
+    fromEngine ? [
+      el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents"), documentViewToggle(document, 'deal-documents')),
+      el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)),
+      detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '',
+      el("div", { "id": "dealOfferRounds" }),
+      packageRoot,
+    ] : '',
   ), el("section", { "id": "workspace-client-portal", "role": "tabpanel", "aria-labelledby": "tab-client-portal", "hidden": "" },
     fromEngine ? [el("div", { "data-detail-read": "client-website" }, templateNode(clientPortalNodes(document, { deal: d.id, url: d.client_portal_url, clientName: d.client_name }))), engineMode ? el("div", { "id": "dealPortalWebsiteSkill" }) : '', el("div", { "id": "deal-client-copy" })] : '',
   ), el("section", { "id": "workspace-tours", "role": "tabpanel", "aria-labelledby": "tab-tours", "hidden": "" },
