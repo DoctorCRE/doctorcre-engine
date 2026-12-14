@@ -32,17 +32,35 @@ export function sessionConfig(env: PartnerSessionEnv["Bindings"]) {
 	return { appOrigin, connectionString, secret };
 }
 
+// These reads start or finish a social sign-in, which saves state and tokens.
+const signInSteps = [
+	/\/marketing\/accounts\/[^/]+\/connect\/?$/,
+	/\/marketing\/sign-in\/[^/]+\/callback\/?$/,
+];
+
+// A read-only session may read anything and may end itself, nothing more.
+function readOnlyAllows({ method, url }: Request) {
+	const { pathname } = new URL(url);
+	if (method === "POST") return pathname === "/auth/signout";
+	return (
+		(method === "GET" || method === "HEAD") &&
+		!signInSteps.some((step) => step.test(pathname))
+	);
+}
+
 function checkAppSession(c: Context<PartnerSessionEnv>) {
 	const request = c.req.raw;
 	const origin = new URL(request.url).origin;
-	return withPartnerAuth<PartnerSession | 401 | 403>(
+	return withPartnerAuth<PartnerSession | 401 | 403 | "read_only">(
 		sessionConfig(c.env),
 		async ({ resolveSession, noteSessionUse }) => {
 			const session = await resolveSession({
 				origin,
 				headers: request.headers,
+				allowReadOnly: true,
 			});
 			if (!session) return 401;
+			if (session.readOnly && !readOnlyAllows(request)) return "read_only";
 			if (!(await hasWriteProof(request, origin, session.csrfToken)))
 				return 403;
 			await noteSessionUse(session);
@@ -61,6 +79,8 @@ export const requirePartnerSession = createMiddleware<PartnerSessionEnv>(
 			console.warn("Partner session check unavailable");
 			return c.json(sessionRefusals[503](), 503);
 		}
+		if (session === "read_only")
+			return c.json({ error: "read_only_session" }, 403);
 		if (typeof session === "number")
 			return c.json(sessionRefusals[session](), session);
 		c.set("partner", session.actor);
@@ -72,10 +92,12 @@ export const requirePartnerSession = createMiddleware<PartnerSessionEnv>(
 );
 
 export function partnerSessionStatus(c: Context<PartnerSessionEnv>) {
-	const { actor, csrfToken, googleAuthenticatedAt } = c.get("partnerSession");
+	const { actor, csrfToken, googleAuthenticatedAt, readOnly } =
+		c.get("partnerSession");
 	return c.json({
 		actor,
 		csrf_token: csrfToken,
+		read_only: readOnly,
 		reauth_required:
 			Date.now() - googleAuthenticatedAt.getTime() >= FRESHNESS_MS,
 		reauth_url: "/auth/reauth?return_to=/",

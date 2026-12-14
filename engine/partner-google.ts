@@ -9,17 +9,22 @@ type Bindings = {
 	PARTNER_GOOGLE_CLIENT_SECRET?: string;
 };
 
-function returnURL(url: URL, appOrigin: string) {
-	const path = url.searchParams.get("return_to");
+export function appReturn(path: string | null, appOrigin: string) {
 	if (
 		!path?.startsWith("/") ||
 		path.startsWith("//") ||
 		/[\\\p{Cc}]/u.test(path)
-	) {
-		return `${appOrigin}/`;
-	}
+	)
+		return undefined;
 	const target = new URL(path, appOrigin);
-	return target.origin === appOrigin ? target.href : `${appOrigin}/`;
+	return target.origin === appOrigin ? target : undefined;
+}
+
+function returnURL(url: URL, appOrigin: string) {
+	return (
+		appReturn(url.searchParams.get("return_to"), appOrigin)?.href ??
+		`${appOrigin}/`
+	);
 }
 
 function refusal(status: 401 | 404 | 503, headers: Headers) {

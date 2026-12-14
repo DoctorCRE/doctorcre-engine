@@ -148,6 +148,12 @@ async function partnerAuth(
 					input: false,
 					required: false,
 				},
+				readOnly: {
+					type: "boolean",
+					fieldName: "read_only",
+					input: false,
+					defaultValue: false,
+				},
 			},
 		},
 		databaseHooks: {
@@ -211,7 +217,12 @@ async function claimGoogleReturn(
 
 type Partner = { app_user_id: string; slug: string; display: string };
 type PartnerAuth = Awaited<ReturnType<typeof partnerAuth>>;
-type SessionRequest = { origin: string; headers: Headers };
+// Only callers that refuse writes themselves may accept a read-only session.
+type SessionRequest = {
+	origin: string;
+	headers: Headers;
+	allowReadOnly?: true;
+};
 
 async function refreshSession(
 	pool: QueryPool,
@@ -241,12 +252,17 @@ async function resolveSession(
 	auth: PartnerAuth,
 	pool: QueryPool,
 	appOrigin: string,
-	{ origin, headers }: SessionRequest,
+	{ origin, headers, allowReadOnly }: SessionRequest,
 ) {
 	if (origin !== appOrigin) return null;
 	const result = await auth.api.getSession({ headers });
 	const session = result?.session;
-	if (!session || session.origin !== origin || session.expiresAt <= new Date())
+	if (
+		!session ||
+		session.origin !== origin ||
+		session.expiresAt <= new Date() ||
+		(session.readOnly && !allowReadOnly)
+	)
 		return null;
 
 	const partner = await findPartner(pool, session.userId);
@@ -260,6 +276,7 @@ async function resolveSession(
 		googleAuthenticatedAt: session.googleAuthenticatedAt,
 		expiresAt: session.expiresAt,
 		lastSeenAt: session.lastSeenAt ?? null,
+		readOnly: session.readOnly === true,
 	};
 }
 
@@ -308,6 +325,7 @@ function deviceLabel(userAgent: string | null) {
 
 type SessionListRow = {
 	id: string;
+	read_only: boolean;
 	user_agent: string | null;
 	last_seen_at: Date | null;
 	signed_in_at: Date;
@@ -320,7 +338,7 @@ async function listSessions(
 	currentId: string,
 ) {
 	const { rows } = await pool.query<SessionListRow>(
-		`select listed.id, listed."userAgent" as user_agent, listed.last_seen_at,
+		`select listed.id, listed.read_only, listed."userAgent" as user_agent, listed.last_seen_at,
 		        listed."createdAt" as signed_in_at, listed.id = caller.id as current
 		 from doctorcre_auth.session caller
 		 join doctorcre_auth.session listed
@@ -331,9 +349,11 @@ async function listSessions(
 		[currentId, origin, new Date()],
 	);
 	return rows.map(
-		({ id, user_agent, last_seen_at, signed_in_at, current }) => ({
+		({ id, read_only, user_agent, last_seen_at, signed_in_at, current }) => ({
 			id,
-			label: deviceLabel(user_agent),
+			label: read_only
+				? "Automated verification (read-only)"
+				: deviceLabel(user_agent),
 			last_seen_at: last_seen_at?.toISOString() ?? null,
 			signed_in_at: signed_in_at.toISOString(),
 			current,
@@ -399,6 +419,7 @@ export async function withPartnerAuth<T>(
 	config: PartnerAuthConfig,
 	run: (request: {
 		auth: PartnerAuth;
+		pool: QueryPool;
 		resolveSession: (
 			input: SessionRequest,
 		) => ReturnType<typeof resolveSession>;
@@ -454,6 +475,7 @@ export async function withPartnerAuth<T>(
 		const auth = await partnerAuth(pool, config, flow);
 		return await run({
 			auth,
+			pool,
 			resolveSession: async (input) => {
 				try {
 					return await resolveSession(auth, pool, config.appOrigin, input);

@@ -13,7 +13,7 @@ export const sessionRefusals = {
 	503: () => ({ error: "internal_error", correlation_id: crypto.randomUUID() }),
 };
 
-async function equalTokens(
+export async function equalTokens(
 	expected: string,
 	received: string,
 ): Promise<boolean> {
