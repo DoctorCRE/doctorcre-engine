@@ -404,6 +404,8 @@ async function lockShared(tx: Transaction<DB>, candidates: Candidate[]) {
 
 class StaleDeal extends Error {}
 
+const MAX_REVIEWED_INSERTS = 100;
+
 export async function applyReviewed(
 	db: Kysely<DB>,
 	build: Build,
@@ -417,6 +419,14 @@ export async function applyReviewed(
 		report.businessDate !== build.manifest.businessDate
 	)
 		throw new Error("Reviewed manifest or build differs");
+	const inserts = report.candidates.filter(
+		(candidate) => candidate.state === "insert",
+	);
+	if (inserts.length > MAX_REVIEWED_INSERTS)
+		throw new Error(
+			`A reviewed batch may authorize at most ${MAX_REVIEWED_INSERTS} inserts`,
+		);
+	const deals = Map.groupBy(inserts, (row) => row.deal);
 	return db.connection().execute(async (conn) => {
 		await sql`select pg_advisory_lock(hashtextextended('doctorcre deal hydration', 0))`.execute(
 			conn,
@@ -435,10 +445,6 @@ export async function applyReviewed(
 					await requirePinnedRules(tx, build);
 				});
 			const outcomes: ApplyResult[] = [];
-			const deals = Map.groupBy(
-				report.candidates.filter((candidate) => candidate.state === "insert"),
-				(row) => row.deal,
-			);
 			for (const [deal, planned] of [...deals].sort(([a], [b]) =>
 				a.localeCompare(b),
 			)) {

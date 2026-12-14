@@ -530,6 +530,11 @@ export function createLiveClient(opts = {}) {
     },
     async getKnowledge(item, version) { return engineRead(revisionPath(item, version)); },
     async getKnowledgeCoverage() { return engineRead('/api/engine/knowledge/coverage'); },
+    async getPracticeDiagnostics(signal) {
+      return engineAnswer(await fetchReadImpl('/api/engine/job-runs/practice-diagnostics', {
+        signal, cache: 'no-store', headers: { accept: 'application/json' },
+      }));
+    },
     async getStaleKnowledge() { return engineRead('/api/engine/knowledge/stale'); },
     async getTownConfirmation(id) {
       return engineRead(`/api/engine/home/cards/town_confirmation:${encodeURIComponent(id)}`);

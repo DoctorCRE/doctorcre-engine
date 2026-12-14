@@ -1,7 +1,13 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	PendingPracticeReview,
+	PracticeRepair,
+} from "../shared/practice-diagnostics.ts";
 import type { UpdateChanges } from "../shared/updates.ts";
-import { answerNextRead, checkFields, Refusal } from "./answer.ts";
+import { answerNextRead, checkFields, isoMillis, Refusal } from "./answer.ts";
+import { sourceInMailbox } from "./home-email-thread.ts";
+import { visibleProposalDetail } from "./home-inbox-review.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import type { DatabaseEnv } from "./reader.ts";
@@ -361,3 +367,105 @@ export const changes = new Hono<DatabaseEnv>().get("/updates/changes", (c) => {
 			: readChanges(db, cursor, scope === "partner" ? viewer : undefined);
 	});
 });
+
+export async function readReviewDiagnostics(
+	db: Transaction<DB>,
+	viewer: string,
+) {
+	const {
+		rows: [report],
+	} = await sql<{
+		pending_reviews: number;
+		oldest_pending: PendingPracticeReview | null;
+		conflicting_assignments: number;
+		decided: number;
+		overridden: number;
+		repairs: PracticeRepair[];
+	}>`
+		with pending as materialized (
+			select p.id, p.deal_id, p.activity_id, p.kind, p.what, p.owner_party_id, p.created_at,
+				coalesce(d.name, party.name, 'Home review') as label,
+				case when p.deal_id is not null then '/deals?deal=' || p.deal_id || '&proposal=' || p.id
+					else '/inbox/card/suggestion%3A' || p.id || '?exact=1' end as href
+			from attention_proposal_routes() route join proposal p on p.id = route.proposal_id
+			left join activity a on a.id = p.activity_id
+			left join next_step step on step.id = p.next_step_id
+			left join deal d on d.id = p.deal_id left join party on party.id = p.party_id
+			where route.ball_user_id = ${viewer}::uuid and ${visibleProposalDetail(viewer)}
+		), conflicts as (
+			select (array_agg(id order by created_at, id))[1]::text as key,
+				min(label) || ' · ' || min(what) as label,
+				(array_agg(href order by created_at, id))[1] as href
+			from pending where kind = 'next_step' and deal_id is not null
+			group by deal_id, activity_id, lower(btrim(what))
+			having count(distinct owner_party_id) > 1
+		), decisions as (
+			select p.status from proposal p
+			where p.status in ('accepted', 'dismissed') and p.decided_by_user_id = ${viewer}::uuid
+			and case
+				when p.activity_kind = 'email' then ${sourceInMailbox(sql.ref("p.activity_id"), viewer, { requireMailbox: true })}
+				when p.kind = 'email_lead' then exists (
+					select from candidate c left join email e on e.message_id = c.source_row->>'message_id'
+					where c.id = p.candidate_id and c.changed_for_user_id = ${viewer}::uuid
+					and (e.activity_id is null or ${sourceInMailbox(sql.ref("e.activity_id"), viewer, { requireMailbox: true })})
+				)
+				when p.activity_kind = 'meeting' then exists (select from activity a where a.id = p.activity_id
+					and ${viewer}::uuid in (a.changed_by_user_id, a.changed_for_user_id, p.changed_for_user_id))
+				else true end
+		), review_items as (
+			select id::text as key, created_at, label, href from pending
+			union all
+			select item_id || ':' || version, changed_at, title, '/knowledge?item=' || item_id || '&version=' || version
+			from knowledge_revision where status = 'proposed'
+			union all
+			select m.id::text, m.created_at, d.name, '/deals?deal=' || d.id
+			from deal_mail_change m join deal d on d.id = m.deal_id where m.decision = 'pending'
+		)
+		select (select count(*)::int from review_items) as pending_reviews,
+			(select jsonb_build_object('created_at', ${isoMillis(sql.ref("created_at"))},
+				'age_days', greatest(0, floor(extract(epoch from (now() - created_at)) / 86400))::int,
+				'label', label, 'href', href) from review_items order by created_at, key limit 1) as oldest_pending,
+			(select count(*)::int from conflicts) as conflicting_assignments,
+			(select count(*)::int from decisions) as decided,
+			(select count(*)::int from decisions where status = 'dismissed') as overridden,
+			(select coalesce(jsonb_agg(to_jsonb(repair) order by label, key), '[]') from (
+				select 'assignment_conflict' as kind, key, label, href from conflicts order by label, key limit 10
+			) repair) as repairs
+	`.execute(db);
+	if (!report) throw new Error("Missing review diagnostics");
+	return report;
+}
+
+export async function readDuplicateEffects(db: Transaction<DB>) {
+	const { rows } = await sql<{
+		step: string;
+		deal: string;
+		label: string;
+		total: number;
+	}>`
+		with duplicate_steps as (
+			select (array_agg(s.id order by s.created_at, s.id))[1] as step, s.deal_id as deal,
+				d.name || ' · ' || min(s.what) as label, count(*) - 1 as extra
+			from next_step s join deal d on d.id = s.deal_id
+			where s.status = 'open' and s.source_ref is not null and btrim(s.source_ref) <> '' and exists (
+				select from change c where c.table_name = 'next_step' and c.action = 'insert'
+					and c.record = jsonb_build_object('id', s.id) and c.changed_by_job is not null
+			)
+			group by s.deal_id, d.name, s.source_ref, s.owner_party_id, s.item_title, s.item_bullets, lower(btrim(s.what))
+			having count(*) > 1
+		)
+		select step, deal, label, sum(extra) over ()::int as total from duplicate_steps order by label, step limit 10
+	`.execute(db);
+	return {
+		duplicate_effects: rows[0]?.total ?? 0,
+		repairs: rows.map(
+			({ step, deal, label }) =>
+				({
+					kind: "duplicate_step",
+					key: step,
+					label,
+					href: dealStepUrl(deal, step),
+				}) satisfies PracticeRepair,
+		),
+	};
+}

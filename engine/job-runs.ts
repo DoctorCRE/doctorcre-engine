@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	PracticeDiagnostics,
+	PracticeSource,
+} from "../shared/practice-diagnostics.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -7,6 +11,7 @@ import {
 	Refusal,
 	refuse,
 } from "./answer.ts";
+import { readHydrationGaps } from "./deal-data-hydration/diagnostics.ts";
 import { failureKind } from "./failure.ts";
 import {
 	nextPartnerRead,
@@ -15,7 +20,8 @@ import {
 } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { WriterEnv } from "./save.ts";
-import { readSourceHealth } from "./source-health.ts";
+import { freshness, readSourceHealth } from "./source-health.ts";
+import { readDuplicateEffects, readReviewDiagnostics } from "./who-did-what.ts";
 
 async function readOutlookRuns(db: Transaction<DB>, userId: string) {
 	const lastMailChange = sql`(select c.changed_at from change c
@@ -114,5 +120,63 @@ jobRuns.get("/job-runs/sources", async (c) => {
 				})
 			: null;
 		return readSourceHealth(db, outlook, doc);
+	});
+});
+
+async function practiceSources(
+	db: Transaction<DB>,
+	outlook: NonNullable<Awaited<ReturnType<typeof readOutlookRuns>>>,
+): Promise<PracticeDiagnostics["sources"]> {
+	const {
+		rows: [capture],
+	} = await sql<{ calls: string | null; mailbox: boolean }>`
+		select exists (select from email_mailbox where user_id = ${outlook.id}::uuid) as mailbox,
+			${isoMillis(sql`(select max(c.changed_at) from change c
+				join activity a on a.id::text = c.record ->> 'id' and a.kind = 'call'
+				where c.table_name = 'activity' and c.action = 'insert'
+				and c.changed_by_job = 'call_capture' and c.changed_for_user_id = ${outlook.id}::uuid)`)} as calls
+	`.execute(db);
+	const now = Date.now();
+	const reading = (
+		last: string | null,
+		hours: number,
+		quiet: "unknown" | "behind",
+	): PracticeSource => {
+		const { status, last_success_at } = freshness(
+			now,
+			last,
+			hours * 3_600_000,
+			quiet,
+		);
+		return { status, last_success_at };
+	};
+	return {
+		mail: reading(capture?.mailbox ? outlook.mail : null, 24, "unknown"),
+		calendar: reading(outlook.calendar, 18, "behind"),
+		calls: reading(capture?.calls ?? null, 24, "unknown"),
+	};
+}
+
+jobRuns.get("/job-runs/practice-diagnostics", async (c) => {
+	c.header("Cache-Control", "private, no-store");
+	const invalid = checkFields(new URL(c.req.url).searchParams, []);
+	if (invalid) return refuse(c, invalid);
+	return answerNextRead(c, "read-practice-diagnostics", async (db, id) => {
+		const outlook = await readOutlookRuns(db, id);
+		if (!outlook) return new Refusal(403, "AUTHORIZATION_REFUSED");
+		const { repairs: gaps, ...hydration } = await readHydrationGaps(db);
+		const {
+			repairs: reviews,
+			oldest_pending,
+			...reviewCounts
+		} = await readReviewDiagnostics(db, id);
+		const { repairs: duplicateSteps, duplicate_effects } =
+			await readDuplicateEffects(db);
+		return {
+			counts: { ...hydration, ...reviewCounts, duplicate_effects },
+			oldest_pending,
+			sources: await practiceSources(db, outlook),
+			repairs: [...reviews, ...gaps, ...duplicateSteps],
+		} satisfies PracticeDiagnostics;
 	});
 });

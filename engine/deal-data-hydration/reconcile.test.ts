@@ -76,6 +76,42 @@ export async function hydrationFixture(t: TestContext) {
 	return { db, fixture, ...(await seedHydration(fixture.db)) };
 }
 
+if (import.meta.main)
+	test("a reviewed hydration batch above 100 inserts is refused before saving any changes", async (t) => {
+		const { db, fixture, deal } = await hydrationFixture(t);
+		const properties = Array.from({ length: 101 }, () => randomUUID());
+		await fixture.db.query("begin; set local engine.job = 'old_system'");
+		await fixture.db.query(
+			"insert into property (id, address) select id, 'Example property ' || n from unnest($1::uuid[]) with ordinality as p(id, n)",
+			[properties],
+		);
+		await fixture.db.query("commit");
+		const { runner } = await hydrationBuild(fixture, {
+			deals: [deal],
+			facts: [],
+			sources: ["example"],
+			prepare: async () =>
+				properties.map((property) => ({
+					table: "deal_property",
+					deal,
+					source: { kind: "example", record: property, revision: "snapshot" },
+					vacancy: "reviewed absence",
+					key: { deal_id: deal, property_id: property },
+					after: { deal_id: deal, property_id: property },
+				})),
+		});
+		const report = await dryRun(db, runner);
+		assert.equal(
+			report.candidates.filter(({ state }) => state === "insert").length,
+			101,
+		);
+		await assert.rejects(applyReviewed(db, runner, report), /100 inserts/);
+		assert.equal(
+			(await fixture.db.query("select from deal_property")).rowCount,
+			0,
+		);
+	});
+
 export async function seedHydration(
 	connection: pg.Client,
 	dealIds?: readonly [string, string],
