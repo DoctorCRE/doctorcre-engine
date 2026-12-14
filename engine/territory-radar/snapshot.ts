@@ -383,9 +383,7 @@ export async function personalSnapshot(
 		...selected,
 		edition: editionRead(edition ?? fallbackEdition(selected), (id) => {
 			const card = cited.get(id);
-			return card && states[card.item_id] !== "dismissed"
-				? shown(card)
-				: undefined;
+			return card && shown(card);
 		}),
 		top: cards(selected.top),
 		rumor_watch: cards(selected.rumor_watch),

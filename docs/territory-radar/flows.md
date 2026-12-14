@@ -111,6 +111,7 @@ No model is called in Wave 1 (decision D-6).
   4. Update each named source's `last_run_id`, `last_status`, `last_error_kind`, `items_last_run`, and `last_ok_at` when `ok`.
 - **Receipt** `200`: `{ schema_version: "territory-radar-receipt.v1", run_id, items_new, items_updated, stage_changes, replayed }`.
 - `GET /jobs/territory-radar/sources` (TR-1) and `GET /jobs/territory-radar/recent` (TR-12) live in the same module.
+- `GET /jobs/territory-radar/edition` and `POST /jobs/territory-radar/edition` serve the Weekly Edition (TR-20) from the same module.
 
 ### TR-15 Partner feed
 
@@ -142,7 +143,13 @@ No model is called in Wave 1 (decision D-6).
 - **By corridor.** The other non-rumor stories per corridor in display order, pinned first, at most 8 shown with the rest counted in `more`. Corridors with nothing are left out.
 - **Rumor Watch.** Up to 5 rumor stories, newest detected first.
 - **Collector line.** `missing` is true when no run finished in the 36 hours before the window's end.
-- **Output** `{ schema_version: "territory-radar-snapshot.v1", week_of, window: { from, to }, collector: { last_run_finished_at, missing }, top: RadarCard[], corridors: { corridor, label, group, items: RadarCard[], more }[], rumor_watch: RadarCard[], counts: { stories, items, stage_changes } }`.
+- **Output** `{ schema_version: "territory-radar-snapshot.v1", week_of, window: { from, to }, collector: { last_run_finished_at, missing }, top: RadarCard[], corridors: { corridor, label, group, items: RadarCard[], more }[], rumor_watch: RadarCard[], counts: { stories, items, stage_changes } }`. The partner read (TR-17) adds `edition` (TR-20).
+
+### TR-20 Weekly Edition
+
+- After a successful Sunday ingest, `runtime.ts weekly` reads `GET /jobs/territory-radar/edition`, has the Studio's own Claude Code write the edition, and posts it; `runtime.ts edition` does the same without a harvest. The read serves the open week's candidates from 36 hours before its Monday cutoff, otherwise the latest stored week.
+- The post stores the edition in the week's snapshot payload. For the open week it first stores the snapshot, so the Monday tick reuses it. It keeps only citations of the week's stored signals and replaces any earlier edition. **Refusals.** `400 invalid_edition`; `409 edition_closed` when the week is neither stored nor open; `422 ungrounded_edition` when no story cites a stored signal.
+- Each partner read attaches the cited cards with their state and possible matches, drops a story whose sources that partner dismissed, and lays out a plain edition from the ranked stories when none was posted.
 - **Personal view.** The stored payload has `my_state: null` everywhere. For a partner, the same function runs with that partner's states: dismissed items drop out (the next story moves up), `my_state` is filled in, pinned items lead their corridor.
 
 ### TR-20 Email each partner once
@@ -173,7 +180,7 @@ The [Territory Radar database viewpoint](../database/tables/viewpoint-territory-
 
 | Door                           | Who                                                                    | Reads                      | Writes                     |
 | ------------------------------ | ---------------------------------------------------------------------- | -------------------------- | -------------------------- |
-| `/jobs/territory-radar/*`      | Studio collector (Access service token, `Engine-Job: territory_radar`) | sources, recent items      | runs, items, source health |
+| `/jobs/territory-radar/*`      | Studio collector (Access service token, `Engine-Job: territory_radar`) | sources, recent items, edition signals | runs, items, source health, weekly edition |
 | `/api/engine/territory-radar*` | Signed-in partner                                                      | feed, snapshot, own states | own states                 |
 | Scheduled Monday branch        | Engine (`engine.job = 'territory_radar_mail'`)                         | items, partner emails      | snapshot, deliveries       |
 | `engine_reader`                | Marketing Signal Radar and reports                                     | all six tables             | none                       |

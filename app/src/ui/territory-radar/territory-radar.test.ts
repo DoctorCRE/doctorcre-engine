@@ -392,16 +392,25 @@ test("a dispatch's All Signals link opens All Signals filtered to that corridor"
   assert.equal(dom.window.document.querySelector<HTMLSelectElement>("select")?.value, "eastern-shore");
 });
 
-test("inline Watch and Pin save the story's source, and a story whose sources are dismissed leaves the paper", async (t) => {
+test("inline Watch saves the story's source, and a story whose sources are dismissed leaves the paper", async (t) => {
   const saves: unknown[] = [];
+  const states = new Map<string, RadarPartnerState | null>();
   open(
     t,
     "/territory-radar",
     routes({
+      snapshot: () =>
+        json(
+          200,
+          everyCard(snapshot(), (entry) =>
+            states.has(entry.item_id) ? { ...entry, my_state: states.get(entry.item_id) ?? null } : entry,
+          ),
+        ),
       save: (path, init) => {
         const sent: { state: RadarPartnerState | null } = JSON.parse(String(init.body));
         saves.push([path.split("/").at(-2), sent.state]);
-        return json(200, { item_id: SIGNAL_A, state: sent.state, updated_at: "2026-12-07T13:00:00Z" });
+        states.set(path.split("/").at(-2) ?? "", sent.state);
+        return json(200, { item_id: path.split("/").at(-2), state: sent.state, updated_at: "2026-12-07T13:00:00Z" });
       },
     }),
   );
@@ -410,9 +419,14 @@ test("inline Watch and Pin save the story's source, and a story whose sources ar
   await settle();
   assert.deepEqual(saves, [[SIGNAL_A, "watching"]]);
   assert.equal(buttonNamed("Watching", ".radar-lead")?.getAttribute("aria-pressed"), "true");
-  buttonNamed("Pinned", '[aria-labelledby="radar-briefs-heading"]')?.click();
+  buttonNamed("Watch", '[aria-labelledby="radar-briefs-heading"]')?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), [SIGNAL_B, "watching"]);
+  assert.equal(buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"), "true");
+  buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.click();
   await settle();
   assert.deepEqual(saves.at(-1), [SIGNAL_B, null]);
+  assert.equal(buttonNamed("Pin", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"), "false");
 
   open(
     t,
