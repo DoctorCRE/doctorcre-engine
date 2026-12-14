@@ -81,7 +81,12 @@ type Call = { path: string; method: string; body: unknown };
 async function flush(work: () => unknown = () => {}): Promise<void> {
   await act(async () => {
     await work();
-    for (let turn = 0; turn < 4; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    // Event-loop turns only, no clock: the answer, its body read, Query's notice and the mutation settle.
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    await turn();
+    await turn();
+    await turn();
+    await turn();
   });
 }
 
@@ -210,6 +215,7 @@ test("Home drafts today's batch once a day and stays quiet when a read-only sess
 });
 
 test("Home shows nothing for a settled, paused or unavailable batch and keeps a changed batch for review", async () => {
+  // eslint-disable-next-line no-restricted-syntax -- Bounded to the three quiet replies listed here.
   for (const reply of [
     { status: 200, body: batch({ state: "settled", preview_fingerprint: null, drafts: [], approved: 5 }) },
     { status: 200, body: batch({ state: "paused", preview_fingerprint: null, drafts: [] }) },
