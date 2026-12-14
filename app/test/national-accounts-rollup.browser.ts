@@ -228,7 +228,29 @@ for (const { width, height } of [
     assert.equal(rollups.length, 1, "one read per opened account, not one per board render");
     assert.equal(await pageScrolls(page), false);
     await page.screenshot({ path: `${shots}/deals-page-${width}.png` });
+    await page.getByRole("searchbox", { name: "Search deals" }).fill("Example");
+    await rollup.waitFor({ state: "hidden" });
+    await page.getByRole("searchbox", { name: "Search deals" }).fill("");
+    await rollup.getByRole("list", { name: "Duplicate territory" }).waitFor();
     await page.locator("#accountBack").click();
     await rollup.waitFor({ state: "hidden" });
   });
 }
+
+test("the demo board keeps Locations hidden and never reads the engine rollup", async (t) => {
+  const server = await ownedFixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const rollups: string[] = [];
+  await page.route("**/api/**", (route) => {
+    if (route.request().url().includes("/rollup")) rollups.push(route.request().url());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
+  await page.locator(".account-card").first().click();
+  await page.locator("#accountKanban").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#accountRollup").getAttribute("hidden"), "");
+  assert.deepEqual(rollups, []);
+});
