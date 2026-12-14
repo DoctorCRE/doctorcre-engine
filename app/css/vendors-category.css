@@ -132,8 +132,9 @@ body.directory-page[data-directory="vendors"] #recordPanel .v2-pane-title { marg
 body.directory-page[data-directory="vendors"] #recordMeta > .row-fact .fact-label { color: var(--fg-3); }
 body.directory-page[data-directory="vendors"] #recordMeta > .row-fact .fact-value { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 body.directory-page[data-directory="vendors"] #recordScroll { padding-block-end: var(--space-6); }
+body.directory-page[data-directory="vendors"] #recordPanel .record-panel-body { gap: var(--space-4); }
 body.directory-page[data-directory="vendors"] #recordPanel .record-section + .record-section {
-  padding-block-start: var(--space-3);
+  padding-block-start: var(--space-4);
   box-shadow: inset 0 1px 0 var(--line-1);
 }
 body.directory-page[data-directory="vendors"] #recordPanel .record-section > h3 {
@@ -142,6 +143,18 @@ body.directory-page[data-directory="vendors"] #recordPanel .record-section > h3 
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-medium);
 }
+body.directory-page[data-directory="vendors"] #recordPanel .record-details > summary {
+  gap: var(--space-1);
+  color: var(--fg-2);
+  font-weight: var(--font-weight-medium);
+}
+body.directory-page[data-directory="vendors"] #recordPanel .record-details > summary:hover { color: var(--fg-1); }
+body.directory-page[data-directory="vendors"] #recordPanel .record-details > summary::before {
+  content: "▸";
+  color: var(--fg-3);
+  transition: rotate var(--duration-hover) var(--ease-out);
+}
+body.directory-page[data-directory="vendors"] #recordPanel .record-details[open] > summary::before { rotate: 90deg; }
 body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts { gap: 0; }
 body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts > li { gap: var(--space-1); padding-block: var(--space-3); }
 body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts > li:first-child { padding-block-start: 0; }
@@ -161,7 +174,6 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .obs
 
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   body.directory-page[data-directory="vendors"] .vendor-scope:not([hidden]) {
-    container-type: inline-size;
     box-sizing: border-box;
     min-block-size: calc(2 * var(--touch) + 3 * var(--space-2));
     flex-direction: column;
@@ -169,30 +181,20 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .obs
     gap: var(--space-2);
   }
   body.directory-page[data-directory="vendors"] .stage-chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     gap: var(--space-2);
-    padding: var(--space-1);
-    margin: calc(-1 * var(--space-1));
   }
   body.directory-page[data-directory="vendors"] .stage-chip { flex: none; }
   body.directory-page[data-directory="vendors"]:has(#recordPanel:not([hidden])) .stage-chips { gap: var(--space-1); }
   body.directory-page[data-directory="vendors"]:has(#recordPanel:not([hidden])) .stage-chip { gap: var(--space-1); padding-inline: var(--space-2); }
-  @container (width < 47rem) {
-    body.directory-page[data-directory="vendors"] .stage-chips {
-      flex-wrap: wrap;
-      overflow-x: visible;
-    }
-  }
   body.directory-page[data-directory="vendors"]:has(#recordPanel:not([hidden])) .record-list {
-    --row-columns: minmax(11rem, 2.2fr) minmax(7.25rem, 1fr) 4.25rem 9.25rem 5.5rem 28px;
+    --row-columns: minmax(9.5rem, 2.2fr) minmax(0, 1.15fr) 4.25rem 9.25rem 5.5rem 28px;
   }
   body.directory-page[data-directory="vendors"]:has(#recordPanel:not([hidden])) .record-list:has(.directory-select) {
-    --row-columns: 24px minmax(11rem, 2.2fr) minmax(7.25rem, 1fr) 4.25rem 9.25rem 5.5rem 28px;
+    --row-columns: 24px minmax(9.5rem, 2.2fr) minmax(0, 1.15fr) 4.25rem 9.25rem 5.5rem 28px;
   }
   body.directory-page[data-directory="vendors"] aside#recordPanel:not([hidden]) {
-    animation: vendor-pane-enter 220ms var(--ease-out);
+    animation: vendor-pane-enter var(--duration-panel) var(--ease-out);
   }
 }
 
@@ -249,6 +251,7 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .obs
   /* The chips take their own row and slide sideways edge to edge. */
   .stage-chips { flex: 0 0 calc(100% + 2 * var(--space-4)); flex-wrap: nowrap; box-sizing: border-box; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); }
   .stage-chip { flex: none; }
+  body.directory-page[data-directory="vendors"] .stage-chip:focus-visible { outline-offset: -2px; }
   body.directory-page[data-directory="vendors"] #appTabsSlot .v2-tab { padding-inline: var(--space-3); font-size: var(--font-size-body); }
   body.directory-page[data-directory="vendors"] .record-list > .record-item {
     column-gap: 0;
@@ -276,6 +279,7 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .obs
   body.directory-page[data-directory="vendors"] .record-row > [data-fact="Relationship"] {
     order: 1;
     flex: none;
+    padding-inline-start: var(--space-2);
     color: var(--fg-2);
   }
   body.directory-page[data-directory="vendors"] .record-row > [data-fact="Relationship"] .fact-value::before {
@@ -298,6 +302,6 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .obs
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vendor-tile, .stage-chip { transition: none; }
+  .vendor-tile, .stage-chip, body.directory-page[data-directory="vendors"] #recordPanel .record-details > summary::before { transition: none; }
   body.directory-page[data-directory="vendors"] aside#recordPanel:not([hidden]) { animation: none; }
 }
