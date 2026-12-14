@@ -4,6 +4,7 @@
 
 /* ------------------------------------------------------ header and band */
 .leads-header-actions { display: flex; align-items: center; gap: var(--space-2); }
+#leadPaneToggle[aria-pressed="true"] { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .leads-body #appToolsSlot { flex: 1; overflow: visible; }
 .leads-body #appToolsSlot > .leads-band { flex: 1; flex-wrap: nowrap; min-inline-size: 0; }
 .leads-body #appToolsSlot > .leads-band > .v2-segmented { flex: none; }
@@ -22,11 +23,13 @@
 #leadFilter, #quietFilter, #showInquiries { white-space: nowrap; }
 /* Needs attention is a toggle with a warning mark, drawn as a quiet pill like Marketing's approval count. */
 #quietFilter { display: inline-flex; align-items: center; gap: 6px; padding-inline: var(--space-2); }
-#quietFilter:enabled:not(:active, :hover, [aria-pressed="true"]) { background-color: var(--fill); }
+#quietFilter:enabled:not(:active, :hover, [aria-pressed="true"]) { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); }
 #quietFilter:enabled:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+#quietFilter:enabled:active { background-color: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 #quietFilter:disabled .v2-status-glyph { background-color: var(--fg-4); }
-#showInquiries:enabled:not(:active) { background-color: var(--fill); color: var(--fg-1); }
+#showInquiries:enabled:not(:active) { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-1); }
 #showInquiries:enabled:is(:hover, [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+#showInquiries:enabled:active { background-color: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 #leadChips { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow: auto; scrollbar-width: none; padding: 2px; }
 /* The shell lays out every div in the tools slot, so the empty rule names the slot to outrank it. */
 #leadChips:empty, #appToolsSlot #leadChips:empty { display: none; }
@@ -40,6 +43,8 @@
 .leads-status { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 .leads-status > :not([hidden]) + :not([hidden])::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
 .leads-status > #showNurture { padding-inline-end: 0; }
+.leads-body #appStatusLine #refreshBoard { color: var(--fg-3); }
+.leads-body #appStatusLine #refreshBoard:hover:not(:active) { color: var(--fg-1); }
 #leadBoardError, #stageError, #leadDetailRecovery {
   margin: var(--space-2) var(--space-5);
   padding: var(--space-2) var(--space-3);
@@ -60,7 +65,7 @@
  * inset and padding on both sides; each step is that many 176px lanes and their gaps. */
 @property --lead-lane { syntax: "<length>"; inherits: true; initial-value: 176px; }
 .leads-workspace { container: leads-workspace / inline-size; }
-#leadBoard { --lanes: 5; --lead-lane: calc((100cqi - 48px - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); }
+#leadBoard { --lanes: 5; --lead-lane: calc((100cqi - 40px - (var(--lanes) - 1) * var(--space-2)) / var(--lanes)); }
 @container leads-workspace (width < 976px) { #leadBoard { --lanes: 4; } }
 @container leads-workspace (width < 788px) { #leadBoard { --lanes: 3; } }
 @container leads-workspace (width < 600px) { #leadBoard { --lanes: 2; } }
@@ -74,23 +79,23 @@
   container-type: inline-size scroll-state;
   display: flex;
   flex: 1;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-block-size: 0;
   margin: var(--space-2) var(--space-3);
-  padding: var(--space-3) var(--space-3) 0;
+  padding: var(--space-3) var(--space-2) 0;
   border-radius: var(--radius-2);
   background-color: var(--bg-app);
   overflow: auto hidden;
   scrollbar-width: none;
   scroll-snap-type: x mandatory;
-  scroll-padding-inline: var(--space-3);
+  scroll-padding-inline: var(--space-2);
 }
 /* The cue is a strip of the well at its trailing edge, so a partly shown lane ends cleanly under it. */
 #leadBoard .stage-columns::after {
-  content: "›" / ""; position: sticky; inset-inline-end: calc(-1 * var(--space-3)); z-index: 2; display: none; flex: none;
-  align-self: stretch; place-items: start center; inline-size: var(--space-5); padding-block-start: var(--space-1);
-  margin-inline-start: calc(-1 * (var(--space-5) + var(--space-3)));
-  background-color: var(--bg-app); color: var(--fg-2); font-size: var(--font-size-title);
+  content: "›" / ""; position: sticky; inset-inline-end: calc(-1 * var(--space-2)); z-index: 2; display: none; flex: none;
+  align-self: stretch; place-items: center; inline-size: var(--space-6);
+  margin-inline-start: calc(-1 * (var(--space-6) + var(--space-2)));
+  background-color: var(--bg-app); box-shadow: inset 1px 0 0 var(--line-1); color: var(--fg-2); font-size: var(--font-size-title);
 }
 @container scroll-state(scrollable: inline-end) {
   #leadBoard .stage-columns::after { display: grid; }
@@ -98,9 +103,9 @@
 .stage-column.v2-lane { display: flex; flex: 0 0 max(176px, var(--lead-lane)); scroll-snap-align: start; flex-direction: column; min-inline-size: 176px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .stage-column.v2-lane { container-type: scroll-state; }
 .stage-column.v2-lane::after {
-  content: ""; position: sticky; inset-block-end: calc(-1 * var(--space-3)); z-index: 2;
+  content: ""; position: sticky; inset-block-end: 0; z-index: 2;
   display: none; flex: none; block-size: 0; margin-block-start: auto;
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--ring);
 }
 @container scroll-state(scrollable: block-end) {
   .stage-column.v2-lane::after { display: block; }
@@ -130,22 +135,34 @@
 .lead-card .lead-open:focus-visible { outline: none; }
 .lead-card:has(.lead-open:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
 .lead-card :is([data-claim], .directory-select, .lead-unclaimed) { position: relative; z-index: 1; }
-.lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); }
+.lead-card [data-claim] { min-block-size: var(--touch); padding-inline: 6px; box-shadow: inset 0 0 0 1px var(--line-1); font-size: var(--font-size-small); }
+.lead-card [data-claim]:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -2px; }
 :root:not([data-theme="light"]) .lead-unclaimed { outline-color: var(--fg-2); }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
-/* Specialty and place share one line with a middle dot and truncate together. */
+/* Specialty and place share one line with a middle dot; on cards, specialty yields to 2em first so the market stays whole. */
 .lead-specialty + .lead-place::before { content: "·" / ""; margin-inline-end: var(--space-1); color: var(--fg-3); }
+.lead-card > .lead-source[id] { display: flex; align-items: baseline; min-inline-size: 0; }
+.lead-card > .lead-source[id] > .lead-specialty { flex: 0 9999 auto; min-inline-size: 2em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lead-card > .lead-source[id] > .lead-place { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lead-card > .lead-source[id] > .lead-specialty + .lead-place::before { margin-inline: 3px; }
 :is(.lead-card, .lead-row .lead-open):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
+.lead-card.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--card-pressed); }
+:root:not([data-theme="light"]) .lead-card.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) { background-color: var(--bg-overlay); }
+:root:not([data-theme="light"]) .lead-card.v2-card:is(:active, [data-preview-state="active"]):not(.is-selected) .v2-tag[data-status] { background-color: color-mix(in srgb, var(--tag-mark) 14%, var(--bg-sheet)); }
 .lead-card:active, .lead-row .lead-open:active { translate: 0 1px; }
 .lead-card.v2-card {
   display: grid;
-  /* The owner column keeps Claim's width on every card, so the avatar and Claim line up lane to lane. */
-  grid-template: "tags tags" auto "title title" auto "source owner" auto "note note" auto / minmax(0, 1fr) minmax(3.5rem, auto);
+  /* Claimed cards give the avatar's freed room back to specialty + city while keeping the right edge flush across lanes. */
+  grid-template: "tags tags" auto "title title" auto "source owner" auto "note note" auto / minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: var(--space-2);
+  column-gap: var(--space-1);
+}
+@media (min-width: 761px) and (min-height: 701px) {
+  /* Standard/wide desktop shares one 36px footer track (8px gap + 28px Claim) so claimed & unclaimed card bottoms line up across lanes. */
+  .lead-card.v2-card { grid-template-rows: auto auto minmax(calc(var(--touch) + var(--space-2)), auto) auto; }
 }
 .lead-card > .v2-card-title { grid-area: title; }
 .lead-card > .lead-tags { grid-area: tags; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-inline-size: 0; margin-block-end: var(--space-1); }
@@ -160,6 +177,7 @@
 .directory-select input { margin: 0; inline-size: 16px; block-size: 16px; cursor: inherit; }
 
 .lead-list { flex: 1; min-block-size: 0; padding: var(--space-2) var(--space-3) var(--space-4); overflow: auto; }
+.lead-list > .lead-rows + .lead-group { margin-block-start: var(--space-2); padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
 .lead-group + .lead-group { margin-block-start: var(--space-3); }
 .lead-group-heading { display: flex; align-items: center; gap: 6px; min-block-size: 36px; margin: 0; padding-inline: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
 .lead-rows { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
@@ -175,14 +193,19 @@
 .filtered-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-4) var(--space-5); color: var(--fg-2); }
 
 /* ------------------------------------------------------ territory, docked under the board */
-.territory { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }
+.territory { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-1) var(--space-5); border-block-start: 1px solid var(--line-1); }
 .leads-workspace:has(#leadBoard [id="refreshEmptyBoard"]) .territory { display: none; }
 /* With no board to narrow, the filters and territory step aside for the warning. */
 .leads-body:has(#leadBoard[data-unavailable]) :is(#appToolsSlot > .leads-band > :not(#leadCount), .territory) { display: none; }
-.territory h2 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
-#marketCounts { display: flex; flex: 1; flex-wrap: wrap; gap: var(--space-1); min-inline-size: 0; max-block-size: calc(var(--touch) + 8px); padding: 4px; overflow: hidden; }
+.territory h2 { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+#marketCounts { display: flex; flex: 1; flex-wrap: wrap; gap: var(--space-1); min-inline-size: 0; min-block-size: calc(var(--touch) + 8px); max-block-size: calc(var(--touch) + 8px); padding: 4px; overflow: hidden; }
 .territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts { max-block-size: min(25dvh, 12rem); overflow: hidden auto; }
-#marketCounts .v2-btn { flex: none; max-inline-size: 100%; }
+#marketCounts .v2-btn { flex: none; max-inline-size: 100%; font-size: var(--font-size-small); }
+#marketCounts .v2-btn:not([aria-pressed="true"], :hover, :active) { box-shadow: inset 0 0 0 1px var(--line-1); }
+#marketCounts .v2-btn:not([aria-pressed="true"]):hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+#moreMarkets { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-2); font-size: var(--font-size-small); }
+#moreMarkets:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
+#showTerritory { padding-inline-end: 0; }
 #marketCounts .v2-btn > span:first-child { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #marketCounts .empty { color: var(--fg-3); font-size: var(--font-size-small); }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
@@ -231,8 +254,8 @@
 
 /* ------------------------------------------------------ the docked pane and its phone sheet */
 #leadDetail:not([open]), #inquiryPane:not([open]) { display: none; }
-@keyframes lead-pane-in { from { opacity: 0.45; translate: 12px 0; } }
-#leadDetail.v2-pane[open]:not([data-view="page"]) { animation: lead-pane-in var(--duration-panel) var(--ease-move); }
+@keyframes lead-pane-in { from { opacity: 0.4; translate: 16px 0; } to { opacity: 1; translate: 0 0; } }
+#leadDetail.v2-pane[open]:not([data-view="page"]) { animation: lead-pane-in var(--duration-panel) var(--ease-out); }
 :is(#leadDetail, #inquiryPane).v2-pane { position: static; box-sizing: border-box; inline-size: 400px; max-inline-size: none; block-size: auto; max-block-size: none; min-block-size: 0; margin: 0; padding: 0; border: 0; border-inline-start: 1px solid var(--line-1); color: var(--fg-1); }
 :is(#leadDetail, #inquiryPane).v2-sheet { box-sizing: border-box; }
 #leadDetail[data-view="page"] { inline-size: 100%; border: 0; }
@@ -245,6 +268,8 @@
 #leadDetail .v2-pane-title:focus { outline: none; }
 #leadDetail .v2-pane-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #leadPaneActions { border-block-start: 1px solid var(--line-1); }
+#leadPaneActions .v2-btn--secondary { box-shadow: inset 0 0 0 1px var(--line-2); }
+#leadPaneActions .v2-btn--secondary:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
 #leadDetail .v2-pane-actions .outreach-status:empty { display: none; }
 #leadDetail .v2-pane-actions .outreach-status { flex-basis: 100%; color: var(--fg-2); font-size: var(--font-size-small); }
 #inquiryPane .v2-pane-band h2 { margin: 0 auto 0 0; font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
@@ -269,11 +294,12 @@
 .client-hint { max-inline-size: 100%; overflow-wrap: anywhere; }
 .detail-archive-reason { color: var(--fg-2); }
 .detail-panel { min-inline-size: 0; padding-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); }
-.detail-panel h3 { margin: 0 0 var(--space-3); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
+.detail-panel h3 { margin: 0 0 var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .detail-panel dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 0; }
 .detail-panel dt { color: var(--fg-3); font-size: var(--font-size-small); }
 .detail-panel dd { margin: 0; overflow-wrap: anywhere; }
-.detail-panel a { color: var(--fg-1); }
+.detail-panel a { color: var(--fg-1); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.detail-panel a:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
 .detail-panel label { display: grid; gap: var(--space-1); margin-block-start: var(--space-3); color: var(--fg-2); }
 .detail-panel textarea, .detail-panel input:not([type="checkbox"]) { box-sizing: border-box; inline-size: 100%; min-block-size: var(--touch); padding: var(--space-1) var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
 .detail-panel .plan-window { grid-template-columns: max-content minmax(0, 1fr); margin-block-start: var(--space-4); }
@@ -327,7 +353,9 @@
 .lead-timing li + li { margin-block-start: var(--space-4); }
 .party-step-fields { display: grid; min-inline-size: 0; gap: var(--space-2); margin: var(--space-2) 0; padding: 0; border: 0; }
 .party-step-fields > label { display: grid; gap: var(--space-1); }
-[data-party-step] summary { min-block-size: var(--touch); line-height: var(--touch); cursor: pointer; }
+[data-party-step] summary { display: inline-flex; align-items: center; inline-size: max-content; justify-self: start; min-block-size: var(--touch); padding-inline: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-1); font-weight: var(--font-weight-medium); list-style: none; cursor: pointer; }
+[data-party-step] summary::-webkit-details-marker { display: none; }
+[data-party-step] summary:hover { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
 [data-step-summary] { overflow-wrap: anywhere; }
 [data-step-summary] small { color: var(--fg-2); }
 :is(#leadDetail, #inquiryPane, #stageDialog) summary { min-block-size: var(--touch); align-content: center; cursor: pointer; }
@@ -369,7 +397,8 @@
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
   .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
-  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: stretch; display: flex; inline-size: 100%; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .leads-body #appToolsSlot #ownerScope .v2-segment { flex: 1 0 auto; justify-content: center; }
   .leads-search { grid-area: 2 / 1; min-inline-size: 0; }
   #leadFilter { grid-area: 2 / 2; }
   #showInquiries { grid-area: 2 / 3; }
@@ -382,7 +411,8 @@
   .leads-body #appToolsSlot #leadChips:not(:empty) { grid-area: 4 / 1 / 5 / -1; }
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
   #ownerScope .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
-  #leadFilter.v2-btn { padding-inline: var(--space-1); }
+  #leadFilter.v2-btn { padding-inline: var(--space-2); }
+  #leadFilter.v2-btn:not([aria-pressed="true"], :hover, :active) { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-1); }
   #quietFilter.v2-btn { min-inline-size: 44px; padding-inline: var(--space-3); }
   #showInquiries.v2-btn { padding-inline: var(--space-3); }
   .leads-workspace { block-size: auto; }
@@ -391,19 +421,19 @@
   .lead-row > .v2-row { min-block-size: 56px; }
   /* A long name wraps to a second line so the place that tells two practices apart stays in view. */
   .lead-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  /* Owner, specialty and place read as one truncated line split by middle dots. */
+  /* Owner, specialty and place read as one truncated line split by symmetrical middle dots. */
   .lead-row .v2-row-meta { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .lead-row .v2-row-meta > * + *::before { content: "·" / ""; margin-inline: var(--space-1); color: var(--fg-3); }
+  .lead-row .v2-row-meta > * + *::before { content: "·" / ""; margin-inline: 0 var(--space-1); color: var(--fg-3); }
   .lead-row .v2-row-meta .lead-source { display: inline; }
   .lead-group-heading { min-block-size: 28px; }
-  .lead-group-more { margin-inline-start: var(--space-1); min-block-size: 44px; }
+  .lead-group-more { margin-inline-start: var(--space-1); min-block-size: 44px; color: var(--fg-2); font-weight: var(--font-weight-medium); }
   /* Claim keeps the same 16px from the screen's edge as the name on the left. */
   .lead-rows { gap: 0; }
   .lead-row { position: relative; padding-inline-end: var(--space-3); }
   .lead-row + .lead-row::before { content: ""; position: absolute; inset: 0 var(--space-3) auto; block-size: 1px; background-color: var(--line-1); pointer-events: none; }
   .lead-row:has(> .is-selected)::before,
   .lead-row:has(> .is-selected) + .lead-row::before { background-color: transparent; }
-  .lead-row > :is([data-claim], .directory-select) { min-block-size: 44px; min-inline-size: 44px; }
+  .lead-row > :is([data-claim], .directory-select) { min-block-size: 44px; min-inline-size: 44px; box-shadow: inset 0 0 0 1px var(--line-2); }
   /* Territory and Show territory share the first line; the markets get a line of their own. */
   .territory { padding-inline: var(--space-4); }
   .territory h2 { flex: 1; }
