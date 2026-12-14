@@ -713,6 +713,40 @@ test("an including note keeps the price and an exclusion naming no other trade l
 	}
 });
 
+test("an unpriced or excluding note outranks an including description, which still counts when nothing qualifies it", () => {
+	const read = (line: string) => {
+		const buildout = buildoutOf(
+			facts({
+				lease: { ...lease, ti_per_sf: 4 },
+				...only("q", "Qualified bid.pdf", [`Electrical $9,250\n${line}`]),
+			}),
+		);
+		return { buildout, read: bid(buildout, "q") };
+	};
+	for (const [line, state] of [
+		["Plumbing including fixtures (TBD)", "open"],
+		["Plumbing including fixtures (not priced)", "open"],
+		["Plumbing including fixtures $8,000 (not included)", "excluded"],
+	] as const) {
+		const { buildout, read: qualified } = read(line);
+		assert.deepEqual(qualified.answers.Plumbing, { state }, line);
+		assert.deepEqual(qualified.open_trades, ["Plumbing"], line);
+		assert.equal(qualified.total_cents, 925_000, line);
+		assert.equal(qualified.overage.complete, false, line);
+		assert.match(
+			buildout.drafts.find(({ kind }) => kind === "missing_bid")?.body ?? "",
+			/Plumbing/,
+			line,
+		);
+	}
+	const priced = read("Plumbing including fixtures $8,000").read;
+	assert.deepEqual(priced.answers.Plumbing, {
+		state: "priced",
+		cents: 800_000,
+	});
+	assert.deepEqual(priced.open_trades, []);
+});
+
 test("one price over several trades counts once and leaves each trade open", () => {
 	const shared = bid(
 		buildoutOf(

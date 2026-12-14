@@ -180,15 +180,13 @@ function lineOf(line: string) {
 		trades: tradesIn(note).length ? tradesIn(note) : trades,
 		state: stateOf(note),
 	}));
-	return {
-		scope,
-		trades,
-		cents,
-		marks: [
-			...marks,
-			{ trades, state: cents === null ? stateOf(scope) : ("open" as const) },
-		],
-	};
+	const described = stateOf(scope);
+	// An including description cannot settle a line its own note leaves unpriced or excluded.
+	const own =
+		cents !== null || (qualified && described === "included")
+			? ("open" as const)
+			: described;
+	return { scope, trades, cents, marks: [...marks, { trades, state: own }] };
 }
 
 type Tally = { state: Unpriced; items: number[]; totals: number[] };
